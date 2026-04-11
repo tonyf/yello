@@ -10,5 +10,8 @@
 	],
 	"devDependencies": {
 		"@biomejs/biome": "2.4.10"
+	},
+	"dependencies": {
+		"@fontsource-variable/geist-mono": "^5.2.7"
 	}
 }

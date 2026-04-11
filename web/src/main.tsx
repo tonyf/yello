@@ -2,7 +2,6 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import ReactDOM from "react-dom/client";
 import { routeTree } from "./routeTree.gen";
 
-import "@fontsource-variable/geist-mono";
 import "./styles.css";
 
 const router = createRouter({

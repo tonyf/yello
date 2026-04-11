@@ -1,8 +1,8 @@
-import { eq, and } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import { member, organization } from "@/db/schema";
-import type { AuthType, AuthenticatedAuthType } from "@/lib/auth";
+import type { AuthenticatedAuthType, AuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { stripeClient } from "@/lib/stripe";
 import credits from "./credits";
@@ -17,10 +17,7 @@ async function getOrgAsAdmin(userId: string, orgId: string) {
 		return null;
 	}
 
-	const [org] = await db
-		.select()
-		.from(organization)
-		.where(eq(organization.id, orgId));
+	const [org] = await db.select().from(organization).where(eq(organization.id, orgId));
 
 	return org ?? null;
 }

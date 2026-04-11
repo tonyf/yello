@@ -1,6 +1,7 @@
+import { ChevronsUpDownIcon, KeyRoundIcon, PlusIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ChevronsUpDownIcon, PlusIcon, KeyRoundIcon } from "lucide-react";
 import { api } from "#/lib/api-client";
+import { CreateSecretDialog, type SecretSummary } from "@/components/dashboard/create-secret-dialog";
 import { Button } from "@/components/ui/button";
 import {
 	Command,
@@ -11,15 +12,7 @@ import {
 	CommandList,
 	CommandSeparator,
 } from "@/components/ui/command";
-import {
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-	CreateSecretDialog,
-	type SecretSummary,
-} from "@/components/dashboard/create-secret-dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface SecretComboboxProps {
 	orgId: string | null;
@@ -28,12 +21,7 @@ interface SecretComboboxProps {
 	placeholder?: string;
 }
 
-export function SecretCombobox({
-	orgId,
-	value,
-	onValueChange,
-	placeholder = "Select a secret…",
-}: SecretComboboxProps) {
+export function SecretCombobox({ orgId, value, onValueChange, placeholder = "Select a secret…" }: SecretComboboxProps) {
 	const [open, setOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 	const [secrets, setSecrets] = useState<SecretSummary[]>([]);
@@ -72,10 +60,7 @@ export function SecretCombobox({
 		<>
 			<Popover open={open} onOpenChange={setOpen}>
 				<PopoverTrigger asChild>
-					<Button
-						variant="outline"
-						className="w-full justify-between font-normal"
-					>
+					<Button variant="outline" className="w-full justify-between font-normal">
 						{selectedSecret ? (
 							<span className="flex items-center gap-2 truncate">
 								<KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -91,9 +76,7 @@ export function SecretCombobox({
 					<Command>
 						<CommandInput placeholder="Search secrets…" />
 						<CommandList>
-							<CommandEmpty>
-								{loading ? "Loading…" : "No secrets found."}
-							</CommandEmpty>
+							<CommandEmpty>{loading ? "Loading…" : "No secrets found."}</CommandEmpty>
 							<CommandGroup>
 								{secrets.map((s) => (
 									<CommandItem
@@ -108,9 +91,7 @@ export function SecretCombobox({
 										<KeyRoundIcon className="text-muted-foreground" />
 										<span className="truncate">{s.name}</span>
 										{s.description && (
-											<span className="ml-auto truncate text-xs text-muted-foreground">
-												{s.description}
-											</span>
+											<span className="ml-auto truncate text-xs text-muted-foreground">{s.description}</span>
 										)}
 									</CommandItem>
 								))}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type HighlighterCore, type ThemedToken, createHighlighter } from "shiki";
+import { createHighlighter, type HighlighterCore, type ThemedToken } from "shiki";
 
 // ---------------------------------------------------------------------------
 // Singleton highlighter
@@ -37,15 +37,7 @@ export function useHighlighter() {
 // CodeBlock — renders highlighted HTML via dangerouslySetInnerHTML
 // ---------------------------------------------------------------------------
 
-export function CodeBlock({
-	code,
-	lang = "json",
-	className,
-}: {
-	code: string;
-	lang?: string;
-	className?: string;
-}) {
+export function CodeBlock({ code, lang = "json", className }: { code: string; lang?: string; className?: string }) {
 	const hl = useHighlighter();
 
 	const html = useMemo(() => {
@@ -153,13 +145,7 @@ export function LineNumbers({ count }: { count: number }) {
 // Scroll container with horizontal scroll
 // ---------------------------------------------------------------------------
 
-export function CodeScrollContainer({
-	children,
-	className,
-}: {
-	children: React.ReactNode;
-	className?: string;
-}) {
+export function CodeScrollContainer({ children, className }: { children: React.ReactNode; className?: string }) {
 	const ref = useRef<HTMLPreElement>(null);
 
 	return (

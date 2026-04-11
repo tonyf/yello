@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "skills": {
+    "rivetkit": {
+      "source": "rivet-dev/skills",
+      "sourceType": "github",
+      "computedHash": "55e8c0c3e9df38d7d48fdd65c78b2212d27248f03c14310a5821a5fd719683bf"
+    },
+    "rivetkit-client-javascript": {
+      "source": "rivet-dev/skills",
+      "sourceType": "github",
+      "computedHash": "9a92026b211eb932cd9431cc5e932b4ff0dd9f8cc905be24e6fe06b160c72f9a"
+    },
+    "shadcn": {
+      "source": "shadcn/ui",
+      "sourceType": "github",
+      "computedHash": "873c67922d80775a9fdf596db7964b579f0408c30ec6e3d11989f6055bbec89f"
+    }
+  }
+}

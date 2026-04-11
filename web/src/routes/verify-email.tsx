@@ -1,0 +1,120 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+
+export const Route = createFileRoute("/verify-email")({
+	validateSearch: (search: Record<string, unknown>) => ({
+		token: (search.token as string) || "",
+		callbackURL: (search.callbackURL as string) || "/",
+	}),
+	component: VerifyEmailPage,
+});
+
+function VerifyEmailPage() {
+	const { token, callbackURL } = Route.useSearch();
+	const navigate = useNavigate();
+	const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
+	const [errorMessage, setErrorMessage] = useState("");
+
+	useEffect(() => {
+		if (!token) {
+			setStatus("error");
+			setErrorMessage("No verification token provided.");
+			return;
+		}
+
+		const verify = async () => {
+			try {
+				const params = new URLSearchParams({ token });
+				const response = await fetch(`/api/auth/verify-email?${params.toString()}`, { redirect: "manual" });
+
+				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {
+					setStatus("success");
+					setTimeout(() => navigate({ to: callbackURL || "/" }), 2000);
+				} else {
+					const data = await response.json().catch(() => null);
+					setStatus("error");
+					setErrorMessage(data?.message || "Failed to verify email. The link may have expired.");
+				}
+			} catch {
+				setStatus("error");
+				setErrorMessage("An unexpected error occurred. Please try again.");
+			}
+		};
+
+		verify();
+	}, [token, callbackURL, navigate]);
+
+	return (
+		<div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
+			<div className="w-full max-w-md text-center">
+				{status === "loading" && (
+					<>
+						<div className="mx-auto mb-6 h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+						<h1 className="text-2xl font-semibold tracking-tight">Verifying your email</h1>
+						<p className="mt-2 text-muted-foreground">Please wait while we verify your email address.</p>
+					</>
+				)}
+
+				{status === "success" && (
+					<>
+						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								width="24"
+								height="24"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								className="text-green-600 dark:text-green-400"
+								role="img"
+							>
+								<title>Success</title>
+								<path d="M20 6 9 17l-5-5" />
+							</svg>
+						</div>
+						<h1 className="text-2xl font-semibold tracking-tight">Email verified</h1>
+						<p className="mt-2 text-muted-foreground">
+							Your email has been successfully verified. Redirecting&hellip;
+						</p>
+					</>
+				)}
+
+				{status === "error" && (
+					<>
+						<div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
+							<svg
+								xmlns="http://www.w3.org/2000/svg"
+								width="24"
+								height="24"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="2"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								className="text-red-600 dark:text-red-400"
+								role="img"
+							>
+								<title>Error</title>
+								<circle cx="12" cy="12" r="10" />
+								<line x1="15" y1="9" x2="9" y2="15" />
+								<line x1="9" y1="9" x2="15" y2="15" />
+							</svg>
+						</div>
+						<h1 className="text-2xl font-semibold tracking-tight">Verification failed</h1>
+						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
+						<Link
+							to="/login"
+							className="mt-6 inline-block text-sm text-primary underline underline-offset-4 hover:no-underline"
+						>
+							Back to login
+						</Link>
+					</>
+				)}
+			</div>
+		</div>
+	);
+}

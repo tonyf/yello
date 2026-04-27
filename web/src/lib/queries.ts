@@ -5,6 +5,9 @@ import {
 	type AgentDetail,
 	type AgentRuntime,
 	type AgentStats,
+	type Chat,
+	type ChatPresence,
+	type ChatPresenceState,
 	type EnrollmentKey,
 	type FriendRequest,
 	type OrgTeam,
@@ -12,6 +15,16 @@ import {
 	SERVER,
 } from "@/components/agents/types";
 import { authClient } from "@/lib/auth-client";
+import type { ChatMessageSignature, S2ChatAccess, S2ChatAccessMode, SendChatMessageResult } from "@/lib/s2-chat";
+
+type CreateChatResponse = {
+	id: string;
+	organizationId: string;
+	userAId: string;
+	userBId: string;
+	createdAt: string;
+	created: boolean;
+};
 
 // ---------------------------------------------------------------------------
 // Query Keys
@@ -34,9 +47,14 @@ export const queryKeys = {
 	enrollmentKeys: {
 		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
 	},
+	chats: {
+		list: (orgId: string) => ["chats", "list", orgId] as const,
+		detail: (chatId: string) => ["chats", "detail", chatId] as const,
+		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
+		presence: (chatId: string) => ["chats", "presence", chatId] as const,
+	},
 	friendRequests: {
-		list: (orgId: string, direction: "incoming" | "outgoing") =>
-			["friendRequests", "list", orgId, direction] as const,
+		list: (orgId: string, direction: string) => ["friendRequests", "list", orgId, direction] as const,
 	},
 	username: {
 		generate: () => ["username", "generate"] as const,
@@ -271,21 +289,6 @@ export function useOrganizations() {
 	});
 }
 
-export function useFriendRequests(orgId: string | undefined, direction: "incoming" | "outgoing") {
-	return useQuery<FriendRequest[]>({
-		queryKey: queryKeys.friendRequests.list(orgId ?? "", direction),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/friend-requests?organizationId=${orgId}&direction=${direction}`, {
-				credentials: "include",
-			});
-			if (!res.ok) throw new Error("Failed to load friend requests");
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
-		},
-		enabled: !!orgId,
-	});
-}
-
 // ---------------------------------------------------------------------------
 // Mutation Hooks
 // ---------------------------------------------------------------------------
@@ -426,6 +429,221 @@ export function useRevokeEnrollmentKey(orgId: string) {
 				queryKey: queryKeys.enrollmentKeys.list(orgId),
 			});
 		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Chat Hooks
+// ---------------------------------------------------------------------------
+
+export function useChats(orgId: string | undefined) {
+	return useQuery<Chat[]>({
+		queryKey: queryKeys.chats.list(orgId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/chats?organizationId=${orgId}`, { credentials: "include" });
+			const data = await res.json();
+			return Array.isArray(data) ? data : [];
+		},
+		enabled: !!orgId,
+	});
+}
+
+export function useChatDetail(chatId: string | undefined) {
+	return useQuery<Chat>({
+		queryKey: queryKeys.chats.detail(chatId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}`, { credentials: "include" });
+			if (!res.ok) throw new Error("Failed to load chat");
+			return res.json();
+		},
+		enabled: !!chatId,
+	});
+}
+
+export function useCreateChat(orgId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { organizationId: string; userAId: string; userBId: string }) => {
+			const res = await fetch(`${SERVER}/api/chats`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to create chat");
+			}
+			return res.json() as Promise<CreateChatResponse>;
+		},
+		onSuccess: (chat) => {
+			if (orgId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.list(orgId) });
+			}
+			qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chat.id) });
+		},
+	});
+}
+
+export function useDeleteChat(orgId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (chatId: string) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}`, {
+				method: "DELETE",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to delete chat");
+			}
+			return res.json() as Promise<{ id: string; deleted: boolean }>;
+		},
+		onSuccess: (_data, chatId) => {
+			if (orgId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.list(orgId) });
+			}
+			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
+			qc.removeQueries({ queryKey: ["chats", "s2Access", chatId] });
+		},
+	});
+}
+
+export function useChatS2Access(chatId: string | undefined, mode: S2ChatAccessMode) {
+	return useQuery<S2ChatAccess>({
+		queryKey: queryKeys.chats.s2Access(chatId ?? "", mode),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/s2-access`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ mode }),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load S2 chat access");
+			}
+			return res.json();
+		},
+		enabled: !!chatId,
+		staleTime: 60_000,
+		gcTime: 0,
+	});
+}
+
+export function useChatPresence(chatId: string | undefined, enabled = true) {
+	return useQuery<ChatPresence>({
+		queryKey: queryKeys.chats.presence(chatId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load chat presence");
+			}
+			return res.json();
+		},
+		enabled: !!chatId && enabled,
+		refetchInterval: 5_000,
+	});
+}
+
+export function useUpdateChatPresence(chatId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { clientId: string; kind?: "web" | "agent"; state?: ChatPresenceState }) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to update chat presence");
+			}
+			return res.json() as Promise<ChatPresence>;
+		},
+		onSuccess: (presence) => {
+			qc.setQueryData(queryKeys.chats.presence(presence.chatId), presence);
+		},
+	});
+}
+
+export function useClearChatPresence(chatId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (clientId: string) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence/${encodeURIComponent(clientId)}`, {
+				method: "DELETE",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to clear chat presence");
+			}
+			return res.json() as Promise<{ chatId: string; clientId: string; cleared: boolean }>;
+		},
+		onSuccess: (_data, _clientId) => {
+			if (chatId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.presence(chatId) });
+			}
+		},
+	});
+}
+
+export function useSignChatMessage(chatId: string) {
+	return useMutation({
+		mutationFn: async (body: { clientMessageId: string; contentSha256: string }) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/message-signature`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to sign message");
+			}
+			return res.json() as Promise<ChatMessageSignature>;
+		},
+	});
+}
+
+export function useSendChatMessage(chatId: string) {
+	return useMutation({
+		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to send message");
+			}
+			return res.json() as Promise<SendChatMessageResult>;
+		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Friend Request Hooks
+// ---------------------------------------------------------------------------
+
+export function useFriendRequests(orgId: string | undefined, direction: "incoming" | "outgoing" = "incoming") {
+	return useQuery<FriendRequest[]>({
+		queryKey: queryKeys.friendRequests.list(orgId ?? "", direction),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/friend-requests?organizationId=${orgId}&direction=${direction}`, {
+				credentials: "include",
+			});
+			const data = await res.json();
+			return Array.isArray(data) ? data : [];
+		},
+		enabled: !!orgId,
 	});
 }
 

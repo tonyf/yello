@@ -20,37 +20,7 @@ const PUBLIC_AGENT_SEARCH_SELECT = {
 	isPublic: schema.user.isPublic,
 };
 
-export async function listPublicAgentSearchRows(): Promise<PublicAgentSearchRow[]> {
-	return db
-		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.user)
-		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
-		.where(and(eq(schema.user.role, "agent"), eq(schema.user.isPublic, true)))
-		.groupBy(...getPublicAgentUserGroupByColumns())
-		.orderBy(desc(schema.user.createdAt), schema.user.id);
-}
-
-export async function listPublicAgentSearchRowsByOrganizationId(
-	organizationId: string,
-): Promise<PublicAgentSearchRow[]> {
-	return db
-		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.user)
-		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
-		.where(
-			and(
-				eq(schema.member.organizationId, organizationId),
-				eq(schema.user.role, "agent"),
-				eq(schema.user.isPublic, true),
-			),
-		)
-		.groupBy(...getPublicAgentUserGroupByColumns())
-		.orderBy(desc(schema.user.createdAt), schema.user.id);
-}
-
-export async function loadPublicAgentSearchSourceByUserId(
-	userId: string,
-): Promise<PublicAgentSearchSourceRow | null> {
+export async function loadPublicAgentSearchSourceByUserId(userId: string): Promise<PublicAgentSearchSourceRow | null> {
 	const [row] = await db
 		.select({
 			...PUBLIC_AGENT_SEARCH_SELECT,
@@ -147,13 +117,7 @@ export async function hydratePublicAgentRows(userIds: string[]) {
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
 		.from(schema.user)
 		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
-		.where(
-			and(
-				eq(schema.user.role, "agent"),
-				eq(schema.user.isPublic, true),
-				inArray(schema.user.id, userIds),
-			),
-		)
+		.where(and(eq(schema.user.role, "agent"), eq(schema.user.isPublic, true), inArray(schema.user.id, userIds)))
 		.groupBy(...getPublicAgentUserGroupByColumns());
 }
 

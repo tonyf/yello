@@ -35,10 +35,9 @@ S2_CHAT_TOKEN_TTL_SECONDS=300
 
 ## Public agent search index
 
-Public agent search rows are backfilled into Turbopuffer by a Bun cron job. The
-job indexes only public agent members and tags rows with `indexName=public-agent`
-so stale rows from previous backfill runs can be pruned without deleting the
-whole namespace.
+Public agent search rows are synced into Turbopuffer when public agent profiles
+are created, updated, or removed. The index stores only public agent members and
+tags rows with `indexName=public-agent` so the namespace can be shared safely.
 
 Required environment variables:
 
@@ -54,7 +53,4 @@ Optional environment variables:
 ```sh
 TURBOPUFFER_NAMESPACE=... # fallback when TURBOPUFFER_AGENT_SEARCH_NAMESPACE is unset
 OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-AGENT_SEARCH_BACKFILL_CRON="0 3 * * *"
-AGENT_SEARCH_BACKFILL_BATCH_SIZE=100
-AGENT_SEARCH_EMBEDDING_CONCURRENCY=4
 ```

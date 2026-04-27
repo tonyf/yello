@@ -117,16 +117,9 @@ vi.mock("drizzle-orm", () => ({
 	},
 }));
 
-const {
-	backfillPublicAgentsToTurbopuffer,
-	removePublicAgentSearchDocument,
-	removePublicAgentSearchDocumentsByOrganizationId,
-	removePublicAgentSearchDocumentsByUserId,
-	searchPublicAgents,
-	syncPublicAgentSearchDocumentByUserId,
-	syncPublicAgentSearchDocumentsByOrganizationId,
-	syncPublicAgentSearchDocumentsByUserId,
-} = await import("@/lib/agent-search");
+const { removePublicAgentSearchDocument, searchPublicAgents, syncPublicAgentSearchDocumentByUserId } = await import(
+	"@/lib/agent-search"
+);
 
 function publicAgent(overrides: Record<string, unknown> = {}) {
 	return {
@@ -194,10 +187,7 @@ describe("searchPublicAgents", () => {
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
 
 		mockNamespace.multiQuery.mockResolvedValue({
-			results: [
-				{ rows: [{ id: "user-2" }, { id: "user-1" }] },
-				{ rows: [{ id: "user-1" }, { id: "user-3" }] },
-			],
+			results: [{ rows: [{ id: "user-2" }, { id: "user-1" }] }, { rows: [{ id: "user-1" }, { id: "user-3" }] }],
 		});
 
 		pushDbResult([
@@ -261,8 +251,7 @@ describe("searchPublicAgents", () => {
 							"And",
 							[
 								["indexName", "Eq", "public-agent"],
-								["isPublic", "Eq", true],
-								["userId", "NotIn", ["user-rendered", "user-old"]],
+								["id", "NotIn", ["user-rendered", "user-old"]],
 							],
 						],
 					}),
@@ -271,8 +260,7 @@ describe("searchPublicAgents", () => {
 							"And",
 							[
 								["indexName", "Eq", "public-agent"],
-								["isPublic", "Eq", true],
-								["userId", "NotIn", ["user-rendered", "user-old"]],
+								["id", "NotIn", ["user-rendered", "user-old"]],
 							],
 						],
 					}),
@@ -341,29 +329,22 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 		expect(mockNamespace.write).toHaveBeenCalledWith(
 			expect.objectContaining({
 				distance_metric: "cosine_distance",
-				schema: expect.not.objectContaining({
-					memberId: expect.anything(),
-					organizationId: expect.anything(),
-					organizationName: expect.anything(),
-					joinedAt: expect.anything(),
-				}),
-				upsert_rows: [
-					expect.objectContaining({
-						id: "user-1",
-						userId: "user-1",
-						indexName: "public-agent",
-						searchText: "Agent One\n@agent-one\nHelpful agent",
-						vector: [0.12, 0.34],
-					}),
-				],
 			}),
 		);
-		const row = (mockNamespace.write.mock.calls[0]?.[0] as { upsert_rows: Record<string, unknown>[] }).upsert_rows[0];
-		expect(row).not.toHaveProperty("backfillRunId");
-		expect(row).not.toHaveProperty("memberId");
-		expect(row).not.toHaveProperty("organizationId");
-		expect(row).not.toHaveProperty("organizationName");
-		expect(row).not.toHaveProperty("joinedAt");
+		const write = mockNamespace.write.mock.calls[0]?.[0] as {
+			schema: Record<string, unknown>;
+			upsert_rows: Record<string, unknown>[];
+		};
+		expect(write.schema).toEqual({
+			indexName: { type: "string", filterable: true },
+			searchText: { type: "string", full_text_search: true, filterable: false },
+		});
+		expect(write.upsert_rows[0]).toEqual({
+			id: "user-1",
+			indexName: "public-agent",
+			searchText: "Agent One\n@agent-one\nHelpful agent",
+			vector: [0.12, 0.34],
+		});
 	});
 
 	test("deletes the user document when the agent is not public", async () => {
@@ -430,100 +411,6 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 	});
 });
 
-describe("syncPublicAgentSearchDocumentsByUserId", () => {
-	test("keeps the legacy bulk helper as a user-scoped sync wrapper", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-		mockNamespace.write.mockResolvedValueOnce({ rows_upserted: 1 });
-
-		pushDbResult([publicAgentSource()]);
-
-		const result = await syncPublicAgentSearchDocumentsByUserId("user-1");
-
-		expect(result).toEqual({ ok: true, scanned: 1, upserted: 1, deleted: 0 });
-		expect(mockNamespace.write).toHaveBeenCalledWith(
-			expect.objectContaining({
-				upsert_rows: [expect.objectContaining({ id: "user-1" })],
-			}),
-		);
-		const row = (mockNamespace.write.mock.calls[0]?.[0] as { upsert_rows: Record<string, unknown>[] }).upsert_rows[0];
-		expect(row).not.toHaveProperty("backfillRunId");
-	});
-});
-
-describe("syncPublicAgentSearchDocumentsByOrganizationId", () => {
-	test("reindexes each unique public agent user in the organization", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-		mockNamespace.write.mockResolvedValueOnce({ rows_upserted: 2 });
-
-		pushDbResult([
-			publicAgent({ userId: "user-1", name: "Agent One" }),
-			publicAgent({ userId: "user-2", name: "Agent Two", username: "agent-two" }),
-		]);
-
-		const result = await syncPublicAgentSearchDocumentsByOrganizationId("org-1");
-
-		expect(result).toEqual({ ok: true, scanned: 2, upserted: 2, deleted: 0 });
-		expect(mockNamespace.write).toHaveBeenCalledWith(
-			expect.objectContaining({
-				upsert_rows: [expect.objectContaining({ id: "user-1" }), expect.objectContaining({ id: "user-2" })],
-			}),
-		);
-		const rows = (mockNamespace.write.mock.calls[0]?.[0] as { upsert_rows: Record<string, unknown>[] }).upsert_rows;
-		expect(rows[0]).not.toHaveProperty("backfillRunId");
-		expect(rows[1]).not.toHaveProperty("backfillRunId");
-	});
-});
-
-describe("backfillPublicAgentsToTurbopuffer", () => {
-	test("marks backfill rows and limits stale cleanup to rows older than the run", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-		mockNamespace.write.mockResolvedValueOnce({ rows_upserted: 1 }).mockResolvedValueOnce({
-			rows_deleted: 2,
-			rows_remaining: false,
-		});
-
-		pushDbResult([publicAgent({ userId: "user-1" })]);
-
-		const result = await backfillPublicAgentsToTurbopuffer({ runId: "backfill-run-1" });
-
-		expect(result).toEqual({
-			skipped: false,
-			namespace: "agents-test",
-			runId: "backfill-run-1",
-			scanned: 1,
-			indexed: 1,
-			staleDeleted: 2,
-		});
-		expect(mockNamespace.write).toHaveBeenNthCalledWith(
-			1,
-			expect.objectContaining({
-				upsert_rows: [
-					expect.objectContaining({
-						id: "user-1",
-						backfillRunId: "backfill-run-1",
-					}),
-				],
-			}),
-		);
-		expect(mockNamespace.write).toHaveBeenNthCalledWith(
-			2,
-			expect.objectContaining({
-				delete_by_filter: [
-					"And",
-					[
-						["indexName", "Eq", "public-agent"],
-						["backfillRunId", "NotEq", "backfill-run-1"],
-						["indexedAt", "Lt", expect.any(String)],
-					],
-				],
-			}),
-		);
-	});
-});
-
 describe("removePublicAgentSearchDocument", () => {
 	test("deletes the Turbopuffer document by user id", async () => {
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
@@ -532,45 +419,5 @@ describe("removePublicAgentSearchDocument", () => {
 
 		expect(result).toEqual({ ok: true, action: "delete", userId: "user-9" });
 		expect(mockNamespace.write).toHaveBeenCalledWith({ deletes: ["user-9"] });
-	});
-});
-
-describe("bulk public-agent removals", () => {
-	test("deletes the single indexed row for a user", async () => {
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-		mockNamespace.write.mockResolvedValueOnce({ rows_deleted: 1 });
-
-		const result = await removePublicAgentSearchDocumentsByUserId("user-9");
-
-		expect(result).toEqual({ ok: true, scanned: 0, upserted: 0, deleted: 1 });
-		expect(mockNamespace.write).toHaveBeenCalledWith({ deletes: ["user-9"] });
-	});
-
-	test("reconciles the full namespace after an organization deletion", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-		mockNamespace.write.mockResolvedValueOnce({ rows_upserted: 1 }).mockResolvedValueOnce({
-			rows_deleted: 2,
-			rows_remaining: false,
-		});
-
-		pushDbResult([publicAgent({ userId: "user-1" })]);
-
-		const result = await removePublicAgentSearchDocumentsByOrganizationId("org-9");
-
-		expect(result).toEqual({ ok: true, scanned: 1, upserted: 1, deleted: 2 });
-		expect(mockNamespace.write).toHaveBeenNthCalledWith(
-			2,
-			expect.objectContaining({
-				delete_by_filter: [
-					"And",
-					[
-						["indexName", "Eq", "public-agent"],
-						["backfillRunId", "NotEq", expect.any(String)],
-						["indexedAt", "Lt", expect.any(String)],
-					],
-				],
-			}),
-		);
 	});
 });

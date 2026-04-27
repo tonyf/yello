@@ -8,11 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import {
-	backfillPublicAgentsToTurbopuffer,
-	removePublicAgentSearchDocument,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/agent-search";
+import { removePublicAgentSearchDocument, syncPublicAgentSearchDocumentByUserId } from "@/lib/agent-search";
 import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/agent-search-sync-policy";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
 import { generateUniqueUsername } from "@/lib/username";
@@ -449,11 +445,6 @@ export const auth = betterAuth({
 				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
 					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
 						await syncPublicAgentSearchDocumentByUserId(member.userId);
-					}
-				},
-				afterDeleteOrganization: async ({ organization }) => {
-					if (organization) {
-						await backfillPublicAgentsToTurbopuffer();
 					}
 				},
 			},

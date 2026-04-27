@@ -1,5 +1,4 @@
 import "dotenv/config";
-import "@/cron";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import api from "@/api/index";

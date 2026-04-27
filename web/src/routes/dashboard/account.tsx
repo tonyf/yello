@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { useTheme } from "@/components/ui/theme-provider";
@@ -28,6 +28,7 @@ export const Route = createFileRoute("/dashboard/account")({
 
 function AccountPage() {
 	const { session } = Route.useRouteContext();
+	const router = useRouter();
 	const user = session.user;
 
 	const [name, setName] = useState(user.name);
@@ -46,11 +47,11 @@ function AccountPage() {
 
 		if (error) {
 			toast.error(error.message ?? "Failed to update name");
-			return;
+			return
 		}
 
-		toast.success("Name updated");
-		Route.router?.invalidate();
+	toast.success("Name updated");
+	router.invalidate();
 	}
 
 	async function handleDeleteAccount() {
@@ -190,7 +191,7 @@ function AccountPage() {
 				</Card>
 			</div>
 		</div>
-	);
+	)
 }
 
 const THEME_OPTIONS = [
@@ -231,5 +232,5 @@ function ThemeCard() {
 				</div>
 			</CardContent>
 		</Card>
-	);
+	)
 }

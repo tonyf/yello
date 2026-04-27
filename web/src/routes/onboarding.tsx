@@ -12,7 +12,7 @@ export const Route = createFileRoute("/onboarding")({
 	beforeLoad: async () => {
 		const session = await authClient.getSession();
 		if (!session.data) {
-			throw redirect({ to: "/login" });
+			throw redirect({ to: "/sign-in" });
 		}
 
 		const { data: organizations } = await authClient.organization.list();
@@ -79,8 +79,8 @@ function OnboardingPage() {
 					</div>
 					<h1 className="text-2xl font-semibold tracking-tight">Welcome, {firstName}!</h1>
 					<p className="text-sm text-muted-foreground">
-						Create your first organization to get started. Organizations let you manage projects and collaborate
-						with your team.
+					Create your first organization to get started. Organizations let you collaborate
+					with your team.
 					</p>
 				</div>
 

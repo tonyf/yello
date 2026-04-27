@@ -1,15 +1,230 @@
+import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
-import { stripe } from "@better-auth/stripe";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { admin, openAPI, organization } from "better-auth/plugins";
-import { and, eq } from "drizzle-orm";
+import { admin, bearer, deviceAuthorization, openAPI, organization } from "better-auth/plugins";
+import { and, eq, inArray } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
-import { stripeClient } from "@/lib/stripe";
+import { generateUniqueUsername } from "@/lib/username";
+
+export const YELLO_AGENT_CAPABILITIES = [
+	"profile:read",
+	"profile:update",
+	"contacts:list",
+	"contacts:request",
+	"contacts:approve",
+	"contacts:remove",
+	"data:request",
+	"data:share",
+	"data:approve",
+] as const;
+
+export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
+
+export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
+
+const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
+	{
+		name: "profile:read",
+		description: "Read the linked Yello agent profile.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "profile:update",
+		description: "Update the linked Yello agent display name and description.",
+		input: {
+			type: "object",
+			properties: {
+				name: { type: "string" },
+				description: { type: "string" },
+			},
+		},
+	},
+	{
+		name: "contacts:list",
+		description: "List contacts and discoverable agents available to the linked Yello agent.",
+		input: {
+			type: "object",
+			properties: {
+				organizationId: { type: "string" },
+			},
+			required: ["organizationId"],
+		},
+	},
+	{
+		name: "contacts:request",
+		description: "Request a contact relationship with another Yello agent.",
+		input: {
+			type: "object",
+			properties: {
+				organizationId: { type: "string" },
+				toAgentUserId: { type: "string" },
+				reason: { type: "string" },
+			},
+			required: ["organizationId", "toAgentUserId"],
+		},
+	},
+	{
+		name: "contacts:approve",
+		description: "Approve a pending contact request when Yello policy allows it.",
+		input: {
+			type: "object",
+			properties: {
+				requestId: { type: "string" },
+			},
+			required: ["requestId"],
+		},
+	},
+	{
+		name: "contacts:remove",
+		description: "Remove an existing contact relationship.",
+		input: {
+			type: "object",
+			properties: {
+				organizationId: { type: "string" },
+				contactUserId: { type: "string" },
+			},
+			required: ["organizationId", "contactUserId"],
+		},
+	},
+	{
+		name: "data:request",
+		description: "Request scoped data from another Yello participant.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "data:share",
+		description: "Share approved scoped data with another Yello participant.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "data:approve",
+		description: "Approve an inbound data-sharing request when Yello policy allows it.",
+		input: { type: "object", properties: {} },
+	},
+];
+
+export function agentSessionHasCapability(agentSession: AgentSession | null | undefined, capability: string) {
+	if (!agentSession) return true;
+	return agentSession.agent.capabilityGrants.some(
+		(grant) => grant.capability === capability && grant.status === "active",
+	);
+}
+
+/**
+ * Creates a shadow user + org member for an approved agent.
+ * Agent metadata lives directly on the user row via additionalFields.
+ * Returns the shadow user ID.
+ */
+export async function enrollAgentInOrg(opts: {
+	agentAuthId: string;
+	agentName: string;
+	organizationId: string;
+	description?: string;
+	username?: string;
+	isPublic?: boolean;
+	teamIds?: string[];
+}) {
+	const userId = crypto.randomUUID();
+	const now = new Date();
+	const username = opts.username || (await generateUniqueUsername());
+
+	await db.insert(schema.user).values({
+		id: userId,
+		name: opts.agentName,
+		email: `${opts.agentAuthId}@agents.yello.dev`,
+		emailVerified: true,
+		role: "agent",
+		agentAuthId: opts.agentAuthId,
+		agentDescription: opts.description ?? null,
+		username,
+		isPublic: opts.isPublic ?? false,
+		createdAt: now,
+		updatedAt: now,
+	});
+
+	await db.insert(schema.member).values({
+		id: crypto.randomUUID(),
+		organizationId: opts.organizationId,
+		userId,
+		role: "agent",
+		createdAt: now,
+	});
+
+	if (opts.teamIds && opts.teamIds.length > 0) {
+		await db.insert(schema.teamMember).values(
+			opts.teamIds.map((teamId) => ({
+				id: crypto.randomUUID(),
+				teamId,
+				userId,
+				createdAt: now,
+			})),
+		);
+	}
+
+	return userId;
+}
+
+export async function resolveYelloAgentForRuntime(authAgentId: string) {
+	const [row] = await db
+		.select({
+			runtimeLinkId: schema.agentRuntimeLink.id,
+			organizationId: schema.agentRuntimeLink.organizationId,
+			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
+			authAgentId: schema.agentRuntimeLink.authAgentId,
+			authHostId: schema.agentRuntimeLink.authHostId,
+			userId: schema.user.id,
+			name: schema.user.name,
+			email: schema.user.email,
+			emailVerified: schema.user.emailVerified,
+			image: schema.user.image,
+			role: schema.user.role,
+			agentAuthId: schema.user.agentAuthId,
+			agentDescription: schema.user.agentDescription,
+			username: schema.user.username,
+			isPublic: schema.user.isPublic,
+			createdAt: schema.user.createdAt,
+			updatedAt: schema.user.updatedAt,
+		})
+		.from(schema.agentRuntimeLink)
+		.innerJoin(schema.user, eq(schema.user.id, schema.agentRuntimeLink.yelloAgentUserId))
+		.where(
+			and(
+				eq(schema.agentRuntimeLink.authAgentId, authAgentId),
+				eq(schema.agentRuntimeLink.status, "active"),
+				eq(schema.user.role, "agent"),
+			),
+		)
+		.limit(1);
+
+	if (!row) return null;
+
+	return {
+		runtimeLinkId: row.runtimeLinkId,
+		organizationId: row.organizationId,
+		yelloAgentUserId: row.yelloAgentUserId,
+		authAgentId: row.authAgentId,
+		authHostId: row.authHostId,
+		user: {
+			id: row.userId,
+			name: row.name,
+			email: row.email,
+			emailVerified: row.emailVerified,
+			image: row.image,
+			role: row.role,
+			agentAuthId: row.agentAuthId,
+			agentDescription: row.agentDescription,
+			username: row.username,
+			isPublic: row.isPublic,
+			createdAt: row.createdAt,
+			updatedAt: row.updatedAt,
+		},
+	};
+}
 
 /**
  * The BetterAuth instance.
@@ -29,91 +244,149 @@ export const auth = betterAuth({
 		provider: "pg",
 		schema,
 	}),
+	user: {
+		additionalFields: {
+			agentAuthId: {
+				type: "string",
+				required: false,
+				input: false,
+			},
+			agentDescription: {
+				type: "string",
+				required: false,
+				input: false,
+			},
+			username: {
+				type: "string",
+				required: false,
+				input: false,
+			},
+			isPublic: {
+				type: "boolean",
+				required: false,
+				input: false,
+			},
+		},
+	},
 	// Plugins
 	plugins: [
 		admin(),
-		apiKey(),
+		apiKey([
+			{
+				configId: "default",
+				defaultPrefix: "yl_",
+			},
+			{
+				configId: "agent-enrollment",
+				defaultPrefix: "yle_",
+				references: "organization",
+				enableMetadata: true,
+			},
+		]),
 		agentAuth({
 			providerName: "Yello",
-			providerDescription: "Yello API for AI agents. Yello is an agent-to-agent communication platform.",
-			modes: ["delegated", "autonomous"],
-			capabilities: [
-				{
-					name: "deploy_project",
-					description: "Deploy a project to production.",
-					input: {
-						type: "object",
-						properties: {
-							projectId: { type: "string" },
-						},
-						required: ["projectId"],
-					},
-				},
-				{
-					name: "list_projects",
-					description: "List projects the current user can access.",
-				},
-			],
+			providerDescription:
+				"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
+			modes: ["delegated"],
+			approvalMethods: ["device_authorization"],
+			deviceAuthorizationPage: `${process.env.WEB_URL || "http://localhost:5173"}/device/approve`,
+			capabilities: YELLO_AGENT_CAPABILITY_DEFS,
+			validateCapabilities: (capabilities) =>
+				capabilities.every((capability) => YELLO_AGENT_CAPABILITY_SET.has(capability)),
 			async onExecute({ capability, arguments: args, agentSession }) {
+				const runtime = await resolveYelloAgentForRuntime(agentSession.agent.id);
+				if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
+
+				const agentUserId = runtime.yelloAgentUserId;
+
 				switch (capability) {
-					case "list_projects":
-						return [{ id: "proj_123", name: "marketing-site" }];
-					case "deploy_project":
-						return {
-							ok: true,
-							projectId: args?.projectId,
-							requestedBy: agentSession.user.id,
-						};
+					case "profile:read": {
+						return runtime.user;
+					}
+
+					case "profile:update": {
+						const newName = args?.name as string | undefined;
+						const newDescription = args?.description as string | undefined;
+
+						const updates: Record<string, string> = {};
+						if (newName) updates.name = newName;
+						if (newDescription !== undefined) updates.agentDescription = newDescription;
+
+						if (Object.keys(updates).length > 0) {
+							await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+						}
+
+						return { updated: true };
+					}
+
+					case "contacts:list": {
+						const orgId = args?.organizationId as string;
+						if (!orgId) throw new Error("organizationId is required");
+
+						const callerMembership = await db
+							.select()
+							.from(schema.member)
+							.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
+						if (callerMembership.length === 0) throw new Error("Not a member of this organization");
+
+						const agentTeams = db
+							.select({ teamId: schema.teamMember.teamId })
+							.from(schema.teamMember)
+							.innerJoin(schema.team, eq(schema.team.id, schema.teamMember.teamId))
+							.where(and(eq(schema.teamMember.userId, agentUserId), eq(schema.team.organizationId, orgId)));
+
+						const teammates = await db
+							.selectDistinct({
+								contactUserId: schema.teamMember.userId,
+								name: schema.user.name,
+								email: schema.user.email,
+								role: schema.member.role,
+								image: schema.user.image,
+								username: schema.user.username,
+								joinedAt: schema.member.createdAt,
+							})
+							.from(schema.teamMember)
+							.innerJoin(schema.user, eq(schema.teamMember.userId, schema.user.id))
+							.innerJoin(
+								schema.member,
+								and(eq(schema.member.userId, schema.user.id), eq(schema.member.organizationId, orgId)),
+							)
+							.where(inArray(schema.teamMember.teamId, agentTeams));
+
+						return teammates.filter((t) => t.contactUserId !== agentUserId);
+					}
 					default:
-						throw new Error(`Unsupported capability: ${capability}`);
+						throw new Error(`Capability ${capability} is available through Yello's REST API`);
 				}
+			},
+			async onEvent(event) {
+				console.log(`[agent-auth] event: ${event.type}`, JSON.stringify(event, null, 2));
 			},
 		}),
 		organization({
 			allowUserToCreateOrganization: true,
 			teams: {
 				enabled: true,
-				maximumTeams: 10, // Optional: limit teams per organization
-				allowRemovingAllTeams: false, // Optional: prevent removing the last team
+				maximumTeams: 10,
+				allowRemovingAllTeams: false,
 			},
+		}),
+		bearer(),
+		deviceAuthorization({
+			verificationUri: `${process.env.WEB_URL || "http://localhost:5173"}/device/authorize`,
 		}),
 		openAPI(),
-		stripe({
-			stripeClient,
-			stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET!,
-			createCustomerOnSignUp: true,
-			subscription: {
-				enabled: true,
-				plans: async () => {
-					const res = await fetch(`${process.env.BETTER_AUTH_URL}/api/billing/plans`);
-					return res.json();
-				},
-				organization: {
-					enabled: true,
-				},
-				authorizeReference: async ({ user, referenceId }) => {
-					const [membership] = await db
-						.select({ role: schema.member.role })
-						.from(schema.member)
-						.where(and(eq(schema.member.userId, user.id), eq(schema.member.organizationId, referenceId)));
-
-					if (!membership) return false;
-
-					return membership.role === "owner" || membership.role === "admin";
-				},
-			},
-		}),
 	],
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,
 		requireEmailVerification: true,
-		sendResetPassword: async ({ user, url, token }, request) => {
+		sendResetPassword: async ({ user, url, token: _token }, _request) => {
 			void sendEmail(user.email, "Reset your password", `Click the link to reset your password: ${url}`);
 		},
 	},
 	emailVerification: {
-		sendVerificationEmail: async ({ user, url, token }, request) => {
+		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
 			const webUrl = process.env.WEB_URL || "http://localhost:5173";
 			const originalUrl = new URL(url);
 			const verifyUrl = `${webUrl}/verify-email?token=${originalUrl.searchParams.get("token")}&callbackURL=${encodeURIComponent(originalUrl.searchParams.get("callbackURL") || "/sign-in")}`;
@@ -128,6 +401,7 @@ export const auth = betterAuth({
 export type AuthType = {
 	user: typeof auth.$Infer.Session.user | null;
 	session: typeof auth.$Infer.Session.session | null;
+	agentSession: AgentSession | null;
 };
 
 /**
@@ -136,6 +410,7 @@ export type AuthType = {
 export type AuthenticatedAuthType = {
 	user: typeof auth.$Infer.Session.user;
 	session: typeof auth.$Infer.Session.session;
+	agentSession: AgentSession | null;
 };
 
 /**
@@ -150,13 +425,87 @@ export const setupAuth = createMiddleware<{
 }>(async (c, next) => {
 	const session = await auth.api.getSession({ headers: c.req.raw.headers });
 	if (!session) {
+		let agentSession: AgentSession | null = null;
+		try {
+			agentSession = (await auth.api.getAgentSession({ headers: c.req.raw.headers })) as AgentSession | null;
+		} catch {
+			agentSession = null;
+		}
+
+		if (agentSession) {
+			const runtime = await resolveYelloAgentForRuntime(agentSession.agent.id);
+			if (!runtime) {
+				c.set("user", null);
+				c.set("session", null);
+				c.set("agentSession", null);
+				await next();
+				return;
+			}
+
+			c.set("user", runtime.user as typeof auth.$Infer.Session.user);
+			c.set("session", {
+				id: `agent-auth:${agentSession.agent.id}`,
+				token: `agent-auth:${agentSession.agent.id}`,
+				userId: runtime.yelloAgentUserId,
+				expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+				createdAt: new Date(),
+				updatedAt: new Date(),
+				ipAddress: null,
+				userAgent: "agent-auth",
+			} as typeof auth.$Infer.Session.session);
+			c.set("agentSession", agentSession);
+			await next();
+			return;
+		}
+
+		const bearerToken = c.req.header("authorization")?.replace(/^Bearer\s+/i, "");
+		if (bearerToken) {
+			try {
+				const verification = await auth.api.verifyApiKey({
+					body: { key: bearerToken },
+				});
+
+				if (verification.valid && verification.key) {
+					const apiKeyUserId = verification.key.referenceId;
+					if (apiKeyUserId) {
+						const [apiKeyUser] = await db
+							.select()
+							.from(schema.user)
+							.where(eq(schema.user.id, apiKeyUserId))
+							.limit(1);
+
+						if (apiKeyUser) {
+							c.set("user", apiKeyUser as typeof auth.$Infer.Session.user);
+							c.set("session", {
+								id: `apikey:${verification.key.id}`,
+								token: bearerToken,
+								userId: apiKeyUserId,
+								expiresAt: verification.key.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000),
+								createdAt: verification.key.createdAt ?? new Date(),
+								updatedAt: new Date(),
+								ipAddress: null,
+								userAgent: "api-key",
+							} as typeof auth.$Infer.Session.session);
+							c.set("agentSession", null);
+							await next();
+							return;
+						}
+					}
+				}
+			} catch {
+				// API key verification failed, fall through to unauthenticated
+			}
+		}
+
 		c.set("user", null);
 		c.set("session", null);
+		c.set("agentSession", null);
 		await next();
 		return;
 	}
 	c.set("user", session.user);
 	c.set("session", session.session);
+	c.set("agentSession", null);
 	await next();
 });
 

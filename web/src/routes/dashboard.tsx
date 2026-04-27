@@ -7,12 +7,19 @@ export const Route = createFileRoute("/dashboard")({
 	beforeLoad: async () => {
 		const session = await authClient.getSession();
 		if (!session.data) {
-			throw redirect({ to: "/login" });
+			throw redirect({ to: "/sign-in" });
 		}
 
 		const { data: organizations } = await authClient.organization.list();
 		if (!organizations || organizations.length === 0) {
 			throw redirect({ to: "/onboarding" });
+		}
+
+		const { data: activeOrg } = await authClient.organization.getFullOrganization();
+		if (!activeOrg) {
+			await authClient.organization.setActive({
+				organizationId: organizations[0].id,
+			});
 		}
 
 		return { session: session.data };
@@ -21,11 +28,9 @@ export const Route = createFileRoute("/dashboard")({
 });
 
 function DashboardLayout() {
-	const { session } = Route.useRouteContext();
-
 	return (
 		<SidebarProvider>
-			<AppSidebar user={session.user} />
+			<AppSidebar />
 			<SidebarInset>
 				<Outlet />
 			</SidebarInset>

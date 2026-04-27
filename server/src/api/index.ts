@@ -2,19 +2,20 @@ import { Hono } from "hono";
 import "dotenv/config";
 import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
+import agentRuntimes from "./agent-runtimes";
+import agents from "./agents";
 import auth from "./auth";
-import billing from "./billing";
+import enroll from "./enroll";
 import users from "./users";
-import webhook from "./webhook";
 
 const app = new Hono<{ Variables: AuthType }>({
 	strict: false,
 })
-	// Webhook must be mounted before setupAuth — Stripe needs the raw body
-	.route("/billing/webhook", webhook)
 	.use("*", setupAuth)
 	.route("/auth", auth)
-	.route("/billing", billing)
-	.route("/users", users);
+	.route("/users", users)
+	.route("/agents", agents)
+	.route("/agent-runtimes", agentRuntimes)
+	.route("/enroll", enroll);
 
 export default app;

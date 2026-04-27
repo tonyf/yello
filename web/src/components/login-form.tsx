@@ -1,5 +1,5 @@
-import { useState } from "react";
 import { useRouter } from "@tanstack/react-router";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -20,7 +20,6 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
 		setResendStatus("sending");
 		const { error } = await authClient.sendVerificationEmail({
 			email: lastEmail,
-			callbackURL: "/",
 		});
 		setResendStatus(error ? "idle" : "sent");
 	};
@@ -88,7 +87,10 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
 							<Field>
 								<div className="flex items-center">
 									<FieldLabel htmlFor="password">Password</FieldLabel>
-									<button type="button" className="ml-auto inline-block text-sm underline-offset-4 hover:underline">
+									<button
+										type="button"
+										className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
+									>
 										Forgot your password?
 									</button>
 								</div>
@@ -102,7 +104,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
 									Login with Google
 								</Button>
 								<FieldDescription className="text-center">
-									Don&apos;t have an account? <a href="/signup">Sign up</a>
+									Don&apos;t have an account? <a href="/sign-up">Sign up</a>
 								</FieldDescription>
 							</Field>
 						</FieldGroup>

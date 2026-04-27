@@ -1,4 +1,4 @@
-import { and, ilike, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, ilike, type SQL } from "drizzle-orm";
 import type { PgSelect } from "drizzle-orm/pg-core";
 import type { Context } from "hono";
 
@@ -55,7 +55,7 @@ export function buildPaginatedResponse<T>(
 	};
 }
 
-export function searchCondition(column: SQLWrapper, search: string | undefined): SQL | undefined {
+export function searchCondition(column: Parameters<typeof ilike>[0], search: string | undefined): SQL | undefined {
 	if (!search?.trim()) return undefined;
 	return ilike(column, `%${search.trim()}%`);
 }

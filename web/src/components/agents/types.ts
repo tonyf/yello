@@ -1,0 +1,134 @@
+export type Agent = {
+	memberId: string;
+	userId: string;
+	name: string;
+	role: string;
+	joinedAt: string;
+	agentAuthId: string | null;
+	description: string | null;
+	username: string | null;
+	isPublic: boolean | null;
+	teamCount: number;
+};
+
+export type AgentDetail = {
+	memberId: string;
+	userId: string;
+	organizationId: string;
+	organizationName: string;
+	name: string;
+	agentAuthId: string | null;
+	description: string | null;
+	username: string | null;
+	isPublic: boolean | null;
+	image: string | null;
+	joinedAt: string;
+	isAdmin: boolean;
+	teams: { teamId: string; teamName: string }[];
+	contacts: {
+		contactId: string;
+		contactUserId: string;
+		contactName: string;
+		contactImage: string | null;
+		addedAt: string;
+	}[];
+};
+
+export type OrgTeam = {
+	id: string;
+	name: string;
+};
+
+export type EnrollmentKey = {
+	id: string;
+	name: string | null;
+	start: string | null;
+	enabled: boolean | null;
+	expiresAt: string | null;
+	createdAt: string;
+};
+
+export type AgentStats = {
+	teamCount: number;
+	contactCount: number;
+	lastActiveAt: string | null;
+	memberSince: string | null;
+};
+
+export type AgentCapabilityItem = {
+	id: string;
+	capability: string;
+	status: string;
+	grantedByName: string | null;
+	expiresAt: string | null;
+};
+
+export type AgentCapabilitiesResponse = {
+	capabilities: AgentCapabilityItem[];
+	agentStatus: string | null;
+	agentMode: string | null;
+	lastUsedAt: string | null;
+};
+
+export type AgentRuntimeCapability = {
+	capability: string;
+	status: string;
+};
+
+export type AgentRuntime = {
+	id: string;
+	status: string;
+	createdAt: string;
+	revokedAt: string | null;
+	authAgentId: string;
+	authHostId: string;
+	runtimeName: string;
+	runtimeStatus: string;
+	runtimeMode: string;
+	lastUsedAt: string | null;
+	hostName: string | null;
+	capabilities: AgentRuntimeCapability[];
+};
+
+export type PendingAgentRuntime = {
+	runtime: {
+		authAgentId: string;
+		name: string;
+		status: string;
+		mode: string;
+		authHostId: string;
+		hostName: string | null;
+		hostStatus: string;
+	};
+	capabilities: {
+		id: string;
+		capability: string;
+		status: string;
+		reason: string | null;
+		constraints: string | null;
+	}[];
+	manageableAgents: {
+		memberId: string;
+		userId: string;
+		name: string;
+		username: string | null;
+		organizationId: string;
+		organizationName: string;
+	}[];
+};
+
+export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
+	month: "short",
+	day: "numeric",
+	year: "numeric",
+};
+
+export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
+
+export async function fetchGeneratedUsername(): Promise<string> {
+	const res = await fetch(`${SERVER}/api/agents/generate-username`, {
+		credentials: "include",
+	});
+	const data = await res.json();
+	return (data as { username: string }).username;
+}

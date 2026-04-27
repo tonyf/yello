@@ -107,7 +107,7 @@ function VerifyEmailPage() {
 						<h1 className="text-2xl font-semibold tracking-tight">Verification failed</h1>
 						<p className="mt-2 text-muted-foreground">{errorMessage}</p>
 						<Link
-							to="/login"
+							to="/sign-in"
 							className="mt-6 inline-block text-sm text-primary underline underline-offset-4 hover:no-underline"
 						>
 							Back to login

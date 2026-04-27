@@ -1,17 +1,18 @@
 import "dotenv/config";
 
+import { sValidator } from "@hono/standard-validator";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import { user as userTable } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
+import { validationHook } from "@/lib/validators";
+import { UserIdParam } from "@/schemas/users";
 
 const app = new Hono()
 	.use("*", requireAuth)
 	/**
 	 * GET / — List all users. Admin only.
-	 * @returns {Promise<Response>} - A promise that resolves to a JSON response containing the list of users.
-	 * @throws {Response} - 401 if the user is not an admin.
 	 */
 	.get("/", async (c) => {
 		const user = c.get("user");
@@ -24,29 +25,21 @@ const app = new Hono()
 	})
 	/**
 	 * GET /me — Return the authenticated user's profile.
-	 * @returns {Promise<Response>} - A promise that resolves to a JSON response containing the user's profile.
-	 * @throws {Response} - 401 if the user is not authenticated.
 	 */
 	.get("/me", async (c) => {
 		return c.json(c.get("user"));
 	})
 	/**
 	 * GET /:id — Return a user by ID. Restricted to admins and the user themselves.
-	 * @param {string} id - The ID of the user to retrieve.
-	 * @returns {Promise<Response>} - A promise that resolves to a JSON response containing the user's profile.
-	 * @throws {Response} - 401 if the user is not an admin or the target user is not the current user.
-	 * @throws {Response} - 404 if the user is not found.
 	 */
-	.get("/:id", async (c) => {
+	.get("/:id", sValidator("param", UserIdParam, validationHook), async (c) => {
+		const { id } = c.req.valid("param");
 		const user = c.get("user");
-		if (user.role !== "admin" && user.id !== c.req.param("id")) {
+		if (user.role !== "admin" && user.id !== id) {
 			return c.json({ error: "Unauthorized" }, 401);
 		}
 
-		const [target] = await db
-			.select()
-			.from(userTable)
-			.where(eq(userTable.id, c.req.param("id")));
+		const [target] = await db.select().from(userTable).where(eq(userTable.id, id));
 
 		if (!target) {
 			return c.json({ error: "User not found" }, 404);

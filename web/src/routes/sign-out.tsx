@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { authClient } from "@/lib/auth-client";
 
-export const Route = createFileRoute("/signout")({
+export const Route = createFileRoute("/sign-out")({
 	component: SignoutPage,
 });
 

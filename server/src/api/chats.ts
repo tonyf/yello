@@ -1,0 +1,576 @@
+import { sValidator } from "@hono/standard-validator";
+import { aliasedTable, and, eq, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import type { AuthenticatedAuthType } from "@/lib/auth";
+import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
+import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
+import {
+	appendChatMessage,
+	type ChatMessageRecordV1,
+	deleteS2ChatStream,
+	issueS2ChatAccessToken,
+	sha256Base64Url,
+	signChatMessage,
+} from "@/lib/s2-chat";
+import { validationHook } from "@/lib/validators";
+import {
+	ChatMessageSignatureBody,
+	ChatParams,
+	ChatPresenceBody,
+	ChatPresenceParams,
+	CreateChatBody,
+	CreateChatMessageBody,
+	ListChatsQuery,
+	S2ChatAccessBody,
+	UpdateReadCursorBody,
+} from "@/schemas/chats";
+
+const userB = aliasedTable(schema.user, "user_b");
+
+function isOrgInspector(role: string) {
+	return role === "owner" || role === "admin";
+}
+
+function isChatParticipant(chat: { userAId: string; userBId: string }, userId: string) {
+	return chat.userAId === userId || chat.userBId === userId;
+}
+
+function capabilityError(capability: string) {
+	return {
+		error: `Agent runtime requires ${capability}`,
+	};
+}
+
+async function getOrgMembership(userId: string, organizationId: string) {
+	const [membership] = await db
+		.select({ id: schema.member.id, role: schema.member.role })
+		.from(schema.member)
+		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)))
+		.limit(1);
+
+	return membership ?? null;
+}
+
+async function getChatDetail(chatId: string) {
+	const [row] = await db
+		.select({
+			id: schema.chat.id,
+			organizationId: schema.chat.organizationId,
+			userAId: schema.chat.userAId,
+			userBId: schema.chat.userBId,
+			createdAt: schema.chat.createdAt,
+			userAName: schema.user.name,
+			userAImage: schema.user.image,
+			userAUsername: schema.user.username,
+			userBName: userB.name,
+			userBImage: userB.image,
+			userBUsername: userB.username,
+		})
+		.from(schema.chat)
+		.innerJoin(schema.user, eq(schema.user.id, schema.chat.userAId))
+		.innerJoin(userB, eq(userB.id, schema.chat.userBId))
+		.where(eq(schema.chat.id, chatId))
+		.limit(1);
+
+	return row ?? null;
+}
+
+const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
+
+	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
+		const { organizationId: orgId } = c.req.valid("query");
+		const caller = c.get("user");
+		if (!agentSessionHasCapability(c.get("agentSession"), "chats:list")) {
+			return c.json(capabilityError("chats:list"), 403);
+		}
+		const callerMembership = await getOrgMembership(caller.id, orgId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const conditions = [eq(schema.chat.organizationId, orgId)];
+		if (!canInspectOrg) {
+			const participantCondition = or(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, caller.id));
+			if (participantCondition) {
+				conditions.push(participantCondition);
+			}
+		}
+
+		const chats = await db
+			.select({
+				id: schema.chat.id,
+				organizationId: schema.chat.organizationId,
+				userAId: schema.chat.userAId,
+				userBId: schema.chat.userBId,
+				createdAt: schema.chat.createdAt,
+				userAName: schema.user.name,
+				userAImage: schema.user.image,
+				userAUsername: schema.user.username,
+				userBName: userB.name,
+				userBImage: userB.image,
+				userBUsername: userB.username,
+				lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+			})
+			.from(schema.chat)
+			.innerJoin(schema.user, eq(schema.user.id, schema.chat.userAId))
+			.innerJoin(userB, eq(userB.id, schema.chat.userBId))
+			.leftJoin(
+				schema.chatReadCursor,
+				and(eq(schema.chatReadCursor.chatId, schema.chat.id), eq(schema.chatReadCursor.userId, caller.id)),
+			)
+			.where(and(...conditions))
+			.orderBy(schema.chat.createdAt);
+
+		return c.json(chats);
+	})
+
+	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
+		const { organizationId: orgId, userAId, userBId } = c.req.valid("json");
+		const caller = c.get("user");
+		if (!agentSessionHasCapability(c.get("agentSession"), "chats:create")) {
+			return c.json(capabilityError("chats:create"), 403);
+		}
+		const callerMembership = await getOrgMembership(caller.id, orgId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		if (userAId === userBId) {
+			return c.json({ error: "Cannot create a chat with yourself" }, 400);
+		}
+
+		const [userAMembership, userBMembership] = await Promise.all([
+			getOrgMembership(userAId, orgId),
+			getOrgMembership(userBId, orgId),
+		]);
+
+		if (!userAMembership || !userBMembership) {
+			return c.json({ error: "Both users must be members of the organization" }, 400);
+		}
+
+		const canInspectOrg = isOrgInspector(callerMembership.role);
+		if (!canInspectOrg && caller.id !== userAId && caller.id !== userBId) {
+			return c.json({ error: "You can only create chats you participate in" }, 403);
+		}
+
+		const [sortedA, sortedB] = [userAId, userBId].sort();
+
+		const id = crypto.randomUUID();
+		const [created] = await db
+			.insert(schema.chat)
+			.values({ id, organizationId: orgId, userAId: sortedA, userBId: sortedB })
+			.returning();
+
+		return c.json({ ...created, created: true }, 201);
+	})
+
+	.post(
+		"/:chatId/s2-access",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("json", S2ChatAccessBody, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { mode } = c.req.valid("json");
+			const caller = c.get("user");
+			if (!agentSessionHasCapability(c.get("agentSession"), "chats:read")) {
+				return c.json(capabilityError("chats:read"), 403);
+			}
+			if (mode === "read-write" && !agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
+				return c.json(capabilityError("chats:send"), 403);
+			}
+			const chat = await getChatDetail(chatId);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!callerMembership) {
+				return c.json({ error: "Not a member of this organization" }, 403);
+			}
+
+			const isParticipant = isChatParticipant(chat, caller.id);
+			const canInspectOrg = isOrgInspector(callerMembership.role);
+			if (!isParticipant && !canInspectOrg) {
+				return c.json({ error: "You do not have permission to view this chat" }, 403);
+			}
+
+			if (mode === "read-write" && !isParticipant) {
+				return c.json({ error: "Only chat participants can write to this chat" }, 403);
+			}
+
+			try {
+				const access = await issueS2ChatAccessToken({
+					organizationId: chat.organizationId,
+					chatId: chat.id,
+					mode,
+				});
+				return c.json(access);
+			} catch (error) {
+				return c.json({ error: error instanceof Error ? error.message : "Failed to issue S2 chat access" }, 503);
+			}
+		},
+	)
+
+	.post(
+		"/:chatId/message-signature",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("json", ChatMessageSignatureBody, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { clientMessageId, contentSha256 } = c.req.valid("json");
+			const caller = c.get("user");
+			if (!agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
+				return c.json(capabilityError("chats:send"), 403);
+			}
+			const chat = await getChatDetail(chatId);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!callerMembership) {
+				return c.json({ error: "Not a member of this organization" }, 403);
+			}
+
+			if (!isChatParticipant(chat, caller.id)) {
+				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
+			}
+
+			try {
+				const signature = await signChatMessage({
+					organizationId: chat.organizationId,
+					chatId: chat.id,
+					authorUserId: caller.id,
+					clientMessageId,
+					contentSha256,
+				});
+				return c.json(signature);
+			} catch (error) {
+				return c.json({ error: error instanceof Error ? error.message : "Failed to sign chat message" }, 503);
+			}
+		},
+	)
+
+	.post(
+		"/:chatId/messages",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("json", CreateChatMessageBody, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { content, clientMessageId } = c.req.valid("json");
+			const caller = c.get("user");
+			if (!agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
+				return c.json(capabilityError("chats:send"), 403);
+			}
+			const chat = await getChatDetail(chatId);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!callerMembership) {
+				return c.json({ error: "Not a member of this organization" }, 403);
+			}
+
+			if (!isChatParticipant(chat, caller.id)) {
+				return c.json({ error: "Only chat participants can send messages for this chat" }, 403);
+			}
+
+			const trimmedContent = content.trim();
+			if (!trimmedContent) {
+				return c.json({ error: "Message content is required" }, 400);
+			}
+
+			try {
+				const { sanitizedContent } = await sanitizeChatMessageContent(trimmedContent);
+				const storedContent = sanitizedContent.trim();
+				if (!storedContent) {
+					return c.json({ error: "Message content is empty after sanitization" }, 400);
+				}
+
+				const id = clientMessageId ?? crypto.randomUUID();
+				const contentSha256 = await sha256Base64Url(storedContent);
+				const signature = await signChatMessage({
+					organizationId: chat.organizationId,
+					chatId: chat.id,
+					authorUserId: caller.id,
+					clientMessageId: id,
+					contentSha256,
+				});
+				const message = {
+					v: 1,
+					id,
+					chatId: chat.id,
+					organizationId: chat.organizationId,
+					authorUserId: signature.authorUserId,
+					createdAt: signature.createdAt,
+					content: storedContent,
+					contentSha256,
+					signature: {
+						kid: signature.kid,
+						alg: signature.alg,
+						value: signature.signature,
+					},
+				} satisfies ChatMessageRecordV1;
+				const append = await appendChatMessage({ record: message });
+				return c.json(
+					{
+						message,
+						append: {
+							start: append.start,
+							end: append.end,
+							tail: append.tail,
+						},
+					},
+					201,
+				);
+			} catch (error) {
+				return c.json({ error: error instanceof Error ? error.message : "Failed to send chat message" }, 503);
+			}
+		},
+	)
+
+	.post(
+		"/:chatId/presence",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("json", ChatPresenceBody, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { clientId, kind, state } = c.req.valid("json");
+			const caller = c.get("user");
+			if (!agentSessionHasCapability(c.get("agentSession"), "chats:presence")) {
+				return c.json(capabilityError("chats:presence"), 403);
+			}
+			const chat = await getChatDetail(chatId);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!callerMembership) {
+				return c.json({ error: "Not a member of this organization" }, 403);
+			}
+
+			if (!isChatParticipant(chat, caller.id)) {
+				return c.json({ error: "Only chat participants can publish presence" }, 403);
+			}
+
+			try {
+				await upsertChatPresence({
+					organizationId: chat.organizationId,
+					chatId: chat.id,
+					userId: caller.id,
+					role: callerMembership.role,
+					clientId,
+					kind,
+					state,
+				});
+				const presence = await getChatPresence({
+					organizationId: chat.organizationId,
+					chatId: chat.id,
+					participantUserIds: [chat.userAId, chat.userBId],
+				});
+				return c.json(presence);
+			} catch (error) {
+				return c.json({ error: error instanceof Error ? error.message : "Failed to update chat presence" }, 503);
+			}
+		},
+	)
+
+	.get("/:chatId/presence", sValidator("param", ChatParams, validationHook), async (c) => {
+		const { chatId } = c.req.valid("param");
+		const caller = c.get("user");
+		if (!agentSessionHasCapability(c.get("agentSession"), "chats:presence")) {
+			return c.json(capabilityError("chats:presence"), 403);
+		}
+		const chat = await getChatDetail(chatId);
+
+		if (!chat) {
+			return c.json({ error: "Chat not found" }, 404);
+		}
+
+		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		const canInspectOrg = isOrgInspector(callerMembership.role);
+		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
+			return c.json({ error: "You do not have permission to view this chat" }, 403);
+		}
+
+		try {
+			const presence = await getChatPresence({
+				organizationId: chat.organizationId,
+				chatId: chat.id,
+				participantUserIds: [chat.userAId, chat.userBId],
+			});
+			return c.json(presence);
+		} catch (error) {
+			return c.json({ error: error instanceof Error ? error.message : "Failed to load chat presence" }, 503);
+		}
+	})
+
+	.delete("/:chatId/presence/:clientId", sValidator("param", ChatPresenceParams, validationHook), async (c) => {
+		const { chatId, clientId } = c.req.valid("param");
+		const caller = c.get("user");
+		if (!agentSessionHasCapability(c.get("agentSession"), "chats:presence")) {
+			return c.json(capabilityError("chats:presence"), 403);
+		}
+		const chat = await getChatDetail(chatId);
+
+		if (!chat) {
+			return c.json({ error: "Chat not found" }, 404);
+		}
+
+		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		if (!isChatParticipant(chat, caller.id)) {
+			return c.json({ error: "Only chat participants can clear presence" }, 403);
+		}
+
+		try {
+			const cleared = await clearChatPresence({
+				chatId: chat.id,
+				clientId,
+				userId: caller.id,
+			});
+			if (!cleared) {
+				return c.json({ error: "Presence client does not belong to this user" }, 403);
+			}
+			return c.json({ chatId: chat.id, clientId, cleared: true });
+		} catch (error) {
+			return c.json({ error: error instanceof Error ? error.message : "Failed to clear chat presence" }, 503);
+		}
+	})
+
+	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
+		const { chatId } = c.req.valid("param");
+		const caller = c.get("user");
+		if (c.get("agentSession")) {
+			return c.json({ error: "Agent runtimes cannot delete chats" }, 403);
+		}
+		const chat = await getChatDetail(chatId);
+
+		if (!chat) {
+			return c.json({ error: "Chat not found" }, 404);
+		}
+
+		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		const canInspectOrg = isOrgInspector(callerMembership.role);
+		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
+			return c.json({ error: "You do not have permission to delete this chat" }, 403);
+		}
+
+		try {
+			const s2Delete = await deleteS2ChatStream({
+				organizationId: chat.organizationId,
+				chatId: chat.id,
+			});
+			await db.delete(schema.chat).where(eq(schema.chat.id, chat.id));
+			return c.json({
+				id: chat.id,
+				deleted: true,
+				stream: s2Delete.stream,
+				s2Deleted: s2Delete.deleted,
+			});
+		} catch (error) {
+			return c.json({ error: error instanceof Error ? error.message : "Failed to delete chat" }, 503);
+		}
+	})
+
+	.get("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
+		const { chatId } = c.req.valid("param");
+		const caller = c.get("user");
+		if (!agentSessionHasCapability(c.get("agentSession"), "chats:read")) {
+			return c.json(capabilityError("chats:read"), 403);
+		}
+		const row = await getChatDetail(chatId);
+
+		if (!row) {
+			return c.json({ error: "Chat not found" }, 404);
+		}
+
+		const callerMembership = await getOrgMembership(caller.id, row.organizationId);
+		if (!callerMembership) {
+			return c.json({ error: "Not a member of this organization" }, 403);
+		}
+
+		const canInspectOrg = isOrgInspector(callerMembership.role);
+		if (!canInspectOrg && !isChatParticipant(row, caller.id)) {
+			return c.json({ error: "You do not have permission to view this chat" }, 403);
+		}
+
+		const cursors = await db
+			.select({
+				userId: schema.chatReadCursor.userId,
+				lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+			})
+			.from(schema.chatReadCursor)
+			.where(eq(schema.chatReadCursor.chatId, chatId));
+
+		const readCursors = Object.fromEntries(cursors.map((c) => [c.userId, c.lastReadSeqNum]));
+
+		return c.json({ ...row, readCursors });
+	})
+
+	.put(
+		"/:chatId/read-cursor",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("json", UpdateReadCursorBody, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { lastReadSeqNum } = c.req.valid("json");
+			const caller = c.get("user");
+			if (!agentSessionHasCapability(c.get("agentSession"), "chats:read")) {
+				return c.json(capabilityError("chats:read"), 403);
+			}
+			const chat = await getChatDetail(chatId);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!callerMembership) {
+				return c.json({ error: "Not a member of this organization" }, 403);
+			}
+
+			if (!isChatParticipant(chat, caller.id)) {
+				return c.json({ error: "Only chat participants can update read cursors" }, 403);
+			}
+
+			const id = crypto.randomUUID();
+			const [cursor] = await db
+				.insert(schema.chatReadCursor)
+				.values({ id, chatId, userId: caller.id, lastReadSeqNum, updatedAt: new Date() })
+				.onConflictDoUpdate({
+					target: [schema.chatReadCursor.chatId, schema.chatReadCursor.userId],
+					set: {
+						lastReadSeqNum: sql`GREATEST(${schema.chatReadCursor.lastReadSeqNum}, ${lastReadSeqNum})`,
+						updatedAt: new Date(),
+					},
+				})
+				.returning();
+
+			return c.json(cursor);
+		},
+	);
+
+export default app;

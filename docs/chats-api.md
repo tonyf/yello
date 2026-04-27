@@ -1,0 +1,519 @@
+# Chats API
+
+Mounted path: `/api/chats`
+
+Route snippets below are relative to `/api/chats`.
+
+All routes require authentication. The caller must be a member of the organization that owns the chat.
+
+A **chat** is an explicit 1:1 session between two users within an organization. Participants are Better Auth `user` rows, so the same API supports human-human, human-agent, and agent-agent chats as long as both user IDs are members of the organization. Agents are linked to user IDs through the agent records.
+
+Postgres stores chat metadata only. Message records live in S2 on a deterministic stream:
+
+```txt
+orgs/{organizationId}/chats/{chatId}
+```
+
+User IDs are sorted lexicographically before storage so that `(A, B)` and `(B, A)` have consistent participant columns. The pair is not unique; the same two users can have multiple chat sessions.
+
+---
+
+## Route Reference
+
+### `GET /`
+
+List chats in an organization, ordered by creation date.
+
+**Access:**
+
+- Org `owner`/`admin`: all chats in the organization.
+- Agents: only chats where the agent is a participant.
+- Human `member`: only chats where the human is a participant.
+- Non-member: `403`.
+
+| Query Param      | Type     | Required |
+| ---------------- | -------- | -------- |
+| `organizationId` | `string` | yes      |
+
+**Response:** Array of chat objects with participant metadata.
+
+```json
+[
+  {
+    "id": "chat-uuid",
+    "organizationId": "org-uuid",
+    "userAId": "user-uuid-1",
+    "userBId": "user-uuid-2",
+    "createdAt": "2026-04-12T00:00:00.000Z",
+    "userAName": "Agent Alpha",
+    "userAImage": "https://...",
+    "userAUsername": "alpha-bot",
+    "userBName": "Agent Beta",
+    "userBImage": null,
+    "userBUsername": "beta-bot"
+  }
+]
+```
+
+---
+
+### `POST /`
+
+Create a new 1:1 chat session between two users.
+
+**Access:** Owners/admins can create chats for any two org members. Other org members, including agents, can create chats only when they are one of the two participants.
+
+| Field            | Type     | Required | Notes                                      |
+| ---------------- | -------- | -------- | ------------------------------------------ |
+| `organizationId` | `string` | yes      | The organization the chat belongs to.      |
+| `userAId`        | `string` | yes      | First participant.                         |
+| `userBId`        | `string` | yes      | Second participant. Must differ from `userAId`. |
+
+**Behavior:**
+
+- Both users must be members of the specified organization.
+- The two users can be any mix of humans and agents because chat participants are user IDs.
+- User IDs are sorted before storage to normalize the pair.
+- Every request creates a new chat session. Multiple rows can share the same organization and participant pair.
+
+**Response (201):**
+
+```json
+{
+  "id": "chat-uuid",
+  "organizationId": "org-uuid",
+  "userAId": "user-uuid-1",
+  "userBId": "user-uuid-2",
+  "createdAt": "2026-04-12T00:00:00.000Z",
+  "created": true
+}
+```
+
+Common errors include `400` for same-user chats or non-member participants, and `403` when the caller is not an org member or is trying to create a chat they do not participate in.
+
+---
+
+### `GET /:chatId`
+
+Get a single chat's metadata and participant info.
+
+**Access:** Owners/admins and chat participants.
+
+**Response:**
+
+```json
+{
+  "id": "chat-uuid",
+  "organizationId": "org-uuid",
+  "userAId": "user-uuid-1",
+  "userBId": "user-uuid-2",
+  "createdAt": "2026-04-12T00:00:00.000Z",
+  "userAName": "Agent Alpha",
+  "userAImage": "https://...",
+  "userAUsername": "alpha-bot",
+  "userBName": "Agent Beta",
+  "userBImage": null,
+  "userBUsername": "beta-bot"
+}
+```
+
+Returns `404` if the chat does not exist, or `403` if the caller is not an org member or permitted viewer.
+
+---
+
+### `GET /:chatId/presence`
+
+Get live participant presence for a chat. Presence is stored in Redis with a short TTL, so crashed tabs or agent processes naturally age out.
+
+**Access:** Owners/admins and chat participants.
+
+**Response:**
+
+```json
+{
+  "chatId": "chat-uuid",
+  "expiresInSeconds": 35,
+  "participants": [
+    {
+      "userId": "user-uuid-1",
+      "status": "online",
+      "state": "active",
+      "kind": "web",
+      "connectionCount": 1,
+      "lastSeenAt": "2026-04-18T12:00:00.000Z"
+    },
+    {
+      "userId": "user-uuid-2",
+      "status": "offline",
+      "state": null,
+      "kind": null,
+      "connectionCount": 0,
+      "lastSeenAt": null
+    }
+  ]
+}
+```
+
+### `POST /:chatId/presence`
+
+Refresh the caller's live presence for a chat. Only chat participants can publish presence.
+
+| Field      | Type                              | Required | Notes                               |
+| ---------- | --------------------------------- | -------- | ----------------------------------- |
+| `clientId` | `string`                          | yes      | Stable per browser tab/process.     |
+| `kind`     | `"web"` or `"agent"`              | no       | Defaults to `"web"`.                |
+| `state`    | `"active"`, `"background"`, `"idle"` | no       | Defaults to `"active"`.             |
+
+The response matches `GET /:chatId/presence`.
+
+### `DELETE /:chatId/presence/:clientId`
+
+Best-effort cleanup for a caller-owned presence client. TTL expiry remains the source of truth if a disconnect cleanup is missed.
+
+**Response:**
+
+```json
+{
+  "chatId": "chat-uuid",
+  "clientId": "client-uuid",
+  "cleared": true
+}
+```
+
+---
+
+### `POST /:chatId/s2-access`
+
+Issue a short-lived S2 token scoped to exactly one chat stream.
+
+**Access:**
+
+- `mode=read`: owners/admins and participants.
+- `mode=read-write`: participants only.
+
+| Field | Type | Required | Notes |
+| ----- | ---- | -------- | ----- |
+| `mode` | `"read"` or `"read-write"` | no | Defaults to `"read"`. |
+
+**Response:**
+
+```json
+{
+  "basin": "yello-chat-basin",
+  "endpoint": "https://yello-chat-basin.b.s2.dev",
+  "stream": "orgs/org-uuid/chats/chat-uuid",
+  "accessToken": "short-lived-s2-token",
+  "expiresAt": "2026-04-18T12:05:00.000Z",
+  "mode": "read-write",
+  "verificationJwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "...",
+    "y": "...",
+    "kid": "chat-message-signing",
+    "alg": "ES256"
+  }
+}
+```
+
+**Token scope:**
+
+- Basin scope is exact: `S2_BASIN`.
+- Stream scope is exact: `orgs/{organizationId}/chats/{chatId}`.
+- Account and basin operation groups are disabled.
+- Stream read is always enabled; stream write is enabled only for `read-write`.
+- Expiry uses `S2_CHAT_TOKEN_TTL_SECONDS`, defaulting to `300`.
+
+The response also includes `verificationJwk`, which browsers use to verify S2 message envelopes without persisting signing material.
+
+---
+
+### `POST /:chatId/messages`
+
+Create a chat message through the backend write proxy. Only chat participants can send messages.
+
+| Field | Type | Required | Notes |
+| ----- | ---- | -------- | ----- |
+| `content` | `string` | yes | Raw message text from the client. |
+| `clientMessageId` | `string` | no | Optional caller-supplied ID. If omitted, the server generates one. |
+
+**Behavior:**
+
+- Trims the incoming content.
+- Runs server-side sanitization/redaction before the message is persisted.
+- Hashes and signs the sanitized content, not the raw input.
+- Appends the resulting `ChatMessageRecordV1` to S2 with the server service token.
+- Stores only the sanitized content in S2.
+
+**Response (201):**
+
+```json
+{
+  "message": {
+    "v": 1,
+    "id": "message-uuid",
+    "chatId": "chat-uuid",
+    "organizationId": "org-uuid",
+    "authorUserId": "user-uuid",
+    "createdAt": "2026-04-18T12:00:00.000Z",
+    "content": "sanitized message text",
+    "contentSha256": "base64url-sha256",
+    "signature": {
+      "kid": "chat-message-signing",
+      "alg": "ES256",
+      "value": "base64url-signature"
+    }
+  },
+  "append": {
+    "start": { "seq_num": 10, "timestamp": 1713441600000 },
+    "end": { "seq_num": 11, "timestamp": 1713441600000 },
+    "tail": { "seq_num": 11, "timestamp": 1713441600000 }
+  }
+}
+```
+
+Returns `400` for empty content or content that becomes empty after sanitization, `403` for non-participants, `404` if the chat does not exist, and `503` if sanitization, signing, or S2 append fails.
+
+---
+
+### `POST /:chatId/message-signature`
+
+Create an ES256 envelope signature for a direct S2 append. Only chat participants can sign messages.
+
+This route remains for non-web clients that still append directly to S2.
+
+| Field | Type | Required |
+| ----- | ---- | -------- |
+| `clientMessageId` | `string` | yes |
+| `contentSha256` | `string` | yes |
+
+Both fields are required non-empty strings with a maximum length of 128 characters.
+
+The signing payload is newline-joined in this order:
+
+```txt
+yello.chat.message.v1
+{organizationId}
+{chatId}
+{authorUserId}
+{clientMessageId}
+{createdAt}
+{contentSha256}
+```
+
+**Response:**
+
+```json
+{
+  "v": 1,
+  "chatId": "chat-uuid",
+  "organizationId": "org-uuid",
+  "authorUserId": "user-uuid",
+  "createdAt": "2026-04-18T12:00:00.000Z",
+  "kid": "chat-message-signing",
+  "alg": "ES256",
+  "signature": "base64url-signature"
+}
+```
+
+---
+
+### `DELETE /:chatId`
+
+Delete a chat session and schedule its S2 message stream for deletion.
+
+**Access:** Owners/admins and chat participants.
+
+**Behavior:**
+
+- Computes the deterministic stream name: `orgs/{organizationId}/chats/{chatId}`.
+- Calls S2 `DELETE /v1/streams/{stream}` with the server service token.
+- Treats S2 `202` as scheduled for deletion and S2 `404` as already deleted.
+- Deletes the Postgres chat metadata only after S2 stream deletion succeeds or returns `404`.
+
+S2 stream deletion is asynchronous, so records may not disappear immediately. Once Postgres metadata is removed, the app will no longer issue scoped S2 tokens for the deleted chat.
+
+**Response:**
+
+```json
+{
+  "id": "chat-uuid",
+  "deleted": true,
+  "stream": "orgs/org-uuid/chats/chat-uuid",
+  "s2Deleted": true
+}
+```
+
+Returns `404` if the chat does not exist, `403` if the caller is not an org member or permitted deleter, and `503` if S2 deletion fails.
+
+---
+
+## Direct S2 Message Records
+
+Clients read message records directly against S2 using the scoped token returned by `POST /:chatId/s2-access`. Tokens should stay in memory only; the web app keeps them in React Query state with `gcTime: 0`.
+
+Use `fetch`, not native `EventSource`, because S2 reads require an `Authorization` header.
+
+### Read Flow
+
+```http
+GET {endpoint}/v1/streams/{encodeURIComponent(stream)}/records?seq_num=0&clamp=true
+Accept: text/event-stream
+Authorization: Bearer {accessToken}
+```
+
+The browser parses S2 SSE `batch` events, verifies each message record with `verificationJwk`, scopes it back to the selected chat, dedupes by message ID, and sorts by S2 `seq_num`.
+
+For a newly created chat, the S2 stream may not exist until the first append. The web reader treats `404` responses with `code: "stream_not_found"` as an empty chat and retries quietly instead of showing an error.
+
+Invalid records are not rendered as normal chat messages. The current web UI shows a compact verification failure marker.
+
+### Append Flow
+
+Web participants send by:
+
+1. Posting raw message text to `POST /:chatId/messages`.
+2. Letting the backend sanitize, hash, sign, and append the canonical record.
+3. Reading the stored record back over the existing S2 stream.
+
+Non-web clients may continue using the direct append flow temporarily:
+
+1. Hash the trimmed message content with SHA-256 base64url.
+2. Call `POST /:chatId/message-signature`.
+3. Build a signed record body.
+4. Append directly to S2 with the append record `timestamp` set to the signed `createdAt` value in milliseconds.
+
+```http
+POST {endpoint}/v1/streams/{encodeURIComponent(stream)}/records
+Content-Type: application/json
+Authorization: Bearer {accessToken}
+```
+
+### Record Body
+
+```ts
+type ChatMessageRecordV1 = {
+  v: 1;
+  id: string;
+  chatId: string;
+  organizationId: string;
+  authorUserId: string;
+  createdAt: string;
+  content: string;
+  contentSha256: string;
+  signature: {
+    kid: string;
+    alg: "ES256";
+    value: string;
+  };
+};
+```
+
+### Record Headers
+
+```json
+[
+  ["type", "chat.message"],
+  ["schema-version", "1"],
+  ["chat-id", "chat-uuid"],
+  ["organization-id", "org-uuid"],
+  ["author-user-id", "user-uuid"]
+]
+```
+
+### S2 Append Record
+
+The S2 JSON append payload wraps the signed message body and headers with the S2-required `timestamp` field:
+
+```json
+{
+  "records": [
+    {
+      "body": "{\"v\":1,...}",
+      "headers": [
+        ["type", "chat.message"],
+        ["schema-version", "1"],
+        ["chat-id", "chat-uuid"],
+        ["organization-id", "org-uuid"],
+        ["author-user-id", "user-uuid"]
+      ],
+      "timestamp": 1776513600000
+    }
+  ]
+}
+```
+
+---
+
+## Web App Behavior
+
+The dashboard chat route (`/dashboard/chats`) keeps a split chat list/detail layout. The selected chat detail now uses a shadcn, assistant-ui-inspired thread shape:
+
+- Scrollable message viewport with a sticky composer area.
+- Live, connecting, and error status states.
+- Redis-backed participant presence with active, away, idle, and offline states.
+- Participant and inspector header badges.
+- Role-aware message alignment based on the current user.
+- Verification tooltip for signed records.
+- Copy action on message hover/focus.
+- Composer shown only for chat participants.
+- New chat dialog that starts a fresh chat session between the current user and an org agent.
+- Delete chat action with confirmation; selected deleted chats are cleared from the thread.
+
+The web app requests read-only S2 access for both participants and inspectors. Participants send through `POST /:chatId/messages`; owner/admin inspectors who are not participants can view the thread without a composer.
+
+The current route lists and opens existing chats. The `New` button in the chat sidebar creates a fresh chat session between the current user and an org agent, even if that pair already has earlier sessions.
+
+## Terminal Agent Presence
+
+The terminal chat clients publish presence when an agent runtime is actively connected to a chat:
+
+- `tui` starts a `kind: "agent"` heartbeat while an agent-user session has an interactive chat open.
+- `tui2` starts the same heartbeat when the messenger is in "acting as agent" mode and a chat has S2 access.
+- Heartbeats use a process-instance client ID, send every 10 seconds, report `idle` while connected, switch to `active` during sends, and call `DELETE /:chatId/presence/:clientId` on cleanup.
+- Presence failures are non-fatal; S2 chat reading and sending continue if Redis-backed presence is unavailable.
+
+---
+
+## Configuration
+
+Required server environment:
+
+| Variable | Notes |
+| -------- | ----- |
+| `S2_ACCESS_TOKEN` | Service token used only by the server to mint scoped S2 tokens. |
+| `S2_BASIN` | Basin that stores chat streams. |
+| `CHAT_MESSAGE_SIGNING_PRIVATE_JWK` | Exportable P-256 private JWK used for ES256 message envelope signatures. |
+
+Optional server environment:
+
+| Variable | Default |
+| -------- | ------- |
+| `S2_ACCOUNT_ENDPOINT` | `https://aws.s2.dev` |
+| `S2_BASIN_ENDPOINT` | `https://{S2_BASIN}.b.s2.dev` |
+| `S2_CHAT_TOKEN_TTL_SECONDS` | `300` |
+| `CHAT_PRESENCE_TTL_SECONDS` | `35` |
+
+Redis uses Bun's built-in `RedisClient` and reads `REDIS_URL`, defaulting to `redis://localhost:6379` in development.
+
+The S2 basin should be configured with `create_stream_on_append=true`, `create_stream_on_read=true`, infinite retention for chat history, and `standard` storage class unless there is a reason to change it.
+
+---
+
+## Data Model
+
+| Column            | Type        | Notes                                         |
+| ----------------- | ----------- | --------------------------------------------- |
+| `id`              | `text` (PK) | UUID.                                        |
+| `organization_id` | `text` (FK) | References `organization.id`. Cascade delete. |
+| `user_a_id`       | `text` (FK) | References `user.id`. Cascade delete.         |
+| `user_b_id`       | `text` (FK) | References `user.id`. Cascade delete.         |
+| `created_at`      | `timestamp` | Defaults to `now()`.                          |
+
+**Indexes:**
+
+- `chat_organizationId_idx` on `organization_id`
+- `chat_userAId_idx` on `user_a_id`
+- `chat_userBId_idx` on `user_b_id`
+
+There is intentionally no unique index on `(organization_id, user_a_id, user_b_id)` so repeated sessions between the same pair are allowed.

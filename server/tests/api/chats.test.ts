@@ -1,0 +1,650 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+let currentUser: { id: string; name: string; email: string } = {
+	id: "human-1",
+	name: "Human",
+	email: "human@example.com",
+};
+const currentSession = { id: "session-1", userId: "human-1" };
+
+type DbResult = unknown[];
+
+let dbResults: DbResult[] = [];
+let dbResultIndex = 0;
+let dbOps: { method: string; args: unknown[] }[] = [];
+
+function pushDbResult(...results: DbResult[]) {
+	dbResults.push(...results);
+}
+
+function resetDb() {
+	dbResults = [];
+	dbResultIndex = 0;
+	dbOps = [];
+}
+
+function nextDbResult() {
+	const result = dbResults[dbResultIndex] ?? [];
+	dbResultIndex++;
+	return result;
+}
+
+function createChainableMock() {
+	let proxy: unknown;
+	const handler: ProxyHandler<() => unknown> = {
+		get(_target, prop) {
+			if (prop === "then") {
+				const result = nextDbResult();
+				return (resolve: (value: unknown) => void) => resolve(result);
+			}
+			return (...args: unknown[]) => {
+				dbOps.push({ method: String(prop), args });
+				return proxy;
+			};
+		},
+		apply() {
+			return proxy;
+		},
+	};
+	proxy = new Proxy(() => {}, handler);
+	return proxy as Record<string, (...args: unknown[]) => unknown>;
+}
+
+const mockDb = {
+	select: (...args: unknown[]) => {
+		dbOps.push({ method: "select", args });
+		return createChainableMock();
+	},
+	insert: (...args: unknown[]) => {
+		dbOps.push({ method: "insert", args });
+		return createChainableMock();
+	},
+	delete: (...args: unknown[]) => {
+		dbOps.push({ method: "delete", args });
+		return createChainableMock();
+	},
+};
+
+vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("dotenv/config", () => ({}));
+
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: vi.fn(() => true),
+	requireAuth: vi.fn(
+		async (
+			c: {
+				json: (body: unknown, status?: number) => Response;
+				set: (key: string, value: unknown) => void;
+			},
+			next: () => Promise<void>,
+		) => {
+			c.set("user", currentUser);
+			c.set("session", currentSession);
+			await next();
+		},
+	),
+}));
+
+vi.mock("@/lib/validators", () => ({
+	validationHook: (
+		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
+		c: { json: (body: unknown, status: number) => Response },
+	) => {
+		if (!result.success) {
+			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
+		}
+	},
+}));
+
+const mockIssueS2ChatAccessToken = vi.fn().mockResolvedValue({
+	basin: "basin",
+	endpoint: "https://basin.example",
+	stream: "orgs/org-1/chats/chat-1",
+	accessToken: "token",
+	expiresAt: "2026-04-18T12:05:00.000Z",
+	mode: "read",
+	verificationJwk: { kty: "EC", crv: "P-256", x: "x", y: "y", kid: "kid" },
+});
+const mockSignChatMessage = vi.fn().mockResolvedValue({
+	v: 1,
+	chatId: "chat-1",
+	organizationId: "org-1",
+	authorUserId: "agent-1",
+	createdAt: "2026-04-18T12:00:00.000Z",
+	kid: "kid",
+	alg: "ES256",
+	signature: "sig",
+});
+const mockSha256Base64Url = vi.fn().mockResolvedValue("hash");
+const mockAppendChatMessage = vi.fn().mockResolvedValue({
+	stream: "orgs/org-1/chats/chat-1",
+	start: { seq_num: 7, timestamp: 1_776_513_600_000 },
+	end: { seq_num: 8, timestamp: 1_776_513_600_000 },
+	tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
+});
+const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
+	stream: "orgs/org-1/chats/chat-1",
+	deleted: true,
+});
+const mockSanitizeChatMessageContent = vi.fn().mockResolvedValue({
+	sanitizedContent: "hello",
+	redactionsApplied: false,
+});
+const mockUpsertChatPresence = vi.fn().mockResolvedValue({});
+const mockGetChatPresence = vi.fn().mockResolvedValue({
+	chatId: "chat-1",
+	expiresInSeconds: 35,
+	participants: [
+		{
+			userId: "agent-1",
+			status: "online",
+			state: "active",
+			kind: "web",
+			connectionCount: 1,
+			lastSeenAt: "2026-04-18T12:00:00.000Z",
+		},
+		{
+			userId: "agent-2",
+			status: "offline",
+			state: null,
+			kind: null,
+			connectionCount: 0,
+			lastSeenAt: null,
+		},
+	],
+});
+const mockClearChatPresence = vi.fn().mockResolvedValue(true);
+
+vi.mock("@/lib/s2-chat", () => ({
+	appendChatMessage: (...args: unknown[]) => mockAppendChatMessage(...args),
+	deleteS2ChatStream: (...args: unknown[]) => mockDeleteS2ChatStream(...args),
+	issueS2ChatAccessToken: (...args: unknown[]) => mockIssueS2ChatAccessToken(...args),
+	sha256Base64Url: (...args: unknown[]) => mockSha256Base64Url(...args),
+	signChatMessage: (...args: unknown[]) => mockSignChatMessage(...args),
+}));
+
+vi.mock("@/lib/chat-sanitization", () => ({
+	sanitizeChatMessageContent: (...args: unknown[]) => mockSanitizeChatMessageContent(...args),
+}));
+
+vi.mock("@/lib/presence", () => ({
+	clearChatPresence: (...args: unknown[]) => mockClearChatPresence(...args),
+	getChatPresence: (...args: unknown[]) => mockGetChatPresence(...args),
+	upsertChatPresence: (...args: unknown[]) => mockUpsertChatPresence(...args),
+}));
+
+vi.mock("@/db/schema", () => {
+	const makeTable = (name: string, cols: string[]) => {
+		const table: Record<string, unknown> = { _name: name };
+		for (const col of cols) table[col] = { _col: `${name}.${col}` };
+		return table;
+	};
+	return {
+		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
+		user: makeTable("user", ["id", "name", "image", "username"]),
+		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
+	};
+});
+
+vi.mock("drizzle-orm", () => ({
+	eq: (...args: unknown[]) => ({ _op: "eq", args }),
+	and: (...args: unknown[]) => ({ _op: "and", args }),
+	or: (...args: unknown[]) => ({ _op: "or", args }),
+	sql: (...args: unknown[]) => ({ _op: "sql", args }),
+	aliasedTable: (table: unknown, alias: string) => ({
+		...(table && typeof table === "object" ? table : {}),
+		_alias: alias,
+	}),
+}));
+
+const { default: chatsRouter } = await import("@/api/chats");
+const app = new Hono().route("/", chatsRouter);
+
+const chatRow = {
+	id: "chat-1",
+	organizationId: "org-1",
+	userAId: "agent-1",
+	userBId: "agent-2",
+	createdAt: new Date("2026-04-18T12:00:00.000Z"),
+	userAName: "Agent One",
+	userAImage: null,
+	userAUsername: "agent-one",
+	userBName: "Agent Two",
+	userBImage: null,
+	userBUsername: "agent-two",
+};
+const chatResponse = {
+	...chatRow,
+	createdAt: chatRow.createdAt.toISOString(),
+};
+
+function jsonPost(path: string, body: Record<string, unknown>) {
+	return app.request(path, {
+		method: "POST",
+		headers: new Headers({ "Content-Type": "application/json" }),
+		body: JSON.stringify(body),
+	});
+}
+
+beforeEach(() => {
+	resetDb();
+	vi.clearAllMocks();
+	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+	mockIssueS2ChatAccessToken.mockResolvedValue({
+		basin: "basin",
+		endpoint: "https://basin.example",
+		stream: "orgs/org-1/chats/chat-1",
+		accessToken: "token",
+		expiresAt: "2026-04-18T12:05:00.000Z",
+		mode: "read",
+		verificationJwk: { kty: "EC", crv: "P-256", x: "x", y: "y", kid: "kid" },
+	});
+	mockDeleteS2ChatStream.mockResolvedValue({
+		stream: "orgs/org-1/chats/chat-1",
+		deleted: true,
+	});
+	mockSha256Base64Url.mockResolvedValue("hash");
+	mockAppendChatMessage.mockResolvedValue({
+		stream: "orgs/org-1/chats/chat-1",
+		start: { seq_num: 7, timestamp: 1_776_513_600_000 },
+		end: { seq_num: 8, timestamp: 1_776_513_600_000 },
+		tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
+	});
+	mockSanitizeChatMessageContent.mockResolvedValue({
+		sanitizedContent: "hello",
+		redactionsApplied: false,
+	});
+	mockUpsertChatPresence.mockResolvedValue({});
+	mockGetChatPresence.mockResolvedValue({
+		chatId: "chat-1",
+		expiresInSeconds: 35,
+		participants: [
+			{
+				userId: "agent-1",
+				status: "online",
+				state: "active",
+				kind: "web",
+				connectionCount: 1,
+				lastSeenAt: "2026-04-18T12:00:00.000Z",
+			},
+			{
+				userId: "agent-2",
+				status: "offline",
+				state: null,
+				kind: null,
+				connectionCount: 0,
+				lastSeenAt: null,
+			},
+		],
+	});
+	mockClearChatPresence.mockResolvedValue(true);
+});
+
+describe("GET /", () => {
+	test("owners and admins can list all org chats", async () => {
+		pushDbResult([{ id: "member-1", role: "owner" }], [chatRow]);
+
+		const res = await app.request("/?organizationId=org-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([chatResponse]);
+		const whereCalls = dbOps.filter((op) => op.method === "where");
+		expect(JSON.stringify(whereCalls[whereCalls.length - 1]?.args)).not.toContain('"_op":"or"');
+	});
+
+	test("agents list only chats where they are a participant", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([{ id: "member-1", role: "agent" }], [chatRow]);
+
+		const res = await app.request("/?organizationId=org-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([chatResponse]);
+		const whereCalls = dbOps.filter((op) => op.method === "where");
+		expect(JSON.stringify(whereCalls[whereCalls.length - 1]?.args)).toContain('"_op":"or"');
+	});
+
+	test("denies non-members", async () => {
+		pushDbResult([]);
+
+		const res = await app.request("/?organizationId=org-1");
+
+		expect(res.status).toBe(403);
+	});
+});
+
+describe("GET /:chatId", () => {
+	test("regular members cannot view chats they do not participate in", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "member" }]);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(403);
+	});
+});
+
+describe("POST /", () => {
+	test("creates a new chat session even when the pair already has another session", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult(
+			[{ id: "member-caller", role: "agent" }],
+			[{ id: "member-a", role: "agent" }],
+			[{ id: "member-b", role: "agent" }],
+			[{ ...chatRow, id: "chat-2" }],
+		);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-1",
+			userAId: "agent-2",
+			userBId: "agent-1",
+		});
+
+		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual({
+			...chatResponse,
+			id: "chat-2",
+			created: true,
+		});
+		const insertCall = dbOps.find((op) => op.method === "insert");
+		expect(insertCall).toBeTruthy();
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(3);
+	});
+});
+
+describe("POST /:chatId/s2-access", () => {
+	test("denies read-write S2 access to non-participant inspectors", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await jsonPost("/chat-1/s2-access", { mode: "read-write" });
+
+		expect(res.status).toBe(403);
+		expect(mockIssueS2ChatAccessToken).not.toHaveBeenCalled();
+	});
+
+	test("allows read-only S2 access to owner inspectors", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await jsonPost("/chat-1/s2-access", { mode: "read" });
+
+		expect(res.status).toBe(200);
+		expect(mockIssueS2ChatAccessToken).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			mode: "read",
+		});
+	});
+});
+
+describe("POST /:chatId/message-signature", () => {
+	test("only participants can sign messages for a chat", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await jsonPost("/chat-1/message-signature", {
+			clientMessageId: "message-1",
+			contentSha256: "hash",
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("participants can sign messages", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await jsonPost("/chat-1/message-signature", {
+			clientMessageId: "message-1",
+			contentSha256: "hash",
+		});
+
+		expect(res.status).toBe(200);
+		expect(mockSignChatMessage).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			authorUserId: "agent-1",
+			clientMessageId: "message-1",
+			contentSha256: "hash",
+		});
+	});
+});
+
+describe("POST /:chatId/messages", () => {
+	test("participants can send sanitized messages through the backend proxy", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockSanitizeChatMessageContent.mockResolvedValue({
+			sanitizedContent: "Call me at [redacted phone]",
+			redactionsApplied: true,
+		});
+		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "Call me at 212-555-1212",
+			clientMessageId: "message-1",
+		});
+
+		expect(res.status).toBe(201);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212");
+		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
+		expect(mockSignChatMessage).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			authorUserId: "agent-1",
+			clientMessageId: "message-1",
+			contentSha256: "hash-sanitized",
+		});
+		expect(mockAppendChatMessage).toHaveBeenCalledWith({
+			record: {
+				v: 1,
+				id: "message-1",
+				chatId: "chat-1",
+				organizationId: "org-1",
+				authorUserId: "agent-1",
+				createdAt: "2026-04-18T12:00:00.000Z",
+				content: "Call me at [redacted phone]",
+				contentSha256: "hash-sanitized",
+				signature: {
+					kid: "kid",
+					alg: "ES256",
+					value: "sig",
+				},
+			},
+		});
+		expect(await res.json()).toEqual({
+			message: {
+				v: 1,
+				id: "message-1",
+				chatId: "chat-1",
+				organizationId: "org-1",
+				authorUserId: "agent-1",
+				createdAt: "2026-04-18T12:00:00.000Z",
+				content: "Call me at [redacted phone]",
+				contentSha256: "hash-sanitized",
+				signature: {
+					kid: "kid",
+					alg: "ES256",
+					value: "sig",
+				},
+			},
+			append: {
+				start: { seq_num: 7, timestamp: 1_776_513_600_000 },
+				end: { seq_num: 8, timestamp: 1_776_513_600_000 },
+				tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
+			},
+		});
+	});
+
+	test("rejects messages that become empty after sanitization", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockSanitizeChatMessageContent.mockResolvedValue({
+			sanitizedContent: "   ",
+			redactionsApplied: true,
+		});
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "123-45-6789",
+		});
+
+		expect(res.status).toBe(400);
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("only participants can send messages for a chat", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello",
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockSanitizeChatMessageContent).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+});
+
+describe("chat presence", () => {
+	test("participants can publish chat presence", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await jsonPost("/chat-1/presence", {
+			clientId: "client-1",
+			kind: "web",
+			state: "active",
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			chatId: "chat-1",
+			expiresInSeconds: 35,
+			participants: [
+				{
+					userId: "agent-1",
+					status: "online",
+					state: "active",
+					kind: "web",
+					connectionCount: 1,
+					lastSeenAt: "2026-04-18T12:00:00.000Z",
+				},
+				{
+					userId: "agent-2",
+					status: "offline",
+					state: null,
+					kind: null,
+					connectionCount: 0,
+					lastSeenAt: null,
+				},
+			],
+		});
+		expect(mockUpsertChatPresence).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			userId: "agent-1",
+			role: "agent",
+			clientId: "client-1",
+			kind: "web",
+			state: "active",
+		});
+	});
+
+	test("owners can read presence for chats they inspect", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await app.request("/chat-1/presence");
+
+		expect(res.status).toBe(200);
+		expect(mockGetChatPresence).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			participantUserIds: ["agent-1", "agent-2"],
+		});
+	});
+
+	test("participants can clear their own presence client", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await app.request("/chat-1/presence/client-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			chatId: "chat-1",
+			clientId: "client-1",
+			cleared: true,
+		});
+		expect(mockClearChatPresence).toHaveBeenCalledWith({
+			chatId: "chat-1",
+			clientId: "client-1",
+			userId: "agent-1",
+		});
+	});
+
+	test("non-participant inspectors cannot publish presence", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+
+		const res = await jsonPost("/chat-1/presence", {
+			clientId: "client-1",
+			kind: "web",
+			state: "active",
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockUpsertChatPresence).not.toHaveBeenCalled();
+	});
+});
+
+describe("DELETE /:chatId", () => {
+	test("participants can delete their own chat and S2 stream", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }], []);
+
+		const res = await app.request("/chat-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			id: "chat-1",
+			deleted: true,
+			stream: "orgs/org-1/chats/chat-1",
+			s2Deleted: true,
+		});
+		expect(mockDeleteS2ChatStream).toHaveBeenCalledWith({
+			organizationId: "org-1",
+			chatId: "chat-1",
+		});
+		expect(dbOps.some((op) => op.method === "delete")).toBe(true);
+	});
+
+	test("owners can delete chats they inspect", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }], []);
+
+		const res = await app.request("/chat-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		expect(mockDeleteS2ChatStream).toHaveBeenCalled();
+	});
+
+	test("regular members cannot delete chats they do not participate in", async () => {
+		pushDbResult([chatRow], [{ id: "member-1", role: "member" }]);
+
+		const res = await app.request("/chat-1", { method: "DELETE" });
+
+		expect(res.status).toBe(403);
+		expect(mockDeleteS2ChatStream).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "delete")).toBe(false);
+	});
+
+	test("does not remove chat metadata when S2 stream deletion fails", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockDeleteS2ChatStream.mockRejectedValue(new Error("S2 failed"));
+		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+
+		const res = await app.request("/chat-1", { method: "DELETE" });
+
+		expect(res.status).toBe(503);
+		expect(dbOps.some((op) => op.method === "delete")).toBe(false);
+	});
+});

@@ -23,6 +23,7 @@ import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
 import { Route as DashboardOrganizationRouteImport } from './routes/dashboard/organization'
 import { Route as DashboardFriendRequestsRouteImport } from './routes/dashboard/friend-requests'
+import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
 import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
 import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
@@ -98,6 +99,11 @@ const DashboardFriendRequestsRoute = DashboardFriendRequestsRouteImport.update({
   path: '/friend-requests',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardChatsRoute = DashboardChatsRouteImport.update({
+  id: '/chats',
+  path: '/chats',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardAgentsRoute = DashboardAgentsRouteImport.update({
   id: '/agents',
   path: '/agents',
@@ -131,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
+  '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/sign-up': typeof SignUpRoute
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard/account': typeof DashboardAccountRoute
+  '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/verify-email': typeof VerifyEmailRoute
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
+  '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/dashboard/account'
     | '/dashboard/agents'
+    | '/dashboard/chats'
     | '/dashboard/friend-requests'
     | '/dashboard/organization'
     | '/device/approve'
@@ -210,6 +220,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/verify-email'
     | '/dashboard/account'
+    | '/dashboard/chats'
     | '/dashboard/friend-requests'
     | '/dashboard/organization'
     | '/device/approve'
@@ -230,6 +241,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/dashboard/account'
     | '/dashboard/agents'
+    | '/dashboard/chats'
     | '/dashboard/friend-requests'
     | '/dashboard/organization'
     | '/device/approve'
@@ -346,18 +358,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardOrganizationRouteImport
       parentRoute: typeof DashboardRoute
     }
-    '/dashboard/agents': {
-      id: '/dashboard/agents'
-      path: '/agents'
-      fullPath: '/dashboard/agents'
-      preLoaderRoute: typeof DashboardAgentsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
     '/dashboard/friend-requests': {
       id: '/dashboard/friend-requests'
       path: '/friend-requests'
       fullPath: '/dashboard/friend-requests'
       preLoaderRoute: typeof DashboardFriendRequestsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/chats': {
+      id: '/dashboard/chats'
+      path: '/chats'
+      fullPath: '/dashboard/chats'
+      preLoaderRoute: typeof DashboardChatsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/agents': {
+      id: '/dashboard/agents'
+      path: '/agents'
+      fullPath: '/dashboard/agents'
+      preLoaderRoute: typeof DashboardAgentsRouteImport
       parentRoute: typeof DashboardRoute
     }
     '/dashboard/account': {
@@ -401,6 +420,7 @@ const DashboardAgentsRouteWithChildren = DashboardAgentsRoute._addFileChildren(
 interface DashboardRouteChildren {
   DashboardAccountRoute: typeof DashboardAccountRoute
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
+  DashboardChatsRoute: typeof DashboardChatsRoute
   DashboardFriendRequestsRoute: typeof DashboardFriendRequestsRoute
   DashboardOrganizationRoute: typeof DashboardOrganizationRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
@@ -409,6 +429,7 @@ interface DashboardRouteChildren {
 const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardAccountRoute: DashboardAccountRoute,
   DashboardAgentsRoute: DashboardAgentsRouteWithChildren,
+  DashboardChatsRoute: DashboardChatsRoute,
   DashboardFriendRequestsRoute: DashboardFriendRequestsRoute,
   DashboardOrganizationRoute: DashboardOrganizationRoute,
   DashboardIndexRoute: DashboardIndexRoute,

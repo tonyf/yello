@@ -3,14 +3,10 @@
 	"private": true,
 	"scripts": {
 		"dev": "docker compose up",
-		"dev:local": "docker compose up postgres -d && cd server && bun dev & cd web && bun run dev & wait"
+		"dev:local": "docker compose up postgres -d && { (cd packages/server && bun dev) & (cd packages/web && bun run dev) & wait; }"
 	},
 	"workspaces": [
-		"server",
-		"web",
-		"core",
-		"cli",
-		"tui"
+		"packages/*"
 	],
 	"devDependencies": {
 		"@biomejs/biome": "2.4.10",

@@ -1,4 +1,10 @@
 {
 	"files": [],
-	"references": [{ "path": "./server" }, { "path": "./web" }, { "path": "./core" }, { "path": "./cli" }, { "path": "./tui" }]
+	"references": [
+		{ "path": "./packages/server" },
+		{ "path": "./packages/web" },
+		{ "path": "./packages/core" },
+		{ "path": "./packages/cli" },
+		{ "path": "./packages/tui" }
+	]
 }

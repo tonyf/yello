@@ -3,14 +3,18 @@ import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { admin, bearer, deviceAuthorization, openAPI, organization } from "better-auth/plugins";
+import { admin, bearer, openAPI, organization } from "better-auth/plugins";
 import { and, eq, inArray } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { removePublicAgentSearchDocument, syncPublicAgentSearchDocumentByUserId } from "@/lib/agent-search";
-import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/agent-search-sync-policy";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
+import {
+	assertAgentSearchMutationSucceeded,
+	removePublicAgentSearchDocument,
+	syncPublicAgentSearchDocumentByUserId,
+} from "@/lib/search";
+import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
 import { generateUniqueUsername } from "@/lib/username";
 
 export const YELLO_AGENT_CAPABILITIES = [
@@ -30,6 +34,8 @@ export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
 const publicAgentSearchUserUpdateSyncDecisions = new WeakMap<object, Array<"sync" | "skip">>();
+
+type AgentEnrollmentDb = Pick<typeof db, "insert">;
 
 function rememberPublicAgentSearchUserUpdateSyncDecision(
 	context: object | null,
@@ -154,20 +160,23 @@ export function agentSessionHasCapability(agentSession: AgentSession | null | un
  * Agent metadata lives directly on the user row via additionalFields.
  * Returns the shadow user ID.
  */
-export async function enrollAgentInOrg(opts: {
-	agentAuthId: string;
-	agentName: string;
-	organizationId: string;
-	description?: string;
-	username?: string;
-	isPublic?: boolean;
-	teamIds?: string[];
-}) {
+export async function enrollAgentInOrg(
+	opts: {
+		agentAuthId: string;
+		agentName: string;
+		organizationId: string;
+		description?: string;
+		username?: string;
+		isPublic?: boolean;
+		teamIds?: string[];
+	},
+	database: AgentEnrollmentDb = db,
+) {
 	const userId = crypto.randomUUID();
 	const now = new Date();
 	const username = opts.username || (await generateUniqueUsername());
 
-	await db.insert(schema.user).values({
+	await database.insert(schema.user).values({
 		id: userId,
 		name: opts.agentName,
 		email: `${opts.agentAuthId}@agents.yello.dev`,
@@ -181,7 +190,7 @@ export async function enrollAgentInOrg(opts: {
 		updatedAt: now,
 	});
 
-	await db.insert(schema.member).values({
+	await database.insert(schema.member).values({
 		id: crypto.randomUUID(),
 		organizationId: opts.organizationId,
 		userId,
@@ -190,7 +199,7 @@ export async function enrollAgentInOrg(opts: {
 	});
 
 	if (opts.teamIds && opts.teamIds.length > 0) {
-		await db.insert(schema.teamMember).values(
+		await database.insert(schema.teamMember).values(
 			opts.teamIds.map((teamId) => ({
 				id: crypto.randomUUID(),
 				teamId,
@@ -314,14 +323,14 @@ export const auth = betterAuth({
 					}
 
 					if (user.role === "agent") {
-						await syncPublicAgentSearchDocumentByUserId(user.id);
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(user.id));
 					}
 				},
 			},
 			delete: {
 				after: async (user) => {
 					if (user.role === "agent") {
-						await removePublicAgentSearchDocument(user.id);
+						assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(user.id));
 					}
 				},
 			},
@@ -372,8 +381,12 @@ export const auth = betterAuth({
 						if (newDescription !== undefined) updates.agentDescription = newDescription;
 
 						if (Object.keys(updates).length > 0) {
-							await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-							await syncPublicAgentSearchDocumentByUserId(agentUserId);
+							await db.transaction(async (tx) => {
+								await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+								assertAgentSearchMutationSucceeded(
+									await syncPublicAgentSearchDocumentByUserId(agentUserId, tx),
+								);
+							});
 						}
 
 						return { updated: true };
@@ -434,25 +447,22 @@ export const auth = betterAuth({
 			organizationHooks: {
 				afterAddMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {
-						await syncPublicAgentSearchDocumentByUserId(member.userId);
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 				afterRemoveMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {
-						await syncPublicAgentSearchDocumentByUserId(member.userId);
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
 					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
-						await syncPublicAgentSearchDocumentByUserId(member.userId);
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 			},
 		}),
 		bearer(),
-		deviceAuthorization({
-			verificationUri: `${process.env.WEB_URL || "http://localhost:5173"}/device/authorize`,
-		}),
 		openAPI(),
 	],
 	// Signup Methods

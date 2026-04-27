@@ -64,6 +64,7 @@ const mockDb = {
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).update(...args),
 	delete: (...args: unknown[]) =>
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).delete(...args),
+	transaction: vi.fn(async (callback: (tx: Record<string, unknown>) => unknown) => callback(mockDb)),
 };
 
 vi.mock("@/db", () => ({ db: mockDb }));
@@ -118,8 +119,22 @@ vi.mock("@/lib/username", () => ({
 const mockSearchPublicAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockSyncPublicAgentSearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRemovePublicAgentSearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+class MockAgentSearchMutationError extends Error {
+	constructor(reason: string) {
+		super(`Public agent search sync failed: ${reason}`);
+		this.name = "AgentSearchMutationError";
+	}
+}
+const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; reason?: string }) => {
+	if (!result.ok) {
+		throw new MockAgentSearchMutationError(result.reason ?? "unknown");
+	}
+});
 
 vi.mock("@/lib/agent-search", () => ({
+	AgentSearchMutationError: MockAgentSearchMutationError,
+	assertAgentSearchMutationSucceeded: (...args: [{ ok?: boolean; reason?: string }]) =>
+		mockAssertAgentSearchMutationSucceeded(...args),
 	searchPublicAgents: (...args: unknown[]) => mockSearchPublicAgents(...args),
 	syncPublicAgentSearchDocumentByUserId: (...args: unknown[]) => mockSyncPublicAgentSearchDocumentByUserId(...args),
 	removePublicAgentSearchDocument: (...args: unknown[]) => mockRemovePublicAgentSearchDocument(...args),
@@ -192,10 +207,10 @@ vi.mock("drizzle-orm", () => ({
 // Import the router AFTER mocks are in place
 // ---------------------------------------------------------------------------
 
-const { default: agentsRouter } = await import("@/api/agents");
+const { default: usersRouter } = await import("@/api/users");
 
 // Wrap in a parent app so we can call app.request("/...")
-const app = new Hono().route("/", agentsRouter);
+const app = new Hono().route("/", usersRouter);
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -263,6 +278,23 @@ beforeEach(() => {
 		ok: true,
 		action: "delete",
 		userId: "agent-u-1",
+	});
+});
+
+// ===========================================================================
+// GET /me
+// ===========================================================================
+
+describe("GET /me", () => {
+	test("returns the authenticated user", async () => {
+		const res = await app.request("/me");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			id: "human-1",
+			name: "Human Admin",
+			email: "admin@example.com",
+		});
 	});
 });
 
@@ -416,7 +448,27 @@ describe("POST /", () => {
 		expect(body.created).toBe(true);
 		expect(body.agentUserId).toBe("new-agent-id");
 		expect(body.organizationId).toBe("org-1");
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id");
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id", mockDb);
+	});
+
+	test("rolls back agent creation when search sync fails", async () => {
+		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+		pushDbResult([]);
+		mockEnrollAgentInOrg.mockResolvedValue("new-agent-id");
+		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValueOnce({
+			ok: false,
+			reason: "tpuf unavailable",
+		});
+
+		const res = await jsonPost("/", {
+			agentName: "My Bot",
+			organizationId: "org-1",
+		});
+
+		expect(res.status).toBe(502);
+		const body = await res.json();
+		expect(body.error).toMatch(/search sync failed/i);
+		expect(mockDb.transaction).toHaveBeenCalled();
 	});
 
 	test("returns 403 when an agent tries to create an agent", async () => {
@@ -598,7 +650,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1");
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
 	});
 
 	test("agent updates own name and description", async () => {
@@ -619,7 +671,28 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-1");
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-1", mockDb);
+	});
+
+	test("rolls back profile updates when search sync fails", async () => {
+		pushDbResult([{ id: "mem-1", organizationId: "org-1", userId: "agent-u-1", role: "agent" }]);
+		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+		pushDbResult([{ username: null }]);
+		pushDbResult([]);
+		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValueOnce({
+			ok: false,
+			reason: "tpuf unavailable",
+		});
+
+		const res = await jsonPatch("/mem-1", {
+			name: "Updated Name",
+			isPublic: true,
+		});
+
+		expect(res.status).toBe(502);
+		const body = await res.json();
+		expect(body.error).toMatch(/search sync failed/i);
+		expect(mockDb.transaction).toHaveBeenCalled();
 	});
 
 	test("agent cannot set username or isPublic", async () => {
@@ -631,7 +704,7 @@ describe("PATCH /:id", () => {
 
 		expect(res.status).toBe(403);
 		const body = await res.json();
-		expect(body.error).toMatch(/agents can only/i);
+		expect(body.error).toMatch(/agent users can only/i);
 	});
 
 	test("agent cannot set isPublic", async () => {
@@ -1111,5 +1184,44 @@ describe("GET /:id/capabilities", () => {
 		const res = await app.request("/nonexistent/capabilities");
 
 		expect(res.status).toBe(404);
+	});
+});
+
+// ===========================================================================
+// POST /:id/api-key
+// ===========================================================================
+
+describe("POST /:id/api-key", () => {
+	test("human creates an API key for an agent member", async () => {
+		pushDbResult([
+			{
+				userId: "agent-u-1",
+				organizationId: "org-1",
+				role: "agent",
+				name: "Bot A",
+			},
+		]);
+		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+
+		const res = await app.request("/mem-1/api-key", { method: "POST" });
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ key: "agent-api-key" });
+		expect(mockCreateApiKey).toHaveBeenCalledWith({
+			body: {
+				configId: "default",
+				userId: "agent-u-1",
+				name: "Key for Bot A",
+			},
+		});
+	});
+
+	test("returns 404 when the member is not an agent user", async () => {
+		pushDbResult([]);
+
+		const res = await app.request("/human-member/api-key", { method: "POST" });
+
+		expect(res.status).toBe(404);
+		expect(mockCreateApiKey).not.toHaveBeenCalled();
 	});
 });

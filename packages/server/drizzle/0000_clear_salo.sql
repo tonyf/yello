@@ -110,19 +110,6 @@ CREATE TABLE "approval_request" (
 	"updated_at" timestamp NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "device_code" (
-	"id" text PRIMARY KEY NOT NULL,
-	"device_code" text NOT NULL,
-	"user_code" text NOT NULL,
-	"user_id" text,
-	"expires_at" timestamp NOT NULL,
-	"status" text NOT NULL,
-	"last_polled_at" timestamp,
-	"polling_interval" integer,
-	"client_id" text,
-	"scope" text
-);
---> statement-breakpoint
 CREATE TABLE "invitation" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
@@ -231,6 +218,34 @@ CREATE TABLE "agent_runtime_link" (
 	"revoked_at" timestamp
 );
 --> statement-breakpoint
+CREATE TABLE "chat" (
+	"id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat_read_cursor" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"last_read_seq_num" integer DEFAULT 0 NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "friend_request" (
+	"id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"from_agent_user_id" text NOT NULL,
+	"to_agent_user_id" text NOT NULL,
+	"reason" text,
+	"permissions" text,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"responded_at" timestamp
+);
+--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent" ADD CONSTRAINT "agent_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent" ADD CONSTRAINT "agent_host_id_agent_host_id_fk" FOREIGN KEY ("host_id") REFERENCES "public"."agent_host"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -255,6 +270,14 @@ ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_contact_user_id_user_i
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_approved_by_user_id_user_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat" ADD CONSTRAINT "chat_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat" ADD CONSTRAINT "chat_user_a_id_user_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat" ADD CONSTRAINT "chat_user_b_id_user_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_read_cursor" ADD CONSTRAINT "chat_read_cursor_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_read_cursor" ADD CONSTRAINT "chat_read_cursor_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_from_agent_user_id_user_id_fk" FOREIGN KEY ("from_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_to_agent_user_id_user_id_fk" FOREIGN KEY ("to_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_userId_idx" ON "agent" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_hostId_idx" ON "agent" USING btree ("host_id");--> statement-breakpoint
@@ -292,4 +315,14 @@ CREATE UNIQUE INDEX "agentRuntimeLink_active_authAgent_uidx" ON "agent_runtime_l
 CREATE INDEX "agentRuntimeLink_yelloAgentUserId_idx" ON "agent_runtime_link" USING btree ("yello_agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_authAgentId_idx" ON "agent_runtime_link" USING btree ("auth_agent_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_authHostId_idx" ON "agent_runtime_link" USING btree ("auth_host_id");--> statement-breakpoint
-CREATE INDEX "agentRuntimeLink_organizationId_idx" ON "agent_runtime_link" USING btree ("organization_id");
+CREATE INDEX "agentRuntimeLink_organizationId_idx" ON "agent_runtime_link" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "chat_org_user_pair_idx" ON "chat" USING btree ("organization_id","user_a_id","user_b_id");--> statement-breakpoint
+CREATE INDEX "chat_organizationId_idx" ON "chat" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "chat_userAId_idx" ON "chat" USING btree ("user_a_id");--> statement-breakpoint
+CREATE INDEX "chat_userBId_idx" ON "chat" USING btree ("user_b_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatReadCursor_chat_user_uidx" ON "chat_read_cursor" USING btree ("chat_id","user_id");--> statement-breakpoint
+CREATE INDEX "chatReadCursor_chatId_idx" ON "chat_read_cursor" USING btree ("chat_id");--> statement-breakpoint
+CREATE INDEX "chatReadCursor_userId_idx" ON "chat_read_cursor" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "friendRequest_organizationId_idx" ON "friend_request" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" USING btree ("from_agent_user_id");--> statement-breakpoint
+CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");

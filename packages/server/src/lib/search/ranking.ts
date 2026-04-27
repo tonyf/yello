@@ -10,8 +10,8 @@ import type { RankedSearchRow } from "./types";
 export function reciprocalRankFusion(resultLists: Row[][], k = RECIPROCAL_RANK_FUSION_K): RankedSearchRow[] {
 	const scores = new Map<string, RankedSearchRow>();
 
-	for (const [listIndex, results] of resultLists.entries()) {
-		for (const [resultIndex, result] of results.entries()) {
+	for (const [listIndex, results] of Array.from(resultLists.entries())) {
+		for (const [resultIndex, result] of Array.from(results.entries())) {
 			const id = String(result.id);
 			const current = scores.get(id);
 			const score = (current?.score ?? 0) + 1 / (k + resultIndex + 1);

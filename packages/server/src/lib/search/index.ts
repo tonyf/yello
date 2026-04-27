@@ -1,17 +1,20 @@
 export {
 	AGENT_SEARCH_INDEX_NAME,
 	getAgentSearchNamespaceName,
-} from "./agent-search/constants";
-export { searchPublicAgents } from "./agent-search/query";
+} from "./constants";
+export { shouldSyncPublicAgentSearchForUserUpdate } from "./policy";
+export { searchPublicAgents } from "./query";
 export {
+	AgentSearchMutationError,
+	assertAgentSearchMutationSucceeded,
 	removePublicAgentSearchDocument,
 	syncPublicAgentSearchDocumentByUserId,
-} from "./agent-search/sync";
-export { buildAgentSearchText } from "./agent-search/turbopuffer";
+} from "./sync";
+export { buildAgentSearchText } from "./turbopuffer";
 export type {
 	AgentSearchMutationResult,
 	InfiniteSearchResponse,
 	PublicAgentSearchResponse,
 	PublicAgentSearchRow,
 	SearchPublicAgentsOptions,
-} from "./agent-search/types";
+} from "./types";

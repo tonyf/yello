@@ -11,6 +11,8 @@ import type {
 	SearchPublicAgentsOptions,
 } from "./types";
 
+export type PublicAgentSearchSourceDb = Pick<typeof db, "select">;
+
 const PUBLIC_AGENT_SEARCH_SELECT = {
 	userId: schema.user.id,
 	name: schema.user.name,
@@ -20,8 +22,11 @@ const PUBLIC_AGENT_SEARCH_SELECT = {
 	isPublic: schema.user.isPublic,
 };
 
-export async function loadPublicAgentSearchSourceByUserId(userId: string): Promise<PublicAgentSearchSourceRow | null> {
-	const [row] = await db
+export async function loadPublicAgentSearchSourceByUserId(
+	userId: string,
+	database: PublicAgentSearchSourceDb = db,
+): Promise<PublicAgentSearchSourceRow | null> {
+	const [row] = await database
 		.select({
 			...PUBLIC_AGENT_SEARCH_SELECT,
 			agentMemberId: schema.member.id,

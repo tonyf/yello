@@ -4,11 +4,15 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { syncPublicAgentSearchDocumentByUserId } from "@/lib/agent-search";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
+import {
+	AgentSearchMutationError,
+	assertAgentSearchMutationSucceeded,
+	syncPublicAgentSearchDocumentByUserId,
+} from "@/lib/search";
 import { validationHook } from "@/lib/validators";
-import { EnrollAgentBody } from "@/schemas/agents";
+import { EnrollAgentBody } from "@/schemas/users";
 
 /**
  * POST /enroll — Agent-facing endpoint.
@@ -49,15 +53,29 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			return c.json({ error: "Agent is already enrolled" }, 409);
 		}
 
-		const agentUserId = await enrollAgentInOrg({
-			agentAuthId: body.agentAuthId,
-			agentName: body.agentName,
-			organizationId,
-			description: body.description,
-			username: body.username,
-			isPublic: body.isPublic,
-		});
-		await syncPublicAgentSearchDocumentByUserId(agentUserId);
+		let agentUserId: string;
+		try {
+			agentUserId = await db.transaction(async (tx) => {
+				const newAgentUserId = await enrollAgentInOrg(
+					{
+						agentAuthId: body.agentAuthId,
+						agentName: body.agentName,
+						organizationId,
+						description: body.description,
+						username: body.username,
+						isPublic: body.isPublic,
+					},
+					tx,
+				);
+				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
+				return newAgentUserId;
+			});
+		} catch (error) {
+			if (error instanceof AgentSearchMutationError) {
+				return c.json({ error: error.message }, 502);
+			}
+			throw error;
+		}
 
 		return c.json({ agentUserId, organizationId, enrolled: true });
 	},

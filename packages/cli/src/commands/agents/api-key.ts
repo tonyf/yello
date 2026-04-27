@@ -23,7 +23,7 @@ const apiKeyCommand = defineCommand({
 		const agent = findAgent(agents, query);
 		if (!agent) throw new Error(`Agent "${query}" not found in ${org.name}.`);
 
-		const key = await api.createApiKeyForAgent(agent.userId);
+		const key = await api.createApiKeyForAgent(agent.memberId);
 		const label = agent.username ? `${agent.name} (@${agent.username})` : agent.name;
 
 		console.log(`${green("✓")} API key for ${bold(label)}\n`);

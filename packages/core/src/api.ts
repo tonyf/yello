@@ -265,12 +265,12 @@ export function createApiClient(baseUrl: string) {
 		},
 
 		async listAgents(organizationId: string): Promise<Agent[]> {
-			const result = await request<Agent[]>(`/api/agents?organizationId=${encodeURIComponent(organizationId)}`);
+			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`);
 			return Array.isArray(result) ? result : [];
 		},
 
 		async listAgentTeams(memberId: string): Promise<Team[]> {
-			const result = await request<Team[]>(`/api/agents/${encodeURIComponent(memberId)}/teams`);
+			const result = await request<Team[]>(`/api/users/${encodeURIComponent(memberId)}/teams`);
 			return Array.isArray(result) ? result : [];
 		},
 
@@ -281,15 +281,15 @@ export function createApiClient(baseUrl: string) {
 			description?: string;
 			isPublic?: boolean;
 		}): Promise<{ agentUserId: string; agentAuthId: string; organizationId: string; created: boolean }> {
-			return request("/api/agents", {
+			return request("/api/users", {
 				method: "POST",
 				body: JSON.stringify(body),
 			});
 		},
 
-		async createApiKeyForAgent(agentUserId: string): Promise<string> {
+		async createApiKeyForAgent(memberId: string): Promise<string> {
 			type ApiKeyResponse = { key?: string };
-			const result = await request<ApiKeyResponse>(`/api/agents/${encodeURIComponent(agentUserId)}/api-key`, {
+			const result = await request<ApiKeyResponse>(`/api/users/${encodeURIComponent(memberId)}/api-key`, {
 				method: "POST",
 			});
 			const key = result?.key;
@@ -298,7 +298,7 @@ export function createApiClient(baseUrl: string) {
 		},
 
 		async generateUsername(): Promise<string> {
-			const result = await request<{ username: string }>("/api/agents/generate-username");
+			const result = await request<{ username: string }>("/api/users/generate-username");
 			return result.username;
 		},
 

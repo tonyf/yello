@@ -81,7 +81,7 @@ function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame:
 
 						setSwitching(true);
 						try {
-							const key = await api.createApiKeyForAgent(agent.userId);
+							const key = await api.createApiKeyForAgent(agent.memberId);
 							api.swapToAgentToken(key);
 
 							const agentSession = await api.getSession();

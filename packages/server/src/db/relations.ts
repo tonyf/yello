@@ -107,7 +107,6 @@ export const organizationRelations = relations(organization, ({ many }) => ({
 	teams: many(team),
 	members: many(member),
 	invitations: many(invitation),
-	friendRequests: many(friendRequest),
 }));
 
 export const teamRelations = relations(team, ({ one, many }) => ({

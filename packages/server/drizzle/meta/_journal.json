@@ -5,15 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1777255755347,
-      "tag": "0000_hot_reaper",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1777259330000,
-      "tag": "0001_friend_requests",
+      "when": 1777332973636,
+      "tag": "0000_clear_salo",
       "breakpoints": true
     }
   ]

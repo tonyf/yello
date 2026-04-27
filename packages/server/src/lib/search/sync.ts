@@ -1,11 +1,27 @@
 import { getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_SCHEMA, getAgentSearchNamespaceName } from "./constants";
-import { loadPublicAgentSearchSourceByUserId } from "./source";
+import { loadPublicAgentSearchSourceByUserId, type PublicAgentSearchSourceDb } from "./source";
 import { buildTurbopufferRow } from "./turbopuffer";
 import type { AgentSearchMutationResult } from "./types";
 
-export async function syncPublicAgentSearchDocumentByUserId(userId: string): Promise<AgentSearchMutationResult> {
-	const source = await loadPublicAgentSearchSourceByUserId(userId);
+export class AgentSearchMutationError extends Error {
+	constructor(reason: string) {
+		super(`Public agent search sync failed: ${reason}`);
+		this.name = "AgentSearchMutationError";
+	}
+}
+
+export function assertAgentSearchMutationSucceeded(result: AgentSearchMutationResult) {
+	if (!result.ok) {
+		throw new AgentSearchMutationError(result.reason);
+	}
+}
+
+export async function syncPublicAgentSearchDocumentByUserId(
+	userId: string,
+	database?: PublicAgentSearchSourceDb,
+): Promise<AgentSearchMutationResult> {
+	const source = await loadPublicAgentSearchSourceByUserId(userId, database);
 	if (!source) {
 		return removePublicAgentSearchDocument(userId);
 	}

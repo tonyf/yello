@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/agent-search-sync-policy";
+import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
 
 describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
 	test("returns false for image-only updates", () => {

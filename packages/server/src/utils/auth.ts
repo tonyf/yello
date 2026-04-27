@@ -3,7 +3,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 
 /**
- * Verify the caller is a human admin of the given org.
+ * Verify the caller is a non-agent member of the given org.
  * Returns the membership row or null.
  */
 export async function requireHumanUser(userId: string, organizationId: string) {

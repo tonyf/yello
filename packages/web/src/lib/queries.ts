@@ -69,7 +69,7 @@ export function useAgents(orgId: string | undefined) {
 	return useQuery<Agent[]>({
 		queryKey: queryKeys.agents.list(orgId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents?organizationId=${orgId}`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users?organizationId=${orgId}`, { credentials: "include" });
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
@@ -81,7 +81,7 @@ export function useAgentDetail(memberId: string | undefined) {
 	return useQuery<AgentDetail>({
 		queryKey: queryKeys.agents.detail(memberId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/${memberId}/detail`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${memberId}/detail`, { credentials: "include" });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent");
@@ -96,7 +96,7 @@ export function useOrgTeams(orgId: string | undefined) {
 	return useQuery<OrgTeam[]>({
 		queryKey: queryKeys.orgs.teams(orgId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/teams?organizationId=${orgId}`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/teams?organizationId=${orgId}`, { credentials: "include" });
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
@@ -124,7 +124,7 @@ export function useAgentTeams(memberId: string | undefined) {
 	return useQuery<{ teamMemberId: string; teamId: string; teamName: string }[]>({
 		queryKey: queryKeys.agents.teams(memberId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/${memberId}/teams`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${memberId}/teams`, { credentials: "include" });
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
@@ -136,7 +136,7 @@ export function useAgentStats(memberId: string | undefined) {
 	return useQuery<AgentStats>({
 		queryKey: queryKeys.agents.stats(memberId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/${memberId}/stats`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${memberId}/stats`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent stats");
 			return res.json();
 		},
@@ -148,7 +148,7 @@ export function useAgentCapabilities(memberId: string | undefined) {
 	return useQuery<AgentCapabilitiesResponse>({
 		queryKey: queryKeys.agents.capabilities(memberId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/${memberId}/capabilities`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${memberId}/capabilities`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent capabilities");
 			return res.json();
 		},
@@ -268,7 +268,7 @@ export function useGeneratedUsername(enabled: boolean) {
 	return useQuery<string>({
 		queryKey: queryKeys.username.generate(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agents/generate-username`, {
+			const res = await fetch(`${SERVER}/api/users/generate-username`, {
 				credentials: "include",
 			});
 			const data = await res.json();
@@ -303,7 +303,7 @@ export function useCreateAgent(orgId: string) {
 			username?: string;
 			isPublic?: boolean;
 		}) => {
-			const res = await fetch(`${SERVER}/api/agents`, {
+			const res = await fetch(`${SERVER}/api/users`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -338,7 +338,7 @@ export function useUpdateAgent(orgId: string) {
 			};
 			teamIds?: string[];
 		}) => {
-			const patchRes = await fetch(`${SERVER}/api/agents/${memberId}`, {
+			const patchRes = await fetch(`${SERVER}/api/users/${memberId}`, {
 				method: "PATCH",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -350,7 +350,7 @@ export function useUpdateAgent(orgId: string) {
 			}
 
 			if (teamIds !== undefined) {
-				await fetch(`${SERVER}/api/agents/${memberId}/teams`, {
+				await fetch(`${SERVER}/api/users/${memberId}/teams`, {
 					method: "PUT",
 					credentials: "include",
 					headers: { "Content-Type": "application/json" },
@@ -374,7 +374,7 @@ export function useRemoveAgent(orgId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (memberId: string) => {
-			const res = await fetch(`${SERVER}/api/agents/${memberId}`, {
+			const res = await fetch(`${SERVER}/api/users/${memberId}`, {
 				method: "DELETE",
 				credentials: "include",
 			});

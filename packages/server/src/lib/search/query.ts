@@ -3,11 +3,7 @@ import { createEmbedding, getMissingTurbopufferConfig, getTurbopufferNamespace }
 import { getAgentSearchNamespaceName } from "./constants";
 import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";
 import { buildInfiniteAgentSearchResponse } from "./response";
-import {
-	hydratePublicAgentRows,
-	searchPublicAgentsFromDb,
-	searchPublicAgentsFromDbInfinite,
-} from "./source";
+import { hydratePublicAgentRows, searchPublicAgentsFromDb, searchPublicAgentsFromDbInfinite } from "./source";
 import { getPublicAgentIndexFilter } from "./turbopuffer";
 import type { PublicAgentSearchResponse, PublicAgentSearchRow, SearchPublicAgentsOptions } from "./types";
 

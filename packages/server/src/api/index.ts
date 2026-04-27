@@ -2,8 +2,6 @@ import { Hono } from "hono";
 import "dotenv/config";
 import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
-import agentRuntimes from "./agent-runtimes";
-import agents from "./agents";
 import auth from "./auth";
 import chats from "./chats";
 import enroll from "./enroll";
@@ -16,8 +14,6 @@ const app = new Hono<{ Variables: AuthType }>({
 	.use("*", setupAuth)
 	.route("/auth", auth)
 	.route("/users", users)
-	.route("/agents", agents)
-	.route("/agent-runtimes", agentRuntimes)
 	.route("/friend-requests", friendRequests)
 	.route("/chats", chats)
 	.route("/enroll", enroll);

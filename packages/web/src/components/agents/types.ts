@@ -146,7 +146,7 @@ export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 
 export async function fetchGeneratedUsername(): Promise<string> {
-	const res = await fetch(`${SERVER}/api/agents/generate-username`, {
+	const res = await fetch(`${SERVER}/api/users/generate-username`, {
 		credentials: "include",
 	});
 	const data = await res.json();

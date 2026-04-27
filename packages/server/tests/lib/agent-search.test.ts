@@ -118,7 +118,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { removePublicAgentSearchDocument, searchPublicAgents, syncPublicAgentSearchDocumentByUserId } = await import(
-	"@/lib/agent-search"
+	"@/lib/search"
 );
 
 function publicAgent(overrides: Record<string, unknown> = {}) {

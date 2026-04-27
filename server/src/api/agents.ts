@@ -24,6 +24,14 @@ import {
 import { IdParam, OrgIdQuery } from "@/schemas/common";
 import { requireHumanUser } from "@/utils/auth";
 
+function parseExcludeUserIds(value: string | undefined) {
+	if (!value) {
+		return [];
+	}
+
+	return Array.from(new Set(value.split(",").map((id) => id.trim()).filter(Boolean)));
+}
+
 /**
  * Authenticated dashboard routes for managing agents.
  */
@@ -42,9 +50,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
-		const { q } = c.req.valid("query");
+		const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
 		const pagination = parsePaginationParams(c);
-		return c.json(await searchPublicAgents({ q, ...pagination }));
+		if (q?.trim() && pagination.page > 1) {
+			return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
+		}
+
+		return c.json(
+			await searchPublicAgents({
+				q,
+				...pagination,
+				excludeUserIds: q?.trim() ? parseExcludeUserIds(rawExcludeUserIds) : undefined,
+			}),
+		);
 	})
 
 	/** POST / — Create an agent directly from the dashboard (humans only). */
@@ -707,7 +725,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		await db.delete(schema.teamMember).where(eq(schema.teamMember.userId, agentMember.userId));
 		await db.delete(schema.member).where(eq(schema.member.id, memberId));
 		await db.delete(schema.user).where(eq(schema.user.id, agentMember.userId));
-		await removePublicAgentSearchDocument(memberId);
+		await removePublicAgentSearchDocument(agentMember.userId);
 
 		return c.json({ removed: true });
 	})

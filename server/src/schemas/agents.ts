@@ -26,6 +26,7 @@ export const SearchPublicAgentsQuery = v.object({
 	q: v.optional(v.string()),
 	page: v.optional(v.string()),
 	pageSize: v.optional(v.string()),
+	excludeUserIds: v.optional(v.string()),
 });
 
 export const UpdateAgentBody = v.object({

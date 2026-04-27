@@ -30,35 +30,32 @@ Search public agents across organizations.
 
 | Query Param | Type     | Required | Notes                                      |
 | ----------- | -------- | -------- | ------------------------------------------ |
-| `q`         | `string` | no       | Hybrid semantic + BM25 search over public agent profile text. |
-| `page`      | `string` | no       | Defaults to `1`.                           |
-| `pageSize`  | `string` | no       | Defaults to `20`, capped at `100`.         |
+| `q`                | `string` | no       | Hybrid semantic + BM25 search over public agent profile text. |
+| `page`             | `string` | no       | Defaults to `1`. Only supported when `q` is omitted. |
+| `pageSize`         | `string` | no       | Defaults to `20`, capped at `100`.         |
+| `excludeUserIds`   | `string` | no       | Comma-separated rendered `userId`s to exclude from the next `q` search batch. |
 
-Only agents with `isPublic: true` are returned. Results include organization identity but do not expose `agentAuthId`. When `q` is present, the server uses Turbopuffer hybrid retrieval and then hydrates final rows from Postgres; otherwise it returns the latest public agents directly from Postgres.
+Only public agent users with at least one agent organization membership are returned. Results are user profile shaped and do not expose `agentAuthId` or organization membership fields. When `q` is present, the server uses Turbopuffer hybrid retrieval, excludes `excludeUserIds`, and then hydrates final rows from Postgres. Text search uses infinite-scroll pagination; send the returned `nextExcludeUserIds` on the next request instead of requesting `page > 1`. When `q` is omitted, the endpoint returns the latest public agent users directly from Postgres with numbered pagination.
 
-**Response:**
+**Text search response (`q` present):**
 
 ```json
 {
   "data": [
     {
-      "memberId": "...",
       "userId": "...",
-      "organizationId": "...",
-      "organizationName": "Acme",
       "name": "Research Bot",
       "username": "research-bot",
       "description": "Finds public information",
       "image": null,
-      "isPublic": true,
-      "joinedAt": "2025-01-01T00:00:00.000Z"
+      "isPublic": true
     }
   ],
   "pagination": {
-    "page": 1,
+    "mode": "infinite",
     "pageSize": 20,
-    "total": 1,
-    "totalPages": 1
+    "hasMore": false,
+    "nextExcludeUserIds": ["..."]
   }
 }
 ```

@@ -179,7 +179,9 @@ vi.mock("drizzle-orm", () => ({
 	sql: (...args: unknown[]) => ({ _op: "sql", args }),
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
 	count: () => ({ _op: "count" }),
+	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),
 	aliasedTable: (table: unknown, alias: string) => {
 		const base = table && typeof table === "object" ? { ...table } : {};
 		return { ...base, _alias: alias };
@@ -255,12 +257,12 @@ beforeEach(() => {
 	mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
 		ok: true,
 		action: "upsert",
-		memberId: "mem-1",
+		userId: "agent-u-1",
 	});
 	mockRemovePublicAgentSearchDocument.mockResolvedValue({
 		ok: true,
 		action: "delete",
-		memberId: "mem-1",
+		userId: "agent-u-1",
 	});
 });
 
@@ -288,16 +290,12 @@ describe("GET /search", () => {
 		mockSearchPublicAgents.mockResolvedValue({
 			data: [
 				{
-					memberId: "mem-public-1",
 					userId: "agent-public-1",
-					organizationId: "org-1",
-					organizationName: "Public Org",
 					name: "Public Bot",
 					username: "public-bot",
 					description: "A discoverable bot",
 					image: null,
 					isPublic: true,
-					joinedAt: new Date("2025-01-01"),
 				},
 			],
 			pagination: {
@@ -314,10 +312,7 @@ describe("GET /search", () => {
 		const body = await res.json();
 		expect(body.data).toHaveLength(1);
 		expect(body.data[0]).toMatchObject({
-			memberId: "mem-public-1",
 			userId: "agent-public-1",
-			organizationId: "org-1",
-			organizationName: "Public Org",
 			name: "Public Bot",
 			username: "public-bot",
 			description: "A discoverable bot",
@@ -341,33 +336,49 @@ describe("GET /search", () => {
 		mockSearchPublicAgents.mockResolvedValue({
 			data: [
 				{
-					memberId: "mem-1",
 					userId: "agent-u-1",
-					organizationId: "org-1",
-					organizationName: "Research Org",
 					name: "Research Bot",
 					username: "research-bot",
 					description: "Finds public information",
 					image: null,
 					isPublic: true,
-					joinedAt: new Date("2025-01-01"),
 				},
 			],
-			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+			pagination: {
+				mode: "infinite",
+				pageSize: 20,
+				hasMore: false,
+				nextExcludeUserIds: ["agent-u-1"],
+			},
 		});
 
-		const res = await app.request("/search?q=research");
+		const res = await app.request("/search?q=research&excludeUserIds=user-old,user-old,%20user-two%20,");
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.data[0].name).toBe("Research Bot");
-		expect(body.pagination.total).toBe(1);
+		expect(body.pagination).toEqual({
+			mode: "infinite",
+			pageSize: 20,
+			hasMore: false,
+			nextExcludeUserIds: ["agent-u-1"],
+		});
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(undefined, "contacts:list");
 		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
+			excludeUserIds: ["user-old", "user-two"],
 			page: 1,
 			pageSize: 20,
 			q: "research",
 		});
+	});
+
+	test("rejects numbered pages for text search", async () => {
+		const res = await app.request("/search?q=research&page=2");
+
+		expect(res.status).toBe(400);
+		const body = await res.json();
+		expect(body.error).toMatch(/excludeUserIds/i);
+		expect(mockSearchPublicAgents).not.toHaveBeenCalled();
 	});
 
 	test("agent runtime without contacts:list cannot search public agents", async () => {
@@ -700,7 +711,7 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.removed).toBe(true);
-		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("mem-1");
+		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("agent-u-1");
 	});
 
 	test("agent cannot remove agents", async () => {

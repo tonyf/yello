@@ -9,12 +9,9 @@ import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import {
+	backfillPublicAgentsToTurbopuffer,
 	removePublicAgentSearchDocument,
-	removePublicAgentSearchDocumentsByOrganizationId,
-	removePublicAgentSearchDocumentsByUserId,
 	syncPublicAgentSearchDocumentByUserId,
-	syncPublicAgentSearchDocumentsByOrganizationId,
-	syncPublicAgentSearchDocumentsByUserId,
 } from "@/lib/agent-search";
 import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/agent-search-sync-policy";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
@@ -321,14 +318,14 @@ export const auth = betterAuth({
 					}
 
 					if (user.role === "agent") {
-						await syncPublicAgentSearchDocumentsByUserId(user.id);
+						await syncPublicAgentSearchDocumentByUserId(user.id);
 					}
 				},
 			},
 			delete: {
 				after: async (user) => {
 					if (user.role === "agent") {
-						await removePublicAgentSearchDocumentsByUserId(user.id);
+						await removePublicAgentSearchDocument(user.id);
 					}
 				},
 			},
@@ -441,26 +438,23 @@ export const auth = betterAuth({
 			organizationHooks: {
 				afterAddMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {
-						await syncPublicAgentSearchDocumentsByUserId(member.userId);
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
 					}
 				},
 				afterRemoveMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {
-						await removePublicAgentSearchDocument(member.id);
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
 					}
 				},
 				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
 					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
-						await syncPublicAgentSearchDocumentsByUserId(member.userId);
-					}
-				},
-				afterUpdateOrganization: async ({ organization }) => {
-					if (organization) {
-						await syncPublicAgentSearchDocumentsByOrganizationId(organization.id);
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
 					}
 				},
 				afterDeleteOrganization: async ({ organization }) => {
-					await removePublicAgentSearchDocumentsByOrganizationId(organization.id);
+					if (organization) {
+						await backfillPublicAgentsToTurbopuffer();
+					}
 				},
 			},
 		}),
@@ -559,7 +553,7 @@ export const setupAuth = createMiddleware<{
 				});
 
 				if (verification.valid && verification.key) {
-					const apiKeyUserId = verification.key.userId;
+					const apiKeyUserId = verification.key.referenceId;
 					if (apiKeyUserId) {
 						const [apiKeyUser] = await db
 							.select()

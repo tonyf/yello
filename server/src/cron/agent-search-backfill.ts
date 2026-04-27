@@ -11,6 +11,10 @@ const log = {
 
 let isRunning = false;
 
+type BunCronGlobal = {
+	cron?: (schedule: string, task: () => void | Promise<void>) => unknown;
+};
+
 export async function backfillPublicAgentSearchIndex() {
 	if (isRunning) {
 		log.info("Skipping backfill run, previous run is still active");
@@ -48,7 +52,7 @@ export async function backfillPublicAgentSearchIndex() {
 }
 
 function scheduleCron(name: string, schedule: string, task: () => void | Promise<void>) {
-	const bun = (globalThis as typeof globalThis & { Bun?: typeof Bun }).Bun;
+	const bun = (globalThis as typeof globalThis & { Bun?: BunCronGlobal }).Bun;
 	if (!bun?.cron) {
 		log.warn("Bun.cron is unavailable; cron job was not scheduled", { name, schedule });
 		return null;

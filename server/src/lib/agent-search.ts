@@ -1,5 +1,5 @@
 import type { AttributeSchema, Filter, Namespace, Row } from "@turbopuffer/turbopuffer/resources";
-import { and, count, desc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, countDistinct, desc, eq, ilike, inArray, notInArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { PaginatedResponse, PaginationParams } from "@/lib/pagination";
@@ -19,44 +19,32 @@ const STALE_DELETE_ATTEMPT_LIMIT = 100;
 const AGENT_SEARCH_SCHEMA = {
 	indexName: { type: "string", filterable: true },
 	backfillRunId: { type: "string", filterable: true },
-	memberId: { type: "string", filterable: true },
 	userId: { type: "string", filterable: true },
-	organizationId: { type: "string", filterable: true },
-	organizationName: { type: "string" },
 	name: { type: "string" },
 	username: { type: "string", filterable: true },
 	description: { type: "string" },
 	image: { type: "string" },
 	isPublic: { type: "bool", filterable: true },
-	joinedAt: { type: "datetime", filterable: true },
 	indexedAt: { type: "datetime", filterable: true },
 	searchText: { type: "string", full_text_search: true },
 } satisfies Record<string, AttributeSchema>;
 
 const PUBLIC_AGENT_SEARCH_SELECT = {
-	memberId: schema.member.id,
 	userId: schema.user.id,
-	organizationId: schema.member.organizationId,
-	organizationName: schema.organization.name,
 	name: schema.user.name,
 	username: schema.user.username,
 	description: schema.user.agentDescription,
 	image: schema.user.image,
 	isPublic: schema.user.isPublic,
-	joinedAt: schema.member.createdAt,
 };
 
 export type PublicAgentSearchRow = {
-	memberId: string;
 	userId: string;
-	organizationId: string;
-	organizationName: string;
 	name: string;
 	username: string | null;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;
-	joinedAt: Date;
 };
 
 export type PublicAgentSearchBackfillResult =
@@ -78,12 +66,27 @@ export type PublicAgentSearchBackfillResult =
 	  };
 
 export type SearchPublicAgentsOptions = PaginationParams & {
+	excludeUserIds?: string[];
 	q?: string | null;
 };
 
+export type InfiniteSearchResponse<T> = {
+	data: T[];
+	pagination: {
+		mode: "infinite";
+		pageSize: number;
+		hasMore: boolean;
+		nextExcludeUserIds: string[];
+	};
+};
+
+export type PublicAgentSearchResponse =
+	| PaginatedResponse<PublicAgentSearchRow>
+	| InfiniteSearchResponse<PublicAgentSearchRow>;
+
 export type AgentSearchMutationResult =
-	| { ok: true; action: "upsert" | "delete"; memberId: string }
-	| { ok: false; reason: string; memberId?: string };
+	| { ok: true; action: "upsert" | "delete"; userId: string }
+	| { ok: false; reason: string; userId?: string };
 
 export type AgentSearchBulkMutationResult =
 	| { ok: true; scanned: number; upserted: number; deleted: number }
@@ -102,7 +105,8 @@ type RankedSearchRow = {
 };
 
 type PublicAgentSearchSourceRow = PublicAgentSearchRow & {
-	role: string;
+	agentMemberId: string | null;
+	role: string | null;
 };
 
 export function getAgentSearchNamespaceName() {
@@ -110,9 +114,9 @@ export function getAgentSearchNamespaceName() {
 }
 
 export function buildAgentSearchText(
-	agent: Pick<PublicAgentSearchRow, "description" | "name" | "organizationName" | "username">,
+	agent: Pick<PublicAgentSearchRow, "description" | "name" | "username">,
 ) {
-	return [agent.name, agent.username ? `@${agent.username}` : null, agent.description, agent.organizationName]
+	return [agent.name, agent.username ? `@${agent.username}` : null, agent.description]
 		.filter((part): part is string => !!part?.trim())
 		.join("\n");
 }
@@ -120,11 +124,11 @@ export function buildAgentSearchText(
 export async function syncPublicAgentSearchDocumentByUserId(userId: string): Promise<AgentSearchMutationResult> {
 	const source = await loadPublicAgentSearchSourceByUserId(userId);
 	if (!source) {
-		return { ok: false, reason: "Agent search source row was not found" };
+		return removePublicAgentSearchDocument(userId);
 	}
 
-	if (source.role !== "agent" || source.isPublic !== true) {
-		return removePublicAgentSearchDocument(source.memberId);
+	if (source.role !== "agent" || source.isPublic !== true || !source.agentMemberId) {
+		return removePublicAgentSearchDocument(userId);
 	}
 
 	const namespaceName = getAgentSearchNamespaceName();
@@ -137,7 +141,7 @@ export async function syncPublicAgentSearchDocumentByUserId(userId: string): Pro
 		return {
 			ok: false,
 			reason: `Missing required search index config: ${missing.join(", ")}`,
-			memberId: source.memberId,
+			userId,
 		};
 	}
 
@@ -146,57 +150,44 @@ export async function syncPublicAgentSearchDocumentByUserId(userId: string): Pro
 		return {
 			ok: false,
 			reason: "Turbopuffer namespace is not configured",
-			memberId: source.memberId,
+			userId,
 		};
 	}
 
 	try {
-		const row = await buildTurbopufferRow(source, buildRealtimeSyncRunId());
+		const { agentMemberId: _agentMemberId, role: _role, ...agent } = source;
+		const row = await buildTurbopufferRow(agent, buildRealtimeSyncRunId());
 		await namespace.write({
 			upsert_rows: [row],
 			distance_metric: "cosine_distance",
 			schema: AGENT_SEARCH_SCHEMA,
 		});
-		return { ok: true, action: "upsert", memberId: source.memberId };
+		return { ok: true, action: "upsert", userId };
 	} catch (error) {
 		console.warn("[agent-search] Failed to upsert public agent search document", {
 			error: error instanceof Error ? error.message : String(error),
-			memberId: source.memberId,
 			userId,
 		});
 		return {
 			ok: false,
 			reason: error instanceof Error ? error.message : String(error),
-			memberId: source.memberId,
+			userId,
 		};
 	}
 }
 
 export async function syncPublicAgentSearchDocumentsByUserId(userId: string): Promise<AgentSearchBulkMutationResult> {
-	const sources = await loadPublicAgentSearchSourcesByUserId(userId);
-	if (sources.length === 0) {
-		return { ok: true, scanned: 0, upserted: 0, deleted: 0 };
+	const result = await syncPublicAgentSearchDocumentByUserId(userId);
+	if (!result.ok) {
+		return { ok: false, reason: result.reason, scanned: 0, upserted: 0, deleted: 0 };
 	}
 
-	const agentsToUpsert: PublicAgentSearchRow[] = [];
-	const memberIdsToDelete: string[] = [];
-
-	for (const source of sources) {
-		if (source.role === "agent" && source.isPublic === true) {
-			const { role: _role, ...agent } = source;
-			agentsToUpsert.push(agent);
-			continue;
-		}
-
-		memberIdsToDelete.push(source.memberId);
-	}
-
-	return syncPublicAgentSearchRows({
-		agentsToUpsert,
-		memberIdsToDelete,
-		scanned: sources.length,
-		errorContext: { userId },
-	});
+	return {
+		ok: true,
+		scanned: 1,
+		upserted: result.action === "upsert" ? 1 : 0,
+		deleted: result.action === "delete" ? 1 : 0,
+	};
 }
 
 export async function syncPublicAgentSearchDocumentsByOrganizationId(
@@ -209,13 +200,13 @@ export async function syncPublicAgentSearchDocumentsByOrganizationId(
 
 	return syncPublicAgentSearchRows({
 		agentsToUpsert: agents,
-		memberIdsToDelete: [],
+		userIdsToDelete: [],
 		scanned: agents.length,
 		errorContext: { organizationId },
 	});
 }
 
-export async function removePublicAgentSearchDocument(memberId: string): Promise<AgentSearchMutationResult> {
+export async function removePublicAgentSearchDocument(userId: string): Promise<AgentSearchMutationResult> {
 	const namespaceName = getAgentSearchNamespaceName();
 	const missing = getMissingTurbopufferConfig(
 		namespaceName,
@@ -226,7 +217,7 @@ export async function removePublicAgentSearchDocument(memberId: string): Promise
 		return {
 			ok: false,
 			reason: `Missing required search index config: ${missing.join(", ")}`,
-			memberId,
+			userId,
 		};
 	}
 
@@ -235,59 +226,57 @@ export async function removePublicAgentSearchDocument(memberId: string): Promise
 		return {
 			ok: false,
 			reason: "Turbopuffer namespace is not configured",
-			memberId,
+			userId,
 		};
 	}
 
 	try {
-		await namespace.write({ deletes: [memberId] });
-		return { ok: true, action: "delete", memberId };
+		await namespace.write({ deletes: [userId] });
+		return { ok: true, action: "delete", userId };
 	} catch (error) {
 		console.warn("[agent-search] Failed to delete public agent search document", {
 			error: error instanceof Error ? error.message : String(error),
-			memberId,
+			userId,
 		});
 		return {
 			ok: false,
 			reason: error instanceof Error ? error.message : String(error),
-			memberId,
+			userId,
 		};
 	}
 }
 
 export async function removePublicAgentSearchDocumentsByUserId(userId: string): Promise<AgentSearchBulkMutationResult> {
-	return removePublicAgentSearchDocumentsByFilter(
-		[
-			"And",
-			[
-				["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
-				["userId", "Eq", userId],
-			],
-		],
-		{ userId },
-	);
+	const result = await removePublicAgentSearchDocument(userId);
+	if (!result.ok) {
+		return { ok: false, reason: result.reason, scanned: 0, upserted: 0, deleted: 0 };
+	}
+
+	return { ok: true, scanned: 0, upserted: 0, deleted: 1 };
 }
 
 export async function removePublicAgentSearchDocumentsByOrganizationId(
-	organizationId: string,
+	_organizationId: string,
 ): Promise<AgentSearchBulkMutationResult> {
-	return removePublicAgentSearchDocumentsByFilter(
-		[
-			"And",
-			[
-				["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
-				["organizationId", "Eq", organizationId],
-			],
-		],
-		{ organizationId },
-	);
+	const result = await backfillPublicAgentsToTurbopuffer();
+	if (result.skipped) {
+		return { ok: false, reason: result.reason, scanned: 0, upserted: 0, deleted: 0 };
+	}
+
+	return {
+		ok: true,
+		scanned: result.scanned,
+		upserted: result.indexed,
+		deleted: result.staleDeleted,
+	};
 }
 
 export async function searchPublicAgents({
+	excludeUserIds = [],
 	q,
 	page,
 	pageSize,
-}: SearchPublicAgentsOptions): Promise<PaginatedResponse<PublicAgentSearchRow>> {
+}: SearchPublicAgentsOptions): Promise<PublicAgentSearchResponse> {
 	const search = q?.trim();
 
 	if (!search) {
@@ -301,36 +290,34 @@ export async function searchPublicAgents({
 	];
 
 	if (missing.length > 0) {
-		return searchPublicAgentsFromDb({ q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
 	}
 
 	const namespace = getTurbopufferNamespace(namespaceName);
 	if (!namespace) {
-		return searchPublicAgentsFromDb({ q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
 	}
 
 	try {
-		const ranking = await hybridSearchPublicAgentRows(namespace, search, page, pageSize);
+		const ranking = await hybridSearchPublicAgentRows(namespace, search, pageSize, excludeUserIds);
 		if (ranking.length === 0) {
-			return buildPaginatedResponse([], 0, { page, pageSize });
+			return buildInfiniteAgentSearchResponse([], pageSize, excludeUserIds, false);
 		}
 
 		const hydratedRows = await hydratePublicAgentRows(ranking.map((row) => row.id));
-		const hydratedRowsById = new Map(hydratedRows.map((row) => [row.memberId, row]));
+		const hydratedRowsById = new Map(hydratedRows.map((row) => [row.userId, row]));
 		const orderedRows = ranking
 			.map((row) => hydratedRowsById.get(row.id))
 			.filter((row): row is PublicAgentSearchRow => !!row);
+		const data = orderedRows.slice(0, pageSize);
 
-		return buildPaginatedResponse(orderedRows.slice((page - 1) * pageSize, page * pageSize), orderedRows.length, {
-			page,
-			pageSize,
-		});
+		return buildInfiniteAgentSearchResponse(data, pageSize, excludeUserIds, orderedRows.length > pageSize);
 	} catch (error) {
 		console.warn("[agent-search] Hybrid search failed, falling back to DB", {
 			error: error instanceof Error ? error.message : String(error),
 			namespace: namespaceName,
 		});
-		return searchPublicAgentsFromDb({ q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
 	}
 }
 
@@ -401,56 +388,43 @@ export async function backfillPublicAgentsToTurbopuffer(
 async function listPublicAgentSearchRows(): Promise<PublicAgentSearchRow[]> {
 	return db
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
-		.where(and(eq(schema.member.role, "agent"), eq(schema.user.isPublic, true)))
-		.orderBy(desc(schema.member.createdAt), schema.user.id);
+		.from(schema.user)
+		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
+		.where(and(eq(schema.user.role, "agent"), eq(schema.user.isPublic, true)))
+		.groupBy(...getPublicAgentUserGroupByColumns())
+		.orderBy(desc(schema.user.createdAt), schema.user.id);
 }
 
 async function listPublicAgentSearchRowsByOrganizationId(organizationId: string): Promise<PublicAgentSearchRow[]> {
 	return db
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
+		.from(schema.user)
+		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
 		.where(
 			and(
 				eq(schema.member.organizationId, organizationId),
-				eq(schema.member.role, "agent"),
+				eq(schema.user.role, "agent"),
 				eq(schema.user.isPublic, true),
 			),
 		)
-		.orderBy(desc(schema.member.createdAt), schema.user.id);
+		.groupBy(...getPublicAgentUserGroupByColumns())
+		.orderBy(desc(schema.user.createdAt), schema.user.id);
 }
 
 async function loadPublicAgentSearchSourceByUserId(userId: string): Promise<PublicAgentSearchSourceRow | null> {
 	const [row] = await db
 		.select({
 			...PUBLIC_AGENT_SEARCH_SELECT,
-			role: schema.member.role,
+			agentMemberId: schema.member.id,
+			role: schema.user.role,
 		})
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
-		.where(eq(schema.member.userId, userId))
+		.from(schema.user)
+		.leftJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
+		.where(eq(schema.user.id, userId))
 		.orderBy(desc(schema.member.createdAt), schema.member.id)
 		.limit(1);
 
 	return row ?? null;
-}
-
-async function loadPublicAgentSearchSourcesByUserId(userId: string): Promise<PublicAgentSearchSourceRow[]> {
-	return db
-		.select({
-			...PUBLIC_AGENT_SEARCH_SELECT,
-			role: schema.member.role,
-		})
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
-		.where(eq(schema.member.userId, userId))
-		.orderBy(desc(schema.member.createdAt), schema.member.id);
 }
 
 async function searchPublicAgentsFromDb({
@@ -463,39 +437,76 @@ async function searchPublicAgentsFromDb({
 				ilike(schema.user.name, `%${q}%`),
 				ilike(schema.user.username, `%${q}%`),
 				ilike(schema.user.agentDescription, `%${q}%`),
-				ilike(schema.organization.name, `%${q}%`),
 			)
 		: undefined;
 
 	const conditions = [
+		eq(schema.user.role, "agent"),
 		eq(schema.member.role, "agent"),
 		eq(schema.user.isPublic, true),
 		...(searchFilter ? [searchFilter] : []),
 	];
 
 	const [totalRow] = await db
-		.select({ count: count() })
+		.select({ count: countDistinct(schema.user.id) })
 		.from(schema.member)
 		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
 		.where(and(...conditions));
 
 	const rows = await db
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
+		.from(schema.user)
+		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
 		.where(and(...conditions))
-		.orderBy(desc(schema.member.createdAt), schema.user.id)
+		.groupBy(...getPublicAgentUserGroupByColumns())
+		.orderBy(desc(schema.user.createdAt), schema.user.id)
 		.limit(pageSize)
 		.offset((page - 1) * pageSize);
 
 	return buildPaginatedResponse(rows, Number(totalRow?.count ?? 0), { page, pageSize });
 }
 
-async function hybridSearchPublicAgentRows(namespace: Namespace, search: string, page: number, pageSize: number) {
-	const candidateLimit = getHybridCandidateLimit(page, pageSize);
-	const filter = getPublicAgentIndexFilter();
+async function searchPublicAgentsFromDbInfinite({
+	excludeUserIds = [],
+	q,
+	pageSize,
+}: SearchPublicAgentsOptions): Promise<InfiniteSearchResponse<PublicAgentSearchRow>> {
+	const searchFilter = q
+		? or(
+				ilike(schema.user.name, `%${q}%`),
+				ilike(schema.user.username, `%${q}%`),
+				ilike(schema.user.agentDescription, `%${q}%`),
+			)
+		: undefined;
+
+	const conditions = [
+		eq(schema.user.role, "agent"),
+		eq(schema.member.role, "agent"),
+		eq(schema.user.isPublic, true),
+		...(searchFilter ? [searchFilter] : []),
+		...(excludeUserIds.length > 0 ? [notInArray(schema.user.id, excludeUserIds)] : []),
+	];
+
+	const rows = await db
+		.select(PUBLIC_AGENT_SEARCH_SELECT)
+		.from(schema.user)
+		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
+		.where(and(...conditions))
+		.groupBy(...getPublicAgentUserGroupByColumns())
+		.orderBy(desc(schema.user.createdAt), schema.user.id)
+		.limit(pageSize + 1);
+
+	return buildInfiniteAgentSearchResponse(rows.slice(0, pageSize), pageSize, excludeUserIds, rows.length > pageSize);
+}
+
+async function hybridSearchPublicAgentRows(
+	namespace: Namespace,
+	search: string,
+	pageSize: number,
+	excludeUserIds: string[],
+) {
+	const candidateLimit = getHybridCandidateLimit(pageSize + 1);
+	const filter = getPublicAgentIndexFilter(excludeUserIds);
 	const queryVector = await createEmbedding(search);
 
 	const response = await namespace.multiQuery({
@@ -517,19 +528,23 @@ async function hybridSearchPublicAgentRows(namespace: Namespace, search: string,
 	return reciprocalRankFusion([response.results[0]?.rows ?? [], response.results[1]?.rows ?? []]);
 }
 
-async function hydratePublicAgentRows(memberIds: string[]) {
-	if (memberIds.length === 0) {
+async function hydratePublicAgentRows(userIds: string[]) {
+	if (userIds.length === 0) {
 		return [];
 	}
 
 	return db
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-		.innerJoin(schema.organization, eq(schema.member.organizationId, schema.organization.id))
+		.from(schema.user)
+		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
 		.where(
-			and(eq(schema.member.role, "agent"), eq(schema.user.isPublic, true), inArray(schema.member.id, memberIds)),
-		);
+			and(
+				eq(schema.user.role, "agent"),
+				eq(schema.user.isPublic, true),
+				inArray(schema.user.id, userIds),
+			),
+		)
+		.groupBy(...getPublicAgentUserGroupByColumns());
 }
 
 async function buildTurbopufferRows(
@@ -560,16 +575,16 @@ async function buildTurbopufferRow(agent: PublicAgentSearchRow, runId: string): 
 
 async function syncPublicAgentSearchRows({
 	agentsToUpsert,
-	memberIdsToDelete,
+	userIdsToDelete,
 	scanned,
 	errorContext,
 }: {
 	agentsToUpsert: PublicAgentSearchRow[];
-	memberIdsToDelete: string[];
+	userIdsToDelete: string[];
 	scanned: number;
 	errorContext: Record<string, string>;
 }): Promise<AgentSearchBulkMutationResult> {
-	if (agentsToUpsert.length === 0 && memberIdsToDelete.length === 0) {
+	if (agentsToUpsert.length === 0 && userIdsToDelete.length === 0) {
 		return { ok: true, scanned, upserted: 0, deleted: 0 };
 	}
 
@@ -631,8 +646,8 @@ async function syncPublicAgentSearchRows({
 			}
 		}
 
-		if (memberIdsToDelete.length > 0) {
-			for (const batch of chunk(memberIdsToDelete, DEFAULT_WRITE_BATCH_SIZE)) {
+		if (userIdsToDelete.length > 0) {
+			for (const batch of chunk(userIdsToDelete, DEFAULT_WRITE_BATCH_SIZE)) {
 				const response = await namespace.write({ deletes: batch });
 				deleted += response.rows_deleted ?? response.rows_affected ?? batch.length;
 			}
@@ -662,20 +677,16 @@ function toTurbopufferRow(
 	searchText: string,
 ): Row {
 	return {
-		id: agent.memberId,
+		id: agent.userId,
 		vector,
 		indexName: AGENT_SEARCH_INDEX_NAME,
 		backfillRunId: runId,
-		memberId: agent.memberId,
 		userId: agent.userId,
-		organizationId: agent.organizationId,
-		organizationName: agent.organizationName,
 		name: agent.name,
 		username: agent.username ?? "",
 		description: agent.description ?? "",
 		image: agent.image ?? "",
 		isPublic: agent.isPublic === true,
-		joinedAt: agent.joinedAt.toISOString(),
 		indexedAt,
 		searchText,
 	};
@@ -710,77 +721,6 @@ async function deleteStalePublicAgentRows(namespace: Namespace, runId: string, d
 	}
 
 	throw new Error("Turbopuffer stale public-agent cleanup did not complete");
-}
-
-async function removePublicAgentSearchDocumentsByFilter(
-	filter: Filter,
-	errorContext: Record<string, string>,
-): Promise<AgentSearchBulkMutationResult> {
-	const namespaceName = getAgentSearchNamespaceName();
-	const missing = getMissingTurbopufferConfig(
-		namespaceName,
-		"TURBOPUFFER_AGENT_SEARCH_NAMESPACE or TURBOPUFFER_NAMESPACE",
-	);
-
-	if (missing.length > 0) {
-		return {
-			ok: false,
-			reason: `Missing required search index config: ${missing.join(", ")}`,
-			scanned: 0,
-			upserted: 0,
-			deleted: 0,
-		};
-	}
-
-	const namespace = getTurbopufferNamespace(namespaceName);
-	if (!namespace) {
-		return {
-			ok: false,
-			reason: "Turbopuffer namespace is not configured",
-			scanned: 0,
-			upserted: 0,
-			deleted: 0,
-		};
-	}
-
-	try {
-		return {
-			ok: true,
-			scanned: 0,
-			upserted: 0,
-			deleted: await deletePublicAgentRowsByFilter(namespace, filter),
-		};
-	} catch (error) {
-		console.warn("[agent-search] Failed to delete public agent search documents", {
-			error: error instanceof Error ? error.message : String(error),
-			...errorContext,
-		});
-		return {
-			ok: false,
-			reason: error instanceof Error ? error.message : String(error),
-			scanned: 0,
-			upserted: 0,
-			deleted: 0,
-		};
-	}
-}
-
-async function deletePublicAgentRowsByFilter(namespace: Namespace, filter: Filter) {
-	let deleted = 0;
-
-	for (let attempt = 0; attempt < STALE_DELETE_ATTEMPT_LIMIT; attempt++) {
-		const response = await namespace.write({
-			delete_by_filter: filter,
-			delete_by_filter_allow_partial: true,
-		});
-		deleted += response.rows_deleted ?? response.rows_affected ?? 0;
-
-		if (!response.rows_remaining) {
-			return deleted;
-		}
-	}
-
-	throw new Error("Turbopuffer public-agent deletion did not complete");
 }
 
 function reciprocalRankFusion(resultLists: Row[][], k = RECIPROCAL_RANK_FUSION_K): RankedSearchRow[] {
@@ -822,19 +762,51 @@ function buildRealtimeSyncRunId() {
 	return `realtime:${new Date().toISOString()}`;
 }
 
-function getPublicAgentIndexFilter(): Filter {
+function buildInfiniteAgentSearchResponse(
+	data: PublicAgentSearchRow[],
+	pageSize: number,
+	excludeUserIds: string[],
+	hasMore: boolean,
+): InfiniteSearchResponse<PublicAgentSearchRow> {
+	return {
+		data,
+		pagination: {
+			mode: "infinite",
+			pageSize,
+			hasMore,
+			nextExcludeUserIds: Array.from(new Set([...excludeUserIds, ...data.map((row) => row.userId)])),
+		},
+	};
+}
+
+function getPublicAgentIndexFilter(excludeUserIds: string[] = []): Filter {
+	const filters: Filter[] = [
+		["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
+		["isPublic", "Eq", true],
+	];
+
+	if (excludeUserIds.length > 0) {
+		filters.push(["id", "NotIn", excludeUserIds]);
+	}
+
+	return ["And", filters];
+}
+
+function getPublicAgentUserGroupByColumns() {
 	return [
-		"And",
-		[
-			["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
-			["isPublic", "Eq", true],
-		],
+		schema.user.id,
+		schema.user.name,
+		schema.user.username,
+		schema.user.agentDescription,
+		schema.user.image,
+		schema.user.isPublic,
+		schema.user.createdAt,
 	];
 }
 
-function getHybridCandidateLimit(page: number, pageSize: number) {
+function getHybridCandidateLimit(requestedRows: number) {
 	return Math.min(
-		Math.max(page * pageSize * HYBRID_SEARCH_CANDIDATE_MULTIPLIER, HYBRID_SEARCH_MIN_CANDIDATES),
+		Math.max(requestedRows * HYBRID_SEARCH_CANDIDATE_MULTIPLIER, HYBRID_SEARCH_MIN_CANDIDATES),
 		HYBRID_SEARCH_MAX_CANDIDATES,
 	);
 }

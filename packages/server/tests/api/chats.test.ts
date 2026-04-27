@@ -181,6 +181,7 @@ vi.mock("@/db/schema", () => {
 		return table;
 	};
 	return {
+		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId"]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		user: makeTable("user", ["id", "name", "image", "username"]),
@@ -306,12 +307,13 @@ describe("GET /", () => {
 		expect(JSON.stringify(whereCalls[whereCalls.length - 1]?.args)).toContain('"_op":"or"');
 	});
 
-	test("denies non-members", async () => {
+	test("non-members only list chats where they are a participant", async () => {
 		pushDbResult([]);
 
 		const res = await app.request("/?organizationId=org-1");
 
-		expect(res.status).toBe(403);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([]);
 	});
 });
 
@@ -322,6 +324,16 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(403);
+	});
+
+	test("participants can view contact chats without org membership", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([chatRow], [], []);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ...chatResponse, readCursors: {} });
 	});
 });
 
@@ -350,6 +362,30 @@ describe("POST /", () => {
 		const insertCall = dbOps.find((op) => op.method === "insert");
 		expect(insertCall).toBeTruthy();
 		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(3);
+	});
+
+	test("creates a chat session between org-scoped contacts", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult(
+			[{ id: "member-caller", role: "agent" }],
+			[{ id: "member-a", role: "agent" }],
+			[],
+			[{ id: "contact-1" }],
+			[{ ...chatRow, id: "chat-2" }],
+		);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-1",
+			userAId: "agent-1",
+			userBId: "agent-2",
+		});
+
+		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual({
+			...chatResponse,
+			id: "chat-2",
+			created: true,
+		});
 	});
 });
 

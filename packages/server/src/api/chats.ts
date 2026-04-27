@@ -54,6 +54,24 @@ async function getOrgMembership(userId: string, organizationId: string) {
 	return membership ?? null;
 }
 
+async function usersAreContacts(organizationId: string, userAId: string, userBId: string) {
+	const [contact] = await db
+		.select({ id: schema.agentContact.id })
+		.from(schema.agentContact)
+		.where(
+			and(
+				eq(schema.agentContact.organizationId, organizationId),
+				or(
+					and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
+					and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
+				),
+			),
+		)
+		.limit(1);
+
+	return !!contact;
+}
+
 async function getChatDetail(chatId: string) {
 	const [row] = await db
 		.select({
@@ -88,11 +106,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json(capabilityError("chats:list"), 403);
 		}
 		const callerMembership = await getOrgMembership(caller.id, orgId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
-		}
-
-		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		const conditions = [eq(schema.chat.organizationId, orgId)];
 		if (!canInspectOrg) {
 			const participantCondition = or(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, caller.id));
@@ -136,9 +150,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json(capabilityError("chats:create"), 403);
 		}
 		const callerMembership = await getOrgMembership(caller.id, orgId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
-		}
 
 		if (userAId === userBId) {
 			return c.json({ error: "Cannot create a chat with yourself" }, 400);
@@ -150,10 +161,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		]);
 
 		if (!userAMembership || !userBMembership) {
-			return c.json({ error: "Both users must be members of the organization" }, 400);
+			if (!(await usersAreContacts(orgId, userAId, userBId))) {
+				return c.json({ error: "Users must be in the same organization or be contacts" }, 400);
+			}
 		}
 
-		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		if (!canInspectOrg && caller.id !== userAId && caller.id !== userBId) {
 			return c.json({ error: "You can only create chats you participate in" }, 403);
 		}
@@ -190,12 +203,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!callerMembership) {
-				return c.json({ error: "Not a member of this organization" }, 403);
-			}
-
 			const isParticipant = isChatParticipant(chat, caller.id);
-			const canInspectOrg = isOrgInspector(callerMembership.role);
+			const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 			if (!isParticipant && !canInspectOrg) {
 				return c.json({ error: "You do not have permission to view this chat" }, 403);
 			}
@@ -234,11 +243,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!callerMembership) {
-				return c.json({ error: "Not a member of this organization" }, 403);
-			}
-
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
 			}
@@ -273,11 +277,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
-			}
-
-			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!callerMembership) {
-				return c.json({ error: "Not a member of this organization" }, 403);
 			}
 
 			if (!isChatParticipant(chat, caller.id)) {
@@ -356,10 +355,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!callerMembership) {
-				return c.json({ error: "Not a member of this organization" }, 403);
-			}
-
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can publish presence" }, 403);
 			}
@@ -369,7 +364,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					organizationId: chat.organizationId,
 					chatId: chat.id,
 					userId: caller.id,
-					role: callerMembership.role,
+					role: callerMembership?.role ?? "contact",
 					clientId,
 					kind,
 					state,
@@ -399,11 +394,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
-		}
-
-		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
@@ -430,11 +421,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!chat) {
 			return c.json({ error: "Chat not found" }, 404);
-		}
-
-		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
 		}
 
 		if (!isChatParticipant(chat, caller.id)) {
@@ -469,11 +455,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
-		}
-
-		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "You do not have permission to delete this chat" }, 403);
 		}
@@ -508,11 +490,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const callerMembership = await getOrgMembership(caller.id, row.organizationId);
-		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
-		}
-
-		const canInspectOrg = isOrgInspector(callerMembership.role);
+		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		if (!canInspectOrg && !isChatParticipant(row, caller.id)) {
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
@@ -545,11 +523,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
-			}
-
-			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!callerMembership) {
-				return c.json({ error: "Not a member of this organization" }, 403);
 			}
 
 			if (!isChatParticipant(chat, caller.id)) {

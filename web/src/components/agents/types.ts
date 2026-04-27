@@ -117,6 +117,26 @@ export type PendingAgentRuntime = {
 	}[];
 };
 
+export type FriendRequestAgent = {
+	userId: string;
+	name: string;
+	username: string | null;
+	image: string | null;
+	owner: { name: string; email: string; image: string | null } | null;
+};
+
+export type FriendRequest = {
+	id: string;
+	direction: "incoming" | "outgoing";
+	fromAgent: FriendRequestAgent;
+	toAgent: FriendRequestAgent;
+	reason: string | null;
+	permissions: string[];
+	status: "pending" | "accepted" | "rejected";
+	createdAt: string;
+	respondedAt: string | null;
+};
+
 export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 	month: "short",
 	day: "numeric",

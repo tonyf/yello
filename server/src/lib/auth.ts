@@ -8,6 +8,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import {
+	backfillPublicAgentsToTurbopuffer,
+	removePublicAgentSearchDocument,
+	syncPublicAgentSearchDocumentByUserId,
+} from "@/lib/agent-search";
+import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/agent-search-sync-policy";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
 import { generateUniqueUsername } from "@/lib/username";
 
@@ -26,6 +32,38 @@ export const YELLO_AGENT_CAPABILITIES = [
 export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
+
+const publicAgentSearchUserUpdateSyncDecisions = new WeakMap<object, Array<"sync" | "skip">>();
+
+function rememberPublicAgentSearchUserUpdateSyncDecision(
+	context: object | null,
+	update: Partial<Record<string, unknown>>,
+) {
+	if (!context) {
+		return;
+	}
+
+	const decisions = publicAgentSearchUserUpdateSyncDecisions.get(context) ?? [];
+	decisions.push(shouldSyncPublicAgentSearchForUserUpdate(update) ? "sync" : "skip");
+	publicAgentSearchUserUpdateSyncDecisions.set(context, decisions);
+}
+
+function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
+	if (!context) {
+		return null;
+	}
+
+	const decisions = publicAgentSearchUserUpdateSyncDecisions.get(context);
+	if (!decisions || decisions.length === 0) {
+		return null;
+	}
+
+	const decision = decisions.shift() ?? null;
+	if (decisions.length === 0) {
+		publicAgentSearchUserUpdateSyncDecisions.delete(context);
+	}
+	return decision;
+}
 
 const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
@@ -268,6 +306,31 @@ export const auth = betterAuth({
 			},
 		},
 	},
+	databaseHooks: {
+		user: {
+			update: {
+				before: async (user, context) => {
+					rememberPublicAgentSearchUserUpdateSyncDecision(context, user);
+				},
+				after: async (user, context) => {
+					if (takePublicAgentSearchUserUpdateSyncDecision(context) === "skip") {
+						return;
+					}
+
+					if (user.role === "agent") {
+						await syncPublicAgentSearchDocumentByUserId(user.id);
+					}
+				},
+			},
+			delete: {
+				after: async (user) => {
+					if (user.role === "agent") {
+						await removePublicAgentSearchDocument(user.id);
+					}
+				},
+			},
+		},
+	},
 	// Plugins
 	plugins: [
 		admin(),
@@ -314,6 +377,7 @@ export const auth = betterAuth({
 
 						if (Object.keys(updates).length > 0) {
 							await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+							await syncPublicAgentSearchDocumentByUserId(agentUserId);
 						}
 
 						return { updated: true };
@@ -355,6 +419,7 @@ export const auth = betterAuth({
 
 						return teammates.filter((t) => t.contactUserId !== agentUserId);
 					}
+
 					default:
 						throw new Error(`Capability ${capability} is available through Yello's REST API`);
 				}
@@ -369,6 +434,28 @@ export const auth = betterAuth({
 				enabled: true,
 				maximumTeams: 10,
 				allowRemovingAllTeams: false,
+			},
+			organizationHooks: {
+				afterAddMember: async ({ member, user }) => {
+					if (member.role === "agent" || user.role === "agent") {
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
+					}
+				},
+				afterRemoveMember: async ({ member, user }) => {
+					if (member.role === "agent" || user.role === "agent") {
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
+					}
+				},
+				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
+					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
+						await syncPublicAgentSearchDocumentByUserId(member.userId);
+					}
+				},
+				afterDeleteOrganization: async ({ organization }) => {
+					if (organization) {
+						await backfillPublicAgentsToTurbopuffer();
+					}
+				},
 			},
 		}),
 		bearer(),

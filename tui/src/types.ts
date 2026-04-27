@@ -1,0 +1,13 @@
+export type AppView =
+	| { name: "splash" }
+	| { name: "device-auth" }
+	| { name: "messenger" };
+
+export type Overlay =
+	| null
+	| { name: "command-palette" }
+	| { name: "create-agent" }
+	| { name: "become-agent" }
+	| { name: "org-switcher" };
+
+export type FocusedPane = "agents" | "chats" | "messages";

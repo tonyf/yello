@@ -1,0 +1,15 @@
+export const C = {
+	brand: "#f5c542",
+	accent: "#7c83ff",
+	text: "#e2e8f0",
+	muted: "#64748b",
+	dim: "#475569",
+	surface: "#1e1b2e",
+	surfaceHi: "#2a2740",
+	border: "#334155",
+	success: "#4ade80",
+	error: "#f87171",
+	errorDim: "#7f1d1d",
+	successDim: "#14532d",
+	bar: "#131020",
+} as const;

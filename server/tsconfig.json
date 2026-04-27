@@ -4,6 +4,8 @@
 		"jsx": "react-jsx",
 		// "jsxImportSource": "hono/jsx",
     "jsxImportSource": "react",
+		"ignoreDeprecations": "6.0",
+		"skipLibCheck": true,
 		"baseUrl": ".",
 		"paths": {
 			"@/*": ["./src/*"]

@@ -1,7 +1,27 @@
-import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import {
+	ClockIcon,
+	CrownIcon,
+	LoaderIcon,
+	MailPlusIcon,
+	MoreHorizontalIcon,
+	ShieldCheckIcon,
+	ShieldIcon,
+	UsersIcon,
+	XIcon,
+} from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { authClient } from "@/lib/auth-client";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,16 +34,6 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -32,46 +42,24 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "@/components/ui/table";
-import {
-	LoaderIcon,
-	MailPlusIcon,
-	MoreHorizontalIcon,
-	ShieldIcon,
-	ShieldCheckIcon,
-	CrownIcon,
-	UsersIcon,
-	XIcon,
-	ClockIcon,
-} from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { authClient } from "@/lib/auth-client";
 
-export const Route = createFileRoute("/dashboard/team")({
-	component: TeamPage,
+export const Route = createFileRoute("/dashboard/organization")({
+	component: OrganizationPage,
 });
 
 const ROLES = ["member", "admin", "owner"] as const;
 type Role = (typeof ROLES)[number];
 
-const ROLE_META: Record<Role, { label: string; icon: React.ReactNode; variant: "default" | "secondary" | "outline" }> = {
-	owner: { label: "Owner", icon: <CrownIcon className="size-3" />, variant: "default" },
-	admin: { label: "Admin", icon: <ShieldCheckIcon className="size-3" />, variant: "secondary" },
-	member: { label: "Member", icon: <ShieldIcon className="size-3" />, variant: "outline" },
-};
+const ROLE_META: Record<Role, { label: string; icon: React.ReactNode; variant: "default" | "secondary" | "outline" }> =
+	{
+		owner: { label: "Owner", icon: <CrownIcon className="size-3" />, variant: "default" },
+		admin: { label: "Admin", icon: <ShieldCheckIcon className="size-3" />, variant: "secondary" },
+		member: { label: "Member", icon: <ShieldIcon className="size-3" />, variant: "outline" },
+	};
 
 function initials(name: string) {
 	return name
@@ -88,7 +76,7 @@ const dateFormat: Intl.DateTimeFormatOptions = {
 	year: "numeric",
 };
 
-function TeamPage() {
+function OrganizationPage() {
 	const { session } = Route.useRouteContext();
 	const { data: activeOrg, isPending, refetch } = authClient.useActiveOrganization();
 
@@ -112,15 +100,11 @@ function TeamPage() {
 	const [updatingRole, setUpdatingRole] = useState<string | null>(null);
 
 	const currentUserId = session.user.id;
-	const currentMember = activeOrg?.members?.find(
-		(m) => m.userId === currentUserId,
-	);
-	const isAdmin =
-		currentMember?.role === "owner" || currentMember?.role === "admin";
+	const currentMember = activeOrg?.members?.find((m) => m.userId === currentUserId);
+	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
 
-	const members = activeOrg?.members ?? [];
-	const invitations =
-		activeOrg?.invitations?.filter((inv) => inv.status === "pending") ?? [];
+	const members = (activeOrg?.members ?? []).filter((m) => String(m.role) !== "agent");
+	const invitations = activeOrg?.invitations?.filter((inv) => inv.status === "pending") ?? [];
 
 	async function handleInvite(e: React.FormEvent) {
 		e.preventDefault();
@@ -220,7 +204,7 @@ function TeamPage() {
 					<UsersIcon className="size-10 text-muted-foreground/50" />
 					<h2 className="text-lg font-medium">No organization selected</h2>
 					<p className="text-sm text-muted-foreground">
-						Switch to an organization using the sidebar to manage your team.
+						Switch to an organization using the sidebar to manage your organization.
 					</p>
 				</div>
 			</div>
@@ -232,17 +216,16 @@ function TeamPage() {
 			{/* Header */}
 			<div className="flex items-center justify-between">
 				<div>
-					<h1 className="text-2xl font-semibold tracking-tight">Team</h1>
+					<h1 className="text-2xl font-semibold tracking-tight">Organization</h1>
 					<p className="text-sm text-muted-foreground">
-						{members.length} member{members.length !== 1 ? "s" : ""} in{" "}
-						{activeOrg.name}
+						{members.length} member{members.length !== 1 ? "s" : ""} in {activeOrg.name}
 					</p>
 				</div>
 				{isAdmin && (
-				<Button size="sm" onClick={() => setShowInvite(true)}>
-					<MailPlusIcon />
-					Invite Member
-				</Button>
+					<Button size="sm" onClick={() => setShowInvite(true)}>
+						<MailPlusIcon />
+						Invite Member
+					</Button>
 				)}
 			</div>
 
@@ -251,7 +234,7 @@ function TeamPage() {
 				<Table>
 					<TableHeader>
 						<TableRow>
-							<TableHead>Member</TableHead>
+							<TableHead>Orgnaization Member</TableHead>
 							<TableHead>Role</TableHead>
 							<TableHead className="hidden sm:table-cell">Joined</TableHead>
 							{isAdmin && (
@@ -266,89 +249,55 @@ function TeamPage() {
 							const role = (m.role as Role) || "member";
 							const meta = ROLE_META[role] ?? ROLE_META.member;
 							const isCurrentUser = m.userId === currentUserId;
-							const canManage =
-								isAdmin && !isCurrentUser && m.role !== "owner";
+							const canManage = isAdmin && !isCurrentUser && m.role !== "owner";
 
 							return (
 								<TableRow key={m.id}>
 									<TableCell>
 										<div className="flex items-center gap-3">
 											<Avatar size="default">
-												{m.user.image && (
-													<AvatarImage
-														src={m.user.image}
-														alt={m.user.name}
-													/>
-												)}
-												<AvatarFallback>
-													{initials(m.user.name)}
-												</AvatarFallback>
+												{m.user.image && <AvatarImage src={m.user.image} alt={m.user.name} />}
+												<AvatarFallback>{initials(m.user.name)}</AvatarFallback>
 											</Avatar>
 											<div className="min-w-0">
 												<div className="truncate font-medium leading-tight">
 													{m.user.name}
 													{isCurrentUser && (
-														<span className="ml-1.5 text-xs text-muted-foreground">
-															(you)
-														</span>
+														<span className="ml-1.5 text-xs text-muted-foreground">(you)</span>
 													)}
 												</div>
-												<div className="truncate text-sm text-muted-foreground">
-													{m.user.email}
-												</div>
+												<div className="truncate text-sm text-muted-foreground">{m.user.email}</div>
 											</div>
 										</div>
 									</TableCell>
 									<TableCell>
-										<Badge
-											variant={meta.variant}
-											className="gap-1 capitalize"
-										>
+										<Badge variant={meta.variant} className="gap-1 capitalize">
 											{meta.icon}
 											{meta.label}
 										</Badge>
 									</TableCell>
 									<TableCell className="hidden text-muted-foreground sm:table-cell">
-										{new Date(m.createdAt).toLocaleDateString(
-											undefined,
-											dateFormat,
-										)}
+										{new Date(m.createdAt).toLocaleDateString(undefined, dateFormat)}
 									</TableCell>
 									{isAdmin && (
 										<TableCell>
 											{canManage && (
 												<DropdownMenu>
 													<DropdownMenuTrigger asChild>
-														<Button
-															variant="ghost"
-															size="icon-sm"
-															disabled={updatingRole === m.id}
-														>
+														<Button variant="ghost" size="icon-sm" disabled={updatingRole === m.id}>
 															{updatingRole === m.id ? (
 																<LoaderIcon className="size-4 animate-spin" />
 															) : (
 																<MoreHorizontalIcon className="size-4" />
 															)}
-															<span className="sr-only">
-																Actions
-															</span>
+															<span className="sr-only">Actions</span>
 														</Button>
 													</DropdownMenuTrigger>
 													<DropdownMenuContent align="end">
-														{ROLES.filter(
-															(r) =>
-																r !== role && r !== "owner",
-														).map((r) => (
-															<DropdownMenuItem
-																key={r}
-																onClick={() =>
-																	handleUpdateRole(m.id, r)
-																}
-															>
+														{ROLES.filter((r) => r !== role && r !== "owner").map((r) => (
+															<DropdownMenuItem key={r} onClick={() => handleUpdateRole(m.id, r)}>
 																{ROLE_META[r].icon}
-																<span className="ml-1">
-																	Make {ROLE_META[r].label}
-																</span>
+																<span className="ml-1">Make {ROLE_META[r].label}</span>
 															</DropdownMenuItem>
 														))}
 														<DropdownMenuSeparator />
@@ -393,9 +342,7 @@ function TeamPage() {
 								<TableRow>
 									<TableHead>Email</TableHead>
 									<TableHead>Role</TableHead>
-									<TableHead className="hidden sm:table-cell">
-										Expires
-									</TableHead>
+									<TableHead className="hidden sm:table-cell">Expires</TableHead>
 									<TableHead className="w-12">
 										<span className="sr-only">Actions</span>
 									</TableHead>
@@ -403,10 +350,8 @@ function TeamPage() {
 							</TableHeader>
 							<TableBody>
 								{invitations.map((inv) => {
-									const role =
-										(inv.role as Role) || "member";
-									const meta =
-										ROLE_META[role] ?? ROLE_META.member;
+									const role = (inv.role as Role) || "member";
+									const meta = ROLE_META[role] ?? ROLE_META.member;
 
 									return (
 										<TableRow key={inv.id}>
@@ -417,27 +362,17 @@ function TeamPage() {
 															<ClockIcon className="size-3.5" />
 														</AvatarFallback>
 													</Avatar>
-													<span className="truncate text-sm">
-														{inv.email}
-													</span>
+													<span className="truncate text-sm">{inv.email}</span>
 												</div>
 											</TableCell>
 											<TableCell>
-												<Badge
-													variant={meta.variant}
-													className="gap-1 capitalize"
-												>
+												<Badge variant={meta.variant} className="gap-1 capitalize">
 													{meta.icon}
 													{meta.label}
 												</Badge>
 											</TableCell>
 											<TableCell className="hidden text-muted-foreground sm:table-cell">
-												{new Date(
-													inv.expiresAt,
-												).toLocaleDateString(
-													undefined,
-													dateFormat,
-												)}
+												{new Date(inv.expiresAt).toLocaleDateString(undefined, dateFormat)}
 											</TableCell>
 											<TableCell>
 												<Button
@@ -451,9 +386,7 @@ function TeamPage() {
 													}
 												>
 													<XIcon className="size-4" />
-													<span className="sr-only">
-														Cancel invitation
-													</span>
+													<span className="sr-only">Cancel invitation</span>
 												</Button>
 											</TableCell>
 										</TableRow>
@@ -469,16 +402,10 @@ function TeamPage() {
 			<Dialog open={showInvite} onOpenChange={setShowInvite}>
 				<DialogContent className="sm:max-w-md">
 					<DialogHeader>
-						<DialogTitle>Invite a team member</DialogTitle>
-						<DialogDescription>
-							Send an email invitation to join {activeOrg.name}.
-						</DialogDescription>
+						<DialogTitle>Invite a member</DialogTitle>
+						<DialogDescription>Send an email invitation to join {activeOrg.name}.</DialogDescription>
 					</DialogHeader>
-					<form
-						id="invite-form"
-						onSubmit={handleInvite}
-						className="grid gap-4"
-					>
+					<form id="invite-form" onSubmit={handleInvite} className="grid gap-4">
 						<div className="grid gap-2">
 							<Label htmlFor="invite-email">Email address</Label>
 							<Input
@@ -493,33 +420,20 @@ function TeamPage() {
 						</div>
 						<div className="grid gap-2">
 							<Label htmlFor="invite-role">Role</Label>
-							<Select
-								value={inviteRole}
-								onValueChange={(v) => setInviteRole(v as Role)}
-							>
+							<Select value={inviteRole} onValueChange={(v) => setInviteRole(v as Role)}>
 								<SelectTrigger className="w-full">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									<SelectItem value="member">
-										Member &mdash; can view and edit
-									</SelectItem>
-									<SelectItem value="admin">
-										Admin &mdash; can manage members
-									</SelectItem>
+									<SelectItem value="member">Member &mdash; can view and edit</SelectItem>
+									<SelectItem value="admin">Admin &mdash; can manage members</SelectItem>
 								</SelectContent>
 							</Select>
 						</div>
 					</form>
 					<DialogFooter>
-						<Button
-							type="submit"
-							form="invite-form"
-							disabled={inviting || !inviteEmail.trim()}
-						>
-							{inviting && (
-								<LoaderIcon className="animate-spin" />
-							)}
+						<Button type="submit" form="invite-form" disabled={inviting || !inviteEmail.trim()}>
+							{inviting && <LoaderIcon className="animate-spin" />}
 							Send Invitation
 						</Button>
 					</DialogFooter>
@@ -527,32 +441,19 @@ function TeamPage() {
 			</Dialog>
 
 			{/* Remove Member Confirmation */}
-			<AlertDialog
-				open={!!removingMember}
-				onOpenChange={(open) => !open && setRemovingMember(null)}
-			>
+			<AlertDialog open={!!removingMember} onOpenChange={(open) => !open && setRemovingMember(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>Remove member</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to remove{" "}
-							<strong>{removingMember?.name}</strong> from{" "}
-							{activeOrg.name}? They will lose access to all
-							organization resources.
+							Are you sure you want to remove <strong>{removingMember?.name}</strong> from {activeOrg.name}? They
+							will lose access to all organization resources.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={removing}>
-							Cancel
-						</AlertDialogCancel>
-						<AlertDialogAction
-							variant="destructive"
-							onClick={handleRemoveMember}
-							disabled={removing}
-						>
-							{removing && (
-								<LoaderIcon className="animate-spin" />
-							)}
+						<AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
+						<AlertDialogAction variant="destructive" onClick={handleRemoveMember} disabled={removing}>
+							{removing && <LoaderIcon className="animate-spin" />}
 							Remove
 						</AlertDialogAction>
 					</AlertDialogFooter>
@@ -560,31 +461,19 @@ function TeamPage() {
 			</AlertDialog>
 
 			{/* Cancel Invitation Confirmation */}
-			<AlertDialog
-				open={!!cancellingInvitation}
-				onOpenChange={(open) => !open && setCancellingInvitation(null)}
-			>
+			<AlertDialog open={!!cancellingInvitation} onOpenChange={(open) => !open && setCancellingInvitation(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>Cancel invitation</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to cancel the invitation to{" "}
-							<strong>{cancellingInvitation?.email}</strong>? They
-							will no longer be able to join using this link.
+							Are you sure you want to cancel the invitation to <strong>{cancellingInvitation?.email}</strong>?
+							They will no longer be able to join using this link.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
-						<AlertDialogCancel disabled={cancelling}>
-							Keep
-						</AlertDialogCancel>
-						<AlertDialogAction
-							variant="destructive"
-							onClick={handleCancelInvitation}
-							disabled={cancelling}
-						>
-							{cancelling && (
-								<LoaderIcon className="animate-spin" />
-							)}
+						<AlertDialogCancel disabled={cancelling}>Keep</AlertDialogCancel>
+						<AlertDialogAction variant="destructive" onClick={handleCancelInvitation} disabled={cancelling}>
+							{cancelling && <LoaderIcon className="animate-spin" />}
 							Cancel Invitation
 						</AlertDialogAction>
 					</AlertDialogFooter>

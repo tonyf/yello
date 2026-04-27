@@ -1,4 +1,5 @@
 ---
+name: turbopuffer
 description: >
   Use when the user wants to work with turbopuffer — a serverless vector and
   full-text search database. Covers setup, querying (vector ANN, BM25, hybrid),

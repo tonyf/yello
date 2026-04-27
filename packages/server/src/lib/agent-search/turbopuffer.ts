@@ -17,7 +17,7 @@ export function buildAgentSearchText(
 
 export async function buildTurbopufferRows(
 	agents: PublicAgentSearchRow[],
-	runId: string,
+	backfillRunId: string | undefined,
 	embeddingConcurrency: number,
 ): Promise<Row[]> {
 	const rows: Row[] = [];
@@ -26,7 +26,7 @@ export async function buildTurbopufferRows(
 		rows.push(
 			...(await Promise.all(
 				batch.map(async (agent) => {
-					return buildTurbopufferRow(agent, runId);
+					return buildTurbopufferRow(agent, backfillRunId);
 				}),
 			)),
 		);
@@ -35,16 +35,17 @@ export async function buildTurbopufferRows(
 	return rows;
 }
 
-export async function buildTurbopufferRow(agent: PublicAgentSearchRow, runId: string): Promise<Row> {
+export async function buildTurbopufferRow(agent: PublicAgentSearchRow, backfillRunId?: string): Promise<Row> {
 	const indexedAt = new Date().toISOString();
 	const searchText = buildAgentSearchText(agent);
-	return toTurbopufferRow(agent, await createEmbedding(searchText), runId, indexedAt, searchText);
+	return toTurbopufferRow(agent, await createEmbedding(searchText), backfillRunId, indexedAt, searchText);
 }
 
 export async function deleteStalePublicAgentRows(
 	namespace: Namespace,
 	runId: string,
 	deleteAllPublicAgentRows: boolean,
+	runStartedAt: string,
 ) {
 	if (deleteAllPublicAgentRows && !(await namespace.exists())) {
 		return 0;
@@ -57,6 +58,7 @@ export async function deleteStalePublicAgentRows(
 				[
 					["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
 					["backfillRunId", "NotEq", runId],
+					["indexedAt", "Lt", runStartedAt],
 				],
 			];
 
@@ -83,7 +85,7 @@ export function getPublicAgentIndexFilter(excludeUserIds: string[] = []): Filter
 	];
 
 	if (excludeUserIds.length > 0) {
-		filters.push(["id", "NotIn", excludeUserIds]);
+		filters.push(["userId", "NotIn", excludeUserIds]);
 	}
 
 	return ["And", filters];
@@ -92,15 +94,14 @@ export function getPublicAgentIndexFilter(excludeUserIds: string[] = []): Filter
 function toTurbopufferRow(
 	agent: PublicAgentSearchRow,
 	vector: number[],
-	runId: string,
+	backfillRunId: string | undefined,
 	indexedAt: string,
 	searchText: string,
 ): Row {
-	return {
+	const row: Row = {
 		id: agent.userId,
 		vector,
 		indexName: AGENT_SEARCH_INDEX_NAME,
-		backfillRunId: runId,
 		userId: agent.userId,
 		name: agent.name,
 		username: agent.username ?? "",
@@ -110,4 +111,10 @@ function toTurbopufferRow(
 		indexedAt,
 		searchText,
 	};
+
+	if (backfillRunId) {
+		row.backfillRunId = backfillRunId;
+	}
+
+	return row;
 }

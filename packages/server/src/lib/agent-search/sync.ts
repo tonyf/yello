@@ -22,7 +22,7 @@ import type {
 	PublicAgentSearchBackfillResult,
 	PublicAgentSearchRow,
 } from "./types";
-import { buildRealtimeSyncRunId, chunk, parsePositiveInteger } from "./utils";
+import { chunk, parsePositiveInteger } from "./utils";
 
 export async function syncPublicAgentSearchDocumentByUserId(userId: string): Promise<AgentSearchMutationResult> {
 	const source = await loadPublicAgentSearchSourceByUserId(userId);
@@ -59,7 +59,7 @@ export async function syncPublicAgentSearchDocumentByUserId(userId: string): Pro
 
 	try {
 		const { agentMemberId: _agentMemberId, role: _role, ...agent } = source;
-		const row = await buildTurbopufferRow(agent, buildRealtimeSyncRunId());
+		const row = await buildTurbopufferRow(agent);
 		await namespace.write({
 			upsert_rows: [row],
 			distance_metric: "cosine_distance",
@@ -211,7 +211,8 @@ export async function backfillPublicAgentsToTurbopuffer(
 		options.embeddingConcurrency ?? process.env.AGENT_SEARCH_EMBEDDING_CONCURRENCY,
 		DEFAULT_EMBEDDING_CONCURRENCY,
 	);
-	const runId = options.runId ?? `${new Date().toISOString()}-${crypto.randomUUID()}`;
+	const runStartedAt = new Date().toISOString();
+	const runId = options.runId ?? `${runStartedAt}-${crypto.randomUUID()}`;
 
 	const agents = await listPublicAgentSearchRows();
 	const rows = await buildTurbopufferRows(agents, runId, embeddingConcurrency);
@@ -226,7 +227,7 @@ export async function backfillPublicAgentsToTurbopuffer(
 		indexed += response.rows_upserted ?? response.rows_affected ?? batch.length;
 	}
 
-	const staleDeleted = await deleteStalePublicAgentRows(namespace, runId, rows.length === 0);
+	const staleDeleted = await deleteStalePublicAgentRows(namespace, runId, rows.length === 0, runStartedAt);
 
 	return {
 		skipped: false,
@@ -297,7 +298,7 @@ async function syncPublicAgentSearchRows({
 		if (agentsToUpsert.length > 0) {
 			const rows = await buildTurbopufferRows(
 				agentsToUpsert,
-				buildRealtimeSyncRunId(),
+				undefined,
 				DEFAULT_EMBEDDING_CONCURRENCY,
 			);
 

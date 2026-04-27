@@ -10,7 +10,3 @@ export function parsePositiveInteger(value: string | number | undefined, fallbac
 	const parsed = typeof value === "number" ? value : Number.parseInt(value ?? "", 10);
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
-
-export function buildRealtimeSyncRunId() {
-	return `realtime:${new Date().toISOString()}`;
-}

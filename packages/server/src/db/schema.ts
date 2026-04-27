@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth-schema";
 
 export {
@@ -9,7 +9,6 @@ export {
 	agentHost,
 	apikey,
 	approvalRequest,
-	deviceCode,
 	invitation,
 	member,
 	organization,
@@ -103,5 +102,48 @@ export const friendRequest = pgTable(
 		index("friendRequest_organizationId_idx").on(table.organizationId),
 		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
 		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
+	],
+);
+
+export const chat = pgTable(
+	"chat",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		userAId: text("user_a_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		userBId: text("user_b_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("chat_org_user_pair_idx").on(table.organizationId, table.userAId, table.userBId),
+		index("chat_organizationId_idx").on(table.organizationId),
+		index("chat_userAId_idx").on(table.userAId),
+		index("chat_userBId_idx").on(table.userBId),
+	],
+);
+
+export const chatReadCursor = pgTable(
+	"chat_read_cursor",
+	{
+		id: text("id").primaryKey(),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		lastReadSeqNum: integer("last_read_seq_num").default(0).notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("chatReadCursor_chat_user_uidx").on(table.chatId, table.userId),
+		index("chatReadCursor_chatId_idx").on(table.chatId),
+		index("chatReadCursor_userId_idx").on(table.userId),
 	],
 );

@@ -6,6 +6,7 @@ import {
 	type AgentRuntime,
 	type AgentStats,
 	type EnrollmentKey,
+	type FriendRequest,
 	type OrgTeam,
 	type PendingAgentRuntime,
 	SERVER,
@@ -32,6 +33,10 @@ export const queryKeys = {
 	},
 	enrollmentKeys: {
 		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
+	},
+	friendRequests: {
+		list: (orgId: string, direction: "incoming" | "outgoing") =>
+			["friendRequests", "list", orgId, direction] as const,
 	},
 	username: {
 		generate: () => ["username", "generate"] as const,
@@ -266,6 +271,21 @@ export function useOrganizations() {
 	});
 }
 
+export function useFriendRequests(orgId: string | undefined, direction: "incoming" | "outgoing") {
+	return useQuery<FriendRequest[]>({
+		queryKey: queryKeys.friendRequests.list(orgId ?? "", direction),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/friend-requests?organizationId=${orgId}&direction=${direction}`, {
+				credentials: "include",
+			});
+			if (!res.ok) throw new Error("Failed to load friend requests");
+			const data = await res.json();
+			return Array.isArray(data) ? data : [];
+		},
+		enabled: !!orgId,
+	});
+}
+
 // ---------------------------------------------------------------------------
 // Mutation Hooks
 // ---------------------------------------------------------------------------
@@ -405,6 +425,48 @@ export function useRevokeEnrollmentKey(orgId: string) {
 			qc.invalidateQueries({
 				queryKey: queryKeys.enrollmentKeys.list(orgId),
 			});
+		},
+	});
+}
+
+export function useAcceptFriendRequest(orgId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/accept`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to accept request");
+			}
+			return res.json();
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+		},
+	});
+}
+
+export function useRejectFriendRequest(orgId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/reject`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to reject request");
+			}
+			return res.json();
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
 		},
 	});
 }

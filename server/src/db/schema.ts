@@ -79,3 +79,29 @@ export const agentRuntimeLink = pgTable(
 		index("agentRuntimeLink_organizationId_idx").on(table.organizationId),
 	],
 );
+
+export const friendRequest = pgTable(
+	"friend_request",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		fromAgentUserId: text("from_agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		toAgentUserId: text("to_agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		reason: text("reason"),
+		permissions: text("permissions"),
+		status: text("status").default("pending").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		respondedAt: timestamp("responded_at"),
+	},
+	(table) => [
+		index("friendRequest_organizationId_idx").on(table.organizationId),
+		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
+		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
+	],
+);

@@ -4,9 +4,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_USER: double-descent
-      POSTGRES_PASSWORD: double-descent
-      POSTGRES_DB: double-descent
+      POSTGRES_USER: yello
+      POSTGRES_PASSWORD: yello
+      POSTGRES_DB: yello
     volumes:
       - pgdata:/var/lib/postgresql/data
 

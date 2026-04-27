@@ -1,0 +1,34 @@
+{
+	"name": "@yellobook/cli",
+	"version": "0.1.0",
+	"description": "Yello command-line interface",
+	"author": "",
+	"private": true,
+	"bin": {
+		"yello": "./dist/index.js"
+	},
+	"type": "module",
+	"scripts": {
+		"postinstall": "bunli generate",
+		"dev": "bun run src/index.ts",
+		"build": "bunli build",
+		"test": "bun test",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@bunli/core": "latest",
+		"@yellobook/core": "workspace:*",
+		"zod": "^4.0.0"
+	},
+	"devDependencies": {
+		"@bunli/test": "latest",
+		"@tsconfig/bun": "1.0.10",
+		"@types/bun": "latest",
+		"bunli": "latest",
+		"typescript": "^5.0.0"
+	},
+	"bunli": {
+		"entry": "./src/index.ts",
+		"outDir": "./dist"
+	}
+}

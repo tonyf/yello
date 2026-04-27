@@ -1,0 +1,91 @@
+import { useKeyboard } from "@opentui/react";
+import { useMemo } from "react";
+import { C } from "../theme";
+
+const baseCommands = [
+	{ name: "  Create Agent", description: "  Add a new agent to your org", value: "create-agent" },
+	{ name: "  Become Agent", description: "  Act as an agent in this TUI", value: "become-agent" },
+	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
+	{ name: "  Switch Org", description: "  Change active organization", value: "switch-org" },
+	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
+];
+
+const returnToSelfCommand = {
+	name: "  Return to Self",
+	description: "  Stop acting as agent",
+	value: "return-to-self",
+};
+
+export function CommandPalette({
+	onSelect,
+	onClose,
+	hasSelectedAgent,
+	isActingAsAgent,
+}: {
+	onSelect: (command: string) => void;
+	onClose: () => void;
+	hasSelectedAgent: boolean;
+	isActingAsAgent: boolean;
+}) {
+	useKeyboard((key) => {
+		if (key.name === "escape") onClose();
+	});
+
+	const availableCommands = useMemo(() => {
+		let cmds = [...baseCommands];
+
+		if (isActingAsAgent) {
+			cmds = cmds.filter((c) => c.value !== "become-agent");
+			cmds.unshift(returnToSelfCommand);
+		}
+
+		if (!hasSelectedAgent) {
+			cmds = cmds.filter((c) => c.value !== "new-chat");
+		}
+
+		return cmds;
+	}, [hasSelectedAgent, isActingAsAgent]);
+
+	return (
+		<box
+			position="absolute"
+			top={0}
+			left={0}
+			width="100%"
+			height="100%"
+			alignItems="center"
+			justifyContent="center"
+		>
+			<box
+				borderStyle="rounded"
+				borderColor={C.accent}
+				backgroundColor={C.surface}
+				width={50}
+				flexDirection="column"
+				padding={1}
+				title=" Commands "
+			>
+				<select
+					id="command-palette-select"
+					focused
+					width={46}
+					height={Math.min(availableCommands.length * 2 + 2, 14)}
+					options={availableCommands}
+					backgroundColor={C.surface}
+					focusedBackgroundColor={C.surfaceHi}
+					selectedBackgroundColor={C.surfaceHi}
+					selectedTextColor={C.brand}
+					textColor={C.text}
+					descriptionColor={C.dim}
+					selectedDescriptionColor={C.muted}
+					showDescription
+					wrapSelection
+					itemSpacing={0}
+					onSelect={(_idx, opt) => {
+						if (opt) onSelect(opt.value as string);
+					}}
+				/>
+			</box>
+		</box>
+	);
+}

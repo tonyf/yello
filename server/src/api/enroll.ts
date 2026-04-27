@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { syncPublicAgentSearchDocumentByUserId } from "@/lib/agent-search";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
 import { validationHook } from "@/lib/validators";
@@ -56,6 +57,7 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			username: body.username,
 			isPublic: body.isPublic,
 		});
+		await syncPublicAgentSearchDocumentByUserId(agentUserId);
 
 		return c.json({ agentUserId, organizationId, enrolled: true });
 	},

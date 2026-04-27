@@ -4,11 +4,23 @@ import { aliasedTable, and, count, desc, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import {
+	removePublicAgentSearchDocument,
+	searchPublicAgents,
+	syncPublicAgentSearchDocumentByUserId,
+} from "@/lib/agent-search";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
+import { parsePaginationParams } from "@/lib/pagination";
 import { generateUniqueUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
-import { CreateAgentBody, ListAgentsQuery, SetAgentTeamsBody, UpdateAgentBody } from "@/schemas/agents";
+import {
+	CreateAgentBody,
+	ListAgentsQuery,
+	SearchPublicAgentsQuery,
+	SetAgentTeamsBody,
+	UpdateAgentBody,
+} from "@/schemas/agents";
 import { IdParam, OrgIdQuery } from "@/schemas/common";
 import { requireHumanUser } from "@/utils/auth";
 
@@ -22,6 +34,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/generate-username", async (c) => {
 		const username = await generateUniqueUsername();
 		return c.json({ username });
+	})
+
+	/** GET /search — Search public agents across organizations. */
+	.get("/search", sValidator("query", SearchPublicAgentsQuery, validationHook), async (c) => {
+		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list")) {
+			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
+		}
+
+		const { q } = c.req.valid("query");
+		const pagination = parsePaginationParams(c);
+		return c.json(await searchPublicAgents({ q, ...pagination }));
 	})
 
 	/** POST / — Create an agent directly from the dashboard (humans only). */
@@ -63,6 +86,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			isPublic: body.isPublic,
 			teamIds: body.teamIds,
 		});
+		await syncPublicAgentSearchDocumentByUserId(agentUserId);
 
 		return c.json({
 			agentUserId,
@@ -234,6 +258,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (Object.keys(updates).length > 0) {
 				await db.update(schema.user).set(updates).where(eq(schema.user.id, agentMember.userId));
+				await syncPublicAgentSearchDocumentByUserId(agentMember.userId);
 			}
 
 			return c.json({ updated: true });
@@ -682,6 +707,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		await db.delete(schema.teamMember).where(eq(schema.teamMember.userId, agentMember.userId));
 		await db.delete(schema.member).where(eq(schema.member.id, memberId));
 		await db.delete(schema.user).where(eq(schema.user.id, agentMember.userId));
+		await removePublicAgentSearchDocument(memberId);
 
 		return c.json({ removed: true });
 	})

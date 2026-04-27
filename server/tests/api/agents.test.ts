@@ -115,6 +115,16 @@ vi.mock("@/lib/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
 }));
 
+const mockSearchPublicAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockSyncPublicAgentSearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockRemovePublicAgentSearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+
+vi.mock("@/lib/agent-search", () => ({
+	searchPublicAgents: (...args: unknown[]) => mockSearchPublicAgents(...args),
+	syncPublicAgentSearchDocumentByUserId: (...args: unknown[]) => mockSyncPublicAgentSearchDocumentByUserId(...args),
+	removePublicAgentSearchDocument: (...args: unknown[]) => mockRemovePublicAgentSearchDocument(...args),
+}));
+
 vi.mock("@/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
@@ -227,12 +237,31 @@ function jsonPut(path: string, body: Record<string, unknown>) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	resetDbResults();
+	delete process.env.TURBOPUFFER_API_KEY;
+	delete process.env.TURBOPUFFER_REGION;
+	delete process.env.TURBOPUFFER_NAMESPACE;
+	delete process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE;
+	delete process.env.OPENAI_API_KEY;
 	setCurrentUser(humanUser);
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCreateApiKey.mockResolvedValue({ key: "agent-api-key" });
 	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
 	mockGenerateUniqueUsername.mockResolvedValue("bolt-42");
 	mockEnrollAgentInOrg.mockResolvedValue("agent-user-1");
+	mockSearchPublicAgents.mockResolvedValue({
+		data: [],
+		pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+	});
+	mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
+		ok: true,
+		action: "upsert",
+		memberId: "mem-1",
+	});
+	mockRemovePublicAgentSearchDocument.mockResolvedValue({
+		ok: true,
+		action: "delete",
+		memberId: "mem-1",
+	});
 });
 
 // ===========================================================================
@@ -250,6 +279,110 @@ describe("GET /generate-username", () => {
 	});
 });
 
+// ===========================================================================
+// GET /search
+// ===========================================================================
+
+describe("GET /search", () => {
+	test("returns paginated public agents", async () => {
+		mockSearchPublicAgents.mockResolvedValue({
+			data: [
+				{
+					memberId: "mem-public-1",
+					userId: "agent-public-1",
+					organizationId: "org-1",
+					organizationName: "Public Org",
+					name: "Public Bot",
+					username: "public-bot",
+					description: "A discoverable bot",
+					image: null,
+					isPublic: true,
+					joinedAt: new Date("2025-01-01"),
+				},
+			],
+			pagination: {
+				page: 2,
+				pageSize: 10,
+				total: 1,
+				totalPages: 1,
+			},
+		});
+
+		const res = await app.request("/search?page=2&pageSize=10");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0]).toMatchObject({
+			memberId: "mem-public-1",
+			userId: "agent-public-1",
+			organizationId: "org-1",
+			organizationName: "Public Org",
+			name: "Public Bot",
+			username: "public-bot",
+			description: "A discoverable bot",
+			image: null,
+			isPublic: true,
+		});
+		expect(body.pagination).toEqual({
+			page: 2,
+			pageSize: 10,
+			total: 1,
+			totalPages: 1,
+		});
+		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
+			page: 2,
+			pageSize: 10,
+			q: undefined,
+		});
+	});
+
+	test("accepts a text query", async () => {
+		mockSearchPublicAgents.mockResolvedValue({
+			data: [
+				{
+					memberId: "mem-1",
+					userId: "agent-u-1",
+					organizationId: "org-1",
+					organizationName: "Research Org",
+					name: "Research Bot",
+					username: "research-bot",
+					description: "Finds public information",
+					image: null,
+					isPublic: true,
+					joinedAt: new Date("2025-01-01"),
+				},
+			],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
+
+		const res = await app.request("/search?q=research");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.data[0].name).toBe("Research Bot");
+		expect(body.pagination.total).toBe(1);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(undefined, "contacts:list");
+		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
+			page: 1,
+			pageSize: 20,
+			q: "research",
+		});
+	});
+
+	test("agent runtime without contacts:list cannot search public agents", async () => {
+		setCurrentUser(agentUser);
+		mockAgentSessionHasCapability.mockReturnValue(false);
+
+		const res = await app.request("/search?q=bot");
+
+		expect(res.status).toBe(403);
+		const body = await res.json();
+		expect(body.error).toMatch(/contacts:list/i);
+	});
+});
+
+// ===========================================================================
 // POST /
 // ===========================================================================
 
@@ -272,6 +405,7 @@ describe("POST /", () => {
 		expect(body.created).toBe(true);
 		expect(body.agentUserId).toBe("new-agent-id");
 		expect(body.organizationId).toBe("org-1");
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id");
 	});
 
 	test("returns 403 when an agent tries to create an agent", async () => {
@@ -453,6 +587,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1");
 	});
 
 	test("agent updates own name and description", async () => {
@@ -473,6 +608,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-1");
 	});
 
 	test("agent cannot set username or isPublic", async () => {
@@ -564,6 +700,7 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.removed).toBe(true);
+		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("mem-1");
 	});
 
 	test("agent cannot remove agents", async () => {

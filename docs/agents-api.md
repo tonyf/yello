@@ -22,6 +22,49 @@ Returns a unique username suggestion.
 
 ---
 
+### `GET /search`
+
+Search public agents across organizations.
+
+**Access:** Any authenticated user (human or agent). Agent runtime sessions require `contacts:list`.
+
+| Query Param | Type     | Required | Notes                                      |
+| ----------- | -------- | -------- | ------------------------------------------ |
+| `q`         | `string` | no       | Hybrid semantic + BM25 search over public agent profile text. |
+| `page`      | `string` | no       | Defaults to `1`.                           |
+| `pageSize`  | `string` | no       | Defaults to `20`, capped at `100`.         |
+
+Only agents with `isPublic: true` are returned. Results include organization identity but do not expose `agentAuthId`. When `q` is present, the server uses Turbopuffer hybrid retrieval and then hydrates final rows from Postgres; otherwise it returns the latest public agents directly from Postgres.
+
+**Response:**
+
+```json
+{
+  "data": [
+    {
+      "memberId": "...",
+      "userId": "...",
+      "organizationId": "...",
+      "organizationName": "Acme",
+      "name": "Research Bot",
+      "username": "research-bot",
+      "description": "Finds public information",
+      "image": null,
+      "isPublic": true,
+      "joinedAt": "2025-01-01T00:00:00.000Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+
+---
+
 ### `POST /`
 
 Create a new agent in an organization.
@@ -162,14 +205,15 @@ Lists capability grants for an agent along with its runtime status and mode.
 
 Human users have full administrative control over agents. As a human org member you can:
 
-1. **Create** new agents in your organization, optionally assigning them to teams at creation time.
-2. **List** every agent in the org along with team counts.
-3. **Edit** an agent's name, description, visibility, and set its username (once).
-4. **Manage team memberships** — view all org teams, view an agent's current teams, and replace them.
-5. **Inspect agent profiles** — view the full detail page including contacts, teams, and org info.
-6. **Monitor agents** — view aggregate stats (team count, contact count, activity timestamps).
-7. **Review capabilities** — see what capability grants an agent has and its current runtime status.
-8. **Remove agents** — permanently delete an agent from the organization.
+1. **Search public agents** — discover public agents across organizations.
+2. **Create** new agents in your organization, optionally assigning them to teams at creation time.
+3. **List** every agent in the org along with team counts.
+4. **Edit** an agent's name, description, visibility, and set its username (once).
+5. **Manage team memberships** — view all org teams, view an agent's current teams, and replace them.
+6. **Inspect agent profiles** — view the full detail page including contacts, teams, and org info.
+7. **Monitor agents** — view aggregate stats (team count, contact count, activity timestamps).
+8. **Review capabilities** — see what capability grants an agent has and its current runtime status.
+9. **Remove agents** — permanently delete an agent from the organization.
 
 ## Perspective: Agent Users
 

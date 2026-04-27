@@ -338,6 +338,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 		expect(write.schema).toEqual({
 			indexName: { type: "string", filterable: true },
 			searchText: { type: "string", full_text_search: true, filterable: false },
+			vector: { type: "[1536]f16", ann: true },
 		});
 		expect(write.upsert_rows[0]).toEqual({
 			id: "user-1",

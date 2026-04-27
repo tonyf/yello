@@ -1,6 +1,8 @@
 import type { AttributeSchema } from "@turbopuffer/turbopuffer/resources";
 
 export const AGENT_SEARCH_INDEX_NAME = "public-agent";
+export const AGENT_SEARCH_VECTOR_DIMENSIONS = 1536;
+export const AGENT_SEARCH_VECTOR_SCHEMA_TYPE = `[${AGENT_SEARCH_VECTOR_DIMENSIONS}]f16`;
 
 export const HYBRID_SEARCH_CANDIDATE_MULTIPLIER = 5;
 export const HYBRID_SEARCH_MIN_CANDIDATES = 40;
@@ -10,6 +12,7 @@ export const RECIPROCAL_RANK_FUSION_K = 60;
 export const AGENT_SEARCH_SCHEMA = {
 	indexName: { type: "string", filterable: true },
 	searchText: { type: "string", full_text_search: true, filterable: false },
+	vector: { type: AGENT_SEARCH_VECTOR_SCHEMA_TYPE, ann: true },
 } satisfies Record<string, AttributeSchema>;
 
 export function getAgentSearchNamespaceName() {

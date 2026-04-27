@@ -3,6 +3,8 @@ import type { Namespace } from "@turbopuffer/turbopuffer/resources";
 
 let client: Turbopuffer | null = null;
 
+const OPENAI_EMBEDDING_MODEL = "text-embedding-3-small";
+
 export function getMissingTurbopufferConfig(
 	namespaceName = process.env.TURBOPUFFER_NAMESPACE,
 	namespaceEnvName = "TURBOPUFFER_NAMESPACE",
@@ -70,7 +72,7 @@ export async function createEmbedding(text: string): Promise<number[]> {
 
 	const { OpenAI } = await import("openai");
 	const response = await new OpenAI({ apiKey: process.env.OPENAI_API_KEY }).embeddings.create({
-		model: process.env.OPENAI_EMBEDDING_MODEL ?? "text-embedding-3-small",
+		model: OPENAI_EMBEDDING_MODEL,
 		input: text,
 	});
 	const embedding = response.data[0]?.embedding;

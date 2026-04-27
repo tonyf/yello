@@ -52,5 +52,4 @@ Optional environment variables:
 
 ```sh
 TURBOPUFFER_NAMESPACE=... # fallback when TURBOPUFFER_AGENT_SEARCH_NAMESPACE is unset
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```

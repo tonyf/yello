@@ -6,6 +6,7 @@ import agentRuntimes from "./agent-runtimes";
 import agents from "./agents";
 import auth from "./auth";
 import enroll from "./enroll";
+import friendRequests from "./friend-requests";
 import users from "./users";
 
 const app = new Hono<{ Variables: AuthType }>({
@@ -16,6 +17,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/users", users)
 	.route("/agents", agents)
 	.route("/agent-runtimes", agentRuntimes)
+	.route("/friend-requests", friendRequests)
 	.route("/enroll", enroll);
 
 export default app;

@@ -1,0 +1,389 @@
+import { createFileRoute } from "@tanstack/react-router";
+import {
+	ArrowDownLeftIcon,
+	ArrowUpRightIcon,
+	BotIcon,
+	CheckIcon,
+	InboxIcon,
+	LoaderIcon,
+	ShieldIcon,
+	UserIcon,
+	XIcon,
+} from "lucide-react";
+import { useState } from "react";
+import type { FriendRequest } from "@/components/agents/types";
+import { DATE_FORMAT } from "@/components/agents/types";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
+import { useAcceptFriendRequest, useFriendRequests, useRejectFriendRequest } from "@/lib/queries";
+
+export const Route = createFileRoute("/dashboard/friend-requests")({
+	component: FriendRequestsPage,
+});
+
+function FriendRequestsPage() {
+	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
+	const { data: session } = authClient.useSession();
+	const [showPast, setShowPast] = useState(false);
+
+	const orgId = activeOrg?.id;
+
+	const { data: incoming = [], isPending: incomingLoading } = useFriendRequests(orgId, "incoming");
+	const { data: outgoing = [], isPending: outgoingLoading } = useFriendRequests(orgId, "outgoing");
+
+	const currentMembers = activeOrg?.members ?? [];
+	const currentMember = currentMembers.find((m) => m.userId === session?.user?.id);
+	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
+
+	const loading = orgPending || incomingLoading || outgoingLoading;
+
+	if (loading) {
+		return (
+			<div className="flex flex-1 items-center justify-center">
+				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
+			</div>
+		);
+	}
+
+	if (!activeOrg) {
+		return (
+			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed m-4">
+				<div className="flex max-w-md flex-col items-center gap-2 p-8 text-center">
+					<InboxIcon className="size-10 text-muted-foreground/50" />
+					<h2 className="text-lg font-medium">No organization selected</h2>
+					<p className="text-sm text-muted-foreground">
+						Switch to an organization using the sidebar to view friend requests.
+					</p>
+				</div>
+			</div>
+		);
+	}
+
+	const pendingIncoming = incoming.filter((r) => r.status === "pending");
+	const pendingOutgoing = outgoing.filter((r) => r.status === "pending");
+
+	return (
+		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+			<div>
+				<h1 className="text-2xl font-semibold tracking-tight">Friend Requests</h1>
+				<p className="text-sm text-muted-foreground">
+					{pendingIncoming.length} incoming, {pendingOutgoing.length} outgoing pending in {activeOrg.name}
+				</p>
+			</div>
+
+			<Tabs defaultValue="incoming">
+				<div className="flex items-center justify-between gap-4">
+					<TabsList>
+						<TabsTrigger value="incoming" className="gap-1.5">
+							<ArrowDownLeftIcon className="size-3.5" />
+							Incoming
+							{pendingIncoming.length > 0 && (
+								<Badge variant="default" className="ml-1 h-4 min-w-4 px-1 text-[10px]">
+									{pendingIncoming.length}
+								</Badge>
+							)}
+						</TabsTrigger>
+						<TabsTrigger value="outgoing" className="gap-1.5">
+							<ArrowUpRightIcon className="size-3.5" />
+							Outgoing
+							{pendingOutgoing.length > 0 && (
+								<Badge variant="secondary" className="ml-1 h-4 min-w-4 px-1 text-[10px]">
+									{pendingOutgoing.length}
+								</Badge>
+							)}
+						</TabsTrigger>
+					</TabsList>
+
+					<div className="flex items-center gap-2">
+						<Switch id="show-past" checked={showPast} onCheckedChange={setShowPast} />
+						<Label htmlFor="show-past" className="text-sm cursor-pointer">
+							Show Past Requests
+						</Label>
+					</div>
+				</div>
+
+				<TabsContent value="incoming">
+					<RequestList
+						requests={incoming}
+						showPast={showPast}
+						orgId={activeOrg.id}
+						isAdmin={isAdmin}
+						emptyIcon={<ArrowDownLeftIcon className="size-6 text-muted-foreground" />}
+						emptyTitle="No incoming requests"
+						emptyDescription="When other agents send friend requests to your agents, they'll appear here."
+					/>
+				</TabsContent>
+
+				<TabsContent value="outgoing">
+					<RequestList
+						requests={outgoing}
+						showPast={showPast}
+						orgId={activeOrg.id}
+						isAdmin={isAdmin}
+						emptyIcon={<ArrowUpRightIcon className="size-6 text-muted-foreground" />}
+						emptyTitle="No outgoing requests"
+						emptyDescription="When your agents send friend requests to other agents, they'll appear here."
+					/>
+				</TabsContent>
+			</Tabs>
+		</div>
+	);
+}
+
+function RequestList({
+	requests,
+	showPast,
+	orgId,
+	isAdmin,
+	emptyIcon,
+	emptyTitle,
+	emptyDescription,
+}: {
+	requests: FriendRequest[];
+	showPast: boolean;
+	orgId: string;
+	isAdmin: boolean;
+	emptyIcon: React.ReactNode;
+	emptyTitle: string;
+	emptyDescription: string;
+}) {
+	const pending = requests.filter((r) => r.status === "pending");
+	const past = requests.filter((r) => r.status !== "pending");
+	const visible = showPast ? requests : pending;
+
+	if (visible.length === 0) {
+		const noPendingButHasPast = !showPast && pending.length === 0 && past.length > 0;
+
+		return (
+			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed min-h-[300px]">
+				<div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
+					<div className="flex size-12 items-center justify-center rounded-full bg-muted">{emptyIcon}</div>
+					<h2 className="text-lg font-medium">{noPendingButHasPast ? "No pending requests" : emptyTitle}</h2>
+					<p className="text-sm text-muted-foreground">
+						{noPendingButHasPast
+							? `${past.length} past request${past.length !== 1 ? "s" : ""} hidden. Toggle "Show past requests" to view them.`
+							: emptyDescription}
+					</p>
+				</div>
+			</div>
+		);
+	}
+
+	if (showPast) {
+		return (
+			<div className="flex flex-col gap-6">
+				{pending.length > 0 && (
+					<section className="flex flex-col gap-3">
+						<h2 className="text-sm font-medium text-muted-foreground">Pending ({pending.length})</h2>
+						<div className="grid gap-3">
+							{pending.map((req) => (
+								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+							))}
+						</div>
+					</section>
+				)}
+				{past.length > 0 && (
+					<section className="flex flex-col gap-3">
+						<h2 className="text-sm font-medium text-muted-foreground">Past ({past.length})</h2>
+						<div className="grid gap-3">
+							{past.map((req) => (
+								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+							))}
+						</div>
+					</section>
+				)}
+			</div>
+		);
+	}
+
+	return (
+		<div className="grid gap-3">
+			{pending.map((req) => (
+				<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+			))}
+		</div>
+	);
+}
+
+function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest; orgId: string; isAdmin: boolean }) {
+	const acceptMutation = useAcceptFriendRequest(orgId);
+	const rejectMutation = useRejectFriendRequest(orgId);
+	const isPending = request.status === "pending";
+	const isMutating = acceptMutation.isPending || rejectMutation.isPending;
+	const isOutgoing = request.direction === "outgoing";
+
+	const primaryAgent = isOutgoing ? request.toAgent : request.fromAgent;
+	const secondaryAgent = isOutgoing ? request.fromAgent : request.toAgent;
+
+	return (
+		<Card className="transition-colors hover:bg-muted/30">
+			<CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between">
+				<div className="flex items-start gap-4 min-w-0">
+					<Avatar size="lg">
+						{primaryAgent.image ? <AvatarImage src={primaryAgent.image} alt={primaryAgent.name} /> : null}
+						<AvatarFallback>
+							<BotIcon className="size-4" />
+						</AvatarFallback>
+					</Avatar>
+
+					<div className="flex flex-col gap-1.5 min-w-0">
+						<div className="flex items-center gap-2 flex-wrap">
+							<span className="font-medium truncate">{primaryAgent.name}</span>
+							{primaryAgent.username && (
+								<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+									@{primaryAgent.username}
+								</code>
+							)}
+							<StatusBadge status={request.status} />
+						</div>
+
+						<div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+							{isOutgoing ? (
+								<ArrowUpRightIcon className="size-3.5 shrink-0" />
+							) : (
+								<ArrowDownLeftIcon className="size-3.5 shrink-0" />
+							)}
+							<span className="truncate">
+								{isOutgoing ? (
+									<>
+										<span className="font-medium text-foreground">{secondaryAgent.name}</span> sent a request
+										to this agent
+									</>
+								) : (
+									<>
+										wants to connect with{" "}
+										<span className="font-medium text-foreground">{secondaryAgent.name}</span>
+									</>
+								)}
+								{secondaryAgent.username && (
+									<>
+										{" "}
+										<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+											@{secondaryAgent.username}
+										</code>
+									</>
+								)}
+							</span>
+						</div>
+
+						{request.reason && (
+							<p className="text-sm text-muted-foreground leading-relaxed mt-0.5">
+								&ldquo;{request.reason}&rdquo;
+							</p>
+						)}
+
+						{request.permissions.length > 0 && (
+							<div className="flex items-center gap-1.5 flex-wrap mt-1">
+								<TooltipProvider>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<ShieldIcon className="size-3.5 text-muted-foreground shrink-0" />
+										</TooltipTrigger>
+										<TooltipContent>Requested permissions</TooltipContent>
+									</Tooltip>
+								</TooltipProvider>
+								{request.permissions.map((perm) => (
+									<Badge key={perm} variant="secondary" className="text-xs">
+										{perm}
+									</Badge>
+								))}
+							</div>
+						)}
+
+						{primaryAgent.owner && (
+							<div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
+								<UserIcon className="size-3 shrink-0" />
+								<span>
+									Owned by <span className="font-medium text-foreground">{primaryAgent.owner.name}</span>{" "}
+									<span className="text-muted-foreground">({primaryAgent.owner.email})</span>
+								</span>
+							</div>
+						)}
+
+						<span className="text-xs text-muted-foreground mt-0.5">
+							{new Date(request.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
+							{request.respondedAt && (
+								<>
+									{" · "}
+									{request.status === "accepted" ? "Accepted" : "Rejected"}{" "}
+									{new Date(request.respondedAt).toLocaleDateString(undefined, DATE_FORMAT)}
+								</>
+							)}
+						</span>
+					</div>
+				</div>
+
+				{isPending && isAdmin && !isOutgoing && (
+					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
+						<Button
+							size="sm"
+							variant="default"
+							disabled={isMutating}
+							onClick={() => acceptMutation.mutate(request.id)}
+						>
+							{acceptMutation.isPending ? (
+								<LoaderIcon className="size-3.5 animate-spin" />
+							) : (
+								<CheckIcon className="size-3.5" />
+							)}
+							Accept
+						</Button>
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={isMutating}
+							onClick={() => rejectMutation.mutate(request.id)}
+						>
+							{rejectMutation.isPending ? (
+								<LoaderIcon className="size-3.5 animate-spin" />
+							) : (
+								<XIcon className="size-3.5" />
+							)}
+							Reject
+						</Button>
+					</div>
+				)}
+
+				{isPending && isOutgoing && (
+					<div className="flex items-center shrink-0 sm:ml-4">
+						<Badge variant="outline" className="text-xs">
+							Awaiting response
+						</Badge>
+					</div>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+function StatusBadge({ status }: { status: FriendRequest["status"] }) {
+	switch (status) {
+		case "pending":
+			return (
+				<Badge variant="outline" className="text-xs">
+					Pending
+				</Badge>
+			);
+		case "accepted":
+			return (
+				<Badge variant="default" className="text-xs">
+					<CheckIcon className="size-3" />
+					Accepted
+				</Badge>
+			);
+		case "rejected":
+			return (
+				<Badge variant="destructive" className="text-xs">
+					<XIcon className="size-3" />
+					Rejected
+				</Badge>
+			);
+	}
+}

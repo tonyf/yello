@@ -6,10 +6,16 @@
 		"dev:local": "docker compose up postgres -d && cd server && bun dev & cd web && bun run dev & wait"
 	},
 	"workspaces": [
-		"server"
+		"server",
+		"web",
+		"core",
+		"cli",
+		"tui"
 	],
 	"devDependencies": {
-		"@biomejs/biome": "2.4.10"
+		"@biomejs/biome": "2.4.10",
+		"@types/bun": "^1.3.13",
+		"typescript": "^5.9.3"
 	},
 	"dependencies": {
 		"@fontsource-variable/geist-mono": "^5.2.7"

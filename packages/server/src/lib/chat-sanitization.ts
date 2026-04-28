@@ -1,20 +1,40 @@
+import { type PiiCategory, PII_CATEGORIES } from "@/lib/contact-policy";
+
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN = /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/g;
 const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
 const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
+const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
 
 export type SanitizedChatMessage = {
 	sanitizedContent: string;
 	redactionsApplied: boolean;
 };
 
-export async function sanitizeChatMessageContent(content: string): Promise<SanitizedChatMessage> {
-	const emailSanitized = content.replace(EMAIL_PATTERN, "[redacted email]");
-	const phoneSanitized = emailSanitized.replace(PHONE_PATTERN, "[redacted phone]");
-	const ssnSanitized = phoneSanitized.replace(SSN_PATTERN, "[redacted ssn]");
-	const sanitizedContent = ssnSanitized.replace(CREDIT_CARD_PATTERN, (candidate) => {
-		return isLikelyCreditCard(candidate) ? "[redacted card]" : candidate;
-	});
+export async function sanitizeChatMessageContent(
+	content: string,
+	categories: readonly PiiCategory[] = PII_CATEGORIES,
+): Promise<SanitizedChatMessage> {
+	const categorySet = new Set(categories);
+	let sanitizedContent = content;
+
+	if (categorySet.has("email")) {
+		sanitizedContent = sanitizedContent.replace(EMAIL_PATTERN, "[redacted email]");
+	}
+	if (categorySet.has("phone")) {
+		sanitizedContent = sanitizedContent.replace(PHONE_PATTERN, "[redacted phone]");
+	}
+	if (categorySet.has("ssn")) {
+		sanitizedContent = sanitizedContent.replace(SSN_PATTERN, "[redacted ssn]");
+	}
+	if (categorySet.has("credit_card")) {
+		sanitizedContent = sanitizedContent.replace(CREDIT_CARD_PATTERN, (candidate) => {
+			return isLikelyCreditCard(candidate) ? "[redacted card]" : candidate;
+		});
+	}
+	if (categorySet.has("api_key")) {
+		sanitizedContent = sanitizedContent.replace(API_KEY_PATTERN, "[redacted api key]");
+	}
 
 	return {
 		sanitizedContent,

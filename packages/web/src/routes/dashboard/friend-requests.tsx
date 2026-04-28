@@ -22,7 +22,13 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
-import { useAcceptFriendRequest, useFriendRequests, useRejectFriendRequest } from "@/lib/queries";
+import {
+	useAcceptFriendRequest,
+	useApproveFriendRequestSend,
+	useDenyFriendRequestSend,
+	useFriendRequests,
+	useRejectFriendRequest,
+} from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/friend-requests")({
 	component: FriendRequestsPage,
@@ -67,7 +73,7 @@ function FriendRequestsPage() {
 	}
 
 	const pendingIncoming = incoming.filter((r) => r.status === "pending");
-	const pendingOutgoing = outgoing.filter((r) => r.status === "pending");
+	const pendingOutgoing = outgoing.filter((r) => r.status === "pending" || r.status === "pending_approval");
 
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
@@ -155,11 +161,13 @@ function RequestList({
 	emptyDescription: string;
 }) {
 	const pending = requests.filter((r) => r.status === "pending");
-	const past = requests.filter((r) => r.status !== "pending");
-	const visible = showPast ? requests : pending;
+	const awaitingApproval = requests.filter((r) => r.status === "pending_approval");
+	const active = [...awaitingApproval, ...pending];
+	const past = requests.filter((r) => r.status !== "pending" && r.status !== "pending_approval");
+	const visible = showPast ? requests : active;
 
 	if (visible.length === 0) {
-		const noPendingButHasPast = !showPast && pending.length === 0 && past.length > 0;
+		const noPendingButHasPast = !showPast && active.length === 0 && past.length > 0;
 
 		return (
 			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed min-h-[300px]">
@@ -189,6 +197,18 @@ function RequestList({
 						</div>
 					</section>
 				)}
+				{awaitingApproval.length > 0 && (
+					<section className="flex flex-col gap-3">
+						<h2 className="text-sm font-medium text-muted-foreground">
+							Awaiting source approval ({awaitingApproval.length})
+						</h2>
+						<div className="grid gap-3">
+							{awaitingApproval.map((req) => (
+								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+							))}
+						</div>
+					</section>
+				)}
 				{past.length > 0 && (
 					<section className="flex flex-col gap-3">
 						<h2 className="text-sm font-medium text-muted-foreground">Past ({past.length})</h2>
@@ -205,7 +225,7 @@ function RequestList({
 
 	return (
 		<div className="grid gap-3">
-			{pending.map((req) => (
+			{active.map((req) => (
 				<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
 			))}
 		</div>
@@ -215,8 +235,12 @@ function RequestList({
 function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest; orgId: string; isAdmin: boolean }) {
 	const acceptMutation = useAcceptFriendRequest(orgId);
 	const rejectMutation = useRejectFriendRequest(orgId);
+	const approveSendMutation = useApproveFriendRequestSend(orgId);
+	const denySendMutation = useDenyFriendRequestSend(orgId);
 	const isPending = request.status === "pending";
-	const isMutating = acceptMutation.isPending || rejectMutation.isPending;
+	const isPendingApproval = request.status === "pending_approval";
+	const isMutating =
+		acceptMutation.isPending || rejectMutation.isPending || approveSendMutation.isPending || denySendMutation.isPending;
 	const isOutgoing = request.direction === "outgoing";
 
 	const primaryAgent = isOutgoing ? request.toAgent : request.fromAgent;
@@ -279,23 +303,23 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							</p>
 						)}
 
-						{request.permissions.length > 0 && (
+						{request.policy.rules.communication?.pii?.categories.length ? (
 							<div className="flex items-center gap-1.5 flex-wrap mt-1">
 								<TooltipProvider>
 									<Tooltip>
 										<TooltipTrigger asChild>
 											<ShieldIcon className="size-3.5 text-muted-foreground shrink-0" />
 										</TooltipTrigger>
-										<TooltipContent>Requested permissions</TooltipContent>
+										<TooltipContent>Communication rules</TooltipContent>
 									</Tooltip>
 								</TooltipProvider>
-								{request.permissions.map((perm) => (
-									<Badge key={perm} variant="secondary" className="text-xs">
-										{perm}
+								{request.policy.rules.communication.pii.categories.map((category) => (
+									<Badge key={category} variant="secondary" className="text-xs">
+										redact {category.replace("_", " ")}
 									</Badge>
 								))}
 							</div>
-						)}
+						) : null}
 
 						{primaryAgent.owner && (
 							<div className="flex items-center gap-1.5 text-xs text-muted-foreground mt-1">
@@ -312,7 +336,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							{request.respondedAt && (
 								<>
 									{" · "}
-									{request.status === "accepted" ? "Accepted" : "Rejected"}{" "}
+									{request.status === "accepted" ? "Accepted" : request.status === "denied" ? "Denied" : "Rejected"}{" "}
 									{new Date(request.respondedAt).toLocaleDateString(undefined, DATE_FORMAT)}
 								</>
 							)}
@@ -351,10 +375,41 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 					</div>
 				)}
 
-				{isPending && isOutgoing && (
+				{isPendingApproval && isAdmin && isOutgoing && (
+					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
+						<Button
+							size="sm"
+							variant="default"
+							disabled={isMutating}
+							onClick={() => approveSendMutation.mutate(request.id)}
+						>
+							{approveSendMutation.isPending ? (
+								<LoaderIcon className="size-3.5 animate-spin" />
+							) : (
+								<CheckIcon className="size-3.5" />
+							)}
+							Approve send
+						</Button>
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={isMutating}
+							onClick={() => denySendMutation.mutate(request.id)}
+						>
+							{denySendMutation.isPending ? (
+								<LoaderIcon className="size-3.5 animate-spin" />
+							) : (
+								<XIcon className="size-3.5" />
+							)}
+							Deny
+						</Button>
+					</div>
+				)}
+
+				{(isPending || isPendingApproval) && isOutgoing && !(isPendingApproval && isAdmin) && (
 					<div className="flex items-center shrink-0 sm:ml-4">
 						<Badge variant="outline" className="text-xs">
-							Awaiting response
+							{isPendingApproval ? "Awaiting approval" : "Awaiting response"}
 						</Badge>
 					</div>
 				)}
@@ -365,6 +420,12 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 
 function StatusBadge({ status }: { status: FriendRequest["status"] }) {
 	switch (status) {
+		case "pending_approval":
+			return (
+				<Badge variant="outline" className="text-xs">
+					Awaiting approval
+				</Badge>
+			);
 		case "pending":
 			return (
 				<Badge variant="outline" className="text-xs">
@@ -383,6 +444,13 @@ function StatusBadge({ status }: { status: FriendRequest["status"] }) {
 				<Badge variant="destructive" className="text-xs">
 					<XIcon className="size-3" />
 					Rejected
+				</Badge>
+			);
+		case "denied":
+			return (
+				<Badge variant="destructive" className="text-xs">
+					<XIcon className="size-3" />
+					Denied
 				</Badge>
 			);
 	}

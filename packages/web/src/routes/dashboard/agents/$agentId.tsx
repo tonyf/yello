@@ -462,6 +462,11 @@ function ContactsCard({ contacts }: { contacts: AgentDetail["contacts"] }) {
 									<div className="text-xs text-muted-foreground">
 										Added {new Date(c.addedAt).toLocaleDateString(undefined, DATE_FORMAT)}
 									</div>
+									{c.policy.rules.communication?.pii?.categories.length ? (
+										<div className="mt-1 text-xs text-muted-foreground">
+											Redacts {c.policy.rules.communication.pii.categories.join(", ")}
+										</div>
+									) : null}
 								</div>
 							</div>
 						))}

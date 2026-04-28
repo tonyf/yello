@@ -88,7 +88,14 @@ vi.mock("@/db/schema", () => {
 		organization: makeTable("organization", ["id", "name", "slug"]),
 		team: makeTable("team", ["id", "name", "organizationId", "createdAt", "updatedAt"]),
 		teamMember: makeTable("teamMember", ["id", "teamId", "userId", "createdAt"]),
-		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "organizationId", "createdAt"]),
+		agentContact: makeTable("agentContact", [
+			"id",
+			"agentUserId",
+			"contactUserId",
+			"organizationId",
+			"policy",
+			"createdAt",
+		]),
 		agent: makeTable("agent", ["id", "userId", "status", "mode", "lastUsedAt", "hostId", "publicKey"]),
 		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
 			"id",
@@ -98,6 +105,23 @@ vi.mock("@/db/schema", () => {
 			"grantedBy",
 			"expiresAt",
 		]),
+		friendRequest: makeTable("friendRequest", [
+			"id",
+			"organizationId",
+			"fromAgentUserId",
+			"toAgentUserId",
+			"reason",
+			"permissions",
+			"status",
+			"createdByUserId",
+			"sendApprovedByUserId",
+			"createdAt",
+			"sendApprovedAt",
+			"deniedAt",
+			"respondedAt",
+		]),
+		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 	};
 });
 
@@ -105,6 +129,7 @@ vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
 	or: (...args: unknown[]) => ({ _op: "or", args }),
+	sql: (...args: unknown[]) => ({ _op: "sql", args }),
 	ilike: (...args: unknown[]) => ({ _op: "ilike", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),

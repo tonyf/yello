@@ -173,7 +173,14 @@ vi.mock("@/db/schema", () => {
 		team: makeTable("team", ["id", "name", "organizationId", "createdAt", "updatedAt"]),
 		teamMember: makeTable("teamMember", ["id", "teamId", "userId", "createdAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
-		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "organizationId", "createdAt"]),
+		agentContact: makeTable("agentContact", [
+			"id",
+			"agentUserId",
+			"contactUserId",
+			"organizationId",
+			"policy",
+			"createdAt",
+		]),
 		agent: makeTable("agent", ["id", "userId", "status", "mode", "lastUsedAt", "hostId", "publicKey"]),
 		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
 			"id",
@@ -183,6 +190,23 @@ vi.mock("@/db/schema", () => {
 			"grantedBy",
 			"expiresAt",
 		]),
+		friendRequest: makeTable("friendRequest", [
+			"id",
+			"organizationId",
+			"fromAgentUserId",
+			"toAgentUserId",
+			"reason",
+			"permissions",
+			"status",
+			"createdByUserId",
+			"sendApprovedByUserId",
+			"createdAt",
+			"sendApprovedAt",
+			"deniedAt",
+			"respondedAt",
+		]),
+		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 	};
 });
 

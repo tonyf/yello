@@ -5,6 +5,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { getPiiRedactionCategories, parseContactPolicy } from "@/lib/contact-policy";
 import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import {
@@ -72,6 +73,34 @@ async function usersAreContacts(organizationId: string, userAId: string, userBId
 	return !!contact;
 }
 
+async function getDirectionalContactPolicy(organizationId: string, agentUserId: string, contactUserId: string) {
+	const [contact] = await db
+		.select({ policy: schema.agentContact.policy })
+		.from(schema.agentContact)
+		.where(
+			and(
+				eq(schema.agentContact.organizationId, organizationId),
+				eq(schema.agentContact.agentUserId, agentUserId),
+				eq(schema.agentContact.contactUserId, contactUserId),
+			),
+		)
+		.limit(1);
+
+	return contact ? parseContactPolicy(contact.policy) : null;
+}
+
+async function getContactMessageRedactionCategories(
+	organizationId: string,
+	authorUserId: string,
+	recipientUserId: string,
+) {
+	const policy = await getDirectionalContactPolicy(organizationId, recipientUserId, authorUserId);
+	if (!policy) {
+		return undefined;
+	}
+	return getPiiRedactionCategories(policy);
+}
+
 async function getChatDetail(chatId: string) {
 	const [row] = await db
 		.select({
@@ -100,7 +129,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
-		const { organizationId: orgId } = c.req.valid("query");
+		const { organizationId: orgId, targetUserId } = c.req.valid("query");
 		const caller = c.get("user");
 		if (!agentSessionHasCapability(c.get("agentSession"), "chats:list")) {
 			return c.json(capabilityError("chats:list"), 403);
@@ -108,7 +137,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const callerMembership = await getOrgMembership(caller.id, orgId);
 		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
 		const conditions = [eq(schema.chat.organizationId, orgId)];
+		if (targetUserId) {
+			const targetCondition = or(
+				and(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, targetUserId)),
+				and(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, caller.id)),
+			);
+			if (targetCondition) {
+				conditions.push(targetCondition);
+			}
+		}
 		if (!canInspectOrg) {
+			if (targetUserId && !(await getDirectionalContactPolicy(orgId, targetUserId, caller.id))) {
+				return c.json({ error: "Users must be contacts to list shared contact chats" }, 403);
+			}
 			const participantCondition = or(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, caller.id));
 			if (participantCondition) {
 				conditions.push(participantCondition);
@@ -161,7 +202,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		]);
 
 		if (!userAMembership || !userBMembership) {
-			if (!(await usersAreContacts(orgId, userAId, userBId))) {
+			const otherUserId = caller.id === userAId ? userBId : caller.id === userBId ? userAId : null;
+			if (otherUserId) {
+				if (!(await getDirectionalContactPolicy(orgId, otherUserId, caller.id))) {
+					return c.json({ error: "Users must be in the same organization or be contacts" }, 400);
+				}
+			} else if (!(await usersAreContacts(orgId, userAId, userBId))) {
 				return c.json({ error: "Users must be in the same organization or be contacts" }, 400);
 			}
 		}
@@ -289,7 +335,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			try {
-				const { sanitizedContent } = await sanitizeChatMessageContent(trimmedContent);
+				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const redactionCategories = await getContactMessageRedactionCategories(
+					chat.organizationId,
+					caller.id,
+					recipientUserId,
+				);
+				const { sanitizedContent } = await sanitizeChatMessageContent(trimmedContent, redactionCategories);
 				const storedContent = sanitizedContent.trim();
 				if (!storedContent) {
 					return c.json({ error: "Message content is empty after sanitization" }, 400);

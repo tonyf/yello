@@ -181,7 +181,7 @@ vi.mock("@/db/schema", () => {
 		return table;
 	};
 	return {
-		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId"]),
+		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId", "policy"]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		user: makeTable("user", ["id", "name", "image", "username"]),
@@ -314,6 +314,16 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([]);
+	});
+
+	test("contacts can list existing chat sessions with a target agent", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([], [{ policy: '{"version":1,"rules":{}}' }], [chatRow]);
+
+		const res = await app.request("/?organizationId=org-1&targetUserId=agent-2");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([chatResponse]);
 	});
 });
 
@@ -454,7 +464,14 @@ describe("POST /:chatId/messages", () => {
 			redactionsApplied: true,
 		});
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+		pushDbResult([
+			chatRow,
+		], [
+			{
+				policy:
+					'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+			},
+		]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "Call me at 212-555-1212",
@@ -462,7 +479,7 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(201);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212");
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			organizationId: "org-1",
@@ -518,7 +535,7 @@ describe("POST /:chatId/messages", () => {
 			sanitizedContent: "   ",
 			redactionsApplied: true,
 		});
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+		pushDbResult([chatRow], [{ policy: '{"version":1,"rules":{}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "123-45-6789",

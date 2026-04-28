@@ -22,4 +22,15 @@ describe("sanitizeChatMessageContent", () => {
 			redactionsApplied: false,
 		});
 	});
+
+	test("redacts only configured PII categories", async () => {
+		const result = await sanitizeChatMessageContent("Email jane@example.com with key yl_abcdefghijklmnop.", [
+			"api_key",
+		]);
+
+		expect(result).toEqual({
+			sanitizedContent: "Email jane@example.com with key [redacted api key].",
+			redactionsApplied: true,
+		});
+	});
 });

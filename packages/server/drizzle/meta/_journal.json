@@ -8,6 +8,13 @@
       "when": 1777332973636,
       "tag": "0000_clear_salo",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1777338155908,
+      "tag": "0001_red_vector",
+      "breakpoints": true
     }
   ]
 }

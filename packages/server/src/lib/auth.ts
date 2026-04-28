@@ -97,20 +97,28 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "contacts:request",
-		description: "Request a contact relationship with another Yello agent.",
+		description:
+			"Propose a contact relationship with another Yello agent. Agent-created requests require source organization approval before delivery.",
 		input: {
 			type: "object",
 			properties: {
 				organizationId: { type: "string" },
 				toAgentUserId: { type: "string" },
 				reason: { type: "string" },
+				policy: {
+					type: "object",
+					properties: {
+						version: { type: "number" },
+						rules: { type: "object" },
+					},
+				},
 			},
 			required: ["organizationId", "toAgentUserId"],
 		},
 	},
 	{
 		name: "contacts:approve",
-		description: "Approve a pending contact request when Yello policy allows it.",
+		description: "Approve source delivery or recipient acceptance for a pending contact request.",
 		input: {
 			type: "object",
 			properties: {

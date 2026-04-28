@@ -36,6 +36,7 @@ export const agentContact = pgTable(
 		contactUserId: text("contact_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
+		policy: text("policy"),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [
@@ -95,13 +96,19 @@ export const friendRequest = pgTable(
 		reason: text("reason"),
 		permissions: text("permissions"),
 		status: text("status").default("pending").notNull(),
+		createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		sendApprovedByUserId: text("send_approved_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
+		sendApprovedAt: timestamp("send_approved_at"),
+		deniedAt: timestamp("denied_at"),
 		respondedAt: timestamp("responded_at"),
 	},
 	(table) => [
 		index("friendRequest_organizationId_idx").on(table.organizationId),
 		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
 		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
+		index("friendRequest_status_idx").on(table.status),
+		index("friendRequest_createdByUserId_idx").on(table.createdByUserId),
 	],
 );
 

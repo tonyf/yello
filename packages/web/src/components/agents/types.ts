@@ -30,8 +30,21 @@ export type AgentDetail = {
 		contactUserId: string;
 		contactName: string;
 		contactImage: string | null;
+		policy: ContactPolicy;
 		addedAt: string;
 	}[];
+};
+
+export type ContactPolicy = {
+	version: 1;
+	rules: {
+		communication?: {
+			pii?: {
+				mode: "redact";
+				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+			};
+		};
+	};
 };
 
 export type OrgTeam = {
@@ -131,8 +144,8 @@ export type FriendRequest = {
 	fromAgent: FriendRequestAgent;
 	toAgent: FriendRequestAgent;
 	reason: string | null;
-	permissions: string[];
-	status: "pending" | "accepted" | "rejected";
+	policy: ContactPolicy;
+	status: "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
 	createdAt: string;
 	respondedAt: string | null;
 };

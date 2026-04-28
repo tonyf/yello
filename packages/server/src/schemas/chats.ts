@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 export const ListChatsQuery = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
+	targetUserId: v.optional(v.string()),
 });
 
 export const CreateChatBody = v.object({

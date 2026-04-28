@@ -6,6 +6,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
+import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import {
 	AgentSearchMutationError,
@@ -539,6 +540,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				contactUserId: schema.agentContact.contactUserId,
 				contactName: schema.user.name,
 				contactImage: schema.user.image,
+				policy: schema.agentContact.policy,
 				addedAt: schema.agentContact.createdAt,
 			})
 			.from(schema.agentContact)
@@ -570,7 +572,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			joinedAt: member.joinedAt,
 			isAdmin: isOrgHuman,
 			teams: userTeams,
-			contacts,
+			contacts: contacts.map((contact) => ({
+				...contact,
+				policy: parseContactPolicy(contact.policy),
+			})),
 		});
 	})
 

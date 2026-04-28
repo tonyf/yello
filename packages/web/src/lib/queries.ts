@@ -436,11 +436,13 @@ export function useRevokeEnrollmentKey(orgId: string) {
 // Chat Hooks
 // ---------------------------------------------------------------------------
 
-export function useChats(orgId: string | undefined) {
+export function useChats(orgId: string | undefined, targetUserId?: string) {
 	return useQuery<Chat[]>({
-		queryKey: queryKeys.chats.list(orgId ?? ""),
+		queryKey: targetUserId ? [...queryKeys.chats.list(orgId ?? ""), targetUserId] : queryKeys.chats.list(orgId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/chats?organizationId=${orgId}`, { credentials: "include" });
+			const params = new URLSearchParams({ organizationId: orgId ?? "" });
+			if (targetUserId) params.set("targetUserId", targetUserId);
+			const res = await fetch(`${SERVER}/api/chats?${params.toString()}`, { credentials: "include" });
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
@@ -658,6 +660,48 @@ export function useAcceptFriendRequest(orgId: string) {
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to accept request");
+			}
+			return res.json();
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+		},
+	});
+}
+
+export function useApproveFriendRequestSend(orgId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/approve-send`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to approve request");
+			}
+			return res.json();
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
+			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+		},
+	});
+}
+
+export function useDenyFriendRequestSend(orgId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/deny-send`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to deny request");
 			}
 			return res.json();
 		},

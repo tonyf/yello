@@ -10,7 +10,6 @@ import {
 	type ChatPresenceState,
 	type EnrollmentKey,
 	type FriendRequest,
-	type OrgTeam,
 	type PendingAgentRuntime,
 	SERVER,
 } from "@/components/agents/types";
@@ -42,7 +41,6 @@ export const queryKeys = {
 	},
 	orgs: {
 		list: () => ["orgs", "list"] as const,
-		teams: (orgId: string) => ["orgs", "teams", orgId] as const,
 	},
 	enrollmentKeys: {
 		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
@@ -89,18 +87,6 @@ export function useAgentDetail(memberId: string | undefined) {
 			return res.json();
 		},
 		enabled: !!memberId,
-	});
-}
-
-export function useOrgTeams(orgId: string | undefined) {
-	return useQuery<OrgTeam[]>({
-		queryKey: queryKeys.orgs.teams(orgId ?? ""),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/teams?organizationId=${orgId}`, { credentials: "include" });
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
-		},
-		enabled: !!orgId,
 	});
 }
 
@@ -327,7 +313,6 @@ export function useUpdateAgent(orgId: string) {
 		mutationFn: async ({
 			memberId,
 			patch,
-			teamIds,
 		}: {
 			memberId: string;
 			patch: {
@@ -336,7 +321,6 @@ export function useUpdateAgent(orgId: string) {
 				description?: string;
 				isPublic?: boolean;
 			};
-			teamIds?: string[];
 		}) => {
 			const patchRes = await fetch(`${SERVER}/api/users/${memberId}`, {
 				method: "PATCH",
@@ -347,15 +331,6 @@ export function useUpdateAgent(orgId: string) {
 			if (!patchRes.ok) {
 				const err = await patchRes.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to update");
-			}
-
-			if (teamIds !== undefined) {
-				await fetch(`${SERVER}/api/users/${memberId}/teams`, {
-					method: "PUT",
-					credentials: "include",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ teamIds }),
-				});
 			}
 		},
 		onSuccess: (_data, variables) => {

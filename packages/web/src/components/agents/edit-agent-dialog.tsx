@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { useAgentTeams, useUpdateAgent } from "@/lib/queries";
+import { useUpdateAgent } from "@/lib/queries";
 import type { Agent } from "./types";
 import { UsernameField } from "./username-field";
 
@@ -30,7 +30,6 @@ export function EditAgentDialog({
 	onClose: () => void;
 	orgId: string;
 }) {
-	const { data: agentTeams, isSuccess: teamsLoaded } = useAgentTeams(agent?.memberId);
 	const updateAgent = useUpdateAgent(orgId);
 
 	const form = useForm({
@@ -39,7 +38,6 @@ export function EditAgentDialog({
 			name: "",
 			description: "",
 			isPublic: false,
-			teamIds: [] as string[],
 		},
 		onSubmit: async ({ value }) => {
 			if (!agent) return;
@@ -52,7 +50,6 @@ export function EditAgentDialog({
 						description: value.description.trim(),
 						isPublic: value.isPublic,
 					},
-					teamIds: value.teamIds,
 				});
 				toast.success("Agent updated");
 				onClose();
@@ -69,17 +66,7 @@ export function EditAgentDialog({
 		form.setFieldValue("username", agent.username ?? "");
 		form.setFieldValue("description", agent.description ?? "");
 		form.setFieldValue("isPublic", agent.isPublic ?? false);
-		form.setFieldValue("teamIds", []);
 	}, [agent, form]);
-
-	useEffect(() => {
-		if (teamsLoaded && agentTeams) {
-			form.setFieldValue(
-				"teamIds",
-				agentTeams.map((t) => t.teamId),
-			);
-		}
-	}, [teamsLoaded, agentTeams, form]);
 
 	return (
 		<Dialog open={!!agent} onOpenChange={(open) => !open && onClose()}>

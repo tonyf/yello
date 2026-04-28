@@ -263,14 +263,6 @@ function jsonPatch(path: string, body: Record<string, unknown>) {
 	});
 }
 
-function jsonPut(path: string, body: Record<string, unknown>) {
-	return app.request(path, {
-		method: "PUT",
-		body: JSON.stringify(body),
-		headers: new Headers({ "Content-Type": "application/json" }),
-	});
-}
-
 // ---------------------------------------------------------------------------
 // Reset before each test
 // ---------------------------------------------------------------------------
@@ -833,42 +825,6 @@ describe("DELETE /:id", () => {
 });
 
 // ===========================================================================
-// GET /teams
-// ===========================================================================
-
-describe("GET /teams", () => {
-	test("human lists org teams", async () => {
-		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
-		pushDbResult([
-			{ id: "team-1", name: "Alpha" },
-			{ id: "team-2", name: "Beta" },
-		]);
-
-		const res = await app.request("/teams?organizationId=org-1");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toHaveLength(2);
-		expect(body[0].name).toBe("Alpha");
-	});
-
-	test("agent cannot list org teams", async () => {
-		setCurrentUser(agentUser);
-		mockRequireHumanUser.mockResolvedValue(null);
-
-		const res = await app.request("/teams?organizationId=org-1");
-
-		expect(res.status).toBe(403);
-	});
-
-	test("returns 400 when organizationId is missing", async () => {
-		const res = await app.request("/teams");
-
-		expect(res.status).toBe(400);
-	});
-});
-
-// ===========================================================================
 // GET /:id/teams
 // ===========================================================================
 
@@ -913,49 +869,6 @@ describe("GET /:id/teams", () => {
 		pushDbResult([]);
 
 		const res = await app.request("/nonexistent/teams");
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// PUT /:id/teams
-// ===========================================================================
-
-describe("PUT /:id/teams", () => {
-	test("human sets agent teams", async () => {
-		pushDbResult([{ id: "mem-1", organizationId: "org-1", userId: "agent-u-1" }]);
-		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
-		// Org teams
-		pushDbResult([{ id: "team-1" }, { id: "team-2" }]);
-		// Current team memberships
-		pushDbResult([{ teamId: "team-1" }]);
-		// delete removed teams
-		pushDbResult([]);
-		// insert new teams
-		pushDbResult([]);
-
-		const res = await jsonPut("/mem-1/teams", { teamIds: ["team-2"] });
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.updated).toBe(true);
-	});
-
-	test("agent cannot manage teams", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([{ id: "mem-1", organizationId: "org-1", userId: "agent-u-1" }]);
-		mockRequireHumanUser.mockResolvedValue(null);
-
-		const res = await jsonPut("/mem-1/teams", { teamIds: ["team-1"] });
-
-		expect(res.status).toBe(403);
-	});
-
-	test("returns 404 when agent member not found", async () => {
-		pushDbResult([]);
-
-		const res = await jsonPut("/nonexistent/teams", { teamIds: [] });
 
 		expect(res.status).toBe(404);
 	});

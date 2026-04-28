@@ -47,11 +47,6 @@ export type ContactPolicy = {
 	};
 };
 
-export type OrgTeam = {
-	id: string;
-	name: string;
-};
-
 export type EnrollmentKey = {
 	id: string;
 	name: string | null;

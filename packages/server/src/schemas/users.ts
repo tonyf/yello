@@ -15,7 +15,6 @@ export const CreateAgentUserBody = v.object({
 	description: v.optional(v.string()),
 	username: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
-	teamIds: v.optional(v.array(v.string())),
 });
 
 export const ListUsersQuery = v.object({
@@ -34,10 +33,6 @@ export const UpdateUserBody = v.object({
 	username: v.optional(v.string()),
 	description: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
-});
-
-export const SetUserTeamsBody = v.object({
-	teamIds: v.array(v.string()),
 });
 
 export const ActivityQuery = v.object({

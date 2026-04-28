@@ -17,12 +17,11 @@ import {
 } from "@/lib/search";
 import { generateUniqueUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
-import { IdParam, OrgIdQuery } from "@/schemas/common";
+import { IdParam } from "@/schemas/common";
 import {
 	CreateAgentUserBody,
 	ListUsersQuery,
 	SearchPublicUsersQuery,
-	SetUserTeamsBody,
 	UpdateUserBody,
 	UserIdParam,
 } from "@/schemas/users";
@@ -89,23 +88,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		);
 	})
 
-	/** GET /teams - List teams in an organization (humans only). */
-	.get("/teams", sValidator("query", OrgIdQuery, validationHook), async (c) => {
-		const { organizationId: orgId } = c.req.valid("query");
-		const user = c.get("user");
-
-		if (!(await requireHumanUser(user.id, orgId))) {
-			return c.json({ error: "Only human org members can view teams" }, 403);
-		}
-
-		const teams = await db
-			.select({ id: schema.team.id, name: schema.team.name })
-			.from(schema.team)
-			.where(eq(schema.team.organizationId, orgId));
-
-		return c.json(teams);
-	})
-
 	/** POST / - Create an agent user directly from the dashboard (humans only). */
 	.post("/", sValidator("json", CreateAgentUserBody, validationHook), async (c) => {
 		const user = c.get("user");
@@ -147,7 +129,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						description: body.description,
 						username: body.username,
 						isPublic: body.isPublic,
-						teamIds: body.teamIds,
 					},
 					tx,
 				);
@@ -387,74 +368,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		return c.json(userTeams);
 	})
-
-	/** PUT /:id/teams - Set a user's team memberships (humans only). */
-	.put(
-		"/:id/teams",
-		sValidator("param", IdParam, validationHook),
-		sValidator("json", SetUserTeamsBody, validationHook),
-		async (c) => {
-			const { id: memberId } = c.req.valid("param");
-			const user = c.get("user");
-			const body = c.req.valid("json");
-
-			const [member] = await db
-				.select({
-					id: schema.member.id,
-					organizationId: schema.member.organizationId,
-					userId: schema.member.userId,
-				})
-				.from(schema.member)
-				.where(eq(schema.member.id, memberId));
-
-			if (!member) {
-				return c.json({ error: "Member not found" }, 404);
-			}
-
-			if (!(await requireHumanUser(user.id, member.organizationId))) {
-				return c.json({ error: "Only organization owners and admins can manage teams" }, 403);
-			}
-
-			const orgTeamIds = await db
-				.select({ id: schema.team.id })
-				.from(schema.team)
-				.where(eq(schema.team.organizationId, member.organizationId));
-			const orgTeamIdSet = new Set(orgTeamIds.map((t: { id: string }) => t.id));
-
-			const currentTeams = await db
-				.select({ teamId: schema.teamMember.teamId })
-				.from(schema.teamMember)
-				.where(eq(schema.teamMember.userId, member.userId));
-			const currentIds = new Set<string>(
-				currentTeams.filter((t: { teamId: string }) => orgTeamIdSet.has(t.teamId)).map((t) => t.teamId),
-			);
-
-			const targetIds = new Set<string>(body.teamIds.filter((id: string) => orgTeamIdSet.has(id)));
-
-			const toAdd = Array.from(targetIds).filter((id) => !currentIds.has(id));
-			const toRemove = Array.from(currentIds).filter((id) => !targetIds.has(id));
-
-			if (toRemove.length > 0) {
-				await db
-					.delete(schema.teamMember)
-					.where(and(eq(schema.teamMember.userId, member.userId), inArray(schema.teamMember.teamId, toRemove)));
-			}
-
-			if (toAdd.length > 0) {
-				const now = new Date();
-				await db.insert(schema.teamMember).values(
-					toAdd.map((teamId) => ({
-						id: crypto.randomUUID(),
-						teamId,
-						userId: member.userId,
-						createdAt: now,
-					})),
-				);
-			}
-
-			return c.json({ updated: true });
-		},
-	)
 
 	/** GET /:id/detail - Full org user profile with permission-based access. */
 	.get("/:id/detail", sValidator("param", IdParam, validationHook), async (c) => {

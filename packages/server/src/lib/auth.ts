@@ -176,7 +176,6 @@ export async function enrollAgentInOrg(
 		description?: string;
 		username?: string;
 		isPublic?: boolean;
-		teamIds?: string[];
 	},
 	database: AgentEnrollmentDb = db,
 ) {
@@ -205,17 +204,6 @@ export async function enrollAgentInOrg(
 		role: "agent",
 		createdAt: now,
 	});
-
-	if (opts.teamIds && opts.teamIds.length > 0) {
-		await database.insert(schema.teamMember).values(
-			opts.teamIds.map((teamId) => ({
-				id: crypto.randomUUID(),
-				teamId,
-				userId,
-				createdAt: now,
-			})),
-		);
-	}
 
 	return userId;
 }

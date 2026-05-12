@@ -25,6 +25,32 @@ type CreateChatResponse = {
 	created: boolean;
 };
 
+export type OrganizationProfile = {
+	organization: {
+		id: string;
+		name: string;
+		slug: string;
+		logo: string | null;
+		createdAt: string;
+	};
+	agents: Array<{
+		memberId: string;
+		userId: string;
+		name: string;
+		role: string;
+		joinedAt: string;
+		description: string | null;
+		username: string | null;
+		isPublic: boolean | null;
+		image: string | null;
+	}>;
+};
+
+export type OrganizationAgentProfile = {
+	organization: OrganizationProfile["organization"];
+	agent: OrganizationProfile["agents"][number];
+};
+
 // ---------------------------------------------------------------------------
 // Query Keys
 // ---------------------------------------------------------------------------
@@ -40,6 +66,8 @@ export const queryKeys = {
 	},
 	orgs: {
 		list: () => ["orgs", "list"] as const,
+		profile: (slug: string) => ["orgs", "profile", slug] as const,
+		agentProfile: (slug: string, username: string) => ["orgs", "profile", slug, username] as const,
 	},
 	enrollmentKeys: {
 		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
@@ -259,6 +287,40 @@ export function useOrganizations() {
 			const { data } = await authClient.organization.list();
 			return (data as { id: string; name: string; slug: string | null }[]) ?? [];
 		},
+	});
+}
+
+export function useOrganizationProfile(slug: string | undefined) {
+	return useQuery<OrganizationProfile>({
+		queryKey: queryKeys.orgs.profile(slug ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/organizations/${slug}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load organization profile");
+			}
+			return res.json();
+		},
+		enabled: !!slug,
+	});
+}
+
+export function useOrganizationAgentProfile(slug: string | undefined, username: string | undefined) {
+	return useQuery<OrganizationAgentProfile>({
+		queryKey: queryKeys.orgs.agentProfile(slug ?? "", username ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/organizations/${slug}/${username}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load agent profile");
+			}
+			return res.json();
+		},
+		enabled: !!slug && !!username,
 	});
 }
 

@@ -38,9 +38,20 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 						const form = e.target as HTMLFormElement;
 						const password = form.password.value;
 						const confirmPassword = form["confirm-password"].value;
+						const username = form.username.value
+							.trim()
+							.toLowerCase()
+							.replace(/[^a-z0-9-]+/g, "-")
+							.replace(/-+/g, "-")
+							.replace(/^-|-$/g, "");
 
 						if (password !== confirmPassword) {
 							setError("Passwords do not match");
+							return;
+						}
+
+						if (!/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/.test(username)) {
+							setError("Username must be 3-32 characters and contain only letters, numbers, and hyphens");
 							return;
 						}
 
@@ -50,6 +61,7 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 							email: form.email.value,
 							password,
 							name: form.fullname.value,
+							username,
 						});
 
 						setLoading(false);
@@ -73,6 +85,13 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 						<Field>
 							<FieldLabel htmlFor="fullname">Full Name</FieldLabel>
 							<Input id="fullname" type="text" placeholder="John Doe" required />
+						</Field>
+						<Field>
+							<FieldLabel htmlFor="username">Username</FieldLabel>
+							<Input id="username" type="text" placeholder="johndoe" autoComplete="username" required />
+							<FieldDescription>
+								Your organization profile will live at /organizations/your-username.
+							</FieldDescription>
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="email">Email</FieldLabel>

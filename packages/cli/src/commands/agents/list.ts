@@ -2,7 +2,7 @@ import { defineCommand, option } from "@bunli/core";
 import { createApiClient } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { requireSession, resolveOrg, SERVER_URL } from "../../lib/runtime.js";
+import { getAgentProfilePath, requireSession, resolveOrg, SERVER_URL } from "../../lib/runtime.js";
 
 const listCommand = defineCommand({
 	name: "list",
@@ -30,6 +30,8 @@ const listCommand = defineCommand({
 			const desc = agent.description ? dim(` - ${agent.description}`) : "";
 			console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);
 			console.log(`  ${dim(`id: ${agent.userId}`)}`);
+			const profilePath = getAgentProfilePath(org, agent);
+			if (profilePath) console.log(`  ${dim(`profile: ${profilePath}`)}`);
 			console.log();
 		}
 	},

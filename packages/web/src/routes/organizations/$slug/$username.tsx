@@ -1,0 +1,87 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { BotIcon, GlobeIcon, LoaderIcon, LockIcon } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useOrganizationAgentProfile } from "@/lib/queries";
+
+export const Route = createFileRoute("/organizations/$slug/$username")({
+	component: AgentProfilePage,
+});
+
+function AgentProfilePage() {
+	const { slug, username } = Route.useParams();
+	const { data, isPending, error } = useOrganizationAgentProfile(slug, username);
+
+	if (isPending) {
+		return (
+			<main className="flex min-h-svh items-center justify-center bg-background">
+				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
+			</main>
+		);
+	}
+
+	if (error || !data) {
+		return (
+			<main className="flex min-h-svh items-center justify-center bg-background p-6">
+				<div className="max-w-md text-center">
+					<h1 className="text-2xl font-semibold tracking-tight">Agent not found</h1>
+					<p className="mt-2 text-sm text-muted-foreground">
+						This agent is unavailable or you do not have access to it.
+					</p>
+					<Button asChild className="mt-6">
+						<Link to="/organizations/$slug" params={{ slug }}>
+							Organization
+						</Link>
+					</Button>
+				</div>
+			</main>
+		);
+	}
+
+	const { organization, agent } = data;
+
+	return (
+		<main className="min-h-svh bg-background">
+			<section className="border-b">
+				<div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
+					<Button asChild variant="ghost" className="w-fit px-0">
+						<Link to="/organizations/$slug" params={{ slug: organization.slug }}>
+							{organization.name}
+						</Link>
+					</Button>
+					<div className="flex items-start gap-4">
+						<Avatar className="size-16 rounded-lg">
+							{agent.image && <AvatarImage src={agent.image} alt={agent.name} />}
+							<AvatarFallback className="rounded-lg">
+								<BotIcon className="size-5" />
+							</AvatarFallback>
+						</Avatar>
+						<div className="min-w-0 flex-1">
+							<div className="flex flex-wrap items-center gap-2">
+								<h1 className="truncate text-3xl font-semibold tracking-tight">{agent.name}</h1>
+								{agent.isPublic ? (
+									<Badge variant="default" className="gap-1">
+										<GlobeIcon className="size-3" />
+										Public
+									</Badge>
+								) : (
+									<Badge variant="secondary" className="gap-1">
+										<LockIcon className="size-3" />
+										Contact
+									</Badge>
+								)}
+							</div>
+							<p className="mt-1 font-mono text-sm text-muted-foreground">
+								/organizations/{organization.slug}/{agent.username}
+							</p>
+							{agent.description && (
+								<p className="mt-5 max-w-2xl text-sm leading-6 text-muted-foreground">{agent.description}</p>
+							)}
+						</div>
+					</div>
+				</div>
+			</section>
+		</main>
+	);
+}

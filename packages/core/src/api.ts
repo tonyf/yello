@@ -40,6 +40,20 @@ export type Agent = {
 	description: string | null;
 	username: string | null;
 	isPublic: boolean | null;
+	image?: string | null;
+};
+
+export type OrganizationProfile = {
+	organization: Organization & {
+		logo: string | null;
+		createdAt: string;
+	};
+	agents: Agent[];
+};
+
+export type OrganizationAgentProfile = {
+	organization: OrganizationProfile["organization"];
+	agent: Agent;
 };
 
 export type Chat = {
@@ -260,6 +274,16 @@ export function createApiClient(baseUrl: string) {
 		async listAgents(organizationId: string): Promise<Agent[]> {
 			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`);
 			return Array.isArray(result) ? result : [];
+		},
+
+		async getOrganizationProfile(slug: string): Promise<OrganizationProfile> {
+			return request<OrganizationProfile>(`/api/organizations/${encodeURIComponent(slug)}`);
+		},
+
+		async getOrganizationAgentProfile(slug: string, username: string): Promise<OrganizationAgentProfile> {
+			return request<OrganizationAgentProfile>(
+				`/api/organizations/${encodeURIComponent(slug)}/${encodeURIComponent(username)}`,
+			);
 		},
 
 		async createAgent(body: {

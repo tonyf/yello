@@ -114,6 +114,20 @@ const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>
 
 vi.mock("@/lib/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
+	normalizeUsername: (value: string) =>
+		value
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9-]+/g, "-")
+			.replace(/-+/g, "-")
+			.replace(/^-|-$/g, ""),
+	isValidUsername: (value: string) => /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/.test(value),
+	isUsernameAvailable: async (_username: string) => {
+		const [existingUser] = nextDbResult() as Array<{ id: string }>;
+		if (existingUser) return false;
+		const [existingOrganization] = nextDbResult() as Array<{ id: string }>;
+		return !existingOrganization;
+	},
 }));
 
 const mockSearchPublicAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -131,7 +145,7 @@ const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; re
 	}
 });
 
-vi.mock("@/lib/agent-search", () => ({
+vi.mock("@/lib/search", () => ({
 	AgentSearchMutationError: MockAgentSearchMutationError,
 	assertAgentSearchMutationSucceeded: (...args: [{ ok?: boolean; reason?: string }]) =>
 		mockAssertAgentSearchMutationSucceeded(...args),
@@ -645,6 +659,9 @@ describe("PATCH /:id", () => {
 		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
 		// Agent user (no username set)
 		pushDbResult([{ username: null }]);
+		// Username and organization slug are available
+		pushDbResult([]);
+		pushDbResult([]);
 		// Update succeeds (the db.update chain resolves)
 		pushDbResult([]);
 
@@ -765,6 +782,7 @@ describe("PATCH /:id", () => {
 		pushDbResult([{ username: null }]);
 		// Username check: taken by different user
 		pushDbResult([{ id: "different-user" }]);
+		pushDbResult([]);
 
 		const res = await jsonPatch("/mem-1", { username: "taken-name" });
 

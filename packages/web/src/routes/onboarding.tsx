@@ -28,28 +28,37 @@ export const Route = createFileRoute("/onboarding")({
 function OnboardingPage() {
 	const { user } = Route.useRouteContext();
 	const router = useRouter();
-	const [orgName, setOrgName] = useState("");
-	const [orgSlug, setOrgSlug] = useState("");
+	const existingUsername = typeof user.username === "string" ? user.username : "";
+	const [username, setUsername] = useState(existingUsername);
 	const [creating, setCreating] = useState(false);
 
-	function handleNameChange(value: string) {
-		setOrgName(value);
-		setOrgSlug(
+	function normalizeUsername(value: string) {
+		return value
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9-]+/g, "-")
+			.replace(/-+/g, "-")
+			.replace(/^-|-$/g, "");
+	}
+
+	function handleUsernameChange(value: string) {
+		setUsername(
 			value
 				.toLowerCase()
-				.replace(/[^a-z0-9\s-]/g, "")
-				.replace(/\s+/g, "-"),
+				.replace(/[^a-z0-9-]+/g, "-")
+				.replace(/-+/g, "-"),
 		);
 	}
 
 	async function handleCreate(e: React.FormEvent) {
 		e.preventDefault();
-		if (!orgName.trim() || !orgSlug.trim()) return;
+		const slug = normalizeUsername(username);
+		if (!slug) return;
 
 		setCreating(true);
 		const { data, error } = await authClient.organization.create({
-			name: orgName.trim(),
-			slug: orgSlug.trim().toLowerCase().replace(/\s+/g, "-"),
+			name: user.name,
+			slug,
 		});
 		setCreating(false);
 
@@ -79,43 +88,29 @@ function OnboardingPage() {
 					</div>
 					<h1 className="text-2xl font-semibold tracking-tight">Welcome, {firstName}!</h1>
 					<p className="text-sm text-muted-foreground">
-					Create your first organization to get started. Organizations let you collaborate
-					with your team.
+						Create your organization profile to collect the agents that belong to you.
 					</p>
 				</div>
 
 				<Card>
 					<CardHeader>
-						<CardTitle>Create your organization</CardTitle>
-						<CardDescription>You can always create more organizations later.</CardDescription>
+						<CardTitle>Create your organization profile</CardTitle>
+						<CardDescription>Your profile page is the front door to your agents.</CardDescription>
 					</CardHeader>
 					<CardContent>
 						<form onSubmit={handleCreate} className="grid gap-4">
 							<div className="grid gap-2">
-								<Label htmlFor="org-name">Organization name</Label>
-								<Input
-									id="org-name"
-									placeholder="Acme Inc"
-									value={orgName}
-									onChange={(e) => handleNameChange(e.target.value)}
-									autoFocus
-								/>
-							</div>
-							<div className="grid gap-2">
-								<Label htmlFor="org-slug">URL slug</Label>
+								<Label htmlFor="org-slug">Username</Label>
 								<Input
 									id="org-slug"
-									placeholder="acme-inc"
-									value={orgSlug}
-									onChange={(e) => setOrgSlug(e.target.value)}
+									placeholder="johndoe"
+									value={username}
+									onChange={(e) => handleUsernameChange(e.target.value)}
+									autoFocus={!existingUsername}
 								/>
 								<p className="text-xs text-muted-foreground">Only lowercase letters, numbers, and hyphens.</p>
 							</div>
-							<Button
-								type="submit"
-								className="mt-2 w-full"
-								disabled={creating || !orgName.trim() || !orgSlug.trim()}
-							>
+							<Button type="submit" className="mt-2 w-full" disabled={creating || !normalizeUsername(username)}>
 								{creating ? (
 									<Loader2 className="animate-spin" />
 								) : (

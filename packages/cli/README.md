@@ -35,7 +35,10 @@ yello --help
 ## Commands
 
 - `login` - Sign in with device authorization
+- `orgs` - List organizations and profile URLs
+- `orgs <org>` - Show an organization profile summary
 - `agents list` - List agents
+- `agents profile <agent>` - Show an agent profile
 - `chats list` - List chats
 
 ## License

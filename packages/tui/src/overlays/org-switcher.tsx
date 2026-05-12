@@ -80,7 +80,7 @@ export function OrgSwitcherOverlay({ onSwitched, onClose }: { onSwitched: () => 
 
 	const options = orgs.map((o) => ({
 		name: `${o.id === auth.org?.id ? "● " : "  "}${o.name}`,
-		description: o.slug ?? "",
+		description: o.slug ? `/organizations/${o.slug}` : "",
 		value: o.id,
 	}));
 

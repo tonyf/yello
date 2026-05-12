@@ -8,14 +8,18 @@ export function TopBar() {
 
 	let left: ReactNode;
 	if (actingAsAgent && org) {
-		const label = actingAsAgent.username
-			? `${actingAsAgent.name} (@${actingAsAgent.username})`
-			: actingAsAgent.name;
+		const label = actingAsAgent.username ? `${actingAsAgent.name} (@${actingAsAgent.username})` : actingAsAgent.name;
 		left = (
 			<text>
 				<b fg={C.brand}>yello</b>
 				<span fg={C.dim}> · </span>
 				<span fg={C.accent}>{org.name}</span>
+				{org.slug && (
+					<>
+						<span fg={C.dim}> </span>
+						<span fg={C.dim}>/organizations/{org.slug}</span>
+					</>
+				)}
 				<span fg={C.dim}> · acting as </span>
 				<b fg={C.brand}>{label}</b>
 			</text>
@@ -28,6 +32,12 @@ export function TopBar() {
 				<span fg={C.text}>{session.user.name}</span>
 				<span fg={C.dim}> · </span>
 				<span fg={C.accent}>{org.name}</span>
+				{org.slug && (
+					<>
+						<span fg={C.dim}> </span>
+						<span fg={C.dim}>/organizations/{org.slug}</span>
+					</>
+				)}
 			</text>
 		);
 	} else if (session) {
@@ -67,14 +77,7 @@ export function TopBar() {
 
 export function BottomBar({ hint }: { hint: string }) {
 	return (
-		<box
-			width="100%"
-			height={1}
-			backgroundColor={C.bar}
-			paddingLeft={1}
-			paddingRight={1}
-			flexDirection="row"
-		>
+		<box width="100%" height={1} backgroundColor={C.bar} paddingLeft={1} paddingRight={1} flexDirection="row">
 			<text fg={C.dim} attributes={TextAttributes.DIM}>
 				{hint}
 			</text>
@@ -82,13 +85,7 @@ export function BottomBar({ hint }: { hint: string }) {
 	);
 }
 
-export function PaneHeader({
-	title,
-	active,
-}: {
-	title: string;
-	active?: boolean;
-}) {
+export function PaneHeader({ title, active }: { title: string; active?: boolean }) {
 	return (
 		<box
 			height={1}

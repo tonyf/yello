@@ -4,6 +4,7 @@ import { aliasedTable, and, count, desc, eq, inArray } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
 import { parseContactPolicy } from "@/lib/contact-policy";
@@ -15,7 +16,7 @@ import {
 	searchPublicAgents,
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
-import { generateUniqueUsername } from "@/lib/username";
+import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import {
@@ -109,11 +110,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (body.username) {
-			const [taken] = await db
-				.select({ id: schema.user.id })
-				.from(schema.user)
-				.where(eq(schema.user.username, body.username));
-			if (taken) {
+			body.username = normalizeUsername(body.username);
+			if (!isValidUsername(body.username)) {
+				return c.json(
+					{ error: "Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens" },
+					400,
+				);
+			}
+			if (!(await isUsernameAvailable(body.username))) {
 				return c.json({ error: "Username is already taken" }, 409);
 			}
 		}
@@ -170,52 +174,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 		}
 
-		let userIdFilter: string[] | null = null;
+		const visiblePrivateAgentUserIds = isHuman ? [] : await listContactUserIdsForAgent(user.id);
+		const users = await listVisibleOrganizationAgents({
+			organizationId: orgId,
+			includePrivate: isHuman,
+			visiblePrivateAgentUserIds,
+		});
 
-		if (!isHuman) {
-			const contacts = await db
-				.select({ userId: schema.agentContact.contactUserId })
-				.from(schema.agentContact)
-				.where(and(eq(schema.agentContact.organizationId, orgId), eq(schema.agentContact.agentUserId, user.id)));
-
-			userIdFilter = contacts.map((t) => t.userId).filter((id) => id !== user.id);
-		}
-
-		const visibility = userIdFilter
-			? or(
-					eq(schema.user.isPublic, true),
-					...(userIdFilter.length > 0 ? [inArray(schema.member.userId, userIdFilter)] : []),
-				)
-			: undefined;
-
-		const conditions = [
-			eq(schema.member.organizationId, orgId),
-			eq(schema.member.role, "agent"),
-			...(visibility ? [visibility] : []),
-		];
-
-		const users = await db
-			.select({
-				memberId: schema.member.id,
-				userId: schema.user.id,
-				name: schema.user.name,
-				role: schema.member.role,
-				joinedAt: schema.member.createdAt,
-				agentAuthId: schema.user.agentAuthId,
-				description: schema.user.agentDescription,
-				username: schema.user.username,
-				isPublic: schema.user.isPublic,
-			})
-			.from(schema.member)
-			.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-			.where(and(...conditions));
-
-		return c.json(
-			users.map((u) => ({
-				...u,
-				username: buildAgentUsername(u.orgSlug, u.name),
-			})),
-		);
+		return c.json(users);
 	})
 
 	/** PATCH /:id - Update org user fields. Agent users can edit their own name & description. */
@@ -268,11 +234,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			if (body.username) {
+				body.username = normalizeUsername(body.username);
+				if (!isValidUsername(body.username)) {
+					return c.json(
+						{
+							error: "Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
+						},
+						400,
+					);
+				}
 				const [taken] = await db
 					.select({ id: schema.user.id })
 					.from(schema.user)
-					.where(and(eq(schema.user.username, body.username)));
-				if (taken && taken.id !== member.userId) {
+					.where(eq(schema.user.username, body.username));
+				const [takenOrg] = await db
+					.select({ id: schema.organization.id })
+					.from(schema.organization)
+					.where(eq(schema.organization.slug, body.username));
+				if ((taken && taken.id !== member.userId) || takenOrg) {
 					return c.json({ error: "Username is already taken" }, 409);
 				}
 			}

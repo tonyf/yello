@@ -8,6 +8,7 @@ import auth from "./auth";
 import chats from "./chats";
 import enroll from "./enroll";
 import friendRequests from "./friend-requests";
+import organizations from "./organizations";
 import users from "./users";
 
 const app = new Hono<{ Variables: AuthType }>({
@@ -16,6 +17,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.use("*", setupAuth)
 	.route("/auth", auth)
 	.route("/users", users)
+	.route("/organizations", organizations)
 	.route("/friend-requests", friendRequests)
 	.route("/chats", chats)
 	.route("/enroll", enroll);

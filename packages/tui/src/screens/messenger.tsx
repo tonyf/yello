@@ -256,6 +256,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					selectedAgent={selectedAgent}
 					onSelect={handleAgentSelect}
 					focused={!overlay && focusedPane === "agents"}
+					orgSlug={auth.org?.slug}
 				/>
 				<ChatsPane
 					chats={filteredChats}

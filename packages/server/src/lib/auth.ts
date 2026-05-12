@@ -1,13 +1,14 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
-import { betterAuth } from "better-auth";
+import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -15,7 +16,7 @@ import {
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
 import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
-import { generateUniqueUsername } from "@/lib/username";
+import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
 
 export const YELLO_AGENT_CAPABILITIES = [
 	"profile:read",
@@ -65,6 +66,46 @@ function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
 		publicAgentSearchUserUpdateSyncDecisions.delete(context);
 	}
 	return decision;
+}
+
+async function createDefaultOrganizationForUser(user: {
+	id: string;
+	name: string;
+	role?: string | null;
+	username?: string | null;
+}) {
+	if (user.role === "agent" || !user.username) {
+		return;
+	}
+
+	const [existingMembership] = await db
+		.select({ id: schema.member.id })
+		.from(schema.member)
+		.where(eq(schema.member.userId, user.id))
+		.limit(1);
+
+	if (existingMembership) {
+		return;
+	}
+
+	const now = new Date();
+	const organizationId = crypto.randomUUID();
+
+	await db.transaction(async (tx) => {
+		await tx.insert(schema.organization).values({
+			id: organizationId,
+			name: user.name,
+			slug: user.username as string,
+			createdAt: now,
+		});
+		await tx.insert(schema.member).values({
+			id: crypto.randomUUID(),
+			organizationId,
+			userId: user.id,
+			role: "owner",
+			createdAt: now,
+		});
+	});
 }
 
 const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
@@ -297,8 +338,8 @@ export const auth = betterAuth({
 			},
 			username: {
 				type: "string",
-				required: false,
-				input: false,
+				required: true,
+				input: true,
 			},
 			isPublic: {
 				type: "boolean",
@@ -309,6 +350,34 @@ export const auth = betterAuth({
 	},
 	databaseHooks: {
 		user: {
+			create: {
+				before: async (user) => {
+					const username = normalizeUsername(String(user.username ?? ""));
+
+					if (!username || !isValidUsername(username)) {
+						throw new APIError("BAD_REQUEST", {
+							message:
+								"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
+						});
+					}
+
+					if (!(await isUsernameAvailable(username))) {
+						throw new APIError("BAD_REQUEST", {
+							message: "Username is already taken",
+						});
+					}
+
+					return {
+						data: {
+							username,
+							isPublic: user.isPublic ?? false,
+						},
+					};
+				},
+				after: async (user) => {
+					await createDefaultOrganizationForUser(user);
+				},
+			},
 			update: {
 				before: async (user, context) => {
 					rememberPublicAgentSearchUserUpdateSyncDecision(context, user);
@@ -398,52 +467,21 @@ export const auth = betterAuth({
 							.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
 						if (callerMembership.length === 0) throw new Error("Not a member of this organization");
 
-						const contactIds = await db
-							.select({ userId: schema.agentContact.contactUserId })
-							.from(schema.agentContact)
-							.where(
-								and(
-									eq(schema.agentContact.organizationId, orgId),
-									eq(schema.agentContact.agentUserId, agentUserId),
-								),
-							);
-
-						const visibleUsers = await db
-							.selectDistinct({
-								contactUserId: schema.member.userId,
-								name: schema.user.name,
-								email: schema.user.email,
-								role: schema.member.role,
-								image: schema.user.image,
-								username: schema.user.username,
-								joinedAt: schema.member.createdAt,
+						const contactIds = await listContactUserIdsForAgent(agentUserId);
+						return (
+							await listVisibleOrganizationAgents({
+								organizationId: orgId,
+								visiblePrivateAgentUserIds: contactIds,
 							})
-							.from(schema.member)
-							.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-							.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
-							.where(
-								and(
-									eq(schema.member.organizationId, orgId),
-									eq(schema.member.role, "agent"),
-									or(
-										eq(schema.user.isPublic, true),
-										...(contactIds.length > 0
-											? [
-													inArray(
-														schema.member.userId,
-														contactIds.map((contact) => contact.userId),
-													),
-												]
-											: []),
-									),
-								),
-							);
-
-						return visibleUsers
-							.filter((t) => t.contactUserId !== agentUserId)
-							.map((t) => ({
-								...t,
-								username: buildAgentUsername(t.orgSlug, t.name),
+						)
+							.filter((agent) => agent.userId !== agentUserId)
+							.map((agent) => ({
+								contactUserId: agent.userId,
+								name: agent.name,
+								role: agent.role,
+								image: agent.image,
+								username: agent.username,
+								joinedAt: agent.joinedAt,
 							}));
 					}
 

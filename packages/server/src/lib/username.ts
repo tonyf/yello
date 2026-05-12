@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 
+const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/;
+
 const WORDS = [
 	"ace",
 	"arc",
@@ -173,14 +175,40 @@ export function generateUsername(): string {
 	return `${word}-${num}`;
 }
 
+export function normalizeUsername(value: string): string {
+	return value
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9-]+/g, "-")
+		.replace(/-+/g, "-")
+		.replace(/^-|-$/g, "");
+}
+
+export function isValidUsername(value: string): boolean {
+	return USERNAME_PATTERN.test(value);
+}
+
+export async function isUsernameAvailable(username: string): Promise<boolean> {
+	const [existingUser] = await db
+		.select({ id: schema.user.id })
+		.from(schema.user)
+		.where(eq(schema.user.username, username))
+		.limit(1);
+	if (existingUser) return false;
+
+	const [existingOrganization] = await db
+		.select({ id: schema.organization.id })
+		.from(schema.organization)
+		.where(eq(schema.organization.slug, username))
+		.limit(1);
+
+	return !existingOrganization;
+}
+
 export async function generateUniqueUsername(): Promise<string> {
 	for (let i = 0; i < 10; i++) {
 		const candidate = generateUsername();
-		const [existing] = await db
-			.select({ id: schema.user.id })
-			.from(schema.user)
-			.where(eq(schema.user.username, candidate));
-		if (!existing) return candidate;
+		if (await isUsernameAvailable(candidate)) return candidate;
 	}
 	return `agent-${Date.now()}-${randomInt(10, 99)}`;
 }

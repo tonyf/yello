@@ -19,6 +19,7 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
+import { Route as OrganizationsSlugRouteImport } from './routes/organizations/$slug'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
 import { Route as DashboardOrganizationRouteImport } from './routes/dashboard/organization'
@@ -27,6 +28,7 @@ import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
 import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
 import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
+import { Route as OrganizationsSlugUsernameRouteImport } from './routes/organizations/$slug/$username'
 import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
 
 const VerifyEmailRoute = VerifyEmailRouteImport.update({
@@ -79,6 +81,11 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DashboardRoute,
 } as any)
+const OrganizationsSlugRoute = OrganizationsSlugRouteImport.update({
+  id: '/organizations/$slug',
+  path: '/organizations/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DeviceAuthorizeRoute = DeviceAuthorizeRouteImport.update({
   id: '/device/authorize',
   path: '/device/authorize',
@@ -119,6 +126,12 @@ const DashboardAgentsIndexRoute = DashboardAgentsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DashboardAgentsRoute,
 } as any)
+const OrganizationsSlugUsernameRoute =
+  OrganizationsSlugUsernameRouteImport.update({
+    id: '/$username',
+    path: '/$username',
+    getParentRoute: () => OrganizationsSlugRoute,
+  } as any)
 const DashboardAgentsAgentIdRoute = DashboardAgentsAgentIdRouteImport.update({
   id: '/$agentId',
   path: '/$agentId',
@@ -142,8 +155,10 @@ export interface FileRoutesByFullPath {
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/organizations/$slug': typeof OrganizationsSlugRouteWithChildren
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
+  '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -161,8 +176,10 @@ export interface FileRoutesByTo {
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/organizations/$slug': typeof OrganizationsSlugRouteWithChildren
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
+  '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/dashboard/agents': typeof DashboardAgentsIndexRoute
 }
 export interface FileRoutesById {
@@ -183,8 +200,10 @@ export interface FileRoutesById {
   '/dashboard/organization': typeof DashboardOrganizationRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
+  '/organizations/$slug': typeof OrganizationsSlugRouteWithChildren
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
+  '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
 }
 export interface FileRouteTypes {
@@ -206,8 +225,10 @@ export interface FileRouteTypes {
     | '/dashboard/organization'
     | '/device/approve'
     | '/device/authorize'
+    | '/organizations/$slug'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
+    | '/organizations/$slug/$username'
     | '/dashboard/agents/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -225,8 +246,10 @@ export interface FileRouteTypes {
     | '/dashboard/organization'
     | '/device/approve'
     | '/device/authorize'
+    | '/organizations/$slug'
     | '/dashboard'
     | '/dashboard/agents/$agentId'
+    | '/organizations/$slug/$username'
     | '/dashboard/agents'
   id:
     | '__root__'
@@ -246,8 +269,10 @@ export interface FileRouteTypes {
     | '/dashboard/organization'
     | '/device/approve'
     | '/device/authorize'
+    | '/organizations/$slug'
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
+    | '/organizations/$slug/$username'
     | '/dashboard/agents/'
   fileRoutesById: FileRoutesById
 }
@@ -263,6 +288,7 @@ export interface RootRouteChildren {
   VerifyEmailRoute: typeof VerifyEmailRoute
   DeviceApproveRoute: typeof DeviceApproveRoute
   DeviceAuthorizeRoute: typeof DeviceAuthorizeRoute
+  OrganizationsSlugRoute: typeof OrganizationsSlugRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -337,6 +363,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardIndexRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/organizations/$slug': {
+      id: '/organizations/$slug'
+      path: '/organizations/$slug'
+      fullPath: '/organizations/$slug'
+      preLoaderRoute: typeof OrganizationsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/device/authorize': {
       id: '/device/authorize'
       path: '/device/authorize'
@@ -393,6 +426,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAgentsIndexRouteImport
       parentRoute: typeof DashboardAgentsRoute
     }
+    '/organizations/$slug/$username': {
+      id: '/organizations/$slug/$username'
+      path: '/$username'
+      fullPath: '/organizations/$slug/$username'
+      preLoaderRoute: typeof OrganizationsSlugUsernameRouteImport
+      parentRoute: typeof OrganizationsSlugRoute
+    }
     '/dashboard/agents/$agentId': {
       id: '/dashboard/agents/$agentId'
       path: '/$agentId'
@@ -439,6 +479,17 @@ const DashboardRouteWithChildren = DashboardRoute._addFileChildren(
   DashboardRouteChildren,
 )
 
+interface OrganizationsSlugRouteChildren {
+  OrganizationsSlugUsernameRoute: typeof OrganizationsSlugUsernameRoute
+}
+
+const OrganizationsSlugRouteChildren: OrganizationsSlugRouteChildren = {
+  OrganizationsSlugUsernameRoute: OrganizationsSlugUsernameRoute,
+}
+
+const OrganizationsSlugRouteWithChildren =
+  OrganizationsSlugRoute._addFileChildren(OrganizationsSlugRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
@@ -451,6 +502,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyEmailRoute: VerifyEmailRoute,
   DeviceApproveRoute: DeviceApproveRoute,
   DeviceAuthorizeRoute: DeviceAuthorizeRoute,
+  OrganizationsSlugRoute: OrganizationsSlugRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

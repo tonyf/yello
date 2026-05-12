@@ -3,10 +3,10 @@ import { useMemo } from "react";
 import { C } from "../theme";
 
 const baseCommands = [
-	{ name: "  Create Agent", description: "  Add a new agent to your org", value: "create-agent" },
+	{ name: "  Create Agent", description: "  Add a new agent to this organization", value: "create-agent" },
 	{ name: "  Become Agent", description: "  Act as an agent in this TUI", value: "become-agent" },
 	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
-	{ name: "  Switch Org", description: "  Change active organization", value: "switch-org" },
+	{ name: "  Switch Organization", description: "  Change active organization", value: "switch-org" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
 ];
 
@@ -47,15 +47,7 @@ export function CommandPalette({
 	}, [hasSelectedAgent, isActingAsAgent]);
 
 	return (
-		<box
-			position="absolute"
-			top={0}
-			left={0}
-			width="100%"
-			height="100%"
-			alignItems="center"
-			justifyContent="center"
-		>
+		<box position="absolute" top={0} left={0} width="100%" height="100%" alignItems="center" justifyContent="center">
 			<box
 				borderStyle="rounded"
 				borderColor={C.accent}

@@ -15,6 +15,13 @@
       "when": 1777338155908,
       "tag": "0001_red_vector",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1777380000000,
+      "tag": "0002_user_username_org_profile",
+      "breakpoints": true
     }
   ]
 }

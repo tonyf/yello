@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
 	ClockIcon,
 	CrownIcon,
@@ -221,12 +221,21 @@ function OrganizationPage() {
 						{members.length} member{members.length !== 1 ? "s" : ""} in {activeOrg.name}
 					</p>
 				</div>
-				{isAdmin && (
-					<Button size="sm" onClick={() => setShowInvite(true)}>
-						<MailPlusIcon />
-						Invite Member
-					</Button>
-				)}
+				<div className="flex items-center gap-2">
+					{activeOrg.slug && (
+						<Button asChild size="sm" variant="outline">
+							<Link to="/organizations/$slug" params={{ slug: activeOrg.slug }}>
+								View Profile
+							</Link>
+						</Button>
+					)}
+					{isAdmin && (
+						<Button size="sm" onClick={() => setShowInvite(true)}>
+							<MailPlusIcon />
+							Invite Member
+						</Button>
+					)}
+				</div>
 			</div>
 
 			{/* Members */}

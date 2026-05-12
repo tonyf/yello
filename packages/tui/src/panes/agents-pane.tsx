@@ -7,11 +7,13 @@ export function AgentsPane({
 	selectedAgent,
 	onSelect,
 	focused,
+	orgSlug,
 }: {
 	agents: Agent[];
 	selectedAgent: Agent | null;
 	onSelect: (agent: Agent) => void;
 	focused: boolean;
+	orgSlug: string | null | undefined;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -26,7 +28,7 @@ export function AgentsPane({
 
 	const options = agents.map((a) => ({
 		name: a.name,
-		description: a.username ? `@${a.username}` : (a.description ?? ""),
+		description: orgSlug && a.username ? `/organizations/${orgSlug}/${a.username}` : (a.description ?? ""),
 		value: a.userId,
 	}));
 

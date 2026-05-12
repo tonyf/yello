@@ -46,6 +46,14 @@ export function findAgent(agents: Agent[], query: string): Agent | undefined {
 	);
 }
 
+export function getOrganizationProfilePath(org: Organization): string | null {
+	return org.slug ? `/organizations/${org.slug}` : null;
+}
+
+export function getAgentProfilePath(org: Organization, agent: Agent): string | null {
+	return org.slug && agent.username ? `/organizations/${org.slug}/${agent.username}` : null;
+}
+
 export function openUrl(url: string) {
 	const os = platform();
 	if (os === "darwin") {

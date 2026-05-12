@@ -7,7 +7,11 @@ import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
-export function LoginForm({ className, ...props }: React.ComponentProps<"div">) {
+type LoginFormProps = React.ComponentProps<"div"> & {
+	redirectTo?: string;
+};
+
+export function LoginForm({ className, redirectTo = "/dashboard", ...props }: LoginFormProps) {
 	const [error, setError] = useState<string | null>(null);
 	const [errorCode, setErrorCode] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -58,7 +62,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
 							}
 
 							if (data) {
-								router.navigate({ to: "/dashboard" });
+								router.navigate({ href: redirectTo });
 							}
 						}}
 					>

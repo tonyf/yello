@@ -573,15 +573,16 @@ export const auth = betterAuth({
 		enabled: true,
 		requireEmailVerification: true,
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
-			void sendEmail(user.email, "Reset your password", `Click the link to reset your password: ${url}`);
+			await sendEmail(user.email, "Reset your password", `Click the link to reset your password: ${url}`);
 		},
 	},
 	emailVerification: {
+		sendOnSignUp: true,
 		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
 			const webUrl = process.env.WEB_URL || "http://localhost:5173";
 			const originalUrl = new URL(url);
 			const verifyUrl = `${webUrl}/verify-email?token=${originalUrl.searchParams.get("token")}&callbackURL=${encodeURIComponent(originalUrl.searchParams.get("callbackURL") || "/sign-in")}`;
-			void sendVerificationEmail(user.email, verifyUrl);
+			await sendVerificationEmail(user.email, verifyUrl);
 		},
 	},
 });

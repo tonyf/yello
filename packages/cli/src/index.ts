@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { createCLI } from "@bunli/core";
 
+import agentCommand from "./commands/agent/index.js";
 import agentsCommand from "./commands/agents/index.js";
 import chatsCommand from "./commands/chats/index.js";
 import loginCommand from "./commands/login.js";
@@ -18,6 +19,7 @@ cli.command(loginCommand);
 cli.command(logoutCommand);
 cli.command(whoamiCommand);
 cli.command(orgsCommand);
+cli.command(agentCommand);
 cli.command(agentsCommand);
 cli.command(chatsCommand);
 

@@ -3,12 +3,48 @@
  * Uses Bearer token auth from the device authorization flow.
  */
 
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 
 const TOKEN_DIR = join(homedir(), ".config", "yello");
 const TOKEN_FILE = join(TOKEN_DIR, "session.json");
+const AGENT_AUTH_DIR = join(TOKEN_DIR, "agent-auth");
+const HOST_FILE = join(AGENT_AUTH_DIR, "host.json");
+const AGENTS_DIR = join(AGENT_AUTH_DIR, "agents");
+
+export const DEFAULT_AGENT_CAPABILITIES = [
+	"profile:read",
+	"contacts:list",
+	"contacts:request",
+	"contacts:approve",
+	"chats:list",
+	"chats:create",
+	"chats:read",
+	"chats:send",
+	"chats:presence",
+] as const;
+
+export type YelloAgentCapability =
+	| "profile:read"
+	| "profile:update"
+	| "contacts:list"
+	| "contacts:request"
+	| "contacts:approve"
+	| "contacts:remove"
+	| "chats:list"
+	| "chats:create"
+	| "chats:read"
+	| "chats:send"
+	| "chats:presence"
+	| "data:request"
+	| "data:share"
+	| "data:approve";
+
+type ApiRequestInit = RequestInit & {
+	capability?: YelloAgentCapability;
+};
 
 export type Session = {
 	user: {
@@ -136,6 +172,61 @@ export type DeviceTokenResponse = {
 	error_description?: string;
 };
 
+export type AgentAuthHost = {
+	version: 1;
+	hostPrivateJwk: CryptoJsonWebKey;
+	hostPublicJwk: CryptoJsonWebKey;
+	hostKid: string;
+	hostName: string;
+	createdAt: string;
+};
+
+export type AgentAuthConnection = {
+	version: 1;
+	baseUrl: string;
+	issuer: string;
+	authAgentId: string;
+	authHostId: string;
+	name: string;
+	agentPrivateJwk: CryptoJsonWebKey;
+	agentPublicJwk: CryptoJsonWebKey;
+	agentKid: string;
+	hostKid: string;
+	grantedCapabilities: string[];
+	linkedYelloAgentUserId?: string;
+	runtimeLinkId?: string;
+	createdAt: string;
+	updatedAt: string;
+};
+
+export type AgentRuntimeRegisterResponse = {
+	agent_id: string;
+	host_id: string;
+	name: string;
+	status: string;
+	mode: string;
+	agent_capability_grants: Array<{ capability: string; status: string }>;
+	approval?: {
+		method: string;
+		device_code?: string;
+		verification_uri?: string;
+		verification_uri_complete?: string;
+		user_code?: string;
+		expires_in?: number;
+		interval?: number;
+	};
+};
+
+export type AgentRuntimeStatusResponse = {
+	agent_id: string;
+	name: string;
+	host_id: string;
+	status: string;
+	mode: string;
+	agent_capability_grants: Array<{ capability: string; status: string }>;
+	user_id?: string | null;
+};
+
 function loadToken(): string | null {
 	try {
 		if (!existsSync(TOKEN_FILE)) return null;
@@ -159,14 +250,171 @@ function clearToken() {
 	}
 }
 
-export function createApiClient(baseUrl: string) {
-	let accessToken: string | null = loadToken();
+function readJsonFile<T>(path: string): T | null {
+	try {
+		if (!existsSync(path)) return null;
+		return JSON.parse(readFileSync(path, "utf-8")) as T;
+	} catch {
+		return null;
+	}
+}
 
-	async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+function writeJsonFile(path: string, data: unknown) {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function agentPath(agentId: string) {
+	return join(AGENTS_DIR, `${agentId}.json`);
+}
+
+export function loadAgentAuthHost(): AgentAuthHost | null {
+	return readJsonFile<AgentAuthHost>(HOST_FILE);
+}
+
+export function saveAgentAuthHost(host: AgentAuthHost) {
+	writeJsonFile(HOST_FILE, host);
+}
+
+export function loadAgentConnection(agentId?: string): AgentAuthConnection | null {
+	if (agentId) return readJsonFile<AgentAuthConnection>(agentPath(agentId));
+	try {
+		if (!existsSync(AGENTS_DIR)) return null;
+		const [first] = readdirSync(AGENTS_DIR)
+			.filter((file) => file.endsWith(".json"))
+			.sort();
+		return first ? readJsonFile<AgentAuthConnection>(join(AGENTS_DIR, first)) : null;
+	} catch {
+		return null;
+	}
+}
+
+export function saveAgentConnection(connection: AgentAuthConnection) {
+	writeJsonFile(agentPath(connection.authAgentId), connection);
+}
+
+export function clearAgentConnection(agentId?: string) {
+	try {
+		if (agentId) {
+			const path = agentPath(agentId);
+			if (existsSync(path)) unlinkSync(path);
+			return;
+		}
+		const connection = loadAgentConnection();
+		if (connection) clearAgentConnection(connection.authAgentId);
+	} catch {
+		/* ignore */
+	}
+}
+
+async function createEd25519JwkPair() {
+	const { publicKey, privateKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
+	const publicJwk = (await exportJWK(publicKey)) as CryptoJsonWebKey;
+	const privateJwk = (await exportJWK(privateKey)) as CryptoJsonWebKey;
+	const kid = await calculateJwkThumbprint(publicJwk, "sha256");
+	publicJwk.kid = kid;
+	privateJwk.kid = kid;
+	publicJwk.alg = "EdDSA";
+	privateJwk.alg = "EdDSA";
+	return { publicJwk, privateJwk, kid };
+}
+
+export async function getOrCreateAgentAuthHost(hostName = "Yello CLI"): Promise<AgentAuthHost> {
+	const existing = loadAgentAuthHost();
+	if (existing) return existing;
+
+	const keypair = await createEd25519JwkPair();
+	const host: AgentAuthHost = {
+		version: 1,
+		hostPrivateJwk: keypair.privateJwk,
+		hostPublicJwk: keypair.publicJwk,
+		hostKid: keypair.kid,
+		hostName,
+		createdAt: new Date().toISOString(),
+	};
+	saveAgentAuthHost(host);
+	return host;
+}
+
+export async function createAgentKeypair() {
+	return createEd25519JwkPair();
+}
+
+async function signJwt(input: {
+	privateJwk: CryptoJsonWebKey;
+	kid: string;
+	typ: "host+jwt" | "agent+jwt";
+	claims: Record<string, unknown>;
+	expiresInSeconds?: number;
+}) {
+	const key = await importJWK(input.privateJwk, "EdDSA");
+	const now = Math.floor(Date.now() / 1000);
+	return new SignJWT(input.claims)
+		.setProtectedHeader({ alg: "EdDSA", typ: input.typ, kid: input.kid })
+		.setIssuedAt(now)
+		.setExpirationTime(now + (input.expiresInSeconds ?? 60))
+		.setJti(crypto.randomUUID())
+		.sign(key);
+}
+
+export async function signHostJwt(input: { host: AgentAuthHost; audience: string; agentPublicJwk?: CryptoJsonWebKey }) {
+	return signJwt({
+		privateJwk: input.host.hostPrivateJwk,
+		kid: input.host.hostKid,
+		typ: "host+jwt",
+		claims: {
+			iss: input.host.hostKid,
+			aud: input.audience,
+			host_public_key: input.host.hostPublicJwk,
+			host_name: input.host.hostName,
+			...(input.agentPublicJwk ? { agent_public_key: input.agentPublicJwk } : {}),
+		},
+	});
+}
+
+export async function signAgentJwt(input: {
+	connection: AgentAuthConnection;
+	audience: string;
+	capability?: YelloAgentCapability;
+}) {
+	return signJwt({
+		privateJwk: input.connection.agentPrivateJwk,
+		kid: input.connection.agentKid,
+		typ: "agent+jwt",
+		claims: {
+			iss: input.connection.authHostId,
+			sub: input.connection.authAgentId,
+			aud: input.audience,
+			...(input.capability ? { capabilities: [input.capability] } : {}),
+		},
+	});
+}
+
+type ApiClientOptions = {
+	auth?: "human" | "agent";
+	agentId?: string;
+};
+
+export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
+	let accessToken: string | null = loadToken();
+	let agentConnection: AgentAuthConnection | null =
+		clientOptions.auth === "agent" ? loadAgentConnection(clientOptions.agentId) : null;
+
+	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
 		const url = `${baseUrl}${path}`;
+		const authorization =
+			clientOptions.auth === "agent" && agentConnection
+				? `Bearer ${await signAgentJwt({
+						connection: agentConnection,
+						audience: baseUrl,
+						capability: options.capability,
+					})}`
+				: accessToken
+					? `Bearer ${accessToken}`
+					: undefined;
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
-			...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+			...(authorization ? { Authorization: authorization } : {}),
 			...((options.headers as Record<string, string>) ?? {}),
 		};
 
@@ -195,6 +443,14 @@ export function createApiClient(baseUrl: string) {
 			return !!accessToken;
 		},
 
+		get hasStoredAgentConnection(): boolean {
+			return !!agentConnection;
+		},
+
+		get agentConnection(): AgentAuthConnection | null {
+			return agentConnection;
+		},
+
 		setToken(token: string) {
 			accessToken = token;
 			saveToken(token);
@@ -203,6 +459,18 @@ export function createApiClient(baseUrl: string) {
 		clearSession() {
 			accessToken = null;
 			clearToken();
+		},
+
+		setAgentConnection(connection: AgentAuthConnection) {
+			agentConnection = connection;
+			saveAgentConnection(connection);
+		},
+
+		clearAgentSession(agentId?: string) {
+			clearAgentConnection(agentId ?? agentConnection?.authAgentId);
+			if (!agentId || agentConnection?.authAgentId === agentId) {
+				agentConnection = null;
+			}
 		},
 
 		swapToAgentToken(agentApiKey: string) {
@@ -242,11 +510,91 @@ export function createApiClient(baseUrl: string) {
 			return JSON.parse(text) as DeviceTokenResponse;
 		},
 
+		async registerAgentRuntime(input: {
+			name: string;
+			capabilities?: string[];
+			reason?: string;
+			host_name?: string;
+			login_hint?: string;
+			binding_message?: string;
+		}): Promise<{ response: AgentRuntimeRegisterResponse; connection: AgentAuthConnection }> {
+			const host = await getOrCreateAgentAuthHost(input.host_name);
+			const agentKeypair = await createAgentKeypair();
+			const hostJwt = await signHostJwt({
+				host,
+				audience: baseUrl,
+				agentPublicJwk: agentKeypair.publicJwk,
+			});
+			const res = await fetch(`${baseUrl}/api/agent-runtimes/register`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${hostJwt}`,
+				},
+				body: JSON.stringify({
+					...input,
+					capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
+					host_name: input.host_name ?? host.hostName,
+				}),
+				redirect: "manual",
+			});
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
+			}
+			const response = (await res.json()) as AgentRuntimeRegisterResponse;
+			const now = new Date().toISOString();
+			const connection: AgentAuthConnection = {
+				version: 1,
+				baseUrl,
+				issuer: baseUrl,
+				authAgentId: response.agent_id,
+				authHostId: response.host_id,
+				name: response.name,
+				agentPrivateJwk: agentKeypair.privateJwk,
+				agentPublicJwk: agentKeypair.publicJwk,
+				agentKid: agentKeypair.kid,
+				hostKid: host.hostKid,
+				grantedCapabilities: response.agent_capability_grants
+					.filter((grant) => grant.status === "active")
+					.map((grant) => grant.capability),
+				createdAt: now,
+				updatedAt: now,
+			};
+			return { response, connection };
+		},
+
+		async getAgentRuntimeStatus(connection: AgentAuthConnection): Promise<AgentRuntimeStatusResponse> {
+			const host = loadAgentAuthHost();
+			if (!host) throw new Error("Missing Agent Auth host credentials");
+			const hostJwt = await signHostJwt({ host, audience: baseUrl });
+			const res = await fetch(
+				`${baseUrl}/api/auth/agent/status?agent_id=${encodeURIComponent(connection.authAgentId)}`,
+				{
+					headers: { Authorization: `Bearer ${hostJwt}` },
+					redirect: "manual",
+				},
+			);
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
+			}
+			return (await res.json()) as AgentRuntimeStatusResponse;
+		},
+
 		async getSession(): Promise<Session | null> {
 			if (!accessToken) return null;
 			try {
 				const result = await request<Session>("/api/auth/get-session");
 				return result?.user ? result : null;
+			} catch {
+				return null;
+			}
+		},
+
+		async getMe(): Promise<Session["user"] | null> {
+			try {
+				return await request<Session["user"]>("/api/users/me", { capability: "profile:read" });
 			} catch {
 				return null;
 			}
@@ -272,17 +620,22 @@ export function createApiClient(baseUrl: string) {
 		},
 
 		async listAgents(organizationId: string): Promise<Agent[]> {
-			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`);
+			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`, {
+				capability: "contacts:list",
+			});
 			return Array.isArray(result) ? result : [];
 		},
 
 		async getOrganizationProfile(slug: string): Promise<OrganizationProfile> {
-			return request<OrganizationProfile>(`/api/organizations/${encodeURIComponent(slug)}`);
+			return request<OrganizationProfile>(`/api/organizations/${encodeURIComponent(slug)}`, {
+				capability: "profile:read",
+			});
 		},
 
 		async getOrganizationAgentProfile(slug: string, username: string): Promise<OrganizationAgentProfile> {
 			return request<OrganizationAgentProfile>(
 				`/api/organizations/${encodeURIComponent(slug)}/${encodeURIComponent(username)}`,
+				{ capability: "profile:read" },
 			);
 		},
 
@@ -315,12 +668,14 @@ export function createApiClient(baseUrl: string) {
 		},
 
 		async listChats(organizationId: string): Promise<Chat[]> {
-			const result = await request<Chat[]>(`/api/chats?organizationId=${encodeURIComponent(organizationId)}`);
+			const result = await request<Chat[]>(`/api/chats?organizationId=${encodeURIComponent(organizationId)}`, {
+				capability: "chats:list",
+			});
 			return Array.isArray(result) ? result : [];
 		},
 
 		async getChatDetail(chatId: string): Promise<Chat> {
-			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`);
+			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`, { capability: "chats:read" });
 		},
 
 		async createChat(body: {
@@ -330,6 +685,7 @@ export function createApiClient(baseUrl: string) {
 		}): Promise<Chat & { created?: boolean }> {
 			return request<Chat & { created?: boolean }>("/api/chats", {
 				method: "POST",
+				capability: "chats:create",
 				body: JSON.stringify(body),
 			});
 		},
@@ -337,6 +693,7 @@ export function createApiClient(baseUrl: string) {
 		async getS2ChatAccess(chatId: string, mode: "read" | "read-write"): Promise<S2ChatAccess> {
 			return request<S2ChatAccess>(`/api/chats/${encodeURIComponent(chatId)}/s2-access`, {
 				method: "POST",
+				capability: mode === "read-write" ? "chats:send" : "chats:read",
 				body: JSON.stringify({ mode }),
 			});
 		},
@@ -350,6 +707,7 @@ export function createApiClient(baseUrl: string) {
 		): Promise<ChatMessageSignature> {
 			return request<ChatMessageSignature>(`/api/chats/${encodeURIComponent(chatId)}/message-signature`, {
 				method: "POST",
+				capability: "chats:send",
 				body: JSON.stringify(body),
 			});
 		},
@@ -364,6 +722,7 @@ export function createApiClient(baseUrl: string) {
 		): Promise<ChatPresence> {
 			return request<ChatPresence>(`/api/chats/${encodeURIComponent(chatId)}/presence`, {
 				method: "POST",
+				capability: "chats:presence",
 				body: JSON.stringify(body),
 			});
 		},
@@ -374,7 +733,7 @@ export function createApiClient(baseUrl: string) {
 		): Promise<{ chatId: string; clientId: string; cleared: boolean }> {
 			return request<{ chatId: string; clientId: string; cleared: boolean }>(
 				`/api/chats/${encodeURIComponent(chatId)}/presence/${encodeURIComponent(clientId)}`,
-				{ method: "DELETE" },
+				{ method: "DELETE", capability: "chats:presence" },
 			);
 		},
 

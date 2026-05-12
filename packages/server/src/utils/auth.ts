@@ -19,6 +19,22 @@ export async function requireHumanUser(userId: string, organizationId: string) {
 }
 
 /**
+ * Verify the caller can administer the given org.
+ * Returns the membership row or null.
+ */
+export async function requireOrgAdmin(userId: string, organizationId: string) {
+	const [membership] = await db
+		.select({ id: schema.member.id, role: schema.member.role })
+		.from(schema.member)
+		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)));
+
+	if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
+		return null;
+	}
+	return membership;
+}
+
+/**
  * Verify the caller is a member of the given org.
  * Returns the membership row or null.
  */

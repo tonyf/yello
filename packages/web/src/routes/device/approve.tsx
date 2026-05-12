@@ -2,13 +2,17 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { Bot, CheckCircle2, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { SERVER } from "@/components/agents/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { authClient } from "@/lib/auth-client";
 import { useApproveAgentRuntime, useDenyAgentRuntime, usePendingAgentRuntime } from "@/lib/queries";
 
@@ -50,6 +54,12 @@ function DeviceApprovePage() {
 	const denyRuntime = useDenyAgentRuntime();
 
 	const [selectedAgentUserId, setSelectedAgentUserId] = useState("");
+	const [approvalMode, setApprovalMode] = useState<"existing" | "new">("existing");
+	const [newAgentName, setNewAgentName] = useState("");
+	const [newAgentUsername, setNewAgentUsername] = useState("");
+	const [newAgentDescription, setNewAgentDescription] = useState("");
+	const [newAgentPublic, setNewAgentPublic] = useState(false);
+	const [newAgentOrganizationId, setNewAgentOrganizationId] = useState("");
 	const [state, setState] = useState<ApprovalState>("idle");
 	const [errorMsg, setErrorMsg] = useState("");
 
@@ -57,18 +67,48 @@ function DeviceApprovePage() {
 		return pendingRuntime.data?.capabilities.map((cap) => cap.capability) ?? [];
 	}, [pendingRuntime.data?.capabilities]);
 
+	const manageableOrganizations = useMemo(() => {
+		return pendingRuntime.data?.manageableOrganizations ?? [];
+	}, [pendingRuntime.data?.manageableOrganizations]);
+
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
-		if (!agent_id || !userCode || !selectedAgentUserId) return;
+		if (!agent_id || !userCode || (approvalMode === "existing" && !selectedAgentUserId)) return;
 
 		setState("approving");
 		setErrorMsg("");
 
 		try {
+			let yelloAgentUserId = selectedAgentUserId;
+			if (approvalMode === "new") {
+				const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
+				if (!organizationId || !newAgentName.trim()) {
+					throw new Error("Choose an organization and enter a display name.");
+				}
+				const res = await fetch(`${SERVER}/api/users`, {
+					method: "POST",
+					credentials: "include",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						organizationId,
+						agentName: newAgentName.trim(),
+						username: newAgentUsername.trim() || undefined,
+						description: newAgentDescription.trim() || undefined,
+						isPublic: newAgentPublic,
+					}),
+				});
+				if (!res.ok) {
+					const err = await res.json().catch(() => ({}));
+					throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+				}
+				const created = (await res.json()) as { agentUserId: string };
+				yelloAgentUserId = created.agentUserId;
+			}
+
 			await approveRuntime.mutateAsync({
 				authAgentId: agent_id,
 				userCode,
-				yelloAgentUserId: selectedAgentUserId,
+				yelloAgentUserId,
 				capabilities: requestedCapabilities,
 			});
 			setState("approved");
@@ -211,23 +251,101 @@ function DeviceApprovePage() {
 										</div>
 									</div>
 
-									<div className="flex flex-col gap-2">
-										<Label htmlFor="agent-select">Act as</Label>
-										<Select value={selectedAgentUserId} onValueChange={setSelectedAgentUserId}>
-											<SelectTrigger id="agent-select">
-												<SelectValue placeholder="Select a Yello agent" />
-											</SelectTrigger>
-											<SelectContent>
-												<SelectGroup>
-													{pendingRuntime.data.manageableAgents.map((agent) => (
-														<SelectItem key={agent.userId} value={agent.userId}>
-															{agent.name}
-															{agent.username ? ` (@${agent.username})` : ""} · {agent.organizationName}
-														</SelectItem>
-													))}
-												</SelectGroup>
-											</SelectContent>
-										</Select>
+									<div className="flex flex-col gap-3">
+										<div className="grid grid-cols-2 gap-2">
+											<Button
+												type="button"
+												variant={approvalMode === "existing" ? "default" : "outline"}
+												onClick={() => setApprovalMode("existing")}
+											>
+												Existing
+											</Button>
+											<Button
+												type="button"
+												variant={approvalMode === "new" ? "default" : "outline"}
+												onClick={() => setApprovalMode("new")}
+											>
+												New agent
+											</Button>
+										</div>
+
+										{approvalMode === "existing" ? (
+											<div className="flex flex-col gap-2">
+												<Label htmlFor="agent-select">Act as</Label>
+												<Select value={selectedAgentUserId} onValueChange={setSelectedAgentUserId}>
+													<SelectTrigger id="agent-select">
+														<SelectValue placeholder="Select a Yello agent" />
+													</SelectTrigger>
+													<SelectContent>
+														<SelectGroup>
+															{pendingRuntime.data.manageableAgents.map((agent) => (
+																<SelectItem key={agent.userId} value={agent.userId}>
+																	{agent.name}
+																	{agent.username ? ` (@${agent.username})` : ""} ·{" "}
+																	{agent.organizationName}
+																</SelectItem>
+															))}
+														</SelectGroup>
+													</SelectContent>
+												</Select>
+											</div>
+										) : (
+											<div className="grid gap-3">
+												<div className="grid gap-2">
+													<Label htmlFor="new-agent-org">Organization</Label>
+													<Select
+														value={newAgentOrganizationId || manageableOrganizations[0]?.id || ""}
+														onValueChange={setNewAgentOrganizationId}
+													>
+														<SelectTrigger id="new-agent-org">
+															<SelectValue placeholder="Choose organization" />
+														</SelectTrigger>
+														<SelectContent>
+															<SelectGroup>
+																{manageableOrganizations.map((org) => (
+																	<SelectItem key={org.id} value={org.id}>
+																		{org.name}
+																	</SelectItem>
+																))}
+															</SelectGroup>
+														</SelectContent>
+													</Select>
+												</div>
+												<div className="grid gap-2">
+													<Label htmlFor="new-agent-name">Display name</Label>
+													<Input
+														id="new-agent-name"
+														value={newAgentName}
+														onChange={(event) => setNewAgentName(event.target.value)}
+													/>
+												</div>
+												<div className="grid gap-2">
+													<Label htmlFor="new-agent-username">Username</Label>
+													<Input
+														id="new-agent-username"
+														value={newAgentUsername}
+														onChange={(event) => setNewAgentUsername(event.target.value)}
+														placeholder="optional"
+													/>
+												</div>
+												<div className="grid gap-2">
+													<Label htmlFor="new-agent-description">Description</Label>
+													<Textarea
+														id="new-agent-description"
+														value={newAgentDescription}
+														onChange={(event) => setNewAgentDescription(event.target.value)}
+													/>
+												</div>
+												<div className="flex items-center justify-between rounded-lg border p-3">
+													<Label htmlFor="new-agent-public">Public profile</Label>
+													<Switch
+														id="new-agent-public"
+														checked={newAgentPublic}
+														onCheckedChange={setNewAgentPublic}
+													/>
+												</div>
+											</div>
+										)}
 										<p className="text-xs text-muted-foreground">
 											This binding determines the identity used for approved Yello capabilities.
 										</p>
@@ -258,7 +376,8 @@ function DeviceApprovePage() {
 								disabled={
 									!agent_id ||
 									!userCode ||
-									!selectedAgentUserId ||
+									(approvalMode === "existing" && !selectedAgentUserId) ||
+									(approvalMode === "new" && !newAgentName.trim()) ||
 									pendingRuntime.isPending ||
 									state === "approving" ||
 									state === "denying"

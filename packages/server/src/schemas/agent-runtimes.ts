@@ -25,3 +25,11 @@ export const DenyAgentRuntimeBody = v.object({
 	userCode: v.pipe(v.string(), v.nonEmpty("userCode is required")),
 	reason: v.optional(v.string()),
 });
+
+export const RuntimeMemberParam = v.object({
+	memberId: v.pipe(v.string(), v.nonEmpty("memberId is required")),
+});
+
+export const RuntimeLinkParam = v.object({
+	runtimeLinkId: v.pipe(v.string(), v.nonEmpty("runtimeLinkId is required")),
+});

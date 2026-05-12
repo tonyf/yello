@@ -6,7 +6,7 @@ import { findAgent, openAgentShell, requireSession, resolveOrg, SERVER_URL } fro
 
 const becomeCommand = defineCommand({
 	name: "become",
-	description: "Open a shell as an agent",
+	description: "Open a legacy admin API-key shell as an agent",
 	options: {
 		org: option(z.string().optional(), {
 			description: "Target organization by name, slug, or id",
@@ -33,6 +33,7 @@ const becomeCommand = defineCommand({
 		console.log(`  Org    ${org.name}`);
 		console.log(`  Key    ${key.slice(0, 12)}...`);
 		console.log(dim("--------------------------------------"));
+		console.log(dim("  Legacy admin path: Agent Auth runtimes should use `yello agent login`."));
 		console.log(dim('  YELLO_API_KEY is set. Type "exit" to return.'));
 		console.log();
 

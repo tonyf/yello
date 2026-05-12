@@ -4,6 +4,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { openAPIRouteHandler } from "hono-openapi";
 import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
+import agentRuntimes from "./agent-runtimes";
 import auth from "./auth";
 import chats from "./chats";
 import enroll from "./enroll";
@@ -20,6 +21,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/organizations", organizations)
 	.route("/friend-requests", friendRequests)
 	.route("/chats", chats)
+	.route("/agent-runtimes", agentRuntimes)
 	.route("/enroll", enroll);
 
 app.get(

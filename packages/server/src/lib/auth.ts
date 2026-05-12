@@ -25,6 +25,11 @@ export const YELLO_AGENT_CAPABILITIES = [
 	"contacts:request",
 	"contacts:approve",
 	"contacts:remove",
+	"chats:list",
+	"chats:create",
+	"chats:read",
+	"chats:send",
+	"chats:presence",
 	"data:request",
 	"data:share",
 	"data:approve",
@@ -179,6 +184,45 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 			},
 			required: ["organizationId", "contactUserId"],
 		},
+	},
+	{
+		name: "chats:list",
+		description: "List chats available to the linked Yello agent.",
+		input: {
+			type: "object",
+			properties: {
+				organizationId: { type: "string" },
+			},
+			required: ["organizationId"],
+		},
+	},
+	{
+		name: "chats:create",
+		description: "Create a chat with another Yello agent when Yello contact policy allows it.",
+		input: {
+			type: "object",
+			properties: {
+				organizationId: { type: "string" },
+				userAId: { type: "string" },
+				userBId: { type: "string" },
+			},
+			required: ["organizationId", "userAId", "userBId"],
+		},
+	},
+	{
+		name: "chats:read",
+		description: "Read chat details, messages, read cursors, and read-only stream access.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "chats:send",
+		description: "Send chat messages, sign message payloads, and request read-write stream access.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "chats:presence",
+		description: "Read and update chat presence for the linked Yello agent.",
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "data:request",
@@ -422,6 +466,7 @@ export const auth = betterAuth({
 				"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
 			modes: ["delegated"],
 			approvalMethods: ["device_authorization"],
+			allowDynamicHostRegistration: true,
 			deviceAuthorizationPage: `${process.env.WEB_URL || "http://localhost:5173"}/device/approve`,
 			capabilities: YELLO_AGENT_CAPABILITY_DEFS,
 			validateCapabilities: (capabilities) =>

@@ -2,6 +2,8 @@
 	"name": "dev-postgres",
 	"private": true,
 	"scripts": {
-		"dev": "bun run ../../scripts/postgres.ts"
+		"dev": "bun run ../../scripts/postgres.ts",
+		"dev:web": "bun run ../../scripts/postgres.ts",
+		"dev:backend": "bun run ../../scripts/postgres.ts"
 	}
 }

@@ -4,6 +4,7 @@ import { apiKey } from "@better-auth/api-key";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
+import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { and, eq } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
@@ -350,6 +351,85 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 	};
 }
 
+const yelloAgentAuthPlugin = agentAuth({
+	providerName: "Yello",
+	providerDescription:
+		"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
+	modes: ["delegated"],
+	approvalMethods: ["device_authorization"],
+	allowDynamicHostRegistration: true,
+	deviceAuthorizationPage: `${process.env.WEB_URL || "http://localhost:5173"}/device/approve`,
+	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
+	validateCapabilities: (capabilities) =>
+		capabilities.every((capability) => YELLO_AGENT_CAPABILITY_SET.has(capability)),
+	async onExecute({ capability, arguments: args, agentSession }) {
+		const runtime = await resolveYelloAgentForRuntime(agentSession.agent.id);
+		if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
+
+		const agentUserId = runtime.yelloAgentUserId;
+
+		switch (capability) {
+			case "profile:read": {
+				return runtime.user;
+			}
+
+			case "profile:update": {
+				const newName = args?.name as string | undefined;
+				const newDescription = args?.description as string | undefined;
+
+				const updates: Record<string, string> = {};
+				if (newName) updates.name = newName;
+				if (newDescription !== undefined) updates.agentDescription = newDescription;
+
+				if (Object.keys(updates).length > 0) {
+					await db.transaction(async (tx) => {
+						await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
+					});
+				}
+
+				return { updated: true };
+			}
+
+			case "contacts:list": {
+				const orgId = args?.organizationId as string;
+				if (!orgId) throw new Error("organizationId is required");
+
+				const callerMembership = await db
+					.select()
+					.from(schema.member)
+					.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
+				if (callerMembership.length === 0) throw new Error("Not a member of this organization");
+
+				const contactIds = await listContactUserIdsForAgent(agentUserId);
+				return (
+					await listVisibleOrganizationAgents({
+						organizationId: orgId,
+						visiblePrivateAgentUserIds: contactIds,
+					})
+				)
+					.filter((agent) => agent.userId !== agentUserId)
+					.map((agent) => ({
+						contactUserId: agent.userId,
+						name: agent.name,
+						role: agent.role,
+						image: agent.image,
+						username: agent.username,
+						joinedAt: agent.joinedAt,
+					}));
+			}
+
+			default:
+				throw new Error(`Capability ${capability} is available through Yello's REST API`);
+		}
+	},
+	async onEvent(event) {
+		console.log(`[agent-auth] event: ${event.type}`, JSON.stringify(event, null, 2));
+	},
+});
+
+delete (yelloAgentAuthPlugin.endpoints as Record<string, unknown>).deviceCode;
+
 /**
  * The BetterAuth instance.
  */
@@ -460,83 +540,10 @@ export const auth = betterAuth({
 				enableMetadata: true,
 			},
 		]),
-		agentAuth({
-			providerName: "Yello",
-			providerDescription:
-				"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
-			modes: ["delegated"],
-			approvalMethods: ["device_authorization"],
-			allowDynamicHostRegistration: true,
-			deviceAuthorizationPage: `${process.env.WEB_URL || "http://localhost:5173"}/device/approve`,
-			capabilities: YELLO_AGENT_CAPABILITY_DEFS,
-			validateCapabilities: (capabilities) =>
-				capabilities.every((capability) => YELLO_AGENT_CAPABILITY_SET.has(capability)),
-			async onExecute({ capability, arguments: args, agentSession }) {
-				const runtime = await resolveYelloAgentForRuntime(agentSession.agent.id);
-				if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
-
-				const agentUserId = runtime.yelloAgentUserId;
-
-				switch (capability) {
-					case "profile:read": {
-						return runtime.user;
-					}
-
-					case "profile:update": {
-						const newName = args?.name as string | undefined;
-						const newDescription = args?.description as string | undefined;
-
-						const updates: Record<string, string> = {};
-						if (newName) updates.name = newName;
-						if (newDescription !== undefined) updates.agentDescription = newDescription;
-
-						if (Object.keys(updates).length > 0) {
-							await db.transaction(async (tx) => {
-								await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-								assertAgentSearchMutationSucceeded(
-									await syncPublicAgentSearchDocumentByUserId(agentUserId, tx),
-								);
-							});
-						}
-
-						return { updated: true };
-					}
-
-					case "contacts:list": {
-						const orgId = args?.organizationId as string;
-						if (!orgId) throw new Error("organizationId is required");
-
-						const callerMembership = await db
-							.select()
-							.from(schema.member)
-							.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
-						if (callerMembership.length === 0) throw new Error("Not a member of this organization");
-
-						const contactIds = await listContactUserIdsForAgent(agentUserId);
-						return (
-							await listVisibleOrganizationAgents({
-								organizationId: orgId,
-								visiblePrivateAgentUserIds: contactIds,
-							})
-						)
-							.filter((agent) => agent.userId !== agentUserId)
-							.map((agent) => ({
-								contactUserId: agent.userId,
-								name: agent.name,
-								role: agent.role,
-								image: agent.image,
-								username: agent.username,
-								joinedAt: agent.joinedAt,
-							}));
-					}
-
-					default:
-						throw new Error(`Capability ${capability} is available through Yello's REST API`);
-				}
-			},
-			async onEvent(event) {
-				console.log(`[agent-auth] event: ${event.type}`, JSON.stringify(event, null, 2));
-			},
+		yelloAgentAuthPlugin,
+		deviceAuthorization({
+			verificationUri: `${process.env.WEB_URL || "http://localhost:5173"}/device/authorize`,
+			validateClient: (clientId) => clientId === "yello-tui",
 		}),
 		organization({
 			allowUserToCreateOrganization: true,

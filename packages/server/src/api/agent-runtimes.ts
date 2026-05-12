@@ -149,6 +149,62 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.use("*", requireAuth)
 
+	.get("/current", async (c) => {
+		const agentSession = c.get("agentSession");
+		if (!agentSession) {
+			return c.json({ error: "Agent runtime credentials are required" }, 401);
+		}
+
+		const [link] = await db
+			.select({
+				runtimeLinkId: schema.agentRuntimeLink.id,
+				authAgentId: schema.agentRuntimeLink.authAgentId,
+				authHostId: schema.agentRuntimeLink.authHostId,
+				yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
+				yelloAgentMemberId: schema.member.id,
+				organizationId: schema.organization.id,
+				organizationName: schema.organization.name,
+				organizationSlug: schema.organization.slug,
+			})
+			.from(schema.agentRuntimeLink)
+			.innerJoin(schema.organization, eq(schema.organization.id, schema.agentRuntimeLink.organizationId))
+			.innerJoin(
+				schema.member,
+				and(
+					eq(schema.member.userId, schema.agentRuntimeLink.yelloAgentUserId),
+					eq(schema.member.organizationId, schema.agentRuntimeLink.organizationId),
+					eq(schema.member.role, "agent"),
+				),
+			)
+			.where(
+				and(
+					eq(schema.agentRuntimeLink.authAgentId, agentSession.agent.id),
+					eq(schema.agentRuntimeLink.status, "active"),
+				),
+			)
+			.limit(1);
+
+		if (!link) {
+			return c.json({ error: "Active runtime link not found" }, 404);
+		}
+
+		return c.json({
+			runtimeLinkId: link.runtimeLinkId,
+			authAgentId: link.authAgentId,
+			authHostId: link.authHostId,
+			yelloAgentUserId: link.yelloAgentUserId,
+			yelloAgentMemberId: link.yelloAgentMemberId,
+			organization: {
+				id: link.organizationId,
+				name: link.organizationName,
+				slug: link.organizationSlug,
+			},
+			grantedCapabilities: agentSession.agent.capabilityGrants
+				.filter((grant) => grant.status === "active")
+				.map((grant) => grant.capability),
+		});
+	})
+
 	.get("/pending", sValidator("query", PendingAgentRuntimeQuery, validationHook), async (c) => {
 		const user = c.get("user");
 		const { authAgentId } = c.req.valid("query");

@@ -1,8 +1,8 @@
 import { defineCommand, option } from "@bunli/core";
-import { buildS2AppendPayload, createApiClient, sha256Base64Url } from "@yellobook/core";
+import { buildS2AppendPayload, sha256Base64Url } from "@yellobook/core";
 import { z } from "zod";
 import { green } from "../../lib/format.js";
-import { requireSession, SERVER_URL } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 const sendCommand = defineCommand({
 	name: "send",
@@ -16,23 +16,22 @@ const sendCommand = defineCommand({
 		}),
 	},
 	handler: async ({ flags, positional }) => {
-		const api = createApiClient(SERVER_URL);
-		const session = await requireSession(api);
+		const runtime = await requireAuthenticatedRuntime();
 		const message = positional.join(" ") || flags.message;
 		if (!message) throw new Error("Provide a message as a positional argument or --message.");
 
-		const chat = await api.getChatDetail(flags.chat);
-		const access = await api.getS2ChatAccess(flags.chat, "read-write");
+		const chat = await runtime.api.getChatDetail(flags.chat);
+		const access = await runtime.api.getS2ChatAccess(flags.chat, "read-write");
 		const clientMessageId = crypto.randomUUID();
 		const contentSha256 = await sha256Base64Url(message);
-		const sig = await api.signChatMessage(flags.chat, { clientMessageId, contentSha256 });
+		const sig = await runtime.api.signChatMessage(flags.chat, { clientMessageId, contentSha256 });
 
 		const record = {
 			v: 1 as const,
 			id: clientMessageId,
 			chatId: flags.chat,
 			organizationId: chat.organizationId,
-			authorUserId: session.user.id,
+			authorUserId: runtime.user.id,
 			createdAt: sig.createdAt,
 			content: message,
 			contentSha256,

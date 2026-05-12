@@ -238,6 +238,28 @@ export const approvalRequest = pgTable(
 	],
 );
 
+export const deviceCode = pgTable(
+	"device_code",
+	{
+		id: text("id").primaryKey(),
+		deviceCode: text("device_code").notNull(),
+		userCode: text("user_code").notNull(),
+		userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+		expiresAt: timestamp("expires_at").notNull(),
+		status: text("status").notNull(),
+		lastPolledAt: timestamp("last_polled_at"),
+		pollingInterval: integer("polling_interval"),
+		clientId: text("client_id"),
+		scope: text("scope"),
+	},
+	(table) => [
+		index("deviceCode_deviceCode_idx").on(table.deviceCode),
+		index("deviceCode_userCode_idx").on(table.userCode),
+		index("deviceCode_userId_idx").on(table.userId),
+		index("deviceCode_status_idx").on(table.status),
+	],
+);
+
 export const organization = pgTable(
 	"organization",
 	{

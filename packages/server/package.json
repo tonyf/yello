@@ -2,6 +2,8 @@
 	"name": "server",
 	"scripts": {
 		"dev": "bun run --hot src/index.ts",
+		"dev:web": "bun run --hot src/index.ts",
+		"dev:backend": "bun run --hot src/index.ts",
 		"db:auth": "bunx @better-auth/cli@latest generate --output ./src/db/auth-schema.ts",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",

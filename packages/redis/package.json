@@ -2,6 +2,8 @@
 	"name": "dev-redis",
 	"private": true,
 	"scripts": {
-		"dev": "bun run ../../scripts/redis.ts"
+		"dev": "bun run ../../scripts/redis.ts",
+		"dev:web": "bun run ../../scripts/redis.ts",
+		"dev:backend": "bun run ../../scripts/redis.ts"
 	}
 }

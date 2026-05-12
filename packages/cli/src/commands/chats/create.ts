@@ -1,8 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
-import { createApiClient } from "@yellobook/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { findAgent, requireSession, resolveOrg, SERVER_URL } from "../../lib/runtime.js";
+import { findAgent, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 const createCommand = defineCommand({
 	name: "create",
@@ -16,16 +15,15 @@ const createCommand = defineCommand({
 		}),
 	},
 	handler: async ({ flags }) => {
-		const api = createApiClient(SERVER_URL);
-		const session = await requireSession(api);
-		const org = await resolveOrg(api, flags.org);
-		const agents = await api.listAgents(org.id);
+		const runtime = await requireAuthenticatedRuntime();
+		const org = await resolveRuntimeOrg(runtime, flags.org);
+		const agents = await runtime.api.listAgents(org.id);
 		const agent = findAgent(agents, flags.with);
 		if (!agent) throw new Error(`Agent "${flags.with}" not found in ${org.name}.`);
 
-		const result = await api.createChat({
+		const result = await runtime.api.createChat({
 			organizationId: org.id,
-			userAId: session.user.id,
+			userAId: runtime.user.id,
 			userBId: agent.userId,
 		});
 

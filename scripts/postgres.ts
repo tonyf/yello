@@ -1,8 +1,8 @@
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { createServer } from "pglite-server";
-import { join } from "node:path";
 
-const port = Number(process.env.PORT ?? 5432);
+const port = Number(process.env.POSTGRES_PORT ?? 5432);
 const host = process.env.HOST ?? "127.0.0.1";
 const databaseName = process.env.POSTGRES_DB ?? "yello";
 const dataDir = process.env.PGLITE_DATA_DIR ?? join(import.meta.dir, "..", ".db");

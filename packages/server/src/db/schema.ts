@@ -9,6 +9,7 @@ export {
 	agentHost,
 	apikey,
 	approvalRequest,
+	deviceCode,
 	invitation,
 	member,
 	organization,

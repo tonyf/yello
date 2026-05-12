@@ -1,8 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
-import { createApiClient } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { requireSession, resolveOrg, SERVER_URL } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 const listCommand = defineCommand({
 	name: "list",
@@ -13,10 +12,9 @@ const listCommand = defineCommand({
 		}),
 	},
 	handler: async ({ flags }) => {
-		const api = createApiClient(SERVER_URL);
-		await requireSession(api);
-		const org = await resolveOrg(api, flags.org);
-		const chats = await api.listChats(org.id);
+		const runtime = await requireAuthenticatedRuntime();
+		const org = await resolveRuntimeOrg(runtime, flags.org);
+		const chats = await runtime.api.listChats(org.id);
 
 		if (chats.length === 0) {
 			console.log(dim(`No chats in ${org.name}.`));

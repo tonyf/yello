@@ -46,6 +46,13 @@ type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
 };
 
+type BunRequestInit = RequestInit & {
+	tls?: {
+		ca?: Blob[];
+		rejectUnauthorized?: boolean;
+	};
+};
+
 export type Session = {
 	user: {
 		id: string;
@@ -194,6 +201,10 @@ export type AgentAuthConnection = {
 	hostKid: string;
 	grantedCapabilities: string[];
 	linkedYelloAgentUserId?: string;
+	yelloAgentMemberId?: string;
+	organizationId?: string;
+	organizationName?: string;
+	organizationSlug?: string | null;
 	runtimeLinkId?: string;
 	createdAt: string;
 	updatedAt: string;
@@ -225,6 +236,16 @@ export type AgentRuntimeStatusResponse = {
 	mode: string;
 	agent_capability_grants: Array<{ capability: string; status: string }>;
 	user_id?: string | null;
+};
+
+export type CurrentAgentRuntimeResponse = {
+	runtimeLinkId: string;
+	authAgentId: string;
+	authHostId: string;
+	yelloAgentUserId: string;
+	yelloAgentMemberId: string;
+	organization: Organization;
+	grantedCapabilities: string[];
 };
 
 function loadToken(): string | null {
@@ -395,19 +416,52 @@ type ApiClientOptions = {
 	agentId?: string;
 };
 
+function shouldUseLocalTlsOptions(baseUrl: string) {
+	if (!baseUrl.startsWith("https://")) return null;
+
+	let hostname: string;
+	try {
+		hostname = new URL(baseUrl).hostname;
+	} catch {
+		return null;
+	}
+
+	if (!hostname.endsWith(".localhost")) return null;
+	return true;
+}
+
+function getPortlessCaPath() {
+	const caPath = join(process.env.PORTLESS_STATE_DIR ?? join(homedir(), ".portless"), "ca.pem");
+	return existsSync(caPath) ? caPath : null;
+}
+
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
 	let accessToken: string | null = loadToken();
 	let agentConnection: AgentAuthConnection | null =
 		clientOptions.auth === "agent" ? loadAgentConnection(clientOptions.agentId) : null;
+	const shouldUseLocalTls = shouldUseLocalTlsOptions(baseUrl);
+	const portlessCaPath = getPortlessCaPath();
+
+	function requestInit(init: RequestInit): RequestInit {
+		if (!shouldUseLocalTls || typeof Bun === "undefined") return init;
+		return {
+			...init,
+			tls: {
+				...(portlessCaPath ? { ca: [Bun.file(portlessCaPath)] } : {}),
+				rejectUnauthorized: false,
+			},
+		} as BunRequestInit;
+	}
 
 	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
 		const url = `${baseUrl}${path}`;
+		const { capability: _capability, ...fetchOptions } = options;
 		const authorization =
 			clientOptions.auth === "agent" && agentConnection
 				? `Bearer ${await signAgentJwt({
 						connection: agentConnection,
 						audience: baseUrl,
-						capability: options.capability,
+						capability: _capability,
 					})}`
 				: accessToken
 					? `Bearer ${accessToken}`
@@ -418,7 +472,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			...((options.headers as Record<string, string>) ?? {}),
 		};
 
-		const res = await fetch(url, { ...options, headers, redirect: "manual" });
+		const res = await fetch(url, requestInit({ ...fetchOptions, headers, redirect: "manual" }));
 
 		if (!res.ok) {
 			let errMsg = `HTTP ${res.status}`;
@@ -494,16 +548,19 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async pollDeviceToken(deviceCode: string, clientId: string): Promise<DeviceTokenResponse> {
 			const url = `${baseUrl}/api/auth/device/token`;
-			const res = await fetch(url, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-					device_code: deviceCode,
-					client_id: clientId,
+			const res = await fetch(
+				url,
+				requestInit({
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+						device_code: deviceCode,
+						client_id: clientId,
+					}),
+					redirect: "manual",
 				}),
-				redirect: "manual",
-			});
+			);
 
 			const text = await res.text();
 			if (!text) return {};
@@ -525,19 +582,22 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				audience: baseUrl,
 				agentPublicJwk: agentKeypair.publicJwk,
 			});
-			const res = await fetch(`${baseUrl}/api/agent-runtimes/register`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${hostJwt}`,
-				},
-				body: JSON.stringify({
-					...input,
-					capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
-					host_name: input.host_name ?? host.hostName,
+			const res = await fetch(
+				`${baseUrl}/api/agent-runtimes/register`,
+				requestInit({
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${hostJwt}`,
+					},
+					body: JSON.stringify({
+						...input,
+						capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
+						host_name: input.host_name ?? host.hostName,
+					}),
+					redirect: "manual",
 				}),
-				redirect: "manual",
-			});
+			);
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
 				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
@@ -570,16 +630,27 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			const hostJwt = await signHostJwt({ host, audience: baseUrl });
 			const res = await fetch(
 				`${baseUrl}/api/auth/agent/status?agent_id=${encodeURIComponent(connection.authAgentId)}`,
-				{
+				requestInit({
 					headers: { Authorization: `Bearer ${hostJwt}` },
 					redirect: "manual",
-				},
+				}),
 			);
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
 				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
 			}
 			return (await res.json()) as AgentRuntimeStatusResponse;
+		},
+
+		async getCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
+			if (!agentConnection) return null;
+			try {
+				return await request<CurrentAgentRuntimeResponse>("/api/agent-runtimes/current", {
+					capability: "profile:read",
+				});
+			} catch {
+				return null;
+			}
 		},
 
 		async getSession(): Promise<Session | null> {

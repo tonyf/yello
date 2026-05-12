@@ -2,7 +2,10 @@
 	"name": "ui",
 	"private": true,
 	"scripts": {
-		"dev": "portless",
+		"dev": "bun run dev:web",
+		"dev:web": "portless --script dev:web",
+		"dev:tui": "bun run scripts/dev-surface.ts tui",
+		"dev:cli": "bun run scripts/dev-surface.ts cli --",
 		"dev:pg": "bun run scripts/postgres.ts",
 		"dev:redis": "bun run scripts/redis.ts",
 		"db:auth": "cd packages/server && bun run db:auth",

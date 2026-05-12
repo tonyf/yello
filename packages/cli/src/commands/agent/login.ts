@@ -65,6 +65,23 @@ const loginCommand = defineCommand({
 						.map((grant) => grant.capability),
 					updatedAt: now,
 				});
+				const runtime = await api.getCurrentAgentRuntime();
+				if (runtime) {
+					const current = api.agentConnection;
+					if (current) {
+						api.setAgentConnection({
+							...current,
+							grantedCapabilities: runtime.grantedCapabilities,
+							linkedYelloAgentUserId: runtime.yelloAgentUserId,
+							yelloAgentMemberId: runtime.yelloAgentMemberId,
+							organizationId: runtime.organization.id,
+							organizationName: runtime.organization.name,
+							organizationSlug: runtime.organization.slug,
+							runtimeLinkId: runtime.runtimeLinkId,
+							updatedAt: now,
+						});
+					}
+				}
 				const me = await api.getMe();
 				if (me) {
 					console.log(`\n${green("✓")} Connected as ${bold(me.name)} (${me.id})`);

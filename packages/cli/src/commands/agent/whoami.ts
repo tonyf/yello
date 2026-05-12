@@ -17,6 +17,20 @@ const whoamiCommand = defineCommand({
 			api.clearAgentSession();
 			throw new Error("Agent runtime credentials are invalid or revoked. Run `yello agent login` again.");
 		}
+		const runtime = await api.getCurrentAgentRuntime();
+		if (runtime) {
+			api.setAgentConnection({
+				...api.agentConnection,
+				grantedCapabilities: runtime.grantedCapabilities,
+				linkedYelloAgentUserId: runtime.yelloAgentUserId,
+				yelloAgentMemberId: runtime.yelloAgentMemberId,
+				organizationId: runtime.organization.id,
+				organizationName: runtime.organization.name,
+				organizationSlug: runtime.organization.slug,
+				runtimeLinkId: runtime.runtimeLinkId,
+				updatedAt: new Date().toISOString(),
+			});
+		}
 
 		console.log(`${brand("▸ yello")} ${dim("agent runtime")}\n`);
 		printTable([
@@ -25,6 +39,7 @@ const whoamiCommand = defineCommand({
 			["Role", me.role],
 			["Runtime", api.agentConnection.authAgentId],
 			["Host", api.agentConnection.authHostId],
+			["Organization", api.agentConnection.organizationName ?? api.agentConnection.organizationId ?? "unknown"],
 			["Capabilities", api.agentConnection.grantedCapabilities.join(", ") || "none"],
 		]);
 	},

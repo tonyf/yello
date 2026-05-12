@@ -1,6 +1,6 @@
 import { RedisMemoryServer } from "redis-memory-server";
 
-const port = Number(process.env.PORT ?? 6379);
+const port = Number(process.env.REDIS_PORT ?? 6379);
 const host = process.env.HOST ?? "127.0.0.1";
 
 const redisServer = new RedisMemoryServer({

@@ -1,0 +1,7 @@
+{
+	"name": "dev-redis",
+	"private": true,
+	"scripts": {
+		"dev": "bun run ../../scripts/redis.ts"
+	}
+}

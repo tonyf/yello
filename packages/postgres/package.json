@@ -1,0 +1,7 @@
+{
+	"name": "dev-postgres",
+	"private": true,
+	"scripts": {
+		"dev": "bun run ../../scripts/postgres.ts"
+	}
+}

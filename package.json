@@ -4,7 +4,10 @@
 	"scripts": {
 		"dev": "portless",
 		"dev:pg": "bun run scripts/postgres.ts",
-		"dev:redis": "bun run scripts/redis.ts"
+		"dev:redis": "bun run scripts/redis.ts",
+		"db:auth": "cd packages/server && bun run db:auth",
+		"db:generate": "cd packages/server && bun run db:generate",
+		"db:migrate": "cd packages/server && bun run db:migrate"
 	},
 	"workspaces": [
 		"packages/*"

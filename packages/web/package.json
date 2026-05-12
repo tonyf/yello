@@ -6,7 +6,7 @@
     "#/*": "./src/*"
   },
   "scripts": {
-    "dev": "vite dev --port 5173",
+    "dev": "vite dev --port $PORT",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
@@ -15,6 +15,7 @@
     "check": "biome check"
   },
   "dependencies": {
+    "@assistant-ui/react": "^0.14.0",
     "@auth/agent": "^0.4.6",
     "@auth/agent-cli": "^0.4.5",
     "@better-auth/agent-auth": "^0.4.5",

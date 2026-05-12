@@ -33,14 +33,13 @@ export type ChatPresenceResponse = {
 };
 
 const DEFAULT_PRESENCE_TTL_SECONDS = 35;
-const DEFAULT_REDIS_URL = "redis://localhost:6379";
 
 export const CHAT_PRESENCE_TTL_SECONDS = parsePositiveInt(
 	process.env.CHAT_PRESENCE_TTL_SECONDS,
 	DEFAULT_PRESENCE_TTL_SECONDS,
 );
 
-const redis = new RedisClient(process.env.REDIS_URL ?? DEFAULT_REDIS_URL);
+const redis = new RedisClient(process.env.REDIS_URL!);
 
 function clientKey(chatId: string, userId: string, clientId: string) {
 	return `presence:chat:${keyPart(chatId)}:user:${keyPart(userId)}:client:${keyPart(clientId)}`;

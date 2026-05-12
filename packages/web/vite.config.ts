@@ -6,7 +6,7 @@ import path from "path";
 import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 
-const isDocker = !!process.env.DOCKER;
+const apiProxyTarget = process.env.API_PROXY_TARGET || "https://api.yello.dev.localhost";
 
 const config = defineConfig({
 	plugins: [
@@ -25,11 +25,10 @@ const config = defineConfig({
 		host: true,
 		proxy: {
 			"/api": {
-				target: process.env.API_PROXY_TARGET || "http://localhost:3000",
+				target: process.env.API_PROXY_TARGET || apiProxyTarget,
 				changeOrigin: true,
 			},
 		},
-		watch: isDocker ? { usePolling: true, interval: 1000 } : undefined,
 	},
 });
 

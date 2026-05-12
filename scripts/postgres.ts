@@ -1,10 +1,13 @@
 import { PGlite } from "@electric-sql/pglite";
 import { createServer } from "pglite-server";
+import { join } from "node:path";
 
-const port = Number(process.env.PORT);
-const databaseName = "doubledescent";
+const port = Number(process.env.PORT ?? 5432);
+const host = process.env.HOST ?? "127.0.0.1";
+const databaseName = process.env.POSTGRES_DB ?? "yello";
+const dataDir = process.env.PGLITE_DATA_DIR ?? join(import.meta.dir, "..", ".db");
 
-const bootstrap = await PGlite.create(".db");
+const bootstrap = await PGlite.create(dataDir);
 try {
 	const { rows } = await bootstrap.query<{ exists: boolean }>(
 		"SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1) AS exists",
@@ -18,7 +21,7 @@ try {
 	await bootstrap.close();
 }
 
-const db = await PGlite.create(".db", {
+const db = await PGlite.create(dataDir, {
 	database: databaseName,
 });
 
@@ -29,6 +32,6 @@ server.on("error", (error) => {
 	process.exit(1);
 });
 
-server.listen(port, () => {
-	console.log(`PGlite server running on port ${port}`);
+server.listen(port, host, () => {
+	console.log(`PGlite server running at ${host}:${port}/${databaseName}`);
 });

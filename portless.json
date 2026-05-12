@@ -3,7 +3,7 @@
 		"packages/server": { "name": "api.yello.dev" },
 		"packages/web": { "name": "web.yello.dev" },
 		"packages/tui": { "name": "tui.yello.dev" },
-		"postgres": { "name": "postgres.yello.dev", "script": "scripts/postgres.ts" },
-		"redis": { "name": "redis.yello.dev", "script": "scripts/redis.ts" }
+		"packages/postgres": { "name": "postgres.yello.dev" },
+		"packages/redis": { "name": "redis.yello.dev" }
 	}
 }

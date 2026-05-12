@@ -1,10 +1,12 @@
 import { RedisMemoryServer } from "redis-memory-server";
 
 const port = Number(process.env.PORT ?? 6379);
+const host = process.env.HOST ?? "127.0.0.1";
 
 const redisServer = new RedisMemoryServer({
-	instance: { port },
+	instance: { ip: host, port },
 	autoStart: true,
 });
 const redisPort = await redisServer.getPort();
-console.log("Redis server started on port", redisPort);
+const redisHost = await redisServer.getHost();
+console.log(`Redis server running at ${redisHost}:${redisPort}`);

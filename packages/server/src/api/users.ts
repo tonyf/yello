@@ -148,7 +148,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	/**
-	 * GET / - List org users. Humans see all org users; agent users see teammates.
+	 * GET / - List org agents. Humans see all org agents; agent users see public/contact-visible agents.
 	 */
 	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
 		const { organizationId: orgId } = c.req.valid("query");
@@ -173,29 +173,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		let userIdFilter: string[] | null = null;
 
 		if (!isHuman) {
-			const callerTeamIds = db
-				.select({ teamId: schema.teamMember.teamId })
-				.from(schema.teamMember)
-				.innerJoin(schema.team, eq(schema.team.id, schema.teamMember.teamId))
-				.where(and(eq(schema.teamMember.userId, user.id), eq(schema.team.organizationId, orgId)));
+			const contacts = await db
+				.select({ userId: schema.agentContact.contactUserId })
+				.from(schema.agentContact)
+				.where(and(eq(schema.agentContact.organizationId, orgId), eq(schema.agentContact.agentUserId, user.id)));
 
-			const teammates = await db
-				.select({ userId: schema.teamMember.userId })
-				.from(schema.teamMember)
-				.where(inArray(schema.teamMember.teamId, callerTeamIds))
-				.groupBy(schema.teamMember.userId);
-
-			userIdFilter = teammates.map((t) => t.userId).filter((id) => id !== user.id);
-
-			if (userIdFilter.length === 0) {
-				return c.json([]);
-			}
+			userIdFilter = contacts.map((t) => t.userId).filter((id) => id !== user.id);
 		}
 
-		const conditions = [eq(schema.member.organizationId, orgId)];
-		if (userIdFilter) {
-			conditions.push(inArray(schema.member.userId, userIdFilter));
-		}
+		const visibility = userIdFilter
+			? or(
+					eq(schema.user.isPublic, true),
+					...(userIdFilter.length > 0 ? [inArray(schema.member.userId, userIdFilter)] : []),
+				)
+			: undefined;
+
+		const conditions = [
+			eq(schema.member.organizationId, orgId),
+			eq(schema.member.role, "agent"),
+			...(visibility ? [visibility] : []),
+		];
 
 		const users = await db
 			.select({
@@ -213,33 +210,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
 			.where(and(...conditions));
 
-		const userIds = users.map((u) => u.userId);
-
-		const teamCounts: Record<string, number> = {};
-		if (userIds.length > 0) {
-			const orgTeamIds = db
-				.select({ id: schema.team.id })
-				.from(schema.team)
-				.where(eq(schema.team.organizationId, orgId));
-
-			const rows = await db
-				.select({
-					userId: schema.teamMember.userId,
-					count: count(),
-				})
-				.from(schema.teamMember)
-				.where(and(inArray(schema.teamMember.userId, userIds), inArray(schema.teamMember.teamId, orgTeamIds)))
-				.groupBy(schema.teamMember.userId);
-
-			for (const row of rows) {
-				teamCounts[row.userId] = row.count;
-			}
-		}
-
 		return c.json(
 			users.map((u) => ({
 				...u,
-				teamCount: teamCounts[u.userId] ?? 0,
+				username: buildAgentUsername(u.orgSlug, u.name),
 			})),
 		);
 	})
@@ -326,49 +300,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
-	/** GET /:id/teams - List a user's team memberships. Agent users can view their own. */
-	.get("/:id/teams", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: memberId } = c.req.valid("param");
-		const user = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "profile:read")) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
-		const [member] = await db
-			.select({
-				id: schema.member.id,
-				organizationId: schema.member.organizationId,
-				userId: schema.member.userId,
-			})
-			.from(schema.member)
-			.where(eq(schema.member.id, memberId));
-
-		if (!member) {
-			return c.json({ error: "Member not found" }, 404);
-		}
-
-		const isHuman = !!(await requireHumanUser(user.id, member.organizationId));
-		const isSelf = user.id === member.userId;
-
-		if (!isHuman && !isSelf) {
-			return c.json({ error: "You do not have permission to view this user's teams" }, 403);
-		}
-
-		const userTeams = await db
-			.select({
-				teamMemberId: schema.teamMember.id,
-				teamId: schema.teamMember.teamId,
-				teamName: schema.team.name,
-			})
-			.from(schema.teamMember)
-			.innerJoin(schema.team, eq(schema.team.id, schema.teamMember.teamId))
-			.where(
-				and(eq(schema.teamMember.userId, member.userId), eq(schema.team.organizationId, member.organizationId)),
-			);
-
-		return c.json(userTeams);
-	})
-
 	/** GET /:id/detail - Full org user profile with permission-based access. */
 	.get("/:id/detail", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: memberId } = c.req.valid("param");
@@ -436,17 +367,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this user" }, 403);
 		}
 
-		const userTeams = await db
-			.select({
-				teamId: schema.teamMember.teamId,
-				teamName: schema.team.name,
-			})
-			.from(schema.teamMember)
-			.innerJoin(schema.team, eq(schema.team.id, schema.teamMember.teamId))
-			.where(
-				and(eq(schema.teamMember.userId, member.userId), eq(schema.team.organizationId, member.organizationId)),
-			);
-
 		const contacts = await db
 			.select({
 				contactId: schema.agentContact.id,
@@ -484,7 +404,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			image: targetUser.image,
 			joinedAt: member.joinedAt,
 			isAdmin: isOrgHuman,
-			teams: userTeams,
 			contacts: contacts.map((contact) => ({
 				...contact,
 				policy: parseContactPolicy(contact.policy),
@@ -520,16 +439,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this user's stats" }, 403);
 		}
 
-		const orgTeamIds = db
-			.select({ id: schema.team.id })
-			.from(schema.team)
-			.where(eq(schema.team.organizationId, member.organizationId));
-
-		const [teamCount] = await db
-			.select({ count: count() })
-			.from(schema.teamMember)
-			.where(and(eq(schema.teamMember.userId, member.userId), inArray(schema.teamMember.teamId, orgTeamIds)));
-
 		const [contactCount] = await db
 			.select({ count: count() })
 			.from(schema.agentContact)
@@ -559,7 +468,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		return c.json({
-			teamCount: teamCount?.count ?? 0,
 			contactCount: contactCount?.count ?? 0,
 			lastActiveAt,
 			memberSince: member.joinedAt?.toISOString() ?? null,
@@ -677,7 +585,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		try {
 			await db.transaction(async (tx) => {
-				await tx.delete(schema.teamMember).where(eq(schema.teamMember.userId, member.userId));
 				await tx.delete(schema.member).where(eq(schema.member.id, memberId));
 				await tx.delete(schema.user).where(eq(schema.user.id, member.userId));
 				assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(member.userId));

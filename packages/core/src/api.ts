@@ -40,13 +40,6 @@ export type Agent = {
 	description: string | null;
 	username: string | null;
 	isPublic: boolean | null;
-	teamCount: number;
-};
-
-export type Team = {
-	teamMemberId: string;
-	teamId: string;
-	teamName: string;
 };
 
 export type Chat = {
@@ -266,11 +259,6 @@ export function createApiClient(baseUrl: string) {
 
 		async listAgents(organizationId: string): Promise<Agent[]> {
 			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`);
-			return Array.isArray(result) ? result : [];
-		},
-
-		async listAgentTeams(memberId: string): Promise<Team[]> {
-			const result = await request<Team[]>(`/api/users/${encodeURIComponent(memberId)}/teams`);
 			return Array.isArray(result) ? result : [];
 		},
 

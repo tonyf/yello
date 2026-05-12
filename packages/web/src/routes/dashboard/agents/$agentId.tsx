@@ -204,10 +204,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					<StatsBar stats={stats} />
 					<CapabilitiesSection caps={caps} />
 					{agent.isAdmin && <RuntimesSection memberId={agent.memberId} runtimes={runtimes} />}
-					<div className="grid gap-6 md:grid-cols-2">
-						<TeamsCard teams={agent.teams} />
 						<ContactsCard contacts={agent.contacts} />
-					</div>
 				</TabsContent>
 
 				{agent.isAdmin && (
@@ -242,8 +239,7 @@ function StatCard({ value, label, icon: Icon }: { value: number; label: string; 
 
 function StatsBar({ stats }: { stats: AgentStats | undefined }) {
 	return (
-		<div className="grid grid-cols-2 gap-3">
-			<StatCard value={stats?.teamCount ?? 0} label="Teams" icon={UsersIcon} />
+		<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<StatCard value={stats?.contactCount ?? 0} label="Contacts" icon={UserIcon} />
 		</div>
 	);
@@ -387,39 +383,6 @@ function RuntimesSection({ memberId, runtimes }: { memberId: string; runtimes: A
 									</AlertDialog>
 								)}
 							</div>
-						))}
-					</div>
-				)}
-			</CardContent>
-		</Card>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Teams card
-// ---------------------------------------------------------------------------
-
-function TeamsCard({ teams }: { teams: AgentDetail["teams"] }) {
-	return (
-		<Card>
-			<CardHeader className="pb-3">
-				<CardTitle className="flex items-center gap-2 text-base">
-					<UsersIcon className="size-4" />
-					Teams
-				</CardTitle>
-				<CardDescription>
-					{teams.length} team{teams.length !== 1 ? "s" : ""}
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				{teams.length === 0 ? (
-					<p className="text-sm text-muted-foreground">Not a member of any teams.</p>
-				) : (
-					<div className="flex flex-wrap gap-2">
-						{teams.map((t) => (
-							<Badge key={t.teamId} variant="outline">
-								{t.teamName}
-							</Badge>
 						))}
 					</div>
 				)}

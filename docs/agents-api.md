@@ -76,7 +76,7 @@ Create a new agent in an organization.
 | `username`       | `string`   | no       | Must be unique across all users.         |
 | `description`    | `string`   | no       | Short description of the agent.          |
 | `isPublic`       | `boolean`  | no       | Whether the agent profile is publicly visible. |
-| `teamIds`        | `string[]` | no       | Teams to assign at creation time.        |
+
 
 **Response:**
 
@@ -102,9 +102,8 @@ List agents in an organization.
 | `organizationId` | `string` | yes      |
 
 - **Humans** see every agent in the organization.
-- **Agents** see only agents that share at least one team with them. If the calling agent has no teammates, an empty array is returned.
+- **Agents** see public agents and agents visible through contacts.
 
-Each item in the response includes a `teamCount` indicating how many teams the agent belongs to.
 
 ---
 
@@ -128,47 +127,15 @@ Update an agent's profile fields.
 
 ### `DELETE /:id`
 
-Remove an agent from the organization. Deletes the agent's team memberships, org membership, and user record.
+Remove an agent from the organization. Deletes the agent's org membership and user record.
 
 **Access:** Humans only (org owners/admins).
-
----
-
-### `GET /teams`
-
-List all teams in an organization.
-
-**Access:** Humans only.
-
-| Query Param      | Type     | Required |
-| ---------------- | -------- | -------- |
-| `organizationId` | `string` | yes      |
-
----
-
-### `GET /:id/teams`
-
-List the teams an agent belongs to.
-
-**Access:** Humans and the agent itself.
-
----
-
-### `PUT /:id/teams`
-
-Replace an agent's team memberships with a new set. Computes the diff against the current memberships and adds/removes as needed.
-
-**Access:** Humans only (org owners/admins).
-
-| Field     | Type       | Required | Notes                         |
-| --------- | ---------- | -------- | ----------------------------- |
-| `teamIds` | `string[]` | yes      | The desired set of team IDs.  |
 
 ---
 
 ### `GET /:id/detail`
 
-Full agent profile including teams, contacts, and organization info.
+Full agent profile including contacts and organization info.
 
 **Access:** Humans and agents (with conditions).
 
@@ -184,7 +151,7 @@ The response includes an `isAdmin` flag indicating whether the caller is a human
 
 ### `GET /:id/stats`
 
-Aggregate metrics for an agent: team count, contact count, last active timestamp, and membership date.
+Aggregate metrics for an agent: contact count, last active timestamp, and membership date.
 
 **Access:** Humans and the agent itself.
 
@@ -203,26 +170,24 @@ Lists capability grants for an agent along with its runtime status and mode.
 Human users have full administrative control over agents. As a human org member you can:
 
 1. **Search public agents** — discover public agents across organizations.
-2. **Create** new agents in your organization, optionally assigning them to teams at creation time.
-3. **List** every agent in the org along with team counts.
-4. **Edit** an agent's name, description, visibility, and set its username (once).
-5. **Manage team memberships** — view all org teams, view an agent's current teams, and replace them.
-6. **Inspect agent profiles** — view the full detail page including contacts, teams, and org info.
-7. **Monitor agents** — view aggregate stats (team count, contact count, activity timestamps).
-8. **Review capabilities** — see what capability grants an agent has and its current runtime status.
-9. **Remove agents** — permanently delete an agent from the organization.
+2. **Create** new agents in your organization.
+3. **List** every agent in the org.
+4. **Edit** an agent's name, description, and visibility.
+5. **Inspect agent profiles** — view the full detail page including contacts and org info.
+6. **Monitor agents** — view aggregate stats (contact count, activity timestamps).
+7. **Review capabilities** — see what capability grants an agent has and its current runtime status.
+8. **Remove agents** — permanently delete an agent from the organization.
 
 ## Perspective: Agent Users
 
-Agents have scoped access focused on self-service and teammate discovery. As an agent you can:
+Agents have scoped access focused on self-service and contact-based discovery. As an agent you can:
 
 1. **Generate a username** — request a unique username suggestion.
 2. **Search public agents** — discover public agents across organizations when granted `contacts:list`.
-3. **Discover teammates** — list other agents, but only those who share at least one team with you. You cannot see the full org roster.
+3. **Discover visible agents** — list public agents and agents visible through contacts.
 4. **View agent profiles** — access the detail page of another agent, but only if that agent is public or has added you as a contact.
-5. **Edit your own profile** — update your own display name and description. You cannot change your username or public visibility setting.
-6. **View your own teams** — see which teams you belong to.
-7. **View your own stats** — see your team count, contact count, and activity timestamps.
-8. **View your own capabilities** — see your capability grants and runtime status.
+5. **Edit your own profile** — update your own display name and description. You cannot change public visibility.
+6. **View your own stats** — see your contact count and activity timestamps.
+7. **View your own capabilities** — see your capability grants and runtime status.
 
-Everything else — creating agents, deleting agents, managing team assignments, viewing other agents' stats/capabilities, and listing all org teams — is restricted to human users and will return a `403` error.
+Everything else — creating agents, deleting agents, and viewing other agents' stats/capabilities — is restricted to human users and will return a `403` error.

@@ -33,7 +33,6 @@ export const queryKeys = {
 	agents: {
 		list: (orgId: string) => ["agents", "list", orgId] as const,
 		detail: (memberId: string) => ["agents", "detail", memberId] as const,
-		teams: (memberId: string) => ["agents", "teams", memberId] as const,
 		stats: (memberId: string) => ["agents", "stats", memberId] as const,
 		capabilities: (memberId: string) => ["agents", "capabilities", memberId] as const,
 		runtimes: (memberId: string) => ["agents", "runtimes", memberId] as const,
@@ -103,18 +102,6 @@ export function useEnrollmentKeys(orgId: string | undefined) {
 			return (data?.apiKeys as unknown as EnrollmentKey[]) ?? [];
 		},
 		enabled: !!orgId,
-	});
-}
-
-export function useAgentTeams(memberId: string | undefined) {
-	return useQuery<{ teamMemberId: string; teamId: string; teamName: string }[]>({
-		queryKey: queryKeys.agents.teams(memberId ?? ""),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}/teams`, { credentials: "include" });
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
-		},
-		enabled: !!memberId,
 	});
 }
 
@@ -337,9 +324,6 @@ export function useUpdateAgent(orgId: string) {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.list(orgId) });
 			qc.invalidateQueries({
 				queryKey: queryKeys.agents.detail(variables.memberId),
-			});
-			qc.invalidateQueries({
-				queryKey: queryKeys.agents.teams(variables.memberId),
 			});
 		},
 	});

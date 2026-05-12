@@ -29,7 +29,7 @@ const listCommand = defineCommand({
 			const pub = agent.isPublic ? dim(" · public") : "";
 			const desc = agent.description ? dim(` - ${agent.description}`) : "";
 			console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);
-			console.log(`  ${dim(`id: ${agent.userId} · teams: ${agent.teamCount}`)}`);
+			console.log(`  ${dim(`id: ${agent.userId}`)}`);
 			console.log();
 		}
 	},

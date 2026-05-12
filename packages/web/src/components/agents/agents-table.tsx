@@ -42,7 +42,6 @@ export function AgentsTable({
 						<TableHead>Agent</TableHead>
 						<TableHead>Username</TableHead>
 						<TableHead className="hidden md:table-cell">Visibility</TableHead>
-						<TableHead className="hidden lg:table-cell">Teams</TableHead>
 						<TableHead className="hidden sm:table-cell">Added</TableHead>
 						{isAdmin && (
 							<TableHead className="w-20">
@@ -98,12 +97,6 @@ export function AgentsTable({
 										Private
 									</Badge>
 								)}
-							</TableCell>
-							<TableCell className="hidden lg:table-cell">
-								<span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
-									<UsersIcon className="size-3.5" />
-									{agent.teamCount}
-								</span>
 							</TableCell>
 							<TableCell className="hidden text-muted-foreground sm:table-cell">
 								{new Date(agent.joinedAt).toLocaleDateString(undefined, DATE_FORMAT)}

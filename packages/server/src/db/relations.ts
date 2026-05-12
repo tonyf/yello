@@ -9,8 +9,6 @@ import {
 	member,
 	organization,
 	session,
-	team,
-	teamMember,
 	user,
 } from "./auth-schema";
 import { agentContact, agentRuntimeLink, friendRequest } from "./schema";
@@ -26,7 +24,6 @@ export const userRelations = relations(user, ({ many }) => ({
 	agents: many(agent),
 	agentCapabilityGrants: many(agentCapabilityGrant),
 	approvalRequests: many(approvalRequest),
-	teamMembers: many(teamMember),
 	members: many(member),
 	invitations: many(invitation),
 }));
@@ -104,28 +101,8 @@ export const approvalRequestRelations = relations(approvalRequest, ({ one }) => 
 }));
 
 export const organizationRelations = relations(organization, ({ many }) => ({
-	teams: many(team),
 	members: many(member),
 	invitations: many(invitation),
-}));
-
-export const teamRelations = relations(team, ({ one, many }) => ({
-	organization: one(organization, {
-		fields: [team.organizationId],
-		references: [organization.id],
-	}),
-	teamMembers: many(teamMember),
-}));
-
-export const teamMemberRelations = relations(teamMember, ({ one }) => ({
-	team: one(team, {
-		fields: [teamMember.teamId],
-		references: [team.id],
-	}),
-	user: one(user, {
-		fields: [teamMember.userId],
-		references: [user.id],
-	}),
 }));
 
 export const memberRelations = relations(member, ({ one }) => ({

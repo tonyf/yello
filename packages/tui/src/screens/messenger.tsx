@@ -1,5 +1,5 @@
 import { useKeyboard } from "@opentui/react";
-import type { Agent, Chat, Team } from "@yellobook/core";
+import type { Agent, Chat } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
@@ -11,7 +11,6 @@ import { OrgSwitcherOverlay } from "../overlays/org-switcher";
 import { AgentsPane } from "../panes/agents-pane";
 import { ChatsPane } from "../panes/chats-pane";
 import { MessagesPane } from "../panes/messages-pane";
-import { type TeamSelection, TeamsPane } from "../panes/teams-pane";
 import type { FocusedPane, Overlay } from "../types";
 
 const PANE_ORDER: FocusedPane[] = ["agents", "chats", "messages"];
@@ -24,9 +23,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const [agents, setAgents] = useState<Agent[]>([]);
 	const [chats, setChats] = useState<Chat[]>([]);
-	const [teams, setTeams] = useState<Team[]>([]);
 	const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
-	const [selectedTeam, setSelectedTeam] = useState<TeamSelection>({ kind: "direct" });
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
@@ -40,10 +37,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			.catch(() => {});
 
 		if (isAgentMode && auth.actingAsAgent) {
-			api.listAgentTeams(auth.actingAsAgent.memberId)
-				.then(setTeams)
-				.catch(() => {});
-
 			api.listAgents(orgId)
 				.then(setAgents)
 				.catch(() => {});
@@ -65,21 +58,15 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const filteredChats = useMemo(() => {
 		if (isAgentMode) {
-			if (selectedTeam.kind === "direct") {
-				return chats;
-			}
-			const teamAgentUserIds = new Set(agents.filter((a) => a.userId !== myUserId).map((a) => a.userId));
-			return chats.filter((c) => teamAgentUserIds.has(c.userAId) || teamAgentUserIds.has(c.userBId));
+			return chats;
 		}
 		if (!selectedAgent) return [];
 		return chats.filter((c) => c.userAId === selectedAgent.userId || c.userBId === selectedAgent.userId);
-	}, [isAgentMode, chats, selectedAgent, selectedTeam, agents, myUserId]);
+	}, [isAgentMode, chats, selectedAgent]);
 
 	function returnToSelf() {
 		api.restoreUserToken();
 		auth.setActingAsAgent(null);
-		setTeams([]);
-		setSelectedTeam({ kind: "direct" });
 		api.getSession()
 			.then((session) => {
 				if (session) auth.setSession(session);
@@ -146,11 +133,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function handleAgentSelect(agent: Agent) {
 		setSelectedAgent(agent);
-		setSelectedChat(null);
-	}
-
-	function handleTeamSelect(selection: TeamSelection) {
-		setSelectedTeam(selection);
 		setSelectedChat(null);
 	}
 
@@ -222,8 +204,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		setSelectedChat(null);
 		setAgents([]);
 		setChats([]);
-		setTeams([]);
-		setSelectedTeam({ kind: "direct" });
 		refreshData();
 	}
 
@@ -233,8 +213,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		setSelectedChat(null);
 		setAgents([]);
 		setChats([]);
-		setTeams([]);
-		setSelectedTeam({ kind: "direct" });
 		refreshData();
 	}
 
@@ -261,21 +239,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	const actingAs = auth.actingAsAgent;
-	const chatsPaneTitle = isAgentMode
-		? selectedTeam.kind === "direct"
-			? "Chats"
-			: `Chats · ${selectedTeam.team.teamName}`
-		: selectedAgent
-			? `Chats · ${selectedAgent.name}`
-			: "Chats";
+	const chatsPaneTitle = isAgentMode ? "Chats" : selectedAgent ? `Chats · ${selectedAgent.name}` : "Chats";
 
-	const chatsEmptyMessage = isAgentMode
-		? selectedTeam.kind === "direct"
-			? "No direct chats yet"
-			: "No chats with this team yet"
-		: selectedAgent
-			? "No chats yet"
-			: "Select an agent";
+	const chatsEmptyMessage = isAgentMode ? "No chats yet" : selectedAgent ? "No chats yet" : "Select an agent";
 
 	const bottomHint = actingAs
 		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
@@ -285,21 +251,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		<box flexGrow={1} flexDirection="column">
 			<TopBar />
 			<box flexGrow={1} flexDirection="row">
-				{isAgentMode ? (
-					<TeamsPane
-						teams={teams}
-						selected={selectedTeam}
-						onSelect={handleTeamSelect}
-						focused={!overlay && focusedPane === "agents"}
-					/>
-				) : (
-					<AgentsPane
-						agents={agents}
-						selectedAgent={selectedAgent}
-						onSelect={handleAgentSelect}
-						focused={!overlay && focusedPane === "agents"}
-					/>
-				)}
+				<AgentsPane
+					agents={agents}
+					selectedAgent={selectedAgent}
+					onSelect={handleAgentSelect}
+					focused={!overlay && focusedPane === "agents"}
+				/>
 				<ChatsPane
 					chats={filteredChats}
 					selectedChat={selectedChat}

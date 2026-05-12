@@ -8,7 +8,6 @@ export type Agent = {
 	description: string | null;
 	username: string | null;
 	isPublic: boolean | null;
-	teamCount: number;
 };
 
 export type AgentDetail = {
@@ -24,7 +23,6 @@ export type AgentDetail = {
 	image: string | null;
 	joinedAt: string;
 	isAdmin: boolean;
-	teams: { teamId: string; teamName: string }[];
 	contacts: {
 		contactId: string;
 		contactUserId: string;
@@ -57,7 +55,6 @@ export type EnrollmentKey = {
 };
 
 export type AgentStats = {
-	teamCount: number;
 	contactCount: number;
 	lastActiveAt: string | null;
 	memberSince: string | null;

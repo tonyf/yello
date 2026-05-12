@@ -8,13 +8,7 @@ export const authClient = createAuthClient({
 	plugins: [
 		agentAuthClient(),
 		apiKeyClient(),
-		organizationClient({
-			teams: {
-				enabled: true,
-				maximumTeams: 10,
-				allowRemovingAllTeams: false,
-			},
-		}),
+		organizationClient(),
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
 });

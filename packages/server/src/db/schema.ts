@@ -13,8 +13,6 @@ export {
 	member,
 	organization,
 	session,
-	team,
-	teamMember,
 	user,
 	verification,
 } from "./auth-schema";

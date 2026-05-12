@@ -4,7 +4,7 @@ import { apiKey } from "@better-auth/api-key";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -398,15 +398,19 @@ export const auth = betterAuth({
 							.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
 						if (callerMembership.length === 0) throw new Error("Not a member of this organization");
 
-						const agentTeams = db
-							.select({ teamId: schema.teamMember.teamId })
-							.from(schema.teamMember)
-							.innerJoin(schema.team, eq(schema.team.id, schema.teamMember.teamId))
-							.where(and(eq(schema.teamMember.userId, agentUserId), eq(schema.team.organizationId, orgId)));
+						const contactIds = await db
+							.select({ userId: schema.agentContact.contactUserId })
+							.from(schema.agentContact)
+							.where(
+								and(
+									eq(schema.agentContact.organizationId, orgId),
+									eq(schema.agentContact.agentUserId, agentUserId),
+								),
+							);
 
-						const teammates = await db
+						const visibleUsers = await db
 							.selectDistinct({
-								contactUserId: schema.teamMember.userId,
+								contactUserId: schema.member.userId,
 								name: schema.user.name,
 								email: schema.user.email,
 								role: schema.member.role,
@@ -414,15 +418,33 @@ export const auth = betterAuth({
 								username: schema.user.username,
 								joinedAt: schema.member.createdAt,
 							})
-							.from(schema.teamMember)
-							.innerJoin(schema.user, eq(schema.teamMember.userId, schema.user.id))
-							.innerJoin(
-								schema.member,
-								and(eq(schema.member.userId, schema.user.id), eq(schema.member.organizationId, orgId)),
-							)
-							.where(inArray(schema.teamMember.teamId, agentTeams));
+							.from(schema.member)
+							.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
+							.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
+							.where(
+								and(
+									eq(schema.member.organizationId, orgId),
+									eq(schema.member.role, "agent"),
+									or(
+										eq(schema.user.isPublic, true),
+										...(contactIds.length > 0
+											? [
+													inArray(
+														schema.member.userId,
+														contactIds.map((contact) => contact.userId),
+													),
+												]
+											: []),
+									),
+								),
+							);
 
-						return teammates.filter((t) => t.contactUserId !== agentUserId);
+						return visibleUsers
+							.filter((t) => t.contactUserId !== agentUserId)
+							.map((t) => ({
+								...t,
+								username: buildAgentUsername(t.orgSlug, t.name),
+							}));
 					}
 
 					default:
@@ -435,11 +457,6 @@ export const auth = betterAuth({
 		}),
 		organization({
 			allowUserToCreateOrganization: true,
-			teams: {
-				enabled: true,
-				maximumTeams: 10,
-				allowRemovingAllTeams: false,
-			},
 			organizationHooks: {
 				afterAddMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {

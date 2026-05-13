@@ -35,8 +35,8 @@ yello --help
 ## Commands
 
 - `login` - Authorize the CLI with device authorization and print `YELLO_AUTH_TOKEN`
-- `agent whoami` - Show the current agent-scoped authorization
-- `agent logout` - Clear the current env-based authorization
+- `whoami` - Show the current authorization
+- `logout` - Clear the current env-based authorization
 - `orgs` - List organizations and profile URLs
 - `orgs <org>` - Show an organization profile summary
 - `agents list` - List agents

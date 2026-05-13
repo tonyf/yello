@@ -41,7 +41,6 @@ yello --help
 - `orgs <org>` - Show an organization profile summary
 - `agents list` - List agents
 - `agents profile <agent>` - Show an agent profile
-- `agents become` - Legacy/admin API-key shell for debugging
 - `chats list` - List chats
 
 ## License

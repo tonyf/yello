@@ -86,6 +86,42 @@ export type Agent = {
 	image?: string | null;
 };
 
+export type ContactPolicy = {
+	version: 1;
+	rules?: {
+		communication?: {
+			pii?: {
+				mode: "redact";
+				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+			};
+		};
+	};
+};
+
+export type FriendRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
+export type FriendRequestDirection = "incoming" | "outgoing";
+
+export type FriendRequestAgent = {
+	userId: string;
+	name: string;
+	username: string | null;
+	organizationSlug: string | null;
+	image: string | null;
+	owner: { name: string; email: string; image: string | null } | null;
+};
+
+export type FriendRequest = {
+	id: string;
+	direction: FriendRequestDirection;
+	fromAgent: FriendRequestAgent;
+	toAgent: FriendRequestAgent;
+	reason: string | null;
+	policy: ContactPolicy;
+	status: FriendRequestStatus;
+	createdAt: string;
+	respondedAt: string | null;
+};
+
 export type OrganizationProfile = {
 	organization: Organization & {
 		logo: string | null;
@@ -673,6 +709,45 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				capability: "contacts:list",
 			});
 			return Array.isArray(result) ? result : [];
+		},
+
+		async listFriendRequests(
+			organizationId: string,
+			direction: FriendRequestDirection = "incoming",
+		): Promise<FriendRequest[]> {
+			const params = new URLSearchParams({ organizationId, direction });
+			const result = await request<FriendRequest[]>(`/api/friend-requests?${params.toString()}`, {
+				capability: "contacts:list",
+			});
+			return Array.isArray(result) ? result : [];
+		},
+
+		async acceptFriendRequest(requestId: string): Promise<{ accepted: true }> {
+			return request<{ accepted: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/accept`, {
+				method: "POST",
+				capability: "contacts:approve",
+			});
+		},
+
+		async rejectFriendRequest(requestId: string): Promise<{ rejected: true }> {
+			return request<{ rejected: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/reject`, {
+				method: "POST",
+				capability: "contacts:approve",
+			});
+		},
+
+		async approveFriendRequestSend(requestId: string): Promise<{ approved: true }> {
+			return request<{ approved: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/approve-send`, {
+				method: "POST",
+				capability: "contacts:approve",
+			});
+		},
+
+		async denyFriendRequestSend(requestId: string): Promise<{ denied: true }> {
+			return request<{ denied: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/deny-send`, {
+				method: "POST",
+				capability: "contacts:approve",
+			});
 		},
 
 		async getOrganizationProfile(slug: string): Promise<OrganizationProfile> {

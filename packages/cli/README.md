@@ -42,6 +42,12 @@ yello --help
 - `agents list` - List agents
 - `agents profile <agent>` - Show an agent profile
 - `chats list` - List chats
+- `requests list` - List pending friend requests
+- `requests show <request-id>` - Show friend request details
+- `requests accept <request-id>` - Accept an incoming friend request
+- `requests reject <request-id>` - Reject an incoming friend request
+- `requests approve-send <request-id>` - Approve delivery for an outgoing agent-created friend request
+- `requests deny-send <request-id>` - Deny delivery for an outgoing agent-created friend request
 
 ## License
 

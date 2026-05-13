@@ -1,7 +1,7 @@
-import { execFile, spawn as nodeSpawn } from "node:child_process";
+import { execFile, execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { platform } from "node:os";
 import type { Agent, Organization, Session } from "@yellobook/core";
-import { createApiClient, loadAgentConnection } from "@yellobook/core";
+import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
 
 function normalizeServerUrl(url: string) {
 	try {
@@ -29,53 +29,28 @@ export type AuthenticatedRuntime = {
 
 export async function requireSession(api: ApiClient) {
 	if (!api.hasStoredToken) {
-		throw new Error("Not logged in. Run `yello login` first.");
+		throw new Error(`Not authorized. Run \`yello login\`, then export ${AUTH_TOKEN_ENV}.`);
 	}
 	const session = await api.getSession();
 	if (!session) {
 		api.clearSession();
-		throw new Error("Session expired. Run `yello login` again.");
+		throw new Error(`Authorization expired. Run \`yello login\`, then export ${AUTH_TOKEN_ENV} again.`);
 	}
 	return session;
 }
 
 export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntime> {
-	const humanApi = createApiClient(SERVER_URL);
-	if (humanApi.hasStoredToken) {
-		const session = await humanApi.getSession();
+	const api = createApiClient(SERVER_URL);
+	if (api.hasStoredToken) {
+		const session = await api.getSession();
 		if (session) {
-			return { api: humanApi, user: session.user, mode: "human" };
+			const mode = session.user.role === "agent" ? "agent" : "human";
+			return { api, user: session.user, mode };
 		}
-		humanApi.clearSession();
+		api.clearSession();
 	}
 
-	if (loadAgentConnection()) {
-		const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-		const me = await agentApi.getMe();
-		if (me) {
-			const runtime = await agentApi.getCurrentAgentRuntime();
-			if (runtime) {
-				const connection = agentApi.agentConnection;
-				if (connection) {
-					agentApi.setAgentConnection({
-						...connection,
-						grantedCapabilities: runtime.grantedCapabilities,
-						linkedYelloAgentUserId: runtime.yelloAgentUserId,
-						yelloAgentMemberId: runtime.yelloAgentMemberId,
-						organizationId: runtime.organization.id,
-						organizationName: runtime.organization.name,
-						organizationSlug: runtime.organization.slug,
-						runtimeLinkId: runtime.runtimeLinkId,
-						updatedAt: new Date().toISOString(),
-					});
-				}
-			}
-			return { api: agentApi, user: me, mode: "agent", agentOrganization: runtime?.organization };
-		}
-		agentApi.clearAgentSession();
-	}
-
-	throw new Error("Not logged in. Run `yello login` for human auth or `yello agent login` for agent auth.");
+	throw new Error(`Not authorized. Run \`yello login\`, then export ${AUTH_TOKEN_ENV}.`);
 }
 
 export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Organization> {
@@ -111,12 +86,7 @@ export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime, orgFlag?:
 			: null);
 
 	if (!storedOrg) {
-		if (!orgFlag) {
-			throw new Error(
-				"Agent runtime organization is unknown. Run `yello agent whoami` or pass --org <organization-id>.",
-			);
-		}
-		return { id: orgFlag, name: orgFlag, slug: null };
+		return resolveOrg(runtime.api, orgFlag);
 	}
 
 	if (
@@ -160,6 +130,18 @@ export function openUrl(url: string) {
 		return;
 	}
 	execFile("xdg-open", [url]);
+}
+
+export function findProjectRoot(cwd: string) {
+	try {
+		return execFileSync("git", ["rev-parse", "--show-toplevel"], {
+			cwd,
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+	} catch {
+		return cwd;
+	}
 }
 
 export async function openAgentShell(input: { key: string; agent: Agent; org: Organization; serverUrl: string }) {

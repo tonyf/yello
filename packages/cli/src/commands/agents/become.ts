@@ -33,7 +33,7 @@ const becomeCommand = defineCommand({
 		console.log(`  Org    ${org.name}`);
 		console.log(`  Key    ${key.slice(0, 12)}...`);
 		console.log(dim("--------------------------------------"));
-		console.log(dim("  Legacy admin path: Agent Auth runtimes should use `yello agent login`."));
+		console.log(dim("  Legacy admin path: prefer `yello login` and choose an agent scope."));
 		console.log(dim('  YELLO_API_KEY is set. Type "exit" to return.'));
 		console.log();
 

@@ -605,6 +605,20 @@ export type AuthenticatedAuthType = {
 	agentSession: AgentSession | null;
 };
 
+function getAgentAuthJwtType(headers: Headers) {
+	const bearerToken = headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+	if (!bearerToken || bearerToken.split(".").length !== 3) return null;
+
+	try {
+		const [encodedHeader] = bearerToken.split(".");
+		if (!encodedHeader) return null;
+		const header = JSON.parse(Buffer.from(encodedHeader, "base64url").toString("utf8")) as { typ?: string };
+		return header.typ === "host+jwt" || header.typ === "agent+jwt" ? header.typ : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Setup the authentication middleware.
  * @param {Context} c - The Hono context.
@@ -615,13 +629,18 @@ export type AuthenticatedAuthType = {
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
-	const session = await auth.api.getSession({ headers: c.req.raw.headers });
+	const agentAuthJwtType = getAgentAuthJwtType(c.req.raw.headers);
+	const session = agentAuthJwtType
+		? null
+		: await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	if (!session) {
 		let agentSession: AgentSession | null = null;
-		try {
-			agentSession = (await auth.api.getAgentSession({ headers: c.req.raw.headers })) as AgentSession | null;
-		} catch {
-			agentSession = null;
+		if (agentAuthJwtType !== "host+jwt") {
+			try {
+				agentSession = (await auth.api.getAgentSession({ headers: c.req.raw.headers })) as AgentSession | null;
+			} catch {
+				agentSession = null;
+			}
 		}
 
 		if (agentSession) {
@@ -651,7 +670,7 @@ export const setupAuth = createMiddleware<{
 		}
 
 		const bearerToken = c.req.header("authorization")?.replace(/^Bearer\s+/i, "");
-		if (bearerToken) {
+		if (bearerToken && !agentAuthJwtType) {
 			try {
 				const verification = await auth.api.verifyApiKey({
 					body: { key: bearerToken },

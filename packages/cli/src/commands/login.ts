@@ -1,7 +1,11 @@
 import { defineCommand } from "@bunli/core";
-import { createApiClient } from "@yellobook/core";
+import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
-import { CLIENT_ID, openUrl, SERVER_URL } from "../lib/runtime.js";
+import { CLIENT_ID, findProjectRoot, openUrl, SERVER_URL } from "../lib/runtime.js";
+
+function shellQuote(value: string) {
+	return `'${value.replace(/'/g, "'\\''")}'`;
+}
 
 const loginCommand = defineCommand({
 	name: "login",
@@ -12,14 +16,15 @@ const loginCommand = defineCommand({
 		if (api.hasStoredToken) {
 			const session = await api.getSession();
 			if (session) {
-				console.log(`Already logged in as ${bold(session.user.name)} (${session.user.email})`);
-				console.log(dim("Use `yello logout` to sign out first."));
+				console.log(`Already authorized as ${bold(session.user.name)} (${session.user.email})`);
+				console.log(dim(`Use \`unset ${AUTH_TOKEN_ENV}\` to clear this shell's authorization.`));
 				return;
 			}
 			api.clearSession();
 		}
 
 		console.log(`${brand("▸ yello")} ${dim("device authorization")}\n`);
+		console.log(`  Project root: ${dim(findProjectRoot(process.cwd()))}\n`);
 
 		const data = await api.requestDeviceCode(CLIENT_ID);
 		const userCode =
@@ -44,10 +49,12 @@ const loginCommand = defineCommand({
 				api.setToken(result.access_token);
 				const session = await api.getSession();
 				if (session) {
-					console.log(`\n${green("✓")} Logged in as ${bold(session.user.name)} (${session.user.email})`);
+					console.log(`\n${green("✓")} Authorized as ${bold(session.user.name)} (${session.user.email})`);
 				} else {
-					console.log(`\n${green("✓")} Logged in.`);
+					console.log(`\n${green("✓")} Authorized.`);
 				}
+				console.log("\n  Run this in your shell to use this authorization:\n");
+				console.log(`    export ${AUTH_TOKEN_ENV}=${shellQuote(result.access_token)}\n`);
 				return;
 			}
 

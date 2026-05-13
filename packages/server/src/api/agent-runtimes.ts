@@ -17,20 +17,35 @@ import {
 } from "@/schemas/agent-runtimes";
 import { requireOrgAdmin } from "@/utils/auth";
 
-function authUrl(path: string) {
-	const base = (process.env.BETTER_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
+function authUrl(path: string, sourceHeaders?: Headers, sourceUrl?: string) {
+	const host = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");
+	const forwardedProto = sourceHeaders?.get("x-forwarded-proto");
+	const base = (
+		host
+			? `${forwardedProto ?? "https"}://${host}`
+			: sourceUrl
+				? new URL(sourceUrl).origin
+				: process.env.BETTER_AUTH_URL || "http://localhost:3000"
+	).replace(/\/$/, "");
 	return `${base}/api/auth${path}`;
 }
 
-async function callAuth(path: string, init: RequestInit, sourceHeaders?: Headers) {
+async function callAuth(path: string, init: RequestInit, sourceHeaders?: Headers, sourceUrl?: string) {
 	const headers = new Headers(init.headers);
+	const forwardedHost = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");
+	const forwardedProto = sourceHeaders?.get("x-forwarded-proto") ?? "https";
+	if (forwardedHost) {
+		headers.set("host", forwardedHost);
+		headers.set("x-forwarded-host", forwardedHost);
+		headers.set("x-forwarded-proto", forwardedProto);
+	}
 	if (sourceHeaders?.get("cookie")) headers.set("cookie", sourceHeaders.get("cookie") ?? "");
 	if (sourceHeaders?.get("authorization") && !headers.has("authorization")) {
 		headers.set("authorization", sourceHeaders.get("authorization") ?? "");
 	}
 
 	return auth.handler(
-		new Request(authUrl(path), {
+		new Request(authUrl(path, sourceHeaders, sourceUrl), {
 			...init,
 			headers,
 		}),
@@ -142,6 +157,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}),
 			},
 			c.req.raw.headers,
+			c.req.url,
 		);
 		const json = await readAuthJson(res);
 		return c.json(json, res.status as 200);
@@ -330,6 +346,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}),
 			},
 			c.req.raw.headers,
+			c.req.url,
 		);
 		const approvalJson = await readAuthJson(approvalRes);
 		if (!approvalRes.ok) {
@@ -373,6 +390,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}),
 			},
 			c.req.raw.headers,
+			c.req.url,
 		);
 		const denialJson = await readAuthJson(denialRes);
 		return c.json(denialJson, denialRes.status as 200);

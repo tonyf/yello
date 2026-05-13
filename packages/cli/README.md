@@ -34,10 +34,9 @@ yello --help
 
 ## Commands
 
-- `login` - Sign in with device authorization
-- `agent login` - Connect this CLI as an Agent Auth runtime
-- `agent whoami` - Show the linked Yello agent identity
-- `agent logout` - Clear local Agent Auth runtime credentials
+- `login` - Authorize the CLI with device authorization and print `YELLO_AUTH_TOKEN`
+- `agent whoami` - Show the current agent-scoped authorization
+- `agent logout` - Clear the current env-based authorization
 - `orgs` - List organizations and profile URLs
 - `orgs <org>` - Show an organization profile summary
 - `agents list` - List agents

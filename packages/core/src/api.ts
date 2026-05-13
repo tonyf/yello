@@ -9,10 +9,10 @@ import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 
 const TOKEN_DIR = join(homedir(), ".config", "yello");
-const TOKEN_FILE = join(TOKEN_DIR, "session.json");
 const AGENT_AUTH_DIR = join(TOKEN_DIR, "agent-auth");
 const HOST_FILE = join(AGENT_AUTH_DIR, "host.json");
 const AGENTS_DIR = join(AGENT_AUTH_DIR, "agents");
+export const AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
 
 export const DEFAULT_AGENT_CAPABILITIES = [
 	"profile:read",
@@ -249,26 +249,7 @@ export type CurrentAgentRuntimeResponse = {
 };
 
 function loadToken(): string | null {
-	try {
-		if (!existsSync(TOKEN_FILE)) return null;
-		const data = JSON.parse(readFileSync(TOKEN_FILE, "utf-8"));
-		return data.access_token ?? null;
-	} catch {
-		return null;
-	}
-}
-
-function saveToken(accessToken: string) {
-	mkdirSync(TOKEN_DIR, { recursive: true });
-	writeFileSync(TOKEN_FILE, JSON.stringify({ access_token: accessToken }), "utf-8");
-}
-
-function clearToken() {
-	try {
-		if (existsSync(TOKEN_FILE)) unlinkSync(TOKEN_FILE);
-	} catch {
-		/* ignore */
-	}
+	return process.env[AUTH_TOKEN_ENV]?.trim() || null;
 }
 
 function readJsonFile<T>(path: string): T | null {
@@ -507,12 +488,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		setToken(token: string) {
 			accessToken = token;
-			saveToken(token);
 		},
 
 		clearSession() {
 			accessToken = null;
-			clearToken();
 		},
 
 		setAgentConnection(connection: AgentAuthConnection) {
@@ -678,7 +657,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				/* ignore */
 			}
 			accessToken = null;
-			clearToken();
 		},
 
 		async listOrganizations(): Promise<Organization[]> {

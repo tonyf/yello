@@ -7,6 +7,7 @@ import { setupAuth } from "@/lib/auth";
 import agentRuntimes from "./agent-runtimes";
 import auth from "./auth";
 import chats from "./chats";
+import deviceAuth from "./device-auth";
 import enroll from "./enroll";
 import friendRequests from "./friend-requests";
 import organizations from "./organizations";
@@ -17,6 +18,7 @@ const app = new Hono<{ Variables: AuthType }>({
 })
 	.use("*", setupAuth)
 	.route("/auth", auth)
+	.route("/device-auth", deviceAuth)
 	.route("/users", users)
 	.route("/organizations", organizations)
 	.route("/friend-requests", friendRequests)

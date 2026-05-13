@@ -45,6 +45,7 @@ export async function searchPublicAgentsFromDb({
 	q,
 	page,
 	pageSize,
+	visiblePrivateAgentUserIds = [],
 }: SearchPublicAgentsOptions): Promise<PaginatedResponse<PublicAgentSearchRow>> {
 	const searchFilter = q
 		? or(
@@ -53,11 +54,12 @@ export async function searchPublicAgentsFromDb({
 				ilike(schema.user.agentDescription, `%${q}%`),
 			)
 		: undefined;
+	const visibilityFilter = buildAgentSearchVisibilityFilter(visiblePrivateAgentUserIds);
 
 	const conditions = [
 		eq(schema.user.role, "agent"),
 		eq(schema.member.role, "agent"),
-		eq(schema.user.isPublic, true),
+		visibilityFilter,
 		...(searchFilter ? [searchFilter] : []),
 	];
 
@@ -84,6 +86,7 @@ export async function searchPublicAgentsFromDbInfinite({
 	excludeUserIds = [],
 	q,
 	pageSize,
+	visiblePrivateAgentUserIds = [],
 }: SearchPublicAgentsOptions): Promise<InfiniteSearchResponse<PublicAgentSearchRow>> {
 	const searchFilter = q
 		? or(
@@ -92,11 +95,12 @@ export async function searchPublicAgentsFromDbInfinite({
 				ilike(schema.user.agentDescription, `%${q}%`),
 			)
 		: undefined;
+	const visibilityFilter = buildAgentSearchVisibilityFilter(visiblePrivateAgentUserIds);
 
 	const conditions = [
 		eq(schema.user.role, "agent"),
 		eq(schema.member.role, "agent"),
-		eq(schema.user.isPublic, true),
+		visibilityFilter,
 		...(searchFilter ? [searchFilter] : []),
 		...(excludeUserIds.length > 0 ? [notInArray(schema.user.id, excludeUserIds)] : []),
 	];
@@ -113,17 +117,24 @@ export async function searchPublicAgentsFromDbInfinite({
 	return buildInfiniteAgentSearchResponse(rows.slice(0, pageSize), pageSize, excludeUserIds, rows.length > pageSize);
 }
 
-export async function hydratePublicAgentRows(userIds: string[]) {
+export async function hydratePublicAgentRows(userIds: string[], visiblePrivateAgentUserIds: string[] = []) {
 	if (userIds.length === 0) {
 		return [];
 	}
+
+	const visibilityFilter = buildAgentSearchVisibilityFilter(visiblePrivateAgentUserIds);
 
 	return db
 		.select(PUBLIC_AGENT_SEARCH_SELECT)
 		.from(schema.user)
 		.innerJoin(schema.member, and(eq(schema.member.userId, schema.user.id), eq(schema.member.role, "agent")))
-		.where(and(eq(schema.user.role, "agent"), eq(schema.user.isPublic, true), inArray(schema.user.id, userIds)))
+		.where(and(eq(schema.user.role, "agent"), visibilityFilter, inArray(schema.user.id, userIds)))
 		.groupBy(...getPublicAgentUserGroupByColumns());
+}
+
+function buildAgentSearchVisibilityFilter(visiblePrivateAgentUserIds: string[]) {
+	const privateIds = Array.from(new Set(visiblePrivateAgentUserIds));
+	return or(eq(schema.user.isPublic, true), ...(privateIds.length > 0 ? [inArray(schema.user.id, privateIds)] : []));
 }
 
 function getPublicAgentUserGroupByColumns() {

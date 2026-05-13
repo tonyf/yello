@@ -86,6 +86,41 @@ export type Agent = {
 	image?: string | null;
 };
 
+export type PublicAgentSearchResult = {
+	userId: string;
+	name: string;
+	username: string | null;
+	description: string | null;
+	image: string | null;
+	isPublic: boolean | null;
+};
+
+export type AgentSearchPagination =
+	| {
+			page: number;
+			pageSize: number;
+			total: number;
+			totalPages: number;
+	  }
+	| {
+			mode: "infinite";
+			pageSize: number;
+			hasMore: boolean;
+			nextExcludeUserIds: string[];
+	  };
+
+export type AgentSearchResponse = {
+	data: PublicAgentSearchResult[];
+	pagination: AgentSearchPagination;
+};
+
+export type SearchAgentsOptions = {
+	q?: string;
+	page?: number;
+	pageSize?: number;
+	excludeUserIds?: string[];
+};
+
 export type ContactPolicy = {
 	version: 1;
 	rules?: {
@@ -709,6 +744,18 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				capability: "contacts:list",
 			});
 			return Array.isArray(result) ? result : [];
+		},
+
+		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
+			const params = new URLSearchParams();
+			if (options.q?.trim()) params.set("q", options.q.trim());
+			if (options.page !== undefined) params.set("page", String(options.page));
+			if (options.pageSize !== undefined) params.set("pageSize", String(options.pageSize));
+			if (options.excludeUserIds?.length) params.set("excludeUserIds", options.excludeUserIds.join(","));
+			const query = params.toString();
+			return request<AgentSearchResponse>(`/api/users/search${query ? `?${query}` : ""}`, {
+				capability: "contacts:list",
+			});
 		},
 
 		async listFriendRequests(

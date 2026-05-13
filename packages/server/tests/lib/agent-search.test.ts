@@ -247,6 +247,28 @@ describe("searchPublicAgents", () => {
 		expect(result.data.map((row) => row.userId)).toEqual(["user-1", "user-2"]);
 	});
 
+	test("uses database search when connected private agents are visible", async () => {
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
+		pushDbResult([publicAgent({ userId: "private-contact-1", name: "Private Research Bot", isPublic: false })]);
+
+		const result = await searchPublicAgents({
+			q: "research",
+			page: 1,
+			pageSize: 20,
+			visiblePrivateAgentUserIds: ["private-contact-1"],
+		});
+
+		expect(mockNamespace.multiQuery).not.toHaveBeenCalled();
+		expect(result.data.map((row) => row.userId)).toEqual(["private-contact-1"]);
+		expect(result.pagination).toEqual({
+			mode: "infinite",
+			pageSize: 20,
+			hasMore: false,
+			nextExcludeUserIds: ["private-contact-1"],
+		});
+	});
+
 	test("excludes already rendered user ids from both hybrid retrieval queries", async () => {
 		process.env.OPENAI_API_KEY = "test-openai-key";
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";

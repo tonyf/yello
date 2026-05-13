@@ -12,11 +12,22 @@ export async function searchPublicAgents({
 	q,
 	page,
 	pageSize,
+	visiblePrivateAgentUserIds = [],
 }: SearchPublicAgentsOptions): Promise<PublicAgentSearchResponse> {
 	const search = q?.trim();
 
 	if (!search) {
-		return searchPublicAgentsFromDb({ page, pageSize });
+		return searchPublicAgentsFromDb({ page, pageSize, visiblePrivateAgentUserIds });
+	}
+
+	if (visiblePrivateAgentUserIds.length > 0) {
+		return searchPublicAgentsFromDbInfinite({
+			excludeUserIds,
+			q: search,
+			page,
+			pageSize,
+			visiblePrivateAgentUserIds,
+		});
 	}
 
 	const namespaceName = getAgentSearchNamespaceName();
@@ -26,12 +37,24 @@ export async function searchPublicAgents({
 	];
 
 	if (missing.length > 0) {
-		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({
+			excludeUserIds,
+			q: search,
+			page,
+			pageSize,
+			visiblePrivateAgentUserIds,
+		});
 	}
 
 	const namespace = getTurbopufferNamespace(namespaceName);
 	if (!namespace) {
-		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({
+			excludeUserIds,
+			q: search,
+			page,
+			pageSize,
+			visiblePrivateAgentUserIds,
+		});
 	}
 
 	try {
@@ -40,7 +63,10 @@ export async function searchPublicAgents({
 			return buildInfiniteAgentSearchResponse([], pageSize, excludeUserIds, false);
 		}
 
-		const hydratedRows = await hydratePublicAgentRows(ranking.map((row) => row.id));
+		const hydratedRows = await hydratePublicAgentRows(
+			ranking.map((row) => row.id),
+			visiblePrivateAgentUserIds,
+		);
 		const hydratedRowsById = new Map(hydratedRows.map((row) => [row.userId, row]));
 		const orderedRows = ranking
 			.map((row) => hydratedRowsById.get(row.id))
@@ -53,7 +79,13 @@ export async function searchPublicAgents({
 			error: error instanceof Error ? error.message : String(error),
 			namespace: namespaceName,
 		});
-		return searchPublicAgentsFromDbInfinite({ excludeUserIds, q: search, page, pageSize });
+		return searchPublicAgentsFromDbInfinite({
+			excludeUserIds,
+			q: search,
+			page,
+			pageSize,
+			visiblePrivateAgentUserIds,
+		});
 	}
 }
 

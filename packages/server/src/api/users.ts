@@ -4,7 +4,11 @@ import { aliasedTable, and, count, desc, eq, inArray } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
+import {
+	listContactUserIdsForAgent,
+	listContactUserIdsForOrganizationAgents,
+	listVisibleOrganizationAgents,
+} from "@/lib/agent-visibility";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
 import { parseContactPolicy } from "@/lib/contact-policy";
@@ -50,6 +54,22 @@ function publicAgentSearchSyncErrorResponse(c: Context, error: unknown) {
 	throw error;
 }
 
+async function listSearchVisiblePrivateAgentUserIds(userId: string, role: string | null | undefined) {
+	if (role === "agent") {
+		return listContactUserIdsForAgent(userId);
+	}
+
+	const memberships = await db
+		.select({ organizationId: schema.member.organizationId })
+		.from(schema.member)
+		.where(eq(schema.member.userId, userId));
+
+	const contactIds = await Promise.all(
+		memberships.map((membership) => listContactUserIdsForOrganizationAgents(membership.organizationId)),
+	);
+	return Array.from(new Set(contactIds.flat().filter((contactId) => contactId !== userId)));
+}
+
 /**
  * Authenticated routes for org users. Agent users are represented by the same
  * Better Auth user/member rows as humans, with lower member privileges.
@@ -79,12 +99,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (q?.trim() && pagination.page > 1) {
 			return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
 		}
+		const user = c.get("user");
+		const visiblePrivateAgentUserIds = await listSearchVisiblePrivateAgentUserIds(user.id, user.role);
 
 		return c.json(
 			await searchPublicAgents({
 				q,
 				...pagination,
-				excludeUserIds: q?.trim() ? parseExcludeUserIds(rawExcludeUserIds) : undefined,
+				...(q?.trim() ? { excludeUserIds: parseExcludeUserIds(rawExcludeUserIds) } : {}),
+				...(visiblePrivateAgentUserIds.length > 0 ? { visiblePrivateAgentUserIds } : {}),
 			}),
 		);
 	})

@@ -17,6 +17,7 @@ export type PublicAgentSearchSourceRow = PublicAgentSearchRow & {
 export type SearchPublicAgentsOptions = PaginationParams & {
 	excludeUserIds?: string[];
 	q?: string | null;
+	visiblePrivateAgentUserIds?: string[];
 };
 
 export type InfiniteSearchResponse<T> = {

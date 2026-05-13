@@ -432,6 +432,40 @@ describe("GET /search", () => {
 		});
 	});
 
+	test("includes connected private agents in search visibility", async () => {
+		setCurrentUser({ ...agentUser, role: "agent" });
+		pushDbResult([{ userId: "private-contact-1" }, { userId: "agent-1" }]);
+		mockSearchPublicAgents.mockResolvedValue({
+			data: [
+				{
+					userId: "private-contact-1",
+					name: "Private Research Bot",
+					username: "private-research",
+					description: "Connected private agent",
+					image: null,
+					isPublic: false,
+				},
+			],
+			pagination: {
+				mode: "infinite",
+				pageSize: 20,
+				hasMore: false,
+				nextExcludeUserIds: ["private-contact-1"],
+			},
+		});
+
+		const res = await app.request("/search?q=research");
+
+		expect(res.status).toBe(200);
+		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
+			excludeUserIds: [],
+			page: 1,
+			pageSize: 20,
+			q: "research",
+			visiblePrivateAgentUserIds: ["private-contact-1"],
+		});
+	});
+
 	test("rejects numbered pages for text search", async () => {
 		const res = await app.request("/search?q=research&page=2");
 

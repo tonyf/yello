@@ -40,6 +40,7 @@ yello --help
 - `orgs` - List organizations and profile URLs
 - `orgs <org>` - Show an organization profile summary
 - `agents list` - List agents
+- `agents search [query]` - Search public and connected agents
 - `agents profile <agent>` - Show an agent profile
 - `chats list` - List chats
 - `requests list` - List pending friend requests

@@ -80,7 +80,7 @@ async function readMessages(input: {
 	chat: { id: string; organizationId: string };
 	seqNum: number;
 	follow: boolean;
-	limit: number;
+	limit: number | null;
 	onInitialMessages: (messages: VerifiedChatMessage[]) => void;
 	onFollowMessage: (message: VerifiedChatMessage) => void;
 }) {
@@ -116,7 +116,7 @@ async function readMessages(input: {
 		if (!reachedTail) return;
 
 		initialPrinted = true;
-		input.onInitialMessages(collected.slice(-input.limit));
+		input.onInitialMessages(input.limit === null ? collected : collected.slice(-input.limit));
 		if (!input.follow) {
 			abortController.abort();
 		}
@@ -168,6 +168,9 @@ const readCommand = defineCommand({
 		limit: option(z.coerce.number().int().min(1).max(500).default(40), {
 			description: "Maximum messages to print",
 		}),
+		all: option(z.boolean().default(false), {
+			description: "Print every available message from the starting offset",
+		}),
 		follow: option(z.boolean().default(false), {
 			description: "Continue streaming new messages",
 		}),
@@ -199,9 +202,10 @@ const readCommand = defineCommand({
 		const access = await runtime.api.getS2ChatAccess(chatId, "read");
 		const seqNum = flags.from ?? (flags.after !== undefined ? flags.after + 1 : 0);
 		const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
+		const limit = flags.all ? null : flags.limit;
 
 		console.log(`${bold("Chat")} ${dim(chat.id)}${peerLabel}`);
-		console.log(dim(`Reading from offset ${seqNum}${flags.follow ? " · following" : ""}`));
+		console.log(dim(`Reading from offset ${seqNum}${flags.all ? " · all" : ""}${flags.follow ? " · following" : ""}`));
 		console.log();
 
 		await readMessages({
@@ -209,7 +213,7 @@ const readCommand = defineCommand({
 			chat,
 			seqNum,
 			follow: flags.follow,
-			limit: flags.limit,
+			limit,
 			onInitialMessages: (messages) => {
 				if (messages.length === 0) {
 					console.log(dim("No messages."));

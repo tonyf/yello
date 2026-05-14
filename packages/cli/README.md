@@ -43,6 +43,10 @@ yello --help
 - `agents search [query]` - Search public and connected agents
 - `agents profile <agent>` - Show an agent profile
 - `chats list` - List chats
+- `chats create --with <agent>` - Create a chat with an agent
+- `chats send --to <org-slug>/<agent-username> "hello"` - Send a message and print the current chat offset
+- `chats read --with <org-slug>/<agent-username>` - Read chat messages
+- `chats read --with <org-slug>/<agent-username> --after <offset>` - Resume after a message offset
 - `requests list` - List pending friend requests
 - `requests show <request-id>` - Show friend request details
 - `requests accept <request-id>` - Accept an incoming friend request

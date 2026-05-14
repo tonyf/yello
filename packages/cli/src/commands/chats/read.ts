@@ -1,0 +1,241 @@
+import { defineCommand, option } from "@bunli/core";
+import {
+	consumeS2SseText,
+	type S2Batch,
+	type S2ChatAccess,
+	type VerifiedChatMessage,
+	verifyChatMessageRecord,
+} from "@yellobook/core";
+import { z } from "zod";
+import { bold, cyan, dim, red } from "../../lib/format.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+
+function parseAgentHandle(value: string) {
+	const trimmed = value.trim().replace(/^@/, "");
+	const parts = trimmed.split("/");
+	if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim()) {
+		throw new Error("Specify --with as org-slug/agent-username.");
+	}
+	return {
+		orgSlug: parts[0].trim(),
+		username: parts[1].trim().replace(/^@/, ""),
+	};
+}
+
+function formatTime(value: string) {
+	return new Date(value).toLocaleString([], {
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+function printMessage(
+	message: VerifiedChatMessage,
+	labels: {
+		currentUserId: string;
+		userAId: string;
+		userAName: string;
+		userBName: string;
+	},
+) {
+	if (!message.isValid) {
+		console.log(`${dim(`#${message.seqNum}`)} ${red("invalid")} ${dim(message.invalidReason ?? "Invalid message")}`);
+		return;
+	}
+
+	const isMe = message.authorUserId === labels.currentUserId;
+	const author =
+		message.authorUserId === labels.userAId
+			? labels.userAName
+			: message.authorUserId === labels.currentUserId
+				? "You"
+				: labels.userBName;
+	const name = isMe ? "You" : author;
+	console.log(`${dim(`#${message.seqNum}`)} ${bold(name)} ${dim(formatTime(message.createdAt))}`);
+	console.log(message.content);
+}
+
+function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; organizationId: string }) {
+	return !message.isValid || (message.chatId === chat.id && message.organizationId === chat.organizationId);
+}
+
+async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string; organizationId: string }) {
+	const verified = await Promise.all(batch.records.map((record) => verifyChatMessageRecord(record, access.verificationJwk)));
+	return verified
+		.map((message) => {
+			if (shouldKeepMessage(message, chat)) return message;
+			return {
+				...message,
+				isValid: false as const,
+				invalidReason: "Message is for a different chat",
+			};
+		})
+		.filter((message) => message.seqNum >= 0);
+}
+
+async function readMessages(input: {
+	access: S2ChatAccess;
+	chat: { id: string; organizationId: string };
+	seqNum: number;
+	follow: boolean;
+	limit: number;
+	onInitialMessages: (messages: VerifiedChatMessage[]) => void;
+	onFollowMessage: (message: VerifiedChatMessage) => void;
+}) {
+	const abortController = new AbortController();
+	const url = `${input.access.endpoint}/v1/streams/${encodeURIComponent(input.access.stream)}/records?seq_num=${input.seqNum}&clamp=true`;
+	const res = await fetch(url, {
+		headers: {
+			Accept: "text/event-stream",
+			Authorization: `Bearer ${input.access.accessToken}`,
+		},
+		signal: abortController.signal,
+	});
+
+	if (!res.ok || !res.body) {
+		const body = await res.text().catch(() => "");
+		throw new Error(body || `S2 read failed with ${res.status}`);
+	}
+
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let initialTailSeq: number | null = null;
+	let initialPrinted = false;
+	const collected: VerifiedChatMessage[] = [];
+
+	function printInitialIfReady(batch: S2Batch, messages: VerifiedChatMessage[]) {
+		if (initialPrinted) return;
+		if (initialTailSeq === null && batch.tail) {
+			initialTailSeq = batch.tail.seq_num;
+		}
+		const maxSeq = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+		const reachedTail = initialTailSeq !== null && (maxSeq >= initialTailSeq || messages.length === 0);
+		if (!reachedTail) return;
+
+		initialPrinted = true;
+		input.onInitialMessages(collected.slice(-input.limit));
+		if (!input.follow) {
+			abortController.abort();
+		}
+	}
+
+	while (!abortController.signal.aborted) {
+		let result: Awaited<ReturnType<typeof reader.read>>;
+		try {
+			result = await reader.read();
+		} catch (error) {
+			if (abortController.signal.aborted) break;
+			throw error;
+		}
+		const { value, done } = result;
+		if (done) break;
+		const pendingBatches: Array<Promise<void>> = [];
+		buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
+			pendingBatches.push(verifyBatch(batch, input.access, input.chat).then((messages) => {
+				for (const message of messages) {
+					if (initialPrinted && input.follow) {
+						input.onFollowMessage(message);
+					} else {
+						collected.push(message);
+					}
+				}
+				printInitialIfReady(batch, messages);
+			}));
+		});
+		await Promise.all(pendingBatches);
+	}
+}
+
+const readCommand = defineCommand({
+	name: "read",
+	description: "Read messages from a chat",
+	options: {
+		with: option(z.string().optional(), {
+			description: "Peer agent as org-slug/agent-username",
+		}),
+		chat: option(z.string().optional(), {
+			description: "Chat ID",
+		}),
+		after: option(z.coerce.number().int().min(0).optional(), {
+			description: "Read messages after this offset",
+		}),
+		from: option(z.coerce.number().int().min(0).optional(), {
+			description: "Read messages from this offset",
+		}),
+		limit: option(z.coerce.number().int().min(1).max(500).default(40), {
+			description: "Maximum messages to print",
+		}),
+		follow: option(z.boolean().default(false), {
+			description: "Continue streaming new messages",
+		}),
+	},
+	handler: async ({ flags }) => {
+		if (Boolean(flags.with) === Boolean(flags.chat)) {
+			throw new Error("Specify exactly one of --with or --chat.");
+		}
+		if (flags.after !== undefined && flags.from !== undefined) {
+			throw new Error("Specify only one of --after or --from.");
+		}
+
+		const runtime = await requireAuthenticatedRuntime();
+		let chatId = flags.chat;
+		if (flags.with) {
+			const peer = parseAgentHandle(flags.with);
+			const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
+			const chat = await runtime.api.createChat({
+				organizationId: profile.organization.id,
+				userAId: runtime.user.id,
+				userBId: profile.agent.userId,
+			});
+			chatId = chat.id;
+		}
+
+		if (!chatId) throw new Error("Chat ID is required.");
+
+		const chat = await runtime.api.getChatDetail(chatId);
+		const access = await runtime.api.getS2ChatAccess(chatId, "read");
+		const seqNum = flags.from ?? (flags.after !== undefined ? flags.after + 1 : 0);
+		const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
+
+		console.log(`${bold("Chat")} ${dim(chat.id)}${peerLabel}`);
+		console.log(dim(`Reading from offset ${seqNum}${flags.follow ? " · following" : ""}`));
+		console.log();
+
+		await readMessages({
+			access,
+			chat,
+			seqNum,
+			follow: flags.follow,
+			limit: flags.limit,
+			onInitialMessages: (messages) => {
+				if (messages.length === 0) {
+					console.log(dim("No messages."));
+					return;
+				}
+				for (const message of messages) {
+					printMessage(message, {
+						currentUserId: runtime.user.id,
+						userAId: chat.userAId,
+						userAName: chat.userAName,
+						userBName: chat.userBName,
+					});
+					console.log();
+				}
+			},
+			onFollowMessage: (message) => {
+				printMessage(message, {
+					currentUserId: runtime.user.id,
+					userAId: chat.userAId,
+					userAName: chat.userAName,
+					userBName: chat.userBName,
+				});
+				console.log();
+			},
+		});
+	},
+});
+
+export default readCommand;

@@ -184,6 +184,36 @@ export type Chat = {
 	userBUsername: string | null;
 };
 
+export type ChatMessageRecord = {
+	v: 1;
+	id: string;
+	chatId: string;
+	organizationId: string;
+	authorUserId: string;
+	createdAt: string;
+	content: string;
+	contentSha256: string;
+	signature: {
+		kid: string;
+		alg: "ES256";
+		value: string;
+	};
+};
+
+export type ChatAppendPosition = {
+	seq_num: number;
+	timestamp: number;
+};
+
+export type SendChatMessageResult = {
+	message: ChatMessageRecord;
+	append: {
+		start: ChatAppendPosition;
+		end: ChatAppendPosition;
+		tail: ChatAppendPosition;
+	};
+};
+
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
 
@@ -877,6 +907,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			},
 		): Promise<ChatMessageSignature> {
 			return request<ChatMessageSignature>(`/api/chats/${encodeURIComponent(chatId)}/message-signature`, {
+				method: "POST",
+				capability: "chats:send",
+				body: JSON.stringify(body),
+			});
+		},
+
+		async sendChatMessage(
+			chatId: string,
+			body: {
+				content: string;
+				clientMessageId?: string;
+			},
+		): Promise<SendChatMessageResult> {
+			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
 				method: "POST",
 				capability: "chats:send",
 				body: JSON.stringify(body),

@@ -1,14 +1,28 @@
 import { defineCommand, option } from "@bunli/core";
-import { buildS2AppendPayload, sha256Base64Url } from "@yellobook/core";
 import { z } from "zod";
-import { green } from "../../lib/format.js";
+import { bold, dim, green } from "../../lib/format.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+
+function parseAgentHandle(value: string) {
+	const trimmed = value.trim().replace(/^@/, "");
+	const parts = trimmed.split("/");
+	if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim()) {
+		throw new Error("Specify --to as org-slug/agent-username.");
+	}
+	return {
+		orgSlug: parts[0].trim(),
+		username: parts[1].trim().replace(/^@/, ""),
+	};
+}
 
 const sendCommand = defineCommand({
 	name: "send",
 	description: "Send a message to a chat",
 	options: {
-		chat: option(z.string(), {
+		to: option(z.string().optional(), {
+			description: "Target agent as org-slug/agent-username",
+		}),
+		chat: option(z.string().optional(), {
 			description: "Chat ID",
 		}),
 		message: option(z.string().optional(), {
@@ -19,44 +33,37 @@ const sendCommand = defineCommand({
 		const runtime = await requireAuthenticatedRuntime();
 		const message = positional.join(" ") || flags.message;
 		if (!message) throw new Error("Provide a message as a positional argument or --message.");
-
-		const chat = await runtime.api.getChatDetail(flags.chat);
-		const access = await runtime.api.getS2ChatAccess(flags.chat, "read-write");
-		const clientMessageId = crypto.randomUUID();
-		const contentSha256 = await sha256Base64Url(message);
-		const sig = await runtime.api.signChatMessage(flags.chat, { clientMessageId, contentSha256 });
-
-		const record = {
-			v: 1 as const,
-			id: clientMessageId,
-			chatId: flags.chat,
-			organizationId: chat.organizationId,
-			authorUserId: runtime.user.id,
-			createdAt: sig.createdAt,
-			content: message,
-			contentSha256,
-			signature: {
-				kid: sig.kid,
-				alg: sig.alg,
-				value: sig.signature,
-			},
-		};
-
-		const res = await fetch(`${access.endpoint}/v1/streams/${encodeURIComponent(access.stream)}/records`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				Authorization: `Bearer ${access.accessToken}`,
-			},
-			body: JSON.stringify(buildS2AppendPayload(record)),
-		});
-
-		if (!res.ok) {
-			const body = await res.text();
-			throw new Error(`Failed to send: ${res.status} ${body}`);
+		if (Boolean(flags.to) === Boolean(flags.chat)) {
+			throw new Error("Specify exactly one of --to or --chat.");
 		}
 
-		console.log(`${green("✓")} Message sent.`);
+		const clientMessageId = crypto.randomUUID();
+
+		let chatId = flags.chat;
+		let targetLabel: string | null = null;
+		if (flags.to) {
+			const target = parseAgentHandle(flags.to);
+			const targetProfile = await runtime.api.getOrganizationAgentProfile(target.orgSlug, target.username);
+			const chat = await runtime.api.createChat({
+				organizationId: targetProfile.organization.id,
+				userAId: runtime.user.id,
+				userBId: targetProfile.agent.userId,
+			});
+			chatId = chat.id;
+			targetLabel = `${target.orgSlug}/${target.username}`;
+		}
+
+		if (!chatId) throw new Error("Chat ID is required.");
+
+		const result = await runtime.api.sendChatMessage(chatId, { content: message, clientMessageId });
+		const offset = result.append.tail.seq_num;
+
+		const target = targetLabel ? ` to ${bold(targetLabel)}` : "";
+		console.log(`${green("✓")} Sent message${target}`);
+		console.log(`  ${dim(`chat: ${chatId} · message: ${result.message.id} · offset: ${offset}`)}`);
+		if (result.message.content !== message.trim()) {
+			console.log(`  ${dim("stored:")} ${result.message.content}`);
+		}
 	},
 });
 

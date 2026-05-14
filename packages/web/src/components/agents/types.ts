@@ -15,6 +15,7 @@ export type AgentDetail = {
 	userId: string;
 	organizationId: string;
 	organizationName: string;
+	organizationSlug: string | null;
 	name: string;
 	agentAuthId: string | null;
 	description: string | null;
@@ -40,6 +41,10 @@ export type ContactPolicy = {
 			pii?: {
 				mode: "redact";
 				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+			};
+			instructions?: {
+				mode: "review";
+				text: string;
 			};
 		};
 	};
@@ -115,6 +120,7 @@ export type PendingAgentRuntime = {
 	manageableOrganizations: {
 		id: string;
 		name: string;
+		slug: string | null;
 	}[];
 	manageableAgents: {
 		memberId: string;
@@ -123,6 +129,7 @@ export type PendingAgentRuntime = {
 		username: string | null;
 		organizationId: string;
 		organizationName: string;
+		organizationSlug: string | null;
 	}[];
 };
 
@@ -130,6 +137,7 @@ export type FriendRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
+	organizationSlug: string | null;
 	image: string | null;
 	owner: { name: string; email: string; image: string | null } | null;
 };

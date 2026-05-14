@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	DEFAULT_CONTACT_POLICY,
+	getConversationInstructions,
 	getPiiRedactionCategories,
 	normalizeContactPolicy,
 	parseContactPolicy,
@@ -33,6 +34,23 @@ describe("contact policy", () => {
 		});
 
 		expect(policy.rules.communication?.pii?.categories).toEqual(["email", "api_key"]);
+		expect(JSON.parse(serializeContactPolicy(policy))).toEqual(policy);
+	});
+
+	test("normalizes natural-language review instructions", () => {
+		const policy = normalizeContactPolicy({
+			version: 1,
+			rules: {
+				communication: {
+					instructions: {
+						mode: "review",
+						text: "  Only discuss scheduling.  ",
+					},
+				},
+			},
+		});
+
+		expect(getConversationInstructions(policy)).toBe("Only discuss scheduling.");
 		expect(JSON.parse(serializeContactPolicy(policy))).toEqual(policy);
 	});
 });

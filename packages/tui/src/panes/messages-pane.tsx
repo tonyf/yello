@@ -5,7 +5,6 @@ import {
 	consumeS2SseText,
 	type S2Batch,
 	type S2ChatAccess,
-	sha256Base64Url,
 	type VerifiedChatMessage,
 	verifyChatMessageRecord,
 } from "@yellobook/core";
@@ -167,12 +166,11 @@ export function MessagesPane({
 
 		try {
 			const clientMessageId = crypto.randomUUID();
-			const contentSha256 = await sha256Base64Url(trimmed);
-
 			const sig = await api.signChatMessage(chat.id, {
 				clientMessageId,
-				contentSha256,
+				content: trimmed,
 			});
+			const storedContent = sig.sanitizedContent.trim();
 
 			const record: ChatMessageRecordV1 = {
 				v: 1,
@@ -181,8 +179,8 @@ export function MessagesPane({
 				organizationId: chat.organizationId,
 				authorUserId: myUserId,
 				createdAt: sig.createdAt,
-				content: trimmed,
-				contentSha256,
+				content: storedContent,
+				contentSha256: sig.contentSha256,
 				signature: {
 					kid: sig.kid,
 					alg: sig.alg,

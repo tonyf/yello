@@ -4,9 +4,9 @@ import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
+import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import { CreateFriendRequestBody, ListFriendRequestsQuery } from "@/schemas/friend-requests";
@@ -34,6 +34,14 @@ async function getRecipientOrganizationId(agentUserId: string) {
 		.where(and(eq(schema.member.userId, agentUserId), eq(schema.member.role, "agent")));
 
 	return membership?.organizationId ?? null;
+}
+
+async function readOptionalPolicyBody(c: { req: { json: () => Promise<unknown> } }) {
+	const body = await c.req.json().catch(() => ({}));
+	if (body && typeof body === "object" && !Array.isArray(body) && "policy" in body) {
+		return (body as { policy?: unknown }).policy;
+	}
+	return undefined;
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -73,7 +81,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const directionFilter =
 			direction === "outgoing"
-				? and(eq(schema.friendRequest.organizationId, orgId), inArray(schema.friendRequest.fromAgentUserId, agentIds))
+				? and(
+						eq(schema.friendRequest.organizationId, orgId),
+						inArray(schema.friendRequest.fromAgentUserId, agentIds),
+					)
 				: and(
 						inArray(schema.friendRequest.toAgentUserId, agentIds),
 						inArray(schema.friendRequest.status, visibleIncomingStatuses),
@@ -109,6 +120,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				: Array.from(new Set(requests.map((r) => r.fromAgentUserId)));
 
 		const ownerMap = await resolveAgentOwners(peerAgentIds);
+		const requestAgentIds = Array.from(
+			new Set(requests.flatMap((request) => [request.fromAgentUserId, request.toAgentUserId])),
+		);
+		const agentOrgRows =
+			requestAgentIds.length > 0
+				? await db
+						.select({
+							userId: schema.member.userId,
+							slug: schema.organization.slug,
+						})
+						.from(schema.member)
+						.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
+						.where(and(inArray(schema.member.userId, requestAgentIds), eq(schema.member.role, "agent")))
+				: [];
+		const agentOrgSlugs = new Map(agentOrgRows.map((row) => [row.userId, row.slug]));
 
 		return c.json(
 			requests.map((r) => ({
@@ -119,6 +145,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					name: r.fromAgentName,
 					username: r.fromAgentUsername,
 					image: r.fromAgentImage,
+					organizationSlug: agentOrgSlugs.get(r.fromAgentUserId) ?? null,
 					owner: direction === "incoming" ? (ownerMap[r.fromAgentUserId] ?? null) : null,
 				},
 				toAgent: {
@@ -126,6 +153,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					name: r.toAgentName,
 					username: r.toAgentUsername,
 					image: r.toAgentImage,
+					organizationSlug: agentOrgSlugs.get(r.toAgentUserId) ?? null,
 					owner: direction === "outgoing" ? (ownerMap[r.toAgentUserId] ?? null) : null,
 				},
 				reason: r.reason,
@@ -141,11 +169,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/", sValidator("json", CreateFriendRequestBody, validationHook), async (c) => {
 		const body = c.req.valid("json");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:request")) {
-			return c.json({ error: "Agent runtime requires contacts:request" }, 403);
-		}
+		const capabilityError = requireAgentCapability(c, "contacts:request");
+		if (capabilityError) return capabilityError;
 
-		const fromAgentUserId = body.fromAgentUserId ?? caller.id;
+		const fromAgentUserId = caller.id;
+		if (body.fromAgentUserId && body.fromAgentUserId !== caller.id) {
+			return c.json({ error: "Agent tokens can only create requests as the authenticated agent" }, 403);
+		}
 		if (fromAgentUserId === body.toAgentUserId) {
 			return c.json({ error: "Cannot send a friend request to yourself" }, 400);
 		}
@@ -173,12 +203,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!fromAgentMembership) {
 			return c.json({ error: "The requesting agent must belong to this organization" }, 400);
-		}
-
-		if (fromAgentUserId !== caller.id) {
-			if (!(await getOrgAdminMembership(caller.id, body.organizationId))) {
-				return c.json({ error: "Only org admins can create requests on behalf of another agent" }, 403);
-			}
 		}
 
 		const existingRequests = await db
@@ -263,6 +287,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/:id/approve-send", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
+		const policy = await readOptionalPolicyBody(c);
 		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
@@ -282,9 +307,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const now = new Date();
+		const serializedPolicy = policy === undefined ? request.permissions : serializeContactPolicy(policy);
 		await db
 			.update(schema.friendRequest)
-			.set({ status: "pending", sendApprovedByUserId: caller.id, sendApprovedAt: now })
+			.set({
+				status: "pending",
+				permissions: serializedPolicy,
+				sendApprovedByUserId: caller.id,
+				sendApprovedAt: now,
+			})
 			.where(eq(schema.friendRequest.id, requestId));
 
 		return c.json({ approved: true });
@@ -325,6 +356,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/:id/accept", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
+		const policy = await readOptionalPolicyBody(c);
 		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
@@ -354,6 +386,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.set({ status: "accepted", respondedAt: new Date() })
 			.where(eq(schema.friendRequest.id, requestId));
 
+		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
+		const recipientOutboundPolicy = serializeContactPolicy(policy);
+
 		await db
 			.insert(schema.agentContact)
 			.values({
@@ -361,7 +396,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				organizationId: request.organizationId,
 				agentUserId: request.toAgentUserId,
 				contactUserId: request.fromAgentUserId,
-				policy: request.permissions,
+				policy: recipientOutboundPolicy,
 				createdAt: new Date(),
 			})
 			.onConflictDoNothing();
@@ -373,7 +408,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				organizationId: request.organizationId,
 				agentUserId: request.fromAgentUserId,
 				contactUserId: request.toAgentUserId,
-				policy: request.permissions,
+				policy: sourceOutboundPolicy,
 				createdAt: new Date(),
 			})
 			.onConflictDoNothing();

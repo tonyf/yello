@@ -4,9 +4,13 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { getPiiRedactionCategories, parseContactPolicy } from "@/lib/contact-policy";
-import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
+import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
+import { parseContactPolicy } from "@/lib/contact-policy";
+import {
+	applyOutboundConversationPolicy,
+	ConversationPolicyRejectedError,
+	ConversationPolicyUnavailableError,
+} from "@/lib/conversation-policy";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import {
 	appendChatMessage,
@@ -94,11 +98,50 @@ async function getContactMessageRedactionCategories(
 	authorUserId: string,
 	recipientUserId: string,
 ) {
-	const policy = await getDirectionalContactPolicy(organizationId, recipientUserId, authorUserId);
+	const policy = await getDirectionalContactPolicy(organizationId, authorUserId, recipientUserId);
 	if (!policy) {
 		return undefined;
 	}
-	return getPiiRedactionCategories(policy);
+	return policy;
+}
+
+async function prepareOutboundMessage(input: {
+	organizationId: string;
+	authorUserId: string;
+	recipientUserId: string;
+	content: string;
+}) {
+	const policy = await getContactMessageRedactionCategories(
+		input.organizationId,
+		input.authorUserId,
+		input.recipientUserId,
+	);
+	const { sanitizedContent } = await applyOutboundConversationPolicy(input.content, policy ?? null);
+	const storedContent = sanitizedContent.trim();
+	if (!storedContent) {
+		throw new EmptySanitizedMessageError();
+	}
+	return storedContent;
+}
+
+class EmptySanitizedMessageError extends Error {
+	constructor() {
+		super("Message content is empty after sanitization");
+		this.name = "EmptySanitizedMessageError";
+	}
+}
+
+function conversationPolicyErrorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
+	if (error instanceof EmptySanitizedMessageError) {
+		return c.json({ error: error.message }, 400);
+	}
+	if (error instanceof ConversationPolicyRejectedError) {
+		return c.json({ error: error.message }, 403);
+	}
+	if (error instanceof ConversationPolicyUnavailableError) {
+		return c.json({ error: error.message }, 503);
+	}
+	return null;
 }
 
 async function getChatDetail(chatId: string) {
@@ -202,6 +245,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		]);
 
 		if (!userAMembership || !userBMembership) {
+			const capabilityError = requireAgentCapability(c, "chats:create");
+			if (capabilityError) return capabilityError;
+
 			const otherUserId = caller.id === userAId ? userBId : caller.id === userBId ? userAId : null;
 			if (otherUserId) {
 				if (!(await getDirectionalContactPolicy(orgId, otherUserId, caller.id))) {
@@ -239,8 +285,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!agentSessionHasCapability(c.get("agentSession"), "chats:read")) {
 				return c.json(capabilityError("chats:read"), 403);
 			}
-			if (mode === "read-write" && !agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
-				return c.json(capabilityError("chats:send"), 403);
+			if (mode === "read-write") {
+				const agentCapabilityError = requireAgentCapability(c, "chats:send");
+				if (agentCapabilityError) return agentCapabilityError;
 			}
 			const chat = await getChatDetail(chatId);
 
@@ -278,11 +325,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", ChatMessageSignatureBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { clientMessageId, contentSha256 } = c.req.valid("json");
+			const { clientMessageId, content } = c.req.valid("json");
 			const caller = c.get("user");
-			if (!agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
+			const agentCapabilityError = requireAgentCapability(c, "chats:send");
+			if (agentCapabilityError) return agentCapabilityError;
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
@@ -294,6 +340,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			try {
+				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const storedContent = await prepareOutboundMessage({
+					organizationId: chat.organizationId,
+					authorUserId: caller.id,
+					recipientUserId,
+					content: content.trim(),
+				});
+				const contentSha256 = await sha256Base64Url(storedContent);
 				const signature = await signChatMessage({
 					organizationId: chat.organizationId,
 					chatId: chat.id,
@@ -301,8 +355,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					clientMessageId,
 					contentSha256,
 				});
-				return c.json(signature);
+				return c.json({ ...signature, contentSha256, sanitizedContent: storedContent });
 			} catch (error) {
+				const policyResponse = conversationPolicyErrorResponse(c, error);
+				if (policyResponse) return policyResponse;
 				return c.json({ error: error instanceof Error ? error.message : "Failed to sign chat message" }, 503);
 			}
 		},
@@ -316,9 +372,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { content, clientMessageId } = c.req.valid("json");
 			const caller = c.get("user");
-			if (!agentSessionHasCapability(c.get("agentSession"), "chats:send")) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
+			const agentCapabilityError = requireAgentCapability(c, "chats:send");
+			if (agentCapabilityError) return agentCapabilityError;
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
@@ -336,16 +391,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
-				const redactionCategories = await getContactMessageRedactionCategories(
-					chat.organizationId,
-					caller.id,
+				const storedContent = await prepareOutboundMessage({
+					organizationId: chat.organizationId,
+					authorUserId: caller.id,
 					recipientUserId,
-				);
-				const { sanitizedContent } = await sanitizeChatMessageContent(trimmedContent, redactionCategories);
-				const storedContent = sanitizedContent.trim();
-				if (!storedContent) {
-					return c.json({ error: "Message content is empty after sanitization" }, 400);
-				}
+					content: trimmedContent,
+				});
 
 				const id = clientMessageId ?? crypto.randomUUID();
 				const contentSha256 = await sha256Base64Url(storedContent);
@@ -384,6 +435,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					201,
 				);
 			} catch (error) {
+				const policyResponse = conversationPolicyErrorResponse(c, error);
+				if (policyResponse) return policyResponse;
 				return c.json({ error: error instanceof Error ? error.message : "Failed to send chat message" }, 503);
 			}
 		},

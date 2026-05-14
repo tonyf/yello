@@ -19,6 +19,8 @@ export type ChatMessageSignature = {
 	kid: string;
 	alg: "ES256";
 	signature: string;
+	contentSha256: string;
+	sanitizedContent: string;
 };
 
 export type ChatMessageRecordV1 = {

@@ -129,6 +129,10 @@ export type ContactPolicy = {
 				mode: "redact";
 				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
 			};
+			instructions?: {
+				mode: "review";
+				text: string;
+			};
 		};
 	};
 };
@@ -282,6 +286,8 @@ export type ChatMessageSignature = {
 	kid: string;
 	alg: "ES256";
 	signature: string;
+	contentSha256: string;
+	sanitizedContent: string;
 };
 
 export type DeviceCodeResponse = {
@@ -827,10 +833,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async acceptFriendRequest(requestId: string): Promise<{ accepted: true }> {
+		async acceptFriendRequest(requestId: string, body: { policy?: ContactPolicy } = {}): Promise<{ accepted: true }> {
 			return request<{ accepted: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/accept`, {
 				method: "POST",
 				capability: "contacts:approve",
+				body: JSON.stringify(body),
 			});
 		},
 
@@ -841,10 +848,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async approveFriendRequestSend(requestId: string): Promise<{ approved: true }> {
+		async approveFriendRequestSend(
+			requestId: string,
+			body: { policy?: ContactPolicy } = {},
+		): Promise<{ approved: true }> {
 			return request<{ approved: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/approve-send`, {
 				method: "POST",
 				capability: "contacts:approve",
+				body: JSON.stringify(body),
 			});
 		},
 
@@ -931,7 +942,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			chatId: string,
 			body: {
 				clientMessageId: string;
-				contentSha256: string;
+				content: string;
 			},
 		): Promise<ChatMessageSignature> {
 			return request<ChatMessageSignature>(`/api/chats/${encodeURIComponent(chatId)}/message-signature`, {

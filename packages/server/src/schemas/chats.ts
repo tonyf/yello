@@ -26,7 +26,7 @@ export const S2ChatAccessBody = v.object({
 
 export const ChatMessageSignatureBody = v.object({
 	clientMessageId: v.pipe(v.string(), v.nonEmpty("clientMessageId is required"), v.maxLength(128)),
-	contentSha256: v.pipe(v.string(), v.nonEmpty("contentSha256 is required"), v.maxLength(128)),
+	content: v.pipe(v.string(), v.nonEmpty("content is required")),
 });
 
 export const CreateChatMessageBody = v.object({

@@ -12,6 +12,10 @@ export type ContactPolicy = {
 				mode: "redact";
 				categories: PiiCategory[];
 			};
+			instructions?: {
+				mode: "review";
+				text: string;
+			};
 		};
 	};
 };
@@ -58,30 +62,39 @@ export function normalizeContactPolicy(value: unknown): ContactPolicy {
 	const rules = isRecord(value.rules) ? value.rules : {};
 	const communication = isRecord(rules.communication) ? rules.communication : undefined;
 	const pii = communication && isRecord(communication.pii) ? communication.pii : undefined;
+	const instructions = communication && isRecord(communication.instructions) ? communication.instructions : undefined;
 
-	if (!pii) {
+	const communicationRules: NonNullable<ContactPolicy["rules"]["communication"]> = {};
+
+	if (pii) {
+		const categories = Array.isArray(pii.categories)
+			? Array.from(
+					new Set(
+						pii.categories.filter((category): category is PiiCategory => piiCategorySet.has(String(category))),
+					),
+				)
+			: DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
+
+		if (pii.mode === "redact" && categories && categories.length > 0) {
+			communicationRules.pii = {
+				mode: "redact",
+				categories,
+			};
+		}
+	}
+
+	if (instructions?.mode === "review" && typeof instructions.text === "string") {
+		const text = instructions.text.trim();
+		if (text) {
+			communicationRules.instructions = { mode: "review", text: text.slice(0, 4000) };
+		}
+	}
+
+	if (!communicationRules.pii && !communicationRules.instructions) {
 		return { version: CONTACT_POLICY_VERSION, rules: {} };
 	}
 
-	const categories = Array.isArray(pii.categories)
-		? Array.from(new Set(pii.categories.filter((category): category is PiiCategory => piiCategorySet.has(String(category)))))
-		: DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
-
-	if (pii.mode !== "redact" || !categories || categories.length === 0) {
-		return { version: CONTACT_POLICY_VERSION, rules: {} };
-	}
-
-	return {
-		version: CONTACT_POLICY_VERSION,
-		rules: {
-			communication: {
-				pii: {
-					mode: "redact",
-					categories,
-				},
-			},
-		},
-	};
+	return { version: CONTACT_POLICY_VERSION, rules: { communication: communicationRules } };
 }
 
 export function getPiiRedactionCategories(policy: ContactPolicy): PiiCategory[] {
@@ -90,4 +103,12 @@ export function getPiiRedactionCategories(policy: ContactPolicy): PiiCategory[] 
 		return [];
 	}
 	return pii.categories;
+}
+
+export function getConversationInstructions(policy: ContactPolicy): string | null {
+	const instructions = policy.rules.communication?.instructions;
+	if (!instructions || instructions.mode !== "review") {
+		return null;
+	}
+	return instructions.text.trim() || null;
 }

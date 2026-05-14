@@ -8,6 +8,7 @@ import {
 	type Chat,
 	type ChatPresence,
 	type ChatPresenceState,
+	type ContactPolicy,
 	type EnrollmentKey,
 	type FriendRequest,
 	type PendingAgentRuntime,
@@ -618,7 +619,7 @@ export function useClearChatPresence(chatId: string | undefined) {
 
 export function useSignChatMessage(chatId: string) {
 	return useMutation({
-		mutationFn: async (body: { clientMessageId: string; contentSha256: string }) => {
+		mutationFn: async (body: { clientMessageId: string; content: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/message-signature`, {
 				method: "POST",
 				credentials: "include",
@@ -673,10 +674,12 @@ export function useFriendRequests(orgId: string | undefined, direction: "incomin
 export function useAcceptFriendRequest(orgId: string) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (requestId: string) => {
+		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
 			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/accept`, {
 				method: "POST",
 				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ policy }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -694,10 +697,12 @@ export function useAcceptFriendRequest(orgId: string) {
 export function useApproveFriendRequestSend(orgId: string) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (requestId: string) => {
+		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
 			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/approve-send`, {
 				method: "POST",
 				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ policy }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));

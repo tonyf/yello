@@ -71,6 +71,7 @@ vi.mock("dotenv/config", () => ({}));
 
 vi.mock("@/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
+	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
 		async (
 			c: {
@@ -429,29 +430,59 @@ describe("POST /:chatId/message-signature", () => {
 
 		const res = await jsonPost("/chat-1/message-signature", {
 			clientMessageId: "message-1",
-			contentSha256: "hash",
+			content: "hello",
 		});
 
 		expect(res.status).toBe(403);
 		expect(mockSignChatMessage).not.toHaveBeenCalled();
 	});
 
-	test("participants can sign messages", async () => {
+	test("rejects hash-only signature requests", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
 
 		const res = await jsonPost("/chat-1/message-signature", {
 			clientMessageId: "message-1",
 			contentSha256: "hash",
 		});
 
+		expect(res.status).toBe(400);
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("participants can sign sanitized messages", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockSanitizeChatMessageContent.mockResolvedValue({
+			sanitizedContent: "Call me at [redacted phone]",
+			redactionsApplied: true,
+		});
+		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+				},
+			],
+		);
+
+		const res = await jsonPost("/chat-1/message-signature", {
+			clientMessageId: "message-1",
+			content: "Call me at 212-555-1212",
+		});
+
 		expect(res.status).toBe(200);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
+		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			clientMessageId: "message-1",
-			contentSha256: "hash",
+			contentSha256: "hash-sanitized",
+		});
+		expect(await res.json()).toMatchObject({
+			contentSha256: "hash-sanitized",
+			sanitizedContent: "Call me at [redacted phone]",
 		});
 	});
 });
@@ -464,14 +495,14 @@ describe("POST /:chatId/messages", () => {
 			redactionsApplied: true,
 		});
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
-		pushDbResult([
-			chatRow,
-		], [
-			{
-				policy:
-					'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
-			},
-		]);
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+				},
+			],
+		);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "Call me at 212-555-1212",
@@ -542,6 +573,30 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(400);
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("fails closed when natural-language policy review is unavailable", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		const previousApiKey = process.env.OPENAI_API_KEY;
+		delete process.env.OPENAI_API_KEY;
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					policy:
+						'{"version":1,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
+				},
+			],
+		);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello",
+		});
+
+		if (previousApiKey) process.env.OPENAI_API_KEY = previousApiKey;
+		expect(res.status).toBe(503);
 		expect(mockSignChatMessage).not.toHaveBeenCalled();
 		expect(mockAppendChatMessage).not.toHaveBeenCalled();
 	});

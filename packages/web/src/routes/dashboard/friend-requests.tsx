@@ -11,15 +11,26 @@ import {
 	XIcon,
 } from "lucide-react";
 import { useState } from "react";
-import type { FriendRequest } from "@/components/agents/types";
+import { AgentHandle } from "@/components/agents/agent-handle";
+import type { ContactPolicy, FriendRequest } from "@/components/agents/types";
 import { DATE_FORMAT } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -33,6 +44,16 @@ import {
 export const Route = createFileRoute("/dashboard/friend-requests")({
 	component: FriendRequestsPage,
 });
+
+type PiiCategory = NonNullable<NonNullable<ContactPolicy["rules"]["communication"]>["pii"]>["categories"][number];
+
+const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
+	{ value: "email", label: "Email" },
+	{ value: "phone", label: "Phone" },
+	{ value: "ssn", label: "SSN" },
+	{ value: "credit_card", label: "Credit card" },
+	{ value: "api_key", label: "API key" },
+];
 
 function FriendRequestsPage() {
 	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
@@ -237,10 +258,14 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 	const rejectMutation = useRejectFriendRequest(orgId);
 	const approveSendMutation = useApproveFriendRequestSend(orgId);
 	const denySendMutation = useDenyFriendRequestSend(orgId);
+	const [ruleAction, setRuleAction] = useState<"accept" | "approve-send" | null>(null);
 	const isPending = request.status === "pending";
 	const isPendingApproval = request.status === "pending_approval";
 	const isMutating =
-		acceptMutation.isPending || rejectMutation.isPending || approveSendMutation.isPending || denySendMutation.isPending;
+		acceptMutation.isPending ||
+		rejectMutation.isPending ||
+		approveSendMutation.isPending ||
+		denySendMutation.isPending;
 	const isOutgoing = request.direction === "outgoing";
 
 	const primaryAgent = isOutgoing ? request.toAgent : request.fromAgent;
@@ -262,7 +287,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							<span className="font-medium truncate">{primaryAgent.name}</span>
 							{primaryAgent.username && (
 								<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-									@{primaryAgent.username}
+									<AgentHandle orgSlug={primaryAgent.organizationSlug} username={primaryAgent.username} />
 								</code>
 							)}
 							<StatusBadge status={request.status} />
@@ -290,7 +315,10 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 									<>
 										{" "}
 										<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
-											@{secondaryAgent.username}
+											<AgentHandle
+												orgSlug={secondaryAgent.organizationSlug}
+												username={secondaryAgent.username}
+											/>
 										</code>
 									</>
 								)}
@@ -336,7 +364,11 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							{request.respondedAt && (
 								<>
 									{" · "}
-									{request.status === "accepted" ? "Accepted" : request.status === "denied" ? "Denied" : "Rejected"}{" "}
+									{request.status === "accepted"
+										? "Accepted"
+										: request.status === "denied"
+											? "Denied"
+											: "Rejected"}{" "}
 									{new Date(request.respondedAt).toLocaleDateString(undefined, DATE_FORMAT)}
 								</>
 							)}
@@ -346,12 +378,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 
 				{isPending && isAdmin && !isOutgoing && (
 					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
-						<Button
-							size="sm"
-							variant="default"
-							disabled={isMutating}
-							onClick={() => acceptMutation.mutate(request.id)}
-						>
+						<Button size="sm" variant="default" disabled={isMutating} onClick={() => setRuleAction("accept")}>
 							{acceptMutation.isPending ? (
 								<LoaderIcon className="size-3.5 animate-spin" />
 							) : (
@@ -381,7 +408,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							size="sm"
 							variant="default"
 							disabled={isMutating}
-							onClick={() => approveSendMutation.mutate(request.id)}
+							onClick={() => setRuleAction("approve-send")}
 						>
 							{approveSendMutation.isPending ? (
 								<LoaderIcon className="size-3.5 animate-spin" />
@@ -414,7 +441,144 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 					</div>
 				)}
 			</CardContent>
+			<RuleDefinitionDialog
+				open={ruleAction !== null}
+				action={ruleAction}
+				request={request}
+				isPending={isMutating}
+				onOpenChange={(open) => {
+					if (!open) setRuleAction(null);
+				}}
+				onSubmit={(policy) => {
+					if (ruleAction === "accept") {
+						acceptMutation.mutate({ requestId: request.id, policy }, { onSuccess: () => setRuleAction(null) });
+					}
+					if (ruleAction === "approve-send") {
+						approveSendMutation.mutate(
+							{ requestId: request.id, policy },
+							{ onSuccess: () => setRuleAction(null) },
+						);
+					}
+				}}
+			/>
 		</Card>
+	);
+}
+
+function RuleDefinitionDialog({
+	open,
+	action,
+	request,
+	isPending,
+	onOpenChange,
+	onSubmit,
+}: {
+	open: boolean;
+	action: "accept" | "approve-send" | null;
+	request: FriendRequest;
+	isPending: boolean;
+	onOpenChange: (open: boolean) => void;
+	onSubmit: (policy: ContactPolicy) => void;
+}) {
+	const initialCategories =
+		request.policy.rules.communication?.pii?.categories ?? PII_CATEGORY_OPTIONS.map((o) => o.value);
+	const initialInstructions = request.policy.rules.communication?.instructions?.text ?? "";
+	const [categories, setCategories] = useState<PiiCategory[]>(initialCategories);
+	const [instructions, setInstructions] = useState(initialInstructions);
+
+	function toggleCategory(category: PiiCategory, checked: boolean) {
+		setCategories((current) =>
+			checked ? Array.from(new Set([...current, category])) : current.filter((value) => value !== category),
+		);
+	}
+
+	function buildPolicy(): ContactPolicy {
+		const trimmedInstructions = instructions.trim();
+		return {
+			version: 1,
+			rules: {
+				communication: {
+					...(categories.length > 0
+						? {
+								pii: {
+									mode: "redact" as const,
+									categories,
+								},
+							}
+						: {}),
+					...(trimmedInstructions
+						? {
+								instructions: {
+									mode: "review" as const,
+									text: trimmedInstructions,
+								},
+							}
+						: {}),
+				},
+			},
+		};
+	}
+
+	const title = action === "approve-send" ? "Approve outbound request" : "Accept friend request";
+	const description =
+		action === "approve-send"
+			? `Rules for messages ${request.fromAgent.name} sends to ${request.toAgent.name}.`
+			: `Rules for messages ${request.toAgent.name} sends to ${request.fromAgent.name}.`;
+
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent className="sm:max-w-lg">
+				<DialogHeader>
+					<DialogTitle>{title}</DialogTitle>
+					<DialogDescription>{description}</DialogDescription>
+				</DialogHeader>
+				<div className="grid gap-4">
+					<div className="grid gap-2">
+						<Label>Redact before sending</Label>
+						<div className="grid grid-cols-2 gap-2">
+							{PII_CATEGORY_OPTIONS.map((option) => {
+								const checkboxId = `${request.id}-${option.value}`;
+								return (
+									<div
+										key={option.value}
+										className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+									>
+										<Checkbox
+											id={checkboxId}
+											checked={categories.includes(option.value)}
+											onCheckedChange={(checked) => toggleCategory(option.value, checked === true)}
+										/>
+										<Label htmlFor={checkboxId} className="cursor-pointer text-sm">
+											{option.label}
+										</Label>
+									</div>
+								);
+							})}
+						</div>
+					</div>
+					<div className="grid gap-2">
+						<Label htmlFor={`conversation-instructions-${request.id}`}>Review instructions</Label>
+						<Textarea
+							id={`conversation-instructions-${request.id}`}
+							value={instructions}
+							onChange={(event) => setInstructions(event.target.value)}
+							placeholder="Only discuss roadmap questions. Do not share customer names or internal URLs."
+							rows={4}
+							maxLength={4000}
+						/>
+					</div>
+				</div>
+				<DialogFooter>
+					<Button type="button" variant="outline" disabled={isPending} onClick={() => onOpenChange(false)}>
+						Cancel
+					</Button>
+					<Button type="button" disabled={isPending} onClick={() => onSubmit(buildPolicy())}>
+						{isPending ? <LoaderIcon className="size-3.5 animate-spin" /> : <ShieldIcon className="size-3.5" />}
+						Save rules
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

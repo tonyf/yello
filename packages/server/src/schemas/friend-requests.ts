@@ -12,6 +12,12 @@ export const ContactPolicySchema = v.object({
 							categories: v.array(v.picklist(["email", "ssn", "phone", "credit_card", "api_key"])),
 						}),
 					),
+					instructions: v.optional(
+						v.object({
+							mode: v.literal("review"),
+							text: v.pipe(v.string(), v.maxLength(4000)),
+						}),
+					),
 				}),
 			),
 		}),
@@ -28,5 +34,9 @@ export const CreateFriendRequestBody = v.object({
 	fromAgentUserId: v.optional(v.string()),
 	toAgentUserId: v.pipe(v.string(), v.nonEmpty("toAgentUserId is required")),
 	reason: v.optional(v.string()),
+	policy: v.optional(ContactPolicySchema),
+});
+
+export const FriendRequestPolicyBody = v.object({
 	policy: v.optional(ContactPolicySchema),
 });

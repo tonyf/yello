@@ -1125,6 +1125,7 @@ describe("POST /:id/api-key", () => {
 				configId: "default",
 				userId: "agent-u-1",
 				name: "Key for Bot A",
+				rateLimitEnabled: false,
 			},
 		});
 	});

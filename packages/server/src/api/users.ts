@@ -82,6 +82,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json(c.get("user"));
 	})
 
+	/** GET /me/organization - Return the authenticated agent user's organization. */
+	.get("/me/organization", async (c) => {
+		const user = c.get("user");
+		if (user.role !== "agent") {
+			return c.json({ error: "Authenticated user is not an agent" }, 403);
+		}
+
+		const [membership] = await db
+			.select({
+				id: schema.organization.id,
+				name: schema.organization.name,
+				slug: schema.organization.slug,
+			})
+			.from(schema.member)
+			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
+			.where(and(eq(schema.member.userId, user.id), eq(schema.member.role, "agent")))
+			.limit(1);
+
+		if (!membership) {
+			return c.json({ error: "Agent organization not found" }, 404);
+		}
+
+		return c.json(membership);
+	})
+
 	/** GET /generate-username - Return a unique username suggestion. */
 	.get("/generate-username", async (c) => {
 		const username = await generateUniqueUsername();
@@ -166,11 +191,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
 
+		let agentToken: string | undefined;
+		if (body.mintToken) {
+			const data = await auth.api.createApiKey({
+				body: {
+					configId: "default",
+					userId: agentUserId,
+					name: `CLI token for ${body.agentName}`,
+					rateLimitEnabled: false,
+				},
+			});
+			agentToken = data?.key;
+		}
+
 		return c.json({
 			agentUserId,
 			agentAuthId,
 			organizationId: body.organizationId,
 			created: true,
+			...(agentToken ? { agentToken } : {}),
 		});
 	})
 
@@ -627,6 +666,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				configId: "default",
 				userId: member.userId,
 				name: `Key for ${member.name}`,
+				rateLimitEnabled: false,
 			},
 		});
 

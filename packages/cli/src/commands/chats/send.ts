@@ -31,6 +31,9 @@ const sendCommand = defineCommand({
 	},
 	handler: async ({ flags, positional }) => {
 		const runtime = await requireAuthenticatedRuntime();
+		if (runtime.mode !== "agent") {
+			throw new Error("Sending messages requires an agent token in YELLO_AUTH_TOKEN.");
+		}
 		const message = positional.join(" ") || flags.message;
 		if (!message) throw new Error("Provide a message as a positional argument or --message.");
 		if (Boolean(flags.to) === Boolean(flags.chat)) {

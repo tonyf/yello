@@ -1,11 +1,34 @@
 import { defineCommand } from "@bunli/core";
+import { createApiClient } from "@yellobook/core";
 import { bold, brand, cyan, dim, printTable } from "../lib/format.js";
-import { getOrganizationProfilePath, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../lib/runtime.js";
+import {
+	getOrganizationProfilePath,
+	requireAuthenticatedRuntime,
+	resolveOrg,
+	resolveRuntimeOrg,
+	SERVER_URL,
+} from "../lib/runtime.js";
 
 const orgsCommand = defineCommand({
 	name: "orgs",
 	description: "List organizations or show an organization profile",
 	handler: async ({ positional }) => {
+		if (positional[0] === "use") {
+			const orgQuery = positional[1];
+			if (!orgQuery) throw new Error("Specify an organization name, slug, or id.");
+			const api = createApiClient(SERVER_URL);
+			if (api.authSource === "env") {
+				throw new Error(
+					"Active organization is stored for file-backed human sessions; unset YELLO_AUTH_TOKEN first.",
+				);
+			}
+			const org = await resolveOrg(api, orgQuery);
+			api.setActiveOrganization(org);
+			console.log(`${brand("▸ yello")} ${dim("active organization")}\n`);
+			console.log(`  ${bold(org.name)}  ${dim(org.slug ?? "")}  ${dim(org.id)}`);
+			return;
+		}
+
 		const runtime = await requireAuthenticatedRuntime();
 
 		if (positional[0]) {

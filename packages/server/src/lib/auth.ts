@@ -6,6 +6,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { and, eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -247,6 +248,29 @@ export function agentSessionHasCapability(agentSession: AgentSession | null | un
 	return agentSession.agent.capabilityGrants.some(
 		(grant) => grant.capability === capability && grant.status === "active",
 	);
+}
+
+export function requireAgentCapability(c: Context<{ Variables: AuthenticatedAuthType }>, capability: string) {
+	const agentSession = c.get("agentSession");
+	if (!agentSession) {
+		return c.json({ error: `Agent token requires ${capability}` }, 403);
+	}
+	if (!agentSessionHasCapability(agentSession, capability)) {
+		return c.json({ error: `Agent token requires ${capability}` }, 403);
+	}
+	return null;
+}
+
+function createApiKeyAgentSession(keyId: string) {
+	return {
+		agent: {
+			id: `api-key:${keyId}`,
+			capabilityGrants: YELLO_AGENT_CAPABILITIES.map((capability) => ({
+				capability,
+				status: "active",
+			})),
+		},
+	} as AgentSession;
 }
 
 /**
@@ -697,7 +721,10 @@ export const setupAuth = createMiddleware<{
 								ipAddress: null,
 								userAgent: "api-key",
 							} as typeof auth.$Infer.Session.session);
-							c.set("agentSession", null);
+							c.set(
+								"agentSession",
+								apiKeyUser.role === "agent" ? createApiKeyAgentSession(verification.key.id) : null,
+							);
 							await next();
 							return;
 						}

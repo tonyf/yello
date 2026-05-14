@@ -3,10 +3,6 @@ import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
 import { CLIENT_ID, findProjectRoot, openUrl, SERVER_URL } from "../lib/runtime.js";
 
-function shellQuote(value: string) {
-	return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
 const loginCommand = defineCommand({
 	name: "login",
 	description: "Sign in via device authorization",
@@ -14,13 +10,17 @@ const loginCommand = defineCommand({
 		const api = createApiClient(SERVER_URL);
 
 		if (api.hasStoredToken) {
-			const session = await api.getSession();
-			if (session) {
-				console.log(`Already authorized as ${bold(session.user.name)} (${session.user.email})`);
-				console.log(dim(`Use \`unset ${AUTH_TOKEN_ENV}\` to clear this shell's authorization.`));
+			const user = await api.getMe();
+			if (user) {
+				console.log(`Already authorized as ${bold(user.name)} (${user.email})`);
+				const clearHint =
+					api.authSource === "env"
+						? `Use \`unset ${AUTH_TOKEN_ENV}\` to clear this shell's authorization.`
+						: "Use `yello logout` to clear the saved session.";
+				console.log(dim(clearHint));
 				return;
 			}
-			api.clearSession();
+			if (api.authSource !== "env") api.clearSession();
 		}
 
 		console.log(`${brand("▸ yello")} ${dim("device authorization")}\n`);
@@ -48,13 +48,22 @@ const loginCommand = defineCommand({
 			if (result.access_token) {
 				api.setToken(result.access_token);
 				const session = await api.getSession();
+				const orgs = session ? await api.listOrganizations() : [];
+				const activeOrganization = orgs[0] ?? null;
 				if (session) {
+					api.saveHumanSession({
+						token: result.access_token,
+						user: session.user,
+						activeOrganization,
+					});
 					console.log(`\n${green("✓")} Authorized as ${bold(session.user.name)} (${session.user.email})`);
 				} else {
 					console.log(`\n${green("✓")} Authorized.`);
 				}
-				console.log("\n  Run this in your shell to use this authorization:\n");
-				console.log(`    export ${AUTH_TOKEN_ENV}=${shellQuote(result.access_token)}\n`);
+				if (activeOrganization) {
+					console.log(`  Active organization: ${bold(activeOrganization.name)}`);
+				}
+				console.log(`  Saved session to ${dim("~/.config/yello/session.json")}`);
 				return;
 			}
 

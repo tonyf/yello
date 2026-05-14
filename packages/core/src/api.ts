@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 
 const TOKEN_DIR = join(homedir(), ".config", "yello");
+const SESSION_FILE = join(TOKEN_DIR, "session.json");
 const AGENT_AUTH_DIR = join(TOKEN_DIR, "agent-auth");
 const HOST_FILE = join(AGENT_AUTH_DIR, "host.json");
 const AGENTS_DIR = join(AGENT_AUTH_DIR, "agents");
@@ -71,6 +72,17 @@ export type Organization = {
 	id: string;
 	name: string;
 	slug: string | null;
+};
+
+export type StoredHumanSession = {
+	version: 1;
+	token: string;
+	activeOrganizationId?: string | null;
+	activeOrganization?: Organization | null;
+	user?: Session["user"];
+	serverUrl?: string;
+	createdAt: string;
+	updatedAt: string;
 };
 
 export type Agent = {
@@ -375,10 +387,6 @@ export type CurrentAgentRuntimeResponse = {
 	grantedCapabilities: string[];
 };
 
-function loadToken(): string | null {
-	return process.env[AUTH_TOKEN_ENV]?.trim() || null;
-}
-
 function readJsonFile<T>(path: string): T | null {
 	try {
 		if (!existsSync(path)) return null;
@@ -391,6 +399,42 @@ function readJsonFile<T>(path: string): T | null {
 function writeJsonFile(path: string, data: unknown) {
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+}
+
+function loadHumanSession(): StoredHumanSession | null {
+	const session = readJsonFile<StoredHumanSession>(SESSION_FILE);
+	if (!session?.token) return null;
+	return session;
+}
+
+function saveHumanSession(session: StoredHumanSession) {
+	writeJsonFile(SESSION_FILE, session);
+}
+
+function clearHumanSession() {
+	try {
+		if (existsSync(SESSION_FILE)) unlinkSync(SESSION_FILE);
+	} catch {
+		/* ignore */
+	}
+}
+
+function resolveStoredToken() {
+	const envToken = process.env[AUTH_TOKEN_ENV]?.trim();
+	if (envToken) {
+		return {
+			token: envToken,
+			source: "env" as const,
+			session: null,
+		};
+	}
+
+	const session = loadHumanSession();
+	return {
+		token: session?.token ?? null,
+		source: session?.token ? ("file" as const) : ("none" as const),
+		session,
+	};
 }
 
 function agentPath(agentId: string) {
@@ -544,7 +588,10 @@ function getPortlessCaPath() {
 }
 
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
-	let accessToken: string | null = loadToken();
+	const storedToken = resolveStoredToken();
+	let accessToken: string | null = storedToken.token;
+	let authSource: "env" | "file" | "memory" | "none" = storedToken.source;
+	let humanSession: StoredHumanSession | null = storedToken.session;
 	let agentConnection: AgentAuthConnection | null =
 		clientOptions.auth === "agent" ? loadAgentConnection(clientOptions.agentId) : null;
 	const shouldUseLocalTls = shouldUseLocalTlsOptions(baseUrl);
@@ -605,6 +652,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return !!accessToken;
 		},
 
+		get authSource(): "env" | "file" | "memory" | "none" {
+			return authSource;
+		},
+
+		get humanSession(): StoredHumanSession | null {
+			return humanSession;
+		},
+
 		get hasStoredAgentConnection(): boolean {
 			return !!agentConnection;
 		},
@@ -615,10 +670,48 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		setToken(token: string) {
 			accessToken = token;
+			authSource = "memory";
+		},
+
+		saveHumanSession(input: { token: string; user?: Session["user"]; activeOrganization?: Organization | null }) {
+			const existing = loadHumanSession();
+			const now = new Date().toISOString();
+			humanSession = {
+				version: 1,
+				token: input.token,
+				user: input.user,
+				activeOrganizationId: input.activeOrganization?.id ?? existing?.activeOrganizationId ?? null,
+				activeOrganization: input.activeOrganization ?? existing?.activeOrganization ?? null,
+				serverUrl: baseUrl,
+				createdAt: existing?.createdAt ?? now,
+				updatedAt: now,
+			};
+			saveHumanSession(humanSession);
+			if (authSource !== "env") {
+				accessToken = input.token;
+				authSource = "file";
+			}
+		},
+
+		setActiveOrganization(organization: Organization) {
+			const existing = loadHumanSession();
+			if (!existing) throw new Error("No file-backed human session found. Run `yello login` first.");
+			humanSession = {
+				...existing,
+				activeOrganizationId: organization.id,
+				activeOrganization: organization,
+				updatedAt: new Date().toISOString(),
+			};
+			saveHumanSession(humanSession);
 		},
 
 		clearSession() {
 			accessToken = null;
+			if (authSource !== "env") {
+				clearHumanSession();
+			}
+			authSource = "none";
+			humanSession = null;
 		},
 
 		setAgentConnection(connection: AgentAuthConnection) {
@@ -777,6 +870,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 		},
 
+		async getMyAgentOrganization(): Promise<Organization | null> {
+			try {
+				return await request<Organization>("/api/users/me/organization", { capability: "profile:read" });
+			} catch {
+				return null;
+			}
+		},
+
 		async signOut(): Promise<void> {
 			try {
 				await request("/api/auth/sign-out", { method: "POST" });
@@ -885,7 +986,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			username?: string;
 			description?: string;
 			isPublic?: boolean;
-		}): Promise<{ agentUserId: string; agentAuthId: string; organizationId: string; created: boolean }> {
+			mintToken?: boolean;
+		}): Promise<{
+			agentUserId: string;
+			agentAuthId: string;
+			organizationId: string;
+			created: boolean;
+			agentToken?: string;
+		}> {
 			return request("/api/users", {
 				method: "POST",
 				body: JSON.stringify(body),

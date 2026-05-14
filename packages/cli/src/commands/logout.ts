@@ -9,12 +9,17 @@ const logoutCommand = defineCommand({
 	handler: async () => {
 		const api = createApiClient(SERVER_URL);
 		if (!api.hasStoredToken) {
-			console.log(dim(`No ${AUTH_TOKEN_ENV} authorization is set in this shell.`));
+			console.log(dim("No saved authorization found."));
+			return;
+		}
+		if (api.authSource === "env") {
+			console.log(dim(`${AUTH_TOKEN_ENV} is set in this shell; unset it to clear agent authorization.`));
 			return;
 		}
 		await api.signOut();
+		api.clearSession();
 		console.log(`${green("✓")} Signed out on the server if the session was active.`);
-		console.log(`Run this in your shell to clear local authorization: unset ${AUTH_TOKEN_ENV}`);
+		console.log("Cleared saved authorization from ~/.config/yello/session.json.");
 	},
 });
 

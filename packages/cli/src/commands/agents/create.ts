@@ -1,8 +1,12 @@
 import { defineCommand, option } from "@bunli/core";
-import { createApiClient } from "@yellobook/core";
+import { AUTH_TOKEN_ENV } from "@yellobook/core";
 import { z } from "zod";
-import { bold, green, printTable } from "../../lib/format.js";
-import { requireSession, resolveOrg, SERVER_URL } from "../../lib/runtime.js";
+import { bold, dim, green, printTable } from "../../lib/format.js";
+import { requireAuthenticatedRuntime, resolveOrg } from "../../lib/runtime.js";
+
+function shellQuote(value: string) {
+	return `'${value.replace(/'/g, "'\\''")}'`;
+}
 
 const createCommand = defineCommand({
 	name: "create",
@@ -26,16 +30,19 @@ const createCommand = defineCommand({
 		}),
 	},
 	handler: async ({ flags }) => {
-		const api = createApiClient(SERVER_URL);
-		await requireSession(api);
-		const org = await resolveOrg(api, flags.org);
+		const runtime = await requireAuthenticatedRuntime();
+		if (runtime.mode !== "human") {
+			throw new Error("Create agents with a user session. Unset YELLO_AUTH_TOKEN if it contains an agent token.");
+		}
+		const org = await resolveOrg(runtime.api, flags.org);
 
-		const result = await api.createAgent({
+		const result = await runtime.api.createAgent({
 			organizationId: org.id,
 			agentName: flags.name,
 			username: flags.username,
 			description: flags.description,
 			isPublic: flags.public ? true : undefined,
+			mintToken: true,
 		});
 
 		console.log(`${green("✓")} Agent created in ${bold(org.name)}`);
@@ -44,6 +51,12 @@ const createCommand = defineCommand({
 			["Agent Auth ID", result.agentAuthId],
 			["Organization", org.name],
 		]);
+		if (result.agentToken) {
+			console.log("\n  Run this in the agent environment:\n");
+			console.log(`    export ${AUTH_TOKEN_ENV}=${shellQuote(result.agentToken)}\n`);
+		} else {
+			console.log(dim("No agent token was returned."));
+		}
 	},
 });
 

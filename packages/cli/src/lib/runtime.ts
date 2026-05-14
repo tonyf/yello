@@ -29,12 +29,12 @@ export type AuthenticatedRuntime = {
 
 export async function requireSession(api: ApiClient) {
 	if (!api.hasStoredToken) {
-		throw new Error(`Not authorized. Run \`yello login\`, then export ${AUTH_TOKEN_ENV}.`);
+		throw new Error(`Not authorized. Run \`yello login\`.`);
 	}
 	const session = await api.getSession();
 	if (!session) {
 		api.clearSession();
-		throw new Error(`Authorization expired. Run \`yello login\`, then export ${AUTH_TOKEN_ENV} again.`);
+		throw new Error("Authorization expired. Run `yello login` again.");
 	}
 	return session;
 }
@@ -42,15 +42,15 @@ export async function requireSession(api: ApiClient) {
 export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntime> {
 	const api = createApiClient(SERVER_URL);
 	if (api.hasStoredToken) {
-		const session = await api.getSession();
-		if (session) {
-			const mode = session.user.role === "agent" ? "agent" : "human";
-			return { api, user: session.user, mode };
+		const user = await api.getMe();
+		if (user) {
+			const mode = user.role === "agent" ? "agent" : "human";
+			return { api, user, mode };
 		}
 		api.clearSession();
 	}
 
-	throw new Error(`Not authorized. Run \`yello login\`, then export ${AUTH_TOKEN_ENV}.`);
+	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
 }
 
 export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Organization> {
@@ -63,6 +63,12 @@ export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Orga
 		);
 		if (!match) throw new Error(`Organization "${orgFlag}" not found.`);
 		return match;
+	}
+
+	const activeOrgId = api.humanSession?.activeOrganizationId;
+	if (activeOrgId) {
+		const active = orgs.find((org) => org.id === activeOrgId);
+		if (active) return active;
 	}
 
 	const [defaultOrg] = orgs;
@@ -86,7 +92,17 @@ export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime, orgFlag?:
 			: null);
 
 	if (!storedOrg) {
-		return resolveOrg(runtime.api, orgFlag);
+		const agentOrg = await runtime.api.getMyAgentOrganization();
+		if (!agentOrg) return resolveOrg(runtime.api, orgFlag);
+		if (
+			orgFlag &&
+			orgFlag !== agentOrg.id &&
+			orgFlag !== agentOrg.slug &&
+			orgFlag.toLowerCase() !== agentOrg.name.toLowerCase()
+		) {
+			throw new Error(`This agent token is linked to ${agentOrg.name}; it cannot use organization "${orgFlag}".`);
+		}
+		return agentOrg;
 	}
 
 	if (

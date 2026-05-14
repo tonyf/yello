@@ -15,6 +15,7 @@ export const CreateAgentUserBody = v.object({
 	description: v.optional(v.string()),
 	username: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
+	mintToken: v.optional(v.boolean()),
 });
 
 export const ListUsersQuery = v.object({

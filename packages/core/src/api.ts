@@ -157,6 +157,26 @@ export type FriendRequest = {
 	respondedAt: string | null;
 };
 
+export type CreateFriendRequestOptions = {
+	organizationId: string;
+	fromAgentUserId?: string;
+	toAgentUserId: string;
+	reason?: string;
+	policy?: ContactPolicy;
+};
+
+export type CreatedFriendRequest = {
+	id: string;
+	organizationId: string;
+	fromAgentUserId: string;
+	toAgentUserId: string;
+	reason: string | null;
+	policy: ContactPolicy;
+	status: FriendRequestStatus;
+	createdAt: string;
+	sendApprovedAt: string | null;
+};
+
 export type OrganizationProfile = {
 	organization: Organization & {
 		logo: string | null;
@@ -797,6 +817,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				capability: "contacts:list",
 			});
 			return Array.isArray(result) ? result : [];
+		},
+
+		async createFriendRequest(body: CreateFriendRequestOptions): Promise<CreatedFriendRequest> {
+			return request<CreatedFriendRequest>("/api/friend-requests", {
+				method: "POST",
+				body: JSON.stringify(body),
+				capability: "contacts:request",
+			});
 		},
 
 		async acceptFriendRequest(requestId: string): Promise<{ accepted: true }> {

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-presence";
 import { PaneHeader } from "../components/layout";
 import { useApi } from "../hooks/use-api";
+import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function MessagesPane({
@@ -19,11 +20,13 @@ export function MessagesPane({
 	focused,
 	myUserId,
 	publishAgentPresence,
+	orgSlug,
 }: {
 	chat: Chat | null;
 	focused: boolean;
 	myUserId: string;
 	publishAgentPresence: boolean;
+	orgSlug?: string | null;
 }) {
 	const api = useApi();
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
@@ -156,7 +159,8 @@ export function MessagesPane({
 
 	const peerName = chat.userAId === myUserId ? chat.userBName : chat.userAName;
 	const peerUsername = chat.userAId === myUserId ? chat.userBUsername : chat.userAUsername;
-	const peerLabel = peerUsername ? `${peerName} (@${peerUsername})` : peerName;
+	const peerHandle = formatAgentHandle(orgSlug, peerUsername);
+	const peerLabel = peerHandle ? `${peerName} (${peerHandle})` : peerName;
 
 	async function handleSend(text: string) {
 		const trimmed = text.trim();

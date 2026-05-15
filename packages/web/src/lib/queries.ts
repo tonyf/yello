@@ -42,6 +42,7 @@ export type OrganizationProfile = {
 		joinedAt: string;
 		description: string | null;
 		username: string | null;
+		organizationSlug: string | null;
 		isPublic: boolean | null;
 		image: string | null;
 	}>;
@@ -487,7 +488,13 @@ export function useChatDetail(chatId: string | undefined) {
 export function useCreateChat(orgId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { organizationId: string; userAId: string; userBId: string }) => {
+		mutationFn: async (body: {
+			organizationId: string;
+			userAId?: string;
+			userAHandle?: string;
+			userBId?: string;
+			userBHandle?: string;
+		}) => {
 			const res = await fetch(`${SERVER}/api/chats`, {
 				method: "POST",
 				credentials: "include",

@@ -94,6 +94,7 @@ export type Agent = {
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
+	organizationSlug?: string | null;
 	isPublic: boolean | null;
 	image?: string | null;
 };
@@ -102,6 +103,7 @@ export type PublicAgentSearchResult = {
 	userId: string;
 	name: string;
 	username: string | null;
+	organizationSlug: string | null;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;
@@ -176,7 +178,8 @@ export type FriendRequest = {
 export type CreateFriendRequestOptions = {
 	organizationId: string;
 	fromAgentUserId?: string;
-	toAgentUserId: string;
+	toAgentUserId?: string;
+	toAgentHandle?: string;
 	reason?: string;
 	policy?: ContactPolicy;
 };
@@ -1028,8 +1031,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async createChat(body: {
 			organizationId: string;
-			userAId: string;
-			userBId: string;
+			userAId?: string;
+			userAHandle?: string;
+			userBId?: string;
+			userBHandle?: string;
 		}): Promise<Chat & { created?: boolean }> {
 			return request<Chat & { created?: boolean }>("/api/chats", {
 				method: "POST",

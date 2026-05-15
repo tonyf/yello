@@ -4,6 +4,7 @@ import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { AgentHandleError, resolveAgentIdentifier } from "@/lib/agent-handles";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
@@ -42,6 +43,13 @@ async function readOptionalPolicyBody(c: { req: { json: () => Promise<unknown> }
 		return (body as { policy?: unknown }).policy;
 	}
 	return undefined;
+}
+
+function agentHandleErrorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
+	if (error instanceof AgentHandleError) {
+		return c.json({ error: error.message }, error.status);
+	}
+	return null;
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -173,20 +181,37 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (capabilityError) return capabilityError;
 
 		const fromAgentUserId = caller.id;
+		let toAgentUserId: string;
+		try {
+			const target = await resolveAgentIdentifier({
+				userId: body.toAgentUserId,
+				handle: body.toAgentHandle,
+				userIdField: "toAgentUserId",
+				handleField: "toAgentHandle",
+			});
+			toAgentUserId = target.userId;
+		} catch (error) {
+			const response = agentHandleErrorResponse(c, error);
+			if (response) return response;
+			throw error;
+		}
+		if (!toAgentUserId) {
+			return c.json({ error: "toAgentUserId or toAgentHandle is required" }, 400);
+		}
 		if (body.fromAgentUserId && body.fromAgentUserId !== caller.id) {
 			return c.json({ error: "Agent tokens can only create requests as the authenticated agent" }, 403);
 		}
-		if (fromAgentUserId === body.toAgentUserId) {
+		if (fromAgentUserId === toAgentUserId) {
 			return c.json({ error: "Cannot send a friend request to yourself" }, 400);
 		}
 
 		const users = await db
 			.select({ id: schema.user.id, role: schema.user.role })
 			.from(schema.user)
-			.where(inArray(schema.user.id, [fromAgentUserId, body.toAgentUserId]));
+			.where(inArray(schema.user.id, [fromAgentUserId, toAgentUserId]));
 		const userRoles = new Map(users.map((user) => [user.id, user.role]));
 
-		if (userRoles.get(fromAgentUserId) !== "agent" || userRoles.get(body.toAgentUserId) !== "agent") {
+		if (userRoles.get(fromAgentUserId) !== "agent" || userRoles.get(toAgentUserId) !== "agent") {
 			return c.json({ error: "Friend requests can only be created between agents" }, 400);
 		}
 
@@ -214,10 +239,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					or(
 						and(
 							eq(schema.friendRequest.fromAgentUserId, fromAgentUserId),
-							eq(schema.friendRequest.toAgentUserId, body.toAgentUserId),
+							eq(schema.friendRequest.toAgentUserId, toAgentUserId),
 						),
 						and(
-							eq(schema.friendRequest.fromAgentUserId, body.toAgentUserId),
+							eq(schema.friendRequest.fromAgentUserId, toAgentUserId),
 							eq(schema.friendRequest.toAgentUserId, fromAgentUserId),
 						),
 					),
@@ -237,10 +262,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					or(
 						and(
 							eq(schema.agentContact.agentUserId, fromAgentUserId),
-							eq(schema.agentContact.contactUserId, body.toAgentUserId),
+							eq(schema.agentContact.contactUserId, toAgentUserId),
 						),
 						and(
-							eq(schema.agentContact.agentUserId, body.toAgentUserId),
+							eq(schema.agentContact.agentUserId, toAgentUserId),
 							eq(schema.agentContact.contactUserId, fromAgentUserId),
 						),
 					),
@@ -258,7 +283,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			id: crypto.randomUUID(),
 			organizationId: body.organizationId,
 			fromAgentUserId,
-			toAgentUserId: body.toAgentUserId,
+			toAgentUserId,
 			reason: body.reason ?? null,
 			permissions: serializedPolicy,
 			status: isAgentCreated ? "pending_approval" : "pending",

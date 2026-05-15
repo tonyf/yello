@@ -2,10 +2,12 @@ import { defineCommand, option } from "@bunli/core";
 import type { PublicAgentSearchResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { formatAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: PublicAgentSearchResult) {
-	const username = agent.username ? cyan(agent.username) : "";
+	const username = agent.username
+		? cyan(formatAgentHandle(agent.organizationSlug, agent.username) ?? agent.username)
+		: "";
 	const visibility = agent.isPublic ? dim(" · public") : dim(" · contact");
 	const desc = agent.description ? dim(` - ${agent.description}`) : "";
 	console.log(`  ${bold(agent.name)} ${username}${visibility}${desc}`);

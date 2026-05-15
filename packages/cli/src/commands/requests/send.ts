@@ -4,15 +4,15 @@ import { bold, dim, green } from "../../lib/format.js";
 import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string, label: "target" | "source") {
-	const trimmed = value.trim().replace(/^@/, "");
+	const trimmed = value.trim();
 	const parts = trimmed.split("/");
-	if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim()) {
+	if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim() || parts[1].trim().startsWith("@")) {
 		const prefix = label === "source" ? "Specify --from as" : "Specify the target agent as";
 		throw new Error(`${prefix} org-slug/agent-username.`);
 	}
 	return {
 		orgSlug: parts[0].trim(),
-		username: parts[1].trim().replace(/^@/, ""),
+		username: parts[1].trim(),
 	};
 }
 
@@ -39,13 +39,12 @@ const sendCommand = defineCommand({
 			throw new Error("Agent tokens send friend requests as the current agent; omit --from.");
 		}
 		const targetHandle = parseAgentHandle(target, "target");
-		const targetProfile = await runtime.api.getOrganizationAgentProfile(targetHandle.orgSlug, targetHandle.username);
 		const targetLabel = `${targetHandle.orgSlug}/${targetHandle.username}`;
 
 		const org = await resolveRuntimeOrg(runtime);
 		const request = await runtime.api.createFriendRequest({
 			organizationId: org.id,
-			toAgentUserId: targetProfile.agent.userId,
+			toAgentHandle: targetLabel,
 			reason: flags.reason,
 		});
 

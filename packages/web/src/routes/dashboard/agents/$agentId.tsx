@@ -12,10 +12,10 @@ import {
 	ShieldCheckIcon,
 	Trash2Icon,
 	UserIcon,
-	UsersIcon,
 	ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AgentHandle } from "@/components/agents/agent-handle";
 import type {
 	AgentCapabilitiesResponse,
 	AgentCapabilityItem,
@@ -166,7 +166,11 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 								{statusCfg.label}
 							</span>
 						</div>
-						{agent.username && <code className="text-sm text-muted-foreground">@{agent.username}</code>}
+						{agent.username && (
+							<code className="text-sm text-muted-foreground">
+								<AgentHandle orgSlug={agent.organizationSlug} username={agent.username} />
+							</code>
+						)}
 						{agent.description && (
 							<p className="text-sm text-muted-foreground line-clamp-2">{agent.description}</p>
 						)}
@@ -204,7 +208,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					<StatsBar stats={stats} />
 					<CapabilitiesSection caps={caps} />
 					{agent.isAdmin && <RuntimesSection memberId={agent.memberId} runtimes={runtimes} />}
-						<ContactsCard contacts={agent.contacts} />
+					<ContactsCard contacts={agent.contacts} />
 				</TabsContent>
 
 				{agent.isAdmin && (
@@ -492,6 +496,7 @@ function EditForm({ agent }: { agent: AgentDetail }) {
 							{(field) => (
 								<UsernameField
 									id="detail-username"
+									orgSlug={agent.organizationSlug}
 									value={field.state.value}
 									onChange={field.handleChange}
 									disabled={!!agent.username}

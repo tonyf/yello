@@ -266,12 +266,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					myUserId={myUserId}
 					title={chatsPaneTitle}
 					emptyMessage={chatsEmptyMessage}
+					orgSlug={auth.org?.slug}
 				/>
 				<MessagesPane
 					chat={selectedChat}
 					focused={!overlay && focusedPane === "messages"}
 					publishAgentPresence={isAgentMode}
 					myUserId={myUserId}
+					orgSlug={auth.org?.slug}
 				/>
 			</box>
 			<BottomBar hint={bottomHint} />

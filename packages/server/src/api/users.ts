@@ -427,7 +427,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 
 		const [orgRow] = await db
-			.select({ name: schema.organization.name })
+			.select({ name: schema.organization.name, slug: schema.organization.slug })
 			.from(schema.organization)
 			.where(eq(schema.organization.id, member.organizationId));
 
@@ -436,6 +436,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			userId: member.userId,
 			organizationId: member.organizationId,
 			organizationName: orgRow?.name ?? "",
+			organizationSlug: orgRow?.slug ?? null,
 			name: targetUser.name,
 			role: member.role,
 			agentAuthId: targetUser.agentAuthId,

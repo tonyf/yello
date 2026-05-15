@@ -19,12 +19,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import {
-	useCreateAgent,
-	useCreateEnrollmentKey,
-	useGeneratedUsername,
-	useRevokeEnrollmentKey,
-} from "@/lib/queries";
+import { useCreateAgent, useCreateEnrollmentKey, useGeneratedUsername, useRevokeEnrollmentKey } from "@/lib/queries";
 import type { EnrollmentKey } from "./types";
 import { UsernameField } from "./username-field";
 
@@ -33,12 +28,14 @@ export function CreateAgentDialog({
 	onOpenChange,
 	orgId,
 	orgName,
+	orgSlug,
 	enrollmentKeys,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
 	orgName: string;
+	orgSlug?: string | null;
 	enrollmentKeys: EnrollmentKey[];
 }) {
 	const [tab, setTab] = useState<string>("manual");
@@ -167,6 +164,7 @@ export function CreateAgentDialog({
 									{(field) => (
 										<UsernameField
 											id="agent-username"
+											orgSlug={orgSlug}
 											value={field.state.value}
 											onChange={field.handleChange}
 										/>

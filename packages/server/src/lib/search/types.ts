@@ -4,6 +4,7 @@ export type PublicAgentSearchRow = {
 	userId: string;
 	name: string;
 	username: string | null;
+	organizationSlug: string | null;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;

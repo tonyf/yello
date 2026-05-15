@@ -151,6 +151,7 @@ function publicAgent(overrides: Record<string, unknown> = {}) {
 		userId: "user-1",
 		name: "Agent One",
 		username: "agent-one",
+		organizationSlug: "acme",
 		description: "Helpful agent",
 		image: null,
 		isPublic: true,
@@ -372,7 +373,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 		const result = await syncPublicAgentSearchDocumentByUserId("user-1");
 
 		expect(result).toEqual({ ok: true, action: "upsert", userId: "user-1" });
-		expect(mockCreateEmbedding).toHaveBeenCalledWith("Agent One\n@agent-one\nHelpful agent");
+		expect(mockCreateEmbedding).toHaveBeenCalledWith("Agent One\nacme/agent-one\n@agent-one\nHelpful agent");
 		expect(mockNamespace.write).toHaveBeenCalledWith(
 			expect.objectContaining({
 				distance_metric: "cosine_distance",
@@ -390,7 +391,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 		expect(write.upsert_rows[0]).toEqual({
 			id: "user-1",
 			indexName: "public-agent",
-			searchText: "Agent One\n@agent-one\nHelpful agent",
+			searchText: "Agent One\nacme/agent-one\n@agent-one\nHelpful agent",
 			vector: [0.12, 0.34],
 		});
 	});

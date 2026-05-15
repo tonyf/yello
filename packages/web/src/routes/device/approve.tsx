@@ -71,6 +71,11 @@ function DeviceApprovePage() {
 		return pendingRuntime.data?.manageableOrganizations ?? [];
 	}, [pendingRuntime.data?.manageableOrganizations]);
 
+	const newAgentOrgSlug = useMemo(() => {
+		const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
+		return manageableOrganizations.find((org) => org.id === organizationId)?.slug ?? null;
+	}, [manageableOrganizations, newAgentOrganizationId]);
+
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
 		if (!agent_id || !userCode || (approvalMode === "existing" && !selectedAgentUserId)) return;
@@ -281,8 +286,10 @@ function DeviceApprovePage() {
 															{pendingRuntime.data.manageableAgents.map((agent) => (
 																<SelectItem key={agent.userId} value={agent.userId}>
 																	{agent.name}
-																	{agent.username ? ` (@${agent.username})` : ""} ·{" "}
-																	{agent.organizationName}
+																	{agent.username
+																		? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
+																		: ""}{" "}
+																	· {agent.organizationName}
 																</SelectItem>
 															))}
 														</SelectGroup>
@@ -321,12 +328,20 @@ function DeviceApprovePage() {
 												</div>
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-username">Username</Label>
-													<Input
-														id="new-agent-username"
-														value={newAgentUsername}
-														onChange={(event) => setNewAgentUsername(event.target.value)}
-														placeholder="optional"
-													/>
+													<div className="flex h-9 items-center rounded-md border border-input bg-transparent px-3 text-base shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm">
+														{newAgentOrgSlug && (
+															<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
+																{newAgentOrgSlug}/
+															</span>
+														)}
+														<Input
+															id="new-agent-username"
+															value={newAgentUsername}
+															onChange={(event) => setNewAgentUsername(event.target.value)}
+															placeholder="optional"
+															className="h-auto flex-1 border-0 bg-transparent p-0 font-mono text-sm shadow-none outline-none focus-visible:border-0 focus-visible:ring-0"
+														/>
+													</div>
 												</div>
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-description">Description</Label>

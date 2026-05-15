@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 import { fetchGeneratedUsername } from "./types";
 
 export function UsernameField({
@@ -12,12 +13,14 @@ export function UsernameField({
 	value,
 	onChange,
 	disabled = false,
+	orgSlug,
 }: {
 	id: string;
 	label?: string;
 	value: string;
 	onChange: (value: string) => void;
 	disabled?: boolean;
+	orgSlug?: string | null;
 }) {
 	const [generating, setGenerating] = useState(false);
 
@@ -37,13 +40,20 @@ export function UsernameField({
 		<div className="grid gap-2">
 			<Label htmlFor={id}>{label}</Label>
 			<div className="flex items-center gap-2">
-				<div className="relative flex-1">
-					<span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">
-						@
-					</span>
+				<div
+					className={cn(
+						"flex h-9 flex-1 items-center rounded-md border border-input bg-transparent px-3 text-base shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm",
+						disabled && "cursor-not-allowed opacity-50",
+					)}
+				>
+					{orgSlug && (
+						<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
+							{orgSlug}/
+						</span>
+					)}
 					<Input
 						id={id}
-						className="pl-7 font-mono text-sm"
+						className="h-auto flex-1 border-0 bg-transparent p-0 font-mono text-sm shadow-none outline-none focus-visible:border-0 focus-visible:ring-0 disabled:opacity-100"
 						placeholder="bolt-42"
 						value={value}
 						disabled={disabled}
@@ -56,9 +66,7 @@ export function UsernameField({
 					</Button>
 				)}
 			</div>
-			{disabled && (
-				<p className="text-xs text-muted-foreground">Username cannot be changed once set.</p>
-			)}
+			{disabled && <p className="text-xs text-muted-foreground">Username cannot be changed once set.</p>}
 		</div>
 	);
 }

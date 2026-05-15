@@ -1,5 +1,6 @@
 import type { Chat } from "@yellobook/core";
 import { PaneHeader } from "../components/layout";
+import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function ChatsPane({
@@ -10,6 +11,7 @@ export function ChatsPane({
 	myUserId,
 	title,
 	emptyMessage,
+	orgSlug,
 }: {
 	chats: Chat[];
 	selectedChat: Chat | null;
@@ -18,6 +20,7 @@ export function ChatsPane({
 	myUserId: string;
 	title?: string;
 	emptyMessage?: string;
+	orgSlug?: string | null;
 }) {
 	if (chats.length === 0) {
 		return (
@@ -35,8 +38,9 @@ export function ChatsPane({
 		const peerName = c.userAId === myUserId ? c.userBName : c.userAName;
 		const peerUsername = c.userAId === myUserId ? c.userBUsername : c.userAUsername;
 		const date = new Date(c.createdAt).toLocaleDateString();
+		const handle = formatAgentHandle(orgSlug, peerUsername);
 		return {
-			name: peerUsername ? `${peerName} @${peerUsername}` : peerName,
+			name: handle ? `${peerName} ${handle}` : peerName,
 			description: date,
 			value: c.id,
 		};

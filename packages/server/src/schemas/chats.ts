@@ -3,12 +3,15 @@ import * as v from "valibot";
 export const ListChatsQuery = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
 	targetUserId: v.optional(v.string()),
+	targetUserHandle: v.optional(v.string()),
 });
 
 export const CreateChatBody = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
-	userAId: v.pipe(v.string(), v.nonEmpty("userAId is required")),
-	userBId: v.pipe(v.string(), v.nonEmpty("userBId is required")),
+	userAId: v.optional(v.string()),
+	userAHandle: v.optional(v.string()),
+	userBId: v.optional(v.string()),
+	userBHandle: v.optional(v.string()),
 });
 
 export const ChatParams = v.object({

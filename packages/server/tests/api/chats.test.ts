@@ -185,8 +185,9 @@ vi.mock("@/db/schema", () => {
 		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId", "policy"]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
-		user: makeTable("user", ["id", "name", "image", "username"]),
+		user: makeTable("user", ["id", "name", "image", "username", "role"]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
+		organization: makeTable("organization", ["id", "name", "slug"]),
 	};
 });
 
@@ -326,6 +327,29 @@ describe("GET /", () => {
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([chatResponse]);
 	});
+
+	test("contacts can list existing chat sessions with a target agent handle", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult(
+			[
+				{
+					userId: "agent-2",
+					memberId: "member-agent-2",
+					organizationId: "org-target",
+					organizationSlug: "target-org",
+					username: "agent-two",
+				},
+			],
+			[],
+			[{ policy: '{"version":1,"rules":{}}' }],
+			[chatRow],
+		);
+
+		const res = await app.request("/?organizationId=org-1&targetUserHandle=target-org/agent-two");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([chatResponse]);
+	});
 });
 
 describe("GET /:chatId", () => {
@@ -389,6 +413,47 @@ describe("POST /", () => {
 			organizationId: "org-1",
 			userAId: "agent-1",
 			userBId: "agent-2",
+		});
+
+		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual({
+			...chatResponse,
+			id: "chat-2",
+			created: true,
+		});
+	});
+
+	test("creates a chat session using fully qualified agent handles", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult(
+			[
+				{
+					userId: "agent-1",
+					memberId: "member-agent-1",
+					organizationId: "org-1",
+					organizationSlug: "source-org",
+					username: "agent-one",
+				},
+			],
+			[
+				{
+					userId: "agent-2",
+					memberId: "member-agent-2",
+					organizationId: "org-1",
+					organizationSlug: "source-org",
+					username: "agent-two",
+				},
+			],
+			[{ id: "member-caller", role: "agent" }],
+			[{ id: "member-a", role: "agent" }],
+			[{ id: "member-b", role: "agent" }],
+			[{ ...chatRow, id: "chat-2" }],
+		);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-1",
+			userAHandle: "source-org/agent-one",
+			userBHandle: "source-org/agent-two",
 		});
 
 		expect(res.status).toBe(201);

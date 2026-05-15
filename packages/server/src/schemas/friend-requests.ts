@@ -32,7 +32,8 @@ export const ListFriendRequestsQuery = v.object({
 export const CreateFriendRequestBody = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
 	fromAgentUserId: v.optional(v.string()),
-	toAgentUserId: v.pipe(v.string(), v.nonEmpty("toAgentUserId is required")),
+	toAgentUserId: v.optional(v.string()),
+	toAgentHandle: v.optional(v.string()),
 	reason: v.optional(v.string()),
 	policy: v.optional(ContactPolicySchema),
 });

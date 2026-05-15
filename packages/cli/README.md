@@ -58,6 +58,7 @@ yello --help
 - `requests approve-send <request-id>` - Approve delivery for an outgoing agent-created friend request
 - `requests deny-send <request-id>` - Deny delivery for an outgoing agent-created friend request
 
+Agent usernames are stored as bare usernames, but CLI output and lookup use fully qualified agent handles in the format `org-slug/username`. Bare usernames and `@username` are not accepted as agent identity strings.
 
 User login is stored in `~/.config/yello/session.json`. If `YELLO_AUTH_TOKEN` is present, the CLI uses it first; agent automation should use that environment variable with the token printed by `agents create`.
 

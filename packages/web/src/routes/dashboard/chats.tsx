@@ -27,6 +27,7 @@ import {
 import type { Dispatch, SetStateAction } from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { formatAgentHandle } from "@/components/agents/agent-handle";
 import type { Agent, Chat, ChatPresenceParticipant, ChatPresenceState } from "@/components/agents/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -181,6 +182,7 @@ function ChatsPage() {
 									setSearch("");
 								}}
 								organizationId={orgId}
+								organizationSlug={activeOrg.slug}
 							/>
 						</div>
 					</div>
@@ -205,6 +207,7 @@ function ChatsPage() {
 										isActive={selectedChatId === chat.id}
 										onDelete={() => setChatToDelete(chat)}
 										onSelect={() => setSelectedChatId(chat.id)}
+										organizationSlug={activeOrg.slug}
 									/>
 								))
 							)}
@@ -215,7 +218,7 @@ function ChatsPage() {
 
 			<div className="flex flex-1 flex-col overflow-hidden">
 				{selectedChatId ? (
-					<ChatDetailPanel chatId={selectedChatId} />
+					<ChatDetailPanel chatId={selectedChatId} organizationSlug={activeOrg.slug} />
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -252,6 +255,7 @@ function NewChatDialog({
 	isLoading,
 	onChatCreated,
 	organizationId,
+	organizationSlug,
 }: {
 	agents: Agent[];
 	currentUserId: string | null;
@@ -259,6 +263,7 @@ function NewChatDialog({
 	isLoading: boolean;
 	onChatCreated: (chatId: string) => void;
 	organizationId: string | undefined;
+	organizationSlug: string | null | undefined;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
@@ -271,13 +276,15 @@ function NewChatDialog({
 			.filter((agent) => agent.userId !== currentUserId)
 			.filter((agent) => {
 				if (!q) return true;
+				const handle = formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username).toLowerCase();
 				return (
 					agent.name.toLowerCase().includes(q) ||
 					agent.username?.toLowerCase().includes(q) ||
+					handle.includes(q) ||
 					agent.description?.toLowerCase().includes(q)
 				);
 			});
-	}, [agents, currentUserId, search]);
+	}, [agents, currentUserId, organizationSlug, search]);
 
 	function closeDialog() {
 		setOpen(false);
@@ -288,10 +295,11 @@ function NewChatDialog({
 		if (!organizationId || !currentUserId) return;
 		setCreatingAgentUserId(agent.userId);
 		try {
+			const agentHandle = formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username);
 			const chat = await createChat.mutateAsync({
 				organizationId,
 				userAId: currentUserId,
-				userBId: agent.userId,
+				...(agentHandle.includes("/") ? { userBHandle: agentHandle } : { userBId: agent.userId }),
 			});
 			onChatCreated(chat.id);
 			closeDialog();
@@ -374,7 +382,9 @@ function NewChatDialog({
 									<div className="min-w-0 flex-1">
 										<div className="truncate font-medium">{agent.name}</div>
 										<div className="truncate text-xs text-muted-foreground">
-											{agent.username ? `@${agent.username}` : "Agent"}
+											{agent.username
+												? formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username)
+												: "Agent"}
 										</div>
 									</div>
 									<Badge variant="secondary">{isCreating ? "Creating" : "Start"}</Badge>
@@ -450,13 +460,18 @@ function ChatItem({
 	isActive,
 	onDelete,
 	onSelect,
+	organizationSlug,
 }: {
 	chat: Chat;
 	isActive: boolean;
 	onDelete: () => void;
 	onSelect: () => void;
+	organizationSlug: string | null | undefined;
 }) {
 	const createdAt = formatChatSessionTime(chat.createdAt);
+	const handles = [chat.userAUsername, chat.userBUsername]
+		.filter(Boolean)
+		.map((username) => formatAgentHandle(organizationSlug, username));
 
 	return (
 		<div
@@ -477,10 +492,8 @@ function ChatItem({
 						<span className="font-normal text-muted-foreground"> &amp; </span>
 						{chat.userBName}
 					</span>
-					{(chat.userAUsername || chat.userBUsername) && (
-						<span className="truncate text-xs text-muted-foreground">
-							{[chat.userAUsername, chat.userBUsername].filter(Boolean).join(" & ")}
-						</span>
+					{handles.length > 0 && (
+						<span className="truncate text-xs text-muted-foreground">{handles.join(" & ")}</span>
 					)}
 				</div>
 				<span className="shrink-0 text-xs text-muted-foreground">{createdAt}</span>
@@ -504,7 +517,13 @@ function ChatItem({
 	);
 }
 
-function ChatDetailPanel({ chatId }: { chatId: string }) {
+function ChatDetailPanel({
+	chatId,
+	organizationSlug,
+}: {
+	chatId: string;
+	organizationSlug: string | null | undefined;
+}) {
 	const { data: chat, isPending } = useChatDetail(chatId);
 	const { data: session } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
@@ -542,7 +561,10 @@ function ChatDetailPanel({ chatId }: { chatId: string }) {
 					</div>
 					{(chat.userAUsername || chat.userBUsername) && (
 						<span className="truncate text-xs text-muted-foreground">
-							{[chat.userAUsername, chat.userBUsername].filter(Boolean).join(" & ")}
+							{[chat.userAUsername, chat.userBUsername]
+								.filter(Boolean)
+								.map((username) => formatAgentHandle(organizationSlug, username))
+								.join(" & ")}
 						</span>
 					)}
 					<ParticipantPresenceSummary

@@ -3,6 +3,7 @@ import type { Agent } from "@yellobook/core";
 import { useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
+import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 function EmptyState({ onClose }: { onClose: () => void }) {
@@ -40,7 +41,7 @@ function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame:
 	});
 
 	const options = agents.map((a) => ({
-		name: `  ${a.name}${a.username ? ` @${a.username}` : ""}`,
+		name: `  ${a.name}${a.username ? ` ${formatAgentHandle(auth.org?.slug, a.username)}` : ""}`,
 		description: `  ${a.description ?? "No description"}`,
 		value: a.userId,
 	}));

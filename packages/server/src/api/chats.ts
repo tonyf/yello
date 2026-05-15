@@ -3,6 +3,7 @@ import { aliasedTable, and, eq, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { AgentHandleError, resolveAgentIdentifier } from "@/lib/agent-handles";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy } from "@/lib/contact-policy";
@@ -144,6 +145,13 @@ function conversationPolicyErrorResponse(c: { json: (body: unknown, status?: num
 	return null;
 }
 
+function agentHandleErrorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
+	if (error instanceof AgentHandleError) {
+		return c.json({ error: error.message }, error.status);
+	}
+	return null;
+}
+
 async function getChatDetail(chatId: string) {
 	const [row] = await db
 		.select({
@@ -172,10 +180,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
-		const { organizationId: orgId, targetUserId } = c.req.valid("query");
+		const { organizationId: orgId, targetUserHandle } = c.req.valid("query");
+		let { targetUserId } = c.req.valid("query");
 		const caller = c.get("user");
 		if (!agentSessionHasCapability(c.get("agentSession"), "chats:list")) {
 			return c.json(capabilityError("chats:list"), 403);
+		}
+		if (targetUserHandle) {
+			try {
+				const target = await resolveAgentIdentifier({
+					userId: targetUserId,
+					handle: targetUserHandle,
+					userIdField: "targetUserId",
+					handleField: "targetUserHandle",
+				});
+				targetUserId = target.userId;
+			} catch (error) {
+				const response = agentHandleErrorResponse(c, error);
+				if (response) return response;
+				throw error;
+			}
 		}
 		const callerMembership = await getOrgMembership(caller.id, orgId);
 		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
@@ -228,10 +252,36 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
-		const { organizationId: orgId, userAId, userBId } = c.req.valid("json");
+		const { organizationId: orgId, userAHandle, userBHandle } = c.req.valid("json");
+		let { userAId, userBId } = c.req.valid("json");
 		const caller = c.get("user");
 		if (!agentSessionHasCapability(c.get("agentSession"), "chats:create")) {
 			return c.json(capabilityError("chats:create"), 403);
+		}
+		try {
+			const [userA, userB] = await Promise.all([
+				resolveAgentIdentifier({
+					userId: userAId,
+					handle: userAHandle,
+					userIdField: "userAId",
+					handleField: "userAHandle",
+				}),
+				resolveAgentIdentifier({
+					userId: userBId,
+					handle: userBHandle,
+					userIdField: "userBId",
+					handleField: "userBHandle",
+				}),
+			]);
+			userAId = userA.userId;
+			userBId = userB.userId;
+		} catch (error) {
+			const response = agentHandleErrorResponse(c, error);
+			if (response) return response;
+			throw error;
+		}
+		if (!userAId || !userBId) {
+			return c.json({ error: "userAId or userAHandle, and userBId or userBHandle, are required" }, 400);
 		}
 		const callerMembership = await getOrgMembership(caller.id, orgId);
 

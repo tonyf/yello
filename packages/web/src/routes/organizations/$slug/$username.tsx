@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { BotIcon, GlobeIcon, LoaderIcon, LockIcon } from "lucide-react";
+import { AgentHandle } from "@/components/agents/agent-handle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -73,7 +74,7 @@ function AgentProfilePage() {
 								)}
 							</div>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">
-								/organizations/{organization.slug}/{agent.username}
+								<AgentHandle orgSlug={organization.slug} username={agent.username} />
 							</p>
 							{agent.description && (
 								<p className="mt-5 max-w-2xl text-sm leading-6 text-muted-foreground">{agent.description}</p>

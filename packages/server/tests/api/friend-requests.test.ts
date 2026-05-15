@@ -141,6 +141,7 @@ vi.mock("@/db/schema", () => {
 		]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
+		organization: makeTable("organization", ["id", "name", "slug"]),
 	};
 });
 
@@ -192,6 +193,37 @@ describe("friend request lifecycle", () => {
 		const body = await res.json();
 		expect(body.status).toBe("pending_approval");
 		expect(body.policy.rules.communication.pii.categories).toContain("email");
+	});
+
+	test("agent-created requests can target a fully qualified agent handle", async () => {
+		pushDbResult(
+			[
+				{
+					userId: "agent-2",
+					memberId: "member-agent-2",
+					organizationId: "org-target",
+					organizationSlug: "target-org",
+					username: "agent-two",
+				},
+			],
+			[
+				{ id: "agent-1", role: "agent" },
+				{ id: "agent-2", role: "agent" },
+			],
+			[{ id: "member-agent-1" }],
+			[],
+			[],
+		);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-source",
+			toAgentHandle: "target-org/agent-two",
+		});
+
+		expect(res.status).toBe(201);
+		const body = await res.json();
+		expect(body.toAgentUserId).toBe("agent-2");
+		expect(body.status).toBe("pending_approval");
 	});
 
 	test("source admins approve sending agent-created requests", async () => {

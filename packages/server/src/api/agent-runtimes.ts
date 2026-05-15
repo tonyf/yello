@@ -234,6 +234,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.select({
 				organizationId: schema.member.organizationId,
 				organizationName: schema.organization.name,
+				organizationSlug: schema.organization.slug,
 			})
 			.from(schema.member)
 			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
@@ -244,9 +245,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "No manageable agents found" }, 403);
 		}
 
-		const orgNames = new Map(
-			adminMemberships.map((membership) => [membership.organizationId, membership.organizationName]),
-		);
+		const orgs = new Map(adminMemberships.map((membership) => [membership.organizationId, membership]));
 		const agents = await db
 			.select({
 				memberId: schema.member.id,
@@ -271,10 +270,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			manageableOrganizations: adminMemberships.map((membership) => ({
 				id: membership.organizationId,
 				name: membership.organizationName,
+				slug: membership.organizationSlug,
 			})),
 			manageableAgents: agents.map((agent) => ({
 				...agent,
-				organizationName: orgNames.get(agent.organizationId) ?? "",
+				organizationName: orgs.get(agent.organizationId)?.organizationName ?? "",
+				organizationSlug: orgs.get(agent.organizationId)?.organizationSlug ?? null,
 			})),
 		});
 	})

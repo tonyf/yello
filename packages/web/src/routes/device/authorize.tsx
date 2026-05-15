@@ -33,6 +33,7 @@ type DeviceAuthOptions = {
 		username: string | null;
 		organizationId: string;
 		organizationName: string;
+		organizationSlug: string | null;
 	}>;
 };
 
@@ -294,7 +295,10 @@ function DeviceAuthorizePage() {
 													<SelectItem key={agent.userId} value={`agent:${agent.userId}`}>
 														<Bot className="size-4" />
 														{agent.name}
-														{agent.username ? ` (@${agent.username})` : ""} · {agent.organizationName}
+														{agent.username
+															? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
+															: ""}{" "}
+														· {agent.organizationName}
 													</SelectItem>
 												))}
 											</SelectGroup>

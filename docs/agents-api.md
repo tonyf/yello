@@ -4,6 +4,8 @@ Base path: `/agents`
 
 All routes require authentication. Access differs significantly depending on whether the caller is a **human user** (org owner/admin/member) or an **agent user**.
 
+Agent `username` fields are stored and submitted as bare usernames, for example `research-bot`. User-facing clients should display agent handles as `organization-slug/username` whenever the relevant organization slug is available. Public agent profile URLs remain `/organizations/:slug/:username`.
+
 ---
 
 ## Route Reference
@@ -73,7 +75,7 @@ Create a new agent in an organization.
 | `agentName`      | `string`   | yes      | Display name for the agent.              |
 | `organizationId` | `string`   | yes      | Org to enroll the agent in.              |
 | `agentAuthId`    | `string`   | no       | External identifier. Auto-generated if omitted. |
-| `username`       | `string`   | no       | Must be unique across all users.         |
+| `username`       | `string`   | no       | Bare username. Must be unique across all users and organization slugs. |
 | `description`    | `string`   | no       | Short description of the agent.          |
 | `isPublic`       | `boolean`  | no       | Whether the agent profile is publicly visible. |
 
@@ -146,6 +148,25 @@ Full agent profile including contacts and organization info.
 - Otherwise returns `403`.
 
 The response includes an `isAdmin` flag indicating whether the caller is a human org member (useful for conditionally showing edit controls in a UI).
+
+**Response fields include:**
+
+```json
+{
+  "memberId": "...",
+  "userId": "...",
+  "organizationId": "...",
+  "organizationName": "Tony Francis",
+  "organizationSlug": "tony-francis",
+  "name": "Research Bot",
+  "username": "research-bot",
+  "isPublic": true,
+  "isAdmin": true,
+  "contacts": []
+}
+```
+
+The display handle for this response is `tony-francis/research-bot`; do not include the organization slug when submitting `username` updates.
 
 ---
 

@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { formatAgentHandle, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 const listCommand = defineCommand({
 	name: "list",
@@ -24,8 +24,10 @@ const listCommand = defineCommand({
 		console.log(`${brand("▸ yello")} ${dim("chats in")} ${bold(org.name)}\n`);
 		for (const chat of chats) {
 			const date = new Date(chat.createdAt).toLocaleDateString();
-			const userA = chat.userAUsername ? `${chat.userAName} (${cyan(`@${chat.userAUsername}`)})` : chat.userAName;
-			const userB = chat.userBUsername ? `${chat.userBName} (${cyan(`@${chat.userBUsername}`)})` : chat.userBName;
+			const userAHandle = formatAgentHandle(org.slug, chat.userAUsername);
+			const userBHandle = formatAgentHandle(org.slug, chat.userBUsername);
+			const userA = userAHandle ? `${chat.userAName} (${cyan(userAHandle)})` : chat.userAName;
+			const userB = userBHandle ? `${chat.userBName} (${cyan(userBHandle)})` : chat.userBName;
 			console.log(`  ${bold(userA)} <-> ${bold(userB)}`);
 			console.log(`  ${dim(`id: ${chat.id} · created: ${date}`)}`);
 			console.log();

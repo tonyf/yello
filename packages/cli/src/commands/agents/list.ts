@@ -1,7 +1,12 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { getAgentProfilePath, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import {
+	getAgentHandle,
+	getAgentProfilePath,
+	requireAuthenticatedRuntime,
+	resolveRuntimeOrg,
+} from "../../lib/runtime.js";
 
 const listCommand = defineCommand({
 	name: "list",
@@ -23,7 +28,7 @@ const listCommand = defineCommand({
 
 		console.log(`${brand("▸ yello")} ${dim("agents in")} ${bold(org.name)}\n`);
 		for (const agent of agents) {
-			const username = agent.username ? cyan(`@${agent.username}`) : "";
+			const username = agent.username ? cyan(getAgentHandle(org, agent) ?? agent.username) : "";
 			const pub = agent.isPublic ? dim(" · public") : "";
 			const desc = agent.description ? dim(` - ${agent.description}`) : "";
 			console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);

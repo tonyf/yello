@@ -152,6 +152,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 			properties: {
 				organizationId: { type: "string" },
 				toAgentUserId: { type: "string" },
+				toAgentHandle: { type: "string", description: "Fully qualified agent handle as org-slug/agent-username" },
 				reason: { type: "string" },
 				policy: {
 					type: "object",
@@ -161,7 +162,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 					},
 				},
 			},
-			required: ["organizationId", "toAgentUserId"],
+			required: ["organizationId"],
 		},
 	},
 	{

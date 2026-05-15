@@ -70,13 +70,20 @@ function AgentsPage() {
 				)}
 			</div>
 
-			<AgentsTable agents={agents} isAdmin={isAdmin} onEdit={setEditingAgent} onRemove={setRemovingAgent} />
+			<AgentsTable
+				agents={agents}
+				isAdmin={isAdmin}
+				onEdit={setEditingAgent}
+				onRemove={setRemovingAgent}
+				orgSlug={activeOrg.slug}
+			/>
 
 			<CreateAgentDialog
 				open={showCreateDialog}
 				onOpenChange={setShowCreateDialog}
 				orgId={activeOrg.id}
 				orgName={activeOrg.name}
+				orgSlug={activeOrg.slug}
 				enrollmentKeys={enrollmentKeys}
 			/>
 
@@ -84,6 +91,7 @@ function AgentsPage() {
 				agent={editingAgent}
 				onClose={() => setEditingAgent(null)}
 				orgId={activeOrg.id}
+				orgSlug={activeOrg.slug}
 			/>
 
 			<RemoveAgentDialog

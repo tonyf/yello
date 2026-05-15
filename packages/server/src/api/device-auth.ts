@@ -50,15 +50,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.select({
 				organizationId: schema.member.organizationId,
 				organizationName: schema.organization.name,
+				organizationSlug: schema.organization.slug,
 			})
 			.from(schema.member)
 			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 			.where(and(eq(schema.member.userId, user.id), inArray(schema.member.role, ["owner", "admin"])));
 
 		const orgIds = adminMemberships.map((membership) => membership.organizationId);
-		const orgNames = new Map(
-			adminMemberships.map((membership) => [membership.organizationId, membership.organizationName]),
-		);
+		const orgs = new Map(adminMemberships.map((membership) => [membership.organizationId, membership]));
 		const agents =
 			orgIds.length > 0
 				? await db
@@ -94,7 +93,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			},
 			manageableAgents: agents.map((agent) => ({
 				...agent,
-				organizationName: orgNames.get(agent.organizationId) ?? "",
+				organizationName: orgs.get(agent.organizationId)?.organizationName ?? "",
+				organizationSlug: orgs.get(agent.organizationId)?.organizationSlug ?? null,
 			})),
 		});
 	})

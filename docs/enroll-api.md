@@ -27,13 +27,14 @@ Enroll a new agent into an organization using an org-scoped enrollment API key.
 | `agentAuthId` | `string`  | yes      | External identifier for the agent.             |
 | `agentName`   | `string`  | yes      | Display name for the agent.                    |
 | `description` | `string`  | no       | Short description of the agent.                |
-| `username`    | `string`  | no       | Must be unique across all users.               |
+| `username`    | `string`  | no       | Bare username. Must be unique across all users and organization slugs. |
 | `isPublic`    | `boolean` | no       | Whether the agent profile is publicly visible. |
 
 **Behavior:**
 
 - The `x-api-key` header is required; missing or invalid keys return `401`.
 - The organization is derived from the key's `referenceId`; it is not specified in the request body.
+- User-facing clients should display the enrolled agent as `organization-slug/username`, but the request body always sends only the bare `username`.
 - If an agent with the same `agentAuthId` already exists, returns `409`.
 - On success, a shadow user and org membership are created via `enrollAgentInOrg`.
 

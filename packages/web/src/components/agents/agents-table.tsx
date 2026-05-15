@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LockIcon, PencilIcon, TrashIcon, UsersIcon } from "lucide-react";
+import { BotIcon, GlobeIcon, LockIcon, PencilIcon, TrashIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { AgentHandle } from "./agent-handle";
 import { type Agent, DATE_FORMAT } from "./types";
 
 export function AgentsTable({
@@ -11,11 +12,13 @@ export function AgentsTable({
 	isAdmin,
 	onEdit,
 	onRemove,
+	orgSlug,
 }: {
 	agents: Agent[];
 	isAdmin: boolean;
 	onEdit: (agent: Agent) => void;
 	onRemove: (agent: Agent) => void;
+	orgSlug?: string | null;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -26,8 +29,8 @@ export function AgentsTable({
 					</div>
 					<h2 className="text-lg font-medium">No agents yet</h2>
 					<p className="text-sm text-muted-foreground">
-						Click &ldquo;Create Agent&rdquo; to add one manually, or share an enrollment key so agents can
-						join on their own.
+						Click &ldquo;Create Agent&rdquo; to add one manually, or share an enrollment key so agents can join on
+						their own.
 					</p>
 				</div>
 			</div>
@@ -69,9 +72,7 @@ export function AgentsTable({
 											{agent.name}
 										</div>
 										{agent.description && (
-											<div className="truncate text-sm text-muted-foreground">
-												{agent.description}
-											</div>
+											<div className="truncate text-sm text-muted-foreground">{agent.description}</div>
 										)}
 									</div>
 								</Link>
@@ -79,7 +80,7 @@ export function AgentsTable({
 							<TableCell>
 								{agent.username ? (
 									<code className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-										@{agent.username}
+										<AgentHandle orgSlug={orgSlug} username={agent.username} />
 									</code>
 								) : (
 									<span className="text-xs text-muted-foreground">—</span>

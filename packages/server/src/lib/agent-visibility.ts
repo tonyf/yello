@@ -11,6 +11,7 @@ export type VisibleAgentRow = {
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
+	organizationSlug: string | null;
 	isPublic: boolean | null;
 	image: string | null;
 };
@@ -45,11 +46,13 @@ export async function listVisibleOrganizationAgents({
 			agentAuthId: schema.user.agentAuthId,
 			description: schema.user.agentDescription,
 			username: schema.user.username,
+			organizationSlug: schema.organization.slug,
 			isPublic: schema.user.isPublic,
 			image: schema.user.image,
 		})
 		.from(schema.member)
 		.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
+		.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 		.where(
 			and(
 				eq(schema.member.organizationId, organizationId),

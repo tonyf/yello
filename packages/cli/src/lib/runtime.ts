@@ -118,12 +118,12 @@ export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime, orgFlag?:
 }
 
 export function findAgent(agents: Agent[], query: string): Agent | undefined {
+	const normalizedQuery = query.trim().toLowerCase();
 	return agents.find(
 		(agent) =>
 			agent.userId === query ||
-			agent.username === query ||
-			agent.username === query.replace(/^@/, "") ||
-			agent.name.toLowerCase() === query.toLowerCase(),
+			formatAgentHandle(agent.organizationSlug, agent.username)?.toLowerCase() === normalizedQuery ||
+			agent.name.toLowerCase() === normalizedQuery,
 	);
 }
 
@@ -133,6 +133,17 @@ export function getOrganizationProfilePath(org: Organization): string | null {
 
 export function getAgentProfilePath(org: Organization, agent: Agent): string | null {
 	return org.slug && agent.username ? `/organizations/${org.slug}/${agent.username}` : null;
+}
+
+export function formatAgentHandle(
+	orgSlug: string | null | undefined,
+	username: string | null | undefined,
+): string | null {
+	return orgSlug && username ? `${orgSlug}/${username}` : null;
+}
+
+export function getAgentHandle(org: Organization, agent: Agent): string | null {
+	return formatAgentHandle(org.slug, agent.username);
 }
 
 export function openUrl(url: string) {

@@ -3,8 +3,11 @@ import { createEmbedding } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_INDEX_NAME } from "./constants";
 import type { PublicAgentSearchRow } from "./types";
 
-export function buildAgentSearchText(agent: Pick<PublicAgentSearchRow, "description" | "name" | "username">) {
-	return [agent.name, agent.username ? `@${agent.username}` : null, agent.description]
+export function buildAgentSearchText(
+	agent: Pick<PublicAgentSearchRow, "description" | "name" | "organizationSlug" | "username">,
+) {
+	const handle = agent.organizationSlug && agent.username ? `${agent.organizationSlug}/${agent.username}` : null;
+	return [agent.name, handle, agent.username ? `@${agent.username}` : null, agent.description]
 		.filter((part): part is string => !!part?.trim())
 		.join("\n");
 }

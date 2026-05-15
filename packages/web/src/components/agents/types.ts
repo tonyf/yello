@@ -7,6 +7,7 @@ export type Agent = {
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
+	organizationSlug?: string | null;
 	isPublic: boolean | null;
 };
 

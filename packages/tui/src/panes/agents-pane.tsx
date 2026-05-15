@@ -1,5 +1,6 @@
 import type { Agent } from "@yellobook/core";
 import { PaneHeader } from "../components/layout";
+import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function AgentsPane({
@@ -28,7 +29,7 @@ export function AgentsPane({
 
 	const options = agents.map((a) => ({
 		name: a.name,
-		description: orgSlug && a.username ? `/organizations/${orgSlug}/${a.username}` : (a.description ?? ""),
+		description: a.username ? formatAgentHandle(orgSlug, a.username) : (a.description ?? ""),
 		value: a.userId,
 	}));
 

@@ -25,10 +25,12 @@ export function EditAgentDialog({
 	agent,
 	onClose,
 	orgId,
+	orgSlug,
 }: {
 	agent: Agent | null;
 	onClose: () => void;
 	orgId: string;
+	orgSlug?: string | null;
 }) {
 	const updateAgent = useUpdateAgent(orgId);
 
@@ -87,6 +89,7 @@ export function EditAgentDialog({
 							{(field) => (
 								<UsernameField
 									id="edit-username"
+									orgSlug={orgSlug}
 									value={field.state.value}
 									onChange={field.handleChange}
 									disabled={!!agent?.username}

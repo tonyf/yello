@@ -1,6 +1,7 @@
 import { TextAttributes } from "@opentui/core";
 import type { ReactNode } from "react";
 import { useAuth } from "../hooks/use-auth";
+import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function TopBar() {
@@ -8,7 +9,8 @@ export function TopBar() {
 
 	let left: ReactNode;
 	if (actingAsAgent && org) {
-		const label = actingAsAgent.username ? `${actingAsAgent.name} (@${actingAsAgent.username})` : actingAsAgent.name;
+		const handle = formatAgentHandle(org.slug, actingAsAgent.username);
+		const label = handle ? `${actingAsAgent.name} (${handle})` : actingAsAgent.name;
 		left = (
 			<text>
 				<b fg={C.brand}>yello</b>

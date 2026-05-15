@@ -130,7 +130,7 @@ Return a single user by ID.
 | `email_verified`    | `boolean`   | Defaults to `false`.                           |
 | `image`             | `text`      | Avatar URL. Nullable.                          |
 | `role`              | `text`      | e.g. `"admin"`, `"user"`. Nullable.            |
-| `username`          | `text`      | Unique. Nullable.                              |
+| `username`          | `text`      | Bare username. Unique across users and organization slugs. Nullable. |
 | `agent_auth_id`     | `text`      | External agent identifier. Nullable.           |
 | `agent_description` | `text`      | Short description for agent users. Nullable.   |
 | `is_public`         | `boolean`   | Whether the profile is publicly visible. Defaults to `false`. |

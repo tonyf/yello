@@ -12,13 +12,7 @@ const inputStyle = {
 	cursorColor: C.brand,
 };
 
-export function CreateAgentOverlay({
-	onCreated,
-	onClose,
-}: {
-	onCreated: () => void;
-	onClose: () => void;
-}) {
+export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => void; onClose: () => void }) {
 	const api = useApi();
 	const { org } = useAuth();
 	const [name, setName] = useState("");
@@ -57,15 +51,7 @@ export function CreateAgentOverlay({
 	}
 
 	return (
-		<box
-			position="absolute"
-			top={0}
-			left={0}
-			width="100%"
-			height="100%"
-			alignItems="center"
-			justifyContent="center"
-		>
+		<box position="absolute" top={0} left={0} width="100%" height="100%" alignItems="center" justifyContent="center">
 			<box
 				borderStyle="rounded"
 				borderColor={C.accent}
@@ -94,6 +80,7 @@ export function CreateAgentOverlay({
 				</box>
 				<box flexDirection="row" gap={1} alignItems="center">
 					<text fg={C.muted}>{"Username".padEnd(14)}</text>
+					{org.slug && <text fg={C.dim}>{org.slug}/</text>}
 					<input
 						id="overlay-agent-username"
 						focused={focusIdx === 1}

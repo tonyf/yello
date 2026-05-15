@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-const OFFSET_FILE = join(homedir(), ".config", "yello", "chat-offsets.json");
+function offsetFile() {
+	return join(process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello"), "chat-offsets.json");
+}
 
 type OffsetStore = {
 	version: 1;
@@ -11,12 +13,13 @@ type OffsetStore = {
 };
 
 function readStore(): OffsetStore {
-	if (!existsSync(OFFSET_FILE)) {
+	const file = offsetFile();
+	if (!existsSync(file)) {
 		return { version: 1, chats: {}, updatedAt: new Date(0).toISOString() };
 	}
 
 	try {
-		const parsed = JSON.parse(readFileSync(OFFSET_FILE, "utf-8")) as Partial<OffsetStore>;
+		const parsed = JSON.parse(readFileSync(file, "utf-8")) as Partial<OffsetStore>;
 		return {
 			version: 1,
 			chats: parsed.chats && typeof parsed.chats === "object" ? parsed.chats : {},
@@ -28,8 +31,9 @@ function readStore(): OffsetStore {
 }
 
 function writeStore(store: OffsetStore) {
-	mkdirSync(dirname(OFFSET_FILE), { recursive: true });
-	writeFileSync(OFFSET_FILE, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
+	const file = offsetFile();
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
 }
 
 export function getChatOffset(chatId: string, userId: string) {

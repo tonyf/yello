@@ -1,11 +1,35 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { apiKeyClient } from "@better-auth/api-key/client";
-import { organizationClient } from "better-auth/client/plugins";
+import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
 
 export const authClient = createAuthClient({
 	plugins: [
+		inferAdditionalFields({
+			user: {
+				agentAuthId: {
+					type: "string",
+					required: false,
+					input: false,
+				},
+				agentDescription: {
+					type: "string",
+					required: false,
+					input: false,
+				},
+				username: {
+					type: "string",
+					required: true,
+					input: true,
+				},
+				isPublic: {
+					type: "boolean",
+					required: false,
+					input: false,
+				},
+			},
+		}),
 		agentAuthClient(),
 		apiKeyClient(),
 		organizationClient(),

@@ -98,6 +98,7 @@
       },
       "devDependencies": {
         "@types/bun": "latest",
+        "@types/react": "^19.2.0",
       },
     },
     "packages/web": {

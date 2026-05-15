@@ -101,6 +101,38 @@ export type AgentRuntime = {
 	capabilities: AgentRuntimeCapability[];
 };
 
+export type Chat = {
+	id: string;
+	organizationId: string;
+	userAId: string;
+	userBId: string;
+	createdAt: string;
+	userAName: string;
+	userAImage: string | null;
+	userAUsername: string | null;
+	userBName: string;
+	userBImage: string | null;
+	userBUsername: string | null;
+};
+
+export type ChatPresenceState = "active" | "background" | "idle";
+export type ChatPresenceKind = "web" | "agent";
+
+export type ChatPresenceParticipant = {
+	userId: string;
+	status: "online" | "offline";
+	state: ChatPresenceState | null;
+	kind: ChatPresenceKind | null;
+	connectionCount: number;
+	lastSeenAt: string | null;
+};
+
+export type ChatPresence = {
+	chatId: string;
+	expiresInSeconds: number;
+	participants: ChatPresenceParticipant[];
+};
+
 export type PendingAgentRuntime = {
 	runtime: {
 		authAgentId: string;

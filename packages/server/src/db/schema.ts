@@ -179,3 +179,38 @@ export const agentWebhookEndpoint = pgTable(
 		index("agentWebhookEndpoint_status_idx").on(table.status),
 	],
 );
+
+export const agentWebhookDeliveryAttempt = pgTable(
+	"agent_webhook_delivery_attempt",
+	{
+		id: text("id").primaryKey(),
+		endpointId: text("endpoint_id")
+			.notNull()
+			.references(() => agentWebhookEndpoint.id, { onDelete: "cascade" }),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		messageId: text("message_id").notNull(),
+		targetAgentUserId: text("target_agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		payload: text("payload").notNull(),
+		status: text("status").default("pending").notNull(),
+		attemptCount: integer("attempt_count").default(0).notNull(),
+		nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
+		lastError: text("last_error"),
+		responseStatus: integer("response_status"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+		deliveredAt: timestamp("delivered_at"),
+	},
+	(table) => [
+		index("agentWebhookDelivery_endpointId_idx").on(table.endpointId),
+		index("agentWebhookDelivery_status_nextAttemptAt_idx").on(table.status, table.nextAttemptAt),
+		index("agentWebhookDelivery_org_chat_idx").on(table.organizationId, table.chatId),
+		index("agentWebhookDelivery_targetAgentUserId_idx").on(table.targetAgentUserId),
+	],
+);

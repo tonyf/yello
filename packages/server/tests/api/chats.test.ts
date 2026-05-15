@@ -124,6 +124,7 @@ const mockAppendChatMessage = vi.fn().mockResolvedValue({
 	end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 	tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 });
+const mockEnqueueWebhookDeliveriesForMessage = vi.fn().mockResolvedValue({ enqueued: 1 });
 const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
 	stream: "orgs/org-1/chats/chat-1",
 	deleted: true,
@@ -167,6 +168,10 @@ vi.mock("@/lib/s2-chat", () => ({
 
 vi.mock("@/lib/chat-sanitization", () => ({
 	sanitizeChatMessageContent: (...args: unknown[]) => mockSanitizeChatMessageContent(...args),
+}));
+
+vi.mock("@/lib/webhook-delivery", () => ({
+	enqueueWebhookDeliveriesForMessage: (...args: unknown[]) => mockEnqueueWebhookDeliveriesForMessage(...args),
 }));
 
 vi.mock("@/lib/presence", () => ({
@@ -255,6 +260,7 @@ beforeEach(() => {
 		end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 		tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 	});
+	mockEnqueueWebhookDeliveriesForMessage.mockResolvedValue({ enqueued: 1 });
 	mockSanitizeChatMessageContent.mockResolvedValue({
 		sanitizedContent: "hello",
 		redactionsApplied: false,
@@ -601,6 +607,30 @@ describe("POST /:chatId/messages", () => {
 				},
 			},
 		});
+		expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledWith({
+			message: {
+				v: 1,
+				id: "message-1",
+				chatId: "chat-1",
+				organizationId: "org-1",
+				authorUserId: "agent-1",
+				createdAt: "2026-04-18T12:00:00.000Z",
+				content: "Call me at [redacted phone]",
+				contentSha256: "hash-sanitized",
+				signature: {
+					kid: "kid",
+					alg: "ES256",
+					value: "sig",
+				},
+			},
+			append: {
+				stream: "orgs/org-1/chats/chat-1",
+				start: { seq_num: 7, timestamp: 1_776_513_600_000 },
+				end: { seq_num: 8, timestamp: 1_776_513_600_000 },
+				tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
+			},
+			targetAgentUserId: "agent-2",
+		});
 		expect(await res.json()).toEqual({
 			message: {
 				v: 1,
@@ -617,6 +647,7 @@ describe("POST /:chatId/messages", () => {
 					value: "sig",
 				},
 			},
+			webhookDelivery: { enqueued: 1 },
 			append: {
 				start: { seq_num: 7, timestamp: 1_776_513_600_000 },
 				end: { seq_num: 8, timestamp: 1_776_513_600_000 },

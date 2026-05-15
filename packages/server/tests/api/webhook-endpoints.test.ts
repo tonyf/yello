@@ -127,12 +127,29 @@ vi.mock("@/db/schema", () => {
 			"updatedAt",
 			"revokedAt",
 		]),
+		agentWebhookDeliveryAttempt: makeTable("agentWebhookDeliveryAttempt", [
+			"id",
+			"endpointId",
+			"organizationId",
+			"chatId",
+			"messageId",
+			"targetAgentUserId",
+			"status",
+			"attemptCount",
+			"nextAttemptAt",
+			"lastError",
+			"responseStatus",
+			"createdAt",
+			"updatedAt",
+			"deliveredAt",
+		]),
 	};
 });
 
 vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
+	desc: (...args: unknown[]) => ({ _op: "desc", args }),
 }));
 
 const { default: webhookEndpointsRouter } = await import("@/api/webhook-endpoints");
@@ -358,6 +375,62 @@ describe("webhook endpoint registry", () => {
 		});
 		expect(body.signingSecret).toBeUndefined();
 		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+	});
+
+	test("lists delivery attempts for debugging without exposing payloads or secrets", async () => {
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		const nextAttemptAt = new Date("2026-05-15T00:01:00.000Z");
+		pushDbResult(
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+				},
+			],
+			[{ userId: "agent-1", organizationId: "org-1" }],
+			[
+				{
+					id: "delivery-1",
+					organizationId: "org-1",
+					chatId: "chat-1",
+					messageId: "message-1",
+					targetAgentUserId: "agent-1",
+					status: "failed",
+					attemptCount: 2,
+					nextAttemptAt,
+					lastError: "HTTP 503",
+					responseStatus: 503,
+					createdAt,
+					updatedAt: createdAt,
+					deliveredAt: null,
+				},
+			],
+		);
+
+		const res = await app.request("/endpoint-1/delivery-attempts");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toEqual([
+			{
+				id: "delivery-1",
+				organizationId: "org-1",
+				chatId: "chat-1",
+				messageId: "message-1",
+				targetAgentUserId: "agent-1",
+				status: "failed",
+				attemptCount: 2,
+				nextAttemptAt: "2026-05-15T00:01:00.000Z",
+				lastError: "HTTP 503",
+				responseStatus: 503,
+				createdAt: "2026-05-15T00:00:00.000Z",
+				updatedAt: "2026-05-15T00:00:00.000Z",
+				deliveredAt: null,
+			},
+		]);
+		expect(body[0].payload).toBeUndefined();
+		expect(body[0].signingSecret).toBeUndefined();
 	});
 
 	test("rotating an active endpoint returns only the new secret and timestamp", async () => {

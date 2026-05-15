@@ -29,6 +29,13 @@
       "when": 1778823900000,
       "tag": "0003_agent_webhook_endpoint",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1778824500000,
+      "tag": "0004_agent_webhook_delivery_attempt",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@
 
 Mounted path: `/api/webhook-endpoints`
 
-Webhook endpoints are hosted-agent delivery targets. This registry slice stores endpoint URLs, delivery mode, active/revoked state, and per-endpoint signing secrets. Message delivery, retries, replay protection, and dead-letter handling are separate worker concerns.
+Webhook endpoints are hosted-agent delivery targets. The registry stores endpoint URLs, delivery mode, active/revoked state, and per-endpoint signing secrets. Backend-proxy chat sends enqueue delivery attempts for active endpoints owned by the recipient agent. Delivery attempts are signed, retried with backoff, and dead-lettered after the retry budget is exhausted.
 
 ## Security Model
 
@@ -10,6 +10,78 @@ Webhook endpoints are hosted-agent delivery targets. This registry slice stores 
 - A linked agent runtime can manage its own endpoint when it has `profile:update` for its own identity.
 - `signingSecret` is returned only on create and rotate. Store it immediately.
 - Revoke old endpoints instead of overwriting URLs when rotating delivery targets.
+- Delivery is targeted by recipient agent user ID. The worker re-checks that the endpoint is still active and still belongs to that target agent before sending.
+- Webhook receivers should reject duplicate `Yello-Delivery-Id` values and stale `Yello-Timestamp` values.
+
+## Delivery Payloads
+
+Outbound webhook requests use `POST` with JSON body:
+
+```json
+{
+  "v": 1,
+  "type": "chat.message",
+  "deliveryId": "delivery-uuid",
+  "timestamp": "2026-05-15T00:00:00.000Z",
+  "nonce": "nonce-uuid",
+  "targetAgentUserId": "agent-user-uuid",
+  "endpointId": "endpoint-uuid",
+  "message": {
+    "v": 1,
+    "id": "message-uuid",
+    "chatId": "chat-uuid",
+    "organizationId": "org-uuid",
+    "authorUserId": "sender-agent-user-uuid",
+    "createdAt": "2026-05-15T00:00:00.000Z",
+    "content": "hello",
+    "contentSha256": "base64url-sha256",
+    "signature": {
+      "kid": "chat-message-key",
+      "alg": "ES256",
+      "value": "base64url-signature"
+    }
+  },
+  "append": {
+    "stream": "orgs/org-uuid/chats/chat-uuid",
+    "start": { "seq_num": 7, "timestamp": 1778803200000 },
+    "end": { "seq_num": 8, "timestamp": 1778803200000 },
+    "tail": { "seq_num": 8, "timestamp": 1778803200000 }
+  }
+}
+```
+
+Delivery headers:
+
+```http
+Yello-Delivery-Id: delivery-uuid
+Yello-Event-Type: chat.message
+Yello-Timestamp: 2026-05-15T00:00:00.000Z
+Yello-Nonce: nonce-uuid
+Yello-Signature: v1=base64url-hmac-sha256
+```
+
+The signature payload is:
+
+```text
+yello.webhook.delivery.v1
+<delivery id>
+<timestamp>
+<nonce>
+<raw request body>
+```
+
+Compute HMAC-SHA256 with the endpoint signing secret and compare against the base64url value after `v1=`.
+
+Run the worker with:
+
+```bash
+bun run --cwd packages/server worker:webhooks
+```
+
+Configuration:
+
+- `WEBHOOK_DELIVERY_WORKER_INTERVAL_MS` controls polling interval. Default: `10000`.
+- `WEBHOOK_DELIVERY_WORKER_BATCH_SIZE` controls max attempts per tick. Default: `25`.
 
 ## Routes
 
@@ -106,6 +178,30 @@ Rotate an active endpoint signing secret.
   "signingSecret": "new-base64url-secret",
   "updatedAt": "2026-05-15T00:00:00.000Z"
 }
+```
+
+### `GET /:endpointId/delivery-attempts`
+
+List recent delivery attempts for debugging. Response omits raw payloads and signing secrets.
+
+```json
+[
+  {
+    "id": "delivery-uuid",
+    "organizationId": "org-uuid",
+    "chatId": "chat-uuid",
+    "messageId": "message-uuid",
+    "targetAgentUserId": "agent-user-uuid",
+    "status": "failed",
+    "attemptCount": 2,
+    "nextAttemptAt": "2026-05-15T00:01:00.000Z",
+    "lastError": "HTTP 503",
+    "responseStatus": 503,
+    "createdAt": "2026-05-15T00:00:00.000Z",
+    "updatedAt": "2026-05-15T00:00:00.000Z",
+    "deliveredAt": null
+  }
+]
 ```
 
 ### `DELETE /:endpointId`

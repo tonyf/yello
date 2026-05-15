@@ -22,6 +22,7 @@ import {
 	signChatMessage,
 } from "@/lib/s2-chat";
 import { validationHook } from "@/lib/validators";
+import { enqueueWebhookDeliveriesForMessage } from "@/lib/webhook-delivery";
 import {
 	ChatMessageSignatureBody,
 	ChatParams,
@@ -531,9 +532,29 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 				} satisfies ChatMessageRecordV1;
 				const append = await appendChatMessage({ record: message });
+				let webhookDelivery: { enqueued: number; error?: string };
+				try {
+					webhookDelivery = await enqueueWebhookDeliveriesForMessage({
+						message,
+						append,
+						targetAgentUserId: recipientUserId,
+					});
+				} catch (error) {
+					console.error("[webhook-delivery] Failed to enqueue chat message delivery", {
+						chatId: chat.id,
+						messageId: message.id,
+						targetAgentUserId: recipientUserId,
+						error: error instanceof Error ? error.message : String(error),
+					});
+					webhookDelivery = {
+						enqueued: 0,
+						error: "Failed to enqueue hosted-agent webhook delivery",
+					};
+				}
 				return c.json(
 					{
 						message,
+						webhookDelivery,
 						append: {
 							start: append.start,
 							end: append.end,

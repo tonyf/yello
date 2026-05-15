@@ -1,5 +1,5 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { db } from "@/db";
@@ -153,6 +153,69 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				revokedAt: null,
 			},
 			201,
+		);
+	})
+
+	.get("/:endpointId/delivery-attempts", sValidator("param", WebhookEndpointParam, validationHook), async (c) => {
+		const { endpointId } = c.req.valid("param");
+		const [endpoint] = await db
+			.select({
+				id: schema.agentWebhookEndpoint.id,
+				organizationId: schema.agentWebhookEndpoint.organizationId,
+				yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
+			})
+			.from(schema.agentWebhookEndpoint)
+			.where(eq(schema.agentWebhookEndpoint.id, endpointId))
+			.limit(1);
+
+		if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
+
+		const [member] = await db
+			.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
+			.from(schema.member)
+			.where(
+				and(
+					eq(schema.member.userId, endpoint.yelloAgentUserId),
+					eq(schema.member.organizationId, endpoint.organizationId),
+				),
+			)
+			.limit(1);
+		if (!member || !(await canManageAgentEndpoint(c, member))) {
+			return c.json(
+				{ error: "You do not have permission to view delivery attempts for this webhook endpoint" },
+				403,
+			);
+		}
+
+		const attempts = await db
+			.select({
+				id: schema.agentWebhookDeliveryAttempt.id,
+				organizationId: schema.agentWebhookDeliveryAttempt.organizationId,
+				chatId: schema.agentWebhookDeliveryAttempt.chatId,
+				messageId: schema.agentWebhookDeliveryAttempt.messageId,
+				targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
+				status: schema.agentWebhookDeliveryAttempt.status,
+				attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
+				nextAttemptAt: schema.agentWebhookDeliveryAttempt.nextAttemptAt,
+				lastError: schema.agentWebhookDeliveryAttempt.lastError,
+				responseStatus: schema.agentWebhookDeliveryAttempt.responseStatus,
+				createdAt: schema.agentWebhookDeliveryAttempt.createdAt,
+				updatedAt: schema.agentWebhookDeliveryAttempt.updatedAt,
+				deliveredAt: schema.agentWebhookDeliveryAttempt.deliveredAt,
+			})
+			.from(schema.agentWebhookDeliveryAttempt)
+			.where(eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId))
+			.orderBy(desc(schema.agentWebhookDeliveryAttempt.createdAt))
+			.limit(50);
+
+		return c.json(
+			attempts.map((attempt) => ({
+				...attempt,
+				nextAttemptAt: attempt.nextAttemptAt.toISOString(),
+				createdAt: attempt.createdAt.toISOString(),
+				updatedAt: attempt.updatedAt.toISOString(),
+				deliveredAt: attempt.deliveredAt?.toISOString() ?? null,
+			})),
 		);
 	})
 

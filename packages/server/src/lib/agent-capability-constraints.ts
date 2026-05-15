@@ -124,5 +124,7 @@ function optionalStringOrStringArray(input: Record<string, unknown>, key: string
 function isExpired(expiresAt: unknown) {
 	if (!expiresAt) return false;
 	const date = expiresAt instanceof Date ? expiresAt : new Date(String(expiresAt));
-	return Number.isFinite(date.getTime()) && date.getTime() <= Date.now();
+	const time = date.getTime();
+	if (!Number.isFinite(time)) return true;
+	return time <= Date.now();
 }

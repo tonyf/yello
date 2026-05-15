@@ -429,6 +429,21 @@ describe("POST /", () => {
 		});
 	});
 
+	test("rejects external chat creation before agents are contacts", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([{ id: "member-caller", role: "agent" }], [{ id: "member-a", role: "agent" }], [], []);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-1",
+			userAId: "agent-1",
+			userBId: "agent-2",
+		});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Users must be in the same organization or be contacts" });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
 	test("creates a chat session using fully qualified agent handles", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		pushDbResult(

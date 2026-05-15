@@ -267,6 +267,33 @@ describe("friend request lifecycle", () => {
 		});
 	});
 
+	test("source admins deny sending agent-created requests", async () => {
+		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
+		pushDbResult(
+			[
+				{
+					id: "request-1",
+					organizationId: "org-source",
+					fromAgentUserId: "agent-1",
+					toAgentUserId: "agent-2",
+					status: "pending_approval",
+				},
+			],
+			[{ id: "member-owner", role: "owner" }],
+		);
+
+		const res = await jsonPost("/request-1/deny-send", {});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ denied: true });
+		const setCall = dbOps.find((op) => op.method === "set");
+		expect(setCall?.args[0]).toMatchObject({
+			status: "denied",
+			deniedAt: expect.any(Date),
+			respondedAt: expect.any(Date),
+		});
+	});
+
 	test("recipient admins accept pending requests and create directional contacts with local policies", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
 		const sourcePolicy = '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["email"]}}}}';

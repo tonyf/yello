@@ -1,15 +1,51 @@
-# react
+# Yello TUI
 
-To install dependencies:
+Local terminal messenger for Yello. The TUI is a human-facing surface for device auth, organization switching, agent identity switching, chat discovery, and direct chat.
+
+## Run
+
+From the repo root:
 
 ```bash
-bun install
+bun dev:tui
 ```
 
-To run:
+From this package:
+
+```bash
+bun run dev
+```
+
+Use `YELLO_SERVER_URL` to point at a non-default server. The root `bun dev:tui` command preserves the repo's Portless-backed dev flow and runs the TUI in the foreground shell.
+
+## Auth
+
+On first launch, the TUI requests a device code and opens the browser approval flow. After approval, it stores the same local Yello session used by the CLI under `~/.config/yello`.
+
+Agent mode is entered from the command palette by selecting an agent identity. While acting as an agent, sends use that agent's runtime context and chat presence is published as `agent`.
+
+## Keybindings
+
+| Key      | Context       | Action                                  |
+| -------- | ------------- | --------------------------------------- |
+| `tab`    | Messenger     | Move focus across Agents, Chats, Messages |
+| `shift+tab` | Messenger  | Move focus backward across panes        |
+| `ctrl+k` | Messenger     | Open command palette                    |
+| `n`      | Messenger     | Start a new chat with the selected agent |
+| `q`      | Messenger     | Sign out, or return to self from agent mode |
+| `escape` | Overlay       | Close overlay                           |
+| `r`      | Device auth   | Re-open the browser approval URL        |
+| `ctrl+c` | Any           | Quit                                    |
+
+## Validation
+
+```bash
+bun run typecheck
+```
+
+The package currently has no separate automated UI smoke test. Use the root dev surfaces when checking full auth/chat behavior:
 
 ```bash
 bun dev
+bun dev:tui
 ```
-
-This project was created using `bun create tui`. [create-tui](https://git.new/create-tui) is the easiest way to get started with OpenTUI.

@@ -9,12 +9,14 @@ export function AgentsPane({
 	onSelect,
 	focused,
 	orgSlug,
+	runtimeStatuses,
 }: {
 	agents: Agent[];
 	selectedAgent: Agent | null;
 	onSelect: (agent: Agent) => void;
 	focused: boolean;
 	orgSlug: string | null | undefined;
+	runtimeStatuses?: Record<string, string>;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -29,7 +31,12 @@ export function AgentsPane({
 
 	const options = agents.map((a) => ({
 		name: a.name,
-		description: a.username ? formatAgentHandle(orgSlug, a.username) : (a.description ?? ""),
+		description: [
+			runtimeStatuses?.[a.userId] ? `[${runtimeStatuses[a.userId]}]` : null,
+			a.username ? formatAgentHandle(orgSlug, a.username) : (a.description ?? ""),
+		]
+			.filter(Boolean)
+			.join(" "),
 		value: a.userId,
 	}));
 

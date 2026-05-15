@@ -1,3 +1,4 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
 import type { Agent, Chat } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,6 +16,12 @@ import type { FocusedPane, Overlay } from "../types";
 
 const PANE_ORDER: FocusedPane[] = ["agents", "chats", "messages"];
 
+type RuntimeState = {
+	process: ChildProcess | null;
+	status: "starting" | "running" | "stopped" | "error";
+	error?: string;
+};
+
 export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const api = useApi();
 	const auth = useAuth();
@@ -27,6 +34,13 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
+	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
+
+	const runtimeStatuses = useMemo(
+		() => Object.fromEntries(Object.entries(runtimeStates).map(([agentId, state]) => [agentId, state.status])),
+		[runtimeStates],
+	);
+	const selectedRuntimeStatus = selectedAgent ? runtimeStates[selectedAgent.userId]?.status : null;
 
 	const refreshData = useCallback(() => {
 		if (!auth.org) return;
@@ -183,6 +197,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						.catch(() => {});
 				}
 				break;
+			case "launch-agent":
+				setOverlay(null);
+				if (selectedAgent) launchAgentRuntime(selectedAgent);
+				break;
+			case "stop-agent":
+				setOverlay(null);
+				if (selectedAgent) stopAgentRuntime(selectedAgent.userId);
+				break;
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
@@ -191,6 +213,83 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				});
 				break;
 		}
+	}
+
+	function launchAgentRuntime(agent: Agent) {
+		if (!auth.org) return;
+		const command = process.env.YELLO_TUI_AGENT_COMMAND;
+		if (!command) {
+			setRuntimeStates((current) => ({
+				...current,
+				[agent.userId]: { process: null, status: "error", error: "Set YELLO_TUI_AGENT_COMMAND" },
+			}));
+			return;
+		}
+		if (runtimeStates[agent.userId]?.status === "running" || runtimeStates[agent.userId]?.status === "starting")
+			return;
+
+		setRuntimeStates((current) => ({
+			...current,
+			[agent.userId]: { process: null, status: "starting" },
+		}));
+
+		api.createApiKeyForAgent(agent.memberId)
+			.then((key) => {
+				const child = spawn(command, {
+					shell: true,
+					stdio: "ignore",
+					env: {
+						...process.env,
+						YELLO_AUTH_TOKEN: key,
+						YELLO_AGENT_NAME: agent.name,
+						YELLO_AGENT_USERNAME: agent.username ?? "",
+						YELLO_AGENT_USER_ID: agent.userId,
+						YELLO_ORG_ID: auth.org?.id ?? "",
+						YELLO_ORG_NAME: auth.org?.name ?? "",
+						YELLO_SERVER_URL: api.baseUrl,
+					},
+				});
+
+				setRuntimeStates((current) => ({
+					...current,
+					[agent.userId]: { process: child, status: "running" },
+				}));
+				child.on("exit", (code) => {
+					setRuntimeStates((current) => ({
+						...current,
+						[agent.userId]: {
+							process: null,
+							status: code === 0 || code === null ? "stopped" : "error",
+							...(code && code !== 0 ? { error: `exit ${code}` } : {}),
+						},
+					}));
+				});
+				child.on("error", (error) => {
+					setRuntimeStates((current) => ({
+						...current,
+						[agent.userId]: { process: null, status: "error", error: error.message },
+					}));
+				});
+			})
+			.catch((error) => {
+				setRuntimeStates((current) => ({
+					...current,
+					[agent.userId]: {
+						process: null,
+						status: "error",
+						error: error instanceof Error ? error.message : "Failed to mint agent token",
+					},
+				}));
+			});
+	}
+
+	function stopAgentRuntime(agentUserId: string) {
+		const runtime = runtimeStates[agentUserId];
+		runtime?.process?.kill();
+		setRuntimeStates((current) => ({
+			...current,
+			[agentUserId]: { process: null, status: "stopped" },
+		}));
 	}
 
 	function handleAgentCreated() {
@@ -227,6 +326,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						onClose={handleOverlayClose}
 						hasSelectedAgent={!!selectedAgent}
 						isActingAsAgent={isAgentMode}
+						selectedAgentRuntimeStatus={selectedRuntimeStatus}
 					/>
 				);
 			case "create-agent":
@@ -245,7 +345,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const bottomHint = actingAs
 		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
-		: "tab pane · ctrl+k commands · n new chat · q sign out";
+		: `tab pane · ctrl+k commands · n new chat · q sign out${
+				selectedRuntimeStatus ? ` · runtime ${selectedRuntimeStatus}` : ""
+			}`;
 
 	return (
 		<box flexGrow={1} flexDirection="column">
@@ -257,6 +359,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					onSelect={handleAgentSelect}
 					focused={!overlay && focusedPane === "agents"}
 					orgSlug={auth.org?.slug}
+					runtimeStatuses={runtimeStatuses}
 				/>
 				<ChatsPane
 					chats={filteredChats}

@@ -18,11 +18,15 @@ bun run dev
 
 Use `YELLO_SERVER_URL` to point at a non-default server. The root `bun dev:tui` command preserves the repo's Portless-backed dev flow and runs the TUI in the foreground shell.
 
+Set `YELLO_TUI_AGENT_COMMAND` to enable the local launcher. The TUI runs this shell command once per launched agent with `YELLO_AUTH_TOKEN`, `YELLO_AGENT_USER_ID`, `YELLO_AGENT_NAME`, `YELLO_AGENT_USERNAME`, `YELLO_ORG_ID`, `YELLO_ORG_NAME`, and `YELLO_SERVER_URL` in the child environment.
+
 ## Auth
 
 On first launch, the TUI requests a device code and opens the browser approval flow. After approval, it stores the same local Yello session used by the CLI under `~/.config/yello`.
 
 Agent mode is entered from the command palette by selecting an agent identity. While acting as an agent, sends use that agent's runtime context and chat presence is published as `agent`.
+
+Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI mints that agent's token before starting `YELLO_TUI_AGENT_COMMAND`. The Agents pane shows `starting`, `running`, `stopped`, or `error` next to launched agents. Choose `Stop Agent Runtime` to kill the selected agent process.
 
 ## Keybindings
 

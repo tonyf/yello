@@ -182,6 +182,9 @@ const readCommand = defineCommand({
 		checkpoint: option(z.boolean().default(true), {
 			description: "Use and update the local per-chat offset checkpoint in agent mode",
 		}),
+		unread: option(z.boolean().default(false), {
+			description: "Start after the server read cursor for this chat",
+		}),
 	},
 	handler: async ({ flags }) => {
 		if (Boolean(flags.with) === Boolean(flags.chat)) {
@@ -189,6 +192,9 @@ const readCommand = defineCommand({
 		}
 		if (flags.after !== undefined && flags.from !== undefined) {
 			throw new Error("Specify only one of --after or --from.");
+		}
+		if (flags.unread && (flags.after !== undefined || flags.from !== undefined)) {
+			throw new Error("Use --unread without --after or --from.");
 		}
 
 		const runtime = await requireAuthenticatedRuntime();
@@ -210,8 +216,15 @@ const readCommand = defineCommand({
 		const access = await runtime.api.getS2ChatAccess(chatId, "read");
 		const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
 		const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
+		const serverCursor = flags.unread ? (chat.readCursors?.[runtime.user.id] ?? null) : null;
+		const resumeOffset =
+			flags.unread && serverCursor !== null
+				? Math.max(serverCursor, checkpoint ?? -1)
+				: flags.unread
+					? checkpoint
+					: checkpoint;
 		const seqNum =
-			flags.from ?? (flags.after !== undefined ? flags.after + 1 : checkpoint !== null ? checkpoint + 1 : 0);
+			flags.from ?? (flags.after !== undefined ? flags.after + 1 : resumeOffset !== null ? resumeOffset + 1 : 0);
 		const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
 		const limit = flags.all ? null : flags.limit;
 		let maxProcessedSeqNum = checkpoint ?? -1;
@@ -228,6 +241,9 @@ const readCommand = defineCommand({
 		);
 		if (checkpointEnabled) {
 			console.log(dim(`Checkpoint ${checkpoint === null ? "not found" : `loaded at ${checkpoint}`}`));
+		}
+		if (flags.unread) {
+			console.log(dim(`Server cursor ${serverCursor === null ? "not found" : `loaded at ${serverCursor}`}`));
 		}
 		console.log();
 

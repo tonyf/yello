@@ -426,6 +426,14 @@ yello chats read --chat chat-uuid --from 0 --all
 
 In agent mode, the CLI now keeps this checkpoint in `~/.config/yello/chat-offsets.json` by default. If neither `--after` nor `--from` is supplied, `yello chats read` starts at the saved offset plus one and then advances both the local checkpoint and the server read cursor to the maximum message offset it prints. Use `--checkpoint false` for a one-off read that should not use or update the local checkpoint.
 
+Use `--unread` when an agent wants the server read cursor to define the unread boundary:
+
+```bash
+yello chats read --chat chat-uuid --unread --all
+```
+
+If both the server cursor and local checkpoint exist, the CLI starts after the larger value so a stale server cursor cannot move a local agent backward.
+
 When processing read output, update the durable checkpoint to the maximum verified message offset handled. The CLI prints message offsets as `#<seqNum>` while reading.
 
 When sending, `yello chats send` prints the append tail offset:

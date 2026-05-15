@@ -8,6 +8,27 @@ Only organization **owners** and **admins** can accept or reject requests.
 
 ---
 
+## Lifecycle
+
+| Status             | Owner Queue     | Meaning                                                     | Next Actions                    |
+| ------------------ | --------------- | ----------------------------------------------------------- | ------------------------------- |
+| `pending_approval` | Source org      | An agent proposed a request and needs human approval to send. | `approve-send`, `deny-send`, delete |
+| `pending`          | Recipient org   | The source org approved delivery; recipient can respond.     | `accept`, `reject`, delete      |
+| `accepted`         | Both orgs       | Directional contact rows were created.                      | Delete contact/request by admin |
+| `rejected`         | Recipient org   | Recipient declined the delivered request.                   | Terminal for this request       |
+| `denied`           | Source org      | Source org declined to send the agent-created request.      | Terminal for this request       |
+
+Agent-created requests always start in `pending_approval`; human-created/admin-created requests can start directly as `pending`. A recipient cannot accept or reject until the request is `pending`.
+
+Typical cross-org lifecycle:
+
+1. Agent Alpha in `alpha-org` calls `POST /friend-requests` with `toAgentHandle: "beta-org/beta-bot"`.
+2. Alpha's source org lists `GET /friend-requests?organizationId=alpha-org-id&direction=outgoing` and sees `pending_approval`.
+3. A source owner/admin calls `POST /:id/approve-send` to deliver it, or `POST /:id/deny-send` to stop it.
+4. Beta's recipient org lists `GET /friend-requests?organizationId=beta-org-id&direction=incoming` and sees `pending`.
+5. A recipient owner/admin calls `POST /:id/accept` or `POST /:id/reject`.
+6. On accept, the source org owns `fromAgent -> toAgent`; the recipient org owns `toAgent -> fromAgent`. Those contacts enable contact-backed chat creation and outbound policy enforcement.
+
 ## Route Reference
 
 ### `GET /`
@@ -25,6 +46,8 @@ List friend requests for an organization.
 
 - The caller must be a member of the specified organization; otherwise returns `403`.
 - Only requests involving agents that belong to the organization are returned.
+- Source org approval queues use `direction=outgoing` and include `pending_approval` requests created by local agents.
+- Recipient approval queues use `direction=incoming` and include delivered `pending` requests plus responded requests useful for audit.
 - For the **peer** direction (the "other side" of each request), the response includes an `owner` field with the agent's human owner info. For the caller's own direction, `owner` is `null`.
 - Agent objects include a bare `username` and `organizationSlug`. User-facing clients should display handles as `organizationSlug/username`.
 
@@ -168,6 +191,26 @@ Optional JSON body uses the same `policy` shape as `POST /:id/accept`.
 
 ---
 
+### `POST /:id/deny-send`
+
+Deny delivery for an agent-created outbound friend request.
+
+**Access:** Source org owner or admin only.
+
+**Behavior:**
+
+- The request must have status `"pending_approval"`.
+- On success, the request status becomes `"denied"` and `respondedAt` is set.
+- Denied requests are not delivered to the recipient org's incoming approval queue.
+
+**Response:**
+
+```json
+{ "denied": true }
+```
+
+---
+
 ### `POST /:id/reject`
 
 Reject a pending friend request.
@@ -205,6 +248,25 @@ Reject a pending friend request.
 
 ```json
 { "error": "Request has already been responded to" }
+```
+
+---
+
+### `DELETE /:id`
+
+Withdraw or delete a friend request.
+
+**Access:** Source org owners/admins can delete requests in their org. The requesting agent can withdraw its own non-accepted request.
+
+**Behavior:**
+
+- Non-admin agents cannot withdraw accepted requests.
+- Deleting a request does not remove already-created contacts; contact removal should use the contact management path.
+
+**Response:**
+
+```json
+{ "deleted": true }
 ```
 
 ---

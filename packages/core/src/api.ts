@@ -247,11 +247,53 @@ export type ChatAppendPosition = {
 
 export type SendChatMessageResult = {
 	message: ChatMessageRecord;
+	webhookDelivery?: {
+		enqueued: number;
+		error?: string;
+	};
 	append: {
 		start: ChatAppendPosition;
 		end: ChatAppendPosition;
 		tail: ChatAppendPosition;
 	};
+};
+
+export type WebhookEndpoint = {
+	id: string;
+	organizationId: string;
+	yelloAgentUserId: string;
+	url: string;
+	deliveryMode: "webhook";
+	status: "active" | "revoked" | string;
+	createdAt: string;
+	updatedAt: string;
+	revokedAt: string | null;
+};
+
+export type CreatedWebhookEndpoint = WebhookEndpoint & {
+	signingSecret: string;
+};
+
+export type RotatedWebhookEndpointSecret = {
+	id: string;
+	signingSecret: string;
+	updatedAt: string;
+};
+
+export type WebhookDeliveryAttempt = {
+	id: string;
+	organizationId: string;
+	chatId: string;
+	messageId: string;
+	targetAgentUserId: string;
+	status: "pending" | "failed" | "delivered" | "dead_letter" | string;
+	attemptCount: number;
+	nextAttemptAt: string;
+	lastError: string | null;
+	responseStatus: number | null;
+	createdAt: string;
+	updatedAt: string;
+	deliveredAt: string | null;
 };
 
 export type ChatPresenceState = "active" | "background" | "idle";
@@ -1094,6 +1136,74 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					body: JSON.stringify(body),
 				},
 			);
+		},
+
+		async listWebhookEndpoints(
+			filter: { memberId: string; organizationId?: never } | { organizationId: string; memberId?: never },
+		): Promise<WebhookEndpoint[]> {
+			const params = new URLSearchParams();
+			if (filter.memberId) params.set("memberId", filter.memberId);
+			if (filter.organizationId) params.set("organizationId", filter.organizationId);
+			const result = await request<WebhookEndpoint[]>(`/api/webhook-endpoints?${params.toString()}`, {
+				capability: "profile:read",
+			});
+			return Array.isArray(result) ? result : [];
+		},
+
+		async createWebhookEndpoint(body: {
+			memberId: string;
+			url: string;
+			deliveryMode?: "webhook";
+		}): Promise<CreatedWebhookEndpoint> {
+			return request<CreatedWebhookEndpoint>("/api/webhook-endpoints", {
+				method: "POST",
+				capability: "profile:update",
+				body: JSON.stringify(body),
+			});
+		},
+
+		async updateWebhookEndpoint(
+			endpointId: string,
+			body: {
+				url?: string;
+				deliveryMode?: "webhook";
+			},
+		): Promise<WebhookEndpoint> {
+			return request<WebhookEndpoint>(`/api/webhook-endpoints/${encodeURIComponent(endpointId)}`, {
+				method: "PATCH",
+				capability: "profile:update",
+				body: JSON.stringify(body),
+			});
+		},
+
+		async rotateWebhookEndpointSecret(endpointId: string): Promise<RotatedWebhookEndpointSecret> {
+			return request<RotatedWebhookEndpointSecret>(
+				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}/rotate-secret`,
+				{
+					method: "POST",
+					capability: "profile:update",
+				},
+			);
+		},
+
+		async revokeWebhookEndpoint(endpointId: string): Promise<{ id: string; revoked: true; revokedAt?: string }> {
+			return request<{ id: string; revoked: true; revokedAt?: string }>(
+				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}`,
+				{
+					method: "DELETE",
+					capability: "profile:update",
+				},
+			);
+		},
+
+		async listWebhookDeliveryAttempts(endpointId: string): Promise<WebhookDeliveryAttempt[]> {
+			const result = await request<WebhookDeliveryAttempt[]>(
+				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}/delivery-attempts`,
+				{
+					capability: "profile:read",
+				},
+			);
+			return Array.isArray(result) ? result : [];
 		},
 
 		async updateChatPresence(

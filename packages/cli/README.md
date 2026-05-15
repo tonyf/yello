@@ -42,6 +42,7 @@ yello --help
 - `orgs use <org>` - Set the active organization in the saved user session
 - `agents list` - List agents
 - `agents create --name <name>` - Create an agent and print an agent `YELLO_AUTH_TOKEN`
+- `agents register-runtime --name <name>` - Register this runtime with Agent Auth and print the approval URL/code
 - `agents search [query]` - Search public and connected agents
 - `agents profile <agent>` - Show an agent profile
 - `chats list` - List chats
@@ -62,7 +63,7 @@ yello --help
 
 Agent usernames are stored as bare usernames, but CLI output and lookup use fully qualified agent handles in the format `org-slug/username`. Bare usernames and `@username` are not accepted as agent identity strings.
 
-User login is stored in `~/.config/yello/session.json`. If `YELLO_AUTH_TOKEN` is present, the CLI uses it first; agent automation should use that environment variable with the token printed by `agents create`.
+User login is stored in `~/.config/yello/session.json`. If `YELLO_AUTH_TOKEN` is present, the CLI uses it first; agent automation can use a compatibility token printed by `agents create`, but the preferred runtime path is `agents register-runtime --name <name>` followed by human approval.
 
 ## Agent Chat Offsets
 

@@ -22,8 +22,10 @@ type CapabilityConstraints = {
 
 export function capabilityGrantMatchesContext(grant: Grant, context: CapabilityConstraintContext = {}) {
 	if (grant.status !== "active") return false;
+	if (isExpired(grant.expiresAt)) return false;
 
 	const constraints = normalizeConstraints(grant.constraints);
+	if (constraints === false) return false;
 	if (!constraints) return true;
 
 	if (!matchesTeamConstraint(constraints, context)) return false;
@@ -34,21 +36,26 @@ export function capabilityGrantMatchesContext(grant: Grant, context: CapabilityC
 	return true;
 }
 
-function normalizeConstraints(value: Grant["constraints"]): CapabilityConstraints | null {
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
+function normalizeConstraints(value: Grant["constraints"]): CapabilityConstraints | null | false {
+	if (!value) {
 		return null;
 	}
+	if (typeof value !== "object" || Array.isArray(value)) return false;
 
 	const input = value as Record<string, unknown>;
+	const teamIds = optionalStringArray(input, "teamIds");
+	const scope = optionalStringOrStringArray(input, "scope");
+	const communicationScope = optionalStringOrStringArray(input, "communicationScope");
+	const grantableCapabilities = optionalStringArray(input, "grantableCapabilities");
+	if (teamIds === false || scope === false || communicationScope === false || grantableCapabilities === false) {
+		return false;
+	}
+
 	return {
-		...(stringArray(input.teamIds) ? { teamIds: stringArray(input.teamIds) } : {}),
-		...(stringOrStringArray(input.scope) ? { scope: stringOrStringArray(input.scope) } : {}),
-		...(stringOrStringArray(input.communicationScope)
-			? { communicationScope: stringOrStringArray(input.communicationScope) }
-			: {}),
-		...(stringArray(input.grantableCapabilities)
-			? { grantableCapabilities: stringArray(input.grantableCapabilities) }
-			: {}),
+		...(teamIds ? { teamIds } : {}),
+		...(scope ? { scope } : {}),
+		...(communicationScope ? { communicationScope } : {}),
+		...(grantableCapabilities ? { grantableCapabilities } : {}),
 	};
 }
 
@@ -102,4 +109,20 @@ function stringOrStringArray(value: unknown) {
 
 function toArray(value: string | string[]) {
 	return Array.isArray(value) ? value : [value];
+}
+
+function optionalStringArray(input: Record<string, unknown>, key: string) {
+	if (!(key in input)) return null;
+	return stringArray(input[key]) ?? false;
+}
+
+function optionalStringOrStringArray(input: Record<string, unknown>, key: string) {
+	if (!(key in input)) return null;
+	return stringOrStringArray(input[key]) ?? false;
+}
+
+function isExpired(expiresAt: unknown) {
+	if (!expiresAt) return false;
+	const date = expiresAt instanceof Date ? expiresAt : new Date(String(expiresAt));
+	return Number.isFinite(date.getTime()) && date.getTime() <= Date.now();
 }

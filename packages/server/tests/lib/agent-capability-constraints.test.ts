@@ -23,6 +23,10 @@ describe("capabilityGrantMatchesContext", () => {
 		expect(capabilityGrantMatchesContext(grant({ status: "revoked" }))).toBe(false);
 	});
 
+	test("rejects expired grants", () => {
+		expect(capabilityGrantMatchesContext(grant({ expiresAt: new Date("2020-01-01T00:00:00.000Z") }))).toBe(false);
+	});
+
 	test("enforces teamIds against organization context", () => {
 		const constrained = grant({ constraints: { teamIds: ["org-1"] } });
 
@@ -62,5 +66,11 @@ describe("capabilityGrantMatchesContext", () => {
 				grantableCapabilities: ["profile:read", "chats:send"],
 			}),
 		).toBe(false);
+	});
+
+	test("rejects malformed constraints instead of treating them as unconstrained", () => {
+		expect(capabilityGrantMatchesContext(grant({ constraints: "bad" }))).toBe(false);
+		expect(capabilityGrantMatchesContext(grant({ constraints: { teamIds: "org-1" } }))).toBe(false);
+		expect(capabilityGrantMatchesContext(grant({ constraints: { scope: [1] } }))).toBe(false);
 	});
 });

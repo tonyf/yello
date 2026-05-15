@@ -10,7 +10,10 @@
 		"dev:redis": "bun run scripts/redis.ts",
 		"db:auth": "cd packages/server && bun run db:auth",
 		"db:generate": "cd packages/server && bun run db:generate",
-		"db:migrate": "cd packages/server && bun run db:migrate"
+		"db:migrate": "cd packages/server && bun run db:migrate",
+		"typecheck": "bun run --cwd packages/core typecheck && bun run --cwd packages/cli typecheck && bun run --cwd packages/tui typecheck && bun run --cwd packages/web typecheck",
+		"test": "bun run --cwd packages/server test && bun run --cwd packages/web test && bun run --cwd packages/cli test",
+		"validate": "bun run typecheck && bun run test"
 	},
 	"workspaces": [
 		"packages/*"

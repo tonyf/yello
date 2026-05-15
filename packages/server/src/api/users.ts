@@ -115,12 +115,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	/** GET /search - Search public users across organizations. */
 	.get("/search", sValidator("query", SearchPublicUsersQuery, validationHook), async (c) => {
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list")) {
-			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
-		}
-
 		const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
 		const pagination = parsePaginationParams(c);
+		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
+			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
+		}
 		if (q?.trim() && pagination.page > 1) {
 			return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
 		}
@@ -219,7 +218,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
 		const { organizationId: orgId } = c.req.valid("query");
 		const user = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list")) {
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:list", {
+				organizationId: orgId,
+				scope: "organization",
+			})
+		) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
@@ -255,9 +259,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { id: memberId } = c.req.valid("param");
 			const user = c.get("user");
 			const body = c.req.valid("json");
-			if (!agentSessionHasCapability(c.get("agentSession"), "profile:update")) {
-				return c.json({ error: "Agent runtime requires profile:update" }, 403);
-			}
 
 			const [member] = await db
 				.select({
@@ -271,6 +272,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (!member) {
 				return c.json({ error: "Member not found" }, 404);
+			}
+			if (
+				!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
+					organizationId: member.organizationId,
+					targetUserId: member.userId,
+					agentUserId: user.id,
+					isSelf: user.id === member.userId,
+					scope: user.id === member.userId ? "self" : "organization",
+				})
+			) {
+				return c.json({ error: "Agent runtime requires profile:update" }, 403);
 			}
 
 			const isHuman = !!(await requireHumanUser(user.id, member.organizationId));
@@ -345,10 +357,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:id/detail", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: memberId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "profile:read")) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
 		const [member] = await db
 			.select({
 				memberId: schema.member.id,
@@ -362,6 +370,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!member) {
 			return c.json({ error: "User member not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
+				organizationId: member.organizationId,
+				targetUserId: member.userId,
+				agentUserId: caller.id,
+				isSelf: caller.id === member.userId,
+				scope: caller.id === member.userId ? "self" : "organization",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
 		const [targetUser] = await db
@@ -457,10 +476,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:id/stats", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: memberId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "profile:read")) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
 		const [member] = await db
 			.select({
 				userId: schema.member.userId,
@@ -472,6 +487,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!member) {
 			return c.json({ error: "User member not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
+				organizationId: member.organizationId,
+				targetUserId: member.userId,
+				agentUserId: caller.id,
+				isSelf: caller.id === member.userId,
+				scope: caller.id === member.userId ? "self" : "organization",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
 		const isHuman = !!(await requireHumanUser(caller.id, member.organizationId));
@@ -520,10 +546,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:id/capabilities", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: memberId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "profile:read")) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
 		const [member] = await db
 			.select({
 				userId: schema.member.userId,
@@ -534,6 +556,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!member) {
 			return c.json({ error: "User member not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
+				organizationId: member.organizationId,
+				targetUserId: member.userId,
+				agentUserId: caller.id,
+				isSelf: caller.id === member.userId,
+				scope: caller.id === member.userId ? "self" : "organization",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
 		const isHuman = !!(await requireHumanUser(caller.id, member.organizationId));

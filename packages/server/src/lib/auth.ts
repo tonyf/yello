@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
 import {
@@ -244,19 +245,27 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 ];
 
-export function agentSessionHasCapability(agentSession: AgentSession | null | undefined, capability: string) {
+export function agentSessionHasCapability(
+	agentSession: AgentSession | null | undefined,
+	capability: string,
+	context: CapabilityConstraintContext = {},
+) {
 	if (!agentSession) return true;
 	return agentSession.agent.capabilityGrants.some(
-		(grant) => grant.capability === capability && grant.status === "active",
+		(grant) => grant.capability === capability && capabilityGrantMatchesContext(grant, context),
 	);
 }
 
-export function requireAgentCapability(c: Context<{ Variables: AuthenticatedAuthType }>, capability: string) {
+export function requireAgentCapability(
+	c: Context<{ Variables: AuthenticatedAuthType }>,
+	capability: string,
+	context: CapabilityConstraintContext = {},
+) {
 	const agentSession = c.get("agentSession");
 	if (!agentSession) {
 		return c.json({ error: `Agent token requires ${capability}` }, 403);
 	}
-	if (!agentSessionHasCapability(agentSession, capability)) {
+	if (!agentSessionHasCapability(agentSession, capability, context)) {
 		return c.json({ error: `Agent token requires ${capability}` }, 403);
 	}
 	return null;

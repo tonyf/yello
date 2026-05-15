@@ -423,7 +423,7 @@ describe("GET /search", () => {
 			hasMore: false,
 			nextExcludeUserIds: ["agent-u-1"],
 		});
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(undefined, "contacts:list");
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(undefined, "contacts:list", { scope: "public" });
 		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
 			excludeUserIds: ["user-old", "user-two"],
 			page: 1,

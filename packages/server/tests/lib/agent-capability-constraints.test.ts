@@ -1,0 +1,66 @@
+import type { AgentSession } from "@better-auth/agent-auth";
+import { describe, expect, test } from "vitest";
+import { capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
+
+type Grant = AgentSession["agent"]["capabilityGrants"][number];
+
+function grant(overrides: Partial<Grant> = {}): Grant {
+	return {
+		capability: "chats:send",
+		constraints: null,
+		grantedBy: null,
+		status: "active",
+		...overrides,
+	};
+}
+
+describe("capabilityGrantMatchesContext", () => {
+	test("allows unconstrained active grants", () => {
+		expect(capabilityGrantMatchesContext(grant())).toBe(true);
+	});
+
+	test("rejects inactive grants", () => {
+		expect(capabilityGrantMatchesContext(grant({ status: "revoked" }))).toBe(false);
+	});
+
+	test("enforces teamIds against organization context", () => {
+		const constrained = grant({ constraints: { teamIds: ["org-1"] } });
+
+		expect(capabilityGrantMatchesContext(constrained, { organizationId: "org-1" })).toBe(true);
+		expect(capabilityGrantMatchesContext(constrained, { organizationId: "org-2" })).toBe(false);
+	});
+
+	test("enforces self and named scopes", () => {
+		const selfOnly = grant({ constraints: { scope: "self" } });
+		const orgOnly = grant({ constraints: { scope: "organization" } });
+
+		expect(capabilityGrantMatchesContext(selfOnly, { agentUserId: "agent-1", targetUserId: "agent-1" })).toBe(true);
+		expect(capabilityGrantMatchesContext(selfOnly, { agentUserId: "agent-1", targetUserId: "agent-2" })).toBe(false);
+		expect(capabilityGrantMatchesContext(orgOnly, { scope: "organization" })).toBe(true);
+		expect(capabilityGrantMatchesContext(orgOnly, { scope: "contacts" })).toBe(false);
+	});
+
+	test("enforces communicationScope", () => {
+		const contactsOnly = grant({ constraints: { communicationScope: "contacts" } });
+
+		expect(capabilityGrantMatchesContext(contactsOnly, { communicationScope: "contacts" })).toBe(true);
+		expect(capabilityGrantMatchesContext(contactsOnly, { communicationScope: "organization" })).toBe(false);
+	});
+
+	test("enforces grantableCapabilities as a subset", () => {
+		const constrained = grant({
+			constraints: { grantableCapabilities: ["profile:read", "chats:read"] },
+		});
+
+		expect(
+			capabilityGrantMatchesContext(constrained, {
+				grantableCapabilities: ["profile:read", "chats:read"],
+			}),
+		).toBe(true);
+		expect(
+			capabilityGrantMatchesContext(constrained, {
+				grantableCapabilities: ["profile:read", "chats:send"],
+			}),
+		).toBe(false);
+	});
+});

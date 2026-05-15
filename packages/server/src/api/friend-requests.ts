@@ -61,7 +61,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/", sValidator("query", ListFriendRequestsQuery, validationHook), async (c) => {
 		const { organizationId: orgId, direction } = c.req.valid("query");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list")) {
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:list", {
+				organizationId: orgId,
+				scope: "organization",
+			})
+		) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
@@ -177,7 +182,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/", sValidator("json", CreateFriendRequestBody, validationHook), async (c) => {
 		const body = c.req.valid("json");
 		const caller = c.get("user");
-		const capabilityError = requireAgentCapability(c, "contacts:request");
+		const capabilityError = requireAgentCapability(c, "contacts:request", {
+			organizationId: body.organizationId,
+			scope: "organization",
+			communicationScope: "contacts",
+		});
 		if (capabilityError) return capabilityError;
 
 		const fromAgentUserId = caller.id;
@@ -313,14 +322,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
 		const policy = await readOptionalPolicyBody(c);
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
-			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
-		}
-
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
 			return c.json({ error: "Friend request not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
+				organizationId: request.organizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
 		if (!(await getOrgAdminMembership(caller.id, request.organizationId))) {
@@ -350,14 +364,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/:id/deny-send", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
-			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
-		}
-
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
 			return c.json({ error: "Friend request not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
+				organizationId: request.organizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
 		if (!(await getOrgAdminMembership(caller.id, request.organizationId))) {
@@ -382,10 +401,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
 		const policy = await readOptionalPolicyBody(c);
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
-			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
-		}
-
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
@@ -396,6 +411,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!recipientOrganizationId) {
 			return c.json({ error: "Recipient agent organization not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
+				organizationId: recipientOrganizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
 		if (!(await getOrgAdminMembership(caller.id, recipientOrganizationId))) {
@@ -445,10 +469,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/:id/reject", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:approve")) {
-			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
-		}
-
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
@@ -459,6 +479,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!recipientOrganizationId) {
 			return c.json({ error: "Recipient agent organization not found" }, 404);
+		}
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
+				organizationId: recipientOrganizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
 		if (!(await getOrgAdminMembership(caller.id, recipientOrganizationId))) {
@@ -482,19 +511,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
-
-		if (
-			agentSession &&
-			!agentSessionHasCapability(agentSession, "contacts:request") &&
-			!agentSessionHasCapability(agentSession, "contacts:approve")
-		) {
-			return c.json({ error: "Agent runtime requires contacts:request or contacts:approve" }, 403);
-		}
-
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
 			return c.json({ error: "Friend request not found" }, 404);
+		}
+		if (
+			agentSession &&
+			!agentSessionHasCapability(agentSession, "contacts:request", {
+				organizationId: request.organizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			}) &&
+			!agentSessionHasCapability(agentSession, "contacts:approve", {
+				organizationId: request.organizationId,
+				scope: "organization",
+				communicationScope: "contacts",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires contacts:request or contacts:approve" }, 403);
 		}
 
 		const [callerMembership] = await db

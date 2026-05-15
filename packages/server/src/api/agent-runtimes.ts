@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { auth, requireAuth, YELLO_AGENT_CAPABILITY_SET } from "@/lib/auth";
+import { agentSessionHasCapability, auth, requireAuth, YELLO_AGENT_CAPABILITY_SET } from "@/lib/auth";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
@@ -318,6 +318,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
 			return c.json({ error: "Only organization admins can approve this runtime" }, 403);
 		}
+		if (
+			c.get("agentSession") &&
+			!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
+				organizationId: agentMember.organizationId,
+				scope: "organization",
+				grantableCapabilities: body.capabilities,
+			})
+		) {
+			return c.json({ error: "Agent runtime grant cannot approve the requested capabilities" }, 403);
+		}
 
 		const [existingLink] = await db
 			.select({ id: schema.agentRuntimeLink.id })
@@ -416,6 +426,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (caller.id !== member.userId && !(await requireOrgAdmin(caller.id, member.organizationId))) {
 			return c.json({ error: "You do not have permission to view runtimes for this agent" }, 403);
 		}
+		if (
+			c.get("agentSession") &&
+			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
+				organizationId: member.organizationId,
+				scope: caller.id === member.userId ? "self" : "organization",
+				agentUserId: caller.id,
+				targetUserId: member.userId,
+				isSelf: caller.id === member.userId,
+			})
+		) {
+			return c.json({ error: "Agent runtime requires profile:read" }, 403);
+		}
 
 		const rows = await db
 			.select({
@@ -481,6 +503,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		if (!(await requireOrgAdmin(caller.id, link.organizationId))) {
 			return c.json({ error: "Only organization admins can revoke this runtime" }, 403);
+		}
+		if (
+			c.get("agentSession") &&
+			!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
+				organizationId: link.organizationId,
+				scope: "organization",
+			})
+		) {
+			return c.json({ error: "Agent runtime requires profile:update" }, 403);
 		}
 		if (link.status !== "active") {
 			return c.json({ revoked: true });

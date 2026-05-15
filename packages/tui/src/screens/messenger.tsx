@@ -41,6 +41,10 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		[runtimeStates],
 	);
 	const selectedRuntimeStatus = selectedAgent ? runtimeStates[selectedAgent.userId]?.status : null;
+	const hasRunningRuntimes = useMemo(
+		() => Object.values(runtimeStates).some((state) => state.status === "running" || state.status === "starting"),
+		[runtimeStates],
+	);
 
 	const refreshData = useCallback(() => {
 		if (!auth.org) return;
@@ -205,6 +209,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay(null);
 				if (selectedAgent) stopAgentRuntime(selectedAgent.userId);
 				break;
+			case "launch-team":
+				setOverlay(null);
+				launchTeamRuntimes();
+				break;
+			case "stop-team":
+				setOverlay(null);
+				stopTeamRuntimes();
+				break;
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
@@ -292,6 +304,24 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}));
 	}
 
+	function launchTeamRuntimes() {
+		for (const agent of agents) {
+			launchAgentRuntime(agent);
+		}
+	}
+
+	function stopTeamRuntimes() {
+		for (const [agentUserId, runtime] of Object.entries(runtimeStates)) {
+			if (runtime.status === "running" || runtime.status === "starting") {
+				runtime.process?.kill();
+				setRuntimeStates((current) => ({
+					...current,
+					[agentUserId]: { process: null, status: "stopped" },
+				}));
+			}
+		}
+	}
+
 	function handleAgentCreated() {
 		setOverlay(null);
 		refreshData();
@@ -327,6 +357,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						hasSelectedAgent={!!selectedAgent}
 						isActingAsAgent={isAgentMode}
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
+						agentCount={agents.length}
+						hasRunningRuntimes={hasRunningRuntimes}
 					/>
 				);
 			case "create-agent":

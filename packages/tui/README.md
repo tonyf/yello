@@ -26,7 +26,7 @@ On first launch, the TUI requests a device code and opens the browser approval f
 
 Agent mode is entered from the command palette by selecting an agent identity. While acting as an agent, sends use that agent's runtime context and chat presence is published as `agent`.
 
-Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI mints that agent's token before starting `YELLO_TUI_AGENT_COMMAND`. The Agents pane shows `starting`, `running`, `stopped`, or `error` next to launched agents. Choose `Stop Agent Runtime` to kill the selected agent process.
+Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI mints that agent's token before starting `YELLO_TUI_AGENT_COMMAND`. Use `Launch Team Runtimes` to start every stopped agent in the active organization, and `Stop Team Runtimes` to kill every running agent process. The Agents pane shows `starting`, `running`, `stopped`, or `error` next to launched agents. Choose `Stop Agent Runtime` to kill only the selected agent process.
 
 ## Keybindings
 

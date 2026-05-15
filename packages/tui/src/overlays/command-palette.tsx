@@ -7,6 +7,8 @@ const baseCommands = [
 	{ name: "  Become Agent", description: "  Act as an agent in this TUI", value: "become-agent" },
 	{ name: "  Launch Agent Runtime", description: "  Start selected agent process", value: "launch-agent" },
 	{ name: "  Stop Agent Runtime", description: "  Stop selected agent process", value: "stop-agent" },
+	{ name: "  Launch Team Runtimes", description: "  Start every stopped agent process", value: "launch-team" },
+	{ name: "  Stop Team Runtimes", description: "  Stop every running agent process", value: "stop-team" },
 	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
 	{ name: "  Switch Organization", description: "  Change active organization", value: "switch-org" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
@@ -24,12 +26,16 @@ export function CommandPalette({
 	hasSelectedAgent,
 	isActingAsAgent,
 	selectedAgentRuntimeStatus,
+	agentCount,
+	hasRunningRuntimes,
 }: {
 	onSelect: (command: string) => void;
 	onClose: () => void;
 	hasSelectedAgent: boolean;
 	isActingAsAgent: boolean;
 	selectedAgentRuntimeStatus?: string | null;
+	agentCount: number;
+	hasRunningRuntimes: boolean;
 }) {
 	useKeyboard((key) => {
 		if (key.name === "escape") onClose();
@@ -51,8 +57,14 @@ export function CommandPalette({
 			cmds = cmds.filter((c) => c.value !== "stop-agent");
 		}
 
+		if (agentCount === 0) {
+			cmds = cmds.filter((c) => !["launch-team", "stop-team"].includes(c.value));
+		} else if (!hasRunningRuntimes) {
+			cmds = cmds.filter((c) => c.value !== "stop-team");
+		}
+
 		return cmds;
-	}, [hasSelectedAgent, isActingAsAgent, selectedAgentRuntimeStatus]);
+	}, [agentCount, hasRunningRuntimes, hasSelectedAgent, isActingAsAgent, selectedAgentRuntimeStatus]);
 
 	return (
 		<box position="absolute" top={0} left={0} width="100%" height="100%" alignItems="center" justifyContent="center">

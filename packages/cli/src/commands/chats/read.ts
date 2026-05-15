@@ -7,6 +7,7 @@ import {
 	verifyChatMessageRecord,
 } from "@yellobook/core";
 import { z } from "zod";
+import { getChatOffset, updateChatOffset } from "../../lib/chat-offsets.js";
 import { bold, cyan, dim, red } from "../../lib/format.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
@@ -62,7 +63,9 @@ function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; org
 }
 
 async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string; organizationId: string }) {
-	const verified = await Promise.all(batch.records.map((record) => verifyChatMessageRecord(record, access.verificationJwk)));
+	const verified = await Promise.all(
+		batch.records.map((record) => verifyChatMessageRecord(record, access.verificationJwk)),
+	);
 	return verified
 		.map((message) => {
 			if (shouldKeepMessage(message, chat)) return message;
@@ -134,16 +137,18 @@ async function readMessages(input: {
 		if (done) break;
 		const pendingBatches: Array<Promise<void>> = [];
 		buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
-			pendingBatches.push(verifyBatch(batch, input.access, input.chat).then((messages) => {
-				for (const message of messages) {
-					if (initialPrinted && input.follow) {
-						input.onFollowMessage(message);
-					} else {
-						collected.push(message);
+			pendingBatches.push(
+				verifyBatch(batch, input.access, input.chat).then((messages) => {
+					for (const message of messages) {
+						if (initialPrinted && input.follow) {
+							input.onFollowMessage(message);
+						} else {
+							collected.push(message);
+						}
 					}
-				}
-				printInitialIfReady(batch, messages);
-			}));
+					printInitialIfReady(batch, messages);
+				}),
+			);
 		});
 		await Promise.all(pendingBatches);
 	}
@@ -174,6 +179,9 @@ const readCommand = defineCommand({
 		follow: option(z.boolean().default(false), {
 			description: "Continue streaming new messages",
 		}),
+		checkpoint: option(z.boolean().default(true), {
+			description: "Use and update the local per-chat offset checkpoint in agent mode",
+		}),
 	},
 	handler: async ({ flags }) => {
 		if (Boolean(flags.with) === Boolean(flags.chat)) {
@@ -200,12 +208,27 @@ const readCommand = defineCommand({
 
 		const chat = await runtime.api.getChatDetail(chatId);
 		const access = await runtime.api.getS2ChatAccess(chatId, "read");
-		const seqNum = flags.from ?? (flags.after !== undefined ? flags.after + 1 : 0);
+		const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
+		const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
+		const seqNum =
+			flags.from ?? (flags.after !== undefined ? flags.after + 1 : checkpoint !== null ? checkpoint + 1 : 0);
 		const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
 		const limit = flags.all ? null : flags.limit;
+		let maxProcessedSeqNum = checkpoint ?? -1;
+
+		async function recordCheckpoint(seqNum: number) {
+			if (!checkpointEnabled || seqNum <= maxProcessedSeqNum) return;
+			maxProcessedSeqNum = updateChatOffset(chat.id, runtime.user.id, seqNum);
+			await runtime.api.updateChatReadCursor(chat.id, { lastReadSeqNum: maxProcessedSeqNum }).catch(() => {});
+		}
 
 		console.log(`${bold("Chat")} ${dim(chat.id)}${peerLabel}`);
-		console.log(dim(`Reading from offset ${seqNum}${flags.all ? " · all" : ""}${flags.follow ? " · following" : ""}`));
+		console.log(
+			dim(`Reading from offset ${seqNum}${flags.all ? " · all" : ""}${flags.follow ? " · following" : ""}`),
+		);
+		if (checkpointEnabled) {
+			console.log(dim(`Checkpoint ${checkpoint === null ? "not found" : `loaded at ${checkpoint}`}`));
+		}
 		console.log();
 
 		await readMessages({
@@ -228,6 +251,8 @@ const readCommand = defineCommand({
 					});
 					console.log();
 				}
+				const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+				void recordCheckpoint(lastSeqNum);
 			},
 			onFollowMessage: (message) => {
 				printMessage(message, {
@@ -237,6 +262,7 @@ const readCommand = defineCommand({
 					userBName: chat.userBName,
 				});
 				console.log();
+				void recordCheckpoint(message.seqNum);
 			},
 		});
 	},

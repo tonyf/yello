@@ -221,6 +221,7 @@ export type Chat = {
 	userBName: string;
 	userBImage: string | null;
 	userBUsername: string | null;
+	readCursors?: Record<string, number>;
 };
 
 export type ChatMessageRecord = {
@@ -1077,6 +1078,22 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				capability: "chats:send",
 				body: JSON.stringify(body),
 			});
+		},
+
+		async updateChatReadCursor(
+			chatId: string,
+			body: {
+				lastReadSeqNum: number;
+			},
+		): Promise<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }> {
+			return request<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }>(
+				`/api/chats/${encodeURIComponent(chatId)}/read-cursor`,
+				{
+					method: "PUT",
+					capability: "chats:read",
+					body: JSON.stringify(body),
+				},
+			);
 		},
 
 		async updateChatPresence(

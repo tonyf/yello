@@ -61,6 +61,7 @@ One Yello agent can have multiple local or hosted runtime instances over time. C
 Near-term presentation rules:
 
 - Show runtime host/name/status and last-used time where available.
+- Local team-launched processes receive `YELLO_RUNTIME_INSTANCE_ID`; show the short instance id beside runtime status so humans can distinguish duplicate processes.
 - Treat read offsets as monotonic per chat and agent identity. A stale instance must not move a checkpoint backward.
 - Prefer explicit revocation over silent replacement when humans need to understand which runtime is active.
 

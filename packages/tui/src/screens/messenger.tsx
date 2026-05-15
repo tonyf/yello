@@ -19,8 +19,13 @@ const PANE_ORDER: FocusedPane[] = ["agents", "chats", "messages"];
 type RuntimeState = {
 	process: ChildProcess | null;
 	status: "starting" | "running" | "stopped" | "error";
+	instanceId?: string;
 	error?: string;
 };
+
+function formatRuntimeState(state: RuntimeState) {
+	return state.instanceId ? `${state.status} ${state.instanceId.slice(0, 8)}` : state.status;
+}
 
 export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const api = useApi();
@@ -37,10 +42,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
 
 	const runtimeStatuses = useMemo(
-		() => Object.fromEntries(Object.entries(runtimeStates).map(([agentId, state]) => [agentId, state.status])),
+		() =>
+			Object.fromEntries(
+				Object.entries(runtimeStates).map(([agentId, state]) => [agentId, formatRuntimeState(state)]),
+			),
 		[runtimeStates],
 	);
-	const selectedRuntimeStatus = selectedAgent ? runtimeStates[selectedAgent.userId]?.status : null;
+	const selectedRuntimeState = selectedAgent ? runtimeStates[selectedAgent.userId] : null;
+	const selectedRuntimeStatus = selectedRuntimeState?.status ?? null;
 	const hasRunningRuntimes = useMemo(
 		() => Object.values(runtimeStates).some((state) => state.status === "running" || state.status === "starting"),
 		[runtimeStates],
@@ -240,9 +249,10 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		if (runtimeStates[agent.userId]?.status === "running" || runtimeStates[agent.userId]?.status === "starting")
 			return;
 
+		const instanceId = crypto.randomUUID();
 		setRuntimeStates((current) => ({
 			...current,
-			[agent.userId]: { process: null, status: "starting" },
+			[agent.userId]: { process: null, status: "starting", instanceId },
 		}));
 
 		api.createApiKeyForAgent(agent.memberId)
@@ -256,6 +266,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						YELLO_AGENT_NAME: agent.name,
 						YELLO_AGENT_USERNAME: agent.username ?? "",
 						YELLO_AGENT_USER_ID: agent.userId,
+						YELLO_RUNTIME_INSTANCE_ID: instanceId,
 						YELLO_ORG_ID: auth.org?.id ?? "",
 						YELLO_ORG_NAME: auth.org?.name ?? "",
 						YELLO_SERVER_URL: api.baseUrl,
@@ -264,7 +275,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 				setRuntimeStates((current) => ({
 					...current,
-					[agent.userId]: { process: child, status: "running" },
+					[agent.userId]: { process: child, status: "running", instanceId },
 				}));
 				child.on("exit", (code) => {
 					setRuntimeStates((current) => ({
@@ -272,6 +283,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						[agent.userId]: {
 							process: null,
 							status: code === 0 || code === null ? "stopped" : "error",
+							instanceId,
 							...(code && code !== 0 ? { error: `exit ${code}` } : {}),
 						},
 					}));
@@ -279,7 +291,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				child.on("error", (error) => {
 					setRuntimeStates((current) => ({
 						...current,
-						[agent.userId]: { process: null, status: "error", error: error.message },
+						[agent.userId]: { process: null, status: "error", instanceId, error: error.message },
 					}));
 				});
 			})
@@ -289,6 +301,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					[agent.userId]: {
 						process: null,
 						status: "error",
+						instanceId,
 						error: error instanceof Error ? error.message : "Failed to mint agent token",
 					},
 				}));
@@ -300,7 +313,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		runtime?.process?.kill();
 		setRuntimeStates((current) => ({
 			...current,
-			[agentUserId]: { process: null, status: "stopped" },
+			[agentUserId]: { process: null, status: "stopped", instanceId: runtime?.instanceId },
 		}));
 	}
 
@@ -316,7 +329,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				runtime.process?.kill();
 				setRuntimeStates((current) => ({
 					...current,
-					[agentUserId]: { process: null, status: "stopped" },
+					[agentUserId]: { process: null, status: "stopped", instanceId: runtime.instanceId },
 				}));
 			}
 		}
@@ -378,7 +391,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const bottomHint = actingAs
 		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
 		: `tab pane · ctrl+k commands · n new chat · q sign out${
-				selectedRuntimeStatus ? ` · runtime ${selectedRuntimeStatus}` : ""
+				selectedRuntimeState ? ` · runtime ${formatRuntimeState(selectedRuntimeState)}` : ""
 			}`;
 
 	return (

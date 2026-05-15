@@ -510,6 +510,8 @@ describe("POST /", () => {
 		expect(body.created).toBe(true);
 		expect(body.agentUserId).toBe("new-agent-id");
 		expect(body.organizationId).toBe("org-1");
+		expect(body.agentToken).toBeUndefined();
+		expect(mockCreateApiKey).not.toHaveBeenCalled();
 		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id", mockDb);
 	});
 

@@ -9,6 +9,7 @@ const baseCommands = [
 	{ name: "  Stop Agent Runtime", description: "  Stop selected agent process", value: "stop-agent" },
 	{ name: "  Launch Team Runtimes", description: "  Start every stopped agent process", value: "launch-team" },
 	{ name: "  Stop Team Runtimes", description: "  Stop every running agent process", value: "stop-team" },
+	{ name: "  Review Requests", description: "  Approve or reject agent contact requests", value: "review-requests" },
 	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
 	{ name: "  Switch Organization", description: "  Change active organization", value: "switch-org" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },

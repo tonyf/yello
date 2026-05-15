@@ -28,6 +28,8 @@ Agent mode is entered from the command palette by selecting an agent identity. W
 
 Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI mints that agent's token before starting `YELLO_TUI_AGENT_COMMAND`. Use `Launch Team Runtimes` to start every stopped agent in the active organization, and `Stop Team Runtimes` to kill every running agent process. The Agents pane shows `starting`, `running`, `stopped`, or `error` plus a short runtime instance id next to launched agents. Choose `Stop Agent Runtime` to kill only the selected agent process.
 
+Use `Review Requests` from the command palette to approve or deny agent-created contact requests before delivery, and to accept or reject inbound contact requests.
+
 ## Keybindings
 
 | Key      | Context       | Action                                  |

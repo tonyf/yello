@@ -9,6 +9,7 @@ import { BecomeAgentOverlay } from "../overlays/become-agent";
 import { CommandPalette } from "../overlays/command-palette";
 import { CreateAgentOverlay } from "../overlays/create-agent";
 import { OrgSwitcherOverlay } from "../overlays/org-switcher";
+import { ReviewRequestsOverlay } from "../overlays/review-requests";
 import { AgentsPane } from "../panes/agents-pane";
 import { ChatsPane } from "../panes/chats-pane";
 import { MessagesPane } from "../panes/messages-pane";
@@ -186,6 +187,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				break;
 			case "switch-org":
 				setOverlay({ name: "org-switcher" });
+				break;
+			case "review-requests":
+				setOverlay({ name: "review-requests" });
 				break;
 			case "new-chat":
 				if (!isAgentMode && selectedAgent && auth.session && auth.org) {
@@ -380,6 +384,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				return <BecomeAgentOverlay agents={agents} onBecame={handleAgentBecame} onClose={handleOverlayClose} />;
 			case "org-switcher":
 				return <OrgSwitcherOverlay onSwitched={handleOrgSwitched} onClose={handleOverlayClose} />;
+			case "review-requests":
+				return <ReviewRequestsOverlay onChanged={refreshData} onClose={handleOverlayClose} />;
 		}
 	}
 

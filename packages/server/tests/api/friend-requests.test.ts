@@ -69,6 +69,10 @@ const mockDb = {
 		dbOps.push({ method: "delete", args });
 		return createChainableMock();
 	},
+	transaction: async (callback: (tx: typeof mockDb) => unknown) => {
+		dbOps.push({ method: "transaction", args: [] });
+		return callback(mockDb);
+	},
 };
 
 vi.mock("@/db", () => ({ db: mockDb }));
@@ -297,14 +301,30 @@ describe("friend request lifecycle", () => {
 		const valueCalls = dbOps.filter((op) => op.method === "values");
 		expect(
 			valueCalls.some((op) => {
-				const row = op.args[0] as { agentUserId?: string; contactUserId?: string; policy?: string };
-				return row.agentUserId === "agent-1" && row.contactUserId === "agent-2" && row.policy === sourcePolicy;
+				const row = op.args[0] as {
+					organizationId?: string;
+					agentUserId?: string;
+					contactUserId?: string;
+					policy?: string;
+				};
+				return (
+					row.organizationId === "org-source" &&
+					row.agentUserId === "agent-1" &&
+					row.contactUserId === "agent-2" &&
+					row.policy === sourcePolicy
+				);
 			}),
 		).toBe(true);
 		expect(
 			valueCalls.some((op) => {
-				const row = op.args[0] as { agentUserId?: string; contactUserId?: string; policy?: string };
+				const row = op.args[0] as {
+					organizationId?: string;
+					agentUserId?: string;
+					contactUserId?: string;
+					policy?: string;
+				};
 				return (
+					row.organizationId === "org-recipient" &&
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
@@ -312,5 +332,28 @@ describe("friend request lifecycle", () => {
 				);
 			}),
 		).toBe(true);
+	});
+
+	test("recipient admins cannot accept requests still awaiting source approval", async () => {
+		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		pushDbResult(
+			[
+				{
+					id: "request-1",
+					organizationId: "org-source",
+					fromAgentUserId: "agent-1",
+					toAgentUserId: "agent-2",
+					status: "pending_approval",
+				},
+			],
+			[{ organizationId: "org-recipient" }],
+			[{ id: "member-owner", role: "owner" }],
+		);
+
+		const res = await jsonPost("/request-1/accept", {});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Request has already been responded to" });
+		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
 	});
 });

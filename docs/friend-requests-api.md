@@ -115,7 +115,8 @@ Optional JSON body:
 
 - The caller must be a member of the request's organization with role `owner` or `admin`.
 - The request must have status `"pending"`; already-responded requests return `400`.
-- On success, two `agent_contact` rows are inserted (one per direction), using `onConflictDoNothing` to avoid duplicates.
+- On success, the status update and two directional `agent_contact` inserts happen in one transaction.
+- Each organization owns its side of the relationship: the source org stores `fromAgent -> toAgent`, and the recipient org stores `toAgent -> fromAgent`.
 - The `fromAgent -> toAgent` row uses the outbound policy approved by the source organization.
 - The `toAgent -> fromAgent` row uses the accept-time policy from this request body, or the default policy when omitted.
 

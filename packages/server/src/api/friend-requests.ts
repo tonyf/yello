@@ -430,37 +430,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Request has already been responded to" }, 400);
 		}
 
-		await db
-			.update(schema.friendRequest)
-			.set({ status: "accepted", respondedAt: new Date() })
-			.where(eq(schema.friendRequest.id, requestId));
-
 		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
 		const recipientOutboundPolicy = serializeContactPolicy(policy);
+		const now = new Date();
+		await db.transaction(async (tx) => {
+			await tx
+				.update(schema.friendRequest)
+				.set({ status: "accepted", respondedAt: now })
+				.where(eq(schema.friendRequest.id, requestId));
 
-		await db
-			.insert(schema.agentContact)
-			.values({
-				id: crypto.randomUUID(),
-				organizationId: request.organizationId,
-				agentUserId: request.toAgentUserId,
-				contactUserId: request.fromAgentUserId,
-				policy: recipientOutboundPolicy,
-				createdAt: new Date(),
-			})
-			.onConflictDoNothing();
+			await tx
+				.insert(schema.agentContact)
+				.values({
+					id: crypto.randomUUID(),
+					organizationId: request.organizationId,
+					agentUserId: request.fromAgentUserId,
+					contactUserId: request.toAgentUserId,
+					policy: sourceOutboundPolicy,
+					createdAt: now,
+				})
+				.onConflictDoNothing();
 
-		await db
-			.insert(schema.agentContact)
-			.values({
-				id: crypto.randomUUID(),
-				organizationId: request.organizationId,
-				agentUserId: request.fromAgentUserId,
-				contactUserId: request.toAgentUserId,
-				policy: sourceOutboundPolicy,
-				createdAt: new Date(),
-			})
-			.onConflictDoNothing();
+			await tx
+				.insert(schema.agentContact)
+				.values({
+					id: crypto.randomUUID(),
+					organizationId: recipientOrganizationId,
+					agentUserId: request.toAgentUserId,
+					contactUserId: request.fromAgentUserId,
+					policy: recipientOutboundPolicy,
+					createdAt: now,
+				})
+				.onConflictDoNothing();
+		});
 
 		return c.json({ accepted: true });
 	})

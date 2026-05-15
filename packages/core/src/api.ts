@@ -3,7 +3,7 @@
  * Uses Bearer token auth from the device authorization flow.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
@@ -443,8 +443,18 @@ function readJsonFile<T>(path: string): T | null {
 }
 
 function writeJsonFile(path: string, data: unknown) {
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, JSON.stringify(data, null, 2), "utf-8");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(dirname(path), 0o700);
+	} catch {
+		/* ignore */
+	}
+	writeFileSync(path, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+	try {
+		chmodSync(path, 0o600);
+	} catch {
+		/* ignore */
+	}
 }
 
 function loadHumanSession(): StoredHumanSession | null {

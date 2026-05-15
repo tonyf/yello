@@ -12,6 +12,7 @@ import enroll from "./enroll";
 import friendRequests from "./friend-requests";
 import organizations from "./organizations";
 import users from "./users";
+import webhookEndpoints from "./webhook-endpoints";
 
 const app = new Hono<{ Variables: AuthType }>({
 	strict: false,
@@ -24,6 +25,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/friend-requests", friendRequests)
 	.route("/chats", chats)
 	.route("/agent-runtimes", agentRuntimes)
+	.route("/webhook-endpoints", webhookEndpoints)
 	.route("/enroll", enroll);
 
 app.get(

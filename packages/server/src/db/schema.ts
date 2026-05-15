@@ -153,3 +153,29 @@ export const chatReadCursor = pgTable(
 		index("chatReadCursor_userId_idx").on(table.userId),
 	],
 );
+
+export const agentWebhookEndpoint = pgTable(
+	"agent_webhook_endpoint",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		yelloAgentUserId: text("yello_agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		url: text("url").notNull(),
+		deliveryMode: text("delivery_mode").default("webhook").notNull(),
+		signingSecret: text("signing_secret").notNull(),
+		status: text("status").default("active").notNull(),
+		createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+		revokedAt: timestamp("revoked_at"),
+	},
+	(table) => [
+		index("agentWebhookEndpoint_organizationId_idx").on(table.organizationId),
+		index("agentWebhookEndpoint_yelloAgentUserId_idx").on(table.yelloAgentUserId),
+		index("agentWebhookEndpoint_status_idx").on(table.status),
+	],
+);

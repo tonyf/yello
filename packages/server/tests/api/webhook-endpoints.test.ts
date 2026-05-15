@@ -1,0 +1,412 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+let currentUser: { id: string; name: string; email: string; role?: string } = {
+	id: "human-1",
+	name: "Human",
+	email: "human@example.com",
+};
+let currentAgentSession: { id: string; userId: string } | null = null;
+const currentSession = { id: "session-1", userId: "human-1" };
+
+type DbResult = unknown[];
+
+let dbResults: DbResult[] = [];
+let dbResultIndex = 0;
+let dbOps: { method: string; args: unknown[] }[] = [];
+
+const mockRequireOrgAdmin = vi.hoisted(() => vi.fn());
+const mockAgentSessionHasCapability = vi.hoisted(() => vi.fn());
+
+function pushDbResult(...results: DbResult[]) {
+	dbResults.push(...results);
+}
+
+function resetDb() {
+	dbResults = [];
+	dbResultIndex = 0;
+	dbOps = [];
+}
+
+function nextDbResult() {
+	const result = dbResults[dbResultIndex] ?? [];
+	dbResultIndex++;
+	return result;
+}
+
+function createChainableMock() {
+	let proxy: unknown;
+	const handler: ProxyHandler<() => unknown> = {
+		get(_target, prop) {
+			if (prop === "then") {
+				const result = nextDbResult();
+				return (resolve: (value: unknown) => void) => resolve(result);
+			}
+			return (...args: unknown[]) => {
+				dbOps.push({ method: String(prop), args });
+				return proxy;
+			};
+		},
+		apply() {
+			return proxy;
+		},
+	};
+	proxy = new Proxy(() => {}, handler);
+	return proxy as Record<string, (...args: unknown[]) => unknown>;
+}
+
+const mockDb = {
+	select: (...args: unknown[]) => {
+		dbOps.push({ method: "select", args });
+		return createChainableMock();
+	},
+	insert: (...args: unknown[]) => {
+		dbOps.push({ method: "insert", args });
+		return createChainableMock();
+	},
+	update: (...args: unknown[]) => {
+		dbOps.push({ method: "update", args });
+		return createChainableMock();
+	},
+};
+
+vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("dotenv/config", () => ({}));
+
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: mockAgentSessionHasCapability,
+	requireAuth: vi.fn(
+		async (
+			c: {
+				set: (key: string, value: unknown) => void;
+			},
+			next: () => Promise<void>,
+		) => {
+			c.set("user", currentUser);
+			c.set("session", currentSession);
+			c.set("agentSession", currentAgentSession);
+			await next();
+		},
+	),
+}));
+
+vi.mock("@/lib/validators", () => ({
+	validationHook: (
+		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
+		c: { json: (body: unknown, status: number) => Response },
+	) => {
+		if (!result.success) {
+			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
+		}
+	},
+}));
+
+vi.mock("@/utils/auth", () => ({
+	requireOrgAdmin: mockRequireOrgAdmin,
+}));
+
+vi.mock("@/db/schema", () => {
+	const makeTable = (name: string, cols: string[]) => {
+		const table: Record<string, unknown> = { _name: name };
+		for (const col of cols) table[col] = { _col: `${name}.${col}` };
+		return table;
+	};
+	return {
+		user: makeTable("user", ["id", "name", "role"]),
+		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
+		agentWebhookEndpoint: makeTable("agentWebhookEndpoint", [
+			"id",
+			"organizationId",
+			"yelloAgentUserId",
+			"url",
+			"deliveryMode",
+			"signingSecret",
+			"status",
+			"createdByUserId",
+			"createdAt",
+			"updatedAt",
+			"revokedAt",
+		]),
+	};
+});
+
+vi.mock("drizzle-orm", () => ({
+	eq: (...args: unknown[]) => ({ _op: "eq", args }),
+	and: (...args: unknown[]) => ({ _op: "and", args }),
+}));
+
+const { default: webhookEndpointsRouter } = await import("@/api/webhook-endpoints");
+const app = new Hono().route("/", webhookEndpointsRouter);
+
+function jsonPost(path: string, body?: Record<string, unknown>) {
+	return app.request(path, {
+		method: "POST",
+		body: JSON.stringify(body ?? {}),
+		headers: new Headers({ "Content-Type": "application/json" }),
+	});
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	resetDb();
+	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+	currentAgentSession = null;
+	mockRequireOrgAdmin.mockResolvedValue({ id: "membership-1", role: "admin" });
+	mockAgentSessionHasCapability.mockReturnValue(true);
+});
+
+describe("webhook endpoint registry", () => {
+	test("org admins can create agent endpoints and receive a one-time signing secret", async () => {
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult(
+			[
+				{
+					memberId: "member-agent-1",
+					organizationId: "org-1",
+					userId: "agent-1",
+					memberRole: "agent",
+					userRole: "agent",
+					name: "Agent One",
+				},
+			],
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt: createdAt,
+				},
+			],
+		);
+
+		const res = await jsonPost("/", {
+			memberId: "member-agent-1",
+			url: "https://agent.example.com/yello",
+		});
+
+		expect(res.status).toBe(201);
+		const body = await res.json();
+		expect(body).toMatchObject({
+			id: "endpoint-1",
+			organizationId: "org-1",
+			yelloAgentUserId: "agent-1",
+			url: "https://agent.example.com/yello",
+			deliveryMode: "webhook",
+			status: "active",
+			revokedAt: null,
+		});
+		expect(body.signingSecret).toEqual(expect.any(String));
+		expect(body.signingSecret.length).toBeGreaterThan(20);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
+	});
+
+	test("list omits signing secrets", async () => {
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult([
+			{
+				id: "endpoint-1",
+				organizationId: "org-1",
+				yelloAgentUserId: "agent-1",
+				url: "https://agent.example.com/yello",
+				deliveryMode: "webhook",
+				status: "active",
+				createdAt,
+				updatedAt: createdAt,
+				revokedAt: null,
+			},
+		]);
+
+		const res = await app.request("/?organizationId=org-1");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toHaveLength(1);
+		expect(body[0].signingSecret).toBeUndefined();
+		expect(body[0]).toMatchObject({
+			id: "endpoint-1",
+			organizationId: "org-1",
+			yelloAgentUserId: "agent-1",
+			revokedAt: null,
+		});
+	});
+
+	test("agent runtimes need self profile capability to create their own endpoint", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		currentUser = {
+			id: "agent-1",
+			name: "Agent One",
+			email: "agent1@example.com",
+			role: "agent",
+		};
+		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult(
+			[
+				{
+					memberId: "member-agent-1",
+					organizationId: "org-1",
+					userId: "agent-1",
+					memberRole: "agent",
+					userRole: "agent",
+					name: "Agent One",
+				},
+			],
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt: createdAt,
+				},
+			],
+		);
+
+		const res = await jsonPost("/", {
+			memberId: "member-agent-1",
+			url: "https://agent.example.com/yello",
+		});
+
+		expect(res.status).toBe(201);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:update", {
+			organizationId: "org-1",
+			scope: "self",
+			agentUserId: "agent-1",
+			targetUserId: "agent-1",
+			isSelf: true,
+		});
+	});
+
+	test("agent runtimes cannot create endpoints for other agents", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		currentUser = {
+			id: "agent-1",
+			name: "Agent One",
+			email: "agent1@example.com",
+			role: "agent",
+		};
+		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
+		pushDbResult([
+			{
+				memberId: "member-agent-2",
+				organizationId: "org-1",
+				userId: "agent-2",
+				memberRole: "agent",
+				userRole: "agent",
+				name: "Agent Two",
+			},
+		]);
+
+		const res = await jsonPost("/", {
+			memberId: "member-agent-2",
+			url: "https://agent-two.example.com/yello",
+		});
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("updating an active endpoint changes metadata without returning the secret", async () => {
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		const updatedAt = new Date("2026-05-15T00:10:00.000Z");
+		pushDbResult(
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					status: "active",
+				},
+			],
+			[{ userId: "agent-1", organizationId: "org-1" }],
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello-v2",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt,
+					revokedAt: null,
+				},
+			],
+		);
+
+		const res = await app.request("/endpoint-1", {
+			method: "PATCH",
+			body: JSON.stringify({ url: "https://agent.example.com/yello-v2", deliveryMode: "webhook" }),
+			headers: new Headers({ "Content-Type": "application/json" }),
+		});
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toMatchObject({
+			id: "endpoint-1",
+			url: "https://agent.example.com/yello-v2",
+			deliveryMode: "webhook",
+			status: "active",
+			revokedAt: null,
+		});
+		expect(body.signingSecret).toBeUndefined();
+		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+	});
+
+	test("rotating an active endpoint returns only the new secret and timestamp", async () => {
+		pushDbResult(
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					status: "active",
+				},
+			],
+			[{ userId: "agent-1", organizationId: "org-1" }],
+		);
+
+		const res = await jsonPost("/endpoint-1/rotate-secret");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toEqual({
+			id: "endpoint-1",
+			signingSecret: expect.any(String),
+			updatedAt: expect.any(String),
+		});
+		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+	});
+
+	test("revoking an active endpoint records revokedAt", async () => {
+		pushDbResult(
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					status: "active",
+				},
+			],
+			[{ userId: "agent-1", organizationId: "org-1" }],
+		);
+
+		const res = await app.request("/endpoint-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toEqual({
+			id: "endpoint-1",
+			revoked: true,
+			revokedAt: expect.any(String),
+		});
+		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+	});
+});

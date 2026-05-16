@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { dbPool } from "@/db";
 import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
 
 const batchSize = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_BATCH_SIZE, 25);
@@ -12,10 +13,31 @@ function parsePositiveInt(value: string | undefined, fallback: number) {
 try {
 	const result = await deliverDueWebhookAttempts({ limit: batchSize });
 	console.info("[webhook-delivery-cron] processed delivery attempts", result);
-	process.exit(0);
 } catch (error) {
-	console.error("[webhook-delivery-cron] failed to process delivery attempts", {
-		error: error instanceof Error ? error.message : String(error),
-	});
-	process.exit(1);
+	console.error("[webhook-delivery-cron] failed to process delivery attempts", serializeError(error));
+	process.exitCode = 1;
+} finally {
+	await dbPool.end();
+}
+
+function serializeError(error: unknown): Record<string, unknown> {
+	if (!(error instanceof Error)) {
+		return { error: String(error) };
+	}
+	return {
+		name: error.name,
+		message: error.message,
+		stack: error.stack,
+		cause: serializeCause(error.cause),
+	};
+}
+
+function serializeCause(cause: unknown): unknown {
+	if (!cause) return undefined;
+	if (!(cause instanceof Error)) return cause;
+	return {
+		name: cause.name,
+		message: cause.message,
+		stack: cause.stack,
+	};
 }

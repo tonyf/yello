@@ -1,9 +1,10 @@
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 
-export const db = drizzle({
-	connection: {
-		connectionString: process.env.DATABASE_URL!,
-		ssl: process.env.NODE_ENV === "production",
-	},
+export const dbPool = new Pool({
+	connectionString: process.env.DATABASE_URL!,
+	ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
 });
+
+export const db = drizzle(dbPool);

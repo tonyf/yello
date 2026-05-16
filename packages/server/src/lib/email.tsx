@@ -1,7 +1,13 @@
 import { Resend } from "resend";
 import { VerificationEmail } from "@/lib/emails/verification-email";
 
-export const resend = new Resend(process.env.RESEND_API_KEY);
+function getResend() {
+	const key = process.env.RESEND_API_KEY;
+	if (!key) {
+		throw new Error("RESEND_API_KEY is not configured");
+	}
+	return new Resend(key);
+}
 
 function getFromEmail() {
 	const from = process.env.RESEND_FROM_EMAIL;
@@ -25,7 +31,7 @@ function getResendErrorMessage(error: unknown) {
 }
 
 export const sendVerificationEmail = async (email: string, url: string) => {
-	const { error } = await resend.emails.send({
+	const { error } = await getResend().emails.send({
 		from: getFromEmail(),
 		to: [email],
 		subject: "Verify your email address",
@@ -38,7 +44,7 @@ export const sendVerificationEmail = async (email: string, url: string) => {
 };
 
 export const sendEmail = async (email: string, subject: string, text: string) => {
-	const { error } = await resend.emails.send({
+	const { error } = await getResend().emails.send({
 		from: getFromEmail(),
 		to: [email],
 		subject: subject,

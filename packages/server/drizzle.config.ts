@@ -13,5 +13,6 @@ export default defineConfig({
 	dialect: "postgresql",
 	dbCredentials: {
 		url: databaseUrl,
+		ssl: process.env.NODE_ENV === "production",
 	},
 });

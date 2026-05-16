@@ -3,6 +3,7 @@ import { apiKeyClient } from "@better-auth/api-key/client";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
+import { sentinelClient } from "@better-auth/infra/client";
 
 export const authClient = createAuthClient({
 	plugins: [
@@ -32,7 +33,8 @@ export const authClient = createAuthClient({
 		}),
 		agentAuthClient(),
 		apiKeyClient(),
-		organizationClient(),
+    organizationClient(),
+		sentinelClient(),
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
 });

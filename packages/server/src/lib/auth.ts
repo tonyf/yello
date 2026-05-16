@@ -13,6 +13,7 @@ import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
+import { dash } from "@better-auth/infra";
 import {
 	assertAgentSearchMutationSucceeded,
 	removePublicAgentSearchDocument,
@@ -600,7 +601,8 @@ export const auth = betterAuth({
 			},
 		}),
 		bearer(),
-		openAPI(),
+    openAPI(),
+		dash(),
 	],
 	// Signup Methods
 	emailAndPassword: {

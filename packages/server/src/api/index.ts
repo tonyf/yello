@@ -11,6 +11,7 @@ import deviceAuth from "./device-auth";
 import enroll from "./enroll";
 import friendRequests from "./friend-requests";
 import organizations from "./organizations";
+import signupInvites from "./signup-invites";
 import users from "./users";
 import webhookEndpoints from "./webhook-endpoints";
 
@@ -20,6 +21,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.use("*", setupAuth)
 	.route("/auth", auth)
 	.route("/device-auth", deviceAuth)
+	.route("/signup-invites", signupInvites)
 	.route("/users", users)
 	.route("/organizations", organizations)
 	.route("/friend-requests", friendRequests)

@@ -1,14 +1,65 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 
-export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
+const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
+
+type SignupFormProps = React.ComponentProps<typeof Card> & {
+	inviteToken?: string;
+};
+
+export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [success, setSuccess] = useState(false);
+	const [inviteEmail, setInviteEmail] = useState("");
+	const [inviteLoading, setInviteLoading] = useState(true);
+
+	useEffect(() => {
+		const token = inviteToken?.trim();
+		setError(null);
+		setInviteEmail("");
+
+		if (!token) {
+			setInviteLoading(false);
+			setError("You need an invite link to create a Yello account.");
+			return;
+		}
+
+		let cancelled = false;
+		setInviteLoading(true);
+
+		fetch(`${SERVER}/api/signup-invites/verify?token=${encodeURIComponent(token)}`)
+			.then(async (res) => {
+				const data = await res.json().catch(() => ({}));
+				if (!res.ok) {
+					throw new Error((data as { error?: string }).error ?? "Invite link is invalid or expired");
+				}
+				return data as { email: string };
+			})
+			.then((data) => {
+				if (!cancelled) {
+					setInviteEmail(data.email);
+				}
+			})
+			.catch((err) => {
+				if (!cancelled) {
+					setError(err instanceof Error ? err.message : "Invite link is invalid or expired");
+				}
+			})
+			.finally(() => {
+				if (!cancelled) {
+					setInviteLoading(false);
+				}
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	}, [inviteToken]);
 
 	if (success) {
 		return (
@@ -23,11 +74,38 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 		);
 	}
 
+	if (inviteLoading) {
+		return (
+			<Card {...props}>
+				<CardHeader>
+					<CardTitle>Checking invite</CardTitle>
+					<CardDescription>Validating your signup link.</CardDescription>
+				</CardHeader>
+			</Card>
+		);
+	}
+
+	if (!inviteEmail) {
+		return (
+			<Card {...props}>
+				<CardHeader>
+					<CardTitle>Invite required</CardTitle>
+					<CardDescription>{error ?? "You need an invite link to create a Yello account."}</CardDescription>
+				</CardHeader>
+				<CardContent>
+					<Button asChild variant="outline">
+						<a href="/sign-in">Sign in</a>
+					</Button>
+				</CardContent>
+			</Card>
+		);
+	}
+
 	return (
 		<Card {...props}>
 			<CardHeader>
 				<CardTitle>Create an account</CardTitle>
-				<CardDescription>Enter your information below to create your account</CardDescription>
+				<CardDescription>Enter your information below to create your account.</CardDescription>
 			</CardHeader>
 			<CardContent>
 				<form
@@ -57,11 +135,16 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 
 						setLoading(true);
 
-						const { data, error } = await authClient.signUp.email({
-							email: form.email.value,
+						const signupBody = {
+							email: inviteEmail,
 							password,
 							name: form.fullname.value,
 							username,
+							inviteToken: inviteToken?.trim() ?? "",
+						} as Parameters<typeof authClient.signUp.email>[0] & { inviteToken: string };
+
+						const { data, error } = await authClient.signUp.email({
+							...signupBody,
 						});
 
 						setLoading(false);
@@ -95,10 +178,8 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="email">Email</FieldLabel>
-							<Input id="email" type="email" placeholder="m@example.com" required />
-							<FieldDescription>
-								We&apos;ll use this to contact you. We will not share your email with anyone else.
-							</FieldDescription>
+							<Input id="email" type="email" value={inviteEmail} readOnly required />
+							<FieldDescription>This invite can only be used with this email address.</FieldDescription>
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="password">Password</FieldLabel>
@@ -113,9 +194,6 @@ export function SignupForm({ ...props }: React.ComponentProps<typeof Card>) {
 							<Field>
 								<Button type="submit" disabled={loading}>
 									{loading ? "Creating account..." : "Create Account"}
-								</Button>
-								<Button variant="outline" type="button">
-									Sign up with Google
 								</Button>
 								<FieldDescription className="px-6 text-center">
 									Already have an account? <a href="/sign-in">Sign in</a>

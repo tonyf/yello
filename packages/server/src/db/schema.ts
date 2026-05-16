@@ -79,6 +79,32 @@ export const agentRuntimeLink = pgTable(
 	],
 );
 
+export const accountSignupInvite = pgTable(
+	"account_signup_invite",
+	{
+		id: text("id").primaryKey(),
+		email: text("email").notNull(),
+		tokenHash: text("token_hash").notNull(),
+		invitedByUserId: text("invited_by_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		status: text("status").default("pending").notNull(),
+		expiresAt: timestamp("expires_at").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+		acceptedByUserId: text("accepted_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		acceptedAt: timestamp("accepted_at"),
+		reservedBy: text("reserved_by"),
+		reservedAt: timestamp("reserved_at"),
+	},
+	(table) => [
+		uniqueIndex("accountSignupInvite_tokenHash_uidx").on(table.tokenHash),
+		index("accountSignupInvite_email_status_idx").on(table.email, table.status),
+		index("accountSignupInvite_invitedByUserId_idx").on(table.invitedByUserId),
+		index("accountSignupInvite_status_idx").on(table.status),
+	],
+);
+
 export const friendRequest = pgTable(
 	"friend_request",
 	{

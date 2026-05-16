@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
 import { VerificationEmail } from "@/lib/emails/verification-email";
 
 function getResend() {
@@ -40,6 +41,19 @@ export const sendVerificationEmail = async (email: string, url: string) => {
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send verification email through Resend: ${errorMessage}`);
+	}
+};
+
+export const sendSignupInviteEmail = async (email: string, inviteUrl: string, inviterName: string) => {
+	const { error } = await getResend().emails.send({
+		from: getFromEmail(),
+		to: [email],
+		subject: `${inviterName} invited you to Yello`,
+		react: <SignupInviteEmail email={email} inviteUrl={inviteUrl} inviterName={inviterName} />,
+	});
+	const errorMessage = getResendErrorMessage(error);
+	if (errorMessage) {
+		throw new Error(`Failed to send signup invite email through Resend: ${errorMessage}`);
 	}
 };
 

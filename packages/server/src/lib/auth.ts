@@ -1,6 +1,7 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
+import { dash } from "@better-auth/infra";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
@@ -13,13 +14,19 @@ import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
-import { dash } from "@better-auth/infra";
 import {
 	assertAgentSearchMutationSucceeded,
 	removePublicAgentSearchDocument,
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
 import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
+import {
+	acceptReservedSignupInvite,
+	normalizeInviteEmail,
+	releaseSignupInviteReservation,
+	reserveSignupInviteForEmail,
+	type SignupInviteReservation,
+} from "@/lib/signup-invites";
 import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
 
 export const YELLO_AGENT_CAPABILITIES = [
@@ -75,6 +82,16 @@ function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
 		publicAgentSearchUserUpdateSyncDecisions.delete(context);
 	}
 	return decision;
+}
+
+type AuthHookContext = {
+	path?: string;
+	body?: Record<string, unknown>;
+	yelloSignupInviteReservation?: SignupInviteReservation;
+};
+
+function getSignupInviteReservation(context: object | null | undefined) {
+	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
 }
 
 async function createDefaultOrganizationForUser(user: {
@@ -483,6 +500,43 @@ export const auth = betterAuth({
 		provider: "pg",
 		schema,
 	}),
+	hooks: {
+		before: async (ctx: AuthHookContext) => {
+			if (ctx.path !== "/sign-up/email") {
+				return;
+			}
+
+			const inviteToken = typeof ctx.body?.inviteToken === "string" ? ctx.body.inviteToken.trim() : "";
+			const email = typeof ctx.body?.email === "string" ? normalizeInviteEmail(ctx.body.email) : "";
+			if (!inviteToken || !email) {
+				throw new APIError("BAD_REQUEST", {
+					message: "A valid invite link is required to create an account",
+				});
+			}
+
+			const reservation = await reserveSignupInviteForEmail({ token: inviteToken, email });
+			if (!reservation) {
+				throw new APIError("BAD_REQUEST", {
+					message: "Invite link is invalid, expired, already used, or does not match this email",
+				});
+			}
+
+			return {
+				context: {
+					yelloSignupInviteReservation: reservation,
+				},
+			};
+		},
+		after: async (ctx: AuthHookContext) => {
+			if (ctx.path === "/sign-up/email") {
+				const reservation = getSignupInviteReservation(ctx);
+				if (reservation && !reservation.accepted) {
+					await releaseSignupInviteReservation(reservation);
+				}
+			}
+			return {};
+		},
+	},
 	user: {
 		additionalFields: {
 			agentAuthId: {
@@ -533,8 +587,20 @@ export const auth = betterAuth({
 						},
 					};
 				},
-				after: async (user) => {
+				after: async (user, context) => {
 					await createDefaultOrganizationForUser(user);
+					const reservation = getSignupInviteReservation(context);
+					if (reservation && user.role !== "agent") {
+						const accepted = await acceptReservedSignupInvite({
+							reservation,
+							acceptedByUserId: user.id,
+						});
+						if (!accepted) {
+							throw new APIError("BAD_REQUEST", {
+								message: "Invite link could not be accepted",
+							});
+						}
+					}
 				},
 			},
 			update: {
@@ -601,7 +667,7 @@ export const auth = betterAuth({
 			},
 		}),
 		bearer(),
-    openAPI(),
+		openAPI(),
 		dash(),
 	],
 	// Signup Methods

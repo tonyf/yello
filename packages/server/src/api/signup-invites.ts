@@ -1,0 +1,117 @@
+import "dotenv/config";
+import { sValidator } from "@hono/standard-validator";
+import { and, desc, eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import type { AuthenticatedAuthType, AuthType } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
+import { sendSignupInviteEmail } from "@/lib/email";
+import { createSignupInvite, getUsableSignupInviteByToken } from "@/lib/signup-invites";
+import { validationHook } from "@/lib/validators";
+import { CreateSignupInviteBody, SignupInviteIdParam, SignupInviteTokenQuery } from "@/schemas/signup-invites";
+
+function signupUrl(token: string) {
+	const webUrl = process.env.WEB_URL || "http://localhost:5173";
+	const url = new URL("/sign-up", webUrl);
+	url.searchParams.set("invite", token);
+	return url.toString();
+}
+
+const app = new Hono<{ Variables: AuthType }>()
+	.get("/verify", sValidator("query", SignupInviteTokenQuery, validationHook), async (c) => {
+		const invite = await getUsableSignupInviteByToken(c.req.valid("query").token);
+		if (!invite) {
+			return c.json({ error: "Invite link is invalid or expired" }, 404);
+		}
+
+		return c.json({
+			email: invite.email,
+			expiresAt: invite.expiresAt,
+		});
+	})
+	.use("*", requireAuth)
+	.get("/", async (c) => {
+		const user = c.get("user");
+		if (user.role === "agent") {
+			return c.json({ error: "Agent users cannot manage signup invites" }, 403);
+		}
+
+		const invites = await db
+			.select({
+				id: schema.accountSignupInvite.id,
+				email: schema.accountSignupInvite.email,
+				status: schema.accountSignupInvite.status,
+				expiresAt: schema.accountSignupInvite.expiresAt,
+				createdAt: schema.accountSignupInvite.createdAt,
+				acceptedAt: schema.accountSignupInvite.acceptedAt,
+			})
+			.from(schema.accountSignupInvite)
+			.where(eq(schema.accountSignupInvite.invitedByUserId, user.id))
+			.orderBy(desc(schema.accountSignupInvite.createdAt));
+
+		return c.json(invites);
+	})
+	.post("/", sValidator("json", CreateSignupInviteBody, validationHook), async (c) => {
+		const user = c.get("user");
+		if (user.role === "agent") {
+			return c.json({ error: "Agent users cannot create signup invites" }, 403);
+		}
+
+		const invite = await createSignupInvite({
+			email: c.req.valid("json").email,
+			invitedByUserId: user.id,
+		});
+
+		await sendSignupInviteEmail(invite.email, signupUrl(invite.token), user.name);
+
+		return c.json(
+			{
+				id: invite.id,
+				email: invite.email,
+				status: invite.status,
+				expiresAt: invite.expiresAt,
+				createdAt: invite.createdAt,
+			},
+			201,
+		);
+	})
+	.post("/:id/revoke", sValidator("param", SignupInviteIdParam, validationHook), async (c) => {
+		const user = c.get("user");
+		if (user.role === "agent") {
+			return c.json({ error: "Agent users cannot revoke signup invites" }, 403);
+		}
+
+		const now = new Date();
+		const [invite] = await db
+			.update(schema.accountSignupInvite)
+			.set({
+				status: "revoked",
+				reservedBy: null,
+				reservedAt: null,
+				updatedAt: now,
+			})
+			.where(
+				and(
+					eq(schema.accountSignupInvite.id, c.req.valid("param").id),
+					eq(schema.accountSignupInvite.invitedByUserId, user.id),
+					eq(schema.accountSignupInvite.status, "pending"),
+				),
+			)
+			.returning({
+				id: schema.accountSignupInvite.id,
+				email: schema.accountSignupInvite.email,
+				status: schema.accountSignupInvite.status,
+				expiresAt: schema.accountSignupInvite.expiresAt,
+				createdAt: schema.accountSignupInvite.createdAt,
+				acceptedAt: schema.accountSignupInvite.acceptedAt,
+			});
+
+		if (!invite) {
+			return c.json({ error: "Pending invite not found" }, 404);
+		}
+
+		return c.json(invite);
+	});
+
+export default app as Hono<{ Variables: AuthenticatedAuthType }>;

@@ -1,0 +1,17 @@
+$schema = "https://railway.com/railway.schema.json"
+
+[build]
+builder = "RAILPACK"
+watchPatterns = [
+	"bun.lock",
+	"package.json",
+	"packages/core/**",
+	"packages/server/**",
+	"railway.cron.toml",
+]
+
+[deploy]
+preDeployCommand = ["bun run --cwd packages/server db:migrate"]
+startCommand = "bun run --cwd packages/server cron:webhooks"
+cronSchedule = "*/5 * * * *"
+restartPolicyType = "NEVER"

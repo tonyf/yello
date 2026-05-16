@@ -8,6 +8,7 @@ import { auth } from "@/lib/auth";
 const app = new Hono<{ Variables: AuthType }>({
 	strict: false,
 })
+	.get("/api/health", (c) => c.json({ ok: true }))
 	.get("/.well-known/agent-configuration", async (c) => {
 		const api = auth.api as Record<string, (...args: unknown[]) => unknown>;
 		const configuration = await api.getAgentConfiguration();

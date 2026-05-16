@@ -4,6 +4,7 @@ $schema = "https://railway.com/railway.schema.json"
 builder = "RAILPACK"
 buildCommand = "bun run --cwd packages/web build"
 watchPatterns = [
+	".bun-version",
 	"bun.lock",
 	"package.json",
 	"packages/core/**",

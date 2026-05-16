@@ -3,6 +3,7 @@ $schema = "https://railway.com/railway.schema.json"
 [build]
 builder = "RAILPACK"
 watchPatterns = [
+	".bun-version",
 	"bun.lock",
 	"package.json",
 	"packages/core/**",

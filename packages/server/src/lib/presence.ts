@@ -1,4 +1,5 @@
 import { RedisClient } from "bun";
+import { resolvePortlessUrl } from "./portless";
 
 export type PresenceKind = "web" | "agent";
 export type PresenceState = "active" | "background" | "idle";
@@ -39,7 +40,12 @@ export const CHAT_PRESENCE_TTL_SECONDS = parsePositiveInt(
 	DEFAULT_PRESENCE_TTL_SECONDS,
 );
 
-const redis = new RedisClient(process.env.REDIS_URL!);
+const redisUrl = process.env.REDIS_URL;
+if (!redisUrl) {
+	throw new Error("REDIS_URL is required.");
+}
+
+const redis = new RedisClient(resolvePortlessUrl(redisUrl));
 
 function clientKey(chatId: string, userId: string, clientId: string) {
 	return `presence:chat:${keyPart(chatId)}:user:${keyPart(userId)}:client:${keyPart(clientId)}`;

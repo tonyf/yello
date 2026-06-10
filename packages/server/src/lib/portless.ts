@@ -86,10 +86,16 @@ function getPortlessPublicUrl(name: string) {
  * signup invites, notification emails).
  *
  * WEB_URL always wins. In local dev without it, ask Portless for the web app's public URL,
- * which is correct on any proxy port (:443 or custom). Falls back to the Vite default.
+ * which is correct on any proxy port (:443 or custom). In production the server serves the
+ * SPA on its own origin, so BETTER_AUTH_URL is the right fallback; the Vite default is last.
  */
 export function getWebUrl() {
-	return process.env.WEB_URL || getPortlessPublicUrl("web.yello.dev") || "http://localhost:5173";
+	return (
+		process.env.WEB_URL ||
+		getPortlessPublicUrl("web.yello.dev") ||
+		process.env.BETTER_AUTH_URL ||
+		"http://localhost:5173"
+	);
 }
 
 /**

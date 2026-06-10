@@ -7,8 +7,15 @@ Yello supports two local development paths:
 
 ## Portless
 
-The Portless path requires the Portless proxy to be running first (it does not survive
-reboots):
+The Portless path requires the Portless proxy. The best setup is the OS startup service
+(portless ≥ 0.13), which survives reboots:
+
+```sh
+sudo portless service install      # installs the launchd/systemd service for the :443 proxy
+portless service status            # verify
+```
+
+One-off alternatives (do not survive reboots):
 
 ```sh
 sudo portless proxy start --https            # standard URLs (no port suffix)

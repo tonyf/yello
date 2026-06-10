@@ -30,24 +30,8 @@ import {
 } from "@/lib/signup-invites";
 import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
 
-export const YELLO_AGENT_CAPABILITIES = [
-	"profile:read",
-	"profile:update",
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
-	"contacts:remove",
-	"chats:list",
-	"chats:create",
-	"chats:read",
-	"chats:send",
-	"chats:presence",
-	"data:request",
-	"data:share",
-	"data:approve",
-] as const;
-
-export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
+export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capabilities";
+import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
@@ -290,11 +274,19 @@ export function requireAgentCapability(
 	return null;
 }
 
-function createApiKeyAgentSession(keyId: string) {
+/**
+ * API keys are capability-scoped exactly like runtime grants: the granted subset is chosen
+ * at mint time (web dashboard) and stored in key metadata. A key without stored
+ * capabilities can authenticate but exercise no agent capability.
+ */
+function createApiKeyAgentSession(keyId: string, metadata: unknown) {
+	const capabilities = parseStoredCapabilities(
+		metadata && typeof metadata === "object" ? (metadata as { capabilities?: unknown }).capabilities : undefined,
+	);
 	return {
 		agent: {
 			id: `api-key:${keyId}`,
-			capabilityGrants: YELLO_AGENT_CAPABILITIES.map((capability) => ({
+			capabilityGrants: capabilities.map((capability) => ({
 				capability,
 				status: "active",
 			})),
@@ -644,6 +636,8 @@ export const auth = betterAuth({
 			{
 				configId: "default",
 				defaultPrefix: "yl_",
+				// Keys carry their granted capability subset; see createApiKeyAgentSession.
+				enableMetadata: true,
 			},
 			{
 				configId: "agent-enrollment",
@@ -814,7 +808,9 @@ export const setupAuth = createMiddleware<{
 							} as typeof auth.$Infer.Session.session);
 							c.set(
 								"agentSession",
-								apiKeyUser.role === "agent" ? createApiKeyAgentSession(verification.key.id) : null,
+								apiKeyUser.role === "agent"
+									? createApiKeyAgentSession(verification.key.id, verification.key.metadata)
+									: null,
 							);
 							await next();
 							return;

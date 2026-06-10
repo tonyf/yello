@@ -1122,7 +1122,15 @@ describe("GET /:id/capabilities", () => {
 // ===========================================================================
 
 describe("POST /:id/api-key", () => {
-	test("human creates an API key for an agent member", async () => {
+	function mintRequest(body: unknown) {
+		return app.request("/mem-1/api-key", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	}
+
+	test("human creates a capability-scoped API key for an agent member", async () => {
 		pushDbResult([
 			{
 				userId: "agent-u-1",
@@ -1133,24 +1141,42 @@ describe("POST /:id/api-key", () => {
 		]);
 		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
 
-		const res = await app.request("/mem-1/api-key", { method: "POST" });
+		const res = await mintRequest({ capabilities: ["chats:send", "chats:read", "chats:send"] });
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ key: "agent-api-key" });
+		// Deduplicated, returned alongside the key.
+		expect(await res.json()).toEqual({ key: "agent-api-key", capabilities: ["chats:send", "chats:read"] });
 		expect(mockCreateApiKey).toHaveBeenCalledWith({
 			body: {
 				configId: "default",
 				userId: "agent-u-1",
 				name: "Key for Bot A",
 				rateLimitEnabled: false,
+				metadata: { capabilities: ["chats:send", "chats:read"] },
 			},
 		});
+	});
+
+	test("rejects unknown capabilities", async () => {
+		const res = await mintRequest({ capabilities: ["chats:send", "root:everything"] });
+		expect(res.status).toBe(400);
+		expect(mockCreateApiKey).not.toHaveBeenCalled();
+	});
+
+	test("rejects an empty capability list", async () => {
+		const res = await mintRequest({ capabilities: [] });
+		expect(res.status).toBe(400);
+		expect(mockCreateApiKey).not.toHaveBeenCalled();
 	});
 
 	test("returns 404 when the member is not an agent user", async () => {
 		pushDbResult([]);
 
-		const res = await app.request("/human-member/api-key", { method: "POST" });
+		const res = await app.request("/human-member/api-key", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ capabilities: ["chats:send"] }),
+		});
 
 		expect(res.status).toBe(404);
 		expect(mockCreateApiKey).not.toHaveBeenCalled();

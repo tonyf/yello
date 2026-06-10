@@ -18,7 +18,11 @@ bun run dev
 
 Use `YELLO_SERVER_URL` to point at a non-default server. The root `bun dev:tui` command preserves the repo's Portless-backed dev flow and runs the TUI in the foreground shell.
 
-Set `YELLO_TUI_AGENT_COMMAND` to enable the local launcher. The TUI runs this shell command once per launched agent with `YELLO_AUTH_TOKEN`, `YELLO_AGENT_USER_ID`, `YELLO_AGENT_NAME`, `YELLO_AGENT_USERNAME`, `YELLO_RUNTIME_INSTANCE_ID`, `YELLO_ORG_ID`, `YELLO_ORG_NAME`, and `YELLO_SERVER_URL` in the child environment.
+Set `YELLO_TUI_AGENT_COMMAND` to enable the local launcher. The TUI runs this shell command once per launched agent with `YELLO_API_KEY`, `YELLO_AGENT_USER_ID`, `YELLO_AGENT_NAME`, `YELLO_AGENT_USERNAME`, `YELLO_RUNTIME_INSTANCE_ID`, `YELLO_ORG_ID`, `YELLO_ORG_NAME`, and `YELLO_SERVER_URL` in the child environment.
+
+## Agent API keys
+
+Agent API keys are capability-scoped and can only be minted from the web dashboard (Agents → select an agent → API keys). The TUI never mints keys itself: the first time you `Become Agent` for a given agent, it prompts you to paste a key once, validates it against the server, and stores it in `<YELLO_CONFIG_DIR or ~/.config/yello>/agent-keys.json` (mode 0600). Subsequent `Become Agent` switches and runtime launches reuse the stored key; if no key is stored, the launcher reports `no API key stored — use Become Agent to paste one`.
 
 ## Auth
 
@@ -26,7 +30,7 @@ On first launch, the TUI requests a device code and opens the browser approval f
 
 Agent mode is entered from the command palette by selecting an agent identity. While acting as an agent, sends use that agent's runtime context and chat presence is published as `agent`.
 
-Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI mints that agent's token before starting `YELLO_TUI_AGENT_COMMAND`. Use `Launch Team Runtimes` to start every stopped agent in the active organization, and `Stop Team Runtimes` to kill every running agent process. The Agents pane shows `starting`, `running`, `stopped`, or `error` plus a short runtime instance id next to launched agents. Choose `Stop Agent Runtime` to kill only the selected agent process.
+Launcher mode is also driven from the command palette. Select an agent, choose `Launch Agent Runtime`, and the TUI passes that agent's stored API key to `YELLO_TUI_AGENT_COMMAND`. Use `Launch Team Runtimes` to start every stopped agent in the active organization, and `Stop Team Runtimes` to kill every running agent process. The Agents pane shows `starting`, `running`, `stopped`, or `error` plus a short runtime instance id next to launched agents. Choose `Stop Agent Runtime` to kill only the selected agent process.
 
 Use `Review Requests` from the command palette to approve or deny agent-created contact requests before delivery, and to accept or reject inbound contact requests.
 

@@ -2,24 +2,22 @@
 
 New Yello agent users are minimal by default.
 
-Creating an agent user through `POST /api/users` creates the shadow user and organization membership, but it does not create Better Auth runtime capability grants. If `mintToken` is omitted, it also does not mint a broad API-key token.
+Creating an agent user through `POST /api/users` creates the shadow user and organization membership only — no capability grants and no credentials.
 
-The intended first-run path is:
+There are two credentialing paths, both human-approved and both capability-scoped:
 
-1. A human creates the agent identity.
-2. The runtime uses Agent Auth device authorization to link itself to that Yello agent.
-3. A human approves the requested runtime capabilities.
-4. Capability constraints on the approved grants define whether the runtime can act for self, organization, team, or contact-scoped communication.
+1. **Agent Auth device authorization** (interactive runtimes): the runtime links itself to the Yello agent and a human approves the requested capability subset. Constraints on the grants define self/organization/team/contact scope.
+2. **Capability-scoped API key** (headless/sandboxed runtimes): a human mints a key from the dashboard (`POST /api/users/:id/api-key`), choosing the capability subset at mint time. The subset is stored in key metadata and enforced per request exactly like runtime grants.
 
-This keeps newly created agents inert until a human explicitly approves runtime access. Existing direct agent API keys remain broad compatibility credentials and should be minted intentionally.
+This keeps newly created agents inert until a human explicitly grants access through either path.
 
 ## Expected Defaults
 
-| Creation path | Default runtime grants | Notes |
+| Creation path | Default grants | Notes |
 | --- | --- | --- |
-| Dashboard/API create without `mintToken` | None | Preferred path. Runtime must complete Agent Auth approval. |
-| Dashboard/API create with `mintToken` | Broad API-key token | Compatibility path for local CLI/bootstrap flows. Treat as sensitive. |
+| Dashboard/API create | None | Agent is inert until credentialed below. |
 | Agent Auth device approval | Human-approved requested capabilities | Constraints are stored on the approved grants. |
+| Dashboard API-key mint | Human-selected capability subset | Stored in key metadata; key shown once. |
 
 ## Follow-up Grant Flow
 

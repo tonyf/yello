@@ -26,6 +26,7 @@ import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalize
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import {
+	CreateAgentApiKeyBody,
 	CreateAgentUserBody,
 	ListUsersQuery,
 	SearchPublicUsersQuery,
@@ -196,25 +197,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
 
-		let agentToken: string | undefined;
-		if (body.mintToken) {
-			const data = await auth.api.createApiKey({
-				body: {
-					configId: "default",
-					userId: agentUserId,
-					name: `CLI token for ${body.agentName}`,
-					rateLimitEnabled: false,
-				},
-			});
-			agentToken = data?.key;
-		}
-
 		return c.json({
 			agentUserId,
 			agentAuthId,
 			organizationId: body.organizationId,
 			created: true,
-			...(agentToken ? { agentToken } : {}),
 		});
 	})
 
@@ -677,41 +664,56 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json({ removed: true });
 	})
 
-	/** POST /:id/api-key - Generate an API key for an agent member (humans only). */
-	.post("/:id/api-key", sValidator("param", IdParam, validationHook), async (c) => {
-		const user = c.get("user");
-		const { id: memberId } = c.req.valid("param");
+	/**
+	 * POST /:id/api-key - Generate a capability-scoped API key for an agent member (humans only).
+	 * The granted subset is stored in key metadata and enforced exactly like runtime grants.
+	 */
+	.post(
+		"/:id/api-key",
+		sValidator("param", IdParam, validationHook),
+		sValidator("json", CreateAgentApiKeyBody, validationHook),
+		async (c) => {
+			const user = c.get("user");
+			const { id: memberId } = c.req.valid("param");
+			const { capabilities } = c.req.valid("json");
 
-		const [member] = await db
-			.select({
-				userId: schema.member.userId,
-				organizationId: schema.member.organizationId,
-				role: schema.member.role,
-				name: schema.user.name,
-			})
-			.from(schema.member)
-			.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-			.where(and(eq(schema.member.id, memberId), eq(schema.user.role, "agent")));
+			if (c.get("agentSession")) {
+				return c.json({ error: "API keys can only be created by humans from the dashboard" }, 403);
+			}
 
-		if (!member) {
-			return c.json({ error: "Agent user not found" }, 404);
-		}
+			const [member] = await db
+				.select({
+					userId: schema.member.userId,
+					organizationId: schema.member.organizationId,
+					role: schema.member.role,
+					name: schema.user.name,
+				})
+				.from(schema.member)
+				.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
+				.where(and(eq(schema.member.id, memberId), eq(schema.user.role, "agent")));
 
-		if (!(await requireHumanUser(user.id, member.organizationId))) {
-			return c.json({ error: "Only organization members can generate agent API keys" }, 403);
-		}
+			if (!member) {
+				return c.json({ error: "Agent user not found" }, 404);
+			}
 
-		const data = await auth.api.createApiKey({
-			body: {
-				configId: "default",
-				userId: member.userId,
-				name: `Key for ${member.name}`,
-				rateLimitEnabled: false,
-			},
-		});
+			if (!(await requireHumanUser(user.id, member.organizationId))) {
+				return c.json({ error: "Only organization members can generate agent API keys" }, 403);
+			}
 
-		return c.json({ key: data?.key });
-	})
+			const grantedCapabilities = Array.from(new Set(capabilities));
+			const data = await auth.api.createApiKey({
+				body: {
+					configId: "default",
+					userId: member.userId,
+					name: `Key for ${member.name}`,
+					rateLimitEnabled: false,
+					metadata: { capabilities: grantedCapabilities },
+				},
+			});
+
+			return c.json({ key: data?.key, capabilities: grantedCapabilities });
+		},
+	)
 
 	/**
 	 * GET /:id - Return a Better Auth user by user ID. Restricted to global admins

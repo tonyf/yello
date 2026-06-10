@@ -1132,13 +1132,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			username?: string;
 			description?: string;
 			isPublic?: boolean;
-			mintToken?: boolean;
 		}): Promise<{
 			agentUserId: string;
 			agentAuthId: string;
 			organizationId: string;
 			created: boolean;
-			agentToken?: string;
 		}> {
 			return request("/api/users", {
 				method: "POST",
@@ -1146,15 +1144,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async createApiKeyForAgent(memberId: string): Promise<string> {
-			type ApiKeyResponse = { key?: string };
-			const result = await request<ApiKeyResponse>(`/api/users/${encodeURIComponent(memberId)}/api-key`, {
-				method: "POST",
-			});
-			const key = result?.key;
-			if (!key) throw new Error("No API key returned");
-			return key;
-		},
+		// API keys are minted from the web dashboard only; clients consume them via YELLO_API_KEY.
 
 		async generateUsername(): Promise<string> {
 			const result = await request<{ username: string }>("/api/users/generate-username");

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 export const EnrollAgentBody = v.object({
 	agentAuthId: v.pipe(v.string(), v.nonEmpty("agentAuthId is required")),
@@ -15,7 +16,13 @@ export const CreateAgentUserBody = v.object({
 	description: v.optional(v.string()),
 	username: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
-	mintToken: v.optional(v.boolean()),
+});
+
+export const CreateAgentApiKeyBody = v.object({
+	capabilities: v.pipe(
+		v.array(v.picklist(YELLO_AGENT_CAPABILITIES, "Unknown capability")),
+		v.minLength(1, "At least one capability is required"),
+	),
 });
 
 export const ListUsersQuery = v.object({

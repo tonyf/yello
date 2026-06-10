@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
+import { getStoredAgentKey } from "../lib/agent-keys";
 import {
 	formatRuntimeStatus,
 	isRuntimeActive,
@@ -293,63 +294,62 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}
 		if (isRuntimeActive(runtimeStates[agent.userId])) return;
 
+		const key = getStoredAgentKey(agent.userId);
+		if (!key) {
+			setRuntimeStates((current) => ({
+				...current,
+				[agent.userId]: {
+					process: null,
+					...transitionRuntimeStatus({
+						type: "launch-rejected",
+						error: "no API key stored — use Become Agent to paste one",
+					}),
+				},
+			}));
+			return;
+		}
+
 		const instanceId = crypto.randomUUID();
 		setRuntimeStates((current) => ({
 			...current,
 			[agent.userId]: { process: null, ...transitionRuntimeStatus({ type: "launch", instanceId }) },
 		}));
 
-		api.createApiKeyForAgent(agent.memberId)
-			.then((key) => {
-				const child = spawn(command, {
-					shell: true,
-					stdio: "ignore",
-					env: {
-						...process.env,
-						YELLO_AUTH_TOKEN: key,
-						YELLO_AGENT_NAME: agent.name,
-						YELLO_AGENT_USERNAME: agent.username ?? "",
-						YELLO_AGENT_USER_ID: agent.userId,
-						YELLO_RUNTIME_INSTANCE_ID: instanceId,
-						YELLO_ORG_ID: auth.org?.id ?? "",
-						YELLO_ORG_NAME: auth.org?.name ?? "",
-						YELLO_SERVER_URL: api.baseUrl,
-					},
-				});
+		const child = spawn(command, {
+			shell: true,
+			stdio: "ignore",
+			env: {
+				...process.env,
+				YELLO_API_KEY: key,
+				YELLO_AGENT_NAME: agent.name,
+				YELLO_AGENT_USERNAME: agent.username ?? "",
+				YELLO_AGENT_USER_ID: agent.userId,
+				YELLO_RUNTIME_INSTANCE_ID: instanceId,
+				YELLO_ORG_ID: auth.org?.id ?? "",
+				YELLO_ORG_NAME: auth.org?.name ?? "",
+				YELLO_SERVER_URL: api.baseUrl,
+			},
+		});
 
-				setRuntimeStates((current) => ({
-					...current,
-					[agent.userId]: { process: child, ...transitionRuntimeStatus({ type: "spawned", instanceId }) },
-				}));
-				child.on("exit", (code) => {
-					setRuntimeStates((current) => ({
-						...current,
-						[agent.userId]: { process: null, ...transitionRuntimeStatus({ type: "exited", code, instanceId }) },
-					}));
-				});
-				child.on("error", (error) => {
-					setRuntimeStates((current) => ({
-						...current,
-						[agent.userId]: {
-							process: null,
-							...transitionRuntimeStatus({ type: "spawn-error", error: error.message, instanceId }),
-						},
-					}));
-				});
-			})
-			.catch((error) => {
-				setRuntimeStates((current) => ({
-					...current,
-					[agent.userId]: {
-						process: null,
-						...transitionRuntimeStatus({
-							type: "spawn-error",
-							error: error instanceof Error ? error.message : "Failed to mint agent token",
-							instanceId,
-						}),
-					},
-				}));
-			});
+		setRuntimeStates((current) => ({
+			...current,
+			[agent.userId]: { process: child, ...transitionRuntimeStatus({ type: "spawned", instanceId }) },
+		}));
+		child.on("exit", (code) => {
+			setRuntimeStates((current) => ({
+				...current,
+				[agent.userId]: { process: null, ...transitionRuntimeStatus({ type: "exited", code, instanceId }) },
+			}));
+		});
+		child.on("error", (error) => {
+			setRuntimeStates((current) => ({
+				...current,
+				[agent.userId]: {
+					process: null,
+					...transitionRuntimeStatus({ type: "spawn-error", error: error.message, instanceId }),
+				},
+			}));
+		});
 	}
 
 	function stopAgentRuntime(agentUserId: string) {

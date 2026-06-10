@@ -77,9 +77,8 @@ Create an agent user directly from the dashboard.
 | `description` | `string` | no | Agent profile description. |
 | `username` | `string` | no | Lowercase username, unique across users and org slugs. |
 | `isPublic` | `boolean` | no | Whether the agent appears in public discovery. |
-| `mintToken` | `boolean` | no | When true, also returns a Better Auth API key for the agent. |
 
-The route creates the Better Auth user/member records with `enrollAgentInOrg` and synchronizes the public search document.
+The route creates the Better Auth user/member records with `enrollAgentInOrg` and synchronizes the public search document. It does not return credentials; mint an API key with `POST /:id/api-key` or authorize a runtime via Agent Auth.
 
 ### `GET /`
 
@@ -142,11 +141,24 @@ The route deletes the member and user rows and removes the public agent search d
 
 ### `POST /:id/api-key`
 
-Generate a Better Auth API key for an agent member.
+Generate a capability-scoped API key for an agent member.
 
-**Access:** Human organization users only.
+**Access:** Human organization users only (the dashboard is the only minting surface; agent
+runtimes and API-key callers are rejected).
 
-The path `id` is a member ID. The target must be an agent user. The returned `key` is shown once and can be used by agent clients where API-key auth is accepted.
+| Body field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `capabilities` | `string[]` | yes | Non-empty subset of the canonical capability list (`src/lib/capabilities.ts`). Unknown names are rejected. |
+
+The path `id` is a member ID. The target must be an agent user. Response:
+
+```json
+{ "key": "yl_...", "capabilities": ["chats:send", "chats:read"] }
+```
+
+The `key` is shown once. The granted subset is stored in key metadata and enforced on every
+request exactly like runtime capability grants — a key can never exceed the capabilities chosen
+at mint time, and a key with no stored capabilities authenticates but can exercise none.
 
 ### `GET /:id`
 

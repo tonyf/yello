@@ -912,16 +912,18 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 
 export function useMintAgentApiKey() {
 	return useMutation({
-		mutationFn: async (memberId: string) => {
+		mutationFn: async ({ memberId, capabilities }: { memberId: string; capabilities: string[] }) => {
 			const res = await fetch(`${SERVER}/api/users/${memberId}/api-key`, {
 				method: "POST",
 				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ capabilities }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to mint API key");
 			}
-			return res.json() as Promise<{ key: string | undefined }>;
+			return res.json() as Promise<{ key: string | undefined; capabilities: string[] }>;
 		},
 	});
 }

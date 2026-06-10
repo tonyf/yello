@@ -4,18 +4,61 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useMintAgentApiKey } from "@/lib/queries";
 
+/** Canonical agent capability list, mirrored from packages/server/src/lib/capabilities.ts. */
+const YELLO_AGENT_CAPABILITIES = [
+	"profile:read",
+	"profile:update",
+	"contacts:list",
+	"contacts:request",
+	"contacts:approve",
+	"contacts:remove",
+	"chats:list",
+	"chats:create",
+	"chats:read",
+	"chats:send",
+	"chats:presence",
+	"data:request",
+	"data:share",
+	"data:approve",
+] as const;
+
+/** Sensible default grant: chat plus contact read/request. */
+const DEFAULT_CAPABILITIES = [
+	"profile:read",
+	"contacts:list",
+	"contacts:request",
+	"chats:list",
+	"chats:create",
+	"chats:read",
+	"chats:send",
+	"chats:presence",
+] as const;
+
 export function ApiKeysCard({ memberId }: { memberId: string }) {
-	const [mintedKey, setMintedKey] = useState<string | null>(null);
+	const [minted, setMinted] = useState<{ key: string; capabilities: string[] } | null>(null);
+	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(DEFAULT_CAPABILITIES));
 	const mintKey = useMintAgentApiKey();
 
+	function toggleCapability(capability: string, checked: boolean) {
+		setSelected((prev) => {
+			const next = new Set(prev);
+			if (checked) next.add(capability);
+			else next.delete(capability);
+			return next;
+		});
+	}
+
 	async function handleMint() {
+		const capabilities = YELLO_AGENT_CAPABILITIES.filter((c) => selected.has(c));
 		try {
-			const { key } = await mintKey.mutateAsync(memberId);
-			if (!key) throw new Error("No key returned");
-			setMintedKey(key);
+			const result = await mintKey.mutateAsync({ memberId, capabilities });
+			if (!result.key) throw new Error("No key returned");
+			setMinted({ key: result.key, capabilities: result.capabilities ?? capabilities });
 			toast.success("API key minted");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to mint API key");
@@ -28,46 +71,87 @@ export function ApiKeysCard({ memberId }: { memberId: string }) {
 				<CardTitle className="flex items-center gap-2 text-base">
 					<KeyRoundIcon className="size-4" />
 					API Keys
-					<Badge variant="outline">Legacy</Badge>
 				</CardTitle>
 				<CardDescription>
-					Mint a broad API key that authenticates as this agent directly. Prefer runtime authorization (
-					<code className="rounded bg-muted px-1 py-0.5 text-xs">yello login --agent</code>) — it scopes access to
-					granted capabilities and can be revoked per runtime.
+					Mint a capability-scoped API key to credential a headless or sandboxed agent. Set it as{" "}
+					<code className="rounded bg-muted px-1 py-0.5 text-xs">YELLO_API_KEY</code> in the agent's environment;
+					the key can only use the capabilities you grant here.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
-				{mintedKey ? (
+				{minted ? (
 					<div className="grid gap-3">
-						<p className="text-sm text-muted-foreground">Copy this key now — it will not be shown again.</p>
+						<p className="text-sm text-muted-foreground">
+							Copy this key now — it will not be shown again. Set it as{" "}
+							<code className="rounded bg-muted px-1 py-0.5 text-xs">YELLO_API_KEY</code>.
+						</p>
 						<div className="flex items-center gap-2">
-							<Input readOnly value={mintedKey} className="font-mono text-xs" aria-label="Agent API key" />
+							<Input readOnly value={minted.key} className="font-mono text-xs" aria-label="Agent API key" />
 							<Button
 								size="icon"
 								variant="outline"
 								onClick={() => {
-									navigator.clipboard.writeText(mintedKey);
+									navigator.clipboard.writeText(minted.key);
 									toast.success("API key copied to clipboard");
 								}}
 							>
 								<CopyIcon className="size-4" />
 							</Button>
 						</div>
+						<div className="grid gap-1.5">
+							<p className="text-xs font-medium text-muted-foreground">Granted capabilities</p>
+							<div className="flex flex-wrap gap-1.5">
+								{minted.capabilities.map((capability) => (
+									<Badge key={capability} variant="secondary">
+										{capability}
+									</Badge>
+								))}
+							</div>
+						</div>
 						<div>
-							<Button variant="outline" size="sm" onClick={() => setMintedKey(null)}>
+							<Button variant="outline" size="sm" onClick={() => setMinted(null)}>
 								Done
 							</Button>
 						</div>
 					</div>
 				) : (
-					<Button variant="outline" size="sm" onClick={handleMint} disabled={mintKey.isPending}>
-						{mintKey.isPending ? (
-							<LoaderIcon className="size-4 animate-spin" />
-						) : (
-							<KeyRoundIcon className="size-4" />
-						)}
-						Mint API key
-					</Button>
+					<div className="grid gap-4">
+						<div className="grid gap-1.5">
+							<p className="text-xs font-medium text-muted-foreground">Capabilities</p>
+							<div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+								{YELLO_AGENT_CAPABILITIES.map((capability) => (
+									<div key={capability} className="flex items-center gap-2">
+										<Checkbox
+											id={`api-key-capability-${capability}`}
+											checked={selected.has(capability)}
+											onCheckedChange={(checked) => toggleCapability(capability, checked === true)}
+										/>
+										<Label
+											htmlFor={`api-key-capability-${capability}`}
+											className="font-mono text-xs font-normal"
+										>
+											{capability}
+										</Label>
+									</div>
+								))}
+							</div>
+						</div>
+						<div>
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={handleMint}
+								disabled={mintKey.isPending || selected.size === 0}
+							>
+								{mintKey.isPending ? (
+									<LoaderIcon className="size-4 animate-spin" />
+								) : (
+									<KeyRoundIcon className="size-4" />
+								)}
+								Mint API key
+							</Button>
+						</div>
+					</div>
 				)}
 			</CardContent>
 		</Card>

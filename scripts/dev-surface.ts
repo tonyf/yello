@@ -87,7 +87,7 @@ function getApiUrlCandidates(url: string) {
 
 async function isApiUrlReady(url: string) {
 	try {
-		const res = await fetch(`${url}/api/openapi`, {
+		const res = await fetch(`${url}/api/health`, {
 			tls: { rejectUnauthorized: false },
 		} as RequestInit & { tls: { rejectUnauthorized: boolean } });
 		return res.ok;
@@ -96,17 +96,31 @@ async function isApiUrlReady(url: string) {
 	}
 }
 
+const PROXY_HELP = [
+	"The Portless proxy is not running. Start it first:",
+	"  sudo portless proxy start --https            # standard URLs (no port suffix)",
+	"  portless proxy start --port 1355 --https     # no sudo, URLs include :1355",
+	"Then re-run this command.",
+].join("\n");
+
 async function startBackendAndGetServerUrl() {
 	startedStack = Bun.spawn(["portless", "--script", BACKEND_SCRIPT], {
 		stdin: "ignore",
-		stdout: "ignore",
-		stderr: "ignore",
+		stdout: "pipe",
+		stderr: "pipe",
 	});
+	const stackOutput = captureTail(startedStack);
 
 	const startedAt = Date.now();
 	while (Date.now() - startedAt < STACK_READY_TIMEOUT_MS) {
 		if (await hasExited(startedStack)) {
-			throw new Error(`Portless ${BACKEND_SCRIPT} stack exited before the API route became available.`);
+			const output = stackOutput.text();
+			if (output.includes("Proxy is not running")) {
+				throw new Error(PROXY_HELP);
+			}
+			throw new Error(
+				`Portless ${BACKEND_SCRIPT} stack exited before the API route became available.\n--- stack output ---\n${output}`,
+			);
 		}
 
 		const url = await getActivePortlessUrl(API_ROUTE_NAME);
@@ -114,7 +128,27 @@ async function startBackendAndGetServerUrl() {
 		await Bun.sleep(STACK_READY_POLL_MS);
 	}
 
-	throw new Error(`Timed out waiting for ${API_ROUTE_NAME} from portless.`);
+	throw new Error(
+		`Timed out waiting for ${API_ROUTE_NAME} from portless.\n--- stack output ---\n${stackOutput.text()}`,
+	);
+}
+
+/** Buffer the tail of a subprocess's combined output for error reporting. */
+function captureTail(proc: Bun.Subprocess, maxChars = 4_000) {
+	let buffer = "";
+	const append = (chunk: string) => {
+		buffer = (buffer + chunk).slice(-maxChars);
+	};
+	const drain = async (stream: unknown) => {
+		if (!(stream instanceof ReadableStream)) return;
+		const decoder = new TextDecoder();
+		for await (const chunk of stream as ReadableStream<Uint8Array>) {
+			append(decoder.decode(chunk, { stream: true }));
+		}
+	};
+	void drain(proc.stdout);
+	void drain(proc.stderr);
+	return { text: () => buffer.trim() || "(no output captured)" };
 }
 
 async function hasExited(process: Bun.Subprocess) {
@@ -129,7 +163,9 @@ async function runSurface(surface: Surface, serverUrl: string, args: string[]) {
 	const env = {
 		...process.env,
 		YELLO_SERVER_URL: serverUrl,
-		...(serverUrl.startsWith("https://") && !process.env.NODE_EXTRA_CA_CERTS && (await Bun.file(PORTLESS_CA_PATH).exists())
+		...(serverUrl.startsWith("https://") &&
+		!process.env.NODE_EXTRA_CA_CERTS &&
+		(await Bun.file(PORTLESS_CA_PATH).exists())
 			? { NODE_EXTRA_CA_CERTS: PORTLESS_CA_PATH }
 			: {}),
 	};

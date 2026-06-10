@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import tailwindcss from "@tailwindcss/vite";
 import { devtools } from "@tanstack/devtools-vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -6,7 +7,24 @@ import path from "path";
 import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 
-const apiProxyTarget = process.env.API_PROXY_TARGET || "https://api.yello.dev.localhost";
+// Resolve the API target from Portless so the proxy works on any proxy port
+// (sudo :443 or unprivileged :1355). Falls back to the standard URL.
+function resolveApiProxyTarget() {
+	if (process.env.API_PROXY_TARGET) return process.env.API_PROXY_TARGET;
+	try {
+		const url = execFileSync("portless", ["get", "api.yello.dev"], {
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 3_000,
+		}).trim();
+		if (url) return url;
+	} catch {
+		/* portless unavailable; use the default */
+	}
+	return "https://api.yello.dev.localhost";
+}
+
+const apiProxyTarget = resolveApiProxyTarget();
 
 const config = defineConfig({
 	plugins: [
@@ -25,8 +43,10 @@ const config = defineConfig({
 		host: true,
 		proxy: {
 			"/api": {
-				target: process.env.API_PROXY_TARGET || apiProxyTarget,
+				target: apiProxyTarget,
 				changeOrigin: true,
+				// Local Portless TLS uses a self-signed CA that Node's proxy won't trust.
+				secure: false,
 			},
 		},
 	},

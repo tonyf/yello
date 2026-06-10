@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
+import { resolvePortlessUrl } from "./src/lib/portless";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -12,7 +13,8 @@ export default defineConfig({
 	schema: ["./src/db/auth-schema.ts", "./src/db/schema.ts", "./src/db/relations.ts"],
 	dialect: "postgresql",
 	dbCredentials: {
-		url: databaseUrl,
+		// Same Portless hostname -> local port resolution the server uses (src/db/index.ts).
+		url: resolvePortlessUrl(databaseUrl),
 		ssl: process.env.NODE_ENV === "production",
 	},
 });

@@ -5,6 +5,39 @@ Yello supports two local development paths:
 - `bun run dev` starts the existing Portless-based web stack.
 - `bun run dev:docker` starts a Docker Compose stack with the app, Postgres, and Redis.
 
+## Portless
+
+The Portless path requires the Portless proxy to be running first (it does not survive
+reboots):
+
+```sh
+sudo portless proxy start --https            # standard URLs (no port suffix)
+portless proxy start --port 1355 --https     # no sudo; URLs include :1355
+```
+
+Then:
+
+```sh
+bun run dev                  # api + web + pglite postgres + redis
+bun run dev:cli -- whoami    # CLI against the Portless backend (auto-starts it if needed)
+bun run dev:tui              # TUI, same backend discovery
+bun run db:migrate           # migrations against the Portless postgres
+```
+
+`scripts/dev-surface.ts` discovers (or boots) the backend for the CLI/TUI; if the proxy is
+down it prints the commands above. The web dev server resolves its `/api` proxy target from
+`portless get api.yello.dev`, so it works on any proxy port; override with
+`API_PROXY_TARGET` if needed. `db:migrate` resolves the Portless hostname in `DATABASE_URL`
+to the live local port the same way the server does.
+
+Two dev-flow notes:
+
+- Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED`); set it (and
+  `VITE_SIGNUP_INVITE_REQUIRED`) to `false` locally if you want open signup, or create
+  invites from the dashboard.
+- Agent API keys are minted only from the web dashboard (Agents → agent → API keys); the
+  CLI consumes them via `YELLO_API_KEY`, and the TUI stores pasted keys per agent.
+
 ## Docker Compose
 
 Start the stack:

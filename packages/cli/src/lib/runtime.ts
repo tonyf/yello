@@ -4,13 +4,10 @@ import type { Agent, Organization, Session } from "@yellobook/core";
 import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
 
 function normalizeServerUrl(url: string) {
+	// Use the URL exactly as given (trailing slash trimmed). Do not rewrite ports:
+	// the Portless proxy may run on 443 (sudo) or a custom port like 1355.
 	try {
-		const parsed = new URL(url);
-		if (parsed.protocol === "https:" && parsed.hostname.endsWith(".localhost") && parsed.port) {
-			parsed.port = "";
-			return parsed.toString().replace(/\/$/, "");
-		}
-		return parsed.toString().replace(/\/$/, "");
+		return new URL(url).toString().replace(/\/$/, "");
 	} catch {
 		return url.replace(/\/$/, "");
 	}

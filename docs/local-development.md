@@ -30,6 +30,10 @@ down it prints the commands above. The web dev server resolves its `/api` proxy 
 `API_PROXY_TARGET` if needed. `db:migrate` resolves the Portless hostname in `DATABASE_URL`
 to the live local port the same way the server does.
 
+If you run the proxy on a custom port (e.g. :1355), also set `WEB_URL` in
+`packages/server/.env` to include that port — the device-authorization URL printed by
+`yello login` is built from it.
+
 Two dev-flow notes:
 
 - Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED`); set it (and

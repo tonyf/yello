@@ -8,12 +8,26 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 
-const TOKEN_DIR = join(homedir(), ".config", "yello");
-const SESSION_FILE = join(TOKEN_DIR, "session.json");
-const AGENT_AUTH_DIR = join(TOKEN_DIR, "agent-auth");
-const HOST_FILE = join(AGENT_AUTH_DIR, "host.json");
-const AGENTS_DIR = join(AGENT_AUTH_DIR, "agents");
-export const AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
+// Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
+// matching chat-offsets.ts.
+function tokenDir() {
+	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
+}
+function sessionFile() {
+	return join(tokenDir(), "session.json");
+}
+function agentAuthDir() {
+	return join(tokenDir(), "agent-auth");
+}
+function hostFile() {
+	return join(agentAuthDir(), "host.json");
+}
+function agentsDir() {
+	return join(agentAuthDir(), "agents");
+}
+export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
+export const LEGACY_AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
+export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
 
 export const DEFAULT_AGENT_CAPABILITIES = [
 	"profile:read",
@@ -433,6 +447,21 @@ export type CurrentAgentRuntimeResponse = {
 	grantedCapabilities: string[];
 };
 
+export type AgentRuntimeLink = {
+	id: string;
+	status: "active" | "revoked" | string;
+	createdAt: string;
+	revokedAt: string | null;
+	authAgentId: string;
+	authHostId: string;
+	runtimeName: string;
+	runtimeStatus: string;
+	runtimeMode: string;
+	lastUsedAt: string | null;
+	hostName: string;
+	capabilities: Array<{ capability: string; status: string }>;
+};
+
 function readJsonFile<T>(path: string): T | null {
 	try {
 		if (!existsSync(path)) return null;
@@ -458,25 +487,25 @@ function writeJsonFile(path: string, data: unknown) {
 }
 
 function loadHumanSession(): StoredHumanSession | null {
-	const session = readJsonFile<StoredHumanSession>(SESSION_FILE);
+	const session = readJsonFile<StoredHumanSession>(sessionFile());
 	if (!session?.token) return null;
 	return session;
 }
 
 function saveHumanSession(session: StoredHumanSession) {
-	writeJsonFile(SESSION_FILE, session);
+	writeJsonFile(sessionFile(), session);
 }
 
 function clearHumanSession() {
 	try {
-		if (existsSync(SESSION_FILE)) unlinkSync(SESSION_FILE);
+		if (existsSync(sessionFile())) unlinkSync(sessionFile());
 	} catch {
 		/* ignore */
 	}
 }
 
 function resolveStoredToken() {
-	const envToken = process.env[AUTH_TOKEN_ENV]?.trim();
+	const envToken = process.env[AGENT_API_KEY_ENV]?.trim() || process.env[LEGACY_AUTH_TOKEN_ENV]?.trim();
 	if (envToken) {
 		return {
 			token: envToken,
@@ -494,25 +523,25 @@ function resolveStoredToken() {
 }
 
 function agentPath(agentId: string) {
-	return join(AGENTS_DIR, `${agentId}.json`);
+	return join(agentsDir(), `${agentId}.json`);
 }
 
 export function loadAgentAuthHost(): AgentAuthHost | null {
-	return readJsonFile<AgentAuthHost>(HOST_FILE);
+	return readJsonFile<AgentAuthHost>(hostFile());
 }
 
 export function saveAgentAuthHost(host: AgentAuthHost) {
-	writeJsonFile(HOST_FILE, host);
+	writeJsonFile(hostFile(), host);
 }
 
 export function loadAgentConnection(agentId?: string): AgentAuthConnection | null {
 	if (agentId) return readJsonFile<AgentAuthConnection>(agentPath(agentId));
 	try {
-		if (!existsSync(AGENTS_DIR)) return null;
-		const [first] = readdirSync(AGENTS_DIR)
+		if (!existsSync(agentsDir())) return null;
+		const [first] = readdirSync(agentsDir())
 			.filter((file) => file.endsWith(".json"))
 			.sort();
-		return first ? readJsonFile<AgentAuthConnection>(join(AGENTS_DIR, first)) : null;
+		return first ? readJsonFile<AgentAuthConnection>(join(agentsDir(), first)) : null;
 	} catch {
 		return null;
 	}
@@ -699,6 +728,32 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		const text = await res.text();
 		if (!text) return undefined as unknown as T;
 		return JSON.parse(text) as T;
+	}
+
+	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
+		if (!agentConnection) return null;
+		let current: CurrentAgentRuntimeResponse | null = null;
+		try {
+			current = await request<CurrentAgentRuntimeResponse>("/api/agent-runtimes/current", {
+				capability: "profile:read",
+			});
+		} catch {
+			return null;
+		}
+
+		agentConnection = {
+			...agentConnection,
+			grantedCapabilities: current.grantedCapabilities,
+			linkedYelloAgentUserId: current.yelloAgentUserId,
+			yelloAgentMemberId: current.yelloAgentMemberId,
+			organizationId: current.organization.id,
+			organizationName: current.organization.name,
+			organizationSlug: current.organization.slug,
+			runtimeLinkId: current.runtimeLinkId,
+			updatedAt: new Date().toISOString(),
+		};
+		saveAgentConnection(agentConnection);
+		return current;
 	}
 
 	let savedUserToken: string | null = null;
@@ -906,6 +961,41 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			} catch {
 				return null;
 			}
+		},
+
+		async refreshCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
+			return refreshAgentConnectionFromServer();
+		},
+
+		async listAgentRuntimes(memberId: string): Promise<AgentRuntimeLink[]> {
+			const result = await request<AgentRuntimeLink[]>(
+				`/api/agent-runtimes/by-agent/${encodeURIComponent(memberId)}`,
+				{ capability: "profile:read" },
+			);
+			return Array.isArray(result) ? result : [];
+		},
+
+		async revokeAgentRuntime(runtimeLinkId: string): Promise<{ revoked: true }> {
+			return request<{ revoked: true }>(`/api/agent-runtimes/${encodeURIComponent(runtimeLinkId)}`, {
+				method: "DELETE",
+				capability: "profile:update",
+			});
+		},
+
+		async waitForAgentRuntimeApproval(
+			input: { timeoutMs?: number; intervalMs?: number } = {},
+		): Promise<CurrentAgentRuntimeResponse> {
+			const timeoutMs = input.timeoutMs ?? 10 * 60 * 1000;
+			const intervalMs = input.intervalMs ?? 5000;
+			const startedAt = Date.now();
+
+			while (Date.now() - startedAt < timeoutMs) {
+				const current = await refreshAgentConnectionFromServer();
+				if (current) return current;
+				await new Promise((resolve) => setTimeout(resolve, intervalMs));
+			}
+
+			throw new Error("Timed out waiting for agent runtime approval.");
 		},
 
 		async getSession(): Promise<Session | null> {

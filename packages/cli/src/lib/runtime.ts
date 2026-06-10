@@ -44,13 +44,58 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 	if (api.hasStoredToken) {
 		const user = await api.getMe();
 		if (user) {
-			const mode = user.role === "agent" ? "agent" : "human";
-			return { api, user, mode };
+			if (api.authSource === "env" && user.role === "agent") {
+				const agentOrganization = await api.getMyAgentOrganization();
+				return { api, user, mode: "agent", agentOrganization: agentOrganization ?? undefined };
+			}
+			if (user.role === "agent") {
+				api.clearSession();
+				throw new Error("File-backed CLI login cannot act as an agent. Run `yello login --agent` instead.");
+			}
+			return { api, user, mode: "human" };
 		}
 		api.clearSession();
 	}
 
+	const agentRuntime = await resolveAgentRuntime();
+	if (agentRuntime) return agentRuntime;
+
 	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
+}
+
+export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mode: "agent" }> {
+	const runtime = await resolveAgentRuntime();
+	if (!runtime) {
+		throw new Error("This command must run as an agent. Run `yello login --agent` from the agent environment.");
+	}
+	return runtime;
+}
+
+export async function requireHumanRuntime(): Promise<AuthenticatedRuntime & { mode: "human" }> {
+	const runtime = await requireAuthenticatedRuntime();
+	if (runtime.mode !== "human") {
+		throw new Error(`This command must run as a human user. Unset ${AUTH_TOKEN_ENV} or clear agent login first.`);
+	}
+	return runtime as AuthenticatedRuntime & { mode: "human" };
+}
+
+async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "agent" }) | null> {
+	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
+	if (!agentApi.hasStoredAgentConnection && agentApi.authSource !== "env") {
+		return null;
+	}
+
+	const user = await agentApi.getMe();
+	if (!user) {
+		if (agentApi.hasStoredAgentConnection) agentApi.clearAgentSession();
+		return null;
+	}
+	if (user.role !== "agent") {
+		throw new Error("Agent commands require credentials for an agent identity.");
+	}
+
+	const agentOrganization = await agentApi.getMyAgentOrganization();
+	return { api: agentApi, user, mode: "agent", agentOrganization: agentOrganization ?? undefined };
 }
 
 export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Organization> {

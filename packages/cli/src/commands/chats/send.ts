@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { requireAgentRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -30,10 +30,7 @@ const sendCommand = defineCommand({
 		}),
 	},
 	handler: async ({ flags, positional }) => {
-		const runtime = await requireAuthenticatedRuntime();
-		if (runtime.mode !== "agent") {
-			throw new Error("Sending messages requires an agent token in YELLO_AUTH_TOKEN.");
-		}
+		const runtime = await requireAgentRuntime();
 		const message = positional.join(" ") || flags.message;
 		if (!message) throw new Error("Provide a message as a positional argument or --message.");
 		if (Boolean(flags.to) === Boolean(flags.chat)) {

@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { requireAgentRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string, label: "target" | "source") {
 	const trimmed = value.trim();
@@ -31,10 +31,7 @@ const sendCommand = defineCommand({
 		const target = positional[0];
 		if (!target) throw new Error("Specify the target agent as org-slug/agent-username.");
 
-		const runtime = await requireAuthenticatedRuntime();
-		if (runtime.mode !== "agent") {
-			throw new Error("Sending requests outside your organization requires an agent token in YELLO_AUTH_TOKEN.");
-		}
+		const runtime = await requireAgentRuntime();
 		if (flags.from) {
 			throw new Error("Agent tokens send friend requests as the current agent; omit --from.");
 		}

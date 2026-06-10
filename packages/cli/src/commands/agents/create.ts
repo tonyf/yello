@@ -2,7 +2,7 @@ import { defineCommand, option } from "@bunli/core";
 import { AUTH_TOKEN_ENV } from "@yellobook/core";
 import { z } from "zod";
 import { bold, dim, green, printTable } from "../../lib/format.js";
-import { requireAuthenticatedRuntime, resolveOrg } from "../../lib/runtime.js";
+import { requireHumanRuntime, resolveOrg } from "../../lib/runtime.js";
 
 function shellQuote(value: string) {
 	return `'${value.replace(/'/g, "'\\''")}'`;
@@ -28,12 +28,13 @@ const createCommand = defineCommand({
 			description: "Make agent public",
 			argumentKind: "flag",
 		}),
+		mintApiKey: option(z.boolean().default(false), {
+			description: "Also mint a legacy broad API key for this agent",
+			argumentKind: "flag",
+		}),
 	},
 	handler: async ({ flags }) => {
-		const runtime = await requireAuthenticatedRuntime();
-		if (runtime.mode !== "human") {
-			throw new Error("Create agents with a user session. Unset YELLO_AUTH_TOKEN if it contains an agent token.");
-		}
+		const runtime = await requireHumanRuntime();
 		const org = await resolveOrg(runtime.api, flags.org);
 
 		const result = await runtime.api.createAgent({
@@ -42,7 +43,7 @@ const createCommand = defineCommand({
 			username: flags.username,
 			description: flags.description,
 			isPublic: flags.public ? true : undefined,
-			mintToken: true,
+			mintToken: flags.mintApiKey ? true : undefined,
 		});
 
 		console.log(`${green("✓")} Agent created in ${bold(org.name)}`);
@@ -55,7 +56,7 @@ const createCommand = defineCommand({
 			console.log("\n  Run this in the agent environment:\n");
 			console.log(`    export ${AUTH_TOKEN_ENV}=${shellQuote(result.agentToken)}\n`);
 		} else {
-			console.log(dim("No agent token was returned."));
+			console.log(dim("No API key was minted. Run `yello login --agent` from the agent environment."));
 		}
 	},
 });

@@ -1,0 +1,188 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { exportJWK, generateKeyPair } from "jose";
+import { createApiClient } from "./api";
+
+type CapturedRequest = { url: string; init: RequestInit };
+
+const originalFetch = globalThis.fetch;
+let tempDir: string | null = null;
+
+function useTempConfigDir() {
+	tempDir = mkdtempSync(join(tmpdir(), "yello-core-api-"));
+	process.env.YELLO_CONFIG_DIR = tempDir;
+	return tempDir;
+}
+
+function stubFetch(handler: (url: string, init: RequestInit) => Response | Promise<Response>) {
+	const captured: CapturedRequest[] = [];
+	globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+		const url = String(input);
+		captured.push({ url, init: init ?? {} });
+		return handler(url, init ?? {});
+	}) as typeof fetch;
+	return captured;
+}
+
+function jsonResponse(body: unknown, status = 200) {
+	return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function authHeader(req: CapturedRequest) {
+	return (req.init.headers as Record<string, string>)?.Authorization;
+}
+
+afterEach(() => {
+	globalThis.fetch = originalFetch;
+	if (tempDir) {
+		rmSync(tempDir, { recursive: true, force: true });
+		tempDir = null;
+	}
+	delete process.env.YELLO_CONFIG_DIR;
+	delete process.env.YELLO_API_KEY;
+	delete process.env.YELLO_AUTH_TOKEN;
+});
+
+describe("createApiClient auth sources", () => {
+	test("uses the env API key when set and reports authSource env", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key-123";
+		const captured = stubFetch(() => jsonResponse({ id: "u1" }));
+
+		const client = createApiClient("http://server.test");
+		expect(client.hasStoredToken).toBe(true);
+		expect(client.authSource).toBe("env");
+
+		await client.getMe();
+		expect(captured[0]?.url).toBe("http://server.test/api/users/me");
+		expect(authHeader(captured[0]!)).toBe("Bearer env-key-123");
+	});
+
+	test("falls back to the legacy env var name", () => {
+		useTempConfigDir();
+		process.env.YELLO_AUTH_TOKEN = "legacy-token";
+		const client = createApiClient("http://server.test");
+		expect(client.hasStoredToken).toBe(true);
+		expect(client.authSource).toBe("env");
+	});
+
+	test("reads a stored human session from YELLO_CONFIG_DIR", async () => {
+		const dir = useTempConfigDir();
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "file-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ id: "u1" }));
+
+		const client = createApiClient("http://server.test");
+		expect(client.hasStoredToken).toBe(true);
+		expect(client.authSource).toBe("file");
+
+		await client.getMe();
+		expect(authHeader(captured[0]!)).toBe("Bearer file-token");
+	});
+
+	test("is unauthenticated with no env token and no session file", () => {
+		useTempConfigDir();
+		const client = createApiClient("http://server.test");
+		expect(client.hasStoredToken).toBe(false);
+		expect(client.authSource).toBe("none");
+	});
+
+	test("clearSession removes the stored session file", () => {
+		const dir = useTempConfigDir();
+		const file = join(dir, "session.json");
+		writeFileSync(
+			file,
+			JSON.stringify({
+				version: 1,
+				token: "file-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+
+		const client = createApiClient("http://server.test");
+		expect(client.hasStoredToken).toBe(true);
+		client.clearSession();
+		expect(client.hasStoredToken).toBe(false);
+		expect(existsSync(file)).toBe(false);
+	});
+});
+
+describe("request error propagation", () => {
+	test("non-2xx responses throw the server error message", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		stubFetch(() => jsonResponse({ error: "Rate limit exceeded. Retry later." }, 429));
+
+		const client = createApiClient("http://server.test");
+		await expect(client.listOrganizations()).rejects.toThrow("Rate limit exceeded. Retry later.");
+	});
+
+	test("non-JSON error bodies fall back to the HTTP status", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		stubFetch(() => new Response("nope", { status: 502 }));
+
+		const client = createApiClient("http://server.test");
+		await expect(client.listOrganizations()).rejects.toThrow("HTTP 502");
+	});
+});
+
+describe("agent runtime auth", () => {
+	test("signs a capability-scoped agent JWT from the stored connection", async () => {
+		const dir = useTempConfigDir();
+		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
+		const agentPrivateJwk = await exportJWK(privateKey);
+		const agentPublicJwk = await exportJWK(publicKey);
+
+		const agentsDir = join(dir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "agent-1.json"),
+			JSON.stringify({
+				version: 1,
+				baseUrl: "http://server.test",
+				issuer: "http://server.test",
+				authAgentId: "agent-1",
+				authHostId: "host-1",
+				name: "Test Agent",
+				agentPrivateJwk,
+				agentPublicJwk,
+				agentKid: "kid-agent-1",
+				hostKid: "kid-host-1",
+				grantedCapabilities: ["profile:read"],
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+
+		const captured = stubFetch(() => jsonResponse({ id: "agent-user" }));
+		const client = createApiClient("http://server.test", { auth: "agent" });
+		expect(client.hasStoredAgentConnection).toBe(true);
+
+		await client.getMe();
+		const header = authHeader(captured[0]!);
+		expect(header).toStartWith("Bearer ");
+
+		const jwt = header!.slice("Bearer ".length);
+		const [headerPart, payloadPart] = jwt.split(".");
+		const decodedHeader = JSON.parse(Buffer.from(headerPart!, "base64url").toString());
+		const payload = JSON.parse(Buffer.from(payloadPart!, "base64url").toString());
+
+		expect(decodedHeader.alg).toBe("EdDSA");
+		expect(decodedHeader.kid).toBe("kid-agent-1");
+		expect(payload.iss).toBe("host-1");
+		expect(payload.sub).toBe("agent-1");
+		expect(payload.aud).toBe("http://server.test");
+		expect(payload.capabilities).toEqual(["profile:read"]);
+	});
+});

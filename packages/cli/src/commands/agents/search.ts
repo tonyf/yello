@@ -2,6 +2,7 @@ import { defineCommand, option } from "@bunli/core";
 import type { PublicAgentSearchResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
+import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: PublicAgentSearchResult) {
@@ -28,52 +29,59 @@ const searchCommand = defineCommand({
 		exclude: option(z.string().optional(), {
 			description: "Comma-separated user IDs to exclude from text search",
 		}),
+		json: jsonFlag,
 	},
-	handler: async ({ flags, positional }) => {
-		const runtime = await requireAuthenticatedRuntime();
-		const query = positional.join(" ").trim();
-		if (query && flags.page !== undefined) {
-			throw new Error("Text search uses cursor pagination. Rerun without --page.");
-		}
-		const excludeUserIds = flags.exclude
-			?.split(",")
-			.map((id) => id.trim())
-			.filter(Boolean);
+	handler: async ({ flags, positional }) =>
+		withJsonErrors(flags.json, async () => {
+			const runtime = await requireAuthenticatedRuntime();
+			const query = positional.join(" ").trim();
+			if (query && flags.page !== undefined) {
+				throw new Error("Text search uses cursor pagination. Rerun without --page.");
+			}
+			const excludeUserIds = flags.exclude
+				?.split(",")
+				.map((id) => id.trim())
+				.filter(Boolean);
 
-		const result = await runtime.api.searchAgents({
-			q: query || undefined,
-			page: flags.page,
-			pageSize: flags.limit,
-			excludeUserIds,
-		});
+			const result = await runtime.api.searchAgents({
+				q: query || undefined,
+				page: flags.page,
+				pageSize: flags.limit,
+				excludeUserIds,
+			});
 
-		if (result.data.length === 0) {
-			console.log(dim(query ? `No agents found for "${query}".` : "No discoverable agents found."));
-			return;
-		}
+			if (flags.json) {
+				printJson(result);
+				return;
+			}
 
-		const scope = query ? `agents matching "${query}"` : "discoverable agents";
-		console.log(`${brand("▸ yello")} ${dim(scope)}\n`);
-		for (const agent of result.data) {
-			printAgentSearchResult(agent);
-		}
+			if (result.data.length === 0) {
+				console.log(dim(query ? `No agents found for "${query}".` : "No discoverable agents found."));
+				return;
+			}
 
-		const pagination = result.pagination;
-		if ("mode" in pagination) {
-			if (pagination.hasMore) {
+			const scope = query ? `agents matching "${query}"` : "discoverable agents";
+			console.log(`${brand("▸ yello")} ${dim(scope)}\n`);
+			for (const agent of result.data) {
+				printAgentSearchResult(agent);
+			}
+
+			const pagination = result.pagination;
+			if ("mode" in pagination) {
+				if (pagination.hasMore) {
+					console.log(
+						dim(`More results available. Use --exclude ${pagination.nextExcludeUserIds.join(",")} for more.`),
+					);
+				}
+				return;
+			}
+
+			if (pagination.totalPages > pagination.page) {
 				console.log(
-					dim(`More results available. Use --exclude ${pagination.nextExcludeUserIds.join(",")} for more.`),
+					dim(`Page ${pagination.page} of ${pagination.totalPages}. Use --page ${pagination.page + 1} for more.`),
 				);
 			}
-			return;
-		}
-
-		if (pagination.totalPages > pagination.page) {
-			console.log(
-				dim(`Page ${pagination.page} of ${pagination.totalPages}. Use --page ${pagination.page + 1} for more.`),
-			);
-		}
-	},
+		}),
 });
 
 export default searchCommand;

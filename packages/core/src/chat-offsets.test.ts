@@ -7,7 +7,7 @@ import { getChatOffset, updateChatOffset } from "./chat-offsets";
 let testDir: string | null = null;
 
 function useTempConfigDir() {
-	testDir = mkdtempSync(join(tmpdir(), "yello-cli-offsets-"));
+	testDir = mkdtempSync(join(tmpdir(), "yello-core-offsets-"));
 	process.env.YELLO_CONFIG_DIR = testDir;
 	return testDir;
 }

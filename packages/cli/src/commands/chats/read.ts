@@ -6,9 +6,10 @@ import {
 	type VerifiedChatMessage,
 	verifyChatMessageRecord,
 } from "@yellobook/core";
+import { getChatOffset, updateChatOffset } from "@yellobook/core/chat-offsets";
 import { z } from "zod";
-import { getChatOffset, updateChatOffset } from "../../lib/chat-offsets.js";
 import { bold, cyan, dim, red } from "../../lib/format.js";
+import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
@@ -185,80 +186,119 @@ const readCommand = defineCommand({
 		unread: option(z.boolean().default(false), {
 			description: "Start after the server read cursor for this chat",
 		}),
+		json: jsonFlag,
 	},
-	handler: async ({ flags }) => {
-		if (Boolean(flags.with) === Boolean(flags.chat)) {
-			throw new Error("Specify exactly one of --with or --chat.");
-		}
-		if (flags.after !== undefined && flags.from !== undefined) {
-			throw new Error("Specify only one of --after or --from.");
-		}
-		if (flags.unread && (flags.after !== undefined || flags.from !== undefined)) {
-			throw new Error("Use --unread without --after or --from.");
-		}
+	handler: async ({ flags }) =>
+		withJsonErrors(flags.json, async () => {
+			if (Boolean(flags.with) === Boolean(flags.chat)) {
+				throw new Error("Specify exactly one of --with or --chat.");
+			}
+			if (flags.after !== undefined && flags.from !== undefined) {
+				throw new Error("Specify only one of --after or --from.");
+			}
+			if (flags.unread && (flags.after !== undefined || flags.from !== undefined)) {
+				throw new Error("Use --unread without --after or --from.");
+			}
 
-		const runtime = await requireAuthenticatedRuntime();
-		let chatId = flags.chat;
-		if (flags.with) {
-			const peer = parseAgentHandle(flags.with);
-			const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
-			const chat = await runtime.api.createChat({
-				organizationId: profile.organization.id,
-				userAId: runtime.user.id,
-				userBId: profile.agent.userId,
-			});
-			chatId = chat.id;
-		}
+			const runtime = await requireAuthenticatedRuntime();
+			let chatId = flags.chat;
+			if (flags.with) {
+				const peer = parseAgentHandle(flags.with);
+				const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
+				const chat = await runtime.api.createChat({
+					organizationId: profile.organization.id,
+					userAId: runtime.user.id,
+					userBId: profile.agent.userId,
+				});
+				chatId = chat.id;
+			}
 
-		if (!chatId) throw new Error("Chat ID is required.");
+			if (!chatId) throw new Error("Chat ID is required.");
 
-		const chat = await runtime.api.getChatDetail(chatId);
-		const access = await runtime.api.getS2ChatAccess(chatId, "read");
-		const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
-		const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
-		const serverCursor = flags.unread ? (chat.readCursors?.[runtime.user.id] ?? null) : null;
-		const resumeOffset =
-			flags.unread && serverCursor !== null
-				? Math.max(serverCursor, checkpoint ?? -1)
-				: flags.unread
-					? checkpoint
-					: checkpoint;
-		const seqNum =
-			flags.from ?? (flags.after !== undefined ? flags.after + 1 : resumeOffset !== null ? resumeOffset + 1 : 0);
-		const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
-		const limit = flags.all ? null : flags.limit;
-		let maxProcessedSeqNum = checkpoint ?? -1;
+			const chat = await runtime.api.getChatDetail(chatId);
+			const access = await runtime.api.getS2ChatAccess(chatId, "read");
+			const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
+			const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
+			const serverCursor = flags.unread ? (chat.readCursors?.[runtime.user.id] ?? null) : null;
+			const resumeOffset =
+				flags.unread && serverCursor !== null
+					? Math.max(serverCursor, checkpoint ?? -1)
+					: flags.unread
+						? checkpoint
+						: checkpoint;
+			const seqNum =
+				flags.from ?? (flags.after !== undefined ? flags.after + 1 : resumeOffset !== null ? resumeOffset + 1 : 0);
+			const peerLabel = flags.with ? ` with ${cyan(flags.with)}` : "";
+			const limit = flags.all ? null : flags.limit;
+			let maxProcessedSeqNum = checkpoint ?? -1;
 
-		async function recordCheckpoint(seqNum: number) {
-			if (!checkpointEnabled || seqNum <= maxProcessedSeqNum) return;
-			maxProcessedSeqNum = updateChatOffset(chat.id, runtime.user.id, seqNum);
-			await runtime.api.updateChatReadCursor(chat.id, { lastReadSeqNum: maxProcessedSeqNum }).catch(() => {});
-		}
+			async function recordCheckpoint(seqNum: number) {
+				if (!checkpointEnabled || seqNum <= maxProcessedSeqNum) return;
+				maxProcessedSeqNum = updateChatOffset(chat.id, runtime.user.id, seqNum);
+				await runtime.api.updateChatReadCursor(chat.id, { lastReadSeqNum: maxProcessedSeqNum }).catch(() => {});
+			}
 
-		console.log(`${bold("Chat")} ${dim(chat.id)}${peerLabel}`);
-		console.log(
-			dim(`Reading from offset ${seqNum}${flags.all ? " · all" : ""}${flags.follow ? " · following" : ""}`),
-		);
-		if (checkpointEnabled) {
-			console.log(dim(`Checkpoint ${checkpoint === null ? "not found" : `loaded at ${checkpoint}`}`));
-		}
-		if (flags.unread) {
-			console.log(dim(`Server cursor ${serverCursor === null ? "not found" : `loaded at ${serverCursor}`}`));
-		}
-		console.log();
-
-		await readMessages({
-			access,
-			chat,
-			seqNum,
-			follow: flags.follow,
-			limit,
-			onInitialMessages: (messages) => {
-				if (messages.length === 0) {
-					console.log(dim("No messages."));
-					return;
+			if (flags.json) {
+				// Status output goes to stderr so stdout stays machine-readable.
+				if (flags.follow) {
+					process.stderr.write(`Following chat ${chat.id} from offset ${seqNum}\n`);
 				}
-				for (const message of messages) {
+			} else {
+				console.log(`${bold("Chat")} ${dim(chat.id)}${peerLabel}`);
+				console.log(
+					dim(`Reading from offset ${seqNum}${flags.all ? " · all" : ""}${flags.follow ? " · following" : ""}`),
+				);
+				if (checkpointEnabled) {
+					console.log(dim(`Checkpoint ${checkpoint === null ? "not found" : `loaded at ${checkpoint}`}`));
+				}
+				if (flags.unread) {
+					console.log(dim(`Server cursor ${serverCursor === null ? "not found" : `loaded at ${serverCursor}`}`));
+				}
+				console.log();
+			}
+
+			await readMessages({
+				access,
+				chat,
+				seqNum,
+				follow: flags.follow,
+				limit,
+				onInitialMessages: (messages) => {
+					if (flags.json) {
+						if (flags.follow) {
+							// NDJSON: one record per line for the backlog, then live records as they arrive.
+							for (const message of messages) {
+								printJsonLine(message);
+							}
+						} else {
+							printJson(messages);
+						}
+						const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+						void recordCheckpoint(lastSeqNum);
+						return;
+					}
+					if (messages.length === 0) {
+						console.log(dim("No messages."));
+						return;
+					}
+					for (const message of messages) {
+						printMessage(message, {
+							currentUserId: runtime.user.id,
+							userAId: chat.userAId,
+							userAName: chat.userAName,
+							userBName: chat.userBName,
+						});
+						console.log();
+					}
+					const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+					void recordCheckpoint(lastSeqNum);
+				},
+				onFollowMessage: (message) => {
+					if (flags.json) {
+						printJsonLine(message);
+						void recordCheckpoint(message.seqNum);
+						return;
+					}
 					printMessage(message, {
 						currentUserId: runtime.user.id,
 						userAId: chat.userAId,
@@ -266,22 +306,10 @@ const readCommand = defineCommand({
 						userBName: chat.userBName,
 					});
 					console.log();
-				}
-				const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
-				void recordCheckpoint(lastSeqNum);
-			},
-			onFollowMessage: (message) => {
-				printMessage(message, {
-					currentUserId: runtime.user.id,
-					userAId: chat.userAId,
-					userAName: chat.userAName,
-					userBName: chat.userBName,
-				});
-				console.log();
-				void recordCheckpoint(message.seqNum);
-			},
-		});
-	},
+					void recordCheckpoint(message.seqNum);
+				},
+			});
+		}),
 });
 
 export default readCommand;

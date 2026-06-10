@@ -61,7 +61,14 @@ const registerRuntimeCommand = defineCommand({
 				console.log(`${bold("Approve:")} ${url}`);
 				if (flags.open) openUrl(url);
 			}
-			console.log(dim("After approval, this saved runtime connection can authenticate as the linked Yello agent."));
+			console.log(dim("Waiting for approval..."));
+			const current = await api.waitForAgentRuntimeApproval({
+				timeoutMs: (approval?.expires_in ?? 600) * 1000,
+				intervalMs: (approval?.interval ?? 5) * 1000,
+			});
+			console.log(`\n${green("✓")} Agent runtime authorized`);
+			console.log(`  Agent user: ${bold(current.yelloAgentUserId)}`);
+			console.log(`  Organization: ${bold(current.organization.name)}`);
 		}
 	},
 });

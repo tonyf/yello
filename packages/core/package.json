@@ -6,10 +6,12 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./api": "./src/api.ts",
-		"./s2-chat": "./src/s2-chat.ts"
+		"./s2-chat": "./src/s2-chat.ts",
+		"./chat-offsets": "./src/chat-offsets.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"test": "bun test src"
 	},
 	"dependencies": {
 		"jose": "^6.0.0"

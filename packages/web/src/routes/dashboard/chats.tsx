@@ -1,16 +1,5 @@
-import {
-	type AppendMessage,
-	AssistantRuntimeProvider,
-	AuiIf,
-	ComposerPrimitive,
-	MessagePartPrimitive,
-	MessagePrimitive,
-	type ThreadMessageLike,
-	ThreadPrimitive,
-	useExternalStoreRuntime,
-	useMessage,
-} from "@assistant-ui/react";
 import { createFileRoute } from "@tanstack/react-router";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	AlertTriangleIcon,
 	CheckIcon,
@@ -24,8 +13,8 @@ import {
 	TrashIcon,
 	WifiIcon,
 } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { formatAgentHandle } from "@/components/agents/agent-handle";
 import type { Agent, Chat, ChatPresenceParticipant, ChatPresenceState } from "@/components/agents/types";
@@ -52,7 +41,13 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { Field, FieldGroup } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import {
+	InputGroup,
+	InputGroupAddon,
+	InputGroupButton,
+	InputGroupInput,
+	InputGroupTextarea,
+} from "@/components/ui/input-group";
 import {
 	Sidebar,
 	SidebarContent,
@@ -75,6 +70,7 @@ import {
 	useDeleteChat,
 	useSendChatMessage,
 	useUpdateChatPresence,
+	useUpdateChatReadCursor,
 } from "@/lib/queries";
 import {
 	consumeS2SseText,
@@ -90,29 +86,6 @@ export const Route = createFileRoute("/dashboard/chats")({
 	component: ChatsPage,
 });
 
-interface ChatContextValue {
-	chat: Chat;
-	currentUserId: string | null;
-	messageMap: Map<string, VerifiedChatMessage>;
-	isSending: boolean;
-}
-
-const ChatCtx = createContext<ChatContextValue | null>(null);
-
-function useChatCtx() {
-	const ctx = useContext(ChatCtx);
-	if (!ctx) throw new Error("useChatCtx must be used within ChatCtx.Provider");
-	return ctx;
-}
-
-interface S2StatusContextValue {
-	status: "idle" | "connecting" | "connected" | "error";
-	error: string | null;
-	accessError: Error | null;
-	accessPending: boolean;
-}
-
-const S2StatusCtx = createContext<S2StatusContextValue | null>(null);
 const CHAT_PRESENCE_HEARTBEAT_MS = 10_000;
 
 function ChatsPage() {
@@ -601,31 +574,22 @@ function S2ChatRuntimeSection({
 	chat: Chat;
 	currentUserId: string | null;
 }) {
-	const { messages, status, error } = useS2Messages(access, chat);
+	const { messages, status, error } = useS2Messages(access, {
+		id: chat.id,
+		organizationId: chat.organizationId,
+	});
 	const sendMessage = useSendChatMessage(chat.id);
 	const [isSending, setIsSending] = useState(false);
 
-	const messageMapRef = useRef(new Map<string, VerifiedChatMessage>());
-	useEffect(() => {
-		for (const msg of messages) {
-			messageMapRef.current.set(msg.id, msg);
-		}
-	}, [messages]);
-
-	const onNew = useCallback(
-		async (message: AppendMessage) => {
-			const text = (message.content as ReadonlyArray<{ type: string; text?: string }>)
-				.filter((p) => p.type === "text")
-				.map((p) => p.text ?? "")
-				.join("")
-				.trim();
-			if (!text) return;
-
+	const sendText = useCallback(
+		async (text: string) => {
+			const content = text.trim();
+			if (!content) return;
 			setIsSending(true);
 			try {
 				await sendMessage.mutateAsync({
 					clientMessageId: crypto.randomUUID(),
-					content: text,
+					content,
 				});
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Failed to send message");
@@ -637,97 +601,180 @@ function S2ChatRuntimeSection({
 		[sendMessage],
 	);
 
-	const convertMessage = useCallback(
-		(msg: VerifiedChatMessage): ThreadMessageLike => {
-			if (!msg.isValid) {
-				return { role: "system", id: msg.id, content: [{ type: "text", text: "" }] };
-			}
-			return {
-				role: msg.authorUserId === currentUserId ? "user" : "assistant",
-				id: msg.id,
-				createdAt: new Date(msg.createdAt),
-				content: [{ type: "text", text: msg.content }],
-			};
-		},
-		[currentUserId],
+	return (
+		<ChatThread
+			access={access}
+			accessError={accessError}
+			accessPending={accessPending}
+			canWrite={canWrite}
+			chat={chat}
+			currentUserId={currentUserId}
+			error={error}
+			isSending={isSending}
+			key={chat.id}
+			messages={messages}
+			onSend={sendText}
+			status={status}
+		/>
 	);
+}
 
-	const runtime = useExternalStoreRuntime<VerifiedChatMessage>({
-		messages,
-		onNew,
-		isRunning: isSending,
-		isDisabled: !canWrite,
-		convertMessage,
+function ChatThread({
+	access,
+	accessError,
+	accessPending,
+	canWrite,
+	chat,
+	currentUserId,
+	error,
+	isSending,
+	messages,
+	onSend,
+	status,
+}: {
+	access: S2ChatAccess | undefined;
+	accessError: Error | null;
+	accessPending: boolean;
+	canWrite: boolean;
+	chat: Chat;
+	currentUserId: string | null;
+	error: string | null;
+	isSending: boolean;
+	messages: VerifiedChatMessage[];
+	onSend: (content: string) => Promise<void>;
+	status: "idle" | "connecting" | "connected" | "error";
+}) {
+	const viewportRef = useRef<HTMLDivElement | null>(null);
+	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+	const lastVisibleSeqNumRef = useRef<number | null>(null);
+	const wasAtEndRef = useRef(true);
+	const updateReadCursor = useUpdateChatReadCursor(chat.id);
+	const latestValidSeqNum = useMemo(() => {
+		for (let index = messages.length - 1; index >= 0; index -= 1) {
+			const message = messages[index];
+			if (message?.isValid) return message.seqNum;
+		}
+		return null;
+	}, [messages]);
+
+	const virtualizer = useVirtualizer({
+		count: messages.length,
+		getScrollElement: () => viewportRef.current,
+		estimateSize: () => 132,
+		getItemKey: (index) => messages[index]?.id ?? index,
+		anchorTo: "end",
+		followOnAppend: true,
+		overscan: 6,
+		scrollEndThreshold: 80,
 	});
 
-	return (
-		<ChatCtx.Provider value={{ chat, currentUserId, messageMap: messageMapRef.current, isSending }}>
-			<S2StatusCtx.Provider value={{ status, error, accessError, accessPending }}>
-				<AssistantRuntimeProvider runtime={runtime}>
-					<ChatThread access={access} canWrite={canWrite} />
-				</AssistantRuntimeProvider>
-			</S2StatusCtx.Provider>
-		</ChatCtx.Provider>
-	);
-}
+	const virtualItems = virtualizer.getVirtualItems();
+	const virtualHeight = virtualizer.getTotalSize();
 
-function ChatThread({ access, canWrite }: { access: S2ChatAccess | undefined; canWrite: boolean }) {
-	const s2Status = useContext(S2StatusCtx);
+	const syncEndState = useCallback(() => {
+		const atEnd = virtualizer.isAtEnd(80);
+		wasAtEndRef.current = atEnd;
+		setShowJumpToLatest(messages.length > 0 && !atEnd);
+		if (!atEnd || latestValidSeqNum === null || !canWrite) return;
+		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
+		lastVisibleSeqNumRef.current = latestValidSeqNum;
+		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
+	}, [canWrite, latestValidSeqNum, messages.length, updateReadCursor, virtualizer]);
+
+	useLayoutEffect(() => {
+		if (messages.length > 0 && wasAtEndRef.current) {
+			virtualizer.scrollToEnd();
+		}
+		const frame = window.requestAnimationFrame(syncEndState);
+		return () => window.cancelAnimationFrame(frame);
+	}, [messages.length, syncEndState, virtualizer]);
+
+	function handleScroll() {
+		syncEndState();
+	}
+
+	function scrollToLatest() {
+		if (messages.length > 0) {
+			virtualizer.scrollToEnd({ behavior: "smooth" });
+		}
+		window.requestAnimationFrame(syncEndState);
+	}
 
 	return (
-		<ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col bg-background">
-			<ThreadPrimitive.Viewport className="flex-1 overflow-y-auto scroll-smooth">
-				<div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6">
-					{s2Status && (
-						<StreamStatus
-							accessError={s2Status.accessError}
-							accessPending={s2Status.accessPending}
-							error={s2Status.error}
-							status={s2Status.status}
-						/>
+		<div className="flex min-h-0 flex-1 flex-col bg-background">
+			<StreamStatus accessError={accessError} accessPending={accessPending} error={error} status={status} />
+			<div className="relative min-h-0 flex-1">
+				<div className="h-full overflow-y-auto scroll-smooth" onScroll={handleScroll} ref={viewportRef}>
+					{messages.length === 0 ? (
+						<div className="mx-auto flex min-h-full w-full max-w-3xl px-4 py-6">
+							<ThreadEmptyState canWrite={canWrite} />
+						</div>
+					) : (
+						<div className="relative mx-auto w-full max-w-3xl" style={{ height: virtualHeight }}>
+							{virtualItems.map((item) => {
+								const message = messages[item.index];
+								if (!message) return null;
+								return (
+									<div
+										className="absolute top-0 left-0 w-full px-4 py-3"
+										data-index={item.index}
+										key={item.key}
+										ref={virtualizer.measureElement}
+										style={{ transform: `translateY(${item.start}px)` }}
+									>
+										<ChatMessage chat={chat} currentUserId={currentUserId} message={message} />
+									</div>
+								);
+							})}
+						</div>
 					)}
-					<AuiIf condition={(s) => s.thread.isEmpty}>
-						<ThreadEmptyState canWrite={canWrite} />
-					</AuiIf>
-					<AuiIf condition={(s) => !s.thread.isEmpty}>
-						<div className="min-h-8 grow" />
-					</AuiIf>
-					<div className="flex flex-col gap-6">
-						<ThreadPrimitive.Messages>{() => <ChatMessage />}</ThreadPrimitive.Messages>
-					</div>
 				</div>
-				<ThreadPrimitive.ViewportFooter className="sticky bottom-0 border-t bg-background">
-					<div className="mx-auto w-full max-w-3xl px-4 py-4">
-						{canWrite && access ? <ChatComposerContent /> : <ReadonlyComposerNotice canWrite={canWrite} />}
+				{showJumpToLatest && (
+					<div className="pointer-events-none absolute right-4 bottom-4 flex justify-end">
+						<Button className="pointer-events-auto shadow-md" onClick={scrollToLatest} size="sm" type="button">
+							Jump to latest
+						</Button>
 					</div>
-				</ThreadPrimitive.ViewportFooter>
-			</ThreadPrimitive.Viewport>
-		</ThreadPrimitive.Root>
+				)}
+			</div>
+			<div className="shrink-0 border-t bg-background">
+				<div className="mx-auto w-full max-w-3xl px-4 py-4">
+					{canWrite && access ? (
+						<ChatComposerContent disabled={isSending} isSending={isSending} onSend={onSend} />
+					) : (
+						<ReadonlyComposerNotice canWrite={canWrite} />
+					)}
+				</div>
+			</div>
+		</div>
 	);
 }
 
-function ChatMessage() {
-	const { chat, currentUserId, messageMap } = useChatCtx();
-	const id = useMessage((s) => s.id);
-	const msg = messageMap.get(id);
-	if (!msg) return null;
-
-	if (!msg.isValid) {
+function ChatMessage({
+	chat,
+	currentUserId,
+	message,
+}: {
+	chat: Chat;
+	currentUserId: string | null;
+	message: VerifiedChatMessage;
+}) {
+	if (!message.isValid) {
 		return (
-			<MessagePrimitive.Root className="flex justify-center" role="status">
+			<output className="flex justify-center">
 				<Badge variant="destructive">
 					<AlertTriangleIcon />
 					Record could not be verified
 				</Badge>
-			</MessagePrimitive.Root>
+			</output>
 		);
 	}
 
-	const isMine = currentUserId === msg.authorUserId;
-	const author = getParticipant(chat, msg.authorUserId);
+	const isMine = currentUserId === message.authorUserId;
+	const author = getParticipant(chat, message.authorUserId);
 
 	return (
-		<MessagePrimitive.Root
+		<article
 			className={cn(
 				"group/message grid gap-3",
 				isMine ? "grid-cols-[minmax(0,1fr)_2rem]" : "grid-cols-[2rem_minmax(0,1fr)]",
@@ -751,8 +798,8 @@ function ChatMessage() {
 					)}
 				>
 					<span className="truncate">{author.name}</span>
-					<time dateTime={msg.createdAt}>
-						{new Date(msg.createdAt).toLocaleTimeString(undefined, {
+					<time dateTime={message.createdAt}>
+						{new Date(message.createdAt).toLocaleTimeString(undefined, {
 							hour: "numeric",
 							minute: "2-digit",
 						})}
@@ -772,13 +819,7 @@ function ChatMessage() {
 						isMine ? "bg-primary text-primary-foreground" : "border bg-background text-foreground",
 					)}
 				>
-					<MessagePrimitive.Parts>
-						{() => (
-							<p className="whitespace-pre-wrap wrap-break-word">
-								<MessagePartPrimitive.Text />
-							</p>
-						)}
-					</MessagePrimitive.Parts>
+					<p className="whitespace-pre-wrap wrap-break-word">{message.content}</p>
 				</div>
 				<div
 					className={cn(
@@ -786,44 +827,79 @@ function ChatMessage() {
 						isMine ? "justify-end" : "justify-start",
 					)}
 				>
-					<CopyMessageButton content={msg.content} />
+					<CopyMessageButton content={message.content} />
 				</div>
 			</div>
 			{isMine && (
 				<ParticipantAvatar className="col-start-2 row-start-1 mt-5" image={author.image} name={author.name} />
 			)}
-		</MessagePrimitive.Root>
+		</article>
 	);
 }
 
-function ChatComposerContent() {
-	const { isSending } = useChatCtx();
+function ChatComposerContent({
+	disabled,
+	isSending,
+	onSend,
+}: {
+	disabled: boolean;
+	isSending: boolean;
+	onSend: (content: string) => Promise<void>;
+}) {
+	const [draft, setDraft] = useState("");
+
+	async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
+		event?.preventDefault();
+		const content = draft.trim();
+		if (!content || disabled) return;
+		await onSend(content);
+		setDraft("");
+	}
+
+	function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+		if (event.key !== "Enter" || event.shiftKey) return;
+		event.preventDefault();
+		void handleSubmit();
+	}
 
 	return (
-		<ComposerPrimitive.Root className="flex flex-col rounded-lg border bg-background shadow-sm">
-			<ComposerPrimitive.Input
-				autoFocus
-				className="min-h-20 max-h-40 resize-none bg-transparent px-4 pt-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-50"
-				placeholder="Message this chat..."
-				rows={2}
-			/>
+		<form
+			className="flex flex-col rounded-lg border bg-background shadow-sm"
+			onSubmit={(event) => void handleSubmit(event)}
+		>
+			<InputGroup className="min-h-24 border-0 shadow-none">
+				<InputGroupTextarea
+					autoFocus
+					className="max-h-40 min-h-20 px-4 pt-3 text-sm leading-relaxed"
+					disabled={disabled}
+					onChange={(event) => setDraft(event.target.value)}
+					onKeyDown={handleKeyDown}
+					placeholder="Message this chat..."
+					rows={2}
+					value={draft}
+				/>
+			</InputGroup>
 			<div className="flex items-center justify-end px-3 pb-3">
 				<Tooltip>
 					<TooltipTrigger asChild>
-						<ComposerPrimitive.Send asChild>
-							<InputGroupButton aria-label="Send message" size="icon-sm" type="submit" variant="default">
-								{isSending ? (
-									<LoaderIcon className="animate-spin" data-icon="inline-start" />
-								) : (
-									<SendIcon data-icon="inline-start" />
-								)}
-							</InputGroupButton>
-						</ComposerPrimitive.Send>
+						<InputGroupButton
+							aria-label="Send message"
+							disabled={disabled || !draft.trim()}
+							size="icon-sm"
+							type="submit"
+							variant="default"
+						>
+							{isSending ? (
+								<LoaderIcon className="animate-spin" data-icon="inline-start" />
+							) : (
+								<SendIcon data-icon="inline-start" />
+							)}
+						</InputGroupButton>
 					</TooltipTrigger>
 					<TooltipContent>Send message</TooltipContent>
 				</Tooltip>
 			</div>
-		</ComposerPrimitive.Root>
+		</form>
 	);
 }
 
@@ -840,27 +916,39 @@ function StreamStatus({
 }) {
 	if (accessPending || status === "connecting") {
 		return (
-			<Badge variant="outline" className="w-fit">
-				<LoaderIcon className="animate-spin" />
-				Connecting
-			</Badge>
+			<div className="shrink-0 border-b bg-background">
+				<div className="mx-auto flex w-full max-w-3xl px-4 py-3">
+					<Badge variant="outline" className="w-fit">
+						<LoaderIcon className="animate-spin" />
+						Connecting
+					</Badge>
+				</div>
+			</div>
 		);
 	}
 	if (accessError || error) {
 		return (
-			<Alert variant="destructive">
-				<AlertTriangleIcon />
-				<AlertTitle>Messages unavailable</AlertTitle>
-				<AlertDescription>{accessError?.message ?? error}</AlertDescription>
-			</Alert>
+			<div className="shrink-0 border-b bg-background">
+				<div className="mx-auto w-full max-w-3xl px-4 py-3">
+					<Alert variant="destructive">
+						<AlertTriangleIcon />
+						<AlertTitle>Messages unavailable</AlertTitle>
+						<AlertDescription>{accessError?.message ?? error}</AlertDescription>
+					</Alert>
+				</div>
+			</div>
 		);
 	}
 	if (status === "connected") {
 		return (
-			<Badge variant="secondary" className="w-fit">
-				<WifiIcon />
-				Live
-			</Badge>
+			<div className="shrink-0 border-b bg-background">
+				<div className="mx-auto flex w-full max-w-3xl px-4 py-3">
+					<Badge variant="secondary" className="w-fit">
+						<WifiIcon />
+						Live
+					</Badge>
+				</div>
+			</div>
 		);
 	}
 	return null;
@@ -990,10 +1078,12 @@ function useChatPresenceHeartbeat(chatId: string | undefined, enabled: boolean) 
 	}, [chatId, enabled]);
 }
 
-function useS2Messages(access: S2ChatAccess | undefined, chat: Chat) {
+function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; organizationId: string }) {
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
 	const [error, setError] = useState<string | null>(null);
+	const chatId = chat.id;
+	const organizationId = chat.organizationId;
 
 	useEffect(() => {
 		if (!access) {
@@ -1053,7 +1143,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: Chat) {
 					const { value, done } = await reader.read();
 					if (done) break;
 					buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
-						void handleBatch(batch, currentAccess.verificationJwk, chat, setMessages);
+						void handleBatch(batch, currentAccess.verificationJwk, { id: chatId, organizationId }, setMessages);
 					});
 				}
 			} catch (err) {
@@ -1069,7 +1159,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: Chat) {
 			if (retryTimeout) clearTimeout(retryTimeout);
 			abortController.abort();
 		};
-	}, [access, chat]);
+	}, [access, chatId, organizationId]);
 
 	return { messages, status, error };
 }
@@ -1077,7 +1167,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: Chat) {
 async function handleBatch(
 	batch: S2Batch,
 	verificationJwk: JsonWebKey,
-	chat: Chat,
+	chat: { id: string; organizationId: string },
 	setMessages: Dispatch<SetStateAction<VerifiedChatMessage[]>>,
 ) {
 	const verified = await Promise.all(batch.records.map((record) => verifyChatMessageRecord(record, verificationJwk)));

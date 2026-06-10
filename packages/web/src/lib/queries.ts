@@ -9,10 +9,14 @@ import {
 	type ChatPresence,
 	type ChatPresenceState,
 	type ContactPolicy,
+	type CreatedWebhookEndpoint,
 	type EnrollmentKey,
 	type FriendRequest,
 	type PendingAgentRuntime,
 	SERVER,
+	type SignupInvite,
+	type WebhookDeliveryAttempt,
+	type WebhookEndpoint,
 } from "@/components/agents/types";
 import { authClient } from "@/lib/auth-client";
 import type { ChatMessageSignature, S2ChatAccess, S2ChatAccessMode, SendChatMessageResult } from "@/lib/s2-chat";
@@ -82,6 +86,13 @@ export const queryKeys = {
 	},
 	friendRequests: {
 		list: (orgId: string, direction: string) => ["friendRequests", "list", orgId, direction] as const,
+	},
+	webhookEndpoints: {
+		list: (memberId: string) => ["webhookEndpoints", "list", memberId] as const,
+		deliveryAttempts: (endpointId: string) => ["webhookEndpoints", "deliveryAttempts", endpointId] as const,
+	},
+	signupInvites: {
+		list: () => ["signupInvites", "list"] as const,
 	},
 	username: {
 		generate: () => ["username", "generate"] as const,
@@ -226,7 +237,12 @@ export function useApproveAgentRuntime() {
 
 export function useDenyAgentRuntime() {
 	return useMutation({
-		mutationFn: async (body: { authAgentId: string; userCode: string; reason?: string }) => {
+		mutationFn: async (body: {
+			authAgentId: string;
+			userCode: string;
+			yelloAgentUserId?: string;
+			reason?: string;
+		}) => {
 			const res = await fetch(`${SERVER}/api/agent-runtimes/deny`, {
 				method: "POST",
 				credentials: "include",
@@ -624,6 +640,30 @@ export function useClearChatPresence(chatId: string | undefined) {
 	});
 }
 
+export function useUpdateChatReadCursor(chatId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { lastReadSeqNum: number }) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/read-cursor`, {
+				method: "PUT",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to update read cursor");
+			}
+			return res.json() as Promise<{ chatId: string; userId: string; lastReadSeqNum: number }>;
+		},
+		onSuccess: () => {
+			if (chatId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chatId) });
+			}
+		},
+	});
+}
+
 export function useSignChatMessage(chatId: string) {
 	return useMutation({
 		mutationFn: async (body: { clientMessageId: string; content: string }) => {
@@ -762,6 +802,187 @@ export function useRejectFriendRequest(orgId: string) {
 		onSuccess: () => {
 			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
 			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Webhook Endpoint Hooks
+// ---------------------------------------------------------------------------
+
+export function useWebhookEndpoints(memberId: string | undefined) {
+	return useQuery<WebhookEndpoint[]>({
+		queryKey: queryKeys.webhookEndpoints.list(memberId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/webhook-endpoints?memberId=${memberId}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load webhook endpoints");
+			}
+			return res.json();
+		},
+		enabled: !!memberId,
+	});
+}
+
+export function useCreateWebhookEndpoint(memberId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { url: string }) => {
+			const res = await fetch(`${SERVER}/api/webhook-endpoints`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ memberId, url: body.url }),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to create webhook endpoint");
+			}
+			return res.json() as Promise<CreatedWebhookEndpoint>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+		},
+	});
+}
+
+export function useRotateWebhookSecret(memberId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (endpointId: string) => {
+			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}/rotate-secret`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to rotate signing secret");
+			}
+			return res.json() as Promise<{ id: string; signingSecret: string; updatedAt: string }>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+		},
+	});
+}
+
+export function useRevokeWebhookEndpoint(memberId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (endpointId: string) => {
+			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}`, {
+				method: "DELETE",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to revoke webhook endpoint");
+			}
+			return res.json() as Promise<{ id: string; revoked: boolean; revokedAt?: string }>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+		},
+	});
+}
+
+export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabled = true) {
+	return useQuery<WebhookDeliveryAttempt[]>({
+		queryKey: queryKeys.webhookEndpoints.deliveryAttempts(endpointId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}/delivery-attempts`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load delivery attempts");
+			}
+			return res.json();
+		},
+		enabled: !!endpointId && enabled,
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Agent API Key Hooks
+// ---------------------------------------------------------------------------
+
+export function useMintAgentApiKey() {
+	return useMutation({
+		mutationFn: async (memberId: string) => {
+			const res = await fetch(`${SERVER}/api/users/${memberId}/api-key`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to mint API key");
+			}
+			return res.json() as Promise<{ key: string | undefined }>;
+		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Signup Invite Hooks
+// ---------------------------------------------------------------------------
+
+export function useSignupInvites() {
+	return useQuery<SignupInvite[]>({
+		queryKey: queryKeys.signupInvites.list(),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/signup-invites`, { credentials: "include" });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load signup invites");
+			}
+			const data = await res.json();
+			return Array.isArray(data) ? data : [];
+		},
+	});
+}
+
+export function useSendSignupInvite() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (email: string) => {
+			const res = await fetch(`${SERVER}/api/signup-invites`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ email }),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to send invite");
+			}
+			return res.json() as Promise<SignupInvite>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.signupInvites.list() });
+		},
+	});
+}
+
+export function useRevokeSignupInvite() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (inviteId: string) => {
+			const res = await fetch(`${SERVER}/api/signup-invites/${inviteId}/revoke`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to revoke invite");
+			}
+			return res.json() as Promise<SignupInvite>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.signupInvites.list() });
 		},
 	});
 }

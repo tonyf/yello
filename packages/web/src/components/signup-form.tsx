@@ -6,6 +6,11 @@ import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 
 const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
+const SIGNUP_INVITE_REQUIRED = !["0", "false", "no", "off"].includes(
+	String(import.meta.env.VITE_SIGNUP_INVITE_REQUIRED ?? "true")
+		.trim()
+		.toLowerCase(),
+);
 
 type SignupFormProps = React.ComponentProps<typeof Card> & {
 	inviteToken?: string;
@@ -16,7 +21,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 	const [loading, setLoading] = useState(false);
 	const [success, setSuccess] = useState(false);
 	const [inviteEmail, setInviteEmail] = useState("");
-	const [inviteLoading, setInviteLoading] = useState(true);
+	const [inviteLoading, setInviteLoading] = useState(SIGNUP_INVITE_REQUIRED);
 
 	useEffect(() => {
 		const token = inviteToken?.trim();
@@ -25,7 +30,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 
 		if (!token) {
 			setInviteLoading(false);
-			setError("You need an invite link to create a Yello account.");
+			setError(SIGNUP_INVITE_REQUIRED ? "You need an invite link to create a Yello account." : null);
 			return;
 		}
 
@@ -47,7 +52,13 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 			})
 			.catch((err) => {
 				if (!cancelled) {
-					setError(err instanceof Error ? err.message : "Invite link is invalid or expired");
+					setError(
+						SIGNUP_INVITE_REQUIRED
+							? err instanceof Error
+								? err.message
+								: "Invite link is invalid or expired"
+							: null,
+					);
 				}
 			})
 			.finally(() => {
@@ -85,7 +96,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 		);
 	}
 
-	if (!inviteEmail) {
+	if (SIGNUP_INVITE_REQUIRED && !inviteEmail) {
 		return (
 			<Card {...props}>
 				<CardHeader>
@@ -136,7 +147,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 						setLoading(true);
 
 						const signupBody = {
-							email: inviteEmail,
+							email: inviteEmail || form.email.value.trim().toLowerCase(),
 							password,
 							name: form.fullname.value,
 							username,
@@ -178,8 +189,14 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="email">Email</FieldLabel>
-							<Input id="email" type="email" value={inviteEmail} readOnly required />
-							<FieldDescription>This invite can only be used with this email address.</FieldDescription>
+							{inviteEmail ? (
+								<Input id="email" type="email" value={inviteEmail} readOnly required />
+							) : (
+								<Input id="email" type="email" placeholder="you@example.com" autoComplete="email" required />
+							)}
+							{inviteEmail && (
+								<FieldDescription>This invite can only be used with this email address.</FieldDescription>
+							)}
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="password">Password</FieldLabel>

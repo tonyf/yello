@@ -1,17 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-	ClockIcon,
-	CrownIcon,
-	LoaderIcon,
-	MailPlusIcon,
-	MoreHorizontalIcon,
-	ShieldCheckIcon,
-	ShieldIcon,
-	UsersIcon,
-	XIcon,
-} from "lucide-react";
+import { LoaderIcon, MailPlusIcon, MoreHorizontalIcon, UsersIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { PendingInvitations, ROLE_META, ROLES, type Role } from "@/components/organization/pending-invitations";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -51,16 +42,6 @@ export const Route = createFileRoute("/dashboard/organization")({
 	component: OrganizationPage,
 });
 
-const ROLES = ["member", "admin", "owner"] as const;
-type Role = (typeof ROLES)[number];
-
-const ROLE_META: Record<Role, { label: string; icon: React.ReactNode; variant: "default" | "secondary" | "outline" }> =
-	{
-		owner: { label: "Owner", icon: <CrownIcon className="size-3" />, variant: "default" },
-		admin: { label: "Admin", icon: <ShieldCheckIcon className="size-3" />, variant: "secondary" },
-		member: { label: "Member", icon: <ShieldIcon className="size-3" />, variant: "outline" },
-	};
-
 function initials(name: string) {
 	return name
 		.split(" ")
@@ -90,12 +71,6 @@ function OrganizationPage() {
 		name: string;
 	} | null>(null);
 	const [removing, setRemoving] = useState(false);
-
-	const [cancellingInvitation, setCancellingInvitation] = useState<{
-		id: string;
-		email: string;
-	} | null>(null);
-	const [cancelling, setCancelling] = useState(false);
 
 	const [updatingRole, setUpdatingRole] = useState<string | null>(null);
 
@@ -147,25 +122,6 @@ function OrganizationPage() {
 
 		toast.success("Member removed");
 		setRemovingMember(null);
-		refetch();
-	}
-
-	async function handleCancelInvitation() {
-		if (!cancellingInvitation) return;
-
-		setCancelling(true);
-		const { error } = await authClient.organization.cancelInvitation({
-			invitationId: cancellingInvitation.id,
-		});
-		setCancelling(false);
-
-		if (error) {
-			toast.error(error.message ?? "Failed to cancel invitation");
-			return;
-		}
-
-		toast.success("Invitation cancelled");
-		setCancellingInvitation(null);
 		refetch();
 	}
 
@@ -338,72 +294,7 @@ function OrganizationPage() {
 			{isAdmin && invitations.length > 0 && (
 				<>
 					<Separator />
-					<div>
-						<h2 className="text-lg font-medium">Pending Invitations</h2>
-						<p className="text-sm text-muted-foreground">
-							{invitations.length} pending invitation
-							{invitations.length !== 1 ? "s" : ""}
-						</p>
-					</div>
-					<div className="rounded-lg border">
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Email</TableHead>
-									<TableHead>Role</TableHead>
-									<TableHead className="hidden sm:table-cell">Expires</TableHead>
-									<TableHead className="w-12">
-										<span className="sr-only">Actions</span>
-									</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{invitations.map((inv) => {
-									const role = (inv.role as Role) || "member";
-									const meta = ROLE_META[role] ?? ROLE_META.member;
-
-									return (
-										<TableRow key={inv.id}>
-											<TableCell>
-												<div className="flex items-center gap-3">
-													<Avatar size="default">
-														<AvatarFallback>
-															<ClockIcon className="size-3.5" />
-														</AvatarFallback>
-													</Avatar>
-													<span className="truncate text-sm">{inv.email}</span>
-												</div>
-											</TableCell>
-											<TableCell>
-												<Badge variant={meta.variant} className="gap-1 capitalize">
-													{meta.icon}
-													{meta.label}
-												</Badge>
-											</TableCell>
-											<TableCell className="hidden text-muted-foreground sm:table-cell">
-												{new Date(inv.expiresAt).toLocaleDateString(undefined, dateFormat)}
-											</TableCell>
-											<TableCell>
-												<Button
-													variant="ghost"
-													size="icon-sm"
-													onClick={() =>
-														setCancellingInvitation({
-															id: inv.id,
-															email: inv.email,
-														})
-													}
-												>
-													<XIcon className="size-4" />
-													<span className="sr-only">Cancel invitation</span>
-												</Button>
-											</TableCell>
-										</TableRow>
-									);
-								})}
-							</TableBody>
-						</Table>
-					</div>
+					<PendingInvitations organizationId={activeOrg.id} invitations={invitations} onChanged={refetch} />
 				</>
 			)}
 
@@ -464,26 +355,6 @@ function OrganizationPage() {
 						<AlertDialogAction variant="destructive" onClick={handleRemoveMember} disabled={removing}>
 							{removing && <LoaderIcon className="animate-spin" />}
 							Remove
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
-
-			{/* Cancel Invitation Confirmation */}
-			<AlertDialog open={!!cancellingInvitation} onOpenChange={(open) => !open && setCancellingInvitation(null)}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Cancel invitation</AlertDialogTitle>
-						<AlertDialogDescription>
-							Are you sure you want to cancel the invitation to <strong>{cancellingInvitation?.email}</strong>?
-							They will no longer be able to join using this link.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel disabled={cancelling}>Keep</AlertDialogCancel>
-						<AlertDialogAction variant="destructive" onClick={handleCancelInvitation} disabled={cancelling}>
-							{cancelling && <LoaderIcon className="animate-spin" />}
-							Cancel Invitation
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

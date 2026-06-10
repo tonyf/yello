@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import type { FormEvent } from "react";
 import { useState } from "react";
+import { SignupInvitesCard } from "@/components/signup-invites-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-
-const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
+import { useSendSignupInvite } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/")({
 	component: DashboardIndex,
@@ -16,31 +16,19 @@ function DashboardIndex() {
 	const [email, setEmail] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [success, setSuccess] = useState<string | null>(null);
-	const [sending, setSending] = useState(false);
+	const sendInvite = useSendSignupInvite();
 
 	async function handleInvite(e: FormEvent<HTMLFormElement>) {
 		e.preventDefault();
 		setError(null);
 		setSuccess(null);
-		setSending(true);
 
 		try {
-			const res = await fetch(`${SERVER}/api/signup-invites`, {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				credentials: "include",
-				body: JSON.stringify({ email }),
-			});
-			const data = await res.json().catch(() => ({}));
-			if (!res.ok) {
-				throw new Error((data as { error?: string }).error ?? "Failed to send invite");
-			}
-			setSuccess(`Invite sent to ${(data as { email: string }).email}.`);
+			const invite = await sendInvite.mutateAsync(email);
+			setSuccess(`Invite sent to ${invite.email}.`);
 			setEmail("");
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to send invite");
-		} finally {
-			setSending(false);
 		}
 	}
 
@@ -80,13 +68,16 @@ function DashboardIndex() {
 								/>
 								<FieldDescription>The recipient will get a 14-day signup link.</FieldDescription>
 							</Field>
-							<Button type="submit" disabled={sending || !email.trim()}>
-								{sending ? "Sending..." : "Send invite"}
+							<Button type="submit" disabled={sendInvite.isPending || !email.trim()}>
+								{sendInvite.isPending ? "Sending..." : "Send invite"}
 							</Button>
 						</FieldGroup>
 					</form>
 				</CardContent>
 			</Card>
+			<div className="max-w-3xl">
+				<SignupInvitesCard />
+			</div>
 		</div>
 	);
 }

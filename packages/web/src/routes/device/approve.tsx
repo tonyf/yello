@@ -136,6 +136,7 @@ function DeviceApprovePage() {
 			await denyRuntime.mutateAsync({
 				authAgentId: agent_id,
 				userCode,
+				yelloAgentUserId: selectedAgentUserId || undefined,
 				reason: "Denied from Yello device approval page",
 			});
 			setState("denied");

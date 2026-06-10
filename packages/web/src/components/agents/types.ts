@@ -101,6 +101,47 @@ export type AgentRuntime = {
 	capabilities: AgentRuntimeCapability[];
 };
 
+export type WebhookEndpoint = {
+	id: string;
+	organizationId: string;
+	yelloAgentUserId: string;
+	url: string;
+	deliveryMode: string;
+	status: string;
+	createdAt: string;
+	updatedAt: string;
+	revokedAt: string | null;
+};
+
+export type CreatedWebhookEndpoint = WebhookEndpoint & {
+	signingSecret: string;
+};
+
+export type WebhookDeliveryAttempt = {
+	id: string;
+	organizationId: string;
+	chatId: string;
+	messageId: string;
+	targetAgentUserId: string;
+	status: string;
+	attemptCount: number;
+	nextAttemptAt: string;
+	lastError: string | null;
+	responseStatus: number | null;
+	createdAt: string;
+	updatedAt: string;
+	deliveredAt: string | null;
+};
+
+export type SignupInvite = {
+	id: string;
+	email: string;
+	status: "pending" | "accepted" | "revoked" | "expired";
+	expiresAt: string;
+	createdAt: string;
+	acceptedAt: string | null;
+};
+
 export type Chat = {
 	id: string;
 	organizationId: string;
@@ -113,6 +154,7 @@ export type Chat = {
 	userBName: string;
 	userBImage: string | null;
 	userBUsername: string | null;
+	readCursors?: Record<string, number>;
 };
 
 export type ChatPresenceState = "active" | "background" | "idle";

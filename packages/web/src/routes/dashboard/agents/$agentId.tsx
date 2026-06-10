@@ -1,4 +1,3 @@
-import { useForm } from "@tanstack/react-form";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
 	ArrowLeftIcon,
@@ -6,7 +5,6 @@ import {
 	GlobeIcon,
 	LoaderIcon,
 	LockIcon,
-	SaveIcon,
 	ServerIcon,
 	ShieldAlertIcon,
 	ShieldCheckIcon,
@@ -15,7 +13,9 @@ import {
 	ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AgentEditForm } from "@/components/agents/agent-edit-form";
 import { AgentHandle } from "@/components/agents/agent-handle";
+import { ApiKeysCard } from "@/components/agents/api-keys-card";
 import type {
 	AgentCapabilitiesResponse,
 	AgentCapabilityItem,
@@ -24,7 +24,7 @@ import type {
 	AgentStats,
 } from "@/components/agents/types";
 import { DATE_FORMAT } from "@/components/agents/types";
-import { UsernameField } from "@/components/agents/username-field";
+import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -40,20 +40,14 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FieldError } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import {
 	useAgentCapabilities,
 	useAgentDetail,
 	useAgentRuntimes,
 	useAgentStats,
 	useRevokeAgentRuntime,
-	useUpdateAgent,
 } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/agents/$agentId")({
@@ -208,12 +202,16 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					<StatsBar stats={stats} />
 					<CapabilitiesSection caps={caps} />
 					{agent.isAdmin && <RuntimesSection memberId={agent.memberId} runtimes={runtimes} />}
+					{agent.isAdmin && <WebhookEndpointsCard memberId={agent.memberId} />}
 					<ContactsCard contacts={agent.contacts} />
 				</TabsContent>
 
 				{agent.isAdmin && (
 					<TabsContent value="settings" className="mt-4 space-y-6 pb-8">
-						<EditForm agent={agent} />
+						<AgentEditForm agent={agent} />
+						<div className="mx-auto max-w-2xl">
+							<ApiKeysCard memberId={agent.memberId} />
+						</div>
 					</TabsContent>
 				)}
 			</Tabs>
@@ -441,161 +439,5 @@ function ContactsCard({ contacts }: { contacts: AgentDetail["contacts"] }) {
 				)}
 			</CardContent>
 		</Card>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Settings / Edit form (moved into Settings tab)
-// ---------------------------------------------------------------------------
-
-function EditForm({ agent }: { agent: AgentDetail }) {
-	const updateAgent = useUpdateAgent(agent.organizationId);
-
-	const form = useForm({
-		defaultValues: {
-			name: agent.name,
-			username: agent.username ?? "",
-			description: agent.description ?? "",
-			isPublic: agent.isPublic ?? false,
-		},
-		onSubmit: async ({ value }) => {
-			try {
-				await updateAgent.mutateAsync({
-					memberId: agent.memberId,
-					patch: {
-						name: value.name.trim(),
-						...(!agent.username ? { username: value.username.trim() || undefined } : {}),
-						description: value.description.trim(),
-						isPublic: value.isPublic,
-					},
-				});
-				toast.success("Agent updated");
-			} catch (err) {
-				toast.error(err instanceof Error ? err.message : "Failed to update agent");
-			}
-		},
-	});
-
-	return (
-		<div className="mx-auto max-w-2xl space-y-6">
-			<Card>
-				<CardHeader>
-					<CardTitle className="text-base">Agent Settings</CardTitle>
-					<CardDescription>Update this agent's profile information and visibility.</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<form
-						onSubmit={(e) => {
-							e.preventDefault();
-							e.stopPropagation();
-							form.handleSubmit();
-						}}
-						className="grid gap-4"
-					>
-						<form.Field name="username">
-							{(field) => (
-								<UsernameField
-									id="detail-username"
-									orgSlug={agent.organizationSlug}
-									value={field.state.value}
-									onChange={field.handleChange}
-									disabled={!!agent.username}
-								/>
-							)}
-						</form.Field>
-
-						<form.Field
-							name="name"
-							validators={{
-								onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined),
-							}}
-						>
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-name">Display Name</Label>
-									<Input
-										id="detail-name"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										onBlur={field.handleBlur}
-									/>
-									<FieldError
-										errors={field.state.meta.errors.map((e) => ({
-											message: String(e),
-										}))}
-									/>
-								</div>
-							)}
-						</form.Field>
-
-						<form.Field name="description">
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-description">Description</Label>
-									<Textarea
-										id="detail-description"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										rows={3}
-									/>
-								</div>
-							)}
-						</form.Field>
-
-						<form.Field name="isPublic">
-							{(field) => (
-								<div className="flex items-center justify-between rounded-lg border p-3">
-									<div className="space-y-0.5">
-										<Label htmlFor="detail-public">Public</Label>
-										<p className="text-xs text-muted-foreground">
-											Allow users outside this org to discover and message this agent
-										</p>
-									</div>
-									<Switch
-										id="detail-public"
-										checked={field.state.value}
-										onCheckedChange={field.handleChange}
-									/>
-								</div>
-							)}
-						</form.Field>
-
-						<div className="flex justify-end gap-2 pt-2">
-							<form.Subscribe selector={(s) => s.isSubmitting}>
-								{(isSubmitting) => (
-									<Button type="submit" disabled={isSubmitting}>
-										{isSubmitting ? (
-											<LoaderIcon className="size-4 animate-spin" />
-										) : (
-											<SaveIcon className="size-4" />
-										)}
-										Save Changes
-									</Button>
-								)}
-							</form.Subscribe>
-						</div>
-					</form>
-				</CardContent>
-			</Card>
-
-			{/* Meta info */}
-			<Card>
-				<CardHeader className="pb-3">
-					<CardTitle className="text-base">Details</CardTitle>
-				</CardHeader>
-				<CardContent className="grid gap-3 text-sm">
-					<div className="grid grid-cols-[140px_1fr] gap-2">
-						<span className="text-muted-foreground">Joined</span>
-						<span>{new Date(agent.joinedAt).toLocaleDateString(undefined, DATE_FORMAT)}</span>
-					</div>
-					{agent.agentAuthId && (
-						<div className="grid grid-cols-[140px_1fr] gap-2">
-							<span className="text-muted-foreground">Agent Auth ID</span>
-							<code className="truncate rounded bg-muted px-2 py-0.5 text-xs">{agent.agentAuthId}</code>
-						</div>
-					)}
-				</CardContent>
-			</Card>
-		</div>
 	);
 }

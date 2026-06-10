@@ -7,13 +7,14 @@ import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType, AuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { sendSignupInviteEmail } from "@/lib/email";
+import { getWebUrl } from "@/lib/portless";
 import { rateLimit } from "@/lib/rate-limit";
 import { createSignupInvite, getUsableSignupInviteByToken } from "@/lib/signup-invites";
 import { validationHook } from "@/lib/validators";
 import { CreateSignupInviteBody, SignupInviteIdParam, SignupInviteTokenQuery } from "@/schemas/signup-invites";
 
 function signupUrl(token: string) {
-	const webUrl = process.env.WEB_URL || "http://localhost:5173";
+	const webUrl = getWebUrl();
 	const url = new URL("/sign-up", webUrl);
 	url.searchParams.set("invite", token);
 	return url.toString();

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -51,4 +52,60 @@ export function resolvePortlessUrl(rawUrl: string) {
 	url.hostname = "127.0.0.1";
 	url.port = String(route.port);
 	return url.toString();
+}
+
+function isDevRuntime() {
+	const env = process.env.NODE_ENV;
+	return env === undefined || env === "development";
+}
+
+const portlessUrlCache = new Map<string, string | null>();
+
+/** Public proxy URL for a Portless app (`portless get <name>`); dev-only, cached, null on failure. */
+function getPortlessPublicUrl(name: string) {
+	if (!isDevRuntime()) return null;
+	if (portlessUrlCache.has(name)) return portlessUrlCache.get(name) ?? null;
+
+	let url: string | null = null;
+	try {
+		const output = execFileSync("portless", ["get", name], {
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 3_000,
+		}).trim();
+		if (output) url = output;
+	} catch {
+		/* portless unavailable */
+	}
+	portlessUrlCache.set(name, url);
+	return url;
+}
+
+/**
+ * Public URL of the web app, for links the server hands to browsers (device authorization,
+ * signup invites, notification emails).
+ *
+ * WEB_URL always wins. In local dev without it, ask Portless for the web app's public URL,
+ * which is correct on any proxy port (:443 or custom). Falls back to the Vite default.
+ */
+export function getWebUrl() {
+	return process.env.WEB_URL || getPortlessPublicUrl("web.yello.dev") || "http://localhost:5173";
+}
+
+/**
+ * Dev-only trusted browser origins for the Portless proxy (web + api public URLs, whatever
+ * port the proxy runs on). Empty outside local dev or when Portless is unavailable.
+ */
+export function getPortlessTrustedOrigins() {
+	const origins = new Set<string>();
+	for (const name of ["web.yello.dev", "api.yello.dev"]) {
+		const url = getPortlessPublicUrl(name);
+		if (!url) continue;
+		try {
+			origins.add(new URL(url).origin);
+		} catch {
+			/* skip malformed */
+		}
+	}
+	return Array.from(origins);
 }

@@ -14,6 +14,7 @@ import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { sendEmail, sendVerificationEmail } from "@/lib/email";
+import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
 	removePublicAgentSearchDocument,
@@ -31,6 +32,7 @@ import {
 import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
 
 export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capabilities";
+
 import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
@@ -403,7 +405,7 @@ const yelloAgentAuthPlugin = agentAuth({
 	modes: ["delegated"],
 	approvalMethods: ["device_authorization"],
 	allowDynamicHostRegistration: true,
-	deviceAuthorizationPage: `${process.env.WEB_URL || "http://localhost:5173"}/device/approve`,
+	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
 	validateCapabilities: (capabilities) =>
 		capabilities.every((capability) => YELLO_AGENT_CAPABILITY_SET.has(capability)),
@@ -493,6 +495,8 @@ export const auth = betterAuth({
 		process.env.BETTER_AUTH_URL || "http://localhost:3000",
 		...(process.env.ALLOWED_ORIGINS?.split(",") || []),
 		"http://localhost:5173",
+		// Dev: the live Portless web/api origins, with whatever port the proxy runs on.
+		...getPortlessTrustedOrigins(),
 	],
 	// Database adapter
 	database: drizzleAdapter(db, {
@@ -648,7 +652,7 @@ export const auth = betterAuth({
 		]),
 		yelloAgentAuthPlugin,
 		deviceAuthorization({
-			verificationUri: `${process.env.WEB_URL || "http://localhost:5173"}/device/authorize`,
+			verificationUri: `${getWebUrl()}/device/authorize`,
 			validateClient: (clientId) => clientId === "yello-tui",
 			// better-auth 1.6.14 requires the schema key to be present (zod nonoptional bug); {} is a no-op merge.
 			schema: {},
@@ -688,7 +692,7 @@ export const auth = betterAuth({
 	emailVerification: {
 		sendOnSignUp: true,
 		sendVerificationEmail: async ({ user, url, token: _token }, _request) => {
-			const webUrl = process.env.WEB_URL || "http://localhost:5173";
+			const webUrl = getWebUrl();
 			const originalUrl = new URL(url);
 			const verifyUrl = `${webUrl}/verify-email?token=${originalUrl.searchParams.get("token")}&callbackURL=${encodeURIComponent(originalUrl.searchParams.get("callbackURL") || "/sign-in")}`;
 			await sendVerificationEmail(user.email, verifyUrl);

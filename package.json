@@ -14,6 +14,7 @@
 		"dev:cli:docker": "YELLO_SERVER_URL=http://localhost:3000 bun run scripts/dev-surface.ts cli --",
 		"dev:pg": "bun run scripts/postgres.ts",
 		"dev:redis": "bun run scripts/redis.ts",
+		"dev:prune": "portless prune",
 		"db:auth": "cd packages/server && bun run db:auth",
 		"db:generate": "cd packages/server && bun run db:generate",
 		"db:migrate": "cd packages/server && bun run db:migrate",

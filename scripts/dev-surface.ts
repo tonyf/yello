@@ -97,7 +97,10 @@ async function isApiUrlReady(url: string) {
 }
 
 const PROXY_HELP = [
-	"The Portless proxy is not running. Start it first:",
+	"The Portless proxy is not running.",
+	"Recommended (one-time, survives reboots):",
+	"  sudo portless service install",
+	"One-off alternatives:",
 	"  sudo portless proxy start --https            # standard URLs (no port suffix)",
 	"  portless proxy start --port 1355 --https     # no sudo, URLs include :1355",
 	"Then re-run this command.",

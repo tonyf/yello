@@ -3,6 +3,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { sendFriendRequestEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
+import { getWebUrl } from "@/lib/portless";
 
 /**
  * Fire-and-forget notification fanout. Callers should not await delivery success;
@@ -19,7 +20,7 @@ async function listOrgAdminEmails(organizationId: string) {
 }
 
 function dashboardUrl(path: string) {
-	const webUrl = process.env.WEB_URL || "http://localhost:5173";
+	const webUrl = getWebUrl();
 	return new URL(path, webUrl).toString();
 }
 

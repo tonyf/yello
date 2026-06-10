@@ -1,5 +1,6 @@
 import { Resend } from "resend";
 import { FriendRequestEmail } from "@/lib/emails/friend-request-email";
+import { ResetPasswordEmail } from "@/lib/emails/reset-password-email";
 import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
 import { VerificationEmail } from "@/lib/emails/verification-email";
 
@@ -42,6 +43,19 @@ export const sendVerificationEmail = async (email: string, url: string) => {
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send verification email through Resend: ${errorMessage}`);
+	}
+};
+
+export const sendResetPasswordEmail = async (email: string, resetUrl: string) => {
+	const { error } = await getResend().emails.send({
+		from: getFromEmail(),
+		to: [email],
+		subject: "Reset your Yello password",
+		react: <ResetPasswordEmail email={email} resetUrl={resetUrl} />,
+	});
+	const errorMessage = getResendErrorMessage(error);
+	if (errorMessage) {
+		throw new Error(`Failed to send password reset email through Resend: ${errorMessage}`);
 	}
 };
 

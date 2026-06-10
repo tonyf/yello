@@ -13,7 +13,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
-import { sendEmail, sendVerificationEmail } from "@/lib/email";
+import { sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -483,7 +483,10 @@ delete (yelloAgentAuthPlugin.endpoints as Record<string, unknown>).deviceCode;
 export const auth = betterAuth({
 	appName: "yello",
 	// Configuration
-	baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
+	// Emailed auth links (reset password, verification) are built from baseURL, so it must be
+	// browser-reachable: in dev the Portless web URL (which proxies /api) on whatever port the
+	// proxy uses. BETTER_AUTH_URL always wins and is required in production.
+	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	// Per-IP limits on auth endpoints (sign-in/sign-up/etc.); custom API limits live in @/lib/rate-limit.
 	rateLimit: {
@@ -686,7 +689,7 @@ export const auth = betterAuth({
 		enabled: true,
 		requireEmailVerification: true,
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
-			await sendEmail(user.email, "Reset your password", `Click the link to reset your password: ${url}`);
+			await sendResetPasswordEmail(user.email, url);
 		},
 		// With requireEmailVerification, Better Auth returns a synthetic success for sign-ups
 		// with an existing email (anti-enumeration). Tell the real account owner what happened

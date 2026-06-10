@@ -1,4 +1,4 @@
-import { type PiiCategory, PII_CATEGORIES } from "@/lib/contact-policy";
+import { PII_CATEGORIES, type PiiCategory } from "@/lib/contact-policy";
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN = /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/g;

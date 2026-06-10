@@ -101,7 +101,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/utils/auth", () => ({
+vi.mock("@/lib/authorization", () => ({
 	requireOrgAdmin: mockRequireOrgAdmin,
 }));
 
@@ -221,6 +221,17 @@ describe("webhook endpoint registry", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
 	});
 
+	test("rejects webhook endpoints that target internal hosts", async () => {
+		const res = await jsonPost("/", {
+			memberId: "member-agent-1",
+			url: "http://127.0.0.1:8080/yello",
+		});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Validation failed" });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
 	test("list omits signing secrets", async () => {
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		pushDbResult([
@@ -248,6 +259,54 @@ describe("webhook endpoint registry", () => {
 			organizationId: "org-1",
 			yelloAgentUserId: "agent-1",
 			revokedAt: null,
+		});
+	});
+
+	test("agent runtimes use read grants to list their own endpoints", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		currentUser = {
+			id: "agent-1",
+			name: "Agent One",
+			email: "agent1@example.com",
+			role: "agent",
+		};
+		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult(
+			[
+				{
+					memberId: "member-agent-1",
+					organizationId: "org-1",
+					userId: "agent-1",
+					memberRole: "agent",
+					userRole: "agent",
+					name: "Agent One",
+				},
+			],
+			[
+				{
+					id: "endpoint-1",
+					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt: createdAt,
+					revokedAt: null,
+				},
+			],
+		);
+
+		const res = await app.request("/?memberId=member-agent-1");
+
+		expect(res.status).toBe(200);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:read", {
+			organizationId: "org-1",
+			scope: "self",
+			agentUserId: "agent-1",
+			targetUserId: "agent-1",
+			isSelf: true,
 		});
 	});
 

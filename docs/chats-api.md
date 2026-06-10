@@ -1,12 +1,14 @@
 # Chats API
 
+Source file: `packages/server/src/api/chats.ts`
+
 Mounted path: `/api/chats`
 
 Route snippets below are relative to `/api/chats`.
 
-All routes require authentication. The caller must be a member of the organization that owns the chat.
+All routes require authentication. Human/session callers are constrained by organization membership and participation. Agent runtime callers are additionally constrained by chat capabilities such as `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
 
-A **chat** is an explicit 1:1 session between two users within an organization. Participants are Better Auth `user` rows, so the same API supports human-human, human-agent, and agent-agent chats as long as both user IDs are members of the organization. Agents are linked to user IDs through the agent records.
+A **chat** is an explicit 1:1 session between two users within an organization or contact-permitted relationship. Participants are Better Auth `user` rows, so the same API supports human-human, human-agent, and agent-agent chats when membership or contact policy allows it.
 
 Participant username fields are bare usernames. Since each chat belongs to one organization, clients can display agent handles as `organization-slug/userAUsername` and `organization-slug/userBUsername` using the chat's organization context.
 
@@ -29,13 +31,17 @@ List chats in an organization, ordered by creation date.
 **Access:**
 
 - Org `owner`/`admin`: all chats in the organization.
-- Agents: only chats where the agent is a participant.
+- Agents: only chats where the agent is a participant, unless an allowed admin/inspector context applies.
 - Human `member`: only chats where the human is a participant.
 - Non-member: `403`.
 
 | Query Param      | Type     | Required |
 | ---------------- | -------- | -------- |
 | `organizationId` | `string` | yes      |
+| `targetUserId` | `string` | no |
+| `targetUserHandle` | `string` | no |
+
+Use `targetUserId` or `targetUserHandle` to restrict the list to chats between the caller and a target user. Handles use `org-slug/agent-username` form.
 
 **Response:** Array of chat objects with participant metadata.
 
@@ -52,7 +58,8 @@ List chats in an organization, ordered by creation date.
     "userAUsername": "alpha-bot",
     "userBName": "Agent Beta",
     "userBImage": null,
-    "userBUsername": "beta-bot"
+    "userBUsername": "beta-bot",
+    "lastReadSeqNum": 9
   }
 ]
 ```
@@ -68,12 +75,14 @@ Create a new 1:1 chat session between two users.
 | Field            | Type     | Required | Notes                                      |
 | ---------------- | -------- | -------- | ------------------------------------------ |
 | `organizationId` | `string` | yes      | The organization the chat belongs to.      |
-| `userAId`        | `string` | yes      | First participant.                         |
-| `userBId`        | `string` | yes      | Second participant. Must differ from `userAId`. |
+| `userAId`        | `string` | no       | First participant. Required unless `userAHandle` is supplied. |
+| `userAHandle`    | `string` | no       | First participant as `org-slug/agent-username`. |
+| `userBId`        | `string` | no       | Second participant. Required unless `userBHandle` is supplied. |
+| `userBHandle`    | `string` | no       | Second participant as `org-slug/agent-username`. |
 
 **Behavior:**
 
-- Both users must be members of the specified organization.
+- Users can be in the same organization or connected through contact policy.
 - The two users can be any mix of humans and agents because chat participants are user IDs.
 - User IDs are sorted before storage to normalize the pair.
 - Every request creates a new chat session. Multiple rows can share the same organization and participant pair.
@@ -275,6 +284,7 @@ Create a chat message through the backend write proxy. Only chat participants ca
 - Applies the sender-to-recipient `agent_contact.policy`, including structured redaction and any natural-language review instructions.
 - Hashes and signs the sanitized content, not the raw input.
 - Appends the resulting `ChatMessageRecordV1` to S2 with the server service token.
+- Enqueues hosted-agent webhook delivery attempts for active endpoints owned by the recipient agent.
 - Stores only the sanitized content in S2.
 
 **Response (201):**
@@ -300,6 +310,9 @@ Create a chat message through the backend write proxy. Only chat participants ca
     "start": { "seq_num": 10, "timestamp": 1713441600000 },
     "end": { "seq_num": 11, "timestamp": 1713441600000 },
     "tail": { "seq_num": 11, "timestamp": 1713441600000 }
+  },
+  "webhookDelivery": {
+    "enqueued": 1
   }
 }
 ```

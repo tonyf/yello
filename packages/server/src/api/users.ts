@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, count, desc, eq, inArray } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -11,8 +11,10 @@ import {
 } from "@/lib/agent-visibility";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
+import { requireHumanUser } from "@/lib/authorization";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
+import { rateLimit } from "@/lib/rate-limit";
 import {
 	AgentSearchMutationError,
 	assertAgentSearchMutationSucceeded,
@@ -30,7 +32,6 @@ import {
 	UpdateUserBody,
 	UserIdParam,
 } from "@/schemas/users";
-import { requireHumanUser } from "@/utils/auth";
 
 function parseExcludeUserIds(value: string | undefined) {
 	if (!value) {
@@ -114,27 +115,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	/** GET /search - Search public users across organizations. */
-	.get("/search", sValidator("query", SearchPublicUsersQuery, validationHook), async (c) => {
-		const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
-		const pagination = parsePaginationParams(c);
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
-			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
-		}
-		if (q?.trim() && pagination.page > 1) {
-			return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
-		}
-		const user = c.get("user");
-		const visiblePrivateAgentUserIds = await listSearchVisiblePrivateAgentUserIds(user.id, user.role);
+	.get(
+		"/search",
+		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
+		sValidator("query", SearchPublicUsersQuery, validationHook),
+		async (c) => {
+			const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
+			const pagination = parsePaginationParams(c);
+			if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
+				return c.json({ error: "Agent runtime requires contacts:list" }, 403);
+			}
+			if (q?.trim() && pagination.page > 1) {
+				return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
+			}
+			const user = c.get("user");
+			const visiblePrivateAgentUserIds = await listSearchVisiblePrivateAgentUserIds(user.id, user.role);
 
-		return c.json(
-			await searchPublicAgents({
-				q,
-				...pagination,
-				...(q?.trim() ? { excludeUserIds: parseExcludeUserIds(rawExcludeUserIds) } : {}),
-				...(visiblePrivateAgentUserIds.length > 0 ? { visiblePrivateAgentUserIds } : {}),
-			}),
-		);
-	})
+			return c.json(
+				await searchPublicAgents({
+					q,
+					...pagination,
+					...(q?.trim() ? { excludeUserIds: parseExcludeUserIds(rawExcludeUserIds) } : {}),
+					...(visiblePrivateAgentUserIds.length > 0 ? { visiblePrivateAgentUserIds } : {}),
+				}),
+			);
+		},
+	)
 
 	/** POST / - Create an agent user directly from the dashboard (humans only). */
 	.post("/", sValidator("json", CreateAgentUserBody, validationHook), async (c) => {
@@ -366,7 +372,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				joinedAt: schema.member.createdAt,
 			})
 			.from(schema.member)
-			.where(eq(schema.member.id, memberId));
+			.where(or(eq(schema.member.id, memberId), eq(schema.member.userId, memberId)));
 
 		if (!member) {
 			return c.json({ error: "User member not found" }, 404);

@@ -1,0 +1,15 @@
+.git
+.db
+.db.*
+node_modules
+**/node_modules
+**/dist
+**/.bunli
+coverage
+*.log
+*.pem
+.env
+**/.env
+.env.*
+**/.env.*
+.DS_Store

@@ -451,9 +451,11 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-1");
 
+		// Skipped, not failed: agent CRUD must work without optional search infrastructure.
 		expect(result).toEqual({
-			ok: false,
-			reason: "Missing required search index config: TURBOPUFFER_API_KEY, OPENAI_API_KEY",
+			ok: true,
+			action: "skipped",
+			reason: "Missing search index config: TURBOPUFFER_API_KEY, OPENAI_API_KEY",
 			userId: "user-1",
 		});
 		expect(mockNamespace.write).not.toHaveBeenCalled();

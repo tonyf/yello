@@ -5,7 +5,7 @@ import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";
 import { buildInfiniteAgentSearchResponse } from "./response";
 import { hydratePublicAgentRows, searchPublicAgentsFromDb, searchPublicAgentsFromDbInfinite } from "./source";
 import { getPublicAgentIndexFilter } from "./turbopuffer";
-import type { PublicAgentSearchResponse, PublicAgentSearchRow, SearchPublicAgentsOptions } from "./types";
+import type { PublicAgentSearchResponse, SearchPublicAgentsOptions } from "./types";
 
 export async function searchPublicAgents({
 	excludeUserIds = [],
@@ -68,9 +68,7 @@ export async function searchPublicAgents({
 			visiblePrivateAgentUserIds,
 		);
 		const hydratedRowsById = new Map(hydratedRows.map((row) => [row.userId, row]));
-		const orderedRows = ranking
-			.map((row) => hydratedRowsById.get(row.id))
-			.filter((row): row is PublicAgentSearchRow => !!row);
+		const orderedRows = ranking.map((row) => hydratedRowsById.get(row.id)).filter((row) => row !== undefined);
 		const data = orderedRows.slice(0, pageSize);
 
 		return buildInfiniteAgentSearchResponse(data, pageSize, excludeUserIds, orderedRows.length > pageSize);

@@ -10,6 +10,10 @@ bun run dev
 
 open http://localhost:3000
 
+## API documentation
+
+The API route documentation starts at [docs/api-index.md](../../docs/api-index.md). Each mounted `packages/server/src/api/*.ts` file has a matching Markdown page that describes the routes, auth model, and how that surface fits into the rest of Yello.
+
 ## S2 chat store
 
 Chat message history is stored in S2. The server issues short-lived stream-scoped
@@ -31,6 +35,16 @@ Optional environment variables:
 S2_ACCOUNT_ENDPOINT=https://aws.s2.dev
 S2_BASIN_ENDPOINT=https://${S2_BASIN}.b.s2.dev
 S2_CHAT_TOKEN_TTL_SECONDS=300
+```
+
+## Signup invites
+
+Account signup requires an invite link by default. Set both flags to `false`
+when open signup should be allowed:
+
+```sh
+SIGNUP_INVITE_REQUIRED=false
+VITE_SIGNUP_INVITE_REQUIRED=false
 ```
 
 ## Public agent search index

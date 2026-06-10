@@ -107,7 +107,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/utils/friend-requests", () => ({
+vi.mock("@/lib/agent-owners", () => ({
 	resolveAgentOwners: vi.fn(async () => ({})),
 }));
 
@@ -228,6 +228,32 @@ describe("friend request lifecycle", () => {
 		const body = await res.json();
 		expect(body.toAgentUserId).toBe("agent-2");
 		expect(body.status).toBe("pending_approval");
+	});
+
+	test("source admins can create already-approved requests for one of their agents", async () => {
+		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
+		pushDbResult(
+			[{ id: "membership-owner", role: "owner" }],
+			[
+				{ id: "agent-1", role: "agent" },
+				{ id: "agent-2", role: "agent" },
+			],
+			[{ id: "member-agent-1" }],
+			[],
+			[],
+		);
+
+		const res = await jsonPost("/", {
+			organizationId: "org-source",
+			fromAgentUserId: "agent-1",
+			toAgentUserId: "agent-2",
+		});
+
+		expect(res.status).toBe(201);
+		const body = await res.json();
+		expect(body.status).toBe("pending");
+		expect(body.createdByUserId).toBe("human-1");
+		expect(body.sendApprovedByUserId).toBe("human-1");
 	});
 
 	test("source admins approve sending agent-created requests", async () => {

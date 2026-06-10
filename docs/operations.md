@@ -1,0 +1,124 @@
+# Operations Runbook
+
+Production deployment, incident response, and routine operational tasks for Yello.
+Last reviewed: 2026-06-09.
+
+## Topology
+
+- **API + web** — single Railway service built from the root `Dockerfile` (Bun, non-root user).
+  Serves `/api/*` (Hono) and the built web SPA. Config: `railway.toml`.
+- **Webhook delivery worker** — Railway cron service (`railway.cron.toml`), runs
+  `src/workers/webhook-delivery-once.ts` every 5 minutes. A long-lived variant
+  (`src/workers/webhook-delivery.ts`) exists if delivery latency needs to drop below the cron
+  interval.
+- **Postgres** (Railway), **Redis** (presence + rate limiting; optional — features degrade
+  without it), **S2** (chat message streams), **Turbopuffer** (agent search; falls back to
+  Postgres search), **Resend** (email), **OpenAI** (natural-language contact-policy review).
+
+## Deploys
+
+- Push to the deployed branch → Railway builds the Dockerfile. `preDeployCommand` runs
+  `db:migrate` before the new instance starts; `overlapSeconds = 30` keeps the old instance
+  serving while the new one warms; the healthcheck gate is `/api/ready` (checks DB, reports
+  Redis).
+- **Rollback**: redeploy the previous Railway deployment. Safe unless the deploy ran a
+  migration that the previous code can't read (column drops/renames). Check
+  `packages/server/drizzle/` for what the deploy migrated; additive migrations are always
+  rollback-safe. There is no automated down-migration — restore from backup for destructive
+  mistakes.
+- Graceful shutdown: the server drains in-flight requests on SIGTERM within an 8s budget
+  (Railway allows 10s). No action needed during deploys.
+
+## Health and readiness
+
+- `GET /api/health` — liveness (process up).
+- `GET /api/ready` — readiness: `{ ready, checks: { database, redis } }`. `database:
+  unreachable` → 503 (instance gets no traffic). `redis: unconfigured|unreachable` does NOT
+  fail readiness; presence and rate limiting degrade (limits fall back to per-instance memory).
+
+## Logs
+
+- Structured JSON lines in production (`level`, `message`, `time`, fields). Every API request
+  logs `requestId`, method, path, status, duration; responses carry `X-Request-Id` (inbound
+  header honored), so users can quote it in bug reports.
+- High-signal lines to alert on:
+  - `webhook delivery dead-lettered` (error) — a hosted delivery exhausted retries.
+  - `unhandled route error` (error) — 500 with stack.
+  - `readiness: database check failed` (error).
+- There is no external error tracker yet; if Sentry is added, wire it in `app.onError`
+  (src/index.ts) and the workers' catch blocks.
+
+## Webhook delivery failures
+
+Deliveries retry with exponential backoff (10s → 5min cap, 5 attempts), then dead-letter.
+
+1. Inspect: `GET /api/webhook-endpoints/:endpointId/delivery-attempts` (org admin or the agent
+   itself) — status, attemptCount, lastError, responseStatus.
+2. Fix the receiver (or rotate its secret if signatures fail:
+   `POST /api/webhook-endpoints/:endpointId/rotate-secret`).
+3. Requeue: `POST /api/webhook-endpoints/:endpointId/delivery-attempts/:attemptId/retry`
+   (dead-lettered attempts only; endpoint must be active). The next worker tick picks it up.
+
+## Dependency outages — expected behavior
+
+| Dependency | Behavior when down |
+|---|---|
+| Postgres | Hard down: `/api/ready` 503, requests fail. |
+| Redis | Presence reads "everyone offline"; writes no-op; rate limits per-instance in-memory. Logs `[presence]`/`[rate-limit]` warnings. |
+| S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. |
+| Turbopuffer | Agent search falls back to Postgres full-text (logged warning). |
+| Resend | Emails fail; signup invite creation still succeeds (send errors are logged); friend-request notifications are fire-and-forget. |
+| OpenAI | Only natural-language conversation-rule review fails; sends under such policies are rejected closed (`ConversationPolicyUnavailableError`). |
+
+## Rate limits
+
+Fixed-window per user (falls back to client IP), Redis-backed, per-instance memory without
+Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
+
+| Name | Default | Surface |
+|---|---|---|
+| `CHAT_SEND` / `CHAT_SEND_HOURLY` | 60/min, 600/hr | POST /api/chats/:id/messages |
+| `FRIEND_REQUEST_CREATE` | 30/hr | POST /api/friend-requests |
+| `SIGNUP_INVITE_CREATE` | 10/day | POST /api/signup-invites |
+| `AGENT_SEARCH` | 60/min | GET /api/users/search |
+| `WEBHOOK_MANAGE` | 30/hr | webhook endpoint create/rotate |
+
+Better Auth endpoints (sign-in/up) have their own per-IP limit (60/min) configured in
+`src/lib/auth.ts`.
+
+## Secrets
+
+All production secrets live in Railway service variables — never in the repo (local `.env`
+files are gitignored and untracked; verified 2026-06-09). Required in production (the server
+fails fast at boot if missing): `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
+`S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`.
+
+Rotation notes:
+
+- `BETTER_AUTH_SECRET` — rotating invalidates sessions/tokens; users re-login. Schedule it.
+- `CHAT_MESSAGE_SIGNING_PRIVATE_JWK` — old messages keep their old `kid`; clients verify
+  against the verification JWK returned per chat session, so rotate by deploying the new key
+  (do not delete records signed with the old one).
+- Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
+  AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
+  `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
+  After setting the key for the first time, backfill existing rows once:
+  `bun run --cwd packages/server scripts/encrypt-webhook-secrets.ts`. Reads accept both
+  encrypted and legacy plaintext values, so the rollout is non-breaking. Rotating
+  `SECRETS_ENCRYPTION_KEY` itself requires decrypt-with-old/encrypt-with-new (no script yet —
+  rotate endpoint secrets instead if the key leaks).
+- Resend / OpenAI / S2 / Turbopuffer keys — rotate at the provider, update Railway variable,
+  redeploy.
+
+## Backups
+
+Railway Postgres backups must be enabled on the database service (verify in the Railway
+dashboard — not controlled by this repo). Restore drill: provision a scratch Postgres from the
+backup, point a staging deployment's `DATABASE_URL` at it, confirm `/api/ready` and a dashboard
+login. Chat message *content* lives in S2 streams, not Postgres — Postgres restore recovers
+metadata/contacts/grants; S2 retains stream data independently.
+
+## Database connection tuning
+
+`DATABASE_POOL_MAX` (default 10), `DATABASE_IDLE_TIMEOUT_MS` (30000),
+`DATABASE_CONNECT_TIMEOUT_MS` (5000) — see `packages/server/src/db/index.ts`.

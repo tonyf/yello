@@ -1,26 +1,36 @@
 import "dotenv/config";
+import * as Sentry from "@sentry/bun";
+import { dbPool } from "@/db";
 import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
+
+if (process.env.SENTRY_DSN) {
+	Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV ?? "development" });
+}
 
 const intervalMs = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_INTERVAL_MS, 10_000);
 const batchSize = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_BATCH_SIZE, 25);
 
-let running = false;
+let currentTick: Promise<void> | null = null;
+let stopping = false;
 
 async function tick() {
-	if (running) return;
-	running = true;
-	try {
-		const result = await deliverDueWebhookAttempts({ limit: batchSize });
-		if (result.processed > 0) {
-			console.info("[webhook-delivery-worker] processed delivery attempts", result);
+	if (currentTick || stopping) return;
+	currentTick = (async () => {
+		try {
+			const result = await deliverDueWebhookAttempts({ limit: batchSize });
+			if (result.processed > 0) {
+				console.info("[webhook-delivery-worker] processed delivery attempts", result);
+			}
+		} catch (error) {
+			console.error("[webhook-delivery-worker] failed to process delivery attempts", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+			if (process.env.SENTRY_DSN) Sentry.captureException(error);
+		} finally {
+			currentTick = null;
 		}
-	} catch (error) {
-		console.error("[webhook-delivery-worker] failed to process delivery attempts", {
-			error: error instanceof Error ? error.message : String(error),
-		});
-	} finally {
-		running = false;
-	}
+	})();
+	await currentTick;
 }
 
 function parsePositiveInt(value: string | undefined, fallback: number) {
@@ -31,4 +41,20 @@ function parsePositiveInt(value: string | undefined, fallback: number) {
 
 console.info("[webhook-delivery-worker] starting", { intervalMs, batchSize });
 void tick();
-setInterval(() => void tick(), intervalMs);
+const timer = setInterval(() => void tick(), intervalMs);
+
+async function shutdown(signal: string) {
+	if (stopping) return;
+	stopping = true;
+	console.info(`[webhook-delivery-worker] received ${signal}, finishing current batch`);
+	clearInterval(timer);
+	if (currentTick) {
+		await currentTick;
+	}
+	await dbPool.end();
+	console.info("[webhook-delivery-worker] shutdown complete");
+	process.exit(0);
+}
+
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));

@@ -544,6 +544,7 @@ describe("POST /:chatId/message-signature", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
+			[{ organizationId: "org-1" }],
 			[
 				{
 					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
@@ -583,6 +584,7 @@ describe("POST /:chatId/messages", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
+			[{ organizationId: "org-1" }],
 			[
 				{
 					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
@@ -677,7 +679,7 @@ describe("POST /:chatId/messages", () => {
 			sanitizedContent: "   ",
 			redactionsApplied: true,
 		});
-		pushDbResult([chatRow], [{ policy: '{"version":1,"rules":{}}' }]);
+		pushDbResult([chatRow], [{ organizationId: "org-1" }], [{ policy: '{"version":1,"rules":{}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "123-45-6789",
@@ -694,6 +696,7 @@ describe("POST /:chatId/messages", () => {
 		delete process.env.OPENAI_API_KEY;
 		pushDbResult(
 			[chatRow],
+			[{ organizationId: "org-1" }],
 			[
 				{
 					policy:

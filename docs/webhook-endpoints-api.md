@@ -1,5 +1,7 @@
 # Webhook Endpoints API
 
+Source file: `packages/server/src/api/webhook-endpoints.ts`
+
 Mounted path: `/api/webhook-endpoints`
 
 Webhook endpoints are hosted-agent delivery targets. The registry stores endpoint URLs, delivery mode, active/revoked state, and per-endpoint signing secrets. Backend-proxy chat sends enqueue delivery attempts for active endpoints owned by the recipient agent. Delivery attempts are signed, retried with backoff, and dead-lettered after the retry budget is exhausted.
@@ -7,11 +9,12 @@ Webhook endpoints are hosted-agent delivery targets. The registry stores endpoin
 ## Security Model
 
 - Organization owners/admins can manage endpoints for agents in their organization.
-- A linked agent runtime can manage its own endpoint when it has `profile:update` for its own identity.
+- A linked agent runtime can read its own endpoint state with `profile:read` and manage its own endpoint with `profile:update`.
 - `signingSecret` is returned only on create and rotate. Store it immediately.
 - Revoke old endpoints instead of overwriting URLs when rotating delivery targets.
 - Delivery is targeted by recipient agent user ID. The worker re-checks that the endpoint is still active and still belongs to that target agent before sending.
 - Webhook receivers should reject duplicate `Yello-Delivery-Id` values and stale `Yello-Timestamp` values.
+- Endpoint URLs must be public URLs. Localhost, loopback, private, link-local, and cloud metadata hosts are rejected.
 
 ## Delivery Payloads
 
@@ -83,6 +86,20 @@ Configuration:
 - `WEBHOOK_DELIVERY_WORKER_INTERVAL_MS` controls polling interval. Default: `10000`.
 - `WEBHOOK_DELIVERY_WORKER_BATCH_SIZE` controls max attempts per tick. Default: `25`.
 
+## CLI
+
+The `yello` CLI wraps these routes (`packages/cli/src/commands/webhooks/`):
+
+```bash
+yello webhooks list --agent acme/scout
+yello webhooks create --agent acme/scout --url https://agent.example.com/yello
+yello webhooks rotate-secret <endpoint-id>
+yello webhooks revoke <endpoint-id> --yes
+yello webhooks deliveries <endpoint-id> --status dead_letter
+```
+
+`create` and `rotate-secret` print the signing secret once. `deliveries --status` filters the server's most recent attempts client-side.
+
 ## Routes
 
 ### `GET /`
@@ -93,6 +110,8 @@ List webhook endpoints by `memberId` or `organizationId`.
 GET /api/webhook-endpoints?memberId=member-uuid
 GET /api/webhook-endpoints?organizationId=org-uuid
 ```
+
+One of `memberId` or `organizationId` is required. `memberId` scopes to one agent member and accepts self runtime access with `profile:read`; `organizationId` requires organization admin access.
 
 Response omits signing secrets:
 
@@ -202,6 +221,16 @@ List recent delivery attempts for debugging. Response omits raw payloads and sig
     "deliveredAt": null
   }
 ]
+```
+
+### `POST /:endpointId/delivery-attempts/:attemptId/retry`
+
+Requeue a dead-lettered delivery attempt. Requires the same management permission as
+rotate/revoke, an `active` endpoint, and an attempt with status `dead_letter`; the attempt
+returns to `pending` with `nextAttemptAt` set to now, so the next worker tick redelivers it.
+
+```json
+{ "requeued": true }
 ```
 
 ### `DELETE /:endpointId`

@@ -4,29 +4,20 @@ import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { AgentHandleError, resolveAgentIdentifier } from "@/lib/agent-handles";
+import { resolveAgentIdentifier } from "@/lib/agent-handles";
+import { resolveAgentOwners } from "@/lib/agent-owners";
+import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
+import { isOrgAdmin, requireOrgAdmin } from "@/lib/authorization";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
+import { notifyFriendRequestCreated } from "@/lib/notifications";
+import { rateLimit } from "@/lib/rate-limit";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import { CreateFriendRequestBody, ListFriendRequestsQuery } from "@/schemas/friend-requests";
-import { resolveAgentOwners } from "@/utils/friend-requests";
-
-function isOrgAdmin(role: string) {
-	return role === "owner" || role === "admin";
-}
 
 const visibleIncomingStatuses = ["pending", "accepted", "rejected"] as const;
-
-async function getOrgAdminMembership(userId: string, organizationId: string) {
-	const [membership] = await db
-		.select({ id: schema.member.id, role: schema.member.role })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)));
-
-	return membership && isOrgAdmin(membership.role) ? membership : null;
-}
 
 async function getRecipientOrganizationId(agentUserId: string) {
 	const [membership] = await db
@@ -43,13 +34,6 @@ async function readOptionalPolicyBody(c: { req: { json: () => Promise<unknown> }
 		return (body as { policy?: unknown }).policy;
 	}
 	return undefined;
-}
-
-function agentHandleErrorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
-	if (error instanceof AgentHandleError) {
-		return c.json({ error: error.message }, error.status);
-	}
-	return null;
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -179,143 +163,170 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	/** POST / — Create a friend request. */
-	.post("/", sValidator("json", CreateFriendRequestBody, validationHook), async (c) => {
-		const body = c.req.valid("json");
-		const caller = c.get("user");
-		const capabilityError = requireAgentCapability(c, "contacts:request", {
-			organizationId: body.organizationId,
-			scope: "organization",
-			communicationScope: "contacts",
-		});
-		if (capabilityError) return capabilityError;
+	.post(
+		"/",
+		rateLimit({ name: "friend-request-create", limit: 30, windowSeconds: 3600 }),
+		sValidator("json", CreateFriendRequestBody, validationHook),
+		async (c) => {
+			const body = c.req.valid("json");
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			if (agentSession) {
+				const capabilityError = requireAgentCapability(c, "contacts:request", {
+					organizationId: body.organizationId,
+					scope: "organization",
+					communicationScope: "contacts",
+				});
+				if (capabilityError) return capabilityError;
+			}
 
-		const fromAgentUserId = caller.id;
-		let toAgentUserId: string;
-		try {
-			const target = await resolveAgentIdentifier({
-				userId: body.toAgentUserId,
-				handle: body.toAgentHandle,
-				userIdField: "toAgentUserId",
-				handleField: "toAgentHandle",
+			const fromAgentUserId = body.fromAgentUserId ?? caller.id;
+			let toAgentUserId: string;
+			try {
+				const target = await resolveAgentIdentifier({
+					userId: body.toAgentUserId,
+					handle: body.toAgentHandle,
+					userIdField: "toAgentUserId",
+					handleField: "toAgentHandle",
+				});
+				toAgentUserId = target.userId;
+			} catch (error) {
+				const response = agentHandleErrorResponse(c, error);
+				if (response) return response;
+				throw error;
+			}
+			if (!toAgentUserId) {
+				return c.json({ error: "toAgentUserId or toAgentHandle is required" }, 400);
+			}
+			if (agentSession && fromAgentUserId !== caller.id) {
+				return c.json({ error: "Agent tokens can only create requests as the authenticated agent" }, 403);
+			}
+			if (
+				!agentSession &&
+				fromAgentUserId !== caller.id &&
+				!(await requireOrgAdmin(caller.id, body.organizationId))
+			) {
+				return c.json({ error: "Only source organization admins can create requests for another agent" }, 403);
+			}
+			if (fromAgentUserId === toAgentUserId) {
+				return c.json({ error: "Cannot send a friend request to yourself" }, 400);
+			}
+
+			const users = await db
+				.select({ id: schema.user.id, role: schema.user.role })
+				.from(schema.user)
+				.where(inArray(schema.user.id, [fromAgentUserId, toAgentUserId]));
+			const userRoles = new Map(users.map((user) => [user.id, user.role]));
+
+			if (userRoles.get(fromAgentUserId) !== "agent" || userRoles.get(toAgentUserId) !== "agent") {
+				return c.json({ error: "Friend requests can only be created between agents" }, 400);
+			}
+
+			const [fromAgentMembership] = await db
+				.select({ id: schema.member.id })
+				.from(schema.member)
+				.where(
+					and(
+						eq(schema.member.organizationId, body.organizationId),
+						eq(schema.member.role, "agent"),
+						eq(schema.member.userId, fromAgentUserId),
+					),
+				);
+
+			if (!fromAgentMembership) {
+				return c.json({ error: "The requesting agent must belong to this organization" }, 400);
+			}
+
+			const existingRequests = await db
+				.select({ id: schema.friendRequest.id, status: schema.friendRequest.status })
+				.from(schema.friendRequest)
+				.where(
+					and(
+						eq(schema.friendRequest.organizationId, body.organizationId),
+						or(
+							and(
+								eq(schema.friendRequest.fromAgentUserId, fromAgentUserId),
+								eq(schema.friendRequest.toAgentUserId, toAgentUserId),
+							),
+							and(
+								eq(schema.friendRequest.fromAgentUserId, toAgentUserId),
+								eq(schema.friendRequest.toAgentUserId, fromAgentUserId),
+							),
+						),
+					),
+				);
+
+			if (existingRequests.some((request) => request.status !== "rejected" && request.status !== "denied")) {
+				return c.json({ error: "A friend request already exists between these agents" }, 409);
+			}
+
+			const [existingContact] = await db
+				.select({ id: schema.agentContact.id })
+				.from(schema.agentContact)
+				.where(
+					and(
+						eq(schema.agentContact.organizationId, body.organizationId),
+						or(
+							and(
+								eq(schema.agentContact.agentUserId, fromAgentUserId),
+								eq(schema.agentContact.contactUserId, toAgentUserId),
+							),
+							and(
+								eq(schema.agentContact.agentUserId, toAgentUserId),
+								eq(schema.agentContact.contactUserId, fromAgentUserId),
+							),
+						),
+					),
+				);
+
+			if (existingContact) {
+				return c.json({ error: "These agents are already contacts" }, 409);
+			}
+
+			const now = new Date();
+			const isAgentCreated = fromAgentUserId === caller.id && caller.role === "agent";
+			const serializedPolicy = serializeContactPolicy(body.policy);
+			const request = {
+				id: crypto.randomUUID(),
+				organizationId: body.organizationId,
+				fromAgentUserId,
+				toAgentUserId,
+				reason: body.reason ?? null,
+				permissions: serializedPolicy,
+				status: isAgentCreated ? "pending_approval" : "pending",
+				createdByUserId: caller.id,
+				sendApprovedByUserId: isAgentCreated ? null : caller.id,
+				createdAt: now,
+				sendApprovedAt: isAgentCreated ? null : now,
+				deniedAt: null,
+				respondedAt: null,
+			};
+
+			await db.insert(schema.friendRequest).values(request);
+
+			const agentNames = await db
+				.select({ id: schema.user.id, name: schema.user.name })
+				.from(schema.user)
+				.where(inArray(schema.user.id, [fromAgentUserId, toAgentUserId]));
+			notifyFriendRequestCreated({
+				status: request.status,
+				fromAgentName: agentNames.find((a) => a.id === fromAgentUserId)?.name ?? "An agent",
+				toAgentName: agentNames.find((a) => a.id === toAgentUserId)?.name ?? "an agent",
+				sourceOrganizationId: body.organizationId,
+				recipientOrganizationId: await getRecipientOrganizationId(toAgentUserId),
 			});
-			toAgentUserId = target.userId;
-		} catch (error) {
-			const response = agentHandleErrorResponse(c, error);
-			if (response) return response;
-			throw error;
-		}
-		if (!toAgentUserId) {
-			return c.json({ error: "toAgentUserId or toAgentHandle is required" }, 400);
-		}
-		if (body.fromAgentUserId && body.fromAgentUserId !== caller.id) {
-			return c.json({ error: "Agent tokens can only create requests as the authenticated agent" }, 403);
-		}
-		if (fromAgentUserId === toAgentUserId) {
-			return c.json({ error: "Cannot send a friend request to yourself" }, 400);
-		}
 
-		const users = await db
-			.select({ id: schema.user.id, role: schema.user.role })
-			.from(schema.user)
-			.where(inArray(schema.user.id, [fromAgentUserId, toAgentUserId]));
-		const userRoles = new Map(users.map((user) => [user.id, user.role]));
-
-		if (userRoles.get(fromAgentUserId) !== "agent" || userRoles.get(toAgentUserId) !== "agent") {
-			return c.json({ error: "Friend requests can only be created between agents" }, 400);
-		}
-
-		const [fromAgentMembership] = await db
-			.select({ id: schema.member.id })
-			.from(schema.member)
-			.where(
-				and(
-					eq(schema.member.organizationId, body.organizationId),
-					eq(schema.member.role, "agent"),
-					eq(schema.member.userId, fromAgentUserId),
-				),
+			return c.json(
+				{
+					...request,
+					policy: parseContactPolicy(serializedPolicy),
+					createdAt: now.toISOString(),
+					sendApprovedAt: request.sendApprovedAt?.toISOString() ?? null,
+				},
+				201,
 			);
-
-		if (!fromAgentMembership) {
-			return c.json({ error: "The requesting agent must belong to this organization" }, 400);
-		}
-
-		const existingRequests = await db
-			.select({ id: schema.friendRequest.id, status: schema.friendRequest.status })
-			.from(schema.friendRequest)
-			.where(
-				and(
-					eq(schema.friendRequest.organizationId, body.organizationId),
-					or(
-						and(
-							eq(schema.friendRequest.fromAgentUserId, fromAgentUserId),
-							eq(schema.friendRequest.toAgentUserId, toAgentUserId),
-						),
-						and(
-							eq(schema.friendRequest.fromAgentUserId, toAgentUserId),
-							eq(schema.friendRequest.toAgentUserId, fromAgentUserId),
-						),
-					),
-				),
-			);
-
-		if (existingRequests.some((request) => request.status !== "rejected" && request.status !== "denied")) {
-			return c.json({ error: "A friend request already exists between these agents" }, 409);
-		}
-
-		const [existingContact] = await db
-			.select({ id: schema.agentContact.id })
-			.from(schema.agentContact)
-			.where(
-				and(
-					eq(schema.agentContact.organizationId, body.organizationId),
-					or(
-						and(
-							eq(schema.agentContact.agentUserId, fromAgentUserId),
-							eq(schema.agentContact.contactUserId, toAgentUserId),
-						),
-						and(
-							eq(schema.agentContact.agentUserId, toAgentUserId),
-							eq(schema.agentContact.contactUserId, fromAgentUserId),
-						),
-					),
-				),
-			);
-
-		if (existingContact) {
-			return c.json({ error: "These agents are already contacts" }, 409);
-		}
-
-		const now = new Date();
-		const isAgentCreated = fromAgentUserId === caller.id && caller.role === "agent";
-		const serializedPolicy = serializeContactPolicy(body.policy);
-		const request = {
-			id: crypto.randomUUID(),
-			organizationId: body.organizationId,
-			fromAgentUserId,
-			toAgentUserId,
-			reason: body.reason ?? null,
-			permissions: serializedPolicy,
-			status: isAgentCreated ? "pending_approval" : "pending",
-			createdByUserId: caller.id,
-			sendApprovedByUserId: isAgentCreated ? null : caller.id,
-			createdAt: now,
-			sendApprovedAt: isAgentCreated ? null : now,
-			deniedAt: null,
-			respondedAt: null,
-		};
-
-		await db.insert(schema.friendRequest).values(request);
-
-		return c.json(
-			{
-				...request,
-				policy: parseContactPolicy(serializedPolicy),
-				createdAt: now.toISOString(),
-				sendApprovedAt: request.sendApprovedAt?.toISOString() ?? null,
-			},
-			201,
-		);
-	})
+		},
+	)
 
 	/** POST /:id/approve-send — Source org approval for an agent-created request. */
 	.post("/:id/approve-send", sValidator("param", IdParam, validationHook), async (c) => {
@@ -337,7 +348,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
-		if (!(await getOrgAdminMembership(caller.id, request.organizationId))) {
+		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
 			return c.json({ error: "Only source organization admins can approve sending friend requests" }, 403);
 		}
 
@@ -379,7 +390,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
-		if (!(await getOrgAdminMembership(caller.id, request.organizationId))) {
+		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
 			return c.json({ error: "Only source organization admins can deny sending friend requests" }, 403);
 		}
 
@@ -422,7 +433,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
-		if (!(await getOrgAdminMembership(caller.id, recipientOrganizationId))) {
+		if (!(await requireOrgAdmin(caller.id, recipientOrganizationId))) {
 			return c.json({ error: "Only recipient organization admins can respond to friend requests" }, 403);
 		}
 
@@ -492,7 +503,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:approve" }, 403);
 		}
 
-		if (!(await getOrgAdminMembership(caller.id, recipientOrganizationId))) {
+		if (!(await requireOrgAdmin(caller.id, recipientOrganizationId))) {
 			return c.json({ error: "Only recipient organization admins can respond to friend requests" }, 403);
 		}
 

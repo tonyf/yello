@@ -1,5 +1,5 @@
-import { RedisClient } from "bun";
-import { resolvePortlessUrl } from "./portless";
+import type { RedisClient } from "bun";
+import { getRedisClient } from "./redis";
 
 export type PresenceKind = "web" | "agent";
 export type PresenceState = "active" | "background" | "idle";
@@ -40,12 +40,16 @@ export const CHAT_PRESENCE_TTL_SECONDS = parsePositiveInt(
 	DEFAULT_PRESENCE_TTL_SECONDS,
 );
 
-const redisUrl = process.env.REDIS_URL;
-if (!redisUrl) {
-	throw new Error("REDIS_URL is required.");
+// Presence degrades to "everyone offline" when Redis is unconfigured or unreachable.
+function getRedis() {
+	return getRedisClient();
 }
 
-const redis = new RedisClient(resolvePortlessUrl(redisUrl));
+function logDegraded(operation: string, error: unknown) {
+	console.warn(`[presence] ${operation} failed; degrading`, {
+		error: error instanceof Error ? error.message : String(error),
+	});
+}
 
 function clientKey(chatId: string, userId: string, clientId: string) {
 	return `presence:chat:${keyPart(chatId)}:user:${keyPart(userId)}:client:${keyPart(clientId)}`;
@@ -72,7 +76,15 @@ export async function upsertChatPresence(input: {
 	const indexKey = chatIndexKey(input.chatId);
 	const now = Date.now();
 	const expiresAtMs = now + CHAT_PRESENCE_TTL_SECONDS * 1000;
-	const existing = await getPresenceEntry(key);
+	const redis = getRedis();
+	let existing: ChatPresenceEntry | null = null;
+	if (redis) {
+		try {
+			existing = await getPresenceEntry(redis, key);
+		} catch (error) {
+			logDegraded("upsert lookup", error);
+		}
+	}
 	const entry: ChatPresenceEntry = {
 		organizationId: input.organizationId,
 		chatId: input.chatId,
@@ -86,8 +98,14 @@ export async function upsertChatPresence(input: {
 		expiresAt: new Date(expiresAtMs).toISOString(),
 	};
 
-	await redis.set(key, JSON.stringify(entry), "EX", CHAT_PRESENCE_TTL_SECONDS);
-	await redis.zadd(indexKey, expiresAtMs, key);
+	if (redis) {
+		try {
+			await redis.set(key, JSON.stringify(entry), "EX", CHAT_PRESENCE_TTL_SECONDS);
+			await redis.zadd(indexKey, expiresAtMs, key);
+		} catch (error) {
+			logDegraded("upsert", error);
+		}
+	}
 
 	return entry;
 }
@@ -95,36 +113,45 @@ export async function upsertChatPresence(input: {
 export async function getChatPresence(input: { organizationId: string; chatId: string; participantUserIds: string[] }) {
 	const now = Date.now();
 	const indexKey = chatIndexKey(input.chatId);
-	await redis.zremrangebyscore(indexKey, "-inf", now);
-
-	const keys = await redis.zrange(indexKey, 0, -1);
-	const values = keys.length > 0 ? await redis.mget(...keys) : [];
 	const staleKeys: string[] = [];
 	const liveEntries: ChatPresenceEntry[] = [];
+	const redis = getRedis();
 
-	for (let i = 0; i < keys.length; i++) {
-		const value = values[i];
-		if (!value) {
-			staleKeys.push(keys[i]);
-			continue;
+	if (redis) {
+		try {
+			await redis.zremrangebyscore(indexKey, "-inf", now);
+
+			const keys = await redis.zrange(indexKey, 0, -1);
+			const values = keys.length > 0 ? await redis.mget(...keys) : [];
+
+			for (let i = 0; i < keys.length; i++) {
+				const value = values[i];
+				if (!value) {
+					staleKeys.push(keys[i]);
+					continue;
+				}
+
+				const entry = parsePresenceEntry(value);
+				if (
+					!entry ||
+					entry.organizationId !== input.organizationId ||
+					entry.chatId !== input.chatId ||
+					Date.parse(entry.expiresAt) <= now
+				) {
+					staleKeys.push(keys[i]);
+					continue;
+				}
+
+				liveEntries.push(entry);
+			}
+
+			if (staleKeys.length > 0) {
+				await redis.zrem(indexKey, staleKeys[0], ...staleKeys.slice(1));
+			}
+		} catch (error) {
+			logDegraded("read", error);
+			liveEntries.length = 0;
 		}
-
-		const entry = parsePresenceEntry(value);
-		if (
-			!entry ||
-			entry.organizationId !== input.organizationId ||
-			entry.chatId !== input.chatId ||
-			Date.parse(entry.expiresAt) <= now
-		) {
-			staleKeys.push(keys[i]);
-			continue;
-		}
-
-		liveEntries.push(entry);
-	}
-
-	if (staleKeys.length > 0) {
-		await redis.zrem(indexKey, staleKeys[0], ...staleKeys.slice(1));
 	}
 
 	const participants = input.participantUserIds.map((userId) =>
@@ -144,8 +171,15 @@ export async function getChatPresence(input: { organizationId: string; chatId: s
 export async function clearChatPresence(input: { chatId: string; clientId: string; userId: string }) {
 	const key = clientKey(input.chatId, input.userId, input.clientId);
 	const indexKey = chatIndexKey(input.chatId);
-	await redis.del(key);
-	await redis.zrem(indexKey, key);
+	const redis = getRedis();
+	if (redis) {
+		try {
+			await redis.del(key);
+			await redis.zrem(indexKey, key);
+		} catch (error) {
+			logDegraded("clear", error);
+		}
+	}
 	return true;
 }
 
@@ -179,7 +213,7 @@ function pickVisibleState(entries: ChatPresenceEntry[]) {
 	return "background";
 }
 
-async function getPresenceEntry(key: string) {
+async function getPresenceEntry(redis: RedisClient, key: string) {
 	const value = await redis.get(key);
 	if (!value) return null;
 	return parsePresenceEntry(value);

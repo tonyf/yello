@@ -17,6 +17,15 @@ export function assertAgentSearchMutationSucceeded(result: AgentSearchMutationRe
 	}
 }
 
+/**
+ * Unconfigured search indexing skips the mutation instead of failing it: agent CRUD must not
+ * depend on optional infrastructure, and search queries already fall back to the database.
+ */
+function searchSyncSkipped(userId: string, reason: string): AgentSearchMutationResult {
+	console.warn("[agent-search] Skipping search index sync", { reason, userId });
+	return { ok: true, action: "skipped", reason, userId };
+}
+
 export async function syncPublicAgentSearchDocumentByUserId(
 	userId: string,
 	database?: PublicAgentSearchSourceDb,
@@ -37,20 +46,12 @@ export async function syncPublicAgentSearchDocumentByUserId(
 	];
 
 	if (missing.length > 0) {
-		return {
-			ok: false,
-			reason: `Missing required search index config: ${missing.join(", ")}`,
-			userId,
-		};
+		return searchSyncSkipped(userId, `Missing search index config: ${missing.join(", ")}`);
 	}
 
 	const namespace = getTurbopufferNamespace(namespaceName);
 	if (!namespace) {
-		return {
-			ok: false,
-			reason: "Turbopuffer namespace is not configured",
-			userId,
-		};
+		return searchSyncSkipped(userId, "Turbopuffer namespace is not configured");
 	}
 
 	try {
@@ -83,20 +84,12 @@ export async function removePublicAgentSearchDocument(userId: string): Promise<A
 	);
 
 	if (missing.length > 0) {
-		return {
-			ok: false,
-			reason: `Missing required search index config: ${missing.join(", ")}`,
-			userId,
-		};
+		return searchSyncSkipped(userId, `Missing search index config: ${missing.join(", ")}`);
 	}
 
 	const namespace = getTurbopufferNamespace(namespaceName);
 	if (!namespace) {
-		return {
-			ok: false,
-			reason: "Turbopuffer namespace is not configured",
-			userId,
-		};
+		return searchSyncSkipped(userId, "Turbopuffer namespace is not configured");
 	}
 
 	try {

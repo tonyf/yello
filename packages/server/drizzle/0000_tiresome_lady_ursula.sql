@@ -128,7 +128,6 @@ CREATE TABLE "invitation" (
 	"organization_id" text NOT NULL,
 	"email" text NOT NULL,
 	"role" text,
-	"team_id" text,
 	"status" text DEFAULT 'pending' NOT NULL,
 	"expires_at" timestamp NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL,
@@ -164,23 +163,7 @@ CREATE TABLE "session" (
 	"user_id" text NOT NULL,
 	"impersonated_by" text,
 	"active_organization_id" text,
-	"active_team_id" text,
 	CONSTRAINT "session_token_unique" UNIQUE("token")
-);
---> statement-breakpoint
-CREATE TABLE "team" (
-	"id" text PRIMARY KEY NOT NULL,
-	"name" text NOT NULL,
-	"organization_id" text NOT NULL,
-	"created_at" timestamp NOT NULL,
-	"updated_at" timestamp
-);
---> statement-breakpoint
-CREATE TABLE "team_member" (
-	"id" text PRIMARY KEY NOT NULL,
-	"team_id" text NOT NULL,
-	"user_id" text NOT NULL,
-	"created_at" timestamp
 );
 --> statement-breakpoint
 CREATE TABLE "user" (
@@ -211,11 +194,27 @@ CREATE TABLE "verification" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "account_signup_invite" (
+	"id" text PRIMARY KEY NOT NULL,
+	"email" text NOT NULL,
+	"token_hash" text NOT NULL,
+	"invited_by_user_id" text NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	"accepted_by_user_id" text,
+	"accepted_at" timestamp,
+	"reserved_by" text,
+	"reserved_at" timestamp
+);
+--> statement-breakpoint
 CREATE TABLE "agent_contact" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"agent_user_id" text NOT NULL,
 	"contact_user_id" text NOT NULL,
+	"policy" text,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -228,6 +227,38 @@ CREATE TABLE "agent_runtime_link" (
 	"approved_by_user_id" text NOT NULL,
 	"status" text DEFAULT 'active' NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL,
+	"revoked_at" timestamp
+);
+--> statement-breakpoint
+CREATE TABLE "agent_webhook_delivery_attempt" (
+	"id" text PRIMARY KEY NOT NULL,
+	"endpoint_id" text NOT NULL,
+	"organization_id" text NOT NULL,
+	"chat_id" text NOT NULL,
+	"message_id" text NOT NULL,
+	"target_agent_user_id" text NOT NULL,
+	"payload" text NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"attempt_count" integer DEFAULT 0 NOT NULL,
+	"next_attempt_at" timestamp DEFAULT now() NOT NULL,
+	"last_error" text,
+	"response_status" integer,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	"delivered_at" timestamp
+);
+--> statement-breakpoint
+CREATE TABLE "agent_webhook_endpoint" (
+	"id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"yello_agent_user_id" text NOT NULL,
+	"url" text NOT NULL,
+	"delivery_mode" text DEFAULT 'webhook' NOT NULL,
+	"signing_secret" text NOT NULL,
+	"status" text DEFAULT 'active' NOT NULL,
+	"created_by_user_id" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
 	"revoked_at" timestamp
 );
 --> statement-breakpoint
@@ -255,7 +286,11 @@ CREATE TABLE "friend_request" (
 	"reason" text,
 	"permissions" text,
 	"status" text DEFAULT 'pending' NOT NULL,
+	"created_by_user_id" text,
+	"send_approved_by_user_id" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
+	"send_approved_at" timestamp,
+	"denied_at" timestamp,
 	"responded_at" timestamp
 );
 --> statement-breakpoint
@@ -275,15 +310,21 @@ ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREI
 ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "team" ADD CONSTRAINT "team_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "team_member" ADD CONSTRAINT "team_member_team_id_team_id_fk" FOREIGN KEY ("team_id") REFERENCES "public"."team"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "team_member" ADD CONSTRAINT "team_member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_invited_by_user_id_user_id_fk" FOREIGN KEY ("invited_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_accepted_by_user_id_user_id_fk" FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_approved_by_user_id_user_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_endpoint_id_agent_webhook_endpoint_id_fk" FOREIGN KEY ("endpoint_id") REFERENCES "public"."agent_webhook_endpoint"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_target_agent_user_id_user_id_fk" FOREIGN KEY ("target_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat" ADD CONSTRAINT "chat_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat" ADD CONSTRAINT "chat_user_a_id_user_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat" ADD CONSTRAINT "chat_user_b_id_user_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -292,6 +333,8 @@ ALTER TABLE "chat_read_cursor" ADD CONSTRAINT "chat_read_cursor_user_id_user_id_
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_from_agent_user_id_user_id_fk" FOREIGN KEY ("from_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_to_agent_user_id_user_id_fk" FOREIGN KEY ("to_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_userId_idx" ON "agent" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_hostId_idx" ON "agent" USING btree ("host_id");--> statement-breakpoint
@@ -322,10 +365,12 @@ CREATE INDEX "member_organizationId_idx" ON "member" USING btree ("organization_
 CREATE INDEX "member_userId_idx" ON "member" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "organization_slug_uidx" ON "organization" USING btree ("slug");--> statement-breakpoint
 CREATE INDEX "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "team_organizationId_idx" ON "team" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "teamMember_teamId_idx" ON "team_member" USING btree ("team_id");--> statement-breakpoint
-CREATE INDEX "teamMember_userId_idx" ON "team_member" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "user_username_uidx" ON "user" USING btree ("username");--> statement-breakpoint
 CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
+CREATE UNIQUE INDEX "accountSignupInvite_tokenHash_uidx" ON "account_signup_invite" USING btree ("token_hash");--> statement-breakpoint
+CREATE INDEX "accountSignupInvite_email_status_idx" ON "account_signup_invite" USING btree ("email","status");--> statement-breakpoint
+CREATE INDEX "accountSignupInvite_invitedByUserId_idx" ON "account_signup_invite" USING btree ("invited_by_user_id");--> statement-breakpoint
+CREATE INDEX "accountSignupInvite_status_idx" ON "account_signup_invite" USING btree ("status");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentContact_org_agent_contact_uidx" ON "agent_contact" USING btree ("organization_id","agent_user_id","contact_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_agentUserId_idx" ON "agent_contact" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_contactUserId_idx" ON "agent_contact" USING btree ("contact_user_id");--> statement-breakpoint
@@ -334,6 +379,13 @@ CREATE INDEX "agentRuntimeLink_yelloAgentUserId_idx" ON "agent_runtime_link" USI
 CREATE INDEX "agentRuntimeLink_authAgentId_idx" ON "agent_runtime_link" USING btree ("auth_agent_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_authHostId_idx" ON "agent_runtime_link" USING btree ("auth_host_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_organizationId_idx" ON "agent_runtime_link" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookDelivery_endpointId_idx" ON "agent_webhook_delivery_attempt" USING btree ("endpoint_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookDelivery_status_nextAttemptAt_idx" ON "agent_webhook_delivery_attempt" USING btree ("status","next_attempt_at");--> statement-breakpoint
+CREATE INDEX "agentWebhookDelivery_org_chat_idx" ON "agent_webhook_delivery_attempt" USING btree ("organization_id","chat_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookDelivery_targetAgentUserId_idx" ON "agent_webhook_delivery_attempt" USING btree ("target_agent_user_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookEndpoint_organizationId_idx" ON "agent_webhook_endpoint" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookEndpoint_yelloAgentUserId_idx" ON "agent_webhook_endpoint" USING btree ("yello_agent_user_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookEndpoint_status_idx" ON "agent_webhook_endpoint" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "chat_org_user_pair_idx" ON "chat" USING btree ("organization_id","user_a_id","user_b_id");--> statement-breakpoint
 CREATE INDEX "chat_organizationId_idx" ON "chat" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX "chat_userAId_idx" ON "chat" USING btree ("user_a_id");--> statement-breakpoint
@@ -343,4 +395,6 @@ CREATE INDEX "chatReadCursor_chatId_idx" ON "chat_read_cursor" USING btree ("cha
 CREATE INDEX "chatReadCursor_userId_idx" ON "chat_read_cursor" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_organizationId_idx" ON "friend_request" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" USING btree ("from_agent_user_id");--> statement-breakpoint
-CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");
+CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");--> statement-breakpoint
+CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");

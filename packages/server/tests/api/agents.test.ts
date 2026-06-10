@@ -106,7 +106,7 @@ vi.mock("@/lib/auth", () => ({
 
 const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
 
-vi.mock("@/utils/auth", () => ({
+vi.mock("@/lib/authorization", () => ({
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 }));
 
@@ -907,6 +907,21 @@ describe("GET /:id/detail", () => {
 		expect(body.name).toBe("Bot A");
 		expect(body.organizationName).toBe("My Org");
 		expect(body.isAdmin).toBe(true);
+	});
+
+	test("human views agent detail by agent user id", async () => {
+		pushDbResult([agentMember]);
+		pushDbResult([agentUserRow]);
+		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+		pushDbResult([]);
+		pushDbResult([{ name: "My Org", slug: "my-org" }]);
+
+		const res = await app.request("/agent-u-1/detail");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.memberId).toBe("mem-1");
+		expect(body.userId).toBe("agent-u-1");
 	});
 
 	test("agent can view public agent detail", async () => {

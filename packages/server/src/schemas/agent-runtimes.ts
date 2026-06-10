@@ -23,6 +23,7 @@ export const ApproveAgentRuntimeBody = v.object({
 export const DenyAgentRuntimeBody = v.object({
 	authAgentId: v.pipe(v.string(), v.nonEmpty("authAgentId is required")),
 	userCode: v.pipe(v.string(), v.nonEmpty("userCode is required")),
+	yelloAgentUserId: v.optional(v.string()),
 	reason: v.optional(v.string()),
 });
 

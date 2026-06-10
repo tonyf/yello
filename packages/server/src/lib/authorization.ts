@@ -18,6 +18,11 @@ export async function requireHumanUser(userId: string, organizationId: string) {
 	return membership;
 }
 
+/** Whether an org membership role can administer the org. */
+export function isOrgAdmin(role: string) {
+	return role === "owner" || role === "admin";
+}
+
 /**
  * Verify the caller can administer the given org.
  * Returns the membership row or null.
@@ -28,7 +33,7 @@ export async function requireOrgAdmin(userId: string, organizationId: string) {
 		.from(schema.member)
 		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)));
 
-	if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
+	if (!membership || !isOrgAdmin(membership.role)) {
 		return null;
 	}
 	return membership;

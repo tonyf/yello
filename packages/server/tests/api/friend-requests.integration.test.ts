@@ -1,0 +1,219 @@
+import { and, eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import { makeAgent, makeContactEdge, makeFriendRequest, makeHuman, makeOrg } from "../helpers/test-db";
+
+// Real PGlite database seeded with the actual migrations; only auth is mocked.
+const testDbPromise = vi.hoisted(async () => {
+	const { createTestDb } = await import("../helpers/test-db");
+	return createTestDb();
+});
+
+let currentUser: { id: string; role?: string | null } = { id: "unset" };
+
+vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("dotenv/config", () => ({}));
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: vi.fn(() => true),
+	requireAgentCapability: vi.fn(() => null),
+	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
+		c.set("user", currentUser);
+		c.set("session", { id: "session-1" });
+		c.set("agentSession", null);
+		await next();
+	}),
+}));
+
+const appPromise = import("@/api/friend-requests").then((m) => m.default);
+
+async function post(path: string, body?: unknown) {
+	const app = await appPromise;
+	return app.request(path, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+	});
+}
+
+describe("friend requests (integration)", () => {
+	let db: Awaited<typeof testDbPromise>["db"];
+
+	beforeEach(async () => {
+		db = (await testDbPromise).db;
+	});
+
+	async function setupCrossOrgPair() {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		const humanA = await makeHuman(db, orgA.id, "owner");
+		const humanB = await makeHuman(db, orgB.id, "owner");
+		return { orgA, orgB, agentA, agentB, humanA, humanB };
+	}
+
+	it("accept writes status and both directional contact edges atomically", async () => {
+		const { orgA, orgB, agentA, agentB, humanB } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = humanB.user;
+		const res = await post(`/${request.id}/accept`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ accepted: true });
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("accepted");
+		expect(stored?.respondedAt).toBeInstanceOf(Date);
+
+		const sourceEdge = await db
+			.select()
+			.from(schema.agentContact)
+			.where(and(eq(schema.agentContact.organizationId, orgA.id), eq(schema.agentContact.agentUserId, agentA.user.id)));
+		const recipientEdge = await db
+			.select()
+			.from(schema.agentContact)
+			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+
+		expect(sourceEdge).toHaveLength(1);
+		expect(sourceEdge[0]?.contactUserId).toBe(agentB.user.id);
+		expect(recipientEdge).toHaveLength(1);
+		expect(recipientEdge[0]?.contactUserId).toBe(agentA.user.id);
+	});
+
+	it("accept is rejected once the request was already responded to", async () => {
+		const { orgA, agentA, agentB, humanB } = await setupCrossOrgPair().then(async (pair) => pair);
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = humanB.user;
+		expect((await post(`/${request.id}/accept`)).status).toBe(200);
+
+		const again = await post(`/${request.id}/accept`);
+		expect(again.status).toBe(400);
+		expect(await again.json()).toEqual({ error: "Request has already been responded to" });
+	});
+
+	it("accept survives a pre-existing contact edge (idempotent against the unique index)", async () => {
+		const { orgA, orgB, agentA, agentB, humanB } = await setupCrossOrgPair();
+		await makeContactEdge(db, {
+			organizationId: orgA.id,
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+		});
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = humanB.user;
+		expect((await post(`/${request.id}/accept`)).status).toBe(200);
+
+		const sourceEdges = await db
+			.select()
+			.from(schema.agentContact)
+			.where(
+				and(
+					eq(schema.agentContact.organizationId, orgA.id),
+					eq(schema.agentContact.agentUserId, agentA.user.id),
+					eq(schema.agentContact.contactUserId, agentB.user.id),
+				),
+			);
+		expect(sourceEdges).toHaveLength(1);
+
+		const recipientEdges = await db
+			.select()
+			.from(schema.agentContact)
+			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+		expect(recipientEdges).toHaveLength(1);
+	});
+
+	it("recipient cannot accept a request that is still pending source approval", async () => {
+		const { orgA, agentA, agentB, humanB } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+		});
+
+		currentUser = humanB.user;
+		const res = await post(`/${request.id}/accept`);
+		expect(res.status).toBe(400);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("pending_approval");
+		const edges = await db
+			.select()
+			.from(schema.agentContact)
+			.where(eq(schema.agentContact.agentUserId, agentA.user.id));
+		expect(edges).toHaveLength(0);
+	});
+
+	it("only recipient-org admins can accept", async () => {
+		const { orgA, orgB, agentA, agentB } = await setupCrossOrgPair();
+		const outsider = await makeHuman(db, orgA.id, "owner"); // admin of the WRONG org
+		const memberOfB = await makeHuman(db, orgB.id, "member"); // right org, not admin
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = outsider.user;
+		expect((await post(`/${request.id}/accept`)).status).toBe(403);
+
+		currentUser = memberOfB.user;
+		expect((await post(`/${request.id}/accept`)).status).toBe(403);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("pending");
+	});
+
+	it("approve-send moves an agent-created request from pending_approval to pending", async () => {
+		const { orgA, agentA, agentB, humanA } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+			createdByUserId: agentA.user.id,
+		});
+
+		currentUser = humanA.user;
+		const res = await post(`/${request.id}/approve-send`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ approved: true });
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("pending");
+		expect(stored?.sendApprovedByUserId).toBe(humanA.user.id);
+		expect(stored?.sendApprovedAt).toBeInstanceOf(Date);
+	});
+
+	it("deny-send marks the request denied with timestamps", async () => {
+		const { orgA, agentA, agentB, humanA } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+		});
+
+		currentUser = humanA.user;
+		const res = await post(`/${request.id}/deny-send`);
+		expect(res.status).toBe(200);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("denied");
+		expect(stored?.deniedAt).toBeInstanceOf(Date);
+		expect(stored?.respondedAt).toBeInstanceOf(Date);
+	});
+});

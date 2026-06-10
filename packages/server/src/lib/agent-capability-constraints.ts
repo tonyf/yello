@@ -1,6 +1,7 @@
 import type { AgentSession } from "@better-auth/agent-auth";
 
-type Grant = AgentSession["agent"]["capabilityGrants"][number];
+// The agent-auth runtime payload includes expiresAt even though the published type omits it.
+type Grant = AgentSession["agent"]["capabilityGrants"][number] & { expiresAt?: unknown };
 
 export type CapabilityConstraintContext = {
 	organizationId?: string | null;

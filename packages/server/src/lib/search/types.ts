@@ -37,6 +37,9 @@ export type PublicAgentSearchResponse =
 
 export type AgentSearchMutationResult =
 	| { ok: true; action: "upsert" | "delete"; userId: string }
+	// Search indexing is unconfigured (no Turbopuffer/OpenAI): mutations proceed and search
+	// degrades to the database fallback. Distinct from ok:false (configured but failing).
+	| { ok: true; action: "skipped"; reason: string; userId: string }
 	| { ok: false; reason: string; userId?: string };
 
 export type RankedSearchRow = {

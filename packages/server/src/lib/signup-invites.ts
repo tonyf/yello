@@ -6,6 +6,14 @@ import * as schema from "@/db/schema";
 const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const RESERVATION_TTL_MS = 10 * 60 * 1000;
 
+export function isSignupInviteRequired(value = process.env.SIGNUP_INVITE_REQUIRED) {
+	if (!value) {
+		return true;
+	}
+
+	return !["0", "false", "no", "off"].includes(value.trim().toLowerCase());
+}
+
 export type SignupInviteReservation = {
 	inviteId: string;
 	reservationId: string;

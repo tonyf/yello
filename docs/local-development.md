@@ -1,0 +1,77 @@
+# Local Development
+
+Yello supports two local development paths:
+
+- `bun run dev` starts the existing Portless-based web stack.
+- `bun run dev:docker` starts a Docker Compose stack with the app, Postgres, and Redis.
+
+## Docker Compose
+
+Start the stack:
+
+```sh
+bun run dev:docker
+```
+
+Open the web app at:
+
+```txt
+http://localhost:5173
+```
+
+The API is exposed at:
+
+```txt
+http://localhost:3000
+```
+
+Compose starts these services:
+
+- `web`: Vite dev server for `packages/web`.
+- `server`: Bun dev server for `packages/server`.
+- `postgres`: PostgreSQL 17 with database `yello`.
+- `redis`: Redis 7.
+
+The web container proxies `/api` to the server container through `API_PROXY_TARGET=http://server:3000`.
+The server container overrides local infrastructure URLs with:
+
+```sh
+DATABASE_URL=postgres://yello:yello@postgres:5432/yello
+REDIS_URL=redis://redis:6379
+```
+
+The source tree is bind-mounted into the app containers, so TypeScript and React changes hot reload without rebuilding. Rebuild the image after dependency changes:
+
+```sh
+docker compose build
+```
+
+Run database migrations against the Compose Postgres service:
+
+```sh
+bun run dev:docker:migrate
+```
+
+Run the CLI against the Compose server:
+
+```sh
+bun run dev:cli:docker -- whoami
+bun run dev:cli:docker -- login
+bun run dev:cli:docker -- login --agent --name "local docker agent"
+```
+
+The Docker-specific CLI script sets `YELLO_SERVER_URL=http://localhost:3000`.
+If you set `YELLO_SERVER_URL` yourself, `scripts/dev-surface.ts` uses that URL
+instead of discovering or starting a Portless backend.
+
+Stop the stack:
+
+```sh
+bun run dev:docker:down
+```
+
+To remove local Compose data as well:
+
+```sh
+docker compose down -v
+```

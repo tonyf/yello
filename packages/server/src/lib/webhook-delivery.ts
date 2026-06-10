@@ -1,12 +1,15 @@
 import { and, eq, lte, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { logger } from "@/lib/logger";
 import type { ChatMessageAppendResult, ChatMessageRecordV1 } from "@/lib/s2-chat";
+import { decryptSecret } from "@/lib/secret-encryption";
 
 const WEBHOOK_SIGNATURE_VERSION = "yello.webhook.delivery.v1";
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_BASE_BACKOFF_MS = 10_000;
 const DEFAULT_MAX_BACKOFF_MS = 5 * 60_000;
+const DEFAULT_DELIVERY_TIMEOUT_MS = 10_000;
 
 export type WebhookDeliveryPayloadV1 = {
 	v: 1;
@@ -157,6 +160,7 @@ export async function deliverDueWebhookAttempts(input: {
 	now?: Date;
 	fetchFn?: typeof fetch;
 	maxAttempts?: number;
+	timeoutMs?: number;
 }) {
 	const now = input.now ?? new Date();
 	const attempts = await db
@@ -190,6 +194,7 @@ export async function deliverDueWebhookAttempts(input: {
 			now,
 			fetchFn: input.fetchFn ?? fetch,
 			maxAttempts: input.maxAttempts,
+			timeoutMs: input.timeoutMs,
 		});
 		if (result === "delivered") delivered++;
 		if (result === "retried") retried++;
@@ -211,6 +216,7 @@ async function deliverWebhookAttempt(input: {
 	now: Date;
 	fetchFn: typeof fetch;
 	maxAttempts?: number;
+	timeoutMs?: number;
 }) {
 	const [endpoint] = await db
 		.select({
@@ -238,13 +244,15 @@ async function deliverWebhookAttempt(input: {
 
 	const payload = JSON.parse(input.attempt.payload) as WebhookDeliveryPayloadV1;
 	const signature = await createWebhookDeliverySignature({
-		secret: endpoint.signingSecret,
+		secret: await decryptSecret(endpoint.signingSecret),
 		deliveryId: input.attempt.id,
 		timestamp: payload.timestamp,
 		nonce: payload.nonce,
 		body: input.attempt.payload,
 	});
 
+	const abortController = new AbortController();
+	const timeout = setTimeout(() => abortController.abort(), input.timeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS);
 	try {
 		const response = await input.fetchFn(endpoint.url, {
 			method: "POST",
@@ -257,6 +265,8 @@ async function deliverWebhookAttempt(input: {
 				"Yello-Signature": signature,
 			},
 			body: input.attempt.payload,
+			redirect: "manual",
+			signal: abortController.signal,
 		});
 
 		if (response.ok) {
@@ -285,10 +295,16 @@ async function deliverWebhookAttempt(input: {
 		return markWebhookAttemptFailed(
 			input.attempt,
 			input.now,
-			error instanceof Error ? error.message : "Webhook delivery failed",
+			error instanceof Error && error.name === "AbortError"
+				? "Webhook delivery timed out"
+				: error instanceof Error
+					? error.message
+					: "Webhook delivery failed",
 			null,
 			input.maxAttempts,
 		);
+	} finally {
+		clearTimeout(timeout);
 	}
 }
 
@@ -311,7 +327,17 @@ async function markWebhookAttemptFailed(
 			updatedAt: now,
 		})
 		.where(eq(schema.agentWebhookDeliveryAttempt.id, attempt.id));
-	return retry.status === "dead_letter" ? ("dead_letter" as const) : ("retried" as const);
+	if (retry.status === "dead_letter") {
+		// Alertable signal: a delivery exhausted its retries.
+		logger.error("webhook delivery dead-lettered", {
+			attemptId: attempt.id,
+			attemptCount: retry.attemptCount,
+			lastError,
+			responseStatus,
+		});
+		return "dead_letter" as const;
+	}
+	return "retried" as const;
 }
 
 async function markWebhookAttemptDeadLetter(id: string, now: Date, lastError: string) {
@@ -323,6 +349,7 @@ async function markWebhookAttemptDeadLetter(id: string, now: Date, lastError: st
 			updatedAt: now,
 		})
 		.where(eq(schema.agentWebhookDeliveryAttempt.id, id));
+	logger.error("webhook delivery dead-lettered", { attemptId: id, lastError });
 }
 
 function base64UrlEncode(value: ArrayBuffer) {

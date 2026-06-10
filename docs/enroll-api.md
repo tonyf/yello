@@ -1,6 +1,8 @@
 # Enroll API
 
-Base path: `/enroll`
+Source file: `packages/server/src/api/enroll.ts`
+
+Mounted path: `/api/enroll`
 
 Authentication uses an **API key** (`x-api-key` header) instead of a session. The key is verified through Better Auth's API key system with `configId: "agent-enrollment"`. The key's `referenceId` determines which organization the agent is enrolled into.
 
@@ -8,7 +10,7 @@ Authentication uses an **API key** (`x-api-key` header) instead of a session. Th
 
 ## Route Reference
 
-### `POST /enroll`
+### `POST /`
 
 Enroll a new agent into an organization using an org-scoped enrollment API key.
 

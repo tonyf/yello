@@ -4,8 +4,16 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import {
+	callAuth,
+	getAdminOrganizationIds,
+	getPendingRuntime,
+	readAuthJson,
+	validateCapabilityList,
+} from "@/lib/agent-runtimes";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, auth, requireAuth, YELLO_AGENT_CAPABILITY_SET } from "@/lib/auth";
+import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { requireOrgAdmin } from "@/lib/authorization";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
@@ -15,121 +23,6 @@ import {
 	RuntimeLinkParam,
 	RuntimeMemberParam,
 } from "@/schemas/agent-runtimes";
-import { requireOrgAdmin } from "@/utils/auth";
-
-function authUrl(path: string, sourceHeaders?: Headers, sourceUrl?: string) {
-	const host = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");
-	const forwardedProto = sourceHeaders?.get("x-forwarded-proto");
-	const base = (
-		host
-			? `${forwardedProto ?? "https"}://${host}`
-			: sourceUrl
-				? new URL(sourceUrl).origin
-				: process.env.BETTER_AUTH_URL || "http://localhost:3000"
-	).replace(/\/$/, "");
-	return `${base}/api/auth${path}`;
-}
-
-async function callAuth(path: string, init: RequestInit, sourceHeaders?: Headers, sourceUrl?: string) {
-	const headers = new Headers(init.headers);
-	const forwardedHost = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");
-	const forwardedProto = sourceHeaders?.get("x-forwarded-proto") ?? "https";
-	if (forwardedHost) {
-		headers.set("host", forwardedHost);
-		headers.set("x-forwarded-host", forwardedHost);
-		headers.set("x-forwarded-proto", forwardedProto);
-	}
-	if (sourceHeaders?.get("cookie")) headers.set("cookie", sourceHeaders.get("cookie") ?? "");
-	if (sourceHeaders?.get("authorization") && !headers.has("authorization")) {
-		headers.set("authorization", sourceHeaders.get("authorization") ?? "");
-	}
-
-	return auth.handler(
-		new Request(authUrl(path, sourceHeaders, sourceUrl), {
-			...init,
-			headers,
-		}),
-	);
-}
-
-async function readAuthJson(res: Response) {
-	const text = await res.text();
-	if (!text) return {};
-	try {
-		return JSON.parse(text) as Record<string, unknown>;
-	} catch {
-		return { message: text };
-	}
-}
-
-function validateCapabilityList(capabilities: string[]) {
-	const unknown = capabilities.filter((capability) => !YELLO_AGENT_CAPABILITY_SET.has(capability));
-	return unknown.length === 0 ? null : unknown;
-}
-
-function parseCapabilities(value: string | null | undefined) {
-	return (value ?? "")
-		.split(/\s+/)
-		.map((capability) => capability.trim())
-		.filter(Boolean);
-}
-
-async function getPendingRuntime(authAgentId: string) {
-	const [runtime] = await db
-		.select({
-			authAgentId: schema.agent.id,
-			name: schema.agent.name,
-			status: schema.agent.status,
-			mode: schema.agent.mode,
-			authHostId: schema.agent.hostId,
-			hostName: schema.agentHost.name,
-			hostStatus: schema.agentHost.status,
-		})
-		.from(schema.agent)
-		.innerJoin(schema.agentHost, eq(schema.agentHost.id, schema.agent.hostId))
-		.where(eq(schema.agent.id, authAgentId))
-		.limit(1);
-
-	if (!runtime) return null;
-
-	const [approval] = await db
-		.select({
-			id: schema.approvalRequest.id,
-			status: schema.approvalRequest.status,
-			capabilities: schema.approvalRequest.capabilities,
-			expiresAt: schema.approvalRequest.expiresAt,
-		})
-		.from(schema.approvalRequest)
-		.where(
-			and(
-				eq(schema.approvalRequest.agentId, authAgentId),
-				eq(schema.approvalRequest.method, "device_authorization"),
-				eq(schema.approvalRequest.status, "pending"),
-			),
-		)
-		.limit(1);
-
-	if (!approval || approval.expiresAt < new Date()) return null;
-
-	const grants = await db
-		.select({
-			id: schema.agentCapabilityGrant.id,
-			capability: schema.agentCapabilityGrant.capability,
-			status: schema.agentCapabilityGrant.status,
-			reason: schema.agentCapabilityGrant.reason,
-			constraints: schema.agentCapabilityGrant.constraints,
-		})
-		.from(schema.agentCapabilityGrant)
-		.where(eq(schema.agentCapabilityGrant.agentId, authAgentId));
-
-	const requested = new Set([...parseCapabilities(approval.capabilities), ...grants.map((grant) => grant.capability)]);
-
-	return {
-		runtime,
-		capabilities: grants.filter((grant) => requested.has(grant.capability)),
-		requestedCapabilities: requested,
-	};
-}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/register", sValidator("json", AgentRuntimeRegisterBody, validationHook), async (c) => {
@@ -382,10 +275,45 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	.post("/deny", sValidator("json", DenyAgentRuntimeBody, validationHook), async (c) => {
+		const user = c.get("user");
 		const body = c.req.valid("json");
 		const pending = await getPendingRuntime(body.authAgentId);
 		if (!pending) {
 			return c.json({ error: "Pending runtime request not found" }, 404);
+		}
+
+		let approverOrganizationIds: string[];
+		if (body.yelloAgentUserId) {
+			const [agentMember] = await db
+				.select({ organizationId: schema.member.organizationId, userRole: schema.user.role })
+				.from(schema.member)
+				.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
+				.where(and(eq(schema.member.userId, body.yelloAgentUserId), eq(schema.member.role, "agent")))
+				.limit(1);
+			if (!agentMember || agentMember.userRole !== "agent") {
+				return c.json({ error: "Selected Yello identity is not an agent" }, 400);
+			}
+			if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
+				return c.json({ error: "Only organization admins can deny this runtime" }, 403);
+			}
+			approverOrganizationIds = [agentMember.organizationId];
+		} else {
+			approverOrganizationIds = await getAdminOrganizationIds(user.id);
+		}
+
+		if (approverOrganizationIds.length === 0) {
+			return c.json({ error: "Only organization admins can deny this runtime" }, 403);
+		}
+		if (
+			c.get("agentSession") &&
+			!approverOrganizationIds.some((organizationId) =>
+				agentSessionHasCapability(c.get("agentSession"), "profile:update", {
+					organizationId,
+					scope: "organization",
+				}),
+			)
+		) {
+			return c.json({ error: "Agent runtime requires profile:update" }, 403);
 		}
 
 		const denialRes = await callAuth(

@@ -6,9 +6,9 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
+import { requireOrgAdmin } from "@/lib/authorization";
 import { validationHook } from "@/lib/validators";
 import { ApproveDeviceAuthBody, DenyDeviceAuthBody, DeviceAuthOptionsQuery } from "@/schemas/device-auth";
-import { requireOrgAdmin } from "@/utils/auth";
 
 function cleanUserCode(userCode: string) {
 	return userCode.trim().replace(/-/g, "").toUpperCase();

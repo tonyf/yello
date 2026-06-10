@@ -19,8 +19,9 @@ async function main() {
 		throw new Error("Usage: bun run scripts/dev-surface.ts <cli|tui> -- [args...]");
 	}
 
-	const existingServerUrl = await getActivePortlessUrl(API_ROUTE_NAME);
-	const serverUrl = existingServerUrl ?? (await startBackendAndGetServerUrl());
+	const serverUrl = process.env.YELLO_SERVER_URL?.trim()
+		? normalizeServerUrl(process.env.YELLO_SERVER_URL)
+		: await getOrStartPortlessServerUrl();
 
 	const exitCode = await runSurface(surface, serverUrl, surfaceArgs);
 	await cleanup();
@@ -37,6 +38,19 @@ async function getPortlessUrl(name: string) {
 	const url = stdout.trim();
 	if (exitCode !== 0 || !url) return null;
 	return url;
+}
+
+async function getOrStartPortlessServerUrl() {
+	const existingServerUrl = await getActivePortlessUrl(API_ROUTE_NAME);
+	return existingServerUrl ?? (await startBackendAndGetServerUrl());
+}
+
+function normalizeServerUrl(url: string) {
+	try {
+		return new URL(url).toString().replace(/\/$/, "");
+	} catch {
+		return url.replace(/\/$/, "");
+	}
 }
 
 async function getActivePortlessUrl(name: string) {

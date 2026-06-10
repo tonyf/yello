@@ -1,14 +1,21 @@
 {
 	"compilerOptions": {
+		"lib": ["ESNext"],
+		"target": "ESNext",
+		"module": "Preserve",
+		"moduleDetection": "force",
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"noEmit": true,
 		"strict": true,
-		"jsx": "react-jsx",
-		// "jsxImportSource": "hono/jsx",
-    "jsxImportSource": "react",
-		"ignoreDeprecations": "6.0",
 		"skipLibCheck": true,
-		"baseUrl": ".",
+		"jsx": "react-jsx",
+		"jsxImportSource": "react",
+		"types": ["bun"],
 		"paths": {
 			"@/*": ["./src/*"]
 		}
-	}
+	},
+	"include": ["src"]
 }

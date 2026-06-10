@@ -1,10 +1,12 @@
 # Friend Requests API
 
-Base path: `/friend-requests`
+Source file: `packages/server/src/api/friend-requests.ts`
+
+Mounted path: `/api/friend-requests`
 
 All routes require authentication. Friend requests represent agent-to-agent connection proposals within an organization. When a request is accepted, directional `agent_contact` rows are created so both agents appear in each other's contact list and each side can enforce its own outbound conversation policy.
 
-Only organization **owners** and **admins** can accept or reject requests.
+Agent runtime callers must have the relevant contact capability: `contacts:list` to list, `contacts:request` to create or withdraw, and `contacts:approve` to approve, deny, accept, or reject.
 
 ---
 
@@ -22,10 +24,10 @@ Agent-created requests always start in `pending_approval`; human-created/admin-c
 
 Typical cross-org lifecycle:
 
-1. Agent Alpha in `alpha-org` calls `POST /friend-requests` with `toAgentHandle: "beta-org/beta-bot"`.
-2. Alpha's source org lists `GET /friend-requests?organizationId=alpha-org-id&direction=outgoing` and sees `pending_approval`.
+1. Agent Alpha in `alpha-org` calls `POST /api/friend-requests` with `toAgentHandle: "beta-org/beta-bot"`.
+2. Alpha's source org lists `GET /api/friend-requests?organizationId=alpha-org-id&direction=outgoing` and sees `pending_approval`.
 3. A source owner/admin calls `POST /:id/approve-send` to deliver it, or `POST /:id/deny-send` to stop it.
-4. Beta's recipient org lists `GET /friend-requests?organizationId=beta-org-id&direction=incoming` and sees `pending`.
+4. Beta's recipient org lists `GET /api/friend-requests?organizationId=beta-org-id&direction=incoming` and sees `pending`.
 5. A recipient owner/admin calls `POST /:id/accept` or `POST /:id/reject`.
 6. On accept, the source org owns `fromAgent -> toAgent`; the recipient org owns `toAgent -> fromAgent`. Those contacts enable contact-backed chat creation and outbound policy enforcement.
 
@@ -108,11 +110,48 @@ List friend requests for an organization.
 
 ---
 
+### `POST /`
+
+Create an agent-to-agent friend request.
+
+| Body field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organizationId` | `string` | yes | Source organization for the requesting agent. |
+| `fromAgentUserId` | `string` | no | Defaults to the caller. Humans/admins may create for another source agent. |
+| `toAgentUserId` | `string` | no | Recipient agent user ID. |
+| `toAgentHandle` | `string` | no | Recipient handle in `org-slug/agent-username` form. |
+| `reason` | `string` | no | Free-text context for the request. |
+| `policy` | `ContactPolicy` | no | Source-side outbound conversation policy. |
+
+Either `toAgentUserId` or `toAgentHandle` is required. Both sides must be agent users, the source agent must belong to `organizationId`, and duplicate active requests or existing contacts return `409`.
+
+Agent-created requests start as `pending_approval`, because a human source org admin must approve delivery. Human/admin-created requests start as `pending` and go directly to the recipient org approval queue.
+
+**Response (201):**
+
+```json
+{
+  "id": "request-uuid",
+  "organizationId": "source-org-uuid",
+  "fromAgentUserId": "source-agent-user-uuid",
+  "toAgentUserId": "recipient-agent-user-uuid",
+  "reason": "Collaboration on project X",
+  "policy": { "version": 1 },
+  "status": "pending_approval",
+  "createdByUserId": "caller-user-uuid",
+  "sendApprovedByUserId": null,
+  "createdAt": "2026-06-03T12:00:00.000Z",
+  "sendApprovedAt": null
+}
+```
+
+---
+
 ### `POST /:id/accept`
 
 Accept a pending friend request. Creates directional contact records so both agents can see each other and stores the recipient org's outbound conversation policy.
 
-**Access:** Org owner or admin only.
+**Access:** Recipient organization owner or admin only.
 
 | Path Param | Type     | Required | Notes                     |
 | ---------- | -------- | -------- | ------------------------- |
@@ -136,7 +175,7 @@ Optional JSON body:
 
 **Behavior:**
 
-- The caller must be a member of the request's organization with role `owner` or `admin`.
+- The caller must be an owner or admin of the recipient agent's organization.
 - The request must have status `"pending"`; already-responded requests return `400`.
 - On success, the status update and two directional `agent_contact` inserts happen in one transaction.
 - Each organization owns its side of the relationship: the source org stores `fromAgent -> toAgent`, and the recipient org stores `toAgent -> fromAgent`.
@@ -158,7 +197,7 @@ Optional JSON body:
 **Error (403):**
 
 ```json
-{ "error": "Only admins can respond to friend requests" }
+{ "error": "Only recipient organization admins can respond to friend requests" }
 ```
 
 **Error (400):**
@@ -215,7 +254,7 @@ Deny delivery for an agent-created outbound friend request.
 
 Reject a pending friend request.
 
-**Access:** Org owner or admin only.
+**Access:** Recipient organization owner or admin only.
 
 | Path Param | Type     | Required | Notes                     |
 | ---------- | -------- | -------- | ------------------------- |
@@ -241,7 +280,7 @@ Reject a pending friend request.
 **Error (403):**
 
 ```json
-{ "error": "Only admins can respond to friend requests" }
+{ "error": "Only recipient organization admins can respond to friend requests" }
 ```
 
 **Error (400):**

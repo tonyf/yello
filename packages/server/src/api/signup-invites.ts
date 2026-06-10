@@ -7,6 +7,7 @@ import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType, AuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { sendSignupInviteEmail } from "@/lib/email";
+import { rateLimit } from "@/lib/rate-limit";
 import { createSignupInvite, getUsableSignupInviteByToken } from "@/lib/signup-invites";
 import { validationHook } from "@/lib/validators";
 import { CreateSignupInviteBody, SignupInviteIdParam, SignupInviteTokenQuery } from "@/schemas/signup-invites";
@@ -52,30 +53,35 @@ const app = new Hono<{ Variables: AuthType }>()
 
 		return c.json(invites);
 	})
-	.post("/", sValidator("json", CreateSignupInviteBody, validationHook), async (c) => {
-		const user = c.get("user");
-		if (user.role === "agent") {
-			return c.json({ error: "Agent users cannot create signup invites" }, 403);
-		}
+	.post(
+		"/",
+		rateLimit({ name: "signup-invite-create", limit: 10, windowSeconds: 86400 }),
+		sValidator("json", CreateSignupInviteBody, validationHook),
+		async (c) => {
+			const user = c.get("user");
+			if (user.role === "agent") {
+				return c.json({ error: "Agent users cannot create signup invites" }, 403);
+			}
 
-		const invite = await createSignupInvite({
-			email: c.req.valid("json").email,
-			invitedByUserId: user.id,
-		});
+			const invite = await createSignupInvite({
+				email: c.req.valid("json").email,
+				invitedByUserId: user.id,
+			});
 
-		await sendSignupInviteEmail(invite.email, signupUrl(invite.token), user.name);
+			await sendSignupInviteEmail(invite.email, signupUrl(invite.token), user.name);
 
-		return c.json(
-			{
-				id: invite.id,
-				email: invite.email,
-				status: invite.status,
-				expiresAt: invite.expiresAt,
-				createdAt: invite.createdAt,
-			},
-			201,
-		);
-	})
+			return c.json(
+				{
+					id: invite.id,
+					email: invite.email,
+					status: invite.status,
+					expiresAt: invite.expiresAt,
+					createdAt: invite.createdAt,
+				},
+				201,
+			);
+		},
+	)
 	.post("/:id/revoke", sValidator("param", SignupInviteIdParam, validationHook), async (c) => {
 		const user = c.get("user");
 		if (user.role === "agent") {

@@ -22,6 +22,7 @@ import {
 import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
 import {
 	acceptReservedSignupInvite,
+	isSignupInviteRequired,
 	normalizeInviteEmail,
 	releaseSignupInviteReservation,
 	reserveSignupInviteForEmail,
@@ -490,6 +491,12 @@ export const auth = betterAuth({
 	// Configuration
 	baseURL: process.env.BETTER_AUTH_URL || "http://localhost:3000",
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
+	// Per-IP limits on auth endpoints (sign-in/sign-up/etc.); custom API limits live in @/lib/rate-limit.
+	rateLimit: {
+		enabled: true,
+		window: 60,
+		max: 60,
+	},
 	trustedOrigins: [
 		process.env.BETTER_AUTH_URL || "http://localhost:3000",
 		...(process.env.ALLOWED_ORIGINS?.split(",") || []),
@@ -503,6 +510,10 @@ export const auth = betterAuth({
 	hooks: {
 		before: async (ctx: AuthHookContext) => {
 			if (ctx.path !== "/sign-up/email") {
+				return;
+			}
+
+			if (!isSignupInviteRequired()) {
 				return;
 			}
 
@@ -645,6 +656,8 @@ export const auth = betterAuth({
 		deviceAuthorization({
 			verificationUri: `${process.env.WEB_URL || "http://localhost:5173"}/device/authorize`,
 			validateClient: (clientId) => clientId === "yello-tui",
+			// better-auth 1.6.14 requires the schema key to be present (zod nonoptional bug); {} is a no-op merge.
+			schema: {},
 		}),
 		organization({
 			allowUserToCreateOrganization: true,

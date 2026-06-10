@@ -1,0 +1,42 @@
+/**
+ * Startup environment validation. Call from long-lived entrypoints (server, workers)
+ * so misconfigured deployments fail fast instead of erroring on first use.
+ */
+
+const REQUIRED_IN_PRODUCTION = [
+	"DATABASE_URL",
+	"BETTER_AUTH_SECRET",
+	"BETTER_AUTH_URL",
+	"S2_BASIN",
+	"S2_ACCESS_TOKEN",
+	"CHAT_MESSAGE_SIGNING_PRIVATE_JWK",
+] as const;
+
+const RECOMMENDED = [
+	"REDIS_URL",
+	"SECRETS_ENCRYPTION_KEY",
+	"TURBOPUFFER_API_KEY",
+	"OPENAI_API_KEY",
+	"RESEND_API_KEY",
+	"WEB_URL",
+] as const;
+
+export function validateEnv(options: { requireAll?: boolean } = {}) {
+	const requireAll = options.requireAll ?? process.env.NODE_ENV === "production";
+
+	const missingRequired = REQUIRED_IN_PRODUCTION.filter((name) => !process.env[name]);
+	const missingRecommended = RECOMMENDED.filter((name) => !process.env[name]);
+
+	if (missingRecommended.length > 0) {
+		console.warn(`[env] Missing optional configuration (degraded features): ${missingRecommended.join(", ")}`);
+	}
+
+	if (missingRequired.length === 0) {
+		return;
+	}
+
+	if (requireAll) {
+		throw new Error(`[env] Missing required environment variables: ${missingRequired.join(", ")}`);
+	}
+	console.warn(`[env] Missing environment variables (required in production): ${missingRequired.join(", ")}`);
+}

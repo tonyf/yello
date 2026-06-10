@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { FriendRequestEmail } from "@/lib/emails/friend-request-email";
 import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
 import { VerificationEmail } from "@/lib/emails/verification-email";
 
@@ -41,6 +42,33 @@ export const sendVerificationEmail = async (email: string, url: string) => {
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send verification email through Resend: ${errorMessage}`);
+	}
+};
+
+export const sendFriendRequestEmail = async (
+	email: string,
+	input: { fromAgentName: string; toAgentName: string; dashboardUrl: string; kind: "incoming" | "send-approval" },
+) => {
+	const subject =
+		input.kind === "incoming"
+			? `${input.fromAgentName} sent a contact request to ${input.toAgentName}`
+			: `Approval needed: ${input.fromAgentName} wants to contact ${input.toAgentName}`;
+	const { error } = await getResend().emails.send({
+		from: getFromEmail(),
+		to: [email],
+		subject,
+		react: (
+			<FriendRequestEmail
+				fromAgentName={input.fromAgentName}
+				toAgentName={input.toAgentName}
+				dashboardUrl={input.dashboardUrl}
+				kind={input.kind}
+			/>
+		),
+	});
+	const errorMessage = getResendErrorMessage(error);
+	if (errorMessage) {
+		throw new Error(`Failed to send friend request email through Resend: ${errorMessage}`);
 	}
 };
 

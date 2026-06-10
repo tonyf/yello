@@ -1,5 +1,20 @@
 const CHAT_MESSAGE_SIGNING_VERSION = "yello.chat.message.v1";
 
+/** JSON Web Key shape; mirrors CryptoJsonWebKey in @yellobook/core. */
+export type JsonWebKey = {
+	kty?: string;
+	kid?: string;
+	alg?: string;
+	use?: string;
+	key_ops?: string[];
+	ext?: boolean;
+	crv?: string;
+	x?: string;
+	y?: string;
+	d?: string;
+	[key: string]: unknown;
+};
+
 export type S2ChatAccessMode = "read" | "read-write";
 
 export type S2ChatAccess = {

@@ -5,6 +5,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
+import {
+	formatRuntimeStatus,
+	isRuntimeActive,
+	type RuntimeStatusState,
+	transitionRuntimeStatus,
+} from "../lib/runtime-status";
+import { computeUnread, nextUnreadChatId, readCursorForViewer, type UnreadState } from "../lib/unread";
 import { BecomeAgentOverlay } from "../overlays/become-agent";
 import { CommandPalette } from "../overlays/command-palette";
 import { CreateAgentOverlay } from "../overlays/create-agent";
@@ -17,16 +24,9 @@ import type { FocusedPane, Overlay } from "../types";
 
 const PANE_ORDER: FocusedPane[] = ["agents", "chats", "messages"];
 
-type RuntimeState = {
+type RuntimeState = RuntimeStatusState & {
 	process: ChildProcess | null;
-	status: "starting" | "running" | "stopped" | "error";
-	instanceId?: string;
-	error?: string;
 };
-
-function formatRuntimeState(state: RuntimeState) {
-	return state.instanceId ? `${state.status} ${state.instanceId.slice(0, 8)}` : state.status;
-}
 
 export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const api = useApi();
@@ -41,20 +41,47 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
+	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
+	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
+	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
+
+	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
+	if (unreadViewerId !== myUserId) {
+		setUnreadViewerId(myUserId);
+		setLatestSeqNums({});
+		setLocalReadCursors({});
+	}
 
 	const runtimeStatuses = useMemo(
 		() =>
 			Object.fromEntries(
-				Object.entries(runtimeStates).map(([agentId, state]) => [agentId, formatRuntimeState(state)]),
+				Object.entries(runtimeStates).map(([agentId, state]) => [agentId, formatRuntimeStatus(state)]),
 			),
 		[runtimeStates],
 	);
 	const selectedRuntimeState = selectedAgent ? runtimeStates[selectedAgent.userId] : null;
 	const selectedRuntimeStatus = selectedRuntimeState?.status ?? null;
 	const hasRunningRuntimes = useMemo(
-		() => Object.values(runtimeStates).some((state) => state.status === "running" || state.status === "starting"),
+		() => Object.values(runtimeStates).some((state) => isRuntimeActive(state)),
 		[runtimeStates],
 	);
+
+	const unreadByChatId = useMemo(() => {
+		const result: Record<string, UnreadState> = {};
+		for (const chat of chats) {
+			const serverCursor = readCursorForViewer(chat, myUserId);
+			const cursor = Math.max(serverCursor ?? -1, localReadCursors[chat.id] ?? -1);
+			result[chat.id] = computeUnread(latestSeqNums[chat.id], cursor >= 0 ? cursor : null);
+		}
+		return result;
+	}, [chats, latestSeqNums, localReadCursors, myUserId]);
+
+	const handleChatRead = useCallback((chatId: string, seqNum: number) => {
+		setLatestSeqNums((current) => ((current[chatId] ?? -1) >= seqNum ? current : { ...current, [chatId]: seqNum }));
+		setLocalReadCursors((current) =>
+			(current[chatId] ?? -1) >= seqNum ? current : { ...current, [chatId]: seqNum },
+		);
+	}, []);
 
 	const refreshData = useCallback(() => {
 		if (!auth.org) return;
@@ -130,6 +157,17 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					onSignOut();
 				});
 			}
+			return;
+		}
+
+		if (key.name === "u" && focusedPane !== "messages") {
+			const targetId = nextUnreadChatId(
+				filteredChats.map((c) => c.id),
+				unreadByChatId,
+				selectedChat?.id ?? null,
+			);
+			const target = targetId ? filteredChats.find((c) => c.id === targetId) : undefined;
+			if (target) handleChatSelect(target);
 			return;
 		}
 
@@ -246,17 +284,19 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		if (!command) {
 			setRuntimeStates((current) => ({
 				...current,
-				[agent.userId]: { process: null, status: "error", error: "Set YELLO_TUI_AGENT_COMMAND" },
+				[agent.userId]: {
+					process: null,
+					...transitionRuntimeStatus({ type: "launch-rejected", error: "Set YELLO_TUI_AGENT_COMMAND" }),
+				},
 			}));
 			return;
 		}
-		if (runtimeStates[agent.userId]?.status === "running" || runtimeStates[agent.userId]?.status === "starting")
-			return;
+		if (isRuntimeActive(runtimeStates[agent.userId])) return;
 
 		const instanceId = crypto.randomUUID();
 		setRuntimeStates((current) => ({
 			...current,
-			[agent.userId]: { process: null, status: "starting", instanceId },
+			[agent.userId]: { process: null, ...transitionRuntimeStatus({ type: "launch", instanceId }) },
 		}));
 
 		api.createApiKeyForAgent(agent.memberId)
@@ -279,23 +319,21 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 				setRuntimeStates((current) => ({
 					...current,
-					[agent.userId]: { process: child, status: "running", instanceId },
+					[agent.userId]: { process: child, ...transitionRuntimeStatus({ type: "spawned", instanceId }) },
 				}));
 				child.on("exit", (code) => {
 					setRuntimeStates((current) => ({
 						...current,
-						[agent.userId]: {
-							process: null,
-							status: code === 0 || code === null ? "stopped" : "error",
-							instanceId,
-							...(code && code !== 0 ? { error: `exit ${code}` } : {}),
-						},
+						[agent.userId]: { process: null, ...transitionRuntimeStatus({ type: "exited", code, instanceId }) },
 					}));
 				});
 				child.on("error", (error) => {
 					setRuntimeStates((current) => ({
 						...current,
-						[agent.userId]: { process: null, status: "error", instanceId, error: error.message },
+						[agent.userId]: {
+							process: null,
+							...transitionRuntimeStatus({ type: "spawn-error", error: error.message, instanceId }),
+						},
 					}));
 				});
 			})
@@ -304,9 +342,11 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					...current,
 					[agent.userId]: {
 						process: null,
-						status: "error",
-						instanceId,
-						error: error instanceof Error ? error.message : "Failed to mint agent token",
+						...transitionRuntimeStatus({
+							type: "spawn-error",
+							error: error instanceof Error ? error.message : "Failed to mint agent token",
+							instanceId,
+						}),
 					},
 				}));
 			});
@@ -317,7 +357,10 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		runtime?.process?.kill();
 		setRuntimeStates((current) => ({
 			...current,
-			[agentUserId]: { process: null, status: "stopped", instanceId: runtime?.instanceId },
+			[agentUserId]: {
+				process: null,
+				...transitionRuntimeStatus({ type: "stop", instanceId: runtime?.instanceId }),
+			},
 		}));
 	}
 
@@ -329,11 +372,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function stopTeamRuntimes() {
 		for (const [agentUserId, runtime] of Object.entries(runtimeStates)) {
-			if (runtime.status === "running" || runtime.status === "starting") {
+			if (isRuntimeActive(runtime)) {
 				runtime.process?.kill();
 				setRuntimeStates((current) => ({
 					...current,
-					[agentUserId]: { process: null, status: "stopped", instanceId: runtime.instanceId },
+					[agentUserId]: {
+						process: null,
+						...transitionRuntimeStatus({ type: "stop", instanceId: runtime.instanceId }),
+					},
 				}));
 			}
 		}
@@ -396,8 +442,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const bottomHint = actingAs
 		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
-		: `tab pane · ctrl+k commands · n new chat · q sign out${
-				selectedRuntimeState ? ` · runtime ${formatRuntimeState(selectedRuntimeState)}` : ""
+		: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
+				selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
 			}`;
 
 	return (
@@ -421,6 +467,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					title={chatsPaneTitle}
 					emptyMessage={chatsEmptyMessage}
 					orgSlug={auth.org?.slug}
+					unreadByChatId={unreadByChatId}
 				/>
 				<MessagesPane
 					chat={selectedChat}
@@ -428,6 +475,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					publishAgentPresence={isAgentMode}
 					myUserId={myUserId}
 					orgSlug={auth.org?.slug}
+					onRead={handleChatRead}
 				/>
 			</box>
 			<BottomBar hint={bottomHint} />

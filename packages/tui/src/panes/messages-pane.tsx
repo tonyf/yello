@@ -1,7 +1,5 @@
 import {
-	buildS2AppendPayload,
 	type Chat,
-	type ChatMessageRecordV1,
 	consumeS2SseText,
 	type S2Batch,
 	type S2ChatAccess,
@@ -13,6 +11,7 @@ import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-
 import { PaneHeader } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { formatAgentHandle } from "../lib/agent-handle";
+import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
 
 export function MessagesPane({
@@ -21,12 +20,14 @@ export function MessagesPane({
 	myUserId,
 	publishAgentPresence,
 	orgSlug,
+	onRead,
 }: {
 	chat: Chat | null;
 	focused: boolean;
 	myUserId: string;
 	publishAgentPresence: boolean;
 	orgSlug?: string | null;
+	onRead?: (chatId: string, seqNum: number) => void;
 }) {
 	const api = useApi();
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
@@ -36,6 +37,7 @@ export function MessagesPane({
 	const sendingRef = useRef(false);
 	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
 	const currentChatIdRef = useRef<string | null>(null);
+	const lastMarkedReadSeqRef = useRef<number | null>(null);
 
 	useEffect(() => {
 		if (!chat) {
@@ -49,6 +51,7 @@ export function MessagesPane({
 		if (chat.id === currentChatIdRef.current) return;
 
 		currentChatIdRef.current = chat.id;
+		lastMarkedReadSeqRef.current = null;
 		setMessages([]);
 		setAccess(null);
 		setLoading(true);
@@ -128,6 +131,19 @@ export function MessagesPane({
 		};
 	}, [access]);
 
+	// Viewing the chat marks it read: advance the server read cursor to the latest verified message
+	// (same cursor update the web messenger issues when scrolled to the end).
+	useEffect(() => {
+		if (!chat || chat.id !== currentChatIdRef.current) return;
+		// Messages from a previous chat can linger for one commit after switching; only count this chat's.
+		const latest = latestValidSeqNum(messages.filter((m) => m.chatId === chat.id));
+		if (latest === null) return;
+		if (lastMarkedReadSeqRef.current !== null && lastMarkedReadSeqRef.current >= latest) return;
+		lastMarkedReadSeqRef.current = latest;
+		api.updateChatReadCursor(chat.id, { lastReadSeqNum: latest }).catch(() => {});
+		onRead?.(chat.id, latest);
+	}, [chat, messages, api, onRead]);
+
 	useEffect(() => {
 		if (!chat || !access || !publishAgentPresence) return;
 
@@ -170,45 +186,7 @@ export function MessagesPane({
 
 		try {
 			const clientMessageId = crypto.randomUUID();
-			const sig = await api.signChatMessage(chat.id, {
-				clientMessageId,
-				content: trimmed,
-			});
-			const storedContent = sig.sanitizedContent.trim();
-
-			const record: ChatMessageRecordV1 = {
-				v: 1,
-				id: clientMessageId,
-				chatId: chat.id,
-				organizationId: chat.organizationId,
-				authorUserId: myUserId,
-				createdAt: sig.createdAt,
-				content: storedContent,
-				contentSha256: sig.contentSha256,
-				signature: {
-					kid: sig.kid,
-					alg: sig.alg,
-					value: sig.signature,
-				},
-			};
-
-			const payload = buildS2AppendPayload(record);
-			const appendUrl = `${access.endpoint}/v1/streams/${encodeURIComponent(access.stream)}/records`;
-
-			const res = await fetch(appendUrl, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${access.accessToken}`,
-				},
-				body: JSON.stringify(payload),
-			});
-
-			if (!res.ok) {
-				const body = await res.text();
-				throw new Error(`S2 append failed: ${res.status} ${body}`);
-			}
-
+			await api.sendChatMessage(chat.id, { content: trimmed, clientMessageId });
 			setComposerText("");
 		} catch {
 			// send failed -- user can retry

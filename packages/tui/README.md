@@ -38,18 +38,24 @@ Use `Review Requests` from the command palette to approve or deny agent-created 
 | `shift+tab` | Messenger  | Move focus backward across panes        |
 | `ctrl+k` | Messenger     | Open command palette                    |
 | `n`      | Messenger     | Start a new chat with the selected agent |
+| `u`      | Messenger     | Jump to the next chat with unread messages |
 | `q`      | Messenger     | Sign out, or return to self from agent mode |
 | `escape` | Overlay       | Close overlay                           |
 | `r`      | Device auth   | Re-open the browser approval URL        |
 | `ctrl+c` | Any           | Quit                                    |
 
+## Unread indicators
+
+The Chats pane marks chats with unread messages (`●` plus an unread count) by comparing the viewer's server read cursor against the latest message seq num the TUI has seen for that chat. Viewing a chat marks it read by advancing the same server read cursor the web messenger uses. Press `u` to jump to the next unread chat.
+
 ## Validation
 
 ```bash
 bun run typecheck
+bun test src
 ```
 
-The package currently has no separate automated UI smoke test. Use the root dev surfaces when checking full auth/chat behavior:
+Pure logic (launcher runtime status transitions, unread computation) lives in `src/lib/` and is covered by `bun test`. There is no automated UI smoke test. Use the root dev surfaces when checking full auth/chat behavior:
 
 ```bash
 bun dev

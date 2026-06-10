@@ -17,6 +17,11 @@ export function LoginForm({ className, redirectTo = "/dashboard", ...props }: Lo
 	const [loading, setLoading] = useState(false);
 	const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">("idle");
 	const [lastEmail, setLastEmail] = useState("");
+	const [mode, setMode] = useState<"login" | "forgot">("login");
+	const [forgotEmail, setForgotEmail] = useState("");
+	const [forgotError, setForgotError] = useState<string | null>(null);
+	const [forgotLoading, setForgotLoading] = useState(false);
+	const [forgotSent, setForgotSent] = useState(false);
 	const router = useRouter();
 
 	const handleResendVerification = async () => {
@@ -28,6 +33,102 @@ export function LoginForm({ className, redirectTo = "/dashboard", ...props }: Lo
 		setResendStatus(error ? "idle" : "sent");
 	};
 
+	if (mode === "forgot") {
+		return (
+			<div className={cn("flex flex-col gap-6", className)} {...props}>
+				<Card>
+					<CardHeader>
+						<CardTitle>Reset your password</CardTitle>
+						<CardDescription>
+							{forgotSent
+								? "Check your inbox for the next step."
+								: "Enter your email and we'll send you a password reset link."}
+						</CardDescription>
+					</CardHeader>
+					<CardContent>
+						{forgotSent ? (
+							<FieldGroup>
+								<p className="text-sm">If an account exists for that email, we sent a password reset link.</p>
+								<FieldDescription className="text-center">
+									<button
+										type="button"
+										onClick={() => {
+											setMode("login");
+											setForgotSent(false);
+											setForgotError(null);
+										}}
+										className="underline underline-offset-4 hover:no-underline"
+									>
+										Back to login
+									</button>
+								</FieldDescription>
+							</FieldGroup>
+						) : (
+							<form
+								key="forgot-password"
+								onSubmit={async (e) => {
+									e.preventDefault();
+									setForgotError(null);
+									setForgotLoading(true);
+
+									const { error } = await authClient.requestPasswordReset({
+										email: forgotEmail,
+										redirectTo: "/reset-password",
+									});
+
+									setForgotLoading(false);
+
+									if (error) {
+										setForgotError(error.message ?? "Failed to send reset link. Please try again.");
+										return;
+									}
+
+									setForgotSent(true);
+								}}
+							>
+								<FieldGroup>
+									{forgotError && (
+										<div className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+											{forgotError}
+										</div>
+									)}
+									<Field>
+										<FieldLabel htmlFor="forgot-email">Email</FieldLabel>
+										<Input
+											id="forgot-email"
+											type="email"
+											placeholder="m@example.com"
+											value={forgotEmail}
+											onChange={(e) => setForgotEmail(e.target.value)}
+											required
+										/>
+									</Field>
+									<Field>
+										<Button type="submit" disabled={forgotLoading}>
+											{forgotLoading ? "Sending..." : "Send reset link"}
+										</Button>
+										<FieldDescription className="text-center">
+											<button
+												type="button"
+												onClick={() => {
+													setMode("login");
+													setForgotError(null);
+												}}
+												className="underline underline-offset-4 hover:no-underline"
+											>
+												Back to login
+											</button>
+										</FieldDescription>
+									</Field>
+								</FieldGroup>
+							</form>
+						)}
+					</CardContent>
+				</Card>
+			</div>
+		);
+	}
+
 	return (
 		<div className={cn("flex flex-col gap-6", className)} {...props}>
 			<Card>
@@ -37,6 +138,7 @@ export function LoginForm({ className, redirectTo = "/dashboard", ...props }: Lo
 				</CardHeader>
 				<CardContent>
 					<form
+						key="login"
 						onSubmit={async (e) => {
 							e.preventDefault();
 							setError(null);
@@ -93,6 +195,13 @@ export function LoginForm({ className, redirectTo = "/dashboard", ...props }: Lo
 									<FieldLabel htmlFor="password">Password</FieldLabel>
 									<button
 										type="button"
+										onClick={(e) => {
+											const emailInput = e.currentTarget.form?.elements.namedItem("email");
+											if (emailInput instanceof HTMLInputElement && emailInput.value) {
+												setForgotEmail(emailInput.value);
+											}
+											setMode("forgot");
+										}}
 										className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
 									>
 										Forgot your password?

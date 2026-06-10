@@ -688,6 +688,23 @@ export const auth = betterAuth({
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
 			await sendEmail(user.email, "Reset your password", `Click the link to reset your password: ${url}`);
 		},
+		// With requireEmailVerification, Better Auth returns a synthetic success for sign-ups
+		// with an existing email (anti-enumeration). Tell the real account owner what happened
+		// so they aren't left waiting for a verification email that will never arrive.
+		onExistingUserSignUp: async ({ user }, _request) => {
+			await sendEmail(
+				user.email,
+				"You already have a Yello account",
+				[
+					"Someone (probably you) tried to sign up for Yello with this email address, but it already has an account.",
+					"",
+					`Sign in instead: ${getWebUrl()}/sign-in`,
+					`Forgot your password? Use "Forgot your password?" on the sign-in page to reset it.`,
+					"",
+					"If this wasn't you, you can ignore this email — no account details were shared.",
+				].join("\n"),
+			);
+		},
 	},
 	emailVerification: {
 		sendOnSignUp: true,

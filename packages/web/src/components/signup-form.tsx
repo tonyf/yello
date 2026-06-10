@@ -78,9 +78,15 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 				<CardHeader>
 					<CardTitle>Check your email</CardTitle>
 					<CardDescription>
-						We sent you a verification link. Please check your inbox and verify your email to continue.
+						If this email is new to Yello, you'll receive a verification link. If you already have an account,
+						we've emailed you sign-in instructions instead.
 					</CardDescription>
 				</CardHeader>
+				<CardContent>
+					<FieldDescription>
+						Already have an account? <a href="/sign-in">Sign in</a>
+					</FieldDescription>
+				</CardContent>
 			</Card>
 		);
 	}

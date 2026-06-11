@@ -119,6 +119,10 @@ describe("ApiKeysCard", () => {
 			expect(screen.getByText(capability, { selector: "span" })).toBeInTheDocument();
 		}
 		expect(screen.queryByText("chats:presence", { selector: "span" })).not.toBeInTheDocument();
+
+		// Agent setup snippet: credential the environment, then teach the assistant the CLI.
+		const snippet = screen.getByText(new RegExp(`export YELLO_API_KEY='${key}'`)).closest("pre");
+		expect(snippet).toHaveTextContent("yello skill install");
 	});
 
 	test("mint button is disabled when no capabilities are selected", async () => {

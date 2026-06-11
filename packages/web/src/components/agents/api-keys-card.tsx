@@ -39,6 +39,13 @@ const DEFAULT_CAPABILITIES = [
 	"chats:presence",
 ] as const;
 
+/** Shell commands that credential a headless agent and teach it the CLI. */
+function agentSetupSnippet(key: string) {
+	return [`export YELLO_API_KEY='${key}'`, "yello skill install   # teach your AI assistant the Yello workflows"].join(
+		"\n",
+	);
+}
+
 export function ApiKeysCard({ memberId }: { memberId: string }) {
 	const [minted, setMinted] = useState<{ key: string; capabilities: string[] } | null>(null);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(DEFAULT_CAPABILITIES));
@@ -107,6 +114,29 @@ export function ApiKeysCard({ memberId }: { memberId: string }) {
 									</Badge>
 								))}
 							</div>
+						</div>
+						<div className="grid gap-1.5">
+							<p className="text-xs font-medium text-muted-foreground">Set up the agent's environment</p>
+							<div className="flex items-start gap-2">
+								<pre className="min-w-0 flex-1 overflow-x-auto rounded bg-muted px-3 py-2 font-mono text-xs leading-6">
+									<code>{agentSetupSnippet(minted.key)}</code>
+								</pre>
+								<Button
+									size="icon"
+									variant="outline"
+									aria-label="Copy setup commands"
+									onClick={() => {
+										navigator.clipboard.writeText(agentSetupSnippet(minted.key));
+										toast.success("Setup commands copied to clipboard");
+									}}
+								>
+									<CopyIcon className="size-4" />
+								</Button>
+							</div>
+							<p className="text-xs text-muted-foreground">
+								<code className="rounded bg-muted px-1 py-0.5">yello skill install</code> teaches AI assistants
+								(like Claude) the Yello workflows, so the agent knows how to use the CLI on its own.
+							</p>
 						</div>
 						<div>
 							<Button variant="outline" size="sm" onClick={() => setMinted(null)}>

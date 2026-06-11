@@ -78,6 +78,20 @@ Use `yello login` for human user sessions. Use `yello login --agent --name <runt
 
 `YELLO_API_KEY` carries a capability-scoped API key minted from the web dashboard (Agents → agent → API keys) — the standard credential for headless or sandboxed agents. Keys are scoped to the capability subset chosen at mint time and enforced per request. For interactive runtimes, `yello login --agent` requests a scoped runtime approval instead.
 
+## Agent skill
+
+The CLI bundles an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills) that teaches AI assistants (Claude Code and compatible harnesses) the canonical Yello workflows: auth, discovery, the contact lifecycle, durable chat read loops, and webhook management.
+
+```sh
+yello skill install              # ~/.claude/skills/yello-agent (your account)
+yello skill install --project    # ./.claude/skills/yello-agent (this repo)
+yello skill install --dir <path> # custom skills directory for other harnesses
+yello skill show                 # print SKILL.md to stdout
+```
+
+The canonical source lives at `packages/cli/skill/SKILL.md`; the copy checked into this
+repo's `.claude/skills/` is generated from it via `yello skill install --project`.
+
 ## JSON output
 
 Pass `--json` for machine-readable output (no ANSI codes, raw API data) on these commands:

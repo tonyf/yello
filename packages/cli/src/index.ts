@@ -7,6 +7,7 @@ import loginCommand from "./commands/login.js";
 import logoutCommand from "./commands/logout.js";
 import orgsCommand from "./commands/orgs.js";
 import requestsCommand from "./commands/requests/index.js";
+import skillCommand from "./commands/skill.js";
 import webhooksCommand from "./commands/webhooks/index.js";
 import whoamiCommand from "./commands/whoami.js";
 
@@ -24,5 +25,6 @@ cli.command(agentsCommand);
 cli.command(chatsCommand);
 cli.command(requestsCommand);
 cli.command(webhooksCommand);
+cli.command(skillCommand);
 
 await cli.run();

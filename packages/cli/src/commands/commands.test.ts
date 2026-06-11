@@ -6,6 +6,7 @@ import loginCommand from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs";
 import requestsCommand from "./requests/index";
+import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
 import whoamiCommand from "./whoami";
 
@@ -61,6 +62,13 @@ describe("command registry", () => {
 	test("webhooks group registers its subcommands", () => {
 		expect(webhooksCommand.name).toBe("webhooks");
 		expect(subcommandNames(webhooksCommand)).toEqual(["create", "deliveries", "list", "revoke", "rotate-secret"]);
+	});
+
+	test("skill command registers with its flags", () => {
+		expect(skillCommand.name).toBe("skill");
+		expect(skillCommand.options?.project).toBeDefined();
+		expect(skillCommand.options?.dir).toBeDefined();
+		expect(typeof skillCommand.handler).toBe("function");
 	});
 
 	test("every group subcommand is runnable", () => {

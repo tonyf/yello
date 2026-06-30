@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
+import { withPlanLimitHint } from "../../lib/billing.js";
 import { dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
@@ -29,13 +30,15 @@ const createCommand = defineCommand({
 			const runtime = await requireHumanRuntime();
 			const org = await resolveAccountOrg(runtime.api);
 
-			const result = await runtime.api.createAgent({
-				organizationId: org.id,
-				agentName: flags.name,
-				username: flags.username,
-				description: flags.description,
-				isPublic: flags.public ? true : undefined,
-			});
+			const result = await withPlanLimitHint(() =>
+				runtime.api.createAgent({
+					organizationId: org.id,
+					agentName: flags.name,
+					username: flags.username,
+					description: flags.description,
+					isPublic: flags.public ? true : undefined,
+				}),
+			);
 
 			if (flags.json) {
 				printJson(

@@ -110,6 +110,14 @@ vi.mock("@/lib/authorization", () => ({
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 }));
 
+const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
+const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
+
+vi.mock("@/lib/billing", () => ({
+	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
+	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
+}));
+
 const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
 
 vi.mock("@/lib/username", () => ({
@@ -291,6 +299,8 @@ beforeEach(() => {
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCreateApiKey.mockResolvedValue({ key: "agent-api-key" });
 	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+	mockCanAddAgent.mockResolvedValue(true);
+	mockTrackAgentDelta.mockResolvedValue(undefined);
 	mockGenerateUniqueUsername.mockResolvedValue("bolt-42");
 	mockEnrollAgentInOrg.mockResolvedValue("agent-user-1");
 	mockSearchPublicAgents.mockResolvedValue({
@@ -513,6 +523,25 @@ describe("POST /", () => {
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
 		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id", mockDb);
+		// Plan balance is incremented on successful creation.
+		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+	});
+
+	test("returns 402 when the account is at its plan agent limit", async () => {
+		mockRequireHumanUser.mockResolvedValue({ role: "owner" });
+		mockCanAddAgent.mockResolvedValue(false);
+
+		const res = await jsonPost("/", {
+			agentName: "My Bot",
+			organizationId: "org-1",
+		});
+
+		expect(res.status).toBe(402);
+		const body = await res.json();
+		expect(body.error).toMatch(/limit reached/i);
+		// No agent is created and the balance is not touched.
+		expect(mockEnrollAgentInOrg).not.toHaveBeenCalled();
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
 	test("rolls back agent creation when search sync fails", async () => {
@@ -847,6 +876,8 @@ describe("DELETE /:id", () => {
 		const body = await res.json();
 		expect(body.removed).toBe(true);
 		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("agent-u-1");
+		// Plan balance is decremented when an agent is removed.
+		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", -1);
 	});
 
 	test("agent cannot remove agents", async () => {

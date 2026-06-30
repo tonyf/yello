@@ -17,6 +17,7 @@ let dbOps: { method: string; args: unknown[] }[] = [];
 
 const mockRequireOrgAdmin = vi.hoisted(() => vi.fn());
 const mockAgentSessionHasCapability = vi.hoisted(() => vi.fn());
+const mockHasWebhooks = vi.hoisted(() => vi.fn());
 
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
@@ -105,6 +106,10 @@ vi.mock("@/lib/authorization", () => ({
 	requireOrgAdmin: mockRequireOrgAdmin,
 }));
 
+vi.mock("@/lib/billing", () => ({
+	hasWebhooks: mockHasWebhooks,
+}));
+
 vi.mock("@/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
@@ -170,6 +175,7 @@ beforeEach(() => {
 	currentAgentSession = null;
 	mockRequireOrgAdmin.mockResolvedValue({ id: "membership-1", role: "admin" });
 	mockAgentSessionHasCapability.mockReturnValue(true);
+	mockHasWebhooks.mockResolvedValue(true);
 });
 
 describe("webhook endpoint registry", () => {
@@ -219,6 +225,29 @@ describe("webhook endpoint registry", () => {
 		expect(body.signingSecret).toEqual(expect.any(String));
 		expect(body.signingSecret.length).toBeGreaterThan(20);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
+	});
+
+	test("returns 402 when the plan does not include webhooks", async () => {
+		mockHasWebhooks.mockResolvedValue(false);
+		pushDbResult([
+			{
+				memberId: "member-agent-1",
+				organizationId: "org-1",
+				userId: "agent-1",
+				memberRole: "agent",
+				userRole: "agent",
+				name: "Agent One",
+			},
+		]);
+
+		const res = await jsonPost("/", {
+			memberId: "member-agent-1",
+			url: "https://agent.example.com/yello",
+		});
+
+		expect(res.status).toBe(402);
+		expect((await res.json()).error).toMatch(/Pro or Team plan/i);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
 	test("rejects webhook endpoints that target internal hosts", async () => {

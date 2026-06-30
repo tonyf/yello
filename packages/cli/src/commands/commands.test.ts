@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
+import billingCommand from "./billing";
 import chatsCommand from "./chats/index";
 import contactsCommand from "./contacts/index";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
@@ -22,8 +23,8 @@ function subcommand(group: Command, name: string) {
 
 describe("command registry", () => {
 	test("top-level commands keep their names and are runnable", () => {
-		const commands = [loginCommand, logoutCommand, whoamiCommand];
-		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami"]);
+		const commands = [loginCommand, logoutCommand, whoamiCommand, billingCommand];
+		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "billing"]);
 		for (const command of commands) {
 			expect(typeof command.handler).toBe("function");
 		}

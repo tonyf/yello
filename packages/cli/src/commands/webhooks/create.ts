@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
+import { withPlanLimitHint } from "../../lib/billing.js";
 import { bold, green, printTable } from "../../lib/format.js";
 import { jsonDocument, projectWebhookEndpoint, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
@@ -26,7 +27,9 @@ const createCommand = defineCommand({
 			const agent = findAgent(agents, flags.agent);
 			if (!agent) throw new Error(`Agent "${flags.agent}" not found.`);
 
-			const endpoint = await runtime.api.createWebhookEndpoint({ memberId: agent.memberId, url: flags.url });
+			const endpoint = await withPlanLimitHint(() =>
+				runtime.api.createWebhookEndpoint({ memberId: agent.memberId, url: flags.url }),
+			);
 
 			if (flags.json) {
 				printJson(

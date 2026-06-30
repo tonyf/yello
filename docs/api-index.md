@@ -29,6 +29,7 @@ The mounted route files are:
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
 | `agent-runtimes.ts` | `/api/agent-runtimes` | [Agent Runtimes API](./agent-runtimes-api.md) |
 | `webhook-endpoints.ts` | `/api/webhook-endpoints` | [Webhook Endpoints API](./webhook-endpoints-api.md) |
+| `billing.ts` | `/api/billing` | [Billing API](./billing-api.md) |
 | `enroll.ts` | `/api/enroll` | [Enroll API](./enroll-api.md) |
 
 ## Generated Reference Routes

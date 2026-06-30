@@ -19,6 +19,10 @@ const RECOMMENDED = [
 	"OPENAI_API_KEY",
 	"RESEND_API_KEY",
 	"WEB_URL",
+	// Billing (Autumn over Stripe). Without it, plan gates fail open (everything
+	// allowed) so dev/self-host runs unbilled. Promote to REQUIRED_IN_PRODUCTION
+	// once billing is live.
+	"AUTUMN_SECRET_KEY",
 ] as const;
 
 export function validateEnv(options: { requireAll?: boolean } = {}) {

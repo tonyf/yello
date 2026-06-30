@@ -238,6 +238,20 @@ export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 
 export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 
+/** Billing summary returned by `GET /api/billing/summary`. Mirrors the server's
+ *  `BillingSummary` and is readable by any authenticated human (including
+ *  collaborators), unlike the owner/admin-gated Autumn customer endpoints. */
+export type BillingSummary = {
+	organizationId: string;
+	/** Whether billing is configured; false ⇒ all limits are unlimited. */
+	enabled: boolean;
+	/** False when configured but the live Autumn read failed ⇒ show "unavailable". */
+	available: boolean;
+	plan: { id: string; name: string | null } | null;
+	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
+	webhooks: boolean;
+};
+
 export async function fetchGeneratedUsername(): Promise<string> {
 	const res = await fetch(`${SERVER}/api/users/generate-username`, {
 		credentials: "include",

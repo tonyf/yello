@@ -14,10 +14,12 @@
 		"format": "biome format --write --fix",
 		"lint": "biome lint --write",
 		"test": "vitest run",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
 	"dependencies": {
 		"@better-auth/agent-auth": "^0.4.5",
+		"autumn-js": "^1.2.31",
 		"@better-auth/api-key": "1.6.14",
 		"@better-auth/core": "1.6.14",
 		"@better-auth/infra": "^0.2.6",
@@ -44,6 +46,7 @@
 		"@types/bun": "latest",
 		"@types/pg": "^8.20.0",
 		"@types/react": "^19.2.14",
+		"atmn": "^1.1.10",
 		"drizzle-kit": "^0.31.10",
 		"vitest": "3"
 	}

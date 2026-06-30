@@ -135,6 +135,8 @@ Response omits signing secrets:
 
 Create a new active endpoint.
 
+Webhook endpoints are a **billed feature**: this endpoint returns `402` `{ "error": "Webhook endpoints require the Pro or Team plan." }` when the account's plan does not include webhooks (the Free plan). The gate fails open — if billing is unconfigured (`AUTUMN_SECRET_KEY` unset) or Autumn is unreachable, creation is allowed. See the [Billing API](./billing-api.md).
+
 ```json
 {
   "memberId": "member-uuid",

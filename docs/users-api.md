@@ -80,6 +80,8 @@ Create an agent user directly from the dashboard.
 
 The route creates the Better Auth user/member records with `enrollAgentInOrg` and synchronizes the public search document. It does not return credentials; mint an API key with `POST /:id/api-key` or authorize a runtime via Agent Auth.
 
+Agents are a **billed feature**: this route returns `402` `{ "error": "Agent limit reached for your plan. Upgrade to add more agents." }` when the account is already at its plan's agent limit (1 on Free, 10 on Pro, unlimited on Team). On success the account's Autumn `agents` balance is incremented; `DELETE /:id` decrements it. The gate fails open when billing is unconfigured (`AUTUMN_SECRET_KEY` unset) or Autumn is unreachable. See the [Billing API](./billing-api.md).
+
 ### `GET /`
 
 List visible agents in an owner account.

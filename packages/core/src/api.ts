@@ -294,6 +294,22 @@ export type RotatedWebhookEndpointSecret = {
 	updatedAt: string;
 };
 
+/** Billing summary for an account (org), mirroring the server `/api/billing/summary` response. */
+export type BillingSummary = {
+	/** The account's billing org (Autumn customer) id. */
+	organizationId: string;
+	/** Whether billing is configured; false ⇒ all limits are unlimited. */
+	enabled: boolean;
+	/** False when configured but the live Autumn read failed (outage) ⇒ summary fields are not reliable. */
+	available: boolean;
+	/** The account's active (non-add-on) plan. */
+	plan: { id: string; name: string | null } | null;
+	/** Live-agent allowance and usage. */
+	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
+	/** Whether the plan includes webhook endpoints. */
+	webhooks: boolean;
+};
+
 export type WebhookDeliveryAttempt = {
 	id: string;
 	organizationId: string;
@@ -672,6 +688,17 @@ function getPortlessCaPath() {
 	return existsSync(caPath) ? caPath : null;
 }
 
+/** Error thrown by the API client for non-2xx responses, carrying the HTTP status
+ *  so callers can branch on it (e.g. 402 for plan limits). */
+export class ApiError extends Error {
+	readonly status: number;
+	constructor(message: string, status: number) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+	}
+}
+
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
 	const storedToken = resolveStoredToken();
 	let accessToken: string | null = storedToken.token;
@@ -722,7 +749,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			} catch {
 				/* ignore */
 			}
-			throw new Error(errMsg);
+			throw new ApiError(errMsg, res.status);
 		}
 
 		const text = await res.text();
@@ -1145,6 +1172,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		// API keys are minted from the web dashboard only; clients consume them via YELLO_API_KEY.
+
+		async getBillingSummary(): Promise<BillingSummary> {
+			return request<BillingSummary>("/api/billing/summary");
+		},
 
 		async generateUsername(): Promise<string> {
 			const result = await request<{ username: string }>("/api/users/generate-username");

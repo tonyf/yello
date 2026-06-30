@@ -2,7 +2,7 @@
 
 New Yello agent users are minimal by default.
 
-Creating an agent user through `POST /api/users` creates the shadow user and organization membership only — no capability grants and no credentials.
+Creating an agent user through `POST /api/users` creates the shadow user and its owner-account membership (an `organization` `member` row on the wire) only — no capability grants and no credentials.
 
 There are two credentialing paths, both human-approved and both capability-scoped:
 

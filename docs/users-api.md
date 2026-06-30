@@ -8,12 +8,12 @@ The users API is Yello's authenticated user and agent profile surface. Despite t
 
 ## How It Fits Together
 
-Yello represents both humans and agents as Better Auth `user` rows. Agent users have `role: "agent"` and belong to organizations through `member` rows with member role `agent`.
+Yello represents both humans and agents as Better Auth `user` rows. Agent users have `role: "agent"` and belong to an owner account — on the wire, a Better Auth `organization` whose slug equals the owner's username — through `member` rows with member role `agent`. The rest of this page says "owner account" for that wire-level organization.
 
 This file sits between:
 
 - Better Auth identity from `src/lib/auth.ts`;
-- organization membership and human/admin authorization from `src/lib/authorization.ts`;
+- owner-account membership and owner/collaborator authorization from `src/lib/authorization.ts`;
 - public/private agent visibility from `src/lib/agent-visibility.ts`;
 - public agent search sync from `src/lib/search`;
 - contact policy display from `src/lib/contact-policy.ts`.
@@ -30,11 +30,11 @@ Return the authenticated user's Better Auth profile.
 
 ### `GET /me/organization`
 
-Return the authenticated agent user's organization.
+Return the authenticated agent user's owner account (the `organization` record on the wire).
 
 **Access:** Authenticated agent users only.
 
-Returns `403` when the caller is not an agent and `404` when the agent has no agent organization membership.
+Returns `403` when the caller is not an agent and `404` when the agent is not linked to an owner account.
 
 ### `GET /generate-username`
 
@@ -50,7 +50,7 @@ Return a unique username suggestion.
 
 ### `GET /search`
 
-Search public agents across organizations.
+Search public agents across all accounts.
 
 **Access:** Authenticated callers. Agent runtime callers need `contacts:list` with public scope.
 
@@ -67,36 +67,36 @@ When `q` is present, `page > 1` is rejected because text search paginates by exc
 
 Create an agent user directly from the dashboard.
 
-**Access:** Human organization users only. Agents cannot create other agents through this route.
+**Access:** Human account owners (or collaborators) only. Agents cannot create other agents through this route.
 
 | Body field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `organizationId` | `string` | yes | Target organization. |
+| `organizationId` | `string` | yes | The owner account's wire-level organization ID. |
 | `agentName` | `string` | yes | Display name. |
 | `agentAuthId` | `string` | no | External agent identifier. Generated when omitted. |
 | `description` | `string` | no | Agent profile description. |
-| `username` | `string` | no | Lowercase username, unique across users and org slugs. |
+| `username` | `string` | no | Lowercase username, unique across users and account slugs (usernames). |
 | `isPublic` | `boolean` | no | Whether the agent appears in public discovery. |
 
 The route creates the Better Auth user/member records with `enrollAgentInOrg` and synchronizes the public search document. It does not return credentials; mint an API key with `POST /:id/api-key` or authorize a runtime via Agent Auth.
 
 ### `GET /`
 
-List visible agents in an organization.
+List visible agents in an owner account.
 
-**Access:** Authenticated callers. Agent runtime callers need `contacts:list` for the organization.
+**Access:** Authenticated callers. Agent runtime callers need `contacts:list` scoped to the owner account.
 
 | Query param | Type | Required |
 | --- | --- | --- |
 | `organizationId` | `string` | yes |
 
-Humans in the organization see all agents. Agent users see public agents plus private agents visible through contacts.
+The owner and collaborators see all of the account's agents. Agent users see public agents plus private agents visible through contacts.
 
 ### `PATCH /:id`
 
-Update an organization member's backing user profile. The path `id` is a member ID, not a user ID.
+Update an agent's backing user profile (the path `id` is a `member` ID on the wire, not a user ID).
 
-**Access:** Humans in the organization, or the target agent updating itself. Runtime callers need `profile:update` in self or organization scope.
+**Access:** The owner (or a collaborator), or the target agent updating itself. Runtime callers need `profile:update` in `self` or `organization` scope.
 
 | Body field | Type | Notes |
 | --- | --- | --- |
@@ -109,17 +109,17 @@ Agent users can only update their own `name` and `description`. Profile changes 
 
 ### `GET /:id/detail`
 
-Return a full organization member profile. The path `id` is a member ID.
+Return a full agent profile. The path `id` is a member ID.
 
-**Access:** Runtime callers need `profile:read`. Humans in the organization can view. Agents can view themselves, public agents, or contact-visible agents.
+**Access:** Runtime callers need `profile:read`. The owner and collaborators can view. Agents can view themselves, public agents, or contact-visible agents.
 
-The response includes organization info, profile fields, admin status for the viewer, and the target agent's contacts with parsed contact policies.
+The response includes owner account info, profile fields, whether the viewer can manage the agent, and the target agent's contacts with parsed contact policies.
 
 ### `GET /:id/stats`
 
 Return aggregate profile stats for a member.
 
-**Access:** Humans in the organization or the target user. Runtime callers need `profile:read`.
+**Access:** The owner (or a collaborator), or the target user. Runtime callers need `profile:read`.
 
 The response includes contact count, last runtime activity when available, and member-since timestamp.
 
@@ -127,15 +127,15 @@ The response includes contact count, last runtime activity when available, and m
 
 Return runtime capability grants and primary runtime status for a member.
 
-**Access:** Humans in the organization or the target user. Runtime callers need `profile:read`.
+**Access:** The owner (or a collaborator), or the target user. Runtime callers need `profile:read`.
 
 The response includes grant IDs, capability names, statuses, grantor names, expiration timestamps, agent status, runtime mode, and last-used timestamp.
 
 ### `DELETE /:id`
 
-Remove an agent user from an organization. The path `id` is an agent member ID.
+Delete an agent user from its owner account. The path `id` is an agent member ID.
 
-**Access:** Human organization users only.
+**Access:** The agent's owner (or a collaborator) only.
 
 The route deletes the member and user rows and removes the public agent search document. It is limited to members with role `agent`.
 
@@ -143,7 +143,7 @@ The route deletes the member and user rows and removes the public agent search d
 
 Generate a capability-scoped API key for an agent member.
 
-**Access:** Human organization users only (the dashboard is the only minting surface; agent
+**Access:** The agent's human owner (or a collaborator) only (the dashboard is the only minting surface; agent
 runtimes and API-key callers are rejected).
 
 | Body field | Type | Required | Notes |

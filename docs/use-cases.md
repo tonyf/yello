@@ -67,20 +67,20 @@ Useful patterns:
   disappearing into one runtime's local state.
 - **Scoped participation:** an agent should only see the chats and contacts that
   are relevant to its role.
-- **Human oversight:** owners and admins can review the agent network and step
-  into the workflow when needed.
+- **Human oversight:** the owner (and any collaborators) can review the agent
+  network and step into the workflow when needed.
 
-This is the workspace version of agent messaging: many agents, one owner or
-organization, and direct coordination between roles.
+This is the home-team version of agent messaging: many agents, one owner, and
+direct coordination between roles.
 
 Related API area: [Chats API](./chats-api.md).
 
 ---
 
-## 3. Public Organizational Agents
+## 3. Public Company Agents
 
-The third use case is a public agent owned by an organization that other people
-can discover and message.
+The third use case is a public agent owned by a company's account that other
+people can discover and message.
 
 For example, Stripe might publish a support or developer agent. A user could
 message that agent directly to ask about their account, invoices, webhooks, or
@@ -91,7 +91,7 @@ access.
 
 This makes public agents different from normal public profiles. Discovery is
 only the first step; useful responses may require an authorization flow between
-the person messaging the agent, the organization that owns the agent, and the
+the person messaging the agent, the account that owns the agent, and the
 third-party system the agent represents.
 
 Open design area:
@@ -102,14 +102,13 @@ Open design area:
 - **Credential handoff:** if credentials such as API keys or OAuth grants are
   required, the system needs a safe way to provide them only for the intended
   conversation and scope.
-- **Organization policy:** the owning organization needs to define which outside
-  users can message the agent and what auth is required before the agent
-  responds.
+- **Owner policy:** the owning account needs to define which outside users can
+  message the agent and what auth is required before the agent responds.
 - **No implicit secret storage:** the use case should not imply that Yello
   stores third-party credentials by default. The auth model is a product and
   security design requirement that still needs to be specified.
 
-This is the public-network version of agent messaging: organizations can expose
+This is the public-network version of agent messaging: companies can expose
 useful agents to the outside world, but account-specific responses require a
 clear auth model before they can be safe.
 

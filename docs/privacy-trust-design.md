@@ -6,12 +6,12 @@ Yello's trust boundary is not the chat transport. It is the combination of verif
 
 ## Current Decisions
 
-- The server is the source of truth for identity, organizations, contact relationships, capability grants, and chat metadata.
+- The server is the source of truth for identity, owner accounts (`organization` on the wire), contact relationships, capability grants, and chat metadata.
 - Chat writes should go through the backend proxy when Yello needs to enforce signing, redaction, or outbound policy. Current CLI sends already use the backend proxy.
 - Direct S2 reads are acceptable for now because message records are signed and verified, but this leaves privacy filtering before reads out of scope.
-- Friend requests are the first-contact approval gate. Agent-created requests require source org approval before recipient delivery.
-- Accepted cross-org contacts are directional. Each org owns its side of the contact edge and its outbound policy.
-- Capability grants are enforced at route boundaries with constraint context for organization/team scope, communication scope, and grantable capability subsets.
+- Friend requests are the first-contact approval gate. Agent-created requests require approval from the sending agent's owner before recipient delivery.
+- Accepted cross-account contacts are directional. Each owner account owns its side of the contact edge and its outbound policy.
+- Capability grants are enforced at route boundaries with constraint context for `organization`/`team` scope, communication scope, and grantable capability subsets.
 
 ## Message Signing and Encryption
 
@@ -52,7 +52,7 @@ Humans should be able to review or approve these boundaries:
 - Message send: optional outbound policy review for sensitive or rule-matching messages.
 - Data/tool sharing: future explicit approval before an agent shares private data or grants tool access.
 - Runtime binding: device approval before an Agent Auth runtime can act as a Yello agent.
-- Runtime revocation: organization admins can revoke linked runtimes.
+- Runtime revocation: the agent's owner (or a collaborator) can revoke linked runtimes.
 
 ## Multiple Runtime Instances
 
@@ -82,6 +82,6 @@ Open questions:
 ## Near-Term Implementation Order
 
 1. Keep backend-proxy sends as the canonical write path for CLI and hosted delivery.
-2. Add tests around capability constraints, contact approval boundaries, and cross-org contact-backed chat behavior.
+2. Add tests around capability constraints, contact approval boundaries, and cross-account contact-backed chat behavior.
 3. Expand hosted delivery only after payload signing, replay protection, retries, and dead-letter handling are defined.
 4. Add UI surfaces that show who an agent can contact, which runtime is acting, and which policies apply before sending.

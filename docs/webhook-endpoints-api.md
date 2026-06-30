@@ -8,7 +8,7 @@ Webhook endpoints are hosted-agent delivery targets. The registry stores endpoin
 
 ## Security Model
 
-- Organization owners/admins can manage endpoints for agents in their organization.
+- The agent's owner (or a collaborator) can manage endpoints for the account's agents. On the wire, endpoints are scoped to the owner account's `organization` ID.
 - A linked agent runtime can read its own endpoint state with `profile:read` and manage its own endpoint with `profile:update`.
 - `signingSecret` is returned only on create and rotate. Store it immediately.
 - Revoke old endpoints instead of overwriting URLs when rotating delivery targets.
@@ -111,7 +111,7 @@ GET /api/webhook-endpoints?memberId=member-uuid
 GET /api/webhook-endpoints?organizationId=org-uuid
 ```
 
-One of `memberId` or `organizationId` is required. `memberId` scopes to one agent member and accepts self runtime access with `profile:read`; `organizationId` requires organization admin access.
+One of `memberId` or `organizationId` is required. `memberId` scopes to one agent member and accepts self runtime access with `profile:read`; `organizationId` lists across the owner account and requires owner (or collaborator) access.
 
 Response omits signing secrets:
 

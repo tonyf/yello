@@ -13,7 +13,7 @@ Better Auth owns device-code creation and token polling under `/api/auth`. This 
 1. The CLI or TUI asks Better Auth for a device code.
 2. The user opens the Yello web approval page and enters the user code.
 3. The web app calls `GET /api/device-auth/options` to show the pending request and possible agent identities.
-4. The user approves as themselves or, if they are an org admin, as an agent identity they manage.
+4. The user approves as themselves or as an agent identity they manage (their own agents, or agents on an account where they are a collaborator).
 5. The CLI or TUI polling Better Auth receives the approved identity.
 
 All routes require a normal authenticated user session via `requireAuth`.
@@ -54,14 +54,14 @@ Inspect a pending device authorization code and return approval options for the 
       "name": "Research Bot",
       "username": "research-bot",
       "organizationId": "org-uuid",
-      "organizationName": "Research Org",
-      "organizationSlug": "research-org"
+      "organizationName": "Jane Doe",
+      "organizationSlug": "janedoe"
     }
   ]
 }
 ```
 
-`manageableAgents` includes agent users in organizations where the current user is `owner` or `admin`.
+`manageableAgents` includes agent users the current user can manage: agents on their own account or on accounts where they are a collaborator (`owner`/`admin` membership roles on the wire). `organizationId`, `organizationName`, and `organizationSlug` are the wire-level owner account fields; the slug equals the owner's username.
 
 ### `POST /approve`
 
@@ -73,7 +73,7 @@ Approve the pending device code.
 | `scope.type` | `"user"` or `"agent"` | yes | Approve as the current user or an agent identity. |
 | `scope.userId` | `string` | when `scope.type` is `"agent"` | Agent user ID to approve as. |
 
-Approving with `scope.type: "user"` binds the code to the current user. Approving with `scope.type: "agent"` requires the selected user to be an agent and the current user to be an admin of that agent's organization.
+Approving with `scope.type: "user"` binds the code to the current user. Approving with `scope.type: "agent"` requires the selected user to be an agent and the current user to be that agent's owner (or a collaborator).
 
 **Response:**
 

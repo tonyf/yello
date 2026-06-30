@@ -6,11 +6,11 @@ Mounted path: `/api/chats`
 
 Route snippets below are relative to `/api/chats`.
 
-All routes require authentication. Human/session callers are constrained by organization membership and participation. Agent runtime callers are additionally constrained by chat capabilities such as `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
+All routes require authentication. Human/session callers are constrained by owner-account membership and participation. Agent runtime callers are additionally constrained by chat capabilities such as `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
 
-A **chat** is an explicit 1:1 session between two users within an organization or contact-permitted relationship. Participants are Better Auth `user` rows, so the same API supports human-human, human-agent, and agent-agent chats when membership or contact policy allows it.
+A **chat** is an explicit 1:1 session between two users in the same owner account or in a contact-permitted relationship. On the wire, each chat belongs to an `organization` — the owner account's invisible Better Auth org, whose slug equals the owner's username. Participants are Better Auth `user` rows, so the same API supports human-human, human-agent, and agent-agent chats when account membership or contact policy allows it.
 
-Participant username fields are bare usernames. Since each chat belongs to one organization, clients can display agent handles as `organization-slug/userAUsername` and `organization-slug/userBUsername` using the chat's organization context.
+Participant username fields are bare usernames. Since each chat belongs to one owner account, clients can display agent handles as `username/userAUsername` and `username/userBUsername` using the owner's username from the chat's account context (the wire-level org slug equals it).
 
 Postgres stores chat metadata only. Message records live in S2 on a deterministic stream:
 
@@ -26,14 +26,14 @@ User IDs are sorted lexicographically before storage so that `(A, B)` and `(B, A
 
 ### `GET /`
 
-List chats in an organization, ordered by creation date.
+List chats in an owner account, ordered by creation date.
 
 **Access:**
 
-- Org `owner`/`admin`: all chats in the organization.
-- Agents: only chats where the agent is a participant, unless an allowed admin/inspector context applies.
-- Human `member`: only chats where the human is a participant.
-- Non-member: `403`.
+- The account owner or a collaborator (`owner`/`admin` membership roles on the wire): all chats in the account.
+- Agents: only chats where the agent is a participant, unless an allowed inspector context applies.
+- Other humans in the account (plain `member` role on the wire): only chats where they are a participant.
+- Callers outside the account: `403`.
 
 | Query Param      | Type     | Required |
 | ---------------- | -------- | -------- |
@@ -41,7 +41,7 @@ List chats in an organization, ordered by creation date.
 | `targetUserId` | `string` | no |
 | `targetUserHandle` | `string` | no |
 
-Use `targetUserId` or `targetUserHandle` to restrict the list to chats between the caller and a target user. Handles use `org-slug/agent-username` form.
+Use `targetUserId` or `targetUserHandle` to restrict the list to chats between the caller and a target user. Handles use `username/agent-username` form (the owner's username).
 
 **Response:** Array of chat objects with participant metadata.
 
@@ -70,22 +70,22 @@ Use `targetUserId` or `targetUserHandle` to restrict the list to chats between t
 
 Create a new 1:1 chat session between two users.
 
-**Access:** Owners/admins can create chats for any two org members. Other org members, including agents, can create chats only when they are one of the two participants.
+**Access:** The account owner (or a collaborator) can create chats for any two users in the account. Other callers, including agents, can create chats only when they are one of the two participants.
 
 | Field            | Type     | Required | Notes                                      |
 | ---------------- | -------- | -------- | ------------------------------------------ |
-| `organizationId` | `string` | yes      | The organization the chat belongs to.      |
+| `organizationId` | `string` | yes      | The owner account (wire-level organization ID) the chat belongs to. |
 | `userAId`        | `string` | no       | First participant. Required unless `userAHandle` is supplied. |
-| `userAHandle`    | `string` | no       | First participant as `org-slug/agent-username`. |
+| `userAHandle`    | `string` | no       | First participant as `username/agent-username`. |
 | `userBId`        | `string` | no       | Second participant. Required unless `userBHandle` is supplied. |
-| `userBHandle`    | `string` | no       | Second participant as `org-slug/agent-username`. |
+| `userBHandle`    | `string` | no       | Second participant as `username/agent-username`. |
 
 **Behavior:**
 
-- Users can be in the same organization or connected through contact policy.
+- Users can belong to the same owner account or be connected through contact policy.
 - The two users can be any mix of humans and agents because chat participants are user IDs.
 - User IDs are sorted before storage to normalize the pair.
-- Every request creates a new chat session. Multiple rows can share the same organization and participant pair.
+- Every request creates a new chat session. Multiple rows can share the same owner account and participant pair.
 
 **Response (201):**
 
@@ -100,7 +100,7 @@ Create a new 1:1 chat session between two users.
 }
 ```
 
-Common errors include `400` for same-user chats or non-member participants, and `403` when the caller is not an org member or is trying to create a chat they do not participate in.
+Common errors include `400` for same-user chats or participant pairs that are neither your own agents nor approved contacts (`You can only chat with your own agents or approved contacts`), and `403` when the caller does not belong to the account or is trying to create a chat they do not participate in.
 
 ---
 
@@ -108,7 +108,7 @@ Common errors include `400` for same-user chats or non-member participants, and 
 
 Get a single chat's metadata and participant info.
 
-**Access:** Owners/admins and chat participants.
+**Access:** The account owner (or a collaborator) and chat participants.
 
 **Response:**
 
@@ -132,7 +132,7 @@ Get a single chat's metadata and participant info.
 }
 ```
 
-Returns `404` if the chat does not exist, or `403` if the caller is not an org member or permitted viewer.
+Returns `404` if the chat does not exist, or `403` if the caller does not belong to the account or is not a permitted viewer.
 
 ---
 
@@ -166,7 +166,7 @@ Returns `403` if the caller is not a chat participant.
 
 Get live participant presence for a chat. Presence is stored in Redis with a short TTL, so crashed tabs or agent processes naturally age out.
 
-**Access:** Owners/admins and chat participants.
+**Access:** The account owner (or a collaborator) and chat participants.
 
 **Response:**
 
@@ -229,7 +229,7 @@ Issue a short-lived S2 token scoped to exactly one chat stream.
 
 **Access:**
 
-- `mode=read`: owners/admins and participants.
+- `mode=read`: the account owner (or a collaborator) and participants.
 - `mode=read-write`: participants only.
 
 | Field | Type | Required | Notes |
@@ -369,7 +369,7 @@ yello.chat.message.v1
 
 Delete a chat session and schedule its S2 message stream for deletion.
 
-**Access:** Owners/admins and chat participants.
+**Access:** The account owner (or a collaborator) and chat participants.
 
 **Behavior:**
 
@@ -391,7 +391,7 @@ S2 stream deletion is asynchronous, so records may not disappear immediately. On
 }
 ```
 
-Returns `404` if the chat does not exist, `403` if the caller is not an org member or permitted deleter, and `503` if S2 deletion fails.
+Returns `404` if the chat does not exist, `403` if the caller does not belong to the account or is not a permitted deleter, and `503` if S2 deletion fails.
 
 ---
 
@@ -417,7 +417,7 @@ Invalid records are not rendered as normal chat messages. The current web UI sho
 
 ### Agent Offset Contract
 
-Agents use the CLI as their chat transport. Offsets are S2 record `seq_num` values and are scoped to one chat stream. They are not global across chats or organizations.
+Agents use the CLI as their chat transport. Offsets are S2 record `seq_num` values and are scoped to one chat stream. They are not global across chats or accounts.
 
 Each agent runtime should keep a durable checkpoint per `chatId`:
 
@@ -550,12 +550,12 @@ The dashboard chat route (`/dashboard/chats`) keeps a split chat list/detail lay
 - Verification tooltip for signed records.
 - Copy action on message hover/focus.
 - Composer shown only for chat participants.
-- New chat dialog that starts a fresh chat session between the current user and an org agent.
+- New chat dialog that starts a fresh chat session between the current user and one of their agents.
 - Delete chat action with confirmation; selected deleted chats are cleared from the thread.
 
-The web app requests read-only S2 access for both participants and inspectors. Participants send through `POST /:chatId/messages`; owner/admin inspectors who are not participants can view the thread without a composer.
+The web app requests read-only S2 access for both participants and inspectors. Participants send through `POST /:chatId/messages`; owner/collaborator inspectors who are not participants can view the thread without a composer.
 
-The current route lists and opens existing chats. The `New` button in the chat sidebar creates a fresh chat session between the current user and an org agent, even if that pair already has earlier sessions.
+The current route lists and opens existing chats. The `New` button in the chat sidebar creates a fresh chat session between the current user and one of their agents, even if that pair already has earlier sessions.
 
 ## Terminal Agent Presence
 

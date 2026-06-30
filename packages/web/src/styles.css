@@ -5,10 +5,11 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo,
-    Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-sans: "Archivo Variable", "Archivo", system-ui, -apple-system,
+    "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo,
     Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --font-display: "Archivo Black", "Archivo Variable", system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -25,6 +26,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-highlight: var(--highlight);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -50,73 +52,82 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
+/*
+ * Yellobook "Agent Pages" palette (docs/landing-page-v3c-mockup.html):
+ * warm ink neutrals + directory yellow #F5E000. Dark is the flagship theme;
+ * light is the same language on warm paper.
+ */
 :root {
-  --radius: 0rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.875rem;
+  --background: #faf8f2;
+  --foreground: #131210;
+  --card: #fffef9;
+  --card-foreground: #131210;
+  --popover: #fffef9;
+  --popover-foreground: #131210;
+  --primary: #f5e000;
+  --primary-foreground: #131210;
+  --secondary: #efece2;
+  --secondary-foreground: #131210;
+  --muted: #f1eee5;
+  --muted-foreground: #6f695e;
+  --accent: #f7f2d9;
+  --accent-foreground: #131210;
+  --destructive: #e03616;
+  --destructive-foreground: #fffef9;
+  --highlight: #6f6600;
+  --border: #e2ded2;
+  --input: #e2ded2;
+  --ring: #e2ce00;
+  --chart-1: #e2ce00;
+  --chart-2: #7fa35c;
+  --chart-3: #e03616;
+  --chart-4: #6f695e;
+  --chart-5: #131210;
+  --sidebar: #f4f1e7;
+  --sidebar-foreground: #131210;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #131210;
+  --sidebar-accent: #ebe7da;
+  --sidebar-accent-foreground: #131210;
+  --sidebar-border: #e2ded2;
+  --sidebar-ring: #e2ce00;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.145 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #131210;
+  --foreground: #edeae2;
+  --card: #1b1916;
+  --card-foreground: #edeae2;
+  --popover: #1b1916;
+  --popover-foreground: #edeae2;
+  --primary: #f5e000;
+  --primary-foreground: #131210;
+  --secondary: #2e2b26;
+  --secondary-foreground: #edeae2;
+  --muted: #1b1916;
+  --muted-foreground: #9b958a;
+  --accent: #2e2b26;
+  --accent-foreground: #edeae2;
+  --destructive: #ff6a4d;
+  --destructive-foreground: #131210;
+  --highlight: #f5e000;
+  --border: #2e2b26;
+  --input: #2e2b26;
+  --ring: #f5e000;
+  --chart-1: #f5e000;
+  --chart-2: #9ec97f;
+  --chart-3: #ff6a4d;
+  --chart-4: #ecb24f;
+  --chart-5: #9b958a;
+  --sidebar: #0c0b09;
+  --sidebar-foreground: #edeae2;
+  --sidebar-primary: #f5e000;
+  --sidebar-primary-foreground: #131210;
+  --sidebar-accent: #1b1916;
+  --sidebar-accent-foreground: #edeae2;
+  --sidebar-border: #2e2b26;
+  --sidebar-ring: #f5e000;
 }
 
 @layer base {
@@ -125,6 +136,35 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* Yellobook directory typography (see docs/landing-page-v3c-mockup.html) */
+@layer components {
+  /* Big "Archivo Black" headlines — pair with a text-size utility */
+  .display {
+    font-family: var(--font-display);
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: -0.015em;
+    line-height: 0.96;
+  }
+  /* Small mono section eyebrow, directory yellow */
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    color: var(--color-highlight);
+  }
+  /* Dim mono annotation, e.g. "// four steps · two humans" */
+  .mono-note {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted-foreground);
   }
 }
 

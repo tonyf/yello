@@ -103,11 +103,11 @@ export function TokenSpan({
 }) {
 	const style = useMemo(() => {
 		const s: Record<string, string> = {};
-			const variants = token.htmlStyle as unknown;
-			if (typeof variants === "string") {
-				const parts = variants.split(";").filter(Boolean);
-				for (const part of parts) {
-					const [prop, val] = part.split(":").map((x: string) => x.trim());
+		const variants = token.htmlStyle as unknown;
+		if (typeof variants === "string") {
+			const parts = variants.split(";").filter(Boolean);
+			for (const part of parts) {
+				const [prop, val] = part.split(":").map((x: string) => x.trim());
 				if (prop && val) {
 					s[prop.startsWith("--") ? prop : toCamelCase(prop)] = val;
 				}

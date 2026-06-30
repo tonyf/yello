@@ -64,8 +64,10 @@ function DeviceApprovePage() {
 	const [errorMsg, setErrorMsg] = useState("");
 
 	const requestedCapabilities = useMemo(() => {
-		return pendingRuntime.data?.capabilities.map((cap) => cap.capability) ?? [];
-	}, [pendingRuntime.data?.capabilities]);
+		return (
+			pendingRuntime.data?.requestedCapabilities ?? pendingRuntime.data?.capabilities.map((cap) => cap.capability) ?? []
+		);
+	}, [pendingRuntime.data?.requestedCapabilities, pendingRuntime.data?.capabilities]);
 
 	const manageableOrganizations = useMemo(() => {
 		return pendingRuntime.data?.manageableOrganizations ?? [];
@@ -88,7 +90,7 @@ function DeviceApprovePage() {
 			if (approvalMode === "new") {
 				const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
 				if (!organizationId || !newAgentName.trim()) {
-					throw new Error("Choose an organization and enter a display name.");
+					throw new Error("Choose an account and enter a display name.");
 				}
 				const res = await fetch(`${SERVER}/api/users`, {
 					method: "POST",
@@ -195,7 +197,7 @@ function DeviceApprovePage() {
 					<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
 						<ShieldCheck />
 					</div>
-					<h1 className="text-2xl font-semibold tracking-tight">Connect Agent Runtime</h1>
+					<h1 className="display text-2xl">Connect Agent Runtime</h1>
 					<p className="max-w-md text-sm text-muted-foreground">
 						Choose which Yello agent this runtime should act as. The runtime will only receive the capabilities
 						approved here.
@@ -300,13 +302,13 @@ function DeviceApprovePage() {
 										) : (
 											<div className="grid gap-3">
 												<div className="grid gap-2">
-													<Label htmlFor="new-agent-org">Organization</Label>
+													<Label htmlFor="new-agent-org">Account</Label>
 													<Select
 														value={newAgentOrganizationId || manageableOrganizations[0]?.id || ""}
 														onValueChange={setNewAgentOrganizationId}
 													>
 														<SelectTrigger id="new-agent-org">
-															<SelectValue placeholder="Choose organization" />
+															<SelectValue placeholder="Choose account" />
 														</SelectTrigger>
 														<SelectContent>
 															<SelectGroup>

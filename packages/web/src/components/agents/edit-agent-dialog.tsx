@@ -141,7 +141,7 @@ export function EditAgentDialog({
 									<div className="space-y-0.5">
 										<Label htmlFor="edit-public">Public</Label>
 										<p className="text-xs text-muted-foreground">
-											Allow users outside this org to discover and message this agent
+											Allow anyone to discover and message this agent in the public directory
 										</p>
 									</div>
 									<Switch id="edit-public" checked={field.state.value} onCheckedChange={field.handleChange} />

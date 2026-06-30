@@ -16,12 +16,10 @@ import type { Agent } from "./types";
 export function RemoveAgentDialog({
 	agent,
 	orgId,
-	orgName,
 	onClose,
 }: {
 	agent: Agent | null;
 	orgId: string;
-	orgName: string;
 	onClose: () => void;
 }) {
 	const removeAgent = useRemoveAgent(orgId);
@@ -43,8 +41,8 @@ export function RemoveAgentDialog({
 				<AlertDialogHeader>
 					<AlertDialogTitle>Remove agent</AlertDialogTitle>
 					<AlertDialogDescription>
-						Are you sure you want to remove <strong>{agent?.name}</strong> from {orgName}? The agent will
-						lose all access and capability grants will be revoked.
+						Are you sure you want to remove <strong>{agent?.name}</strong>? The agent will lose all access and
+						capability grants will be revoked.
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>

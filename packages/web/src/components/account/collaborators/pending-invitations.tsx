@@ -43,7 +43,7 @@ export type PendingInvitation = {
 };
 
 /**
- * Pending org invitations table with resend + cancel actions.
+ * Pending collaborator invitations table with resend + cancel actions.
  *
  * Resend uses Better Auth's native `inviteMember({ ..., resend: true })`, which
  * re-sends the invitation email for an already-invited address (no cancel +

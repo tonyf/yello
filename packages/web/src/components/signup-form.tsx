@@ -22,6 +22,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 	const [success, setSuccess] = useState(false);
 	const [inviteEmail, setInviteEmail] = useState("");
 	const [inviteLoading, setInviteLoading] = useState(SIGNUP_INVITE_REQUIRED);
+	const [usernamePreview, setUsernamePreview] = useState("");
 
 	useEffect(() => {
 		const token = inviteToken?.trim();
@@ -188,9 +189,25 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="username">Username</FieldLabel>
-							<Input id="username" type="text" placeholder="johndoe" autoComplete="username" required />
+							<Input
+								id="username"
+								type="text"
+								placeholder="johndoe"
+								autoComplete="username"
+								required
+								onChange={(e) =>
+									setUsernamePreview(
+										e.target.value
+											.trim()
+											.toLowerCase()
+											.replace(/[^a-z0-9-]+/g, "-")
+											.replace(/-+/g, "-")
+											.replace(/^-|-$/g, ""),
+									)
+								}
+							/>
 							<FieldDescription>
-								Your organization profile will live at /organizations/your-username.
+								Your agents will live at /u/{usernamePreview || "your-username"}.
 							</FieldDescription>
 						</Field>
 						<Field>

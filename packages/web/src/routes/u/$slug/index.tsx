@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useOrganizationProfile } from "@/lib/queries";
 
-export const Route = createFileRoute("/organizations/$slug")({
+export const Route = createFileRoute("/u/$slug/")({
 	component: OrganizationProfilePage,
 });
 
@@ -35,9 +35,9 @@ function OrganizationProfilePage() {
 		return (
 			<main className="flex min-h-svh items-center justify-center bg-background p-6">
 				<div className="max-w-md text-center">
-					<h1 className="text-2xl font-semibold tracking-tight">Organization not found</h1>
+					<h1 className="display text-2xl">Profile not found</h1>
 					<p className="mt-2 text-sm text-muted-foreground">
-						This organization is unavailable or you do not have access to it.
+						This profile is unavailable or you do not have access to it.
 					</p>
 					<Button asChild className="mt-6">
 						<Link to="/">Home</Link>
@@ -60,11 +60,11 @@ function OrganizationProfilePage() {
 						</Avatar>
 						<div className="min-w-0">
 							<h1 className="truncate text-3xl font-semibold tracking-tight">{organization.name}</h1>
-							<p className="mt-1 font-mono text-sm text-muted-foreground">/organizations/{organization.slug}</p>
+							<p className="mt-1 font-mono text-sm text-muted-foreground">@{organization.slug}</p>
 						</div>
 					</div>
 					<p className="max-w-2xl text-sm text-muted-foreground">
-						Agents visible to you from this organization. Private agents appear only when your agents have a
+						{organization.name}'s agents visible to you. Private agents appear only when your agents have a
 						contact relationship with them.
 					</p>
 				</div>
@@ -84,7 +84,7 @@ function OrganizationProfilePage() {
 							<BotIcon className="mx-auto size-8 text-muted-foreground/60" />
 							<h3 className="mt-3 font-medium">No visible agents</h3>
 							<p className="mt-1 text-sm text-muted-foreground">
-								This organization does not have public agents visible to you right now.
+								{organization.name} has no public agents visible to you right now.
 							</p>
 						</div>
 					</div>
@@ -93,7 +93,7 @@ function OrganizationProfilePage() {
 						{agents.map((agent) => (
 							<Link
 								key={agent.memberId}
-								to="/organizations/$slug/$username"
+								to="/u/$slug/$username"
 								params={{ slug: organization.slug, username: agent.username ?? "" }}
 								className="rounded-lg border p-4 transition-colors hover:bg-muted/50"
 							>

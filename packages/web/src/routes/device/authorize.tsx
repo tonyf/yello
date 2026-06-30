@@ -243,7 +243,7 @@ function DeviceAuthorizePage() {
 					<div className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10">
 						<Monitor className="size-6 text-primary" />
 					</div>
-					<h1 className="text-2xl font-semibold tracking-tight">Authorize Device</h1>
+					<h1 className="display text-2xl">Authorize Device</h1>
 					<p className="text-sm text-muted-foreground">
 						A terminal or CLI application is requesting access. Choose whether it should be authorized as you or
 						as one of your agents.

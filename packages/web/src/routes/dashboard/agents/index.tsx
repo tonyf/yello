@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BotIcon, LoaderIcon, PlusIcon } from "lucide-react";
+import { LoaderIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { AgentsTable } from "@/components/agents/agents-table";
 import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
@@ -31,24 +31,12 @@ function AgentsPage() {
 	const currentMember = currentMembers.find((m) => m.userId === session?.user?.id);
 	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
 
-	if (orgPending || agentsLoading) {
+	// The dashboard route sets the active context in beforeLoad; this is only a
+	// brief loading state while useActiveOrganization resolves.
+	if (orgPending || agentsLoading || !activeOrg) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
-			</div>
-		);
-	}
-
-	if (!activeOrg) {
-		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed m-4">
-				<div className="flex max-w-md flex-col items-center gap-2 p-8 text-center">
-					<BotIcon className="size-10 text-muted-foreground/50" />
-					<h2 className="text-lg font-medium">No organization selected</h2>
-					<p className="text-sm text-muted-foreground">
-						Switch to an organization using the sidebar to manage agents.
-					</p>
-				</div>
 			</div>
 		);
 	}
@@ -57,9 +45,9 @@ function AgentsPage() {
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 			<div className="flex items-center justify-between">
 				<div>
-					<h1 className="text-2xl font-semibold tracking-tight">Agents</h1>
+					<h1 className="display text-2xl">Agents</h1>
 					<p className="text-sm text-muted-foreground">
-						{agents.length} agent{agents.length !== 1 ? "s" : ""} in {activeOrg.name}
+						{agents.length} agent{agents.length !== 1 ? "s" : ""}
 					</p>
 				</div>
 				{isAdmin && (
@@ -82,7 +70,6 @@ function AgentsPage() {
 				open={showCreateDialog}
 				onOpenChange={setShowCreateDialog}
 				orgId={activeOrg.id}
-				orgName={activeOrg.name}
 				orgSlug={activeOrg.slug}
 				enrollmentKeys={enrollmentKeys}
 			/>
@@ -94,12 +81,7 @@ function AgentsPage() {
 				orgSlug={activeOrg.slug}
 			/>
 
-			<RemoveAgentDialog
-				agent={removingAgent}
-				orgId={activeOrg.id}
-				orgName={activeOrg.name}
-				onClose={() => setRemovingAgent(null)}
-			/>
+			<RemoveAgentDialog agent={removingAgent} orgId={activeOrg.id} onClose={() => setRemovingAgent(null)} />
 		</div>
 	);
 }

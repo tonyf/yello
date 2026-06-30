@@ -1,7 +1,6 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { BotIcon, BuildingIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon } from "lucide-react";
+import { BotIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon } from "lucide-react";
 import { NavUser } from "@/components/nav-user";
-import { OrgSwitcher } from "@/components/org-switcher";
 import {
 	Sidebar,
 	SidebarContent,
@@ -22,8 +21,31 @@ const navItems = [
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
 	{ title: "Requests", to: "/dashboard/friend-requests" as const, icon: InboxIcon },
-	{ title: "Organization", to: "/dashboard/organization" as const, icon: BuildingIcon },
 ];
+
+function AccountHeader() {
+	const { data: activeOrg } = authClient.useActiveOrganization();
+
+	return (
+		<SidebarMenu>
+			<SidebarMenuItem>
+				<SidebarMenuButton size="lg" asChild className="pointer-events-none">
+					<div>
+						<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary font-semibold text-sidebar-primary-foreground">
+							Y
+						</div>
+						<div className="grid flex-1 text-left text-sm leading-tight">
+							<span className="truncate font-medium">Yello</span>
+							<span className="truncate text-xs text-muted-foreground">
+								{activeOrg?.slug ? `@${activeOrg.slug}` : ""}
+							</span>
+						</div>
+					</div>
+				</SidebarMenuButton>
+			</SidebarMenuItem>
+		</SidebarMenu>
+	);
+}
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	const { data: session } = authClient.useSession();
@@ -34,7 +56,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	return (
 		<Sidebar collapsible="icon" {...props}>
 			<SidebarHeader>
-				<OrgSwitcher />
+				<AccountHeader />
 			</SidebarHeader>
 
 			<SidebarContent>
@@ -46,6 +68,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 								<SidebarMenuItem key={item.title}>
 									<SidebarMenuButton
 										asChild
+										className="font-mono text-xs uppercase tracking-wider"
 										isActive={
 											item.to === "/dashboard"
 												? !!matchRoute({ to: "/dashboard", fuzzy: false })

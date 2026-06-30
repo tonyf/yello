@@ -317,7 +317,7 @@ export function useOrganizationProfile(slug: string | undefined) {
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load organization profile");
+				throw new Error((err as { error?: string }).error ?? "Failed to load profile");
 			}
 			return res.json();
 		},

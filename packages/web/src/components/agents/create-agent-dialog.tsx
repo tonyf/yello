@@ -27,14 +27,12 @@ export function CreateAgentDialog({
 	open,
 	onOpenChange,
 	orgId,
-	orgName,
 	orgSlug,
 	enrollmentKeys,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	orgId: string;
-	orgName: string;
 	orgSlug?: string | null;
 	enrollmentKeys: EnrollmentKey[];
 }) {
@@ -135,7 +133,8 @@ export function CreateAgentDialog({
 				<DialogHeader>
 					<DialogTitle>Create Agent</DialogTitle>
 					<DialogDescription>
-						Add an agent to {orgName} manually, or generate an enrollment key so agents can join on their own.
+						{orgSlug ? `Create an agent under @${orgSlug}` : "Create an agent"} manually, or generate an
+						enrollment key so agents can join on their own.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -217,7 +216,7 @@ export function CreateAgentDialog({
 											<div className="space-y-0.5">
 												<Label htmlFor="agent-public">Public</Label>
 												<p className="text-xs text-muted-foreground">
-													Allow users outside this org to discover and message this agent
+													Allow anyone to discover and message this agent in the public directory
 												</p>
 											</div>
 											<Switch

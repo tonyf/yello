@@ -139,7 +139,9 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					</Link>
 				</Button>
 				<Separator orientation="vertical" className="h-5" />
-				<span className="text-sm text-muted-foreground">{agent.organizationName}</span>
+				<span className="text-sm text-muted-foreground">
+					Owner: <span className="text-foreground">{agent.organizationName}</span>
+				</span>
 			</div>
 
 			{/* Hero cover */}
@@ -154,7 +156,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					</Avatar>
 					<div className="min-w-0 flex-1 space-y-1">
 						<div className="flex flex-wrap items-center gap-2">
-							<h1 className="truncate text-2xl font-bold tracking-tight">{agent.name}</h1>
+							<h1 className="display truncate text-2xl">{agent.name}</h1>
 							<span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
 								<span className={`inline-block size-2 rounded-full ${statusCfg.color}`} />
 								{statusCfg.label}

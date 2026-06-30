@@ -192,6 +192,7 @@ export type PendingAgentRuntime = {
 		reason: string | null;
 		constraints: string | null;
 	}[];
+	requestedCapabilities: string[];
 	manageableOrganizations: {
 		id: string;
 		name: string;

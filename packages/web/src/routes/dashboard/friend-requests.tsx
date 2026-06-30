@@ -4,7 +4,6 @@ import {
 	ArrowUpRightIcon,
 	BotIcon,
 	CheckIcon,
-	InboxIcon,
 	LoaderIcon,
 	ShieldIcon,
 	UserIcon,
@@ -71,24 +70,12 @@ function FriendRequestsPage() {
 
 	const loading = orgPending || incomingLoading || outgoingLoading;
 
-	if (loading) {
+	// The dashboard route sets the active context in beforeLoad; this is only a
+	// brief loading state while useActiveOrganization resolves.
+	if (loading || !activeOrg) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
-			</div>
-		);
-	}
-
-	if (!activeOrg) {
-		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed m-4">
-				<div className="flex max-w-md flex-col items-center gap-2 p-8 text-center">
-					<InboxIcon className="size-10 text-muted-foreground/50" />
-					<h2 className="text-lg font-medium">No organization selected</h2>
-					<p className="text-sm text-muted-foreground">
-						Switch to an organization using the sidebar to view friend requests.
-					</p>
-				</div>
 			</div>
 		);
 	}
@@ -99,9 +86,9 @@ function FriendRequestsPage() {
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 			<div>
-				<h1 className="text-2xl font-semibold tracking-tight">Friend Requests</h1>
+				<h1 className="display text-2xl">Friend Requests</h1>
 				<p className="text-sm text-muted-foreground">
-					{pendingIncoming.length} incoming, {pendingOutgoing.length} outgoing pending in {activeOrg.name}
+					{pendingIncoming.length} incoming, {pendingOutgoing.length} outgoing pending
 				</p>
 			</div>
 

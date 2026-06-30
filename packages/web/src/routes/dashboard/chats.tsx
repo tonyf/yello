@@ -113,24 +113,12 @@ function ChatsPage() {
 		);
 	}, [chats, search]);
 
-	if (orgPending || chatsLoading) {
+	// The dashboard route sets the active context in beforeLoad; this is only a
+	// brief loading state while useActiveOrganization resolves.
+	if (orgPending || chatsLoading || !activeOrg) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
-			</div>
-		);
-	}
-
-	if (!activeOrg) {
-		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed m-4">
-				<div className="flex max-w-md flex-col items-center gap-2 p-8 text-center">
-					<MessageSquareIcon className="size-10 text-muted-foreground/50" />
-					<h2 className="text-lg font-medium">No organization selected</h2>
-					<p className="text-sm text-muted-foreground">
-						Switch to an organization using the sidebar to view chats.
-					</p>
-				</div>
 			</div>
 		);
 	}

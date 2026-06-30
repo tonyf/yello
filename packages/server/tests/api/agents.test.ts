@@ -858,7 +858,7 @@ describe("DELETE /:id", () => {
 
 		expect(res.status).toBe(403);
 		const body = await res.json();
-		expect(body.error).toMatch(/owners and admins/i);
+		expect(body.error).toMatch(/only the agent's owner can remove it/i);
 	});
 
 	test("returns 404 when agent member not found", async () => {

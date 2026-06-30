@@ -103,7 +103,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.limit(1);
 
 		if (!membership) {
-			return c.json({ error: "Agent organization not found" }, 404);
+			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
 		return c.json(membership);
@@ -645,7 +645,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!(await requireHumanUser(user.id, member.organizationId))) {
 			return c.json(
 				{
-					error: "Only organization owners and admins can remove agent users",
+					error: "Only the agent's owner can remove it",
 				},
 				403,
 			);
@@ -697,7 +697,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			if (!(await requireHumanUser(user.id, member.organizationId))) {
-				return c.json({ error: "Only organization members can generate agent API keys" }, 403);
+				return c.json({ error: "Only the agent's owner can generate API keys for it" }, 403);
 			}
 
 			const grantedCapabilities = Array.from(new Set(capabilities));

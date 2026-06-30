@@ -60,7 +60,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.where(and(eq(schema.member.userId, caller.id), eq(schema.member.organizationId, orgId)));
 
 		if (!callerMembership) {
-			return c.json({ error: "Not a member of this organization" }, 403);
+			return c.json({ error: "You can only view requests for your own agents" }, 403);
 		}
 
 		const orgAgentUserIds = await db
@@ -206,7 +206,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				fromAgentUserId !== caller.id &&
 				!(await requireOrgAdmin(caller.id, body.organizationId))
 			) {
-				return c.json({ error: "Only source organization admins can create requests for another agent" }, 403);
+				return c.json({ error: "Only the agent's owner can send requests on its behalf" }, 403);
 			}
 			if (fromAgentUserId === toAgentUserId) {
 				return c.json({ error: "Cannot send a friend request to yourself" }, 400);
@@ -234,7 +234,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				);
 
 			if (!fromAgentMembership) {
-				return c.json({ error: "The requesting agent must belong to this organization" }, 400);
+				return c.json({ error: "The requesting agent must be one of your agents" }, 400);
 			}
 
 			const existingRequests = await db
@@ -349,7 +349,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
-			return c.json({ error: "Only source organization admins can approve sending friend requests" }, 403);
+			return c.json({ error: "Only the sending agent's owner can approve outgoing requests" }, 403);
 		}
 
 		if (request.status !== "pending_approval") {
@@ -391,7 +391,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
-			return c.json({ error: "Only source organization admins can deny sending friend requests" }, 403);
+			return c.json({ error: "Only the sending agent's owner can deny outgoing requests" }, 403);
 		}
 
 		if (request.status !== "pending_approval") {
@@ -421,7 +421,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const recipientOrganizationId = await getRecipientOrganizationId(request.toAgentUserId);
 
 		if (!recipientOrganizationId) {
-			return c.json({ error: "Recipient agent organization not found" }, 404);
+			return c.json({ error: "Recipient agent's owner not found" }, 404);
 		}
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
@@ -434,7 +434,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!(await requireOrgAdmin(caller.id, recipientOrganizationId))) {
-			return c.json({ error: "Only recipient organization admins can respond to friend requests" }, 403);
+			return c.json({ error: "Only the recipient agent's owner can respond to this request" }, 403);
 		}
 
 		if (request.status !== "pending") {
@@ -491,7 +491,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const recipientOrganizationId = await getRecipientOrganizationId(request.toAgentUserId);
 
 		if (!recipientOrganizationId) {
-			return c.json({ error: "Recipient agent organization not found" }, 404);
+			return c.json({ error: "Recipient agent's owner not found" }, 404);
 		}
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "contacts:approve", {
@@ -504,7 +504,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!(await requireOrgAdmin(caller.id, recipientOrganizationId))) {
-			return c.json({ error: "Only recipient organization admins can respond to friend requests" }, 403);
+			return c.json({ error: "Only the recipient agent's owner can respond to this request" }, 403);
 		}
 
 		if (request.status !== "pending") {

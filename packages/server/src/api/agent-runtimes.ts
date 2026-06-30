@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import {
+	activeCapabilityNames,
 	callAuth,
 	getAdminOrganizationIds,
 	getPendingRuntime,
@@ -97,6 +98,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Active runtime link not found" }, 404);
 		}
 
+		const grants = await db
+			.select({
+				capability: schema.agentCapabilityGrant.capability,
+				expiresAt: schema.agentCapabilityGrant.expiresAt,
+			})
+			.from(schema.agentCapabilityGrant)
+			.where(
+				and(
+					eq(schema.agentCapabilityGrant.agentId, agentSession.agent.id),
+					eq(schema.agentCapabilityGrant.status, "active"),
+				),
+			);
 		return c.json({
 			runtimeLinkId: link.runtimeLinkId,
 			authAgentId: link.authAgentId,
@@ -108,9 +121,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				name: link.organizationName,
 				slug: link.organizationSlug,
 			},
-			grantedCapabilities: agentSession.agent.capabilityGrants
-				.filter((grant) => grant.status === "active")
-				.map((grant) => grant.capability),
+			grantedCapabilities: activeCapabilityNames(grants),
 		});
 	})
 
@@ -160,6 +171,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json({
 			runtime: pending.runtime,
 			capabilities: pending.capabilities,
+			requestedCapabilities: [...pending.requestedCapabilities],
 			manageableOrganizations: adminMemberships.map((membership) => ({
 				id: membership.organizationId,
 				name: membership.organizationName,
@@ -209,7 +221,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
-			return c.json({ error: "Only organization admins can approve this runtime" }, 403);
+			return c.json({ error: "Only the agent's owner can approve this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
@@ -243,7 +255,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({
-					agent_id: body.authAgentId,
+					approval_id: pending.approvalId,
 					user_code: body.userCode,
 					action: "approve",
 					capabilities: [...approvedSet],
@@ -256,6 +268,44 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!approvalRes.ok) {
 			return c.json(approvalJson, approvalRes.status as 400);
 		}
+		if (typeof approvalJson.error === "string") {
+			return c.json(approvalJson, 400);
+		}
+
+		const now = new Date();
+		await db.transaction(async (tx) => {
+			await tx
+				.update(schema.agentCapabilityGrant)
+				.set({ status: "active", grantedBy: user.id, updatedAt: now })
+				.where(
+					and(
+						eq(schema.agentCapabilityGrant.agentId, body.authAgentId),
+						inArray(schema.agentCapabilityGrant.capability, [...approvedSet]),
+					),
+				);
+			const deniedCapabilities = [...pending.requestedCapabilities].filter(
+				(capability) => !approvedSet.has(capability),
+			);
+			if (deniedCapabilities.length > 0) {
+				await tx
+					.update(schema.agentCapabilityGrant)
+					.set({ status: "denied", deniedBy: user.id, updatedAt: now })
+					.where(
+						and(
+							eq(schema.agentCapabilityGrant.agentId, body.authAgentId),
+							inArray(schema.agentCapabilityGrant.capability, deniedCapabilities),
+						),
+					);
+			}
+			await tx
+				.update(schema.approvalRequest)
+				.set({ status: "approved", userId: user.id, updatedAt: now })
+				.where(eq(schema.approvalRequest.id, pending.approvalId));
+			await tx
+				.update(schema.agent)
+				.set({ status: "active", userId: user.id, activatedAt: now, updatedAt: now })
+				.where(eq(schema.agent.id, body.authAgentId));
+		});
 
 		const [link] = await db
 			.insert(schema.agentRuntimeLink)
@@ -294,7 +344,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Selected Yello identity is not an agent" }, 400);
 			}
 			if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
-				return c.json({ error: "Only organization admins can deny this runtime" }, 403);
+				return c.json({ error: "Only the agent's owner can deny this runtime" }, 403);
 			}
 			approverOrganizationIds = [agentMember.organizationId];
 		} else {
@@ -302,7 +352,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (approverOrganizationIds.length === 0) {
-			return c.json({ error: "Only organization admins can deny this runtime" }, 403);
+			return c.json({ error: "Only the agent's owner can deny this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
@@ -430,7 +480,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Runtime link not found" }, 404);
 		}
 		if (!(await requireOrgAdmin(caller.id, link.organizationId))) {
-			return c.json({ error: "Only organization admins can revoke this runtime" }, 403);
+			return c.json({ error: "Only the agent's owner can revoke this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&

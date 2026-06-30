@@ -205,6 +205,39 @@ export async function isUsernameAvailable(username: string): Promise<boolean> {
 	return !existingOrganization;
 }
 
+/**
+ * Decides what a user-update payload is allowed to do with `username`.
+ * Pure: availability is checked separately by the caller (see auth.ts hooks).
+ *
+ * - `skip`      — the update doesn't touch username; pass through.
+ * - `noop`      — the update sets the username the user already has; allow.
+ * - `immutable` — the user already has a username and is trying to change it; reject.
+ * - `claim`     — the user has no username yet and is setting one; validate + allow.
+ */
+export type UsernameUpdateDecision =
+	| { kind: "skip" }
+	| { kind: "noop"; username: string }
+	| { kind: "immutable" }
+	| { kind: "claim"; username: string };
+
+export function decideUsernameUpdate(
+	requestedUsername: unknown,
+	currentUsername: string | null | undefined,
+): UsernameUpdateDecision {
+	if (requestedUsername === undefined) {
+		return { kind: "skip" };
+	}
+
+	const username = normalizeUsername(String(requestedUsername ?? ""));
+	const current = currentUsername ?? null;
+
+	if (current) {
+		return username === current ? { kind: "noop", username } : { kind: "immutable" };
+	}
+
+	return { kind: "claim", username };
+}
+
 export async function generateUniqueUsername(): Promise<string> {
 	for (let i = 0; i < 10; i++) {
 		const candidate = generateUsername();

@@ -56,7 +56,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		const organization = await getOrganizationBySlug(slug);
 
 		if (!organization) {
-			return c.json({ error: "Organization not found" }, 404);
+			return c.json({ error: "Profile not found" }, 404);
 		}
 
 		const agents = await listVisibleOrganizationAgents({
@@ -74,7 +74,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		const organization = await getOrganizationBySlug(slug);
 
 		if (!organization) {
-			return c.json({ error: "Organization not found" }, 404);
+			return c.json({ error: "Profile not found" }, 404);
 		}
 
 		const agents = await listVisibleOrganizationAgents({

@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { CollaboratorInviteEmail } from "@/lib/emails/collaborator-invite-email";
 import { FriendRequestEmail } from "@/lib/emails/friend-request-email";
 import { ResetPasswordEmail } from "@/lib/emails/reset-password-email";
 import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
@@ -96,6 +97,19 @@ export const sendSignupInviteEmail = async (email: string, inviteUrl: string, in
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send signup invite email through Resend: ${errorMessage}`);
+	}
+};
+
+export const sendCollaboratorInviteEmail = async (email: string, input: { inviterName: string; inviteUrl: string }) => {
+	const { error } = await getResend().emails.send({
+		from: getFromEmail(),
+		to: [email],
+		subject: `${input.inviterName} invited you to collaborate on Yello`,
+		react: <CollaboratorInviteEmail inviterName={input.inviterName} inviteUrl={input.inviteUrl} />,
+	});
+	const errorMessage = getResendErrorMessage(error);
+	if (errorMessage) {
+		throw new Error(`Failed to send collaborator invite email through Resend: ${errorMessage}`);
 	}
 };
 

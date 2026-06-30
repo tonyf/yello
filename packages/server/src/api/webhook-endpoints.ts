@@ -7,8 +7,8 @@ import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
 import { rateLimit } from "@/lib/rate-limit";
-import { validationHook } from "@/lib/validators";
 import { encryptSecret } from "@/lib/secret-encryption";
+import { validationHook } from "@/lib/validators";
 import { canManageAgentEndpoint, createWebhookSigningSecret, getAgentMember } from "@/lib/webhook-endpoints";
 import {
 	CreateWebhookEndpointBody,
@@ -48,7 +48,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (organizationId) {
 			if (!(await requireOrgAdmin(caller.id, organizationId))) {
-				return c.json({ error: "Only organization admins can list webhook endpoints" }, 403);
+				return c.json({ error: "Only the agent's owner can list its webhook endpoints" }, 403);
 			}
 			conditions.push(eq(schema.agentWebhookEndpoint.organizationId, organizationId));
 		}

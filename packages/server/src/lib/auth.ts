@@ -13,7 +13,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
-import { sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
+import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -29,7 +29,13 @@ import {
 	reserveSignupInviteForEmail,
 	type SignupInviteReservation,
 } from "@/lib/signup-invites";
-import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
+import {
+	decideUsernameUpdate,
+	generateUniqueUsername,
+	isUsernameAvailable,
+	isValidUsername,
+	normalizeUsername,
+} from "@/lib/username";
 
 export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capabilities";
 
@@ -71,11 +77,75 @@ function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
 	return decision;
 }
 
+/**
+ * Mirrors the publicAgentSearch decision queue above: user.update.before decides whether the
+ * matching user.update.after must create the user's default account org (the null→username
+ * claim case), keyed on the request context so concurrent updates stay paired.
+ */
+const defaultOrgCreationDecisions = new WeakMap<object, Array<"create" | "skip">>();
+
+function rememberDefaultOrgCreationDecision(context: object | null | undefined, decision: "create" | "skip") {
+	if (!context) {
+		return;
+	}
+
+	const decisions = defaultOrgCreationDecisions.get(context) ?? [];
+	decisions.push(decision);
+	defaultOrgCreationDecisions.set(context, decisions);
+}
+
+function takeDefaultOrgCreationDecision(context: object | null | undefined) {
+	if (!context) {
+		return null;
+	}
+
+	const decisions = defaultOrgCreationDecisions.get(context);
+	if (!decisions || decisions.length === 0) {
+		return null;
+	}
+
+	const decision = decisions.shift() ?? null;
+	if (decisions.length === 0) {
+		defaultOrgCreationDecisions.delete(context);
+	}
+	return decision;
+}
+
 type AuthHookContext = {
 	path?: string;
 	body?: Record<string, unknown>;
 	yelloSignupInviteReservation?: SignupInviteReservation;
+	context?: {
+		session?: {
+			user?: {
+				id?: string;
+				username?: string | null;
+			};
+		};
+	};
 };
+
+const USERNAME_FORMAT_MESSAGE =
+	"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
+
+/**
+ * Shared by the user create and update hooks: normalizes the requested username, then enforces
+ * the same format and case-insensitive uniqueness rules (usernames and org slugs are stored
+ * lowercase, and candidates are lowercased by normalization before comparison).
+ */
+async function validateNewUsername(rawUsername: unknown): Promise<string> {
+	const username = normalizeUsername(String(rawUsername ?? ""));
+
+	if (!username || !isValidUsername(username)) {
+		throw new APIError("BAD_REQUEST", { message: USERNAME_FORMAT_MESSAGE });
+	}
+
+	if (!(await isUsernameAvailable(username))) {
+		throw new APIError("BAD_REQUEST", { message: "Username is already taken" });
+	}
+
+	return username;
+}
 
 function getSignupInviteReservation(context: object | null | undefined) {
 	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
@@ -152,13 +222,13 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
 		name: "contacts:request",
 		description:
-			"Propose a contact relationship with another Yello agent. Agent-created requests require source organization approval before delivery.",
+			"Propose a contact relationship with another Yello agent. Agent-created requests require approval from the sending agent's owner before delivery.",
 		input: {
 			type: "object",
 			properties: {
 				organizationId: { type: "string" },
 				toAgentUserId: { type: "string" },
-				toAgentHandle: { type: "string", description: "Fully qualified agent handle as org-slug/agent-username" },
+				toAgentHandle: { type: "string", description: "Fully qualified agent handle as username/agent-username" },
 				reason: { type: "string" },
 				policy: {
 					type: "object",
@@ -404,6 +474,7 @@ const yelloAgentAuthPlugin = agentAuth({
 		"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
 	modes: ["delegated"],
 	approvalMethods: ["device_authorization"],
+	freshSessionWindow: 0,
 	allowDynamicHostRegistration: true,
 	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
@@ -575,20 +646,7 @@ export const auth = betterAuth({
 		user: {
 			create: {
 				before: async (user) => {
-					const username = normalizeUsername(String(user.username ?? ""));
-
-					if (!username || !isValidUsername(username)) {
-						throw new APIError("BAD_REQUEST", {
-							message:
-								"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
-						});
-					}
-
-					if (!(await isUsernameAvailable(username))) {
-						throw new APIError("BAD_REQUEST", {
-							message: "Username is already taken",
-						});
-					}
+					const username = await validateNewUsername(user.username);
 
 					return {
 						data: {
@@ -616,8 +674,45 @@ export const auth = betterAuth({
 			update: {
 				before: async (user, context) => {
 					rememberPublicAgentSearchUserUpdateSyncDecision(context, user);
+
+					// Username changes are only enforceable when we can identify the target user:
+					// the self-serve /update-user endpoint, where the session user is the target.
+					// Internal updates (email verification, admin flows) never set username.
+					const hookContext = context as AuthHookContext | null | undefined;
+					const sessionUser = hookContext?.path === "/update-user" ? hookContext.context?.session?.user : null;
+
+					if (user.username === undefined || !sessionUser) {
+						rememberDefaultOrgCreationDecision(context, "skip");
+						return;
+					}
+
+					const decision = decideUsernameUpdate(user.username, sessionUser.username);
+					switch (decision.kind) {
+						case "skip":
+						case "noop": {
+							rememberDefaultOrgCreationDecision(context, "skip");
+							return;
+						}
+						case "immutable": {
+							rememberDefaultOrgCreationDecision(context, "skip");
+							throw new APIError("BAD_REQUEST", {
+								message: "Username cannot be changed once set",
+							});
+						}
+						case "claim": {
+							const username = await validateNewUsername(user.username);
+							// Claiming a username also has to backfill the default account org —
+							// signup couldn't create it without a slug.
+							rememberDefaultOrgCreationDecision(context, "create");
+							return { data: { username } };
+						}
+					}
 				},
 				after: async (user, context) => {
+					if (takeDefaultOrgCreationDecision(context) === "create") {
+						await createDefaultOrganizationForUser(user);
+					}
+
 					if (takePublicAgentSearchUserUpdateSyncDecision(context) === "skip") {
 						return;
 					}
@@ -662,6 +757,16 @@ export const auth = betterAuth({
 		}),
 		organization({
 			allowUserToCreateOrganization: true,
+			// Collaborator invites (the org is invisible plumbing; user-facing copy is
+			// "collaborate on {inviter}'s agents"). The link must be browser-reachable,
+			// so it is built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).
+			sendInvitationEmail: async (data) => {
+				const inviterName = data.inviter.user.name || data.organization.name;
+				await sendCollaboratorInviteEmail(data.email, {
+					inviterName,
+					inviteUrl: `${getWebUrl()}/invitations/${data.id}`,
+				});
+			},
 			organizationHooks: {
 				afterAddMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {

@@ -125,7 +125,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Selected identity is not an agent" }, 400);
 			}
 			if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
-				return c.json({ error: "Only organization admins can approve login as this agent" }, 403);
+				return c.json({ error: "Only the agent's owner can approve logging in as this agent" }, 403);
 			}
 			targetUserId = agentMember.userId;
 		}

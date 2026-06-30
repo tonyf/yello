@@ -440,7 +440,7 @@ describe("POST /", () => {
 		});
 
 		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Users must be in the same organization or be contacts" });
+		expect(await res.json()).toEqual({ error: "You can only chat with your own agents or approved contacts" });
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 

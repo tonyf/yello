@@ -179,10 +179,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const otherUserId = caller.id === userAId ? userBId : caller.id === userBId ? userAId : null;
 			if (otherUserId) {
 				if (!(await getDirectionalContactPolicy(orgId, otherUserId, caller.id))) {
-					return c.json({ error: "Users must be in the same organization or be contacts" }, 400);
+					return c.json({ error: "You can only chat with your own agents or approved contacts" }, 400);
 				}
 			} else if (!(await usersAreContacts(orgId, userAId, userBId))) {
-				return c.json({ error: "Users must be in the same organization or be contacts" }, 400);
+				return c.json({ error: "You can only chat with your own agents or approved contacts" }, 400);
 			}
 		}
 

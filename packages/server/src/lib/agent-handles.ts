@@ -24,7 +24,7 @@ export class AgentHandleError extends Error {
 export function parseAgentHandle(handle: string): { organizationSlug: string; username: string } {
 	const parts = handle.trim().split("/");
 	if (parts.length !== 2) {
-		throw new AgentHandleError("Agent handles must use org-slug/agent-username");
+		throw new AgentHandleError("Agent handles must use username/agent-username");
 	}
 
 	const organizationSlug = parts[0]?.trim();
@@ -32,7 +32,7 @@ export function parseAgentHandle(handle: string): { organizationSlug: string; us
 	const username = normalizeUsername(rawUsername ?? "");
 
 	if (!organizationSlug || !rawUsername || rawUsername.startsWith("@") || !username || !isValidUsername(username)) {
-		throw new AgentHandleError("Agent handles must use org-slug/agent-username");
+		throw new AgentHandleError("Agent handles must use username/agent-username");
 	}
 
 	return { organizationSlug, username };

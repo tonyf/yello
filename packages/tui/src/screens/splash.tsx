@@ -4,13 +4,7 @@ import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { C } from "../theme";
 
-export function SplashScreen({
-	onReady,
-	onNeedAuth,
-}: {
-	onReady: () => void;
-	onNeedAuth: () => void;
-}) {
+export function SplashScreen({ onReady, onNeedAuth }: { onReady: () => void; onNeedAuth: () => void }) {
 	const api = useApi();
 	const { setSession, setOrg } = useAuth();
 

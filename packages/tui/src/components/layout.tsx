@@ -14,12 +14,10 @@ export function TopBar() {
 		left = (
 			<text>
 				<b fg={C.brand}>yello</b>
-				<span fg={C.dim}> · </span>
-				<span fg={C.accent}>{org.name}</span>
 				{org.slug && (
 					<>
-						<span fg={C.dim}> </span>
-						<span fg={C.dim}>/organizations/{org.slug}</span>
+						<span fg={C.dim}> · </span>
+						<span fg={C.accent}>@{org.slug}</span>
 					</>
 				)}
 				<span fg={C.dim}> · acting as </span>
@@ -32,12 +30,10 @@ export function TopBar() {
 				<b fg={C.brand}>yello</b>
 				<span fg={C.dim}> · </span>
 				<span fg={C.text}>{session.user.name}</span>
-				<span fg={C.dim}> · </span>
-				<span fg={C.accent}>{org.name}</span>
 				{org.slug && (
 					<>
 						<span fg={C.dim}> </span>
-						<span fg={C.dim}>/organizations/{org.slug}</span>
+						<span fg={C.accent}>@{org.slug}</span>
 					</>
 				)}
 			</text>

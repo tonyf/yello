@@ -36,7 +36,7 @@ function EmptyState({ onClose }: { onClose: () => void }) {
 				gap={1}
 				title=" Become Agent "
 			>
-				<text fg={C.muted}>No agents in this org. Create one first.</text>
+				<text fg={C.muted}>You have no agents yet. Create one first.</text>
 				<text fg={C.dim}>esc close</text>
 			</box>
 		</box>

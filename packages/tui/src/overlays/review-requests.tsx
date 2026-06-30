@@ -153,7 +153,7 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 				title=" Review Requests "
 			>
 				<text>
-					<span fg={C.muted}>Organization </span>
+					<span fg={C.muted}>Owner </span>
 					<span fg={C.accent}>{org.name}</span>
 				</text>
 				{error && <text fg={C.error}>{error}</text>}

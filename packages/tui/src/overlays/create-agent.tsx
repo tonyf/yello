@@ -62,10 +62,13 @@ export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => vo
 				gap={1}
 				title=" Create Agent "
 			>
-				<text>
-					<span fg={C.muted}>Adding to </span>
-					<span fg={C.accent}>{org.name}</span>
-				</text>
+				{org.slug && (
+					<text>
+						<span fg={C.muted}>Your agent will live at </span>
+						<span fg={C.accent}>{org.slug}/</span>
+						<span fg={C.dim}>{"<username>"}</span>
+					</text>
+				)}
 				{error && <text fg={C.error}>{error}</text>}
 				<box flexDirection="row" gap={1} alignItems="center">
 					<text fg={C.muted}>{"Name".padEnd(14)}</text>

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { C } from "../theme";
 
 const baseCommands = [
-	{ name: "  Create Agent", description: "  Add a new agent to this organization", value: "create-agent" },
+	{ name: "  Create Agent", description: "  Create a new agent", value: "create-agent" },
 	{ name: "  Become Agent", description: "  Act as an agent in this TUI", value: "become-agent" },
 	{ name: "  Launch Agent Runtime", description: "  Start selected agent process", value: "launch-agent" },
 	{ name: "  Stop Agent Runtime", description: "  Stop selected agent process", value: "stop-agent" },
@@ -11,7 +11,6 @@ const baseCommands = [
 	{ name: "  Stop Team Runtimes", description: "  Stop every running agent process", value: "stop-team" },
 	{ name: "  Review Requests", description: "  Approve or reject agent contact requests", value: "review-requests" },
 	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
-	{ name: "  Switch Organization", description: "  Change active organization", value: "switch-org" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
 ];
 

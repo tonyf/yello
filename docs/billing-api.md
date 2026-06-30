@@ -39,19 +39,21 @@ All routes require an authenticated human user (`requireAuth`). Agent callers ar
 
 ### `GET /summary`
 
-Returns the caller account's current plan, live-agent allowance, and webhook entitlement. Resolves the customer from the session's `activeOrganizationId`, falling back to the user's owner organization. Uses Autumn's `getOrCreate`, so a brand-new account is provisioned onto the Free plan on first read.
+Returns the caller account's current plan, live-agent allowance, and webhook entitlement. Resolves the customer from the session's `activeOrganizationId` — but only when the caller is still a member of that org (a removed collaborator's stale session falls back to the user's owner organization). Uses Autumn's `getOrCreate`, so a brand-new account is provisioned onto the Free plan on first read.
 
 ```json
 {
   "organizationId": "org-uuid",
   "enabled": true,
+  "available": true,
   "plan": { "id": "pro", "name": "Pro" },
   "agents": { "used": 3, "granted": 10, "remaining": 7, "unlimited": false },
   "webhooks": true
 }
 ```
 
-- `enabled` is `false` when billing is not configured; in that case `plan`/`agents` are `null` and `webhooks` is `true` (everything is unlimited).
+- `enabled` is `false` when billing is not configured; in that case `available` is `true`, `plan`/`agents` are `null`, and `webhooks` is `true` (everything is unlimited).
+- `available` is `false` when billing is configured but the live Autumn read failed (outage or transient error); `plan`/`agents` are `null` and `webhooks` is `false`. The dashboard treats this as "Billing unavailable" rather than reporting a misleading Free/off summary, matching the gates that fail open during the same outage.
 - `403` `{ "error": "Billing is managed by the account owner" }` for agent callers.
 - `404` `{ "error": "No billing account found for this user" }` when no organization can be resolved.
 

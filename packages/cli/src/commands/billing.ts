@@ -23,6 +23,7 @@ const billingCommand = defineCommand({
 						{
 							organizationId: summary.organizationId,
 							enabled: summary.enabled,
+							available: summary.available,
 							plan: summary.plan,
 							agents: summary.agents,
 							webhooks: summary.webhooks,
@@ -37,6 +38,13 @@ const billingCommand = defineCommand({
 
 			if (!summary.enabled) {
 				console.log(dim("Billing is not enabled on this server — all plan limits are unlimited."));
+				return;
+			}
+
+			if (!summary.available) {
+				// Configured but the live read failed (Autumn outage); don't print a
+				// misleading Free/off summary — the gates fail open in the same outage.
+				console.log(dim("Billing is temporarily unavailable — try again shortly."));
 				return;
 			}
 

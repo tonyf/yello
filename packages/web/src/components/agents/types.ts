@@ -245,6 +245,8 @@ export type BillingSummary = {
 	organizationId: string;
 	/** Whether billing is configured; false ⇒ all limits are unlimited. */
 	enabled: boolean;
+	/** False when configured but the live Autumn read failed ⇒ show "unavailable". */
+	available: boolean;
 	plan: { id: string; name: string | null } | null;
 	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
 	webhooks: boolean;

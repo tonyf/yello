@@ -61,10 +61,17 @@ function BillingPage() {
 	const currentMember = activeOrg?.members?.find(
 		(m: { userId: string; role: string }) => m.userId === session?.user.id,
 	);
-	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
+	// Better Auth stores a member's role(s) as a comma-separated string (e.g.
+	// "member,admin"), so split before matching — mirrors the server-side billing
+	// gate, which would otherwise allow a mutation the UI disables here.
+	const isAdmin = !!currentMember?.role
+		?.split(",")
+		.some((role: string) => role.trim() === "owner" || role.trim() === "admin");
 
-	// Billing not configured for this environment ⇒ everything is unlimited.
-	const billingUnavailable = !!error || summary?.enabled === false;
+	// Billing not configured for this environment ⇒ everything is unlimited. Also
+	// treat a fetch error or an unavailable summary (Autumn outage) as unavailable,
+	// rather than rendering the account's plan/entitlements from a failed read.
+	const billingUnavailable = !!error || summary?.enabled === false || summary?.available === false;
 	// A brand-new account is auto-enabled onto Free.
 	const currentPlanId = summary ? (summary.plan?.id ?? "free") : null;
 	const agentBalance = summary?.agents;

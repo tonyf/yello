@@ -110,6 +110,21 @@ export async function isOrgBillingManager(organizationId: string, userId: string
 }
 
 /**
+ * Whether `userId` is still a member of `organizationId`. Used by the read-only
+ * summary route to confirm a session's `activeOrganizationId` before trusting it:
+ * a collaborator removed mid-session keeps the stale org id on their session, and
+ * without this check they'd read that org's billing plan/usage.
+ */
+export async function isOrgMember(organizationId: string, userId: string): Promise<boolean> {
+	const [membership] = await db
+		.select({ id: schema.member.id })
+		.from(schema.member)
+		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)))
+		.limit(1);
+	return !!membership;
+}
+
+/**
  * Whether the account can add one more agent under its current plan.
  * Fails open (returns true) when billing is disabled or Autumn errors.
  */
@@ -189,6 +204,13 @@ export async function hasWebhooks(organizationId: string): Promise<boolean> {
 export type BillingSummary = {
 	/** Whether billing is configured at all (false ⇒ everything is unlimited). */
 	enabled: boolean;
+	/**
+	 * Whether the summary below reflects live Autumn state. False when billing is
+	 * configured but the fetch failed (outage / transient error) — the dashboard
+	 * should show "Billing unavailable" rather than a misleading Free/off summary,
+	 * matching the enforcement gates that fail open during the same outage.
+	 */
+	available: boolean;
 	/** The customer's active (non-add-on) plan. */
 	plan: { id: string; name: string | null } | null;
 	/** Live-agent allowance and usage from the `agents` balance. */
@@ -205,7 +227,7 @@ export type BillingSummary = {
 export async function getBillingSummary(organizationId: string): Promise<BillingSummary> {
 	const autumn = getAutumn();
 	if (!autumn) {
-		return { enabled: false, plan: null, agents: null, webhooks: true };
+		return { enabled: false, available: true, plan: null, agents: null, webhooks: true };
 	}
 
 	try {
@@ -215,6 +237,7 @@ export async function getBillingSummary(organizationId: string): Promise<Billing
 
 		return {
 			enabled: true,
+			available: true,
 			plan: subscription ? { id: subscription.planId, name: subscription.plan?.name ?? null } : null,
 			agents: agentBalance
 				? {
@@ -228,6 +251,8 @@ export async function getBillingSummary(organizationId: string): Promise<Billing
 		};
 	} catch (error) {
 		logger.warn("billing: summary fetch failed", { organizationId, error: errorMessage(error) });
-		return { enabled: true, plan: null, agents: null, webhooks: false };
+		// Configured but couldn't read live state — flag as unavailable rather than
+		// reporting a misleading Free/webhooks-off summary.
+		return { enabled: true, available: false, plan: null, agents: null, webhooks: false };
 	}
 }

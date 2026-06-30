@@ -300,6 +300,8 @@ export type BillingSummary = {
 	organizationId: string;
 	/** Whether billing is configured; false ⇒ all limits are unlimited. */
 	enabled: boolean;
+	/** False when configured but the live Autumn read failed (outage) ⇒ summary fields are not reliable. */
+	available: boolean;
 	/** The account's active (non-add-on) plan. */
 	plan: { id: string; name: string | null } | null;
 	/** Live-agent allowance and usage. */

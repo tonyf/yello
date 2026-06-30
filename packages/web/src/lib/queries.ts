@@ -5,6 +5,7 @@ import {
 	type AgentDetail,
 	type AgentRuntime,
 	type AgentStats,
+	type BillingSummary,
 	type Chat,
 	type ChatPresence,
 	type ChatPresenceState,
@@ -97,6 +98,9 @@ export const queryKeys = {
 	username: {
 		generate: () => ["username", "generate"] as const,
 	},
+	billing: {
+		summary: () => ["billing", "summary"] as const,
+	},
 };
 
 // ---------------------------------------------------------------------------
@@ -112,6 +116,26 @@ export function useAgents(orgId: string | undefined) {
 			return Array.isArray(data) ? data : [];
 		},
 		enabled: !!orgId,
+	});
+}
+
+/**
+ * Billing summary for the current account, read from our own `/api/billing/summary`
+ * route. Unlike Autumn's `useCustomer()` (gated to owners/admins server-side), this
+ * is readable by any authenticated human, so collaborators see a read-only plan
+ * summary instead of an error.
+ */
+export function useBillingSummary() {
+	return useQuery<BillingSummary>({
+		queryKey: queryKeys.billing.summary(),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/billing/summary`, { credentials: "include" });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load billing summary");
+			}
+			return res.json();
+		},
 	});
 }
 

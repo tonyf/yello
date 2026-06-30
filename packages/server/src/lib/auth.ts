@@ -14,6 +14,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
+import { ensureBillingCustomer, isOrgBillingManager } from "@/lib/billing";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
@@ -190,6 +191,10 @@ async function createDefaultOrganizationForUser(user: {
 			createdAt: now,
 		});
 	});
+
+	// Provision the Autumn billing customer (the org) up front so its Free plan
+	// exists immediately. Best-effort — never blocks account creation.
+	await ensureBillingCustomer(organizationId, user.name);
 }
 
 const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
@@ -786,12 +791,31 @@ export const auth = betterAuth({
 				},
 			},
 		}),
-		// Billing (Autumn over Stripe). customerScope: "organization" makes the
-		// active org the Autumn customer — in Yello that org is the account, so
-		// every account bills as itself. Exposes /api/auth/autumn/* for the
-		// frontend AutumnProvider (useBetterAuth). No key is required at boot;
-		// requests error only if AUTUMN_SECRET_KEY is missing when billing is used.
-		autumn({ customerScope: "organization" }),
+		// Billing (Autumn over Stripe). The Autumn customer is the active org — in
+		// Yello that org is the account, so every account bills as itself. Exposes
+		// /api/auth/autumn/* for the frontend AutumnProvider (useBetterAuth).
+		//
+		// We use `identify` instead of `customerScope: "organization"` because the
+		// plugin's built-in scope resolver only maps the active org id to the
+		// customer; it does NOT check the caller's role. That would let any
+		// collaborator hit the checkout/portal endpoints for the shared account.
+		// Returning null for non-managers makes the plugin reject the request
+		// ("customerId not found"), so only owners/admins can change the plan.
+		// No key is required at boot; requests error only if AUTUMN_SECRET_KEY is
+		// missing when billing is used.
+		autumn({
+			identify: async ({ session, organization }) => {
+				const organizationId = organization?.id ?? session?.session?.activeOrganizationId;
+				const userId = session?.user?.id;
+				if (!organizationId || !userId) {
+					return null;
+				}
+				if (!(await isOrgBillingManager(organizationId, userId))) {
+					return null;
+				}
+				return { customerId: organizationId, customerData: { name: organization?.name } };
+			},
+		}),
 		bearer(),
 		openAPI(),
 		dash(),

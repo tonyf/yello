@@ -55,6 +55,25 @@ export function isBillingEnabled(): boolean {
 }
 
 /**
+ * Eagerly provision the Autumn customer for an account's org at signup, so the
+ * Free plan and entitlements exist before the first billing call. Idempotent
+ * (`getOrCreate`) and best-effort: a no-op when billing is disabled, and a
+ * logged warning — never a throw — when Autumn errors, so account creation is
+ * never blocked on billing.
+ */
+export async function ensureBillingCustomer(organizationId: string, name?: string): Promise<void> {
+	const autumn = getAutumn();
+	if (!autumn) {
+		return;
+	}
+	try {
+		await autumn.customers.getOrCreate({ customerId: organizationId, name: name ?? null });
+	} catch (error) {
+		logger.warn("billing: ensure customer failed", { organizationId, error: errorMessage(error) });
+	}
+}
+
+/**
  * Resolve the Autumn billing customer id for a human user: the org where they
  * are the `owner` (their account org). Mirrors the member→organization join used
  * by `users.ts:/me/organization`, but for the owning human rather than an agent.
@@ -68,6 +87,28 @@ export async function resolveBillingCustomerId(userId: string): Promise<string |
 	return membership?.organizationId ?? null;
 }
 
+/** Org roles allowed to manage billing (checkout, change plan, open portal). */
+const BILLING_MANAGER_ROLES = new Set(["owner", "admin"]);
+
+/**
+ * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
+ * admin of that org. Better Auth stores a member's role(s) as a comma-separated
+ * string, so we split before matching. Used to gate the Autumn Better Auth
+ * plugin's checkout/portal endpoints (see `auth.ts`) so a non-admin collaborator
+ * can't drive plan changes for the shared account, even bypassing the UI.
+ */
+export async function isOrgBillingManager(organizationId: string, userId: string): Promise<boolean> {
+	const [membership] = await db
+		.select({ role: schema.member.role })
+		.from(schema.member)
+		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)))
+		.limit(1);
+	if (!membership) {
+		return false;
+	}
+	return membership.role.split(",").some((role) => BILLING_MANAGER_ROLES.has(role.trim()));
+}
+
 /**
  * Whether the account can add one more agent under its current plan.
  * Fails open (returns true) when billing is disabled or Autumn errors.
@@ -78,6 +119,10 @@ export async function canAddAgent(organizationId: string): Promise<boolean> {
 		return true;
 	}
 	try {
+		// Ensure the customer exists before checking. Orgs created before billing
+		// was enabled have no Autumn customer; without this the check would 404,
+		// get caught below, and fail open — silently bypassing Free-plan limits.
+		await autumn.customers.getOrCreate({ customerId: organizationId });
 		const result = await autumn.check({
 			customerId: organizationId,
 			featureId: BILLING_FEATURES.agents,
@@ -124,6 +169,9 @@ export async function hasWebhooks(organizationId: string): Promise<boolean> {
 		return true;
 	}
 	try {
+		// Ensure the customer exists first (see canAddAgent) so a missing customer
+		// doesn't fail open and hand out webhooks the Free plan shouldn't have.
+		await autumn.customers.getOrCreate({ customerId: organizationId });
 		const result = await autumn.check({
 			customerId: organizationId,
 			featureId: BILLING_FEATURES.webhooks,

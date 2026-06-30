@@ -15,7 +15,7 @@
 		"lint": "biome lint --write",
 		"test": "vitest run",
 		"typecheck": "tsc --noEmit",
-		"billing": "bunx atmn push"
+		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
 	"dependencies": {
 		"@better-auth/agent-auth": "^0.4.5",

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCustomer } from "autumn-js/react";
 import { CheckIcon, CreditCardIcon, LoaderIcon } from "lucide-react";
@@ -7,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
+import { queryKeys, useBillingSummary } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/billing")({
 	component: BillingPage,
@@ -43,9 +45,15 @@ const PLANS = [
 ] as const;
 
 function BillingPage() {
-	const { data: customer, isLoading, error, attach, openCustomerPortal, refetch } = useCustomer();
+	// Display data comes from our own summary route, which any authenticated human
+	// can read. Autumn's useCustomer() is reserved for owner/admin *mutations*
+	// (attach / portal); its read is gated to managers server-side, so we never
+	// drive the UI off it.
+	const { data: summary, isLoading, error } = useBillingSummary();
+	const { attach, openCustomerPortal, refetch } = useCustomer();
 	const { data: activeOrg } = authClient.useActiveOrganization();
 	const { data: session } = authClient.useSession();
+	const queryClient = useQueryClient();
 
 	const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 	const [openingPortal, setOpeningPortal] = useState(false);
@@ -55,11 +63,12 @@ function BillingPage() {
 	);
 	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
 
-	// The active (non-add-on) subscription is the account's current plan; a brand-new
-	// account is auto-enabled onto Free.
-	const currentPlanId = customer ? (customer.subscriptions?.find((sub) => !sub.addOn)?.planId ?? "free") : null;
-	const agentBalance = customer?.balances?.agents;
-	const webhooksEnabled = !!customer?.flags?.webhooks;
+	// Billing not configured for this environment ⇒ everything is unlimited.
+	const billingUnavailable = !!error || summary?.enabled === false;
+	// A brand-new account is auto-enabled onto Free.
+	const currentPlanId = summary ? (summary.plan?.id ?? "free") : null;
+	const agentBalance = summary?.agents;
+	const webhooksEnabled = !!summary?.webhooks;
 
 	async function handleSelectPlan(planId: string) {
 		setPendingPlanId(planId);
@@ -68,6 +77,7 @@ function BillingPage() {
 			// otherwise applies the change in place.
 			await attach({ planId });
 			await refetch();
+			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.summary() });
 			toast.success("Plan updated");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to update plan");
@@ -93,7 +103,7 @@ function BillingPage() {
 				<p className="text-sm text-muted-foreground">Manage your plan and usage</p>
 			</div>
 
-			{error ? (
+			{billingUnavailable ? (
 				<Card>
 					<CardHeader>
 						<CardTitle>Billing unavailable</CardTitle>
@@ -121,7 +131,7 @@ function BillingPage() {
 							</div>
 						</CardHeader>
 						<CardContent>
-							{isLoading || !customer ? (
+							{isLoading || !summary ? (
 								<div className="flex items-center justify-center py-6">
 									<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 								</div>
@@ -138,8 +148,8 @@ function BillingPage() {
 										<p className="text-lg font-semibold">
 											{agentBalance
 												? agentBalance.unlimited
-													? `${agentBalance.usage} / ∞`
-													: `${agentBalance.usage} / ${agentBalance.granted}`
+													? `${agentBalance.used} / ∞`
+													: `${agentBalance.used} / ${agentBalance.granted}`
 												: "—"}
 										</p>
 									</div>

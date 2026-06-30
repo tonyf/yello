@@ -8,7 +8,9 @@ Yello bills with [Autumn](https://useautumn.com), a layer over Stripe. Autumn ow
 
 ## Billing model
 
-The billing customer is the **organization**. In Yello every account auto-creates exactly one org (slug = username), so the account's org id is its Autumn `customerId`. The Better Auth Autumn plugin is configured with `customerScope: "organization"`, which uses the session's `activeOrganizationId` as the customer.
+The billing customer is the **organization**. In Yello every account auto-creates exactly one org (slug = username), so the account's org id is its Autumn `customerId`. The Better Auth Autumn plugin uses a custom `identify` resolver (see [Autumn Plugin Endpoints](#autumn-plugin-endpoints)) that maps the session's `activeOrganizationId` to the customer — but only for owners/admins of that org, so collaborators can't drive plan changes for the shared account.
+
+The Autumn customer is provisioned eagerly: when an account's org is created (at signup, or when a username is later claimed), `createDefaultOrganizationForUser` calls `ensureBillingCustomer` (a fail-open `autumn.customers.getOrCreate`), so the Free plan exists before the first billing call. The Better Auth plugin would also auto-create the customer lazily on the first Autumn request, so this is best-effort and never blocks account creation.
 
 Plans and features are defined in `packages/server/src/autumn.config.ts` and published with `bun run --cwd packages/server billing` (`atmn push`) after `AUTUMN_SECRET_KEY` is set.
 
@@ -22,6 +24,8 @@ Two Autumn features:
 
 - `agents` — a metered (non-consumable, seat-like) balance. Incremented by `+1` when an agent is created (`POST /api/users`) and decremented by `-1` when one is deleted (`DELETE /api/users/:id`). Enforced with `autumn.check({ requiredBalance: 1 })` before create.
 - `webhooks` — a boolean entitlement. Gates `POST /api/webhook-endpoints`.
+
+Both gates call `autumn.customers.getOrCreate` before `check` so orgs created before billing was enabled (which have no Autumn customer yet) are provisioned onto the Free plan and enforced, rather than 404-ing and failing open into a limit bypass.
 
 Prices and limits are placeholders to tune in `autumn.config.ts` / the Autumn dashboard.
 
@@ -60,6 +64,17 @@ The Better Auth Autumn plugin mounts under `/api/auth/autumn/*` (reachable throu
 - reading the current customer (plan, balances, flags).
 
 Because these are handled by the plugin, no custom checkout/portal route lives in `billing.ts`.
+
+**Authorization.** The plugin is configured with a custom `identify` resolver (in `auth.ts`) rather than `customerScope: "organization"`. The built-in scope resolver maps the active org id to the customer but does **not** check the caller's role, which would let any collaborator drive checkout/portal for the shared account. The `identify` resolver returns the org as the customer only when the caller is an **owner or admin** of that org (`isOrgBillingManager`); for everyone else it returns `null`, so the plugin rejects the request. This mirrors the owner/admin gate on the dashboard Billing UI on the server side.
+
+**Frontend wiring.** `<AutumnProvider>` is passed `backendUrl={VITE_SERVER_URL}` so the `/api/auth/autumn/*` calls hit the Yello API host in split web/API deployments (empty in dev, where Vite proxies `/api`). Because the plugin endpoints are owner/admin-only, the dashboard reads its **display** data (plan, agent usage, webhook entitlement) from `GET /api/billing/summary` — which any authenticated human can read — and only uses the Autumn `useCustomer()` hooks (`attach`, `openCustomerPortal`) for owner/admin mutations. Collaborators thus see a read-only plan summary instead of an error.
+
+## CLI
+
+The `yello` CLI consumes this route through `@yellobook/core`:
+
+- `yello billing` — prints the account's plan, agent usage, and webhook entitlement (`--json` for machine-readable output). Human accounts only; calls `GET /api/billing/summary`.
+- `yello agents create` and `yello webhooks create` hit the same server-side gates as the dashboard. When a plan limit is reached the API returns `402`; the core client surfaces it as an `ApiError` (carrying the HTTP `status`), and the commands re-throw it with a hint to run `yello billing`.
 
 ## Configuration
 

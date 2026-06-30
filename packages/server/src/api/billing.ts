@@ -19,7 +19,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Billing is managed by the account owner" }, 403);
 		}
 
-		// Bill the active org (matches the Autumn plugin's customerScope:"organization"),
+		// Bill the active org (matches the Autumn plugin's org-scoped identity),
 		// falling back to the user's owner org when no org is active on the session.
 		const session = c.get("session") as AuthenticatedAuthType["session"] & {
 			activeOrganizationId?: string | null;

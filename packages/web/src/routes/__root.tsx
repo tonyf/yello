@@ -5,6 +5,7 @@ import { createRootRoute, Outlet } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { AutumnProvider } from "autumn-js/react";
 import { Toaster } from "#/components/ui/sonner";
+import { SERVER } from "@/components/agents/types";
 import { ThemeProvider } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -25,8 +26,10 @@ function RootComponent() {
 	return (
 		<>
 			<QueryClientProvider client={queryClient}>
-				{/* Billing: talks to Autumn through our Better Auth endpoints (/api/auth/autumn/*). */}
-				<AutumnProvider useBetterAuth>
+				{/* Billing: talks to Autumn through our Better Auth endpoints (/api/auth/autumn/*).
+				    backendUrl routes those to the API host (VITE_SERVER_URL); empty in dev,
+				    where Vite proxies /api, so it falls back to the current origin. */}
+				<AutumnProvider useBetterAuth backendUrl={SERVER}>
 					<ThemeProvider>
 						<TooltipProvider>
 							<Outlet />

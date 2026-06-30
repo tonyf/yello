@@ -1,10 +1,6 @@
+import { type ChatPolicy, resolvePiiShareDecision, type SendContext } from "@/lib/chat-permissions";
 import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
-import {
-	type ContactPolicy,
-	getConversationInstructions,
-	getPiiRedactionCategories,
-	PII_CATEGORIES,
-} from "@/lib/contact-policy";
+import { type ContactPolicy, getConversationInstructions } from "@/lib/contact-policy";
 
 export type ConversationPolicyResult = {
 	sanitizedContent: string;
@@ -20,11 +16,23 @@ const DEFAULT_POLICY_MODEL = "gpt-4.1-mini";
 
 export async function applyOutboundConversationPolicy(
 	content: string,
-	policy: ContactPolicy | null,
+	options: {
+		contactPolicy: ContactPolicy | null;
+		chatPolicy: ChatPolicy | null;
+		sendContext: SendContext;
+	},
 ): Promise<ConversationPolicyResult> {
-	const categories = policy ? getPiiRedactionCategories(policy) : PII_CATEGORIES;
-	const { sanitizedContent, redactionsApplied } = await sanitizeChatMessageContent(content, categories);
-	const instructions = policy ? getConversationInstructions(policy) : null;
+	// Resolve per-category modes first: this may throw PermissionRequired/PermissionDeniedError,
+	// blocking the send before anything is appended.
+	const { redactCategories } = await resolvePiiShareDecision({
+		content,
+		chatPolicy: options.chatPolicy,
+		contactPolicy: options.contactPolicy,
+		sendContext: options.sendContext,
+	});
+
+	const { sanitizedContent, redactionsApplied } = await sanitizeChatMessageContent(content, redactCategories);
+	const instructions = options.contactPolicy ? getConversationInstructions(options.contactPolicy) : null;
 
 	if (instructions) {
 		const decision = await reviewConversationInstructions({

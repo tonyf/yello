@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
+import { detectPiiSpans, maskPiiValue, sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 
 describe("sanitizeChatMessageContent", () => {
 	test("redacts common PII markers from chat content", async () => {
@@ -7,20 +7,24 @@ describe("sanitizeChatMessageContent", () => {
 			"Email me at jane@example.com or call 212-555-1212 with card 4242 4242 4242 4242 and SSN 123-45-6789.",
 		);
 
-		expect(result).toEqual({
-			sanitizedContent:
-				"Email me at [redacted email] or call [redacted phone] with card [redacted card] and SSN [redacted ssn].",
-			redactionsApplied: true,
-		});
+		expect(result.sanitizedContent).toBe(
+			"Email me at [redacted email] or call [redacted phone] with card [redacted card] and SSN [redacted ssn].",
+		);
+		expect(result.redactionsApplied).toBe(true);
+		expect(result.spans).toEqual([
+			{ category: "email", value: "jane@example.com", maskedPreview: "j***@example.com" },
+			{ category: "ssn", value: "123-45-6789", maskedPreview: "***6789" },
+			{ category: "phone", value: "212-555-1212", maskedPreview: "***1212" },
+			{ category: "credit_card", value: "4242 4242 4242 4242", maskedPreview: "***4242" },
+		]);
 	});
 
 	test("does not redact unrelated long numeric identifiers", async () => {
 		const result = await sanitizeChatMessageContent("Order 1234 5678 9012 3456 is not a valid card.");
 
-		expect(result).toEqual({
-			sanitizedContent: "Order 1234 5678 9012 3456 is not a valid card.",
-			redactionsApplied: false,
-		});
+		expect(result.sanitizedContent).toBe("Order 1234 5678 9012 3456 is not a valid card.");
+		expect(result.redactionsApplied).toBe(false);
+		expect(result.spans).toEqual([]);
 	});
 
 	test("redacts only configured PII categories", async () => {
@@ -28,9 +32,24 @@ describe("sanitizeChatMessageContent", () => {
 			"api_key",
 		]);
 
-		expect(result).toEqual({
-			sanitizedContent: "Email jane@example.com with key [redacted api key].",
-			redactionsApplied: true,
-		});
+		expect(result.sanitizedContent).toBe("Email jane@example.com with key [redacted api key].");
+		expect(result.redactionsApplied).toBe(true);
+		expect(result.spans).toEqual([{ category: "api_key", value: "yl_abcdefghijklmnop", maskedPreview: "yl_***op" }]);
+	});
+});
+
+describe("detectPiiSpans", () => {
+	test("collapses repeated occurrences of the same value", () => {
+		const spans = detectPiiSpans("Reach jane@example.com or jane@example.com again.");
+		expect(spans).toEqual([{ category: "email", value: "jane@example.com", maskedPreview: "j***@example.com" }]);
+	});
+});
+
+describe("maskPiiValue", () => {
+	test("masks each category without revealing the full value", () => {
+		expect(maskPiiValue("email", "tony@example.com")).toBe("t***@example.com");
+		expect(maskPiiValue("phone", "212-555-1212")).toBe("***1212");
+		expect(maskPiiValue("ssn", "123-45-6789")).toBe("***6789");
+		expect(maskPiiValue("api_key", "sk-abcdefghijklmnopqr")).toBe("sk-***qr");
 	});
 });

@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { CollaboratorInviteEmail } from "@/lib/emails/collaborator-invite-email";
 import { FriendRequestEmail } from "@/lib/emails/friend-request-email";
+import { PiiShareEmail } from "@/lib/emails/pii-share-email";
 import { ResetPasswordEmail } from "@/lib/emails/reset-password-email";
 import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
 import { VerificationEmail } from "@/lib/emails/verification-email";
@@ -84,6 +85,36 @@ export const sendFriendRequestEmail = async (
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send friend request email through Resend: ${errorMessage}`);
+	}
+};
+
+export const sendPiiShareEmail = async (
+	email: string,
+	input: {
+		agentName: string;
+		contactName: string;
+		previews: { category: string; preview: string }[];
+		context?: string | null;
+		dashboardUrl: string;
+	},
+) => {
+	const { error } = await getResend().emails.send({
+		from: getFromEmail(),
+		to: [email],
+		subject: `Approval needed: ${input.agentName} wants to share data with ${input.contactName}`,
+		react: (
+			<PiiShareEmail
+				agentName={input.agentName}
+				contactName={input.contactName}
+				previews={input.previews}
+				context={input.context}
+				dashboardUrl={input.dashboardUrl}
+			/>
+		),
+	});
+	const errorMessage = getResendErrorMessage(error);
+	if (errorMessage) {
+		throw new Error(`Failed to send PII share email through Resend: ${errorMessage}`);
 	}
 };
 

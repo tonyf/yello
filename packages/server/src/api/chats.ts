@@ -296,6 +296,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
 				const storedContent = await prepareOutboundMessage({
+					chatId: chat.id,
 					organizationId: chat.organizationId,
 					authorUserId: caller.id,
 					recipientUserId,
@@ -358,6 +359,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
 				const storedContent = await prepareOutboundMessage({
+					chatId: chat.id,
 					organizationId: chat.organizationId,
 					authorUserId: caller.id,
 					recipientUserId,

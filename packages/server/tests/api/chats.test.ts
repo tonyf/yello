@@ -132,7 +132,9 @@ const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
 const mockSanitizeChatMessageContent = vi.fn().mockResolvedValue({
 	sanitizedContent: "hello",
 	redactionsApplied: false,
+	spans: [],
 });
+const mockDetectPiiSpans = vi.fn().mockReturnValue([]);
 const mockUpsertChatPresence = vi.fn().mockResolvedValue({});
 const mockGetChatPresence = vi.fn().mockResolvedValue({
 	chatId: "chat-1",
@@ -168,6 +170,8 @@ vi.mock("@/lib/s2-chat", () => ({
 
 vi.mock("@/lib/chat-sanitization", () => ({
 	sanitizeChatMessageContent: (...args: unknown[]) => mockSanitizeChatMessageContent(...args),
+	detectPiiSpans: (...args: unknown[]) => mockDetectPiiSpans(...args),
+	maskPiiValue: (category: string, value: string) => `masked:${category}:${value}`,
 }));
 
 vi.mock("@/lib/webhook-delivery", () => ({
@@ -190,6 +194,24 @@ vi.mock("@/db/schema", () => {
 		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId", "policy"]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
+		chatPolicy: makeTable("chatPolicy", ["id", "chatId", "senderUserId", "policy"]),
+		chatShareGrant: makeTable("chatShareGrant", [
+			"id",
+			"chatId",
+			"agentUserId",
+			"contactUserId",
+			"category",
+			"valueHash",
+			"revokedAt",
+		]),
+		chatPermissionRequest: makeTable("chatPermissionRequest", [
+			"id",
+			"chatId",
+			"agentUserId",
+			"category",
+			"valueHash",
+			"status",
+		]),
 		user: makeTable("user", ["id", "name", "image", "username", "role"]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
@@ -200,6 +222,8 @@ vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
 	or: (...args: unknown[]) => ({ _op: "or", args }),
+	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
 	sql: (...args: unknown[]) => ({ _op: "sql", args }),
 	aliasedTable: (table: unknown, alias: string) => ({
 		...(table && typeof table === "object" ? table : {}),
@@ -724,6 +748,47 @@ describe("POST /:chatId/messages", () => {
 
 		expect(res.status).toBe(403);
 		expect(mockSanitizeChatMessageContent).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("an ask-mode value with no grant returns permission_required and is not appended", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockDetectPiiSpans.mockReturnValueOnce([
+			{ category: "email", value: "jane@example.com", maskedPreview: "j***@example.com" },
+		]);
+		pushDbResult(
+			[chatRow], // getChatDetail
+			[{ organizationId: "org-1" }], // getAgentOrganizationId
+			[], // getDirectionalContactPolicy (none)
+			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }], // getChatPolicy
+			[], // grant lookup (none)
+			[], // request lookup (none)
+			[], // request insert
+		);
+
+		const res = await jsonPost("/chat-1/messages", { content: "reach me at jane@example.com" });
+
+		expect(res.status).toBe(403);
+		const body = (await res.json()) as { error: string; retryable: boolean; requests: { category: string }[] };
+		expect(body.error).toBe("permission_required");
+		expect(body.retryable).toBe(true);
+		expect(body.requests).toHaveLength(1);
+		expect(body.requests[0]).toMatchObject({ category: "email", preview: "j***@example.com", status: "pending" });
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("a deny-mode value returns permission_denied and is not appended", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockDetectPiiSpans.mockReturnValueOnce([{ category: "ssn", value: "123-45-6789", maskedPreview: "***6789" }]);
+		pushDbResult([chatRow], [{ organizationId: "org-1" }], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
+
+		const res = await jsonPost("/chat-1/messages", { content: "my ssn is 123-45-6789" });
+
+		expect(res.status).toBe(403);
+		const body = (await res.json()) as { error: string; retryable: boolean; categories: string[] };
+		expect(body.error).toBe("permission_denied");
+		expect(body.retryable).toBe(false);
+		expect(body.categories).toEqual(["ssn"]);
 		expect(mockAppendChatMessage).not.toHaveBeenCalled();
 	});
 });

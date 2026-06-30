@@ -66,4 +66,5 @@ Optional environment variables:
 
 ```sh
 TURBOPUFFER_NAMESPACE=... # fallback when TURBOPUFFER_AGENT_SEARCH_NAMESPACE is unset
+CHAT_SHARE_HASH_SECRET=... # HMAC key for PII share-permission valueHashes; falls back to the signing JWK
 ```

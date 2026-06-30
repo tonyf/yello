@@ -1,5 +1,5 @@
 import { Link, useRouter } from "@tanstack/react-router";
-import { CircleUserRoundIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
+import { CircleUserRoundIcon, CreditCardIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
 	DropdownMenu,
@@ -71,6 +71,12 @@ export function NavUser({
 								<Link to="/dashboard/account">
 									<CircleUserRoundIcon />
 									Account
+								</Link>
+							</DropdownMenuItem>
+							<DropdownMenuItem asChild>
+								<Link to="/dashboard/billing">
+									<CreditCardIcon />
+									Billing
 								</Link>
 							</DropdownMenuItem>
 						</DropdownMenuGroup>

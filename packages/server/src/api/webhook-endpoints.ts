@@ -6,6 +6,7 @@ import * as schema from "@/db/schema";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
+import { hasWebhooks } from "@/lib/billing";
 import { rateLimit } from "@/lib/rate-limit";
 import { encryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
@@ -89,6 +90,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!member) return c.json({ error: "Agent member not found" }, 404);
 			if (!(await canManageAgentEndpoint({ caller, agentSession: c.get("agentSession"), member }))) {
 				return c.json({ error: "You do not have permission to create webhook endpoints for this agent" }, 403);
+			}
+
+			// Plan gate: webhook endpoints are a Pro/Team feature (fails open if billing is off/down).
+			if (!(await hasWebhooks(member.organizationId))) {
+				return c.json({ error: "Webhook endpoints require the Pro or Team plan." }, 402);
 			}
 
 			const now = new Date();

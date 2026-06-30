@@ -6,6 +6,7 @@ import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
 import agentRuntimes from "./agent-runtimes";
 import auth from "./auth";
+import billing from "./billing";
 import chats from "./chats";
 import deviceAuth from "./device-auth";
 import enroll from "./enroll";
@@ -28,6 +29,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/chats", chats)
 	.route("/agent-runtimes", agentRuntimes)
 	.route("/webhook-endpoints", webhookEndpoints)
+	.route("/billing", billing)
 	.route("/enroll", enroll);
 
 app.get(

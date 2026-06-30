@@ -39,6 +39,7 @@
     "@tanstack/react-table": "^8.21.3",
     "@tanstack/react-virtual": "3.13.26",
     "@tanstack/router-plugin": "^1.132.0",
+    "autumn-js": "^1.2.31",
     "better-auth": "1.6.14",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

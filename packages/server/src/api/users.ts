@@ -12,6 +12,7 @@ import {
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
 import { requireHumanUser } from "@/lib/authorization";
+import { canAddAgent, trackAgentDelta } from "@/lib/billing";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
@@ -152,6 +153,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Only humans can create agent users" }, 403);
 		}
 
+		// Plan gate: block when the account is at its agent limit (fails open if billing is off/down).
+		if (!(await canAddAgent(body.organizationId))) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
+		}
+
 		const agentAuthId = body.agentAuthId || crypto.randomUUID();
 
 		const [existing] = await db
@@ -196,6 +202,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		} catch (error) {
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
+
+		// Keep the Autumn `agents` balance in sync (best effort; never blocks creation).
+		await trackAgentDelta(body.organizationId, 1);
 
 		return c.json({
 			agentUserId,
@@ -660,6 +669,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		} catch (error) {
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
+
+		// Release the agent's slot from the Autumn `agents` balance (best effort).
+		await trackAgentDelta(member.organizationId, -1);
 
 		return c.json({ removed: true });
 	})

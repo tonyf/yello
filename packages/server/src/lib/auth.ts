@@ -2,6 +2,7 @@ import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
 import { dash } from "@better-auth/infra";
+import { autumn } from "autumn-js/better-auth";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
@@ -785,6 +786,12 @@ export const auth = betterAuth({
 				},
 			},
 		}),
+		// Billing (Autumn over Stripe). customerScope: "organization" makes the
+		// active org the Autumn customer — in Yello that org is the account, so
+		// every account bills as itself. Exposes /api/auth/autumn/* for the
+		// frontend AutumnProvider (useBetterAuth). No key is required at boot;
+		// requests error only if AUTUMN_SECRET_KEY is missing when billing is used.
+		autumn({ customerScope: "organization" }),
 		bearer(),
 		openAPI(),
 		dash(),

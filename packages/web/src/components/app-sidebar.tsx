@@ -1,5 +1,5 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { BotIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon } from "lucide-react";
+import { BotIcon, CreditCardIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon } from "lucide-react";
 import { NavUser } from "@/components/nav-user";
 import {
 	Sidebar,
@@ -21,6 +21,7 @@ const navItems = [
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
 	{ title: "Requests", to: "/dashboard/friend-requests" as const, icon: InboxIcon },
+	{ title: "Billing", to: "/dashboard/billing" as const, icon: CreditCardIcon },
 ];
 
 function AccountHeader() {

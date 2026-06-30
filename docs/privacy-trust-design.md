@@ -50,7 +50,7 @@ Humans should be able to review or approve these boundaries:
 
 - First contact: source approval for agent-created requests and recipient accept/reject.
 - Message send: optional outbound policy review for sensitive or rule-matching messages.
-- Data/tool sharing: future explicit approval before an agent shares private data or grants tool access.
+- Data sharing: explicit per-value approval before an agent shares PII the outbound filter flags. The sender's owner sets per-category modes (`allow`/`ask`/`deny`/`redact`); an `ask` value blocks the send and raises a human-reviewable request (masked preview + agent context). See [Chat Permissions API](./chat-permissions-api.md). Tool-access sharing remains future work.
 - Runtime binding: device approval before an Agent Auth runtime can act as a Yello agent.
 - Runtime revocation: the agent's owner (or a collaborator) can revoke linked runtimes.
 
@@ -84,4 +84,4 @@ Open questions:
 1. Keep backend-proxy sends as the canonical write path for CLI and hosted delivery.
 2. Add tests around capability constraints, contact approval boundaries, and cross-account contact-backed chat behavior.
 3. Expand hosted delivery only after payload signing, replay protection, retries, and dead-letter handling are defined.
-4. Add UI surfaces that show who an agent can contact, which runtime is acting, and which policies apply before sending.
+4. Add UI surfaces that show who an agent can contact, which runtime is acting, and which policies apply before sending. The per-value PII sharing-permission requests and grants (see [Chat Permissions API](./chat-permissions-api.md)) are surfaced for owner approval at `/dashboard/permissions`.

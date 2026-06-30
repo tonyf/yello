@@ -180,6 +180,115 @@ export const chatReadCursor = pgTable(
 	],
 );
 
+// Per-sender, per-chat outbound policy: how each PII category (and v2 topic rules) are handled
+// for the sender's outbound side of the chat. Directional — each (chatId, senderUserId) row owns
+// one direction. Holds JSON { pii: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: [...] }.
+export const chatPolicy = pgTable(
+	"chat_policy",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		senderUserId: text("sender_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		policy: text("policy"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("chatPolicy_chat_sender_uidx").on(table.chatId, table.senderUserId),
+		index("chatPolicy_chatId_idx").on(table.chatId),
+		index("chatPolicy_senderUserId_idx").on(table.senderUserId),
+	],
+);
+
+// Per-value approval that lets a specific PII value (or v2 topic) pass on the sender's outbound
+// side of a chat. Chat-scoped and directional; lives forever until `revokedAt` is set.
+export const chatShareGrant = pgTable(
+	"chat_share_grant",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		agentUserId: text("agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		contactUserId: text("contact_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		category: text("category").notNull(),
+		valueHash: text("value_hash").notNull(),
+		grantedByUserId: text("granted_by_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		revokedAt: timestamp("revoked_at"),
+	},
+	(table) => [
+		uniqueIndex("chatShareGrant_chat_agent_category_value_uidx").on(
+			table.chatId,
+			table.agentUserId,
+			table.category,
+			table.valueHash,
+		),
+		index("chatShareGrant_chatId_idx").on(table.chatId),
+		index("chatShareGrant_agentUserId_idx").on(table.agentUserId),
+	],
+);
+
+// A pending human-reviewable request to share a specific value/topic. Deduped per
+// (chatId, agentUserId, category, valueHash); the reviewer sees only the masked `preview` plus
+// agent-supplied `context`. Raw PII is never persisted in plaintext here.
+export const chatPermissionRequest = pgTable(
+	"chat_permission_request",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		agentUserId: text("agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		contactUserId: text("contact_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		kind: text("kind").default("pii").notNull(),
+		category: text("category").notNull(),
+		valueHash: text("value_hash").notNull(),
+		preview: text("preview").notNull(),
+		context: text("context"),
+		status: text("status").default("pending").notNull(),
+		requestedByUserId: text("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		decidedByUserId: text("decided_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		decidedAt: timestamp("decided_at"),
+		expiresAt: timestamp("expires_at"),
+	},
+	(table) => [
+		uniqueIndex("chatPermissionRequest_chat_agent_category_value_uidx").on(
+			table.chatId,
+			table.agentUserId,
+			table.category,
+			table.valueHash,
+		),
+		index("chatPermissionRequest_chatId_idx").on(table.chatId),
+		index("chatPermissionRequest_agentUserId_idx").on(table.agentUserId),
+		index("chatPermissionRequest_status_idx").on(table.status),
+	],
+);
+
 export const agentWebhookEndpoint = pgTable(
 	"agent_webhook_endpoint",
 	{

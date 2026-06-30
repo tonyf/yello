@@ -1,6 +1,7 @@
 import { aliasedTable, and, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
 	applyOutboundConversationPolicy,
@@ -89,7 +90,7 @@ export async function getDirectionalContactPolicy(organizationId: string, agentU
 	return contact ? parseContactPolicy(contact.policy) : null;
 }
 
-async function getAgentOrganizationId(agentUserId: string) {
+export async function getAgentOrganizationId(agentUserId: string) {
 	const [membership] = await db
 		.select({ organizationId: schema.member.organizationId })
 		.from(schema.member)
@@ -99,31 +100,32 @@ async function getAgentOrganizationId(agentUserId: string) {
 	return membership?.organizationId ?? null;
 }
 
-async function getContactMessageRedactionCategories(
-	organizationId: string,
-	authorUserId: string,
-	recipientUserId: string,
-) {
-	const senderOrganizationId = (await getAgentOrganizationId(authorUserId)) ?? organizationId;
-	const policy = await getDirectionalContactPolicy(senderOrganizationId, authorUserId, recipientUserId);
-	if (!policy) {
-		return undefined;
-	}
-	return policy;
-}
-
 export async function prepareOutboundMessage(input: {
+	chatId: string;
 	organizationId: string;
 	authorUserId: string;
 	recipientUserId: string;
 	content: string;
 }) {
-	const policy = await getContactMessageRedactionCategories(
-		input.organizationId,
+	const senderOrganizationId = (await getAgentOrganizationId(input.authorUserId)) ?? input.organizationId;
+	const contactPolicy = await getDirectionalContactPolicy(
+		senderOrganizationId,
 		input.authorUserId,
 		input.recipientUserId,
 	);
-	const { sanitizedContent } = await applyOutboundConversationPolicy(input.content, policy ?? null);
+	const chatPolicy = await getChatPolicy(input.chatId, input.authorUserId);
+
+	const { sanitizedContent } = await applyOutboundConversationPolicy(input.content, {
+		contactPolicy,
+		chatPolicy,
+		sendContext: {
+			chatId: input.chatId,
+			organizationId: senderOrganizationId,
+			agentUserId: input.authorUserId,
+			contactUserId: input.recipientUserId,
+			requestedByUserId: input.authorUserId,
+		},
+	});
 	const storedContent = sanitizedContent.trim();
 	if (!storedContent) {
 		throw new EmptySanitizedMessageError();
@@ -144,6 +146,12 @@ export function conversationPolicyErrorResponse(
 ) {
 	if (error instanceof EmptySanitizedMessageError) {
 		return c.json({ error: error.message }, 400);
+	}
+	if (error instanceof PermissionRequiredError) {
+		return c.json({ error: "permission_required", requests: error.requests, retryable: true }, 403);
+	}
+	if (error instanceof PermissionDeniedError) {
+		return c.json({ error: "permission_denied", categories: error.categories, retryable: false }, 403);
 	}
 	if (error instanceof ConversationPolicyRejectedError) {
 		return c.json({ error: error.message }, 403);

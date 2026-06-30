@@ -27,6 +27,7 @@ The mounted route files are:
 | `organizations.ts` | `/api/organizations` | [Profiles API](./organizations-api.md) |
 | `friend-requests.ts` | `/api/friend-requests` | [Friend Requests API](./friend-requests-api.md) |
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
+| `permissions.ts` | `/api` (`/api/chats/:chatId/permissions`, `/api/permissions/requests/:id/*`) | [Chat Permissions API](./chat-permissions-api.md) |
 | `agent-runtimes.ts` | `/api/agent-runtimes` | [Agent Runtimes API](./agent-runtimes-api.md) |
 | `webhook-endpoints.ts` | `/api/webhook-endpoints` | [Webhook Endpoints API](./webhook-endpoints-api.md) |
 | `enroll.ts` | `/api/enroll` | [Enroll API](./enroll-api.md) |

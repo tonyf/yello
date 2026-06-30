@@ -4,6 +4,20 @@ export const PII_CATEGORIES = ["email", "ssn", "phone", "credit_card", "api_key"
 
 export type PiiCategory = (typeof PII_CATEGORIES)[number];
 
+/**
+ * How an outbound PII value is handled:
+ * - `allow`  — sent unredacted
+ * - `ask`    — blocked until a per-value grant is approved
+ * - `deny`   — never allowed (terminal)
+ * - `redact` — silently stripped and still sent (legacy default)
+ */
+export const PII_MODES = ["allow", "ask", "deny", "redact"] as const;
+
+export type PiiMode = (typeof PII_MODES)[number];
+
+/** Per-category mode overrides; categories left unset fall back to the next resolution layer. */
+export type PiiCategoryModes = Partial<Record<PiiCategory, PiiMode>>;
+
 export type ContactPolicy = {
 	version: typeof CONTACT_POLICY_VERSION;
 	rules: {
@@ -11,6 +25,8 @@ export type ContactPolicy = {
 			pii?: {
 				mode: "redact";
 				categories: PiiCategory[];
+				/** Optional per-category overrides; only present when a category uses a non-redact mode. */
+				modes?: PiiCategoryModes;
 			};
 			instructions?: {
 				mode: "review";
@@ -33,9 +49,22 @@ export const DEFAULT_CONTACT_POLICY: ContactPolicy = {
 };
 
 const piiCategorySet = new Set<string>(PII_CATEGORIES);
+const piiModeSet = new Set<string>(PII_MODES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizePiiCategoryModes(value: unknown): PiiCategoryModes | undefined {
+	if (!isRecord(value)) return undefined;
+	const modes: PiiCategoryModes = {};
+	for (const category of PII_CATEGORIES) {
+		const mode = value[category];
+		if (typeof mode === "string" && piiModeSet.has(mode)) {
+			modes[category] = mode as PiiMode;
+		}
+	}
+	return Object.keys(modes).length > 0 ? modes : undefined;
 }
 
 export function parseContactPolicy(value: string | null | undefined): ContactPolicy {
@@ -75,10 +104,13 @@ export function normalizeContactPolicy(value: unknown): ContactPolicy {
 				)
 			: DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
 
+		const modes = normalizePiiCategoryModes(pii.modes);
+
 		if (pii.mode === "redact" && categories && categories.length > 0) {
 			communicationRules.pii = {
 				mode: "redact",
 				categories,
+				...(modes ? { modes } : {}),
 			};
 		}
 	}
@@ -103,6 +135,19 @@ export function getPiiRedactionCategories(policy: ContactPolicy): PiiCategory[] 
 		return [];
 	}
 	return pii.categories;
+}
+
+/**
+ * Resolve the explicit per-category mode from a contact-edge policy, or `undefined` when the
+ * category is unconstrained (callers treat that as `allow`). A `redact`-mode `categories` list
+ * is the legacy way to mark a category as redacted.
+ */
+export function getContactPiiCategoryMode(policy: ContactPolicy, category: PiiCategory): PiiMode | undefined {
+	const pii = policy.rules.communication?.pii;
+	if (!pii) return undefined;
+	if (pii.modes?.[category]) return pii.modes[category];
+	if (pii.categories.includes(category)) return "redact";
+	return undefined;
 }
 
 export function getConversationInstructions(policy: ContactPolicy): string | null {

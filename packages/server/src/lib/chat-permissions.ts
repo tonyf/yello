@@ -1,0 +1,308 @@
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { detectPiiSpans } from "@/lib/chat-sanitization";
+import {
+	type ContactPolicy,
+	getContactPiiCategoryMode,
+	PII_CATEGORIES,
+	PII_MODES,
+	type PiiCategory,
+	type PiiCategoryModes,
+	type PiiMode,
+} from "@/lib/contact-policy";
+import { notifyPiiShareRequested } from "@/lib/notifications";
+
+export const CHAT_POLICY_VERSION = 1;
+
+/** Undecided requests stay pending for this long before they may be treated as expired. */
+export const PERMISSION_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Per-sender, per-chat outbound policy. Directional — one row owns the sender's outbound side. */
+export type ChatPolicy = {
+	version: typeof CHAT_POLICY_VERSION;
+	pii: PiiCategoryModes;
+	/** v2 topic rules — reserved; not enforced in variant 1. */
+	topics?: string[];
+};
+
+const piiModeSet = new Set<string>(PII_MODES);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function normalizeChatPolicy(value: unknown): ChatPolicy | null {
+	if (!isRecord(value)) return null;
+	const piiInput = isRecord(value.pii) ? value.pii : {};
+	const pii: PiiCategoryModes = {};
+	for (const category of PII_CATEGORIES) {
+		const mode = piiInput[category];
+		if (typeof mode === "string" && piiModeSet.has(mode)) {
+			pii[category] = mode as PiiMode;
+		}
+	}
+	const topics = Array.isArray(value.topics)
+		? value.topics.filter((topic): topic is string => typeof topic === "string")
+		: undefined;
+	if (Object.keys(pii).length === 0 && (!topics || topics.length === 0)) {
+		return null;
+	}
+	return { version: CHAT_POLICY_VERSION, pii, ...(topics && topics.length > 0 ? { topics } : {}) };
+}
+
+export function parseChatPolicy(value: string | null | undefined): ChatPolicy | null {
+	if (!value) return null;
+	try {
+		return normalizeChatPolicy(JSON.parse(value));
+	} catch {
+		return null;
+	}
+}
+
+export function serializeChatPolicy(value: unknown): string {
+	const normalized = normalizeChatPolicy(value);
+	return JSON.stringify(normalized ?? { version: CHAT_POLICY_VERSION, pii: {} });
+}
+
+/**
+ * Resolve how a PII category is handled for the sender's outbound direction.
+ * Precedence: per-sender chat-level mode → contact-edge default → built-in default (`redact`).
+ */
+export function resolveCategoryMode(
+	category: PiiCategory,
+	chatPolicy: ChatPolicy | null,
+	contactPolicy: ContactPolicy | null,
+): PiiMode {
+	const chatMode = chatPolicy?.pii[category];
+	if (chatMode) return chatMode;
+	if (!contactPolicy) return "redact";
+	return getContactPiiCategoryMode(contactPolicy, category) ?? "allow";
+}
+
+export function resolveCategoryModes(
+	chatPolicy: ChatPolicy | null,
+	contactPolicy: ContactPolicy | null,
+): Record<PiiCategory, PiiMode> {
+	return Object.fromEntries(
+		PII_CATEGORIES.map((category) => [category, resolveCategoryMode(category, chatPolicy, contactPolicy)]),
+	) as Record<PiiCategory, PiiMode>;
+}
+
+/**
+ * Keyed digest of a raw PII value used to match grants/requests. A plain hash of low-entropy PII
+ * (emails, phones, SSNs) is dictionary-reversible by anyone who can read the rows, so we HMAC with a
+ * server secret. Set `CHAT_SHARE_HASH_SECRET` in production; rotating it invalidates existing
+ * grant/request hashes (acceptable while the feature is unreleased and rows are non-persistent).
+ */
+function getShareHashSecret(): string {
+	return (
+		process.env.CHAT_SHARE_HASH_SECRET ??
+		process.env.CHAT_MESSAGE_SIGNING_PRIVATE_JWK ??
+		"yello-dev-chat-share-hash-secret"
+	);
+}
+
+export async function hashShareValue(value: string): Promise<string> {
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(getShareHashSecret()),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+	return Array.from(new Uint8Array(signature))
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+export async function getChatPolicy(chatId: string, senderUserId: string): Promise<ChatPolicy | null> {
+	const [row] = await db
+		.select({ policy: schema.chatPolicy.policy })
+		.from(schema.chatPolicy)
+		.where(and(eq(schema.chatPolicy.chatId, chatId), eq(schema.chatPolicy.senderUserId, senderUserId)))
+		.limit(1);
+	return row ? parseChatPolicy(row.policy) : null;
+}
+
+export type PermissionRequestSummary = {
+	id: string;
+	kind: "pii";
+	category: PiiCategory;
+	preview: string;
+	status: "pending";
+};
+
+/** Thrown when a send is blocked pending per-value approval. Retryable once granted. */
+export class PermissionRequiredError extends Error {
+	requests: PermissionRequestSummary[];
+	constructor(requests: PermissionRequestSummary[]) {
+		super("Sharing this value requires permission");
+		this.name = "PermissionRequiredError";
+		this.requests = requests;
+	}
+}
+
+/** Thrown when a send is blocked terminally (deny-mode category or an owner-denied value). */
+export class PermissionDeniedError extends Error {
+	categories: PiiCategory[];
+	constructor(categories: PiiCategory[]) {
+		super("Sharing this value is not permitted");
+		this.name = "PermissionDeniedError";
+		this.categories = categories;
+	}
+}
+
+export type SendContext = {
+	chatId: string;
+	organizationId: string;
+	agentUserId: string;
+	contactUserId: string;
+	requestedByUserId: string;
+};
+
+type AskSpan = {
+	category: PiiCategory;
+	preview: string;
+	valueHash: string;
+};
+
+/**
+ * Resolve the outbound PII decision for a message. Returns the set of categories that should be
+ * redacted (legacy `redact` mode). Throws {@link PermissionDeniedError} for any `deny`-mode value
+ * or owner-denied value, or {@link PermissionRequiredError} when an `ask`-mode value lacks a grant.
+ */
+export async function resolvePiiShareDecision(input: {
+	content: string;
+	chatPolicy: ChatPolicy | null;
+	contactPolicy: ContactPolicy | null;
+	sendContext: SendContext;
+}): Promise<{ redactCategories: PiiCategory[] }> {
+	const modes = resolveCategoryModes(input.chatPolicy, input.contactPolicy);
+	const redactCategories = PII_CATEGORIES.filter((category) => modes[category] === "redact");
+	const askCategories = PII_CATEGORIES.filter((category) => modes[category] === "ask");
+	const denyCategories = PII_CATEGORIES.filter((category) => modes[category] === "deny");
+
+	// Nothing requires a per-value decision: keep the cheap legacy path (no extra detection/db).
+	if (askCategories.length === 0 && denyCategories.length === 0) {
+		return { redactCategories };
+	}
+
+	const spans = detectPiiSpans(input.content, [...askCategories, ...denyCategories]);
+
+	const deniedCategories = new Set<PiiCategory>();
+	for (const span of spans) {
+		if (modes[span.category] === "deny") {
+			deniedCategories.add(span.category);
+		}
+	}
+
+	const askSpans: AskSpan[] = await Promise.all(
+		spans
+			.filter((span) => modes[span.category] === "ask")
+			.map(async (span) => ({
+				category: span.category,
+				preview: span.maskedPreview,
+				valueHash: await hashShareValue(span.value),
+			})),
+	);
+
+	if (askSpans.length > 0) {
+		const hashes = askSpans.map((span) => span.valueHash);
+
+		const grantRows = await db
+			.select({ category: schema.chatShareGrant.category, valueHash: schema.chatShareGrant.valueHash })
+			.from(schema.chatShareGrant)
+			.where(
+				and(
+					eq(schema.chatShareGrant.chatId, input.sendContext.chatId),
+					eq(schema.chatShareGrant.agentUserId, input.sendContext.agentUserId),
+					inArray(schema.chatShareGrant.valueHash, hashes),
+					isNull(schema.chatShareGrant.revokedAt),
+				),
+			);
+		const granted = new Set(grantRows.map((row) => `${row.category}:${row.valueHash}`));
+
+		const ungranted = askSpans.filter((span) => !granted.has(`${span.category}:${span.valueHash}`));
+
+		if (ungranted.length > 0) {
+			const requestRows = await db
+				.select({
+					id: schema.chatPermissionRequest.id,
+					category: schema.chatPermissionRequest.category,
+					valueHash: schema.chatPermissionRequest.valueHash,
+					status: schema.chatPermissionRequest.status,
+				})
+				.from(schema.chatPermissionRequest)
+				.where(
+					and(
+						eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
+						eq(schema.chatPermissionRequest.agentUserId, input.sendContext.agentUserId),
+						inArray(schema.chatPermissionRequest.valueHash, hashes),
+					),
+				);
+			const existing = new Map(requestRows.map((row) => [`${row.category}:${row.valueHash}`, row]));
+
+			const pending: PermissionRequestSummary[] = [];
+			for (const span of ungranted) {
+				const key = `${span.category}:${span.valueHash}`;
+				const row = existing.get(key);
+				if (row?.status === "denied") {
+					deniedCategories.add(span.category);
+					continue;
+				}
+				if (row) {
+					pending.push({
+						id: row.id,
+						kind: "pii",
+						category: span.category,
+						preview: span.preview,
+						status: "pending",
+					});
+					continue;
+				}
+				const id = crypto.randomUUID();
+				await db
+					.insert(schema.chatPermissionRequest)
+					.values({
+						id,
+						organizationId: input.sendContext.organizationId,
+						chatId: input.sendContext.chatId,
+						agentUserId: input.sendContext.agentUserId,
+						contactUserId: input.sendContext.contactUserId,
+						kind: "pii",
+						category: span.category,
+						valueHash: span.valueHash,
+						preview: span.preview,
+						context: null,
+						status: "pending",
+						requestedByUserId: input.sendContext.requestedByUserId,
+						expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
+					})
+					.onConflictDoNothing();
+				pending.push({ id, kind: "pii", category: span.category, preview: span.preview, status: "pending" });
+			}
+
+			if (deniedCategories.size > 0) {
+				throw new PermissionDeniedError([...deniedCategories]);
+			}
+			if (pending.length > 0) {
+				notifyPiiShareRequested({
+					organizationId: input.sendContext.organizationId,
+					chatId: input.sendContext.chatId,
+					agentUserId: input.sendContext.agentUserId,
+					contactUserId: input.sendContext.contactUserId,
+					previews: pending.map((request) => ({ category: request.category, preview: request.preview })),
+				});
+				throw new PermissionRequiredError(pending);
+			}
+		}
+	}
+
+	if (deniedCategories.size > 0) {
+		throw new PermissionDeniedError([...deniedCategories]);
+	}
+
+	return { redactCategories };
+}

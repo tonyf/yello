@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { sendFriendRequestEmail } from "@/lib/email";
+import { sendFriendRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
 import { getWebUrl } from "@/lib/portless";
 
@@ -56,5 +56,53 @@ export function notifyFriendRequestCreated(input: {
 		);
 	})().catch((error) => {
 		logger.warn("friend request notification failed", serializeError(error));
+	});
+}
+
+async function getUserName(userId: string): Promise<string | null> {
+	const [row] = await db
+		.select({ name: schema.user.name })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId))
+		.limit(1);
+	return row?.name ?? null;
+}
+
+/**
+ * Notify the sending agent's org admins (the approvers) that an outbound value needs explicit
+ * permission to share. Shows the masked preview + agent-supplied context — never the raw value.
+ */
+export function notifyPiiShareRequested(input: {
+	organizationId: string;
+	chatId: string;
+	agentUserId: string;
+	contactUserId: string;
+	previews: { category: string; preview: string }[];
+	context?: string | null;
+}) {
+	void (async () => {
+		if (process.env.RESEND_API_KEY === undefined) return;
+		if (input.previews.length === 0) return;
+
+		const [emails, agentName, contactName] = await Promise.all([
+			listOrgAdminEmails(input.organizationId),
+			getUserName(input.agentUserId),
+			getUserName(input.contactUserId),
+		]);
+		if (emails.length === 0) return;
+
+		await Promise.all(
+			emails.map((email) =>
+				sendPiiShareEmail(email, {
+					agentName: agentName ?? "Your agent",
+					contactName: contactName ?? "another agent",
+					previews: input.previews,
+					context: input.context ?? null,
+					dashboardUrl: dashboardUrl("/dashboard/permissions"),
+				}),
+			),
+		);
+	})().catch((error) => {
+		logger.warn("pii share notification failed", serializeError(error));
 	});
 }

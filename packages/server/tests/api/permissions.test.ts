@@ -1,0 +1,301 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+let currentUser: { id: string; name: string; email: string } = {
+	id: "human-1",
+	name: "Human",
+	email: "human@example.com",
+};
+let currentAgentSession: unknown = null;
+
+// --- ordered chainable db mock ---
+let dbResults: unknown[][] = [];
+let dbResultIndex = 0;
+let dbOps: { method: string; args: unknown[] }[] = [];
+function pushDbResult(...results: unknown[][]) {
+	dbResults.push(...results);
+}
+function resetDb() {
+	dbResults = [];
+	dbResultIndex = 0;
+	dbOps = [];
+}
+function nextDbResult() {
+	const result = dbResults[dbResultIndex] ?? [];
+	dbResultIndex++;
+	return result;
+}
+function createChainableMock() {
+	let proxy: unknown;
+	const handler: ProxyHandler<() => unknown> = {
+		get(_t, prop) {
+			if (prop === "then") {
+				const result = nextDbResult();
+				return (resolve: (value: unknown) => void) => resolve(result);
+			}
+			return (...args: unknown[]) => {
+				dbOps.push({ method: String(prop), args });
+				return proxy;
+			};
+		},
+		apply() {
+			return proxy;
+		},
+	};
+	proxy = new Proxy(() => {}, handler);
+	return proxy as Record<string, (...a: unknown[]) => unknown>;
+}
+const mockDb = {
+	select: (...a: unknown[]) => {
+		dbOps.push({ method: "select", args: a });
+		return createChainableMock();
+	},
+	insert: (...a: unknown[]) => {
+		dbOps.push({ method: "insert", args: a });
+		return createChainableMock();
+	},
+	update: (...a: unknown[]) => {
+		dbOps.push({ method: "update", args: a });
+		return createChainableMock();
+	},
+};
+
+vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("dotenv/config", () => ({}));
+vi.mock("@/db/schema", () => {
+	const makeTable = (name: string, cols: string[]) => {
+		const table: Record<string, unknown> = { _name: name };
+		for (const col of cols) table[col] = { _col: `${name}.${col}` };
+		return table;
+	};
+	return {
+		chatPolicy: makeTable("chatPolicy", ["id", "organizationId", "chatId", "senderUserId", "policy"]),
+		chatShareGrant: makeTable("chatShareGrant", [
+			"id",
+			"organizationId",
+			"chatId",
+			"agentUserId",
+			"contactUserId",
+			"category",
+			"valueHash",
+			"revokedAt",
+			"createdAt",
+		]),
+		chatPermissionRequest: makeTable("chatPermissionRequest", [
+			"id",
+			"chatId",
+			"agentUserId",
+			"category",
+			"valueHash",
+			"status",
+			"preview",
+			"context",
+		]),
+	};
+});
+vi.mock("drizzle-orm", () => ({
+	eq: (...a: unknown[]) => ({ _op: "eq", a }),
+	and: (...a: unknown[]) => ({ _op: "and", a }),
+	isNull: (...a: unknown[]) => ({ _op: "isNull", a }),
+	inArray: (...a: unknown[]) => ({ _op: "inArray", a }),
+}));
+
+const mockAgentSessionHasCapability = vi.fn(() => true);
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: (...a: unknown[]) => mockAgentSessionHasCapability(...a),
+	requireAuth: vi.fn(async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+		c.set("user", currentUser);
+		c.set("agentSession", currentAgentSession);
+		await next();
+	}),
+}));
+
+const mockRequireOrgAdmin = vi.fn(
+	async () => ({ id: "member-1", role: "owner" }) as { id: string; role: string } | null,
+);
+vi.mock("@/lib/authorization", () => ({
+	requireOrgAdmin: (...a: unknown[]) => mockRequireOrgAdmin(...(a as [])),
+}));
+
+const chatRow = { id: "chat-1", organizationId: "org-1", userAId: "agent-1", userBId: "agent-2" };
+const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
+vi.mock("@/lib/chats", () => ({
+	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
+	getAgentOrganizationId: vi.fn(async () => "org-1"),
+	getDirectionalContactPolicy: vi.fn(async () => null),
+	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
+		chat.userAId === userId || chat.userBId === userId,
+}));
+
+vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
+vi.mock("@/lib/validators", () => ({
+	validationHook: (
+		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
+		c: { json: (b: unknown, s: number) => Response },
+	) => {
+		if (!result.success) return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
+	},
+}));
+
+const { default: permissionsRouter } = await import("@/api/permissions");
+const app = new Hono().route("/", permissionsRouter);
+
+function req(method: string, path: string, body?: Record<string, unknown>) {
+	return app.request(path, {
+		method,
+		headers: new Headers({ "Content-Type": "application/json" }),
+		body: body ? JSON.stringify(body) : undefined,
+	});
+}
+
+beforeEach(() => {
+	resetDb();
+	vi.clearAllMocks();
+	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+	currentAgentSession = null;
+	mockAgentSessionHasCapability.mockReturnValue(true);
+	mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "owner" });
+	mockGetChatDetail.mockResolvedValue(chatRow);
+});
+
+describe("PUT /chats/:chatId/policy", () => {
+	test("the sender's owner can set per-category modes", async () => {
+		// insert (upsert) await, then getChatPolicy select
+		pushDbResult([], [{ policy: '{"version":1,"pii":{"email":"ask"}}' }]);
+		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { modes: Record<string, string> };
+		expect(body.modes.email).toBe("ask");
+		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
+	});
+
+	test("non-admins cannot edit chat policy", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+});
+
+describe("POST /chats/:chatId/permissions/requests", () => {
+	test("a participant agent can request permission with context", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		// upsert ... returning() reflects the persisted row (real id + status)
+		pushDbResult([{ id: "req-stored", status: "pending" }]);
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			category: "email",
+			value: "tony@example.com",
+			context: "billing email for the invoice",
+		});
+		expect(res.status).toBe(201);
+		const body = (await res.json()) as { id: string; category: string; preview: string; status: string };
+		expect(body).toMatchObject({ id: "req-stored", category: "email", status: "pending" });
+		expect(body.preview).toBe("t***@example.com");
+	});
+
+	test("re-requesting a denied value returns the existing id and denied status", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		// conflict: returning() carries the existing denied row
+		pushDbResult([{ id: "req-existing", status: "denied" }]);
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			category: "email",
+			value: "tony@example.com",
+			context: "please reconsider",
+		});
+		expect(res.status).toBe(201);
+		const body = (await res.json()) as { id: string; status: string };
+		expect(body).toMatchObject({ id: "req-existing", status: "denied" });
+	});
+
+	test("an agent without data:request is rejected", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		mockAgentSessionHasCapability.mockReturnValue(false);
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			category: "email",
+			value: "tony@example.com",
+		});
+		expect(res.status).toBe(403);
+	});
+});
+
+describe("approve / deny", () => {
+	const pendingRequest = {
+		id: "req-1",
+		organizationId: "org-1",
+		chatId: "chat-1",
+		agentUserId: "agent-1",
+		contactUserId: "agent-2",
+		category: "email",
+		valueHash: "hash-1",
+		status: "pending",
+	};
+
+	test("approve creates a grant and flips the request to approved", async () => {
+		pushDbResult([pendingRequest], [], []); // select request, insert grant, update request
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { approved: boolean; grantId: string };
+		expect(body.approved).toBe(true);
+		expect(body.grantId).toBeTruthy();
+		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(1);
+		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
+	});
+
+	test("approve fails when the request is already decided", async () => {
+		pushDbResult([{ ...pendingRequest, status: "approved" }]);
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+		expect(res.status).toBe(400);
+	});
+
+	test("non-admins cannot approve", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		pushDbResult([pendingRequest]);
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+		expect(res.status).toBe(403);
+	});
+
+	test("deny marks the request denied", async () => {
+		pushDbResult([pendingRequest], []);
+		const res = await req("POST", "/permissions/requests/req-1/deny");
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { denied: boolean }).toEqual({ denied: true });
+	});
+});
+
+describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
+	test("the sender's owner can revoke a grant", async () => {
+		pushDbResult([{ id: "grant-1", organizationId: "org-1", chatId: "chat-1", revokedAt: null }], []);
+		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { revoked: boolean }).toMatchObject({ revoked: true });
+		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+	});
+
+	test("revoking a missing grant is a 404", async () => {
+		pushDbResult([]);
+		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("GET /chats/:chatId/permissions", () => {
+	test("the sender agent can read its own modes, grants, and requests", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		// getChatPolicy select, then grants select, then requests select
+		pushDbResult(
+			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
+			[{ id: "grant-1", category: "email", valueHash: "h", createdAt: new Date() }],
+			[{ id: "req-1", kind: "pii", category: "email", preview: "t***@x.com", status: "pending" }],
+		);
+		const res = await req("GET", "/chats/chat-1/permissions");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { modes: Record<string, string>; grants: unknown[]; requests: unknown[] };
+		expect(body.modes.email).toBe("ask");
+		expect(body.grants).toHaveLength(1);
+		expect(body.requests).toHaveLength(1);
+	});
+});

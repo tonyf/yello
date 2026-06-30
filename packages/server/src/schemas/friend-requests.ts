@@ -10,6 +10,12 @@ export const ContactPolicySchema = v.object({
 						v.object({
 							mode: v.literal("redact"),
 							categories: v.array(v.picklist(["email", "ssn", "phone", "credit_card", "api_key"])),
+							modes: v.optional(
+								v.record(
+									v.picklist(["email", "ssn", "phone", "credit_card", "api_key"]),
+									v.picklist(["allow", "ask", "deny", "redact"]),
+								),
+							),
 						}),
 					),
 					instructions: v.optional(

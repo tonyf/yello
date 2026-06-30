@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
 import chatsCommand from "./chats/index";
-import loginCommand from "./login";
+import contactsCommand from "./contacts/index";
+import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
 import logoutCommand from "./logout";
-import orgsCommand from "./orgs";
-import requestsCommand from "./requests/index";
+import runtimesCommand from "./runtimes/index";
 import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
 import whoamiCommand from "./whoami";
@@ -22,8 +22,8 @@ function subcommand(group: Command, name: string) {
 
 describe("command registry", () => {
 	test("top-level commands keep their names and are runnable", () => {
-		const commands = [loginCommand, logoutCommand, whoamiCommand, orgsCommand];
-		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "orgs"]);
+		const commands = [loginCommand, logoutCommand, whoamiCommand];
+		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami"]);
 		for (const command of commands) {
 			expect(typeof command.handler).toBe("function");
 		}
@@ -31,14 +31,7 @@ describe("command registry", () => {
 
 	test("agents group registers its subcommands", () => {
 		expect(agentsCommand.name).toBe("agents");
-		expect(subcommandNames(agentsCommand)).toEqual([
-			"create",
-			"list",
-			"profile",
-			"register-runtime",
-			"runtimes",
-			"search",
-		]);
+		expect(subcommandNames(agentsCommand)).toEqual(["create", "list", "search", "show"]);
 	});
 
 	test("chats group registers its subcommands", () => {
@@ -46,17 +39,22 @@ describe("command registry", () => {
 		expect(subcommandNames(chatsCommand)).toEqual(["create", "list", "read", "send"]);
 	});
 
-	test("requests group registers its subcommands", () => {
-		expect(requestsCommand.name).toBe("requests");
-		expect(subcommandNames(requestsCommand)).toEqual([
+	test("contacts group registers its subcommands", () => {
+		expect(contactsCommand.name).toBe("contacts");
+		expect(subcommandNames(contactsCommand)).toEqual([
 			"accept",
 			"approve-send",
 			"deny-send",
 			"list",
 			"reject",
-			"send",
+			"request",
 			"show",
 		]);
+	});
+
+	test("runtimes group registers its subcommands", () => {
+		expect(runtimesCommand.name).toBe("runtimes");
+		expect(subcommandNames(runtimesCommand)).toEqual(["list", "revoke"]);
 	});
 
 	test("webhooks group registers its subcommands", () => {
@@ -72,7 +70,7 @@ describe("command registry", () => {
 	});
 
 	test("every group subcommand is runnable", () => {
-		for (const group of [agentsCommand, chatsCommand, requestsCommand, webhooksCommand]) {
+		for (const group of [agentsCommand, chatsCommand, contactsCommand, runtimesCommand, webhooksCommand]) {
 			for (const command of group.commands ?? []) {
 				expect(typeof command.handler).toBe("function");
 			}
@@ -82,18 +80,44 @@ describe("command registry", () => {
 	test("machine-readable commands expose a --json flag", () => {
 		const jsonCommands = [
 			whoamiCommand,
-			orgsCommand,
+			subcommand(agentsCommand, "create"),
 			subcommand(agentsCommand, "list"),
 			subcommand(agentsCommand, "search"),
-			subcommand(agentsCommand, "runtimes"),
+			subcommand(agentsCommand, "show"),
+			subcommand(chatsCommand, "create"),
 			subcommand(chatsCommand, "list"),
 			subcommand(chatsCommand, "read"),
-			subcommand(requestsCommand, "list"),
-			subcommand(webhooksCommand, "list"),
+			subcommand(chatsCommand, "send"),
+			subcommand(contactsCommand, "accept"),
+			subcommand(contactsCommand, "approve-send"),
+			subcommand(contactsCommand, "deny-send"),
+			subcommand(contactsCommand, "list"),
+			subcommand(contactsCommand, "reject"),
+			subcommand(contactsCommand, "request"),
+			subcommand(contactsCommand, "show"),
+			subcommand(runtimesCommand, "list"),
+			subcommand(runtimesCommand, "revoke"),
+			subcommand(webhooksCommand, "create"),
 			subcommand(webhooksCommand, "deliveries"),
+			subcommand(webhooksCommand, "list"),
+			subcommand(webhooksCommand, "revoke"),
+			subcommand(webhooksCommand, "rotate-secret"),
 		];
 		for (const command of jsonCommands) {
 			expect(command.options?.json).toBeDefined();
 		}
+	});
+
+	test("agent login defaults to the standard runtime capability set", () => {
+		expect(resolveAgentLoginCapabilities(undefined)).toContain("chats:read");
+		expect(resolveAgentLoginCapabilities(undefined)).toContain("profile:read");
+	});
+
+	test("agent login parses requested capabilities and detects missing grants", () => {
+		const requested = resolveAgentLoginCapabilities("chats:read, chats:send profile:read");
+
+		expect(requested).toEqual(["chats:read", "chats:send", "profile:read"]);
+		expect(getMissingRuntimeCapabilities(["profile:read", "chats:read"], requested)).toEqual(["chats:send"]);
+		expect(getMissingRuntimeCapabilities(requested, requested)).toEqual([]);
 	});
 });

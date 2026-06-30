@@ -95,17 +95,11 @@ async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "a
 	return { api: agentApi, user, mode: "agent", agentOrganization: agentOrganization ?? undefined };
 }
 
-export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Organization> {
+// Every account has exactly one auto-created org (slug = username); it is invisible plumbing.
+// Resolve it implicitly: the active org from the saved session, falling back to the first org.
+export async function resolveAccountOrg(api: ApiClient): Promise<Organization> {
 	const orgs = await api.listOrganizations();
-	if (orgs.length === 0) throw new Error("No organizations found.");
-
-	if (orgFlag) {
-		const match = orgs.find(
-			(org) => org.id === orgFlag || org.slug === orgFlag || org.name.toLowerCase() === orgFlag.toLowerCase(),
-		);
-		if (!match) throw new Error(`Organization "${orgFlag}" not found.`);
-		return match;
-	}
+	if (orgs.length === 0) throw new Error("No account profile found. Run `yello login` again.");
 
 	const activeOrgId = api.humanSession?.activeOrganizationId;
 	if (activeOrgId) {
@@ -114,13 +108,13 @@ export async function resolveOrg(api: ApiClient, orgFlag?: string): Promise<Orga
 	}
 
 	const [defaultOrg] = orgs;
-	if (!defaultOrg) throw new Error("No organizations found.");
+	if (!defaultOrg) throw new Error("No account profile found. Run `yello login` again.");
 	return defaultOrg;
 }
 
-export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime, orgFlag?: string): Promise<Organization> {
+export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime): Promise<Organization> {
 	if (runtime.mode === "human") {
-		return resolveOrg(runtime.api, orgFlag);
+		return resolveAccountOrg(runtime.api);
 	}
 
 	const storedOrg =
@@ -132,31 +126,11 @@ export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime, orgFlag?:
 					slug: runtime.api.agentConnection.organizationSlug ?? null,
 				}
 			: null);
+	if (storedOrg) return storedOrg;
 
-	if (!storedOrg) {
-		const agentOrg = await runtime.api.getMyAgentOrganization();
-		if (!agentOrg) return resolveOrg(runtime.api, orgFlag);
-		if (
-			orgFlag &&
-			orgFlag !== agentOrg.id &&
-			orgFlag !== agentOrg.slug &&
-			orgFlag.toLowerCase() !== agentOrg.name.toLowerCase()
-		) {
-			throw new Error(`This agent token is linked to ${agentOrg.name}; it cannot use organization "${orgFlag}".`);
-		}
-		return agentOrg;
-	}
-
-	if (
-		orgFlag &&
-		orgFlag !== storedOrg.id &&
-		orgFlag !== storedOrg.slug &&
-		orgFlag.toLowerCase() !== storedOrg.name.toLowerCase()
-	) {
-		throw new Error(`This agent runtime is linked to ${storedOrg.name}; it cannot use organization "${orgFlag}".`);
-	}
-
-	return storedOrg;
+	const agentOrg = await runtime.api.getMyAgentOrganization();
+	if (agentOrg) return agentOrg;
+	return resolveAccountOrg(runtime.api);
 }
 
 export function findAgent(agents: Agent[], query: string): Agent | undefined {
@@ -170,11 +144,11 @@ export function findAgent(agents: Agent[], query: string): Agent | undefined {
 }
 
 export function getOrganizationProfilePath(org: Organization): string | null {
-	return org.slug ? `/organizations/${org.slug}` : null;
+	return org.slug ? `/u/${org.slug}` : null;
 }
 
 export function getAgentProfilePath(org: Organization, agent: Agent): string | null {
-	return org.slug && agent.username ? `/organizations/${org.slug}/${agent.username}` : null;
+	return org.slug && agent.username ? `/u/${org.slug}/${agent.username}` : null;
 }
 
 export function formatAgentHandle(
@@ -225,6 +199,7 @@ export async function openAgentShell(input: { key: string; agent: Agent; org: Or
 				YELLO_AGENT_NAME: input.agent.name,
 				YELLO_AGENT_USERNAME: input.agent.username ?? "",
 				YELLO_AGENT_USER_ID: input.agent.userId,
+				// Owning-account identifiers (the org is invisible plumbing on the wire).
 				YELLO_ORG_ID: input.org.id,
 				YELLO_ORG_NAME: input.org.name,
 				YELLO_SERVER_URL: input.serverUrl,

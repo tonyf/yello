@@ -14,11 +14,13 @@ describe("json output helpers", () => {
 	});
 
 	test("formatJsonError wraps Error messages", () => {
-		expect(formatJsonError(new Error("Chat ID is required."))).toBe('{"error":"Chat ID is required."}');
+		expect(formatJsonError(new Error("Chat ID is required."))).toBe(
+			'{"formatVersion":1,"ok":false,"error":{"message":"Chat ID is required."}}',
+		);
 	});
 
 	test("formatJsonError stringifies non-Error values", () => {
-		expect(formatJsonError("boom")).toBe('{"error":"boom"}');
-		expect(formatJsonError(42)).toBe('{"error":"42"}');
+		expect(formatJsonError("boom")).toBe('{"formatVersion":1,"ok":false,"error":{"message":"boom"}}');
+		expect(formatJsonError(42)).toBe('{"formatVersion":1,"ok":false,"error":{"message":"42"}}');
 	});
 });

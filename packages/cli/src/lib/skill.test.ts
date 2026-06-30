@@ -20,7 +20,7 @@ describe("agent skill", () => {
 		const groups = new Set(
 			[...markdown.matchAll(/yello ([a-z-]+)/g)].map((m) => m[1]).filter((g) => g !== "login" && g !== "whoami"),
 		);
-		const known = new Set(["agents", "chats", "requests", "webhooks", "orgs", "logout", "skill"]);
+		const known = new Set(["agents", "chats", "contacts", "webhooks", "runtimes", "logout", "skill"]);
 		for (const group of groups) {
 			expect(known.has(group!), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}

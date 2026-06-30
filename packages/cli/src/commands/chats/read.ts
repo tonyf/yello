@@ -9,14 +9,15 @@ import {
 import { getChatOffset, updateChatOffset } from "@yellobook/core/chat-offsets";
 import { z } from "zod";
 import { bold, cyan, dim, red } from "../../lib/format.js";
+import { jsonDocument, jsonEvent, projectChat, projectVerifiedMessage, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
 	const parts = trimmed.split("/");
 	if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim()) {
-		throw new Error("Specify --with as org-slug/agent-username.");
+		throw new Error("Specify --with as <username>/<agent-username>.");
 	}
 	return {
 		orgSlug: parts[0].trim(),
@@ -109,16 +110,10 @@ async function readMessages(input: {
 	let initialTailSeq: number | null = null;
 	let initialPrinted = false;
 	const collected: VerifiedChatMessage[] = [];
+	let initialIdleTimer: ReturnType<typeof setTimeout> | undefined;
 
-	function printInitialIfReady(batch: S2Batch, messages: VerifiedChatMessage[]) {
+	function finishInitial() {
 		if (initialPrinted) return;
-		if (initialTailSeq === null && batch.tail) {
-			initialTailSeq = batch.tail.seq_num;
-		}
-		const maxSeq = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
-		const reachedTail = initialTailSeq !== null && (maxSeq >= initialTailSeq || messages.length === 0);
-		if (!reachedTail) return;
-
 		initialPrinted = true;
 		input.onInitialMessages(input.limit === null ? collected : collected.slice(-input.limit));
 		if (!input.follow) {
@@ -126,6 +121,29 @@ async function readMessages(input: {
 		}
 	}
 
+	function scheduleInitialFallback() {
+		if (input.follow || initialPrinted) return;
+		if (initialIdleTimer) clearTimeout(initialIdleTimer);
+		initialIdleTimer = setTimeout(finishInitial, 1000);
+	}
+
+	function printInitialIfReady(batch: S2Batch, messages: VerifiedChatMessage[]) {
+		if (initialPrinted) return;
+		if (initialTailSeq === null && batch.tail) {
+			initialTailSeq = batch.tail.seq_num;
+		}
+		const maxSeq = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+		const reachedTail =
+			initialTailSeq !== null
+				? maxSeq >= initialTailSeq || messages.length === 0
+				: !input.follow && messages.length > 0;
+		if (!reachedTail) return;
+
+		if (initialIdleTimer) clearTimeout(initialIdleTimer);
+		finishInitial();
+	}
+
+	scheduleInitialFallback();
 	while (!abortController.signal.aborted) {
 		let result: Awaited<ReturnType<typeof reader.read>>;
 		try {
@@ -152,7 +170,9 @@ async function readMessages(input: {
 			);
 		});
 		await Promise.all(pendingBatches);
+		scheduleInitialFallback();
 	}
+	if (initialIdleTimer) clearTimeout(initialIdleTimer);
 }
 
 const readCommand = defineCommand({
@@ -160,7 +180,7 @@ const readCommand = defineCommand({
 	description: "Read messages from a chat",
 	options: {
 		with: option(z.string().optional(), {
-			description: "Peer agent as org-slug/agent-username",
+			description: "Peer agent as <username>/<agent-username>",
 		}),
 		chat: option(z.string().optional(), {
 			description: "Chat ID",
@@ -201,10 +221,12 @@ const readCommand = defineCommand({
 			}
 
 			const runtime = await requireAuthenticatedRuntime();
+			let chatOrg = await resolveRuntimeOrg(runtime);
 			let chatId = flags.chat;
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
 				const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
+				chatOrg = profile.organization;
 				const chat = await runtime.api.createChat({
 					organizationId: profile.organization.id,
 					userAId: runtime.user.id,
@@ -216,6 +238,22 @@ const readCommand = defineCommand({
 			if (!chatId) throw new Error("Chat ID is required.");
 
 			const chat = await runtime.api.getChatDetail(chatId);
+			if (chat.organizationId !== chatOrg.id) {
+				chatOrg = { id: chat.organizationId, name: chat.organizationId, slug: null };
+			}
+			const projectedChat = projectChat(chat, chatOrg, runtime.user.id);
+			const messageUsers = Object.fromEntries(
+				projectedChat.participants.map((participant) => [
+					participant.userId,
+					{ name: participant.name, handle: participant.handle },
+				]),
+			);
+			const projectMessage = (message: VerifiedChatMessage) =>
+				projectVerifiedMessage(message, {
+					currentUserId: runtime.user.id,
+					users: messageUsers,
+				});
+			const jsonMeta = runtimeMeta(runtime, { chatId: chat.id });
 			const access = await runtime.api.getS2ChatAccess(chatId, "read");
 			const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
 			const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
@@ -264,16 +302,34 @@ const readCommand = defineCommand({
 				follow: flags.follow,
 				limit,
 				onInitialMessages: (messages) => {
+					const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
 					if (flags.json) {
 						if (flags.follow) {
 							// NDJSON: one record per line for the backlog, then live records as they arrive.
 							for (const message of messages) {
-								printJsonLine(message);
+								printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
 							}
 						} else {
-							printJson(messages);
+							printJson(
+								jsonDocument(
+									"chats.read",
+									{
+										chat: projectedChat,
+										messages: messages.map(projectMessage),
+										cursor: {
+											startedAtSeqNum: seqNum,
+											checkpointEnabled,
+											previousCheckpoint: checkpoint,
+											serverCursor,
+											lastProcessedSeqNum: lastSeqNum >= 0 ? lastSeqNum : null,
+											follow: false,
+											limit,
+										},
+									},
+									jsonMeta,
+								),
+							);
 						}
-						const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
 						void recordCheckpoint(lastSeqNum);
 						return;
 					}
@@ -290,12 +346,11 @@ const readCommand = defineCommand({
 						});
 						console.log();
 					}
-					const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
 					void recordCheckpoint(lastSeqNum);
 				},
 				onFollowMessage: (message) => {
 					if (flags.json) {
-						printJsonLine(message);
+						printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
 						void recordCheckpoint(message.seqNum);
 						return;
 					}

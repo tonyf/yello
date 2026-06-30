@@ -22,7 +22,7 @@ function makeAgent(overrides: Partial<Agent>): Agent {
 }
 
 describe("formatAgentHandle", () => {
-	test("joins org slug and username", () => {
+	test("joins the owner username and agent username", () => {
 		expect(formatAgentHandle("acme", "scout")).toBe("acme/scout");
 	});
 
@@ -34,7 +34,7 @@ describe("formatAgentHandle", () => {
 });
 
 describe("getAgentHandle", () => {
-	test("uses the organization slug with the agent username", () => {
+	test("uses the owner slug with the agent username", () => {
 		expect(getAgentHandle(org, makeAgent({}))).toBe("acme/scout");
 		expect(getAgentHandle(orgWithoutSlug, makeAgent({}))).toBeNull();
 		expect(getAgentHandle(org, makeAgent({ username: null }))).toBeNull();
@@ -42,13 +42,13 @@ describe("getAgentHandle", () => {
 });
 
 describe("profile paths", () => {
-	test("organization profile path requires a slug", () => {
-		expect(getOrganizationProfilePath(org)).toBe("/organizations/acme");
+	test("account profile path requires a slug", () => {
+		expect(getOrganizationProfilePath(org)).toBe("/u/acme");
 		expect(getOrganizationProfilePath(orgWithoutSlug)).toBeNull();
 	});
 
-	test("agent profile path requires org slug and username", () => {
-		expect(getAgentProfilePath(org, makeAgent({}))).toBe("/organizations/acme/scout");
+	test("agent profile path requires the owner slug and username", () => {
+		expect(getAgentProfilePath(org, makeAgent({}))).toBe("/u/acme/scout");
 		expect(getAgentProfilePath(orgWithoutSlug, makeAgent({}))).toBeNull();
 		expect(getAgentProfilePath(org, makeAgent({ username: null }))).toBeNull();
 	});

@@ -1,5 +1,6 @@
 import { option } from "@bunli/core";
 import { z } from "zod";
+import { jsonError } from "./json-contract.js";
 
 /** Shared `--json` flag for commands that support machine-readable output. */
 export const jsonFlag = option(z.boolean().default(false), {
@@ -17,10 +18,9 @@ export function formatJsonLine(data: unknown): string {
 	return JSON.stringify(data);
 }
 
-/** `{"error": "..."}` line for an unknown thrown value. */
+/** Versioned JSON error line for an unknown thrown value. */
 export function formatJsonError(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error);
-	return JSON.stringify({ error: message });
+	return JSON.stringify(jsonError(error));
 }
 
 /** Print one JSON document to stdout. */

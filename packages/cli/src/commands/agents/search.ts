@@ -2,6 +2,7 @@ import { defineCommand, option } from "@bunli/core";
 import type { PublicAgentSearchResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
+import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
@@ -51,7 +52,17 @@ const searchCommand = defineCommand({
 			});
 
 			if (flags.json) {
-				printJson(result);
+				printJson(
+					jsonDocument(
+						"agents.search",
+						{
+							query: query || null,
+							agents: result.data.map(projectSearchAgent),
+							pagination: result.pagination,
+						},
+						runtimeMeta(runtime),
+					),
+				);
 				return;
 			}
 

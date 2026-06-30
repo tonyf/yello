@@ -1,8 +1,8 @@
 import { defineCommand, option } from "@bunli/core";
-import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
+import { AUTH_TOKEN_ENV, createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
-import { CLIENT_ID, findProjectRoot, openUrl, SERVER_URL } from "../lib/runtime.js";
+import { CLIENT_ID, findProjectRoot, getOrganizationProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
 
 function parseCapabilities(value: string | undefined) {
 	if (!value?.trim()) return undefined;
@@ -10,6 +10,15 @@ function parseCapabilities(value: string | undefined) {
 		.split(/[,\s]+/)
 		.map((capability) => capability.trim())
 		.filter(Boolean);
+}
+
+export function resolveAgentLoginCapabilities(value: string | undefined) {
+	return parseCapabilities(value) ?? [...DEFAULT_AGENT_CAPABILITIES];
+}
+
+export function getMissingRuntimeCapabilities(grantedCapabilities: string[], requestedCapabilities: string[]) {
+	const granted = new Set(grantedCapabilities);
+	return requestedCapabilities.filter((capability) => !granted.has(capability));
 }
 
 function formatUserCode(value: string) {
@@ -79,7 +88,8 @@ async function runHumanLogin() {
 				console.log(`\n${green("✓")} Authorized.`);
 			}
 			if (activeOrganization) {
-				console.log(`  Active organization: ${bold(activeOrganization.name)}`);
+				const profilePath = getOrganizationProfilePath(activeOrganization);
+				if (profilePath) console.log(`  Profile: ${bold(profilePath)}`);
 			}
 			console.log(`  Saved session to ${dim("~/.config/yello/session.json")}`);
 			return;
@@ -104,21 +114,29 @@ async function runAgentLogin(flags: {
 	open: boolean;
 }) {
 	const api = createApiClient(SERVER_URL, { auth: "agent" });
+	const requestedCapabilities = resolveAgentLoginCapabilities(flags.capabilities);
 	if (api.hasStoredAgentConnection) {
 		const current = await api.refreshCurrentAgentRuntime();
 		if (current) {
-			console.log(`Already authorized as agent ${bold(current.yelloAgentUserId)}`);
-			console.log(`  Organization: ${bold(current.organization.name)}`);
-			console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
-			return;
+			const missingCapabilities = getMissingRuntimeCapabilities(current.grantedCapabilities, requestedCapabilities);
+			if (missingCapabilities.length === 0) {
+				console.log(`Already authorized as agent ${bold(current.yelloAgentUserId)}`);
+				console.log(`  Owner: ${bold(current.organization.name)}`);
+				console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
+				return;
+			}
+			console.log(dim(`Saved agent runtime is missing: ${missingCapabilities.join(", ")}`));
+			console.log(dim("Requesting a fresh scoped runtime authorization."));
+			api.clearAgentSession();
+		} else {
+			api.clearAgentSession();
 		}
-		api.clearAgentSession();
 	}
 
 	const runtimeName = flags.name?.trim() || process.env.YELLO_AGENT_NAME || "Yello CLI Agent";
 	const { response, connection } = await api.registerAgentRuntime({
 		name: runtimeName,
-		capabilities: parseCapabilities(flags.capabilities),
+		capabilities: requestedCapabilities,
 		reason: flags.reason,
 		host_name: flags.host,
 	});
@@ -145,7 +163,7 @@ async function runAgentLogin(flags: {
 
 	console.log(`\n${green("✓")} Agent runtime authorized`);
 	console.log(`  Agent user: ${bold(current.yelloAgentUserId)}`);
-	console.log(`  Organization: ${bold(current.organization.name)}`);
+	console.log(`  Owner: ${bold(current.organization.name)}`);
 	if (current.grantedCapabilities.length > 0) {
 		console.log(`  Capabilities: ${current.grantedCapabilities.join(", ")}`);
 	}

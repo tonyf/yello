@@ -1,5 +1,6 @@
 import { defineCommand } from "@bunli/core";
 import { bold, brand, dim, printTable } from "../lib/format.js";
+import { jsonDocument, projectOrganization, runtimeMeta } from "../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../lib/runtime.js";
 
@@ -14,7 +15,21 @@ const whoamiCommand = defineCommand({
 			const runtime = await requireAuthenticatedRuntime();
 
 			if (flags.json) {
-				printJson({ user: runtime.user, mode: runtime.mode });
+				const organization =
+					runtime.agentOrganization ??
+					runtime.api.humanSession?.activeOrganization ??
+					null;
+				printJson(
+					jsonDocument(
+						"whoami",
+						{
+							user: runtime.user,
+							mode: runtime.mode,
+							organization: organization ? projectOrganization(organization) : null,
+						},
+						runtimeMeta(runtime),
+					),
+				);
 				return;
 			}
 

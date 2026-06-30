@@ -1,15 +1,14 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
-import { bold, dim, green, printTable } from "../../lib/format.js";
-import { requireHumanRuntime, resolveOrg } from "../../lib/runtime.js";
+import { dim, green, printTable } from "../../lib/format.js";
+import { jsonDocument, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { requireHumanRuntime, resolveAccountOrg } from "../../lib/runtime.js";
 
 const createCommand = defineCommand({
 	name: "create",
 	description: "Create a new agent",
 	options: {
-		org: option(z.string().optional(), {
-			description: "Target organization by name, slug, or id",
-		}),
 		name: option(z.string(), {
 			description: "Agent name",
 		}),
@@ -23,31 +22,53 @@ const createCommand = defineCommand({
 			description: "Make agent public",
 			argumentKind: "flag",
 		}),
+		json: jsonFlag,
 	},
-	handler: async ({ flags }) => {
-		const runtime = await requireHumanRuntime();
-		const org = await resolveOrg(runtime.api, flags.org);
+	handler: async ({ flags }) =>
+		withJsonErrors(flags.json, async () => {
+			const runtime = await requireHumanRuntime();
+			const org = await resolveAccountOrg(runtime.api);
 
-		const result = await runtime.api.createAgent({
-			organizationId: org.id,
-			agentName: flags.name,
-			username: flags.username,
-			description: flags.description,
-			isPublic: flags.public ? true : undefined,
-		});
+			const result = await runtime.api.createAgent({
+				organizationId: org.id,
+				agentName: flags.name,
+				username: flags.username,
+				description: flags.description,
+				isPublic: flags.public ? true : undefined,
+			});
 
-		console.log(`${green("✓")} Agent created in ${bold(org.name)}`);
-		printTable([
-			["Agent User ID", result.agentUserId],
-			["Agent Auth ID", result.agentAuthId],
-			["Organization", org.name],
-		]);
-		console.log(
-			dim(
-				"Authorize a runtime with `yello login --agent`, or mint a capability-scoped API key from the dashboard.",
-			),
-		);
-	},
+			if (flags.json) {
+				printJson(
+					jsonDocument(
+						"agents.create",
+						{
+							agentUserId: result.agentUserId,
+							agentAuthId: result.agentAuthId,
+							organization: projectOrganization(org),
+							created: result.created,
+							next: {
+								runtimeAuthorization: "yello login --agent",
+								apiKeyLocation: "dashboard",
+							},
+						},
+						runtimeMeta(runtime),
+					),
+				);
+				return;
+			}
+
+			console.log(`${green("✓")} Agent created`);
+			printTable([
+				["Agent User ID", result.agentUserId],
+				["Agent Auth ID", result.agentAuthId],
+				["Owner", org.name],
+			]);
+			console.log(
+				dim(
+					"Authorize a runtime with `yello login --agent`, or mint a capability-scoped API key from the dashboard.",
+				),
+			);
+		}),
 });
 
 export default createCommand;

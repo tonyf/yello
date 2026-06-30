@@ -1,6 +1,6 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { defineCommand } from "@bunli/core";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
+import { jsonDocument, projectChat, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
 
@@ -8,28 +8,34 @@ const listCommand = defineCommand({
 	name: "list",
 	description: "List chats",
 	options: {
-		org: option(z.string().optional(), {
-			description: "Target organization by name, slug, or id",
-		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const org = await resolveRuntimeOrg(runtime, flags.org);
+			const org = await resolveRuntimeOrg(runtime);
 			const chats = await runtime.api.listChats(org.id);
 
 			if (flags.json) {
-				printJson(chats);
+				printJson(
+					jsonDocument(
+						"chats.list",
+						{
+							organization: projectOrganization(org),
+							chats: chats.map((chat) => projectChat(chat, org, runtime.user.id)),
+						},
+						runtimeMeta(runtime),
+					),
+				);
 				return;
 			}
 
 			if (chats.length === 0) {
-				console.log(dim(`No chats in ${org.name}.`));
+				console.log(dim("No chats yet."));
 				return;
 			}
 
-			console.log(`${brand("▸ yello")} ${dim("chats in")} ${bold(org.name)}\n`);
+			console.log(`${brand("▸ yello")} ${dim("chats")}\n`);
 			for (const chat of chats) {
 				const date = new Date(chat.createdAt).toLocaleDateString();
 				const userAHandle = formatAgentHandle(org.slug, chat.userAUsername);

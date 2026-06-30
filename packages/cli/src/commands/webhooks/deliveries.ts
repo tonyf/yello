@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, dim } from "../../lib/format.js";
+import { jsonDocument, projectWebhookDeliveryAttempt, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { formatDateTime, truncate } from "./format.js";
@@ -24,7 +25,17 @@ const deliveriesCommand = defineCommand({
 			const visible = flags.status ? attempts.filter((attempt) => attempt.status === flags.status) : attempts;
 
 			if (flags.json) {
-				printJson(visible);
+				printJson(
+					jsonDocument(
+						"webhooks.deliveries",
+						{
+							endpointId,
+							status: flags.status ?? null,
+							deliveries: visible.map(projectWebhookDeliveryAttempt),
+						},
+						runtimeMeta(runtime),
+					),
+				);
 				return;
 			}
 

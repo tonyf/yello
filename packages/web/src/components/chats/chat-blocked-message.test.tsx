@@ -254,6 +254,22 @@ describe("ChatBlockedMessage", () => {
 		expect(onReview).toHaveBeenCalledTimes(1);
 	});
 
+	test("a freshly blocked local item is review-only before the permissions query catches up", () => {
+		// The 403 minted req-1 as pending, but the polled permissions query hasn't returned it yet.
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={vi.fn()}
+				onReview={vi.fn()}
+				requests={[]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Waiting for approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /review/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
+	});
+
 	test("an approved local item swaps Review for a working Resend", async () => {
 		const onResend = vi.fn();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });

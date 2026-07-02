@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -81,6 +82,7 @@ import { authClient } from "@/lib/auth-client";
 import { chatPiiGuards } from "@/lib/pii-guard";
 import {
 	ChatSendError,
+	queryKeys,
 	useAgents,
 	useChatDetail,
 	useChatPresence,
@@ -622,6 +624,7 @@ function S2ChatRuntimeSection({
 	messages: VerifiedChatMessage[];
 }) {
 	const sendMessage = useSendChatMessage(chat.id);
+	const queryClient = useQueryClient();
 	const [isSending, setIsSending] = useState(false);
 	const [localBlocked, setLocalBlocked] = useState<LocalBlockedMessage[]>([]);
 	const [localPending, setLocalPending] = useState<LocalPendingMessage[]>([]);
@@ -715,6 +718,13 @@ function S2ChatRuntimeSection({
 								...rejection,
 							},
 						]);
+						if (rejection.reason === "permission_required" && controller.senderUserId) {
+							// The 403 just minted permission requests; refresh the polled permissions query now
+							// so the Review dialog and bubble statuses don't wait out the poll interval.
+							queryClient.invalidateQueries({
+								queryKey: queryKeys.chats.permissions(chat.id, controller.senderUserId),
+							});
+						}
 						return false;
 					}
 				}
@@ -726,7 +736,7 @@ function S2ChatRuntimeSection({
 				setIsSending(false);
 			}
 		},
-		[chat.id, patchPending, piiModes, sendMessage, upsertPending],
+		[chat.id, controller.senderUserId, patchPending, piiModes, queryClient, sendMessage, upsertPending],
 	);
 
 	const sendText = useCallback(

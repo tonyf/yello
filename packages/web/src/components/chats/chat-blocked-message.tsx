@@ -259,7 +259,11 @@ export function ChatBlockedMessage({
 	onReview?: () => void;
 	onResend?: () => void;
 }) {
-	const status = view.reason === "permission_required" ? approvalStatus(view.requestIds, requests) : "unknown";
+	const liveStatus = view.reason === "permission_required" ? approvalStatus(view.requestIds, requests) : "unknown";
+	// A fresh 403 mints its requests as pending, but the polled permissions query may not carry them
+	// yet. A local item's requests were pending at block time by definition, so unmatched ids read as
+	// pending (review-only) rather than unknown — unknown would expose Resend, which just bounces.
+	const status = liveStatus === "unknown" && view.isLocal && view.requestIds.length > 0 ? "pending" : liveStatus;
 	const canResend = view.isLocal && view.reason === "permission_required" && !!onResend;
 	// Resending before approval would only bounce again, so Resend waits for an approved (or unknown —
 	// e.g. expired — a resend re-mints the requests) status. Review disappears once nothing is undecided.

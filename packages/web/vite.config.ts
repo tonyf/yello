@@ -39,6 +39,16 @@ const config = defineConfig({
 			"@": path.resolve(__dirname, "./src"),
 		},
 	},
+	// The rampart PII worker (src/workers/pii-ner-worker.ts) code-splits, which
+	// the default iife worker output can't represent.
+	worker: {
+		format: "es",
+	},
+	optimizeDeps: {
+		// transformers.js locates its ONNX wasm backend via import.meta.url, which
+		// pre-bundling would break.
+		exclude: ["@huggingface/transformers"],
+	},
 	server: {
 		host: true,
 		proxy: {

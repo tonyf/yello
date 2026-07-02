@@ -130,3 +130,15 @@ Normalization before hashing:
 ## Notifications
 
 A blocked `ask` send fires `notifyPiiShareRequested`, emailing the **sender org's** admins (the approvers) the masked preview + context, linking to `/dashboard/permissions`.
+
+## Chat control events
+
+Permission mutations also append a thin `chat.control` record to the chat's S2 stream so live clients refetch instead of fast-polling (see "Chat Control Events" in [chats-api.md](./chats-api.md) for the record shape and privacy rules):
+
+- `PUT /chats/:chatId/policy` → `policy.updated`
+- `POST /chats/:chatId/permissions/requests` → `permission.request.created` (also on context updates)
+- `POST /permissions/requests/:id/approve` / `deny` → `permission.request.decided`
+- `DELETE /chats/:chatId/permissions/grants/:id` → `permission.grant.revoked`
+- A recorded send rejection → `rejection.recorded`
+
+Events carry the `senderUserId` and the row id only (`refId`) — never previews, categories, or content. Emission is fire-and-forget; the mutation succeeds even if the append fails, and clients fall back to their safety-net poll.

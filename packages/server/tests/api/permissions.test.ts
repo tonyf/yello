@@ -131,6 +131,12 @@ vi.mock("@/lib/chats", () => ({
 }));
 
 vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
+
+const mockAppendChatControlEvent = vi.fn(async () => {});
+vi.mock("@/lib/s2-chat", () => ({
+	appendChatControlEvent: (...a: unknown[]) => mockAppendChatControlEvent(...(a as [])),
+}));
+
 vi.mock("@/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
@@ -172,6 +178,15 @@ describe("PUT /chats/:chatId/policy", () => {
 		const body = (await res.json()) as { modes: Record<string, string> };
 		expect(body.modes.email).toBe("ask");
 		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
+		expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: "chat-1",
+				organizationId: "org-1",
+				event: "policy.updated",
+				senderUserId: "agent-1",
+				refId: null,
+			}),
+		);
 	});
 
 	test("non-admins cannot edit chat policy", async () => {
@@ -179,6 +194,7 @@ describe("PUT /chats/:chatId/policy", () => {
 		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
 		expect(res.status).toBe(403);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
 	});
 });
 
@@ -197,6 +213,28 @@ describe("POST /chats/:chatId/permissions/requests", () => {
 		const body = (await res.json()) as { id: string; category: string; preview: string; status: string };
 		expect(body).toMatchObject({ id: "req-stored", category: "email", status: "pending" });
 		expect(body.preview).toBe("t***@example.com");
+		expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: "chat-1",
+				organizationId: "org-1",
+				event: "permission.request.created",
+				senderUserId: "agent-1",
+				refId: "req-stored",
+			}),
+		);
+	});
+
+	test("a requestId belonging to another chat is not found and emits nothing", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([{ id: "req-x", chatId: "chat-2", agentUserId: "agent-1", status: "pending" }]);
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			requestId: "req-x",
+			context: "cross-chat context",
+		});
+		expect(res.status).toBe(404);
+		expect(dbOps.some((op) => op.method === "update")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
 	});
 
 	test("re-requesting a denied value returns the existing id and denied status", async () => {
@@ -266,6 +304,18 @@ describe("approve / deny", () => {
 		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
 		expect(dbOps.some((op) => op.method === "onConflictDoNothing")).toBe(true);
 		expect(dbOps.find((op) => op.method === "set")?.args[0]).not.toHaveProperty("revokedAt");
+		// The emit is fire-and-forget (chat lookup then append), so it may land after the response.
+		await vi.waitFor(() =>
+			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+				expect.objectContaining({
+					chatId: "chat-1",
+					organizationId: "org-1",
+					event: "permission.request.decided",
+					senderUserId: "agent-1",
+					refId: "req-1",
+				}),
+			),
+		);
 	});
 
 	test("re-approval after revoke inserts a new grant row instead of resurrecting the old one", async () => {
@@ -343,12 +393,20 @@ describe("approve / deny", () => {
 		const res = await req("POST", "/permissions/requests/req-1/deny");
 		expect(res.status).toBe(200);
 		expect((await res.json()) as { denied: boolean }).toEqual({ denied: true });
+		await vi.waitFor(() =>
+			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+				expect.objectContaining({ event: "permission.request.decided", senderUserId: "agent-1", refId: "req-1" }),
+			),
+		);
 	});
 });
 
 describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 	test("the sender's owner can revoke a grant", async () => {
-		pushDbResult([{ id: "grant-1", organizationId: "org-1", chatId: "chat-1", revokedAt: null }], []);
+		pushDbResult(
+			[{ id: "grant-1", organizationId: "org-1", chatId: "chat-1", agentUserId: "agent-1", revokedAt: null }],
+			[],
+		);
 		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
 		expect(res.status).toBe(200);
 		expect((await res.json()) as { revoked: boolean }).toMatchObject({ revoked: true });
@@ -357,6 +415,11 @@ describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 			encryptedValue: null,
 			revokedAt: expect.any(Date),
 		});
+		await vi.waitFor(() =>
+			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+				expect.objectContaining({ event: "permission.grant.revoked", senderUserId: "agent-1", refId: "grant-1" }),
+			),
+		);
 	});
 
 	test("revoking a missing grant is a 404", async () => {

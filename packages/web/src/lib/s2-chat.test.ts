@@ -2,10 +2,15 @@ import { describe, expect, test } from "vitest";
 import {
 	buildChatMessageSigningPayload,
 	buildS2AppendPayload,
-	consumeS2SseText,
-	isS2StreamNotFoundError,
-	sha256Base64Url,
+	type ChatControlRecordV1,
 	type ChatMessageRecordV1,
+	consumeS2SseText,
+	controlSignalQueryKeys,
+	isChatControlS2Record,
+	isS2StreamNotFoundError,
+	parseChatControlRecord,
+	type S2Record,
+	sha256Base64Url,
 	verifyChatMessageRecord,
 } from "@/lib/s2-chat";
 
@@ -17,11 +22,7 @@ function base64UrlEncode(value: ArrayBuffer) {
 }
 
 async function createSignedRecord(content = "hello") {
-	const keyPair = await crypto.subtle.generateKey(
-		{ name: "ECDSA", namedCurve: "P-256" },
-		true,
-		["sign", "verify"],
-	);
+	const keyPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
 	const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
 	const verificationJwk = publicJwk as JsonWebKey & {
 		alg?: string;
@@ -69,12 +70,8 @@ async function createSignedRecord(content = "hello") {
 describe("consumeS2SseText", () => {
 	test("parses batch events across chunks and returns the trailing remainder", () => {
 		const batches: unknown[] = [];
-		const first = consumeS2SseText(
-			"",
-			'event: batch\ndata: {"records":[]',
-			(batch) => batches.push(batch),
-		);
-		const second = consumeS2SseText(first, '}\n\n:event comment\n\nevent: done\n\n', (batch) => batches.push(batch));
+		const first = consumeS2SseText("", 'event: batch\ndata: {"records":[]', (batch) => batches.push(batch));
+		const second = consumeS2SseText(first, "}\n\n:event comment\n\nevent: done\n\n", (batch) => batches.push(batch));
 
 		expect(second).toBe("");
 		expect(batches).toEqual([{ records: [] }]);
@@ -156,5 +153,58 @@ describe("isS2StreamNotFoundError", () => {
 		expect(isS2StreamNotFoundError(404, JSON.stringify({ code: "other" }))).toBe(false);
 		expect(isS2StreamNotFoundError(500, JSON.stringify({ code: "stream_not_found" }))).toBe(false);
 		expect(isS2StreamNotFoundError(404, "Stream not found")).toBe(false);
+	});
+});
+
+const controlBody: ChatControlRecordV1 = {
+	v: 1,
+	type: "chat.control",
+	event: "rejection.recorded",
+	chatId: "chat-1",
+	organizationId: "org-1",
+	senderUserId: "user-1",
+	refId: "rejection-1",
+	createdAt: "2026-07-02T00:00:00.000Z",
+};
+
+function controlRecord(body: unknown, headers?: string[][]): S2Record {
+	return { seq_num: 7, timestamp: 1_751_414_400_000, body: JSON.stringify(body), headers };
+}
+
+describe("chat control records", () => {
+	test("classifies by the type header, with body sniffing as fallback", () => {
+		expect(isChatControlS2Record(controlRecord(controlBody, [["type", "chat.control"]]))).toBe(true);
+		expect(isChatControlS2Record(controlRecord({ v: 1, content: "hi" }, [["type", "chat.message"]]))).toBe(false);
+		expect(isChatControlS2Record(controlRecord(controlBody))).toBe(true);
+		expect(isChatControlS2Record({ seq_num: 1, timestamp: 0, body: "not json" })).toBe(false);
+	});
+
+	test("parses a well-formed control record and rejects malformed ones", () => {
+		expect(parseChatControlRecord(controlRecord(controlBody))).toEqual({
+			...controlBody,
+			seqNum: 7,
+			timestamp: 1_751_414_400_000,
+		});
+		expect(parseChatControlRecord(controlRecord({ ...controlBody, event: "unknown.event" }))).toBeNull();
+		expect(parseChatControlRecord({ seq_num: 1, timestamp: 0, body: "not json" })).toBeNull();
+	});
+});
+
+describe("controlSignalQueryKeys", () => {
+	const signal = { ...controlBody, seqNum: 7, timestamp: 0 };
+
+	test("rejection events invalidate the chat's rejections queries", () => {
+		expect(controlSignalQueryKeys(signal)).toEqual([["chats", "rejections", "chat-1"]]);
+	});
+
+	test("permission and policy events invalidate the chat's permissions queries", () => {
+		for (const event of [
+			"permission.request.created",
+			"permission.request.decided",
+			"permission.grant.revoked",
+			"policy.updated",
+		] as const) {
+			expect(controlSignalQueryKeys({ ...signal, event })).toEqual([["chats", "permissions", "chat-1"]]);
+		}
 	});
 });

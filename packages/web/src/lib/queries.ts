@@ -793,7 +793,8 @@ export function useChatRejections(chatId: string | undefined, senderUserId: stri
 			return res.json();
 		},
 		enabled: !!chatId && enabled,
-		refetchInterval: 5_000,
+		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
+		refetchInterval: 60_000,
 	});
 }
 
@@ -816,7 +817,8 @@ export function useChatPermissions(chatId: string | undefined, senderUserId: str
 			return res.json();
 		},
 		enabled: !!chatId && !!senderUserId && enabled,
-		refetchInterval: 5_000,
+		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
+		refetchInterval: 60_000,
 	});
 }
 

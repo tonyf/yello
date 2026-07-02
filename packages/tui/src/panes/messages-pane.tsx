@@ -1,6 +1,7 @@
 import {
 	type Chat,
 	consumeS2SseText,
+	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
 	type VerifiedChatMessage,
@@ -107,6 +108,8 @@ export function MessagesPane({
 					sseBuffer = consumeS2SseText(sseBuffer, chunk, async (batch: S2Batch) => {
 						const newMessages: VerifiedChatMessage[] = [];
 						for (const record of batch.records) {
+							// chat.control records are invalidation signals, not thread content.
+							if (isChatControlS2Record(record)) continue;
 							const verified = await verifyChatMessageRecord(record, acc.verificationJwk);
 							newMessages.push(verified);
 						}

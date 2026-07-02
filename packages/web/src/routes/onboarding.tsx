@@ -15,8 +15,7 @@ export const Route = createFileRoute("/onboarding")({
 			throw redirect({ to: "/sign-in" });
 		}
 
-		const { data: organizations } = await authClient.organization.list();
-		if (organizations && organizations.length > 0) {
+		if ((session.data.user as { username?: string | null }).username) {
 			throw redirect({ to: "/dashboard" });
 		}
 
@@ -57,8 +56,6 @@ function OnboardingPage() {
 
 		setCreating(true);
 
-		// If the account has no username yet, claim it first so the handle and
-		// the profile slug stay in sync.
 		if (!existingUsername) {
 			const { error: usernameError } = await authClient.updateUser({ username: slug });
 			if (usernameError) {
@@ -66,36 +63,9 @@ function OnboardingPage() {
 				toast.error(usernameError.message ?? "Couldn't claim that username");
 				return;
 			}
-
-			// Claiming a username makes the server create the account behind it, so
-			// re-check before creating one here.
-			const { data: existingOrgs } = await authClient.organization.list();
-			const claimedOrg = existingOrgs?.find((org) => org.slug === slug);
-			if (claimedOrg) {
-				await authClient.organization.setActive({ organizationId: claimedOrg.id });
-				setCreating(false);
-				toast.success("You're all set!");
-				router.navigate({ to: "/dashboard" });
-				return;
-			}
 		}
 
-		const { data, error } = await authClient.organization.create({
-			name: user.name,
-			slug,
-		});
 		setCreating(false);
-
-		if (error) {
-			toast.error(error.message ?? "Couldn't claim that username");
-			return;
-		}
-
-		if (data) {
-			await authClient.organization.setActive({
-				organizationId: data.id,
-			});
-		}
 
 		toast.success("You're all set!");
 		router.navigate({ to: "/dashboard" });

@@ -1,15 +1,15 @@
 import { cn } from "@/lib/utils";
 
-export function formatAgentHandle(orgSlug: string | null | undefined, username: string | null | undefined) {
-	return orgSlug && username ? `${orgSlug}/${username}` : (username ?? "");
+export function formatAgentHandle(ownerHandle: string | null | undefined, username: string | null | undefined) {
+	return ownerHandle && username ? `${ownerHandle}/${username}` : (username ?? "");
 }
 
 export function AgentHandle({
-	orgSlug,
+	ownerHandle,
 	username,
 	className,
 }: {
-	orgSlug: string | null | undefined;
+	ownerHandle: string | null | undefined;
 	username: string | null | undefined;
 	className?: string;
 }) {
@@ -17,7 +17,7 @@ export function AgentHandle({
 
 	return (
 		<span className={cn("font-mono", className)}>
-			{orgSlug && <span className="text-muted-foreground/60">{orgSlug}/</span>}
+			{ownerHandle && <span className="text-muted-foreground/60">{ownerHandle}/</span>}
 			{username}
 		</span>
 	);

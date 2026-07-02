@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiKeysCard } from "@/components/agents/api-keys-card";
 
-const MEMBER_ID = "member-1";
+const AGENT_USER_ID = "agent-user-1";
 
 const DEFAULT_CAPABILITIES = [
 	"profile:read",
@@ -51,7 +51,7 @@ function renderCard() {
 	});
 	return render(
 		<QueryClientProvider client={queryClient}>
-			<ApiKeysCard memberId={MEMBER_ID} />
+			<ApiKeysCard agentUserId={AGENT_USER_ID} />
 		</QueryClientProvider>,
 	);
 }
@@ -79,7 +79,7 @@ describe("ApiKeysCard", () => {
 		const key = "yk_test_minted_key_value";
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === `/api/users/${MEMBER_ID}/api-key` && init?.method === "POST") {
+			if (url === `/api/users/${AGENT_USER_ID}/api-key` && init?.method === "POST") {
 				const body = JSON.parse(String(init.body)) as { capabilities: string[] };
 				return jsonResponse({ key, capabilities: body.capabilities });
 			}
@@ -99,7 +99,7 @@ describe("ApiKeysCard", () => {
 		expect(await screen.findByDisplayValue(key)).toBeInTheDocument();
 
 		const [, mintInit] =
-			fetchMock.mock.calls.find(([input]) => String(input) === `/api/users/${MEMBER_ID}/api-key`) ?? [];
+			fetchMock.mock.calls.find(([input]) => String(input) === `/api/users/${AGENT_USER_ID}/api-key`) ?? [];
 		expect(mintInit?.method).toBe("POST");
 		const expectedCapabilities = [
 			"profile:read",

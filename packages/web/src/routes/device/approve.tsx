@@ -65,7 +65,9 @@ function DeviceApprovePage() {
 
 	const requestedCapabilities = useMemo(() => {
 		return (
-			pendingRuntime.data?.requestedCapabilities ?? pendingRuntime.data?.capabilities.map((cap) => cap.capability) ?? []
+			pendingRuntime.data?.requestedCapabilities ??
+			pendingRuntime.data?.capabilities.map((cap) => cap.capability) ??
+			[]
 		);
 	}, [pendingRuntime.data?.requestedCapabilities, pendingRuntime.data?.capabilities]);
 
@@ -290,9 +292,8 @@ function DeviceApprovePage() {
 																<SelectItem key={agent.userId} value={agent.userId}>
 																	{agent.name}
 																	{agent.username
-																		? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
-																		: ""}{" "}
-																	· {agent.organizationName}
+																		? ` (${agent.ownerHandle ? `${agent.ownerHandle}/` : ""}${agent.username})`
+																		: ""}
 																</SelectItem>
 															))}
 														</SelectGroup>

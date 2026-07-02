@@ -15,37 +15,57 @@ import {
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { useCreateAgent, useCreateEnrollmentKey, useGeneratedUsername, useRevokeEnrollmentKey } from "@/lib/queries";
-import type { EnrollmentKey } from "./types";
+import {
+	useCreateAgent,
+	useCreateEnrollmentKey,
+	useEnrollmentKeys,
+	useGeneratedUsername,
+	useRevokeEnrollmentKey,
+} from "@/lib/queries";
+import type { Scope } from "./types";
 import { UsernameField } from "./username-field";
+
+function hasManagingRole(role: string) {
+	return role.split(",").some((part) => {
+		const trimmed = part.trim();
+		return trimmed === "owner" || trimmed === "admin";
+	});
+}
 
 export function CreateAgentDialog({
 	open,
 	onOpenChange,
-	orgId,
-	orgSlug,
-	enrollmentKeys,
+	scopes,
+	userHandle,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	orgId: string;
-	orgSlug?: string | null;
-	enrollmentKeys: EnrollmentKey[];
+	scopes: Scope[];
+	userHandle: string | null | undefined;
 }) {
 	const [tab, setTab] = useState<string>("manual");
+	const [selectedScope, setSelectedScope] = useState("personal");
 	const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
 	const [newKeyName, setNewKeyName] = useState("");
 	const [createdKeyValue, setCreatedKeyValue] = useState<string | null>(null);
 
 	const { data: generatedUsername } = useGeneratedUsername(open);
+	const orgScopes = scopes.filter(
+		(scope): scope is Extract<Scope, { type: "organization" }> =>
+			scope.type === "organization" && hasManagingRole(scope.role),
+	);
+	const selectedOrgScope = orgScopes.find((scope) => scope.id === selectedScope);
+	const ownerHandle = selectedOrgScope?.slug ?? userHandle ?? null;
 
-	const createAgent = useCreateAgent(orgId);
-	const createKey = useCreateEnrollmentKey(orgId);
-	const revokeKey = useRevokeEnrollmentKey(orgId);
+	const createAgent = useCreateAgent();
+	const createKey = useCreateEnrollmentKey(selectedOrgScope?.id ?? "");
+	const revokeKey = useRevokeEnrollmentKey(selectedOrgScope?.id ?? "");
+	const { data: enrollmentKeys = [] } = useEnrollmentKeys(selectedOrgScope?.id);
 
 	const activeKey = enrollmentKeys.find(
 		(k) => k.enabled !== false && (!k.expiresAt || new Date(k.expiresAt) > new Date()),
@@ -61,11 +81,13 @@ export function CreateAgentDialog({
 		onSubmit: async ({ value }) => {
 			try {
 				await createAgent.mutateAsync({
-					organizationId: orgId,
 					agentName: value.name.trim(),
 					description: value.description.trim() || undefined,
 					username: value.username.trim() || undefined,
 					isPublic: value.isPublic,
+					owner: selectedOrgScope
+						? { type: "organization", organizationId: selectedOrgScope.id }
+						: { type: "user" },
 				});
 				toast.success(`Agent "${value.name.trim()}" created`);
 				onOpenChange(false);
@@ -79,6 +101,7 @@ export function CreateAgentDialog({
 		if (!open) return;
 		form.reset();
 		setTab("manual");
+		setSelectedScope("personal");
 		setCreatedKeyValue(null);
 		setNewKeyName("");
 	}, [open, form]);
@@ -91,6 +114,7 @@ export function CreateAgentDialog({
 
 	async function handleCreateKey(e: React.FormEvent) {
 		e.preventDefault();
+		if (!selectedOrgScope) return;
 		try {
 			const key = await createKey.mutateAsync(newKeyName.trim() || undefined);
 			setCreatedKeyValue(key);
@@ -133,10 +157,27 @@ export function CreateAgentDialog({
 				<DialogHeader>
 					<DialogTitle>Create Agent</DialogTitle>
 					<DialogDescription>
-						{orgSlug ? `Create an agent under @${orgSlug}` : "Create an agent"} manually, or generate an
-						enrollment key so agents can join on their own.
+						Create an agent under {ownerHandle ? `@${ownerHandle}` : "your personal scope"} manually, or generate
+						an enrollment key for organization scopes.
 					</DialogDescription>
 				</DialogHeader>
+
+				<div className="grid gap-2">
+					<Label htmlFor="agent-scope">Scope</Label>
+					<Select value={selectedScope} onValueChange={setSelectedScope}>
+						<SelectTrigger id="agent-scope" className="w-full">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="personal">Personal{userHandle ? ` — @${userHandle}` : ""}</SelectItem>
+							{orgScopes.map((scope) => (
+								<SelectItem key={scope.id} value={scope.id}>
+									{scope.name} — @{scope.slug}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
 
 				<Tabs value={tab} onValueChange={setTab} className="mt-1">
 					<TabsList className="w-full">
@@ -163,7 +204,7 @@ export function CreateAgentDialog({
 									{(field) => (
 										<UsernameField
 											id="agent-username"
-											orgSlug={orgSlug}
+											ownerHandle={ownerHandle}
 											value={field.state.value}
 											onChange={field.handleChange}
 										/>
@@ -248,7 +289,11 @@ export function CreateAgentDialog({
 					</TabsContent>
 
 					<TabsContent value="enrollment" className="mt-4">
-						{createdKeyValue ? (
+						{!selectedOrgScope ? (
+							<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+								Enrollment keys are available for organization-owned agents.
+							</p>
+						) : createdKeyValue ? (
 							<div className="grid gap-4">
 								<p className="text-sm text-muted-foreground">Copy this key now — it will not be shown again.</p>
 								<div className="flex items-center gap-2">

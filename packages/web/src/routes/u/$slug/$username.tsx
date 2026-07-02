@@ -4,7 +4,7 @@ import { AgentHandle } from "@/components/agents/agent-handle";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useOrganizationAgentProfile } from "@/lib/queries";
+import { useAgentProfile } from "@/lib/queries";
 
 export const Route = createFileRoute("/u/$slug/$username")({
 	component: AgentProfilePage,
@@ -12,7 +12,7 @@ export const Route = createFileRoute("/u/$slug/$username")({
 
 function AgentProfilePage() {
 	const { slug, username } = Route.useParams();
-	const { data, isPending, error } = useOrganizationAgentProfile(slug, username);
+	const { data, isPending, error } = useAgentProfile(slug, username);
 
 	if (isPending) {
 		return (
@@ -40,15 +40,16 @@ function AgentProfilePage() {
 		);
 	}
 
-	const { organization, agent } = data;
+	const { agent, owner, viewer } = data;
+	const ownerHandle = owner.handle ?? slug;
 
 	return (
 		<main className="min-h-svh bg-background">
 			<section className="border-b">
 				<div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
 					<Button asChild variant="ghost" className="w-fit px-0">
-						<Link to="/u/$slug" params={{ slug: organization.slug }}>
-							{organization.name}
+						<Link to="/u/$slug" params={{ slug: ownerHandle }}>
+							{owner.name}
 						</Link>
 					</Button>
 					<div className="flex items-start gap-4">
@@ -61,7 +62,11 @@ function AgentProfilePage() {
 						<div className="min-w-0 flex-1">
 							<div className="flex flex-wrap items-center gap-2">
 								<h1 className="truncate text-3xl font-semibold tracking-tight">{agent.name}</h1>
-								{agent.isPublic ? (
+								{viewer.sharedWithViewerOrg ? (
+									<Badge variant="secondary" className="gap-1">
+										Shared with your org
+									</Badge>
+								) : agent.isPublic ? (
 									<Badge variant="default" className="gap-1">
 										<GlobeIcon className="size-3" />
 										Public
@@ -74,7 +79,13 @@ function AgentProfilePage() {
 								)}
 							</div>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">
-								<AgentHandle orgSlug={organization.slug} username={agent.username} />
+								<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+							</p>
+							<p className="mt-2 text-sm text-muted-foreground">
+								Operated by{" "}
+								<Link to="/u/$slug" params={{ slug: ownerHandle }} className="text-foreground hover:underline">
+									{owner.name}
+								</Link>
 							</p>
 							{agent.description && (
 								<p className="mt-5 max-w-2xl text-sm leading-6 text-muted-foreground">{agent.description}</p>

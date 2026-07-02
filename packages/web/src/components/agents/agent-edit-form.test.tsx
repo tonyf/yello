@@ -6,11 +6,15 @@ import { AgentEditForm } from "@/components/agents/agent-edit-form";
 import type { AgentDetail } from "@/components/agents/types";
 
 const baseAgent: AgentDetail = {
-	memberId: "member-1",
 	userId: "user-1",
-	organizationId: "org-1",
-	organizationName: "Acme",
-	organizationSlug: "acme",
+	owner: {
+		type: "organization",
+		organizationId: "org-1",
+		name: "Acme",
+		slug: "acme",
+		logo: null,
+	},
+	ownerHandle: "acme",
 	name: "Scout",
 	agentAuthId: null,
 	description: "Scouts things",
@@ -64,7 +68,7 @@ describe("AgentEditForm", () => {
 	test("submits a PATCH containing only the changed fields", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/users/member-1" && init?.method === "PATCH") {
+			if (url === "/api/users/user-1" && init?.method === "PATCH") {
 				return jsonResponse({ updated: true });
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -84,7 +88,7 @@ describe("AgentEditForm", () => {
 			expect(fetchMock).toHaveBeenCalled();
 		});
 
-		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/member-1") ?? [];
+		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/user-1") ?? [];
 		expect(patchInit?.method).toBe("PATCH");
 		// Unchanged fields (description, username) are omitted from the body.
 		expect(JSON.parse(String(patchInit?.body))).toEqual({
@@ -96,7 +100,7 @@ describe("AgentEditForm", () => {
 	test("shows the server error when the username is already taken", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/users/member-1" && init?.method === "PATCH") {
+			if (url === "/api/users/user-1" && init?.method === "PATCH") {
 				return jsonResponse({ error: "Username is already taken" }, 409);
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -112,7 +116,7 @@ describe("AgentEditForm", () => {
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Username is already taken");
 
-		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/member-1") ?? [];
+		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/user-1") ?? [];
 		expect(JSON.parse(String(patchInit?.body))).toEqual({ username: "taken-name" });
 	});
 });

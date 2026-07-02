@@ -122,12 +122,13 @@ function AgentDetailPage() {
 // ---------------------------------------------------------------------------
 
 function AgentProfile({ agent }: { agent: AgentDetail }) {
-	const { data: stats } = useAgentStats(agent.memberId);
-	const { data: caps } = useAgentCapabilities(agent.memberId);
-	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.memberId : undefined);
+	const { data: stats } = useAgentStats(agent.userId);
+	const { data: caps } = useAgentCapabilities(agent.userId);
+	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined);
 
 	const statusLevel = deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus);
 	const statusCfg = STATUS_CONFIG[statusLevel];
+	const ownerHandle = agent.ownerHandle;
 
 	return (
 		<div className="flex flex-1 flex-col">
@@ -140,7 +141,14 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 				</Button>
 				<Separator orientation="vertical" className="h-5" />
 				<span className="text-sm text-muted-foreground">
-					Owner: <span className="text-foreground">{agent.organizationName}</span>
+					Operated by{" "}
+					{ownerHandle ? (
+						<Link to="/u/$slug" params={{ slug: ownerHandle }} className="text-foreground hover:underline">
+							{agent.owner.name}
+						</Link>
+					) : (
+						<span className="text-foreground">{agent.owner.name}</span>
+					)}
 				</span>
 			</div>
 
@@ -164,7 +172,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 						</div>
 						{agent.username && (
 							<code className="text-sm text-muted-foreground">
-								<AgentHandle orgSlug={agent.organizationSlug} username={agent.username} />
+								<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
 							</code>
 						)}
 						{agent.description && (
@@ -203,8 +211,8 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 				<TabsContent value="profile" className="mt-4 space-y-6 pb-8">
 					<StatsBar stats={stats} />
 					<CapabilitiesSection caps={caps} />
-					{agent.isAdmin && <RuntimesSection memberId={agent.memberId} runtimes={runtimes} />}
-					{agent.isAdmin && <WebhookEndpointsCard memberId={agent.memberId} />}
+					{agent.isAdmin && <RuntimesSection agentUserId={agent.userId} runtimes={runtimes} />}
+					{agent.isAdmin && <WebhookEndpointsCard agentUserId={agent.userId} />}
 					<ContactsCard contacts={agent.contacts} />
 				</TabsContent>
 
@@ -212,7 +220,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 					<TabsContent value="settings" className="mt-4 space-y-6 pb-8">
 						<AgentEditForm agent={agent} />
 						<div className="mx-auto max-w-2xl">
-							<ApiKeysCard memberId={agent.memberId} />
+							<ApiKeysCard agentUserId={agent.userId} />
 						</div>
 					</TabsContent>
 				)}
@@ -303,8 +311,8 @@ function RuntimeStatusBadge({ runtime }: { runtime: AgentRuntime }) {
 	return <Badge variant={isActive ? "default" : "secondary"}>{isActive ? "Active" : runtime.runtimeStatus}</Badge>;
 }
 
-function RuntimesSection({ memberId, runtimes }: { memberId: string; runtimes: AgentRuntime[] | undefined }) {
-	const revokeRuntime = useRevokeAgentRuntime(memberId);
+function RuntimesSection({ agentUserId, runtimes }: { agentUserId: string; runtimes: AgentRuntime[] | undefined }) {
+	const revokeRuntime = useRevokeAgentRuntime(agentUserId);
 
 	if (!runtimes) return null;
 

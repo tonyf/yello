@@ -35,7 +35,6 @@ async function createSignedRecord(content = "hello") {
 
 	const contentSha256 = await sha256Base64Url(content);
 	const payload = buildChatMessageSigningPayload({
-		organizationId: "org-1",
 		chatId: "chat-1",
 		authorUserId: "agent-1",
 		clientMessageId: "message-1",
@@ -52,7 +51,6 @@ async function createSignedRecord(content = "hello") {
 		v: 1,
 		id: "message-1",
 		chatId: "chat-1",
-		organizationId: "org-1",
 		authorUserId: "agent-1",
 		createdAt: "2026-04-18T12:00:00.000Z",
 		content,
@@ -126,7 +124,6 @@ describe("buildS2AppendPayload", () => {
 						["type", "chat.message"],
 						["schema-version", "1"],
 						["chat-id", "chat-1"],
-						["organization-id", "org-1"],
 						["author-user-id", "agent-1"],
 					],
 					timestamp: 1_776_513_600_000,
@@ -161,7 +158,6 @@ const controlBody: ChatControlRecordV1 = {
 	type: "chat.control",
 	event: "rejection.recorded",
 	chatId: "chat-1",
-	organizationId: "org-1",
 	senderUserId: "user-1",
 	refId: "rejection-1",
 	createdAt: "2026-07-02T00:00:00.000Z",

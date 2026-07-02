@@ -12,13 +12,13 @@ export function AgentsTable({
 	isAdmin,
 	onEdit,
 	onRemove,
-	orgSlug,
+	ownerHandle,
 }: {
 	agents: Agent[];
 	isAdmin: boolean;
 	onEdit: (agent: Agent) => void;
 	onRemove: (agent: Agent) => void;
-	orgSlug?: string | null;
+	ownerHandle?: string | null;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -55,11 +55,11 @@ export function AgentsTable({
 				</TableHeader>
 				<TableBody>
 					{agents.map((agent) => (
-						<TableRow key={agent.memberId} className="group cursor-pointer">
+						<TableRow key={agent.userId} className="group cursor-pointer">
 							<TableCell>
 								<Link
 									to="/dashboard/agents/$agentId"
-									params={{ agentId: agent.memberId }}
+									params={{ agentId: agent.userId }}
 									className="flex items-center gap-3"
 								>
 									<Avatar size="default">
@@ -80,7 +80,7 @@ export function AgentsTable({
 							<TableCell>
 								{agent.username ? (
 									<code className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-										<AgentHandle orgSlug={orgSlug} username={agent.username} />
+										<AgentHandle ownerHandle={ownerHandle ?? agent.ownerHandle} username={agent.username} />
 									</code>
 								) : (
 									<span className="text-xs text-muted-foreground">—</span>
@@ -100,7 +100,7 @@ export function AgentsTable({
 								)}
 							</TableCell>
 							<TableCell className="hidden text-muted-foreground sm:table-cell">
-								{new Date(agent.joinedAt).toLocaleDateString(undefined, DATE_FORMAT)}
+								{new Date(agent.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
 							</TableCell>
 							{isAdmin && (
 								<TableCell>

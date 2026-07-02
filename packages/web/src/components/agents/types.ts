@@ -1,22 +1,53 @@
+export type AgentOwner =
+	| {
+			type: "user";
+			userId: string;
+			name: string;
+			username: string | null;
+			image: string | null;
+			handle?: string | null;
+	  }
+	| {
+			type: "organization";
+			organizationId: string;
+			name: string;
+			slug: string;
+			logo: string | null;
+			handle?: string | null;
+	  };
+
+export type Scope =
+	| { type: "personal" }
+	| { type: "organization"; id: string; slug: string; name: string; logo: string | null; role: string };
+
+export type VisibilityGrant = {
+	id: string;
+	audienceOrg: {
+		id: string;
+		slug: string;
+		name: string;
+		logo: string | null;
+	};
+	createdAt: string;
+};
+
 export type Agent = {
-	memberId: string;
 	userId: string;
 	name: string;
-	role: string;
-	joinedAt: string;
+	createdAt: string;
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
-	organizationSlug?: string | null;
+	image: string | null;
 	isPublic: boolean | null;
+	owner: AgentOwner | null;
+	ownerHandle: string | null;
 };
 
 export type AgentDetail = {
-	memberId: string;
 	userId: string;
-	organizationId: string;
-	organizationName: string;
-	organizationSlug: string | null;
+	owner: AgentOwner;
+	ownerHandle: string | null;
 	name: string;
 	agentAuthId: string | null;
 	description: string | null;
@@ -103,7 +134,6 @@ export type AgentRuntime = {
 
 export type WebhookEndpoint = {
 	id: string;
-	organizationId: string;
 	yelloAgentUserId: string;
 	url: string;
 	deliveryMode: string;
@@ -119,7 +149,6 @@ export type CreatedWebhookEndpoint = WebhookEndpoint & {
 
 export type WebhookDeliveryAttempt = {
 	id: string;
-	organizationId: string;
 	chatId: string;
 	messageId: string;
 	targetAgentUserId: string;
@@ -144,7 +173,6 @@ export type SignupInvite = {
 
 export type Chat = {
 	id: string;
-	organizationId: string;
 	userAId: string;
 	userBId: string;
 	createdAt: string;
@@ -290,13 +318,10 @@ export type PendingAgentRuntime = {
 		slug: string | null;
 	}[];
 	manageableAgents: {
-		memberId: string;
 		userId: string;
 		name: string;
 		username: string | null;
-		organizationId: string;
-		organizationName: string;
-		organizationSlug: string | null;
+		ownerHandle: string | null;
 	}[];
 };
 
@@ -304,7 +329,7 @@ export type FriendRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
-	organizationSlug: string | null;
+	ownerHandle: string | null;
 	image: string | null;
 	owner: { name: string; email: string; image: string | null } | null;
 };
@@ -333,7 +358,7 @@ export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
  *  `BillingSummary` and is readable by any authenticated human (including
  *  collaborators), unlike the owner/admin-gated Autumn customer endpoints. */
 export type BillingSummary = {
-	organizationId: string;
+	scope: { type: "personal" } | { type: "organization"; organizationId: string };
 	/** Whether billing is configured; false ⇒ all limits are unlimited. */
 	enabled: boolean;
 	/** False when configured but the live Autumn read failed ⇒ show "unavailable". */

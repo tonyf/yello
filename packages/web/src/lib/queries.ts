@@ -19,8 +19,10 @@ import {
 	type PendingAgentRuntime,
 	type PiiCategory,
 	type PiiMode,
+	type Scope,
 	SERVER,
 	type SignupInvite,
+	type VisibilityGrant,
 	type WebhookDeliveryAttempt,
 	type WebhookEndpoint,
 } from "@/components/agents/types";
@@ -29,39 +31,79 @@ import type { ChatMessageSignature, S2ChatAccess, S2ChatAccessMode, SendChatMess
 
 type CreateChatResponse = {
 	id: string;
-	organizationId: string;
 	userAId: string;
 	userBId: string;
 	createdAt: string;
 	created: boolean;
 };
 
-export type OrganizationProfile = {
-	organization: {
-		id: string;
-		name: string;
-		slug: string;
-		logo: string | null;
-		createdAt: string;
-	};
+export type OwnerProfile = {
+	profile:
+		| {
+				type: "user";
+				name: string;
+				username: string;
+				image: string | null;
+				memberSince: string;
+		  }
+		| {
+				type: "organization";
+				name: string;
+				slug: string;
+				logo: string | null;
+				memberSince: string;
+		  };
 	agents: Array<{
-		memberId: string;
 		userId: string;
 		name: string;
-		role: string;
-		joinedAt: string;
 		description: string | null;
 		username: string | null;
-		organizationSlug: string | null;
 		isPublic: boolean | null;
 		image: string | null;
 	}>;
 };
 
-export type OrganizationAgentProfile = {
-	organization: OrganizationProfile["organization"];
-	agent: OrganizationProfile["agents"][number];
+export type PublicAgentProfile = {
+	agent: OwnerProfile["agents"][number] & {
+		memberSince: string;
+	};
+	owner:
+		| {
+				type: "user";
+				userId: string;
+				name: string;
+				username: string | null;
+				image: string | null;
+				handle: string | null;
+		  }
+		| {
+				type: "organization";
+				organizationId: string;
+				name: string;
+				slug: string;
+				logo: string | null;
+				handle: string | null;
+		  };
+	viewer: {
+		canManage: boolean;
+		sharedWithViewerOrg: boolean;
+	};
 };
+
+export type CreateAgentOwner = { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
+
+function ownerHandle(owner: Agent["owner"] | PublicAgentProfile["owner"] | undefined | null) {
+	if (!owner) return null;
+	if (typeof owner.handle === "string" && owner.handle) return owner.handle;
+	return owner.type === "organization" ? owner.slug : (owner.username ?? null);
+}
+
+function normalizeAgent(agent: Agent): Agent {
+	return {
+		...agent,
+		ownerHandle: agent.ownerHandle ?? ownerHandle(agent.owner),
+	};
+}
 
 // ---------------------------------------------------------------------------
 // Query Keys
@@ -69,23 +111,26 @@ export type OrganizationAgentProfile = {
 
 export const queryKeys = {
 	agents: {
-		list: (orgId: string) => ["agents", "list", orgId] as const,
-		detail: (memberId: string) => ["agents", "detail", memberId] as const,
-		stats: (memberId: string) => ["agents", "stats", memberId] as const,
-		capabilities: (memberId: string) => ["agents", "capabilities", memberId] as const,
-		runtimes: (memberId: string) => ["agents", "runtimes", memberId] as const,
+		list: () => ["agents", "list"] as const,
+		detail: (userId: string) => ["agents", "detail", userId] as const,
+		stats: (userId: string) => ["agents", "stats", userId] as const,
+		capabilities: (userId: string) => ["agents", "capabilities", userId] as const,
+		runtimes: (userId: string) => ["agents", "runtimes", userId] as const,
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
+		visibilityGrants: (userId: string) => ["agents", "visibilityGrants", userId] as const,
 	},
-	orgs: {
-		list: () => ["orgs", "list"] as const,
-		profile: (slug: string) => ["orgs", "profile", slug] as const,
-		agentProfile: (slug: string, username: string) => ["orgs", "profile", slug, username] as const,
+	scopes: {
+		me: () => ["scopes", "me"] as const,
+	},
+	profiles: {
+		detail: (handle: string) => ["profiles", "detail", handle] as const,
+		agent: (handle: string, username: string) => ["profiles", "agent", handle, username] as const,
 	},
 	enrollmentKeys: {
 		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
 	},
 	chats: {
-		list: (orgId: string) => ["chats", "list", orgId] as const,
+		list: () => ["chats", "list"] as const,
 		detail: (chatId: string) => ["chats", "detail", chatId] as const,
 		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
@@ -94,10 +139,10 @@ export const queryKeys = {
 		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
 	friendRequests: {
-		list: (orgId: string, direction: string) => ["friendRequests", "list", orgId, direction] as const,
+		list: (direction: string) => ["friendRequests", "list", direction] as const,
 	},
 	webhookEndpoints: {
-		list: (memberId: string) => ["webhookEndpoints", "list", memberId] as const,
+		list: (agentUserId: string) => ["webhookEndpoints", "list", agentUserId] as const,
 		deliveryAttempts: (endpointId: string) => ["webhookEndpoints", "deliveryAttempts", endpointId] as const,
 	},
 	signupInvites: {
@@ -107,7 +152,7 @@ export const queryKeys = {
 		generate: () => ["username", "generate"] as const,
 	},
 	billing: {
-		summary: () => ["billing", "summary"] as const,
+		summary: (scope: string) => ["billing", "summary", scope] as const,
 	},
 };
 
@@ -115,29 +160,38 @@ export const queryKeys = {
 // Query Hooks
 // ---------------------------------------------------------------------------
 
-export function useAgents(orgId: string | undefined) {
+export function useAgents() {
 	return useQuery<Agent[]>({
-		queryKey: queryKeys.agents.list(orgId ?? ""),
+		queryKey: queryKeys.agents.list(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users?organizationId=${orgId}`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users`, { credentials: "include" });
 			const data = await res.json();
-			return Array.isArray(data) ? data : [];
+			return Array.isArray(data) ? data.map((agent) => normalizeAgent(agent as Agent)) : [];
 		},
-		enabled: !!orgId,
 	});
 }
 
-/**
- * Billing summary for the current account, read from our own `/api/billing/summary`
- * route. Unlike Autumn's `useCustomer()` (gated to owners/admins server-side), this
- * is readable by any authenticated human, so collaborators see a read-only plan
- * summary instead of an error.
- */
-export function useBillingSummary() {
-	return useQuery<BillingSummary>({
-		queryKey: queryKeys.billing.summary(),
+export function useMeScopes() {
+	return useQuery<{ scopes: Scope[] }>({
+		queryKey: queryKeys.scopes.me(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/billing/summary`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/me/scopes`, { credentials: "include" });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load scopes");
+			}
+			return res.json();
+		},
+	});
+}
+
+export function useBillingSummary(scope = "personal") {
+	return useQuery<BillingSummary>({
+		queryKey: queryKeys.billing.summary(scope),
+		queryFn: async () => {
+			const params = new URLSearchParams();
+			if (scope) params.set("scope", scope);
+			const res = await fetch(`${SERVER}/api/billing/summary?${params.toString()}`, { credentials: "include" });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load billing summary");
@@ -147,18 +201,18 @@ export function useBillingSummary() {
 	});
 }
 
-export function useAgentDetail(memberId: string | undefined) {
+export function useAgentDetail(userId: string | undefined) {
 	return useQuery<AgentDetail>({
-		queryKey: queryKeys.agents.detail(memberId ?? ""),
+		queryKey: queryKeys.agents.detail(userId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}/detail`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${userId}/detail`, { credentials: "include" });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent");
 			}
 			return res.json();
 		},
-		enabled: !!memberId,
+		enabled: !!userId,
 	});
 }
 
@@ -178,27 +232,27 @@ export function useEnrollmentKeys(orgId: string | undefined) {
 	});
 }
 
-export function useAgentStats(memberId: string | undefined) {
+export function useAgentStats(userId: string | undefined) {
 	return useQuery<AgentStats>({
-		queryKey: queryKeys.agents.stats(memberId ?? ""),
+		queryKey: queryKeys.agents.stats(userId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}/stats`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${userId}/stats`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent stats");
 			return res.json();
 		},
-		enabled: !!memberId,
+		enabled: !!userId,
 	});
 }
 
-export function useAgentCapabilities(memberId: string | undefined) {
+export function useAgentCapabilities(userId: string | undefined) {
 	return useQuery<AgentCapabilitiesResponse>({
-		queryKey: queryKeys.agents.capabilities(memberId ?? ""),
+		queryKey: queryKeys.agents.capabilities(userId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}/capabilities`, { credentials: "include" });
+			const res = await fetch(`${SERVER}/api/users/${userId}/capabilities`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent capabilities");
 			return res.json();
 		},
-		enabled: !!memberId,
+		enabled: !!userId,
 	});
 }
 
@@ -219,11 +273,11 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 	});
 }
 
-export function useAgentRuntimes(memberId: string | undefined) {
+export function useAgentRuntimes(userId: string | undefined) {
 	return useQuery<AgentRuntime[]>({
-		queryKey: queryKeys.agents.runtimes(memberId ?? ""),
+		queryKey: queryKeys.agents.runtimes(userId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/by-agent/${memberId}`, {
+			const res = await fetch(`${SERVER}/api/agent-runtimes/by-agent/${userId}`, {
 				credentials: "include",
 			});
 			if (!res.ok) {
@@ -232,7 +286,7 @@ export function useAgentRuntimes(memberId: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!memberId,
+		enabled: !!userId,
 	});
 }
 
@@ -294,7 +348,7 @@ export function useDenyAgentRuntime() {
 	});
 }
 
-export function useRevokeAgentRuntime(memberId: string) {
+export function useRevokeAgentRuntime(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (runtimeLinkId: string) => {
@@ -309,8 +363,8 @@ export function useRevokeAgentRuntime(memberId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.runtimes(memberId) });
-			qc.invalidateQueries({ queryKey: queryKeys.agents.capabilities(memberId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.runtimes(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.capabilities(agentUserId) });
 		},
 	});
 }
@@ -330,21 +384,11 @@ export function useGeneratedUsername(enabled: boolean) {
 	});
 }
 
-export function useOrganizations() {
-	return useQuery<{ id: string; name: string; slug: string | null }[]>({
-		queryKey: queryKeys.orgs.list(),
+export function useProfile(handle: string | undefined) {
+	return useQuery<OwnerProfile>({
+		queryKey: queryKeys.profiles.detail(handle ?? ""),
 		queryFn: async () => {
-			const { data } = await authClient.organization.list();
-			return (data as { id: string; name: string; slug: string | null }[]) ?? [];
-		},
-	});
-}
-
-export function useOrganizationProfile(slug: string | undefined) {
-	return useQuery<OrganizationProfile>({
-		queryKey: queryKeys.orgs.profile(slug ?? ""),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/organizations/${slug}`, {
+			const res = await fetch(`${SERVER}/api/profiles/${handle}`, {
 				credentials: "include",
 			});
 			if (!res.ok) {
@@ -353,15 +397,15 @@ export function useOrganizationProfile(slug: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!slug,
+		enabled: !!handle,
 	});
 }
 
-export function useOrganizationAgentProfile(slug: string | undefined, username: string | undefined) {
-	return useQuery<OrganizationAgentProfile>({
-		queryKey: queryKeys.orgs.agentProfile(slug ?? "", username ?? ""),
+export function useAgentProfile(handle: string | undefined, username: string | undefined) {
+	return useQuery<PublicAgentProfile>({
+		queryKey: queryKeys.profiles.agent(handle ?? "", username ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/organizations/${slug}/${username}`, {
+			const res = await fetch(`${SERVER}/api/profiles/${handle}/${username}`, {
 				credentials: "include",
 			});
 			if (!res.ok) {
@@ -370,7 +414,7 @@ export function useOrganizationAgentProfile(slug: string | undefined, username: 
 			}
 			return res.json();
 		},
-		enabled: !!slug && !!username,
+		enabled: !!handle && !!username,
 	});
 }
 
@@ -378,15 +422,15 @@ export function useOrganizationAgentProfile(slug: string | undefined, username: 
 // Mutation Hooks
 // ---------------------------------------------------------------------------
 
-export function useCreateAgent(orgId: string) {
+export function useCreateAgent() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: {
-			organizationId: string;
 			agentName: string;
 			description?: string;
 			username?: string;
 			isPublic?: boolean;
+			owner: CreateAgentOwner;
 		}) => {
 			const res = await fetch(`${SERVER}/api/users`, {
 				method: "POST",
@@ -401,19 +445,19 @@ export function useCreateAgent(orgId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list(orgId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 		},
 	});
 }
 
-export function useUpdateAgent(orgId: string) {
+export function useUpdateAgent() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({
-			memberId,
+			userId,
 			patch,
 		}: {
-			memberId: string;
+			userId: string;
 			patch: {
 				name?: string;
 				username?: string;
@@ -421,7 +465,7 @@ export function useUpdateAgent(orgId: string) {
 				isPublic?: boolean;
 			};
 		}) => {
-			const patchRes = await fetch(`${SERVER}/api/users/${memberId}`, {
+			const patchRes = await fetch(`${SERVER}/api/users/${userId}`, {
 				method: "PATCH",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -433,19 +477,19 @@ export function useUpdateAgent(orgId: string) {
 			}
 		},
 		onSuccess: (_data, variables) => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list(orgId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 			qc.invalidateQueries({
-				queryKey: queryKeys.agents.detail(variables.memberId),
+				queryKey: queryKeys.agents.detail(variables.userId),
 			});
 		},
 	});
 }
 
-export function useRemoveAgent(orgId: string) {
+export function useRemoveAgent() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (memberId: string) => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}`, {
+		mutationFn: async (userId: string) => {
+			const res = await fetch(`${SERVER}/api/users/${userId}`, {
 				method: "DELETE",
 				credentials: "include",
 			});
@@ -453,10 +497,10 @@ export function useRemoveAgent(orgId: string) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to remove agent");
 			}
-			return memberId;
+			return userId;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list(orgId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 		},
 	});
 }
@@ -507,17 +551,17 @@ export function useRevokeEnrollmentKey(orgId: string) {
 // Chat Hooks
 // ---------------------------------------------------------------------------
 
-export function useChats(orgId: string | undefined, targetUserId?: string) {
+export function useChats(targetUserId?: string) {
 	return useQuery<Chat[]>({
-		queryKey: targetUserId ? [...queryKeys.chats.list(orgId ?? ""), targetUserId] : queryKeys.chats.list(orgId ?? ""),
+		queryKey: targetUserId ? [...queryKeys.chats.list(), targetUserId] : queryKeys.chats.list(),
 		queryFn: async () => {
-			const params = new URLSearchParams({ organizationId: orgId ?? "" });
+			const params = new URLSearchParams();
 			if (targetUserId) params.set("targetUserId", targetUserId);
-			const res = await fetch(`${SERVER}/api/chats?${params.toString()}`, { credentials: "include" });
+			const query = params.toString();
+			const res = await fetch(`${SERVER}/api/chats${query ? `?${query}` : ""}`, { credentials: "include" });
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
-		enabled: !!orgId,
 	});
 }
 
@@ -533,16 +577,10 @@ export function useChatDetail(chatId: string | undefined) {
 	});
 }
 
-export function useCreateChat(orgId: string | undefined) {
+export function useCreateChat() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: {
-			organizationId: string;
-			userAId?: string;
-			userAHandle?: string;
-			userBId?: string;
-			userBHandle?: string;
-		}) => {
+		mutationFn: async (body: { userAId?: string; userAHandle?: string; userBId?: string; userBHandle?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats`, {
 				method: "POST",
 				credentials: "include",
@@ -556,15 +594,13 @@ export function useCreateChat(orgId: string | undefined) {
 			return res.json() as Promise<CreateChatResponse>;
 		},
 		onSuccess: (chat) => {
-			if (orgId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.list(orgId) });
-			}
+			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chat.id) });
 		},
 	});
 }
 
-export function useDeleteChat(orgId: string | undefined) {
+export function useDeleteChat() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (chatId: string) => {
@@ -579,9 +615,7 @@ export function useDeleteChat(orgId: string | undefined) {
 			return res.json() as Promise<{ id: string; deleted: boolean }>;
 		},
 		onSuccess: (_data, chatId) => {
-			if (orgId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.list(orgId) });
-			}
+			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
 			qc.removeQueries({ queryKey: ["chats", "s2Access", chatId] });
 		},
@@ -945,21 +979,25 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 // Friend Request Hooks
 // ---------------------------------------------------------------------------
 
-export function useFriendRequests(orgId: string | undefined, direction: "incoming" | "outgoing" = "incoming") {
+export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming") {
 	return useQuery<FriendRequest[]>({
-		queryKey: queryKeys.friendRequests.list(orgId ?? "", direction),
+		queryKey: queryKeys.friendRequests.list(direction),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/friend-requests?organizationId=${orgId}&direction=${direction}`, {
+			const res = await fetch(`${SERVER}/api/friend-requests?direction=${direction}`, {
 				credentials: "include",
 			});
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
-		enabled: !!orgId,
 	});
 }
 
-export function useAcceptFriendRequest(orgId: string) {
+function invalidateFriendRequests(qc: ReturnType<typeof useQueryClient>) {
+	qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list("incoming") });
+	qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list("outgoing") });
+}
+
+export function useAcceptFriendRequest() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
@@ -976,13 +1014,12 @@ export function useAcceptFriendRequest(orgId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+			invalidateFriendRequests(qc);
 		},
 	});
 }
 
-export function useApproveFriendRequestSend(orgId: string) {
+export function useApproveFriendRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
@@ -999,13 +1036,12 @@ export function useApproveFriendRequestSend(orgId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+			invalidateFriendRequests(qc);
 		},
 	});
 }
 
-export function useDenyFriendRequestSend(orgId: string) {
+export function useDenyFriendRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
@@ -1020,13 +1056,12 @@ export function useDenyFriendRequestSend(orgId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+			invalidateFriendRequests(qc);
 		},
 	});
 }
 
-export function useRejectFriendRequest(orgId: string) {
+export function useRejectFriendRequest() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
@@ -1041,8 +1076,7 @@ export function useRejectFriendRequest(orgId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "incoming") });
-			qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list(orgId, "outgoing") });
+			invalidateFriendRequests(qc);
 		},
 	});
 }
@@ -1051,11 +1085,12 @@ export function useRejectFriendRequest(orgId: string) {
 // Webhook Endpoint Hooks
 // ---------------------------------------------------------------------------
 
-export function useWebhookEndpoints(memberId: string | undefined) {
+export function useWebhookEndpoints(agentUserId: string | undefined) {
 	return useQuery<WebhookEndpoint[]>({
-		queryKey: queryKeys.webhookEndpoints.list(memberId ?? ""),
+		queryKey: queryKeys.webhookEndpoints.list(agentUserId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/webhook-endpoints?memberId=${memberId}`, {
+			const params = new URLSearchParams({ agentUserId: agentUserId ?? "" });
+			const res = await fetch(`${SERVER}/api/webhook-endpoints?${params.toString()}`, {
 				credentials: "include",
 			});
 			if (!res.ok) {
@@ -1064,11 +1099,11 @@ export function useWebhookEndpoints(memberId: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!memberId,
+		enabled: !!agentUserId,
 	});
 }
 
-export function useCreateWebhookEndpoint(memberId: string) {
+export function useCreateWebhookEndpoint(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { url: string }) => {
@@ -1076,7 +1111,7 @@ export function useCreateWebhookEndpoint(memberId: string) {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ memberId, url: body.url }),
+				body: JSON.stringify({ agentUserId, url: body.url }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1085,12 +1120,12 @@ export function useCreateWebhookEndpoint(memberId: string) {
 			return res.json() as Promise<CreatedWebhookEndpoint>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
 		},
 	});
 }
 
-export function useRotateWebhookSecret(memberId: string) {
+export function useRotateWebhookSecret(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
@@ -1105,12 +1140,12 @@ export function useRotateWebhookSecret(memberId: string) {
 			return res.json() as Promise<{ id: string; signingSecret: string; updatedAt: string }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
 		},
 	});
 }
 
-export function useRevokeWebhookEndpoint(memberId: string) {
+export function useRevokeWebhookEndpoint(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
@@ -1125,7 +1160,7 @@ export function useRevokeWebhookEndpoint(memberId: string) {
 			return res.json() as Promise<{ id: string; revoked: boolean; revokedAt?: string }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(memberId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
 		},
 	});
 }
@@ -1151,10 +1186,10 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 // Agent API Key Hooks
 // ---------------------------------------------------------------------------
 
-export function useMintAgentApiKey() {
+export function useMintAgentApiKey(agentUserId: string) {
 	return useMutation({
-		mutationFn: async ({ memberId, capabilities }: { memberId: string; capabilities: string[] }) => {
-			const res = await fetch(`${SERVER}/api/users/${memberId}/api-key`, {
+		mutationFn: async (capabilities: string[]) => {
+			const res = await fetch(`${SERVER}/api/users/${agentUserId}/api-key`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -1165,6 +1200,65 @@ export function useMintAgentApiKey() {
 				throw new Error((err as { error?: string }).error ?? "Failed to mint API key");
 			}
 			return res.json() as Promise<{ key: string | undefined; capabilities: string[] }>;
+		},
+	});
+}
+
+export function useVisibilityGrants(agentUserId: string | undefined) {
+	return useQuery<{ grants: VisibilityGrant[] }>({
+		queryKey: queryKeys.agents.visibilityGrants(agentUserId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load visibility grants");
+			}
+			return res.json();
+		},
+		enabled: !!agentUserId,
+	});
+}
+
+export function useCreateVisibilityGrant(agentUserId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (organizationSlug: string) => {
+			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ organizationSlug }),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to add visibility grant");
+			}
+			return res.json() as Promise<{ grant: VisibilityGrant }>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentUserId) });
+		},
+	});
+}
+
+export function useDeleteVisibilityGrant(agentUserId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (grantId: string) => {
+			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants/${grantId}`, {
+				method: "DELETE",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to remove visibility grant");
+			}
+			return res.json() as Promise<{ deleted: boolean }>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentUserId) });
 		},
 	});
 }

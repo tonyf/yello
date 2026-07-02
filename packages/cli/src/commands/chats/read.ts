@@ -1,6 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import {
 	consumeS2SseText,
+	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
 	type VerifiedChatMessage,
@@ -65,8 +66,10 @@ function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; org
 }
 
 async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string; organizationId: string }) {
+	// chat.control records are cache-invalidation signals for interactive clients, not thread content.
+	const messageRecords = batch.records.filter((record) => !isChatControlS2Record(record));
 	const verified = await Promise.all(
-		batch.records.map((record) => verifyChatMessageRecord(record, access.verificationJwk)),
+		messageRecords.map((record) => verifyChatMessageRecord(record, access.verificationJwk)),
 	);
 	return verified
 		.map((message) => {
@@ -132,10 +135,12 @@ async function readMessages(input: {
 		if (initialTailSeq === null && batch.tail) {
 			initialTailSeq = batch.tail.seq_num;
 		}
-		const maxSeq = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+		// Tail progress counts every delivered record (control records included, even though they
+		// are filtered out of `messages`), otherwise a trailing control record stalls the backlog.
+		const maxSeq = batch.records.reduce((max, record) => Math.max(max, record.seq_num), -1);
 		const reachedTail =
 			initialTailSeq !== null
-				? maxSeq >= initialTailSeq || messages.length === 0
+				? maxSeq >= initialTailSeq || batch.records.length === 0
 				: !input.follow && messages.length > 0;
 		if (!reachedTail) return;
 

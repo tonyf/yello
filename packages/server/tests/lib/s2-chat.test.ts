@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
+	appendChatControlEvent,
 	appendChatMessage,
 	buildS2AppendPayload,
 	deleteS2ChatStream,
@@ -269,6 +270,91 @@ describe("appendChatMessage", () => {
 				},
 			},
 		]);
+	});
+});
+
+describe("appendChatControlEvent", () => {
+	test("appends an unsigned ids-only control record to the chat stream", async () => {
+		const calls: { url: string; method?: string; authorization?: string; body?: unknown }[] = [];
+		const fetchFn = async (input: RequestInfo | URL, init?: RequestInit) => {
+			calls.push({
+				url: String(input),
+				method: init?.method,
+				authorization: new Headers(init?.headers).get("Authorization") ?? undefined,
+				body: JSON.parse(String(init?.body)),
+			});
+			return new Response(JSON.stringify({}), { status: 200 });
+		};
+
+		await appendChatControlEvent({
+			organizationId: "org-1",
+			chatId: "chat-1",
+			event: "rejection.recorded",
+			senderUserId: "agent-1",
+			refId: "rejection-1",
+			fetchFn: fetchFn as unknown as typeof fetch,
+		});
+
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({
+			url: "https://basin.example/v1/streams/orgs%2Forg-1%2Fchats%2Fchat-1/records",
+			method: "POST",
+			authorization: "Bearer service-token",
+		});
+		const body = calls[0]?.body as { records: Array<{ body: string; headers: string[][] }> };
+		expect(body.records).toHaveLength(1);
+		expect(body.records[0]?.headers).toContainEqual(["type", "chat.control"]);
+		const record = JSON.parse(body.records[0]?.body ?? "{}") as Record<string, unknown>;
+		expect(record).toMatchObject({
+			v: 1,
+			type: "chat.control",
+			event: "rejection.recorded",
+			chatId: "chat-1",
+			organizationId: "org-1",
+			senderUserId: "agent-1",
+			refId: "rejection-1",
+		});
+		// Ids only: control records must never carry message content or previews.
+		expect(record).not.toHaveProperty("content");
+		expect(record).not.toHaveProperty("preview");
+	});
+
+	test("never throws: swallows rejected fetches and non-ok responses", async () => {
+		const rejectingFetch = async () => {
+			throw new Error("network down");
+		};
+		await expect(
+			appendChatControlEvent({
+				organizationId: "org-1",
+				chatId: "chat-1",
+				event: "policy.updated",
+				senderUserId: "agent-1",
+				fetchFn: rejectingFetch as unknown as typeof fetch,
+			}),
+		).resolves.toBeUndefined();
+
+		const failingFetch = async () => new Response("boom", { status: 500 });
+		await expect(
+			appendChatControlEvent({
+				organizationId: "org-1",
+				chatId: "chat-1",
+				event: "policy.updated",
+				senderUserId: "agent-1",
+				fetchFn: failingFetch as unknown as typeof fetch,
+			}),
+		).resolves.toBeUndefined();
+	});
+
+	test("never throws even when S2 env configuration is missing", async () => {
+		delete process.env.S2_BASIN;
+		await expect(
+			appendChatControlEvent({
+				organizationId: "org-1",
+				chatId: "chat-1",
+				event: "policy.updated",
+				senderUserId: "agent-1",
+			}),
+		).resolves.toBeUndefined();
 	});
 });
 

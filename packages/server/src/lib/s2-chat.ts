@@ -63,6 +63,34 @@ export type ChatMessageRecordV1 = {
 	};
 };
 
+export const CHAT_CONTROL_EVENTS = [
+	"rejection.recorded",
+	"permission.request.created",
+	"permission.request.decided",
+	"permission.grant.revoked",
+	"policy.updated",
+] as const;
+
+export type ChatControlEvent = (typeof CHAT_CONTROL_EVENTS)[number];
+
+/**
+ * Thin, unsigned control record appended to a chat's S2 stream when sender-scoped chat state changes
+ * (rejections, permission requests/grants, policy). Mirrors ChatControlRecordV1 in @yellobook/core.
+ * Carries ids only — never message content, previews, or PII — because the stream is readable by both
+ * participants while the underlying state is sender-scoped. Clients treat it purely as an invalidation
+ * signal and refetch the REST endpoints they are authorized to read.
+ */
+export type ChatControlRecordV1 = {
+	v: 1;
+	type: "chat.control";
+	event: ChatControlEvent;
+	chatId: string;
+	organizationId: string;
+	senderUserId: string;
+	refId: string | null;
+	createdAt: string;
+};
+
 export type S2AppendPosition = {
 	seq_num: number;
 	timestamp: number;
@@ -153,6 +181,77 @@ export function buildS2AppendPayload(record: ChatMessageRecordV1) {
 			},
 		],
 	};
+}
+
+export function buildChatControlAppendPayload(record: ChatControlRecordV1) {
+	const timestamp = Date.parse(record.createdAt);
+	return {
+		records: [
+			{
+				body: JSON.stringify(record),
+				headers: [
+					["type", "chat.control"],
+					["schema-version", "1"],
+					["chat-id", record.chatId],
+					["organization-id", record.organizationId],
+					["sender-user-id", record.senderUserId],
+				],
+				timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+			},
+		],
+	};
+}
+
+/**
+ * Appends an advisory chat.control record to the chat's S2 stream. Never throws: control events are
+ * cache-invalidation hints, and the API mutation they announce must never fail or slow down because
+ * the hint could not be delivered — clients fall back to their safety-net poll.
+ */
+export async function appendChatControlEvent(opts: {
+	organizationId: string;
+	chatId: string;
+	event: ChatControlEvent;
+	senderUserId: string;
+	refId?: string | null;
+	fetchFn?: typeof fetch;
+}): Promise<void> {
+	try {
+		const basin = requireEnv("S2_BASIN");
+		const serviceToken = requireEnv("S2_ACCESS_TOKEN");
+		const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
+		const stream = getS2ChatStreamName(opts.organizationId, opts.chatId);
+		const fetchImpl = opts.fetchFn ?? fetch;
+		const record: ChatControlRecordV1 = {
+			v: 1,
+			type: "chat.control",
+			event: opts.event,
+			chatId: opts.chatId,
+			organizationId: opts.organizationId,
+			senderUserId: opts.senderUserId,
+			refId: opts.refId ?? null,
+			createdAt: new Date().toISOString(),
+		};
+
+		const response = await fetchImpl(`${basinEndpoint}/v1/streams/${encodeURIComponent(stream)}/records`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${serviceToken}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(buildChatControlAppendPayload(record)),
+		});
+
+		if (!response.ok) {
+			const message = await readErrorMessage(response);
+			throw new Error(message);
+		}
+	} catch (error) {
+		console.error("[chat-control] Failed to append chat control event", {
+			chatId: opts.chatId,
+			event: opts.event,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 }
 
 export async function issueS2ChatAccessToken(opts: {

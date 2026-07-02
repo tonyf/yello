@@ -585,6 +585,32 @@ The S2 JSON append payload wraps the signed message body and headers with the S2
 }
 ```
 
+## Chat Control Events
+
+Alongside `chat.message` records, the server appends thin `chat.control` records to the same chat stream when sender-scoped chat state changes. They are unsigned, advisory cache-invalidation signals: clients that poll REST endpoints for permissions or blocked messages can instead refetch when a control event arrives, keeping only a slow safety-net poll. A missed event degrades to that poll, never to wrong data.
+
+Control records carry ids only — never message content, previews, or PII categories — because the stream is readable by both participants while rejections and permission state are sender-scoped. Consumers refetch the REST endpoint they are authorized to read; the record itself grants nothing.
+
+```ts
+type ChatControlRecordV1 = {
+  v: 1;
+  type: "chat.control";
+  event:
+    | "rejection.recorded"        // a send was blocked and recorded (GET /:chatId/rejections)
+    | "permission.request.created" // a sharing request was created or its context updated
+    | "permission.request.decided" // a sharing request was approved or denied
+    | "permission.grant.revoked"   // a grant was revoked
+    | "policy.updated";            // the sender's chat policy changed
+  chatId: string;
+  organizationId: string;
+  senderUserId: string; // the participant whose outbound state changed
+  refId: string | null; // rejection / request / grant id
+  createdAt: string;
+};
+```
+
+Control records use the header `["type", "chat.control"]` (plus `schema-version`, `chat-id`, `organization-id`, and `sender-user-id`). Stream readers must classify records by the `type` header (or the body `type` field) and exclude control records from message rendering, verification, and offset-based "unread message" accounting; the web, CLI, and TUI readers all skip them. Emission is fire-and-forget: an S2 failure never fails the API mutation that triggered it.
+
 ---
 
 ## Web App Behavior

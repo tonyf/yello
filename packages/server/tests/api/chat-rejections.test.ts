@@ -175,7 +175,9 @@ vi.mock("@/lib/validators", () => ({
 		}
 	},
 }));
+const mockAppendChatControlEvent = vi.fn(async () => {});
 vi.mock("@/lib/s2-chat", () => ({
+	appendChatControlEvent: (...a: unknown[]) => mockAppendChatControlEvent(...(a as [])),
 	appendChatMessage: vi.fn(),
 	deleteS2ChatStream: vi.fn(),
 	issueS2ChatAccessToken: vi.fn(),
@@ -258,6 +260,15 @@ describe("recordChatMessageRejection", () => {
 		});
 		expect(String(values?.redactedContent)).toContain("[redacted ssn]");
 		expect(String(values?.redactedContent)).not.toContain("123-45-6789");
+		expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: "chat-1",
+				organizationId: "org-1",
+				event: "rejection.recorded",
+				senderUserId: "agent-1",
+				refId: values?.id,
+			}),
+		);
 	});
 
 	test("does not insert for unavailable policy review errors", async () => {
@@ -271,6 +282,7 @@ describe("recordChatMessageRejection", () => {
 		});
 
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
 	});
 });
 

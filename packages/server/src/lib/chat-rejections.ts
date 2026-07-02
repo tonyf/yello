@@ -6,6 +6,7 @@ import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 import { EmptySanitizedMessageError } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { ConversationPolicyRejectedError } from "@/lib/conversation-policy";
+import { appendChatControlEvent } from "@/lib/s2-chat";
 
 export const CHAT_MESSAGE_REJECTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -73,8 +74,9 @@ export async function recordChatMessageRejection(input: {
 		}
 
 		const { sanitizedContent } = await sanitizeChatMessageContent(input.content);
+		const rejectionId = crypto.randomUUID();
 		await db.insert(schema.chatMessageRejection).values({
-			id: crypto.randomUUID(),
+			id: rejectionId,
 			organizationId: input.chat.organizationId,
 			chatId: input.chat.id,
 			authorUserId: input.authorUserId,
@@ -86,6 +88,13 @@ export async function recordChatMessageRejection(input: {
 			detail: rejection.detail,
 			redactedContent: sanitizedContent,
 			expiresAt: new Date(Date.now() + CHAT_MESSAGE_REJECTION_TTL_MS),
+		});
+		void appendChatControlEvent({
+			organizationId: input.chat.organizationId,
+			chatId: input.chat.id,
+			event: "rejection.recorded",
+			senderUserId: input.authorUserId,
+			refId: rejectionId,
 		});
 	} catch (error) {
 		console.error("[chat-rejections] Failed to record chat message rejection", {

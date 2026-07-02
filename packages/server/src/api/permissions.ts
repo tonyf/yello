@@ -248,13 +248,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				const [existing] = await db
 					.select({
 						id: schema.chatPermissionRequest.id,
+						chatId: schema.chatPermissionRequest.chatId,
 						agentUserId: schema.chatPermissionRequest.agentUserId,
 						status: schema.chatPermissionRequest.status,
 					})
 					.from(schema.chatPermissionRequest)
 					.where(eq(schema.chatPermissionRequest.id, body.requestId))
 					.limit(1);
-				if (!existing || existing.agentUserId !== caller.id) {
+				if (!existing || existing.agentUserId !== caller.id || existing.chatId !== chatId) {
 					return c.json({ error: "Permission request not found" }, 404);
 				}
 				await db

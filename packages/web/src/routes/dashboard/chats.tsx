@@ -1299,9 +1299,14 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 	const [error, setError] = useState<string | null>(null);
 	const chatId = chat?.id;
 	const organizationId = chat?.organizationId;
+	// Resume position keyed by chat, surviving effect re-runs. S2 tokens are short-lived, so the
+	// access object rotates routinely (~5 min); resuming from the last seen seq_num instead of
+	// replaying from 0 is the point of tracking it. Reset only when the chat itself changes.
+	const resumeRef = useRef<{ key: string | null; nextSeqNum: number }>({ key: null, nextSeqNum: 0 });
 
 	useEffect(() => {
 		if (!access || !chatId || !organizationId) {
+			resumeRef.current = { key: null, nextSeqNum: 0 };
 			setMessages([]);
 			setStatus("idle");
 			setError(null);
@@ -1309,16 +1314,17 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		}
 
 		const abortController = new AbortController();
-		setMessages([]);
+		const streamKey = `${organizationId}/${chatId}`;
+		if (resumeRef.current.key !== streamKey) {
+			resumeRef.current = { key: streamKey, nextSeqNum: 0 };
+			setMessages([]);
+		}
 		setStatus("connecting");
 		setError(null);
 		const currentAccess = access;
 		const currentChatId = chatId;
 		const currentOrganizationId = organizationId;
 		let retryTimeout: ReturnType<typeof setTimeout> | undefined;
-		// Resume position for reconnects within this effect run. A fresh effect (new chat or new
-		// access token) starts from 0, which is correct because it also clears `messages`.
-		let nextSeqNum = 0;
 
 		function retryReadStream() {
 			if (abortController.signal.aborted) return;
@@ -1336,7 +1342,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 
 		function onBatch(batch: S2Batch) {
 			const last = batch.records.at(-1);
-			if (last) nextSeqNum = last.seq_num + 1;
+			if (last) resumeRef.current.nextSeqNum = last.seq_num + 1;
 			void handleBatch(
 				batch,
 				currentAccess.verificationJwk,
@@ -1349,7 +1355,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		async function readStream() {
 			try {
 				const encodedStream = encodeURIComponent(currentAccess.stream);
-				const url = `${currentAccess.endpoint}/v1/streams/${encodedStream}/records?seq_num=${nextSeqNum}&clamp=true`;
+				const url = `${currentAccess.endpoint}/v1/streams/${encodedStream}/records?seq_num=${resumeRef.current.nextSeqNum}&clamp=true`;
 				const res = await fetch(url, {
 					headers: {
 						Accept: "text/event-stream",

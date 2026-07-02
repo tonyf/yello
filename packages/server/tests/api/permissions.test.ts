@@ -219,6 +219,19 @@ describe("POST /chats/:chatId/permissions/requests", () => {
 		);
 	});
 
+	test("a requestId belonging to another chat is not found and emits nothing", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([{ id: "req-x", chatId: "chat-2", agentUserId: "agent-1", status: "pending" }]);
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			requestId: "req-x",
+			context: "cross-chat context",
+		});
+		expect(res.status).toBe(404);
+		expect(dbOps.some((op) => op.method === "update")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
+	});
+
 	test("re-requesting a denied value returns the existing id and denied status", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		currentAgentSession = { agent: {} };

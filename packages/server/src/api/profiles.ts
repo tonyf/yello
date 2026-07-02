@@ -1,5 +1,5 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, count, eq, inArray, not, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -238,6 +238,15 @@ async function listOwnerAgents(owner: ProfileOwner) {
 		.where(and(ownerScopeCondition(owner), eq(schema.user.role, "agent")));
 }
 
+async function getOrganizationHumanMemberCount(organizationId: string) {
+	const [row] = await db
+		.select({ count: count() })
+		.from(schema.member)
+		.where(and(eq(schema.member.organizationId, organizationId), not(eq(schema.member.role, "agent"))));
+
+	return row?.count ?? 0;
+}
+
 async function findOwnerAgent(owner: ProfileOwner, username: string) {
 	const [agent] = await db
 		.select({
@@ -299,6 +308,7 @@ const app = new Hono<{ Variables: AuthType }>()
 						slug: owner.slug,
 						logo: owner.logo,
 						memberSince: owner.createdAt,
+						memberCount: await getOrganizationHumanMemberCount(owner.id),
 					};
 
 		return c.json({ profile, agents: visibleAgents });

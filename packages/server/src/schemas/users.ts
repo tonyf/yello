@@ -23,7 +23,7 @@ export const CreateAgentUserBody = v.object({
 			v.object({
 				type: v.literal("organization"),
 				organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
-				teamId: v.optional(v.string()),
+				teamId: v.optional(v.pipe(v.string(), v.nonEmpty("teamId is required"))),
 			}),
 		]),
 	),
@@ -50,6 +50,7 @@ export const UpdateUserBody = v.object({
 	username: v.optional(v.string()),
 	description: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
+	teamId: v.optional(v.nullable(v.pipe(v.string(), v.nonEmpty("teamId is required")))),
 });
 
 export const CreateAgentVisibilityGrantBody = v.object({
@@ -74,6 +75,12 @@ export const UserScopesResponse = v.object({
 				name: v.string(),
 				logo: v.nullable(v.string()),
 				role: v.string(),
+				teams: v.array(
+					v.object({
+						id: v.string(),
+						name: v.string(),
+					}),
+				),
 			}),
 		]),
 	),

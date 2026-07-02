@@ -69,7 +69,7 @@ New plan structure (replaces Free/Pro/Team in `autumn.config.ts`):
 | **Standard** | personal | $1/mo | unlimited agents |
 | **Org** | organization | $$ (TBD) | the org itself: org page, org-owned agents (unlimited), teams, members/invites |
 
-- The org plan gates **org creation**: creating an organization runs checkout for that org as the customer; no subscription → no org. (Free personal users can still be *members* of someone else's org.)
+- The org plan gates **org functionality** (amended during Phase 3: creation itself stays free because checkout-before-create is awkward in the Better Auth plugin flow; an unsubscribed org is inert — org-owned agent creation, member invites, and teams all require the `organization` feature). Free personal users can still be *members* of someone else's org.
 - `canAddAgent(scope)` becomes a 1-vs-unlimited check on personal scope; unlimited on org scope (the org plan itself is the gate).
 - Webhooks entitlement: proposal — available on Standard and Org, off on Free (keeps the $1 tier as "leverage the platform"). Confirm when pricing is reworked.
 - Autumn plugin `identify()` (auth.ts:806-817) takes an explicit scope param on checkout/portal: personal → `user.id`; org → org id gated by `isOrgBillingManager`.

@@ -14,7 +14,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { listVisibleOrganizationAgents } from "@/lib/agent-visibility";
-import { ensureBillingCustomer, isOrgBillingManager } from "@/lib/billing";
+import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
@@ -96,6 +96,7 @@ type AuthHookContext = {
 
 const USERNAME_FORMAT_MESSAGE =
 	"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
+const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
 /**
  * Shared by the user create and update hooks: normalizes the requested username, then enforces
@@ -560,6 +561,7 @@ export const auth = betterAuth({
 			username: {
 				type: "string",
 				required: true,
+				unique: true,
 				input: true,
 			},
 			isPublic: {
@@ -676,9 +678,9 @@ export const auth = betterAuth({
 		}),
 		organization({
 			allowUserToCreateOrganization: true,
-			// Collaborator invites (the org is invisible plumbing; user-facing copy is
-			// "collaborate on {inviter}'s agents"). The link must be browser-reachable,
-			// so it is built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).
+			teams: { enabled: true, defaultTeam: { enabled: false } },
+			// Organization invitations. The link must be browser-reachable, so it is
+			// built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).
 			sendInvitationEmail: async (data) => {
 				const inviterName = data.inviter.user.name || data.organization.name;
 				await sendCollaboratorInviteEmail(data.email, {
@@ -687,6 +689,19 @@ export const auth = betterAuth({
 				});
 			},
 			organizationHooks: {
+				afterCreateOrganization: async ({ organization }) => {
+					await ensureBillingCustomer(organization.id, organization.name);
+				},
+				beforeCreateInvitation: async ({ organization }) => {
+					if (!(await hasOrganizationPlan(organization.id))) {
+						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
+					}
+				},
+				beforeCreateTeam: async ({ organization }) => {
+					if (!(await hasOrganizationPlan(organization.id))) {
+						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
+					}
+				},
 				afterAddMember: async ({ member, user }) => {
 					if (member.role === "agent" || user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));

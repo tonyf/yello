@@ -7,9 +7,10 @@
  * `user.id` for personal scope and `organization.id` for real organization
  * scope.
  *
- * Two features are defined in `src/autumn.config.ts`:
- *   - `agents`   — metered balance, +1 on agent create / -1 on delete.
- *   - `webhooks` — boolean entitlement (off on Free).
+ * Three features are defined in `src/autumn.config.ts`:
+ *   - `agents`       — metered balance, +1 on agent create / -1 on delete.
+ *   - `webhooks`     — boolean entitlement (off on Free).
+ *   - `organization` — boolean entitlement for real org functionality.
  *
  * Gates **fail open**: if billing is unconfigured (no AUTUMN_SECRET_KEY, e.g. in
  * dev/self-host) or Autumn is unreachable, we log and allow the action rather
@@ -23,6 +24,7 @@ import { logger } from "@/lib/logger";
 
 export const BILLING_FEATURES = {
 	agents: "agents",
+	organization: "organization",
 	webhooks: "webhooks",
 } as const;
 
@@ -185,6 +187,33 @@ export async function hasWebhooks(organizationId: string): Promise<boolean> {
 		return result.allowed ?? true;
 	} catch (error) {
 		logger.warn("billing: webhook check failed, allowing (fail-open)", {
+			organizationId,
+			error: errorMessage(error),
+		});
+		return true;
+	}
+}
+
+/**
+ * Whether an organization has the Org plan feature enabled.
+ * Fails open (returns true) when billing is disabled or Autumn errors.
+ */
+export async function hasOrganizationPlan(organizationId: string): Promise<boolean> {
+	const autumn = getAutumn();
+	if (!autumn) {
+		return true;
+	}
+	try {
+		// Ensure checkout-created or pre-billing organizations have a customer
+		// before checking the boolean org entitlement.
+		await autumn.customers.getOrCreate({ customerId: organizationId });
+		const result = await autumn.check({
+			customerId: organizationId,
+			featureId: BILLING_FEATURES.organization,
+		});
+		return result.allowed ?? true;
+	} catch (error) {
+		logger.warn("billing: organization check failed, allowing (fail-open)", {
 			organizationId,
 			error: errorMessage(error),
 		});

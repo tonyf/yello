@@ -17,7 +17,7 @@ import {
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
-import { canAddAgent, trackAgentDelta } from "@/lib/billing";
+import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
@@ -65,6 +65,8 @@ type AgentUserRow = {
 };
 
 type OwnerWithHandle = AgentOwner & { handle: string | null };
+
+const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
 function parseExcludeUserIds(value: string | undefined) {
 	if (!value) {
@@ -247,12 +249,24 @@ async function listAgentUserRows(agentUserIds: string[]) {
 			isPublic: schema.user.isPublic,
 			agentAuthId: schema.user.agentAuthId,
 			createdAt: schema.user.createdAt,
+			teamId: schema.agentOwnership.teamId,
 		})
 		.from(schema.user)
+		.leftJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
 		.where(and(eq(schema.user.role, "agent"), inArray(schema.user.id, uniqueIds)));
 
 	const order = new Map(uniqueIds.map((id, index) => [id, index]));
 	return rows.sort((a, b) => (order.get(a.userId) ?? 0) - (order.get(b.userId) ?? 0));
+}
+
+async function teamBelongsToOrganization(teamId: string, organizationId: string) {
+	const [team] = await db
+		.select({ id: schema.team.id })
+		.from(schema.team)
+		.where(and(eq(schema.team.id, teamId), eq(schema.team.organizationId, organizationId)))
+		.limit(1);
+
+	return !!team;
 }
 
 async function listSameOwnerAgentUserIds(callerAgentUserId: string) {
@@ -414,6 +428,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Only organization admins can create organization-owned agents" }, 403);
 		}
 
+		if (owner.type === "organization" && !(await hasOrganizationPlan(owner.organizationId))) {
+			return c.json({ error: ORG_PLAN_REQUIRED_MESSAGE }, 402);
+		}
+
+		if (
+			owner.type === "organization" &&
+			owner.teamId &&
+			!(await teamBelongsToOrganization(owner.teamId, owner.organizationId))
+		) {
+			return c.json({ error: "Team does not belong to this organization" }, 400);
+		}
+
 		const billingCustomerId = owner.type === "user" ? user.id : owner.organizationId;
 		if (!(await canAddAgent(billingCustomerId))) {
 			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
@@ -499,6 +525,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					isPublic: row.isPublic,
 					agentAuthId: row.agentAuthId,
 					createdAt: row.createdAt,
+					teamId: owner?.type === "organization" ? (row.teamId ?? null) : null,
 					owner: owner ? ownerWithHandle(owner) : null,
 				};
 			}),
@@ -536,7 +563,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!isSelf) {
 					return c.json({ error: "You do not have permission to edit this user" }, 403);
 				}
-				if (body.username !== undefined || body.isPublic !== undefined) {
+				if (body.username !== undefined || body.isPublic !== undefined || body.teamId !== undefined) {
 					return c.json({ error: "Agent users can only update their own name and description" }, 403);
 				}
 			} else if (!(await canManageAgent(user.id, agentUserId))) {
@@ -569,11 +596,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (body.description !== undefined) updates.agentDescription = body.description;
 			if (body.isPublic !== undefined) updates.isPublic = body.isPublic;
 
-			if (Object.keys(updates).length > 0) {
+			let teamIdUpdate: string | null | undefined;
+			if (body.teamId !== undefined) {
+				const ownership = await getAgentOwnership(agentUserId);
+				if (!ownership || ownership.ownerType !== "organization" || !ownership.ownerOrgId) {
+					return c.json({ error: "Only organization-owned agents can be assigned to a team" }, 400);
+				}
+				if (body.teamId !== null && !(await teamBelongsToOrganization(body.teamId, ownership.ownerOrgId))) {
+					return c.json({ error: "Team does not belong to this organization" }, 400);
+				}
+				teamIdUpdate = body.teamId;
+			}
+
+			if (Object.keys(updates).length > 0 || teamIdUpdate !== undefined) {
 				try {
 					await db.transaction(async (tx) => {
-						await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
+						if (Object.keys(updates).length > 0) {
+							await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+							assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
+						}
+						if (teamIdUpdate !== undefined) {
+							await tx
+								.update(schema.agentOwnership)
+								.set({ teamId: teamIdUpdate, updatedAt: new Date() })
+								.where(eq(schema.agentOwnership.agentUserId, agentUserId));
+						}
 					});
 				} catch (error) {
 					return publicAgentSearchSyncErrorResponse(c, error);

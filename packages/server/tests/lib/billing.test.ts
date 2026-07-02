@@ -1,4 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+const autumnMocks = vi.hoisted(() => ({
+	check: vi.fn(),
+	getOrCreate: vi.fn(),
+	track: vi.fn(),
+}));
 
 // Chainable Drizzle mock — same pattern as tests/lib/authorization.test.ts.
 type DbResult = unknown[];
@@ -40,12 +46,48 @@ const mockDb = {
 vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("@/db/schema", () => ({ member: {} }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("autumn-js", () => ({
+	Autumn: vi.fn(() => ({
+		check: autumnMocks.check,
+		customers: { getOrCreate: autumnMocks.getOrCreate },
+		track: autumnMocks.track,
+	})),
+}));
 
-const { isOrgBillingManager, resolveBillingCustomerId } = await import("@/lib/billing");
+const { hasOrganizationPlan, isOrgBillingManager, resolveBillingCustomerId } = await import("@/lib/billing");
 
 describe("resolveBillingCustomerId", () => {
 	test("uses the human user id as the personal Autumn customer id", async () => {
 		await expect(resolveBillingCustomerId("user-1")).resolves.toBe("user-1");
+	});
+});
+
+describe("hasOrganizationPlan", () => {
+	beforeEach(() => {
+		autumnMocks.check.mockReset();
+		autumnMocks.getOrCreate.mockReset();
+		delete process.env.AUTUMN_SECRET_KEY;
+	});
+	afterEach(() => {
+		delete process.env.AUTUMN_SECRET_KEY;
+	});
+
+	test("fails open when billing is unconfigured", async () => {
+		await expect(hasOrganizationPlan("org-1")).resolves.toBe(true);
+		expect(autumnMocks.check).not.toHaveBeenCalled();
+	});
+
+	test("checks the organization feature for configured billing", async () => {
+		process.env.AUTUMN_SECRET_KEY = "test-secret";
+		autumnMocks.getOrCreate.mockResolvedValue({});
+		autumnMocks.check.mockResolvedValue({ allowed: false });
+
+		await expect(hasOrganizationPlan("org-1")).resolves.toBe(false);
+		expect(autumnMocks.getOrCreate).toHaveBeenCalledWith({ customerId: "org-1" });
+		expect(autumnMocks.check).toHaveBeenCalledWith({
+			customerId: "org-1",
+			featureId: "organization",
+		});
 	});
 });
 

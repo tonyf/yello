@@ -109,8 +109,10 @@ vi.mock("@/db/schema", () => {
 vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
+	count: () => ({ _op: "count" }),
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	not: (...args: unknown[]) => ({ _op: "not", args }),
 }));
 
 const { default: profilesRouter } = await import("@/api/profiles");
@@ -176,12 +178,13 @@ describe("GET /:handle", () => {
 			},
 		]);
 		pushDbResult([]);
+		pushDbResult([{ count: 2 }]);
 
 		const res = await app.request("/acme");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({
-			profile: { type: "organization", slug: "acme", name: "Acme" },
+			profile: { type: "organization", slug: "acme", name: "Acme", memberCount: 2 },
 			agents: [],
 		});
 	});

@@ -48,6 +48,7 @@ vi.mock("@/db/schema", () => {
 		agentOwnership: makeTable("agentOwnership", ["agentUserId", "ownerType", "ownerUserId", "ownerOrgId"]),
 		user: makeTable("user", ["id", "name", "email", "username", "image"]),
 		organization: makeTable("organization", ["id", "name", "slug", "logo"]),
+		team: makeTable("team", ["id", "name", "organizationId"]),
 		member: makeTable("member", ["organizationId", "userId", "role"]),
 	};
 });
@@ -109,16 +110,38 @@ describe("agent ownership helpers", () => {
 	});
 
 	test("getUserScopes returns personal first and excludes agent memberships", async () => {
-		pushDbResult([
-			{ id: "org-1", slug: "acme", name: "Acme", logo: "acme.png", role: "member" },
-			{ id: "org-2", slug: "bots", name: "Bots", logo: null, role: "agent" },
-			{ id: "org-3", slug: "labs", name: "Labs", logo: null, role: "member,admin" },
-		]);
+		pushDbResult(
+			[
+				{ id: "org-1", slug: "acme", name: "Acme", logo: "acme.png", role: "member" },
+				{ id: "org-2", slug: "bots", name: "Bots", logo: null, role: "agent" },
+				{ id: "org-3", slug: "labs", name: "Labs", logo: null, role: "member,admin" },
+			],
+			[
+				{ id: "team-1", name: "Research", organizationId: "org-1" },
+				{ id: "team-2", name: "Ops", organizationId: "org-3" },
+			],
+		);
 
 		await expect(getUserScopes("caller-1")).resolves.toEqual([
 			{ type: "personal" },
-			{ type: "organization", id: "org-1", slug: "acme", name: "Acme", logo: "acme.png", role: "member" },
-			{ type: "organization", id: "org-3", slug: "labs", name: "Labs", logo: null, role: "member,admin" },
+			{
+				type: "organization",
+				id: "org-1",
+				slug: "acme",
+				name: "Acme",
+				logo: "acme.png",
+				role: "member",
+				teams: [{ id: "team-1", name: "Research" }],
+			},
+			{
+				type: "organization",
+				id: "org-3",
+				slug: "labs",
+				name: "Labs",
+				logo: null,
+				role: "member,admin",
+				teams: [{ id: "team-2", name: "Ops" }],
+			},
 		]);
 	});
 

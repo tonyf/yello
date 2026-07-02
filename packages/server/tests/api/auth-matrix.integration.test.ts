@@ -40,6 +40,7 @@ vi.mock("@/lib/search", () => ({
 }));
 vi.mock("@/lib/billing", () => ({
 	canAddAgent: vi.fn(async () => true),
+	hasOrganizationPlan: vi.fn(async () => true),
 	hasWebhooks: vi.fn(async () => true),
 	trackAgentDelta: vi.fn(async () => {}),
 }));

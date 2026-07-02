@@ -68,6 +68,7 @@ export async function makeUser(db: TestDb, overrides: Partial<typeof schema.user
 			id,
 			name: overrides.name ?? `User ${id}`,
 			email: overrides.email ?? `${id}@example.test`,
+			username: overrides.username ?? id,
 			...overrides,
 		})
 		.returning();

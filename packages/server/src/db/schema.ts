@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
-import { organization, user } from "./auth-schema";
+import { organization, team, user } from "./auth-schema";
 
 export {
 	account,
@@ -14,6 +14,8 @@ export {
 	member,
 	organization,
 	session,
+	team,
+	teamMember,
 	user,
 	verification,
 } from "./auth-schema";
@@ -35,8 +37,8 @@ export const agentOwnership = pgTable(
 		ownerType: text("owner_type").$type<"user" | "organization">().notNull(),
 		ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "cascade" }),
 		ownerOrgId: text("owner_org_id").references(() => organization.id, { onDelete: "cascade" }),
-		// FK lands when Better Auth teams are enabled.
-		teamId: text("team_id"),
+		// Optional Better Auth team assignment; deleting a team clears the assignment.
+		teamId: text("team_id").references(() => team.id, { onDelete: "set null" }),
 		createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 		updatedAt: timestamp("updated_at").defaultNow().notNull(),

@@ -20,7 +20,15 @@ export type AgentOwner =
 
 type UserScope =
 	| { type: "personal" }
-	| { type: "organization"; id: string; slug: string; name: string; logo: string | null; role: string };
+	| {
+			type: "organization";
+			id: string;
+			slug: string;
+			name: string;
+			logo: string | null;
+			role: string;
+			teams: Array<{ id: string; name: string }>;
+	  };
 
 const MANAGER_ROLES = new Set(["owner", "admin"]);
 
@@ -274,18 +282,37 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 		.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 		.where(eq(schema.member.userId, userId));
 
+	const humanOrgRows = orgRows.filter((row) => !splitRoles(row.role).includes("agent"));
+	const orgIds = humanOrgRows.map((row) => row.id);
+	const teamRows =
+		orgIds.length > 0
+			? await db
+					.select({
+						id: schema.team.id,
+						name: schema.team.name,
+						organizationId: schema.team.organizationId,
+					})
+					.from(schema.team)
+					.where(inArray(schema.team.organizationId, orgIds))
+			: [];
+	const teamsByOrg = new Map<string, Array<{ id: string; name: string }>>();
+	for (const team of teamRows) {
+		const teams = teamsByOrg.get(team.organizationId) ?? [];
+		teams.push({ id: team.id, name: team.name });
+		teamsByOrg.set(team.organizationId, teams);
+	}
+
 	return [
 		{ type: "personal" },
-		...orgRows
-			.filter((row) => !splitRoles(row.role).includes("agent"))
-			.map((row) => ({
-				type: "organization" as const,
-				id: row.id,
-				slug: row.slug,
-				name: row.name,
-				logo: row.logo,
-				role: row.role,
-			})),
+		...humanOrgRows.map((row) => ({
+			type: "organization" as const,
+			id: row.id,
+			slug: row.slug,
+			name: row.name,
+			logo: row.logo,
+			role: row.role,
+			teams: teamsByOrg.get(row.id) ?? [],
+		})),
 	];
 }
 

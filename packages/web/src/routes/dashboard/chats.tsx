@@ -759,6 +759,13 @@ function S2ChatRuntimeSection({
 		[messages, durableRejections, localBlocked, localPending],
 	);
 
+	// Blocked items superseded by a later attempt at the same share (newer block or delivered resend,
+	// linked via request ids) render compact; the rejections carry the request-id link for delivered ones.
+	const liveBlockedKeys = useMemo(
+		() => activeBlockedKeys(items, currentUserId, durableRejections),
+		[items, currentUserId, durableRejections],
+	);
+
 	return (
 		<ChatThread
 			access={access}
@@ -768,6 +775,7 @@ function S2ChatRuntimeSection({
 			isSending={isSending}
 			items={items}
 			key={chat.id}
+			liveBlockedKeys={liveBlockedKeys}
 			onResend={handleResend}
 			onRetryPending={handleRetryPending}
 			onReview={() => controller.setOpen(true)}
@@ -784,6 +792,7 @@ function ChatThread({
 	currentUserId,
 	isSending,
 	items,
+	liveBlockedKeys,
 	onResend,
 	onRetryPending,
 	onReview,
@@ -796,6 +805,7 @@ function ChatThread({
 	currentUserId: string | null;
 	isSending: boolean;
 	items: ThreadItem[];
+	liveBlockedKeys: Set<string>;
 	onResend: (blocked: LocalBlockedMessage) => void;
 	onRetryPending: (pending: LocalPendingMessage) => void;
 	onReview: () => void;
@@ -823,8 +833,6 @@ function ChatThread({
 			return item.timestamp - prev.timestamp > GROUP_WINDOW_MS;
 		});
 	}, [items]);
-	// Blocked items the sender already moved past (a newer attempt or delivered send exists) render compact.
-	const liveBlockedKeys = useMemo(() => activeBlockedKeys(items, currentUserId), [items, currentUserId]);
 
 	const virtualizer = useVirtualizer({
 		count: items.length,

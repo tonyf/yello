@@ -131,24 +131,53 @@ export function mergeThreadItems(
 }
 
 /**
- * Keys of blocked/rejection items that are still "live" for their author: the newest failed attempt
- * with no later delivered message from that author. Everything else is an attempt the sender already
- * moved past — e.g. the same PII was approved and delivered in a subsequent send — and renders compact.
- * A reply from the other side does not supersede: the sender may still want to resend.
+ * Keys of blocked/rejection items that are still "live" — worth full-size rendering with their
+ * Review/Resend controls. An item goes compact only when the sender demonstrably moved past it:
+ * - A `permission_required` item is superseded when every permission request it references is covered
+ *   by a later attempt — a newer blocked send of the same PII (the server reuses one request per
+ *   chat/sender/value, so retries share ids) or a delivered resend, linked through its durable
+ *   rejection twin (same `clientMessageId` as the delivered message). Unrelated later sends do NOT
+ *   supersede it: the share is still undecided or unresent, and its bubble must stay actionable.
+ * - Items with no requests (policy/denied/empty rejections) carry no actions, so any later valid
+ *   send or attempt by the same author compacts them.
+ * A reply from the other side never supersedes: the sender may still want to resend.
  */
-export function activeBlockedKeys(items: ThreadItem[], currentUserId: string | null): Set<string> {
+export function activeBlockedKeys(
+	items: ThreadItem[],
+	currentUserId: string | null,
+	rejections: ChatMessageRejection[] = [],
+): Set<string> {
+	// Durable rejection twins link a delivered resend back to the requests its earlier block minted.
+	const attemptRequestIds = new Map<string, string[]>();
+	for (const rejection of rejections) {
+		if (rejection.clientMessageId && rejection.permissionRequestIds.length > 0) {
+			attemptRequestIds.set(rejection.clientMessageId, rejection.permissionRequestIds);
+		}
+	}
+
 	const active = new Set<string>();
 	const supersededAuthors = new Set<string>();
+	const laterRequestIds = new Set<string>();
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
 		if (!item || item.kind === "pending") continue;
 		if (item.kind === "message") {
-			if (item.message.isValid) supersededAuthors.add(item.message.authorUserId);
+			if (!item.message.isValid) continue;
+			supersededAuthors.add(item.message.authorUserId);
+			for (const id of attemptRequestIds.get(item.message.id) ?? []) laterRequestIds.add(id);
 			continue;
 		}
+		const reason = item.kind === "blocked" ? item.blocked.reason : item.rejection.reason;
+		const requestIds =
+			item.kind === "blocked" ? (item.blocked.requests ?? []).map((r) => r.id) : item.rejection.permissionRequestIds;
 		// Local blocked items are always the current user's own sends.
 		const author = item.kind === "blocked" ? (currentUserId ?? "") : item.rejection.authorUserId;
-		if (!supersededAuthors.has(author)) active.add(item.key);
+		const superseded =
+			reason === "permission_required" && requestIds.length > 0
+				? requestIds.every((id) => laterRequestIds.has(id))
+				: supersededAuthors.has(author);
+		if (!superseded) active.add(item.key);
+		for (const id of requestIds) laterRequestIds.add(id);
 		supersededAuthors.add(author);
 	}
 	return active;

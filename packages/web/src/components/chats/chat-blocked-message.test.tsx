@@ -307,7 +307,8 @@ describe("ChatBlockedMessage", () => {
 describe("activeBlockedKeys", () => {
 	const SENDER = "user-sender";
 
-	test("the newest blocked attempt is live; older ones from the same author are superseded", () => {
+	test("the newest attempt at the same request is live; older ones are superseded", () => {
+		// Both attempts share req-1 (the server reuses one request per chat/sender/value).
 		const older = localBlocked({
 			localId: "local-old",
 			clientMessageId: "c-old",
@@ -325,13 +326,73 @@ describe("activeBlockedKeys", () => {
 		expect(active.has("local-old")).toBe(false);
 	});
 
-	test("a later delivered message from the same author supersedes the blocked attempt", () => {
-		// The "same PII approved on a later send" flow: the old rejection stays in history, compact.
-		const rejection = durableRejection({ createdAt: "2026-06-01T00:00:02.000Z" });
-		const delivered = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
-		const items = mergeThreadItems([delivered], [rejection], []);
+	test("a newer attempt at a different request leaves the older one actionable", () => {
+		const email = localBlocked({
+			localId: "local-email",
+			clientMessageId: "c-email",
+			createdAt: "2026-06-01T00:00:01.000Z",
+		});
+		const phone = localBlocked({
+			localId: "local-phone",
+			clientMessageId: "c-phone",
+			categories: ["phone"],
+			requests: [{ id: "req-2", category: "phone", preview: "…1234" }],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const items = mergeThreadItems([], [], [email, phone]);
 
-		expect(activeBlockedKeys(items, SENDER).has("rej-1")).toBe(false);
+		const active = activeBlockedKeys(items, SENDER);
+		expect(active.has("local-email")).toBe(true);
+		expect(active.has("local-phone")).toBe(true);
+	});
+
+	test("an unrelated later message from the sender does not supersede a still-pending attempt", () => {
+		// The blocked send still needs review/resend; sending other messages must not bury its controls.
+		const blocked = durableRejection({
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const unrelated = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([unrelated], [blocked], []);
+
+		expect(activeBlockedKeys(items, SENDER, [blocked]).has("rej-1")).toBe(true);
+	});
+
+	test("a delivered resend covering the same request supersedes the older attempt", () => {
+		// The "same PII approved on a later send" flow: attempt 2 is approved and resent, so its
+		// delivered message (linked through its rejection twin) compacts attempt 1's bubble.
+		const attempt1 = durableRejection({
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const attempt2 = durableRejection({
+			id: "rej-2",
+			clientMessageId: "c2",
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:03.000Z",
+		});
+		const delivered = message({ id: "c2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([delivered], [attempt1, attempt2], []);
+
+		// attempt2's rejection dedupes away (it delivered); attempt1 goes compact.
+		expect(items.map((i) => i.kind)).toEqual(["rejection", "message"]);
+		expect(activeBlockedKeys(items, SENDER, [attempt1, attempt2]).has("rej-1")).toBe(false);
+	});
+
+	test("a request-less rejection compacts once the same author sends anything later", () => {
+		const policy = durableRejection({
+			reason: "policy_rejected",
+			categories: [],
+			detail: "No pricing talk.",
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const later = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([later], [policy], []);
+
+		expect(activeBlockedKeys(items, SENDER, [policy]).has("rej-1")).toBe(false);
 	});
 
 	test("a reply from the other participant does not supersede the sender's blocked attempt", () => {
@@ -343,6 +404,6 @@ describe("activeBlockedKeys", () => {
 		});
 		const items = mergeThreadItems([reply], [rejection], []);
 
-		expect(activeBlockedKeys(items, SENDER).has("rej-1")).toBe(true);
+		expect(activeBlockedKeys(items, SENDER, [rejection]).has("rej-1")).toBe(true);
 	});
 });

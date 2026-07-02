@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import { agentHandleErrorResponse } from "@/lib/api-error-responses";
+import { agentHandleErrorResponse, resolveAgentIdOrError } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
@@ -12,7 +12,6 @@ import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/cha
 import {
 	capabilityError,
 	conversationPolicyErrorResponse,
-	getAgentChatCommunicationScope,
 	getAgentOrganizationId,
 	getChatDetail,
 	getDirectionalContactPolicy,
@@ -20,6 +19,7 @@ import {
 	isChatParticipant,
 	isOrgInspector,
 	prepareOutboundMessage,
+	requireChatWithCapability,
 	usersAreContacts,
 } from "@/lib/chats";
 import { persistGrantReveals } from "@/lib/conversation-policy";
@@ -66,19 +66,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json(capabilityError("chats:list"), 403);
 		}
 		if (targetUserHandle) {
-			try {
-				const target = await resolveAgentIdentifier({
-					userId: targetUserId,
-					handle: targetUserHandle,
-					userIdField: "targetUserId",
-					handleField: "targetUserHandle",
-				});
-				targetUserId = target.userId;
-			} catch (error) {
-				const response = agentHandleErrorResponse(c, error);
-				if (response) return response;
-				throw error;
-			}
+			const resolved = await resolveAgentIdOrError({
+				userId: targetUserId,
+				handle: targetUserHandle,
+				userIdField: "targetUserId",
+				handleField: "targetUserHandle",
+			});
+			if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+			targetUserId = resolved.userId;
 		}
 		const callerMembership = await getOrgMembership(caller.id, orgId);
 		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
@@ -215,21 +210,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { mode } = c.req.valid("json");
 			const caller = c.get("user");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json(capabilityError("chats:read"), 403);
-			}
+			const result = await requireChatWithCapability({
+				chatId,
+				agentSession: c.get("agentSession"),
+				capability: "chats:read",
+			});
+			if (!result.ok) return c.json({ error: result.error }, result.status);
+			const { chat, communicationScope } = result;
 			if (mode === "read-write") {
 				const agentSession = c.get("agentSession");
 				if (
@@ -276,23 +263,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { clientMessageId, content } = c.req.valid("json");
 			const caller = c.get("user");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			const agentSession = c.get("agentSession");
-			if (
-				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
+			const result = await requireChatWithCapability({
+				chatId,
+				agentSession: c.get("agentSession"),
+				capability: "chats:send",
+			});
+			if (!result.ok) return c.json({ error: result.error }, result.status);
+			const { chat } = result;
 
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
@@ -347,23 +324,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { content, clientMessageId } = c.req.valid("json");
 			const caller = c.get("user");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			const agentSession = c.get("agentSession");
-			if (
-				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
+			const result = await requireChatWithCapability({
+				chatId,
+				agentSession: c.get("agentSession"),
+				capability: "chats:send",
+			});
+			if (!result.ok) return c.json({ error: result.error }, result.status);
+			const { chat } = result;
 
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can send messages for this chat" }, 403);
@@ -512,21 +479,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { clientId, kind, state } = c.req.valid("json");
 			const caller = c.get("user");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json(capabilityError("chats:presence"), 403);
-			}
+			const result = await requireChatWithCapability({
+				chatId,
+				agentSession: c.get("agentSession"),
+				capability: "chats:presence",
+			});
+			if (!result.ok) return c.json({ error: result.error }, result.status);
+			const { chat } = result;
 
 			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
 			if (!isChatParticipant(chat, caller.id)) {
@@ -558,21 +517,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:chatId/presence", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
-		const chat = await getChatDetail(chatId);
-
-		if (!chat) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-				organizationId: chat.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
-		) {
-			return c.json(capabilityError("chats:presence"), 403);
-		}
+		const result = await requireChatWithCapability({
+			chatId,
+			agentSession: c.get("agentSession"),
+			capability: "chats:presence",
+		});
+		if (!result.ok) return c.json({ error: result.error }, result.status);
+		const { chat } = result;
 
 		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
 		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
@@ -595,21 +546,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.delete("/:chatId/presence/:clientId", sValidator("param", ChatPresenceParams, validationHook), async (c) => {
 		const { chatId, clientId } = c.req.valid("param");
 		const caller = c.get("user");
-		const chat = await getChatDetail(chatId);
-
-		if (!chat) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-				organizationId: chat.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
-		) {
-			return c.json(capabilityError("chats:presence"), 403);
-		}
+		const result = await requireChatWithCapability({
+			chatId,
+			agentSession: c.get("agentSession"),
+			capability: "chats:presence",
+		});
+		if (!result.ok) return c.json({ error: result.error }, result.status);
+		const { chat } = result;
 
 		if (!isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "Only chat participants can clear presence" }, 403);
@@ -668,21 +611,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
-		const row = await getChatDetail(chatId);
-
-		if (!row) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), row);
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-				organizationId: row.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
-		) {
-			return c.json(capabilityError("chats:read"), 403);
-		}
+		const result = await requireChatWithCapability({
+			chatId,
+			agentSession: c.get("agentSession"),
+			capability: "chats:read",
+		});
+		if (!result.ok) return c.json({ error: result.error }, result.status);
+		const { chat: row } = result;
 
 		const callerMembership = await getOrgMembership(caller.id, row.organizationId);
 		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
@@ -711,21 +646,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { lastReadSeqNum } = c.req.valid("json");
 			const caller = c.get("user");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json(capabilityError("chats:read"), 403);
-			}
+			const result = await requireChatWithCapability({
+				chatId,
+				agentSession: c.get("agentSession"),
+				capability: "chats:read",
+			});
+			if (!result.ok) return c.json({ error: result.error }, result.status);
+			const { chat } = result;
 
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can update read cursors" }, 403);

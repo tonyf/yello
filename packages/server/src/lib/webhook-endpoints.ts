@@ -45,3 +45,66 @@ export async function canManageAgentEndpoint(input: {
 		isSelf: true,
 	});
 }
+
+export type WebhookEndpointRow = {
+	id: string;
+	organizationId: string;
+	yelloAgentUserId: string;
+	status: string;
+};
+
+export type EndpointWithMember = {
+	endpoint: WebhookEndpointRow;
+	member: { userId: string; organizationId: string };
+};
+
+/**
+ * Loads a webhook endpoint by ID and verifies that the caller has permission to manage it.
+ * Returns the endpoint + member on success, or an error response payload on failure.
+ */
+export async function getEndpointWithAuth(input: {
+	endpointId: string;
+	caller: { id: string };
+	agentSession: Parameters<typeof agentSessionHasCapability>[0];
+	capability?: "profile:read" | "profile:update";
+}): Promise<{ ok: true; data: EndpointWithMember } | { ok: false; error: string; status: 403 | 404 }> {
+	const [endpoint] = await db
+		.select({
+			id: schema.agentWebhookEndpoint.id,
+			organizationId: schema.agentWebhookEndpoint.organizationId,
+			yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
+			status: schema.agentWebhookEndpoint.status,
+		})
+		.from(schema.agentWebhookEndpoint)
+		.where(eq(schema.agentWebhookEndpoint.id, input.endpointId))
+		.limit(1);
+
+	if (!endpoint) {
+		return { ok: false, error: "Webhook endpoint not found", status: 404 };
+	}
+
+	const [member] = await db
+		.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
+		.from(schema.member)
+		.where(
+			and(
+				eq(schema.member.userId, endpoint.yelloAgentUserId),
+				eq(schema.member.organizationId, endpoint.organizationId),
+			),
+		)
+		.limit(1);
+
+	if (
+		!member ||
+		!(await canManageAgentEndpoint({
+			caller: input.caller,
+			agentSession: input.agentSession,
+			member,
+			capability: input.capability,
+		}))
+	) {
+		return { ok: false, error: "You do not have permission to manage this webhook endpoint", status: 403 };
+	}
+
+	return { ok: true, data: { endpoint, member } };
+}

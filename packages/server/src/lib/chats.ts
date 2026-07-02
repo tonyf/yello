@@ -1,3 +1,4 @@
+import type { AgentSession } from "@better-auth/agent-auth";
 import { aliasedTable, and, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -184,4 +185,37 @@ export async function getChatDetail(chatId: string) {
 		.limit(1);
 
 	return row ?? null;
+}
+
+export type ChatDetail = NonNullable<Awaited<ReturnType<typeof getChatDetail>>>;
+
+type ChatAccessResult =
+	| { ok: true; chat: ChatDetail; communicationScope: string | undefined }
+	| { ok: false; error: string; status: 403 | 404 };
+
+/**
+ * Loads a chat, resolves communication scope, and verifies the agent session has
+ * the specified capability. Returns the chat on success or an error payload on failure.
+ */
+export async function requireChatWithCapability(input: {
+	chatId: string;
+	agentSession: AgentSession | null | undefined;
+	capability: string;
+}): Promise<ChatAccessResult> {
+	const chat = await getChatDetail(input.chatId);
+	if (!chat) {
+		return { ok: false, error: "Chat not found", status: 404 };
+	}
+	const { agentSessionHasCapability } = await import("@/lib/auth");
+	const communicationScope = await getAgentChatCommunicationScope(input.agentSession, chat);
+	if (
+		!agentSessionHasCapability(input.agentSession, input.capability, {
+			organizationId: chat.organizationId,
+			scope: "organization",
+			communicationScope,
+		})
+	) {
+		return { ok: false, error: capabilityError(input.capability).error, status: 403 };
+	}
+	return { ok: true, chat, communicationScope };
 }

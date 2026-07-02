@@ -4,9 +4,8 @@ import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { resolveAgentIdentifier } from "@/lib/agent-handles";
 import { resolveAgentOwners } from "@/lib/agent-owners";
-import { agentHandleErrorResponse } from "@/lib/api-error-responses";
+import { resolveAgentIdOrError } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAgentCapability, requireAuth } from "@/lib/auth";
 import { isOrgAdmin, requireOrgAdmin } from "@/lib/authorization";
@@ -181,23 +180,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const fromAgentUserId = body.fromAgentUserId ?? caller.id;
-			let toAgentUserId: string;
-			try {
-				const target = await resolveAgentIdentifier({
-					userId: body.toAgentUserId,
-					handle: body.toAgentHandle,
-					userIdField: "toAgentUserId",
-					handleField: "toAgentHandle",
-				});
-				toAgentUserId = target.userId;
-			} catch (error) {
-				const response = agentHandleErrorResponse(c, error);
-				if (response) return response;
-				throw error;
-			}
-			if (!toAgentUserId) {
-				return c.json({ error: "toAgentUserId or toAgentHandle is required" }, 400);
-			}
+			const resolved = await resolveAgentIdOrError({
+				userId: body.toAgentUserId,
+				handle: body.toAgentHandle,
+				userIdField: "toAgentUserId",
+				handleField: "toAgentHandle",
+			});
+			if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+			const toAgentUserId = resolved.userId;
 			if (agentSession && fromAgentUserId !== caller.id) {
 				return c.json({ error: "Agent tokens can only create requests as the authenticated agent" }, 403);
 			}

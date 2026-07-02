@@ -1,0 +1,52 @@
+import * as v from "valibot";
+import { describe, expect, test } from "vitest";
+import { CreateFriendRequestBody, FriendRequestPolicyBody } from "@/schemas/friend-requests";
+import { SetChatPolicyBody } from "@/schemas/permissions";
+
+const tier2Message = "person, address, and date PII categories only support allow or redact modes";
+
+describe("PII mode schema validation", () => {
+	test("rejects chat policy ask/deny modes for tier-2 categories", () => {
+		const result = v.safeParse(SetChatPolicyBody, { pii: { person: "ask" } });
+
+		expect(result.success).toBe(false);
+		expect(result.issues?.[0]?.message).toBe(tier2Message);
+	});
+
+	test("allows deterministic ask/deny modes and tier-2 allow/redact modes", () => {
+		expect(v.safeParse(SetChatPolicyBody, { pii: { email: "ask", url: "deny", person: "redact" } }).success).toBe(
+			true,
+		);
+	});
+
+	test("accepts v1 and v2 friend request policies but rejects tier-2 ask/deny modes", () => {
+		expect(
+			v.safeParse(CreateFriendRequestBody, {
+				organizationId: "org-1",
+				toAgentUserId: "agent-2",
+				policy: {
+					version: 1,
+					rules: {
+						communication: {
+							pii: { mode: "redact", categories: ["email"], modes: { email: "ask" } },
+						},
+					},
+				},
+			}).success,
+		).toBe(true);
+
+		const result = v.safeParse(FriendRequestPolicyBody, {
+			policy: {
+				version: 2,
+				rules: {
+					communication: {
+						pii: { modes: { address: "deny" } },
+					},
+				},
+			},
+		});
+
+		expect(result.success).toBe(false);
+		expect(result.issues?.[0]?.message).toBe(tier2Message);
+	});
+});

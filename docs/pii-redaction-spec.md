@@ -121,10 +121,13 @@ choice unrepresentable (review r4620657429). **Do not patch v1. Version it.**
   `pii.modes` is a **total** map over all 11 categories — no `categories`
   array, no implicit fallbacks, nothing for a future normalizer to guess.
 
-- **v1 → v2 normalization** (in `parseContactPolicy`, applied on read):
-  categories listed in the v1 `categories` array → `redact`; v1 `modes`
-  overrides carry over; categories absent from v1 (including all six new
-  ones) → the §2 defaults. Serialization always writes v2.
+- **v1 → v2 normalization** (in `parseContactPolicy`, applied on read),
+  preserving v1 resolution semantics for the categories v1 could express
+  (email, ssn, phone, credit_card, api_key — its `categories` array was their
+  complete redact set): listed → `redact`, absent → `allow` (that is what v1
+  resolved them to); v1 `modes` overrides carry over on top. The six
+  categories v1 never knew about → the §2 defaults. Serialization always
+  writes v2.
 - Tier-2 categories parse only `allow`/`redact`; anything else normalizes to
   the default.
 - v1 is never written again. (Pre-launch: no external compat constraint; the
@@ -264,22 +267,12 @@ test must assert source-level equality of the two tables. Divergence between
 | Local filter crash of any kind            | Send proceeds with raw text (fail open)                         |
 | Server sanitizer failure                  | Send fails (server is the enforcer; it does not fail open)      |
 
-## 10. Conformance gaps at time of writing
+## 10. Conformance gaps
 
-Current branch (PR #17 + follow-ups) vs this spec:
-
-1. §4 guard: the non-redact keep-guard skips `source: "regex"` spans — a
-   redact-mode URL regex span can swallow an ask-mode email (I1 violation).
-2. §5: speculative OpenAI-schema normalization (`detected_spans`/`label`,
-   `private_*` labels) is present with unconverted character offsets — remove.
-3. §3: v1 normalizer expands exactly-five-category arrays in place — replace
-   with the v2 version bump.
-4. §2: all 11 categories currently default to `redact` (URLs/dates/names
-   redacted in every default chat) — apply tier defaults.
-5. §2: `ask`/`deny` are currently accepted for tier-2 categories — restrict
-   in schemas and UI.
-6. §6: the local pattern table lacks `account_number`/`secret` (and the
-   tier-2 heuristics) while the server has them — unify into one module.
-7. §5: label map keeps `secret`→api_key-adjacent mappings from the OpenAI
-   taxonomy — replace with the pinned map (BANK_ACCOUNT/ROUTING_NUMBER move
-   from credit_card to account_number; PASSPORT/DRIVERS_LICENSE map to ssn).
+All seven gaps identified when this spec was written (keep-guard skipping
+regex spans; speculative OpenAI-schema normalization; the v1 five-category
+expansion heuristic; all-redact defaults; ask/deny on tier-2 categories; the
+diverged local pattern table; the off-spec label map) were closed on PR #17.
+The canonical pattern table lives in `packages/core/src/pii-patterns.ts` and
+the server imports it. New divergence from this spec should be recorded here
+until fixed.

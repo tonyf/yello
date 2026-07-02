@@ -2,9 +2,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-	PII_CATEGORIES,
 	type Chat,
 	type ChatPermissions,
+	PII_CATEGORIES,
 	type PiiCategory,
 	type PiiMode,
 } from "@/components/agents/types";
@@ -202,5 +202,24 @@ describe("ChatPermissionsDialog", () => {
 		expect(screen.getByText("Email")).toBeInTheDocument();
 		expect(screen.getByText("Credit card")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /save policy/i })).toBeDisabled();
+	});
+
+	test("policy tab hides ask and deny modes for model-only categories", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		await user.click(screen.getByRole("tab", { name: /policy/i }));
+		await user.click(screen.getByRole("combobox", { name: /person mode/i }));
+
+		expect(screen.getByRole("option", { name: "Allow" })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: "Redact" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Ask each time" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Never share" })).not.toBeInTheDocument();
+
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("combobox", { name: /email mode/i }));
+
+		expect(screen.getByRole("option", { name: "Ask each time" })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: "Never share" })).toBeInTheDocument();
 	});
 });

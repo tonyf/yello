@@ -47,6 +47,15 @@ describe("sanitizeChatMessageContent", () => {
 		]);
 	});
 
+	test("does not redact URLs by default", async () => {
+		const content = "Meet at https://example.com/users/jane.";
+		const result = await sanitizeChatMessageContent(content);
+
+		expect(result.sanitizedContent).toBe(content);
+		expect(result.redactionsApplied).toBe(false);
+		expect(result.spans).toEqual([]);
+	});
+
 	test("redacts a whole URL before nested email markers can corrupt it", async () => {
 		const result = await sanitizeChatMessageContent("Open https://example.com/?email=jane@example.com now.", [
 			"email",

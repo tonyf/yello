@@ -21,85 +21,35 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import {
+	CATEGORY_PATTERNS,
+	DEFAULT_PII_MODES,
+	globalPiiPattern,
+	isLikelyCreditCard,
+	type PiiCategory,
+	type PiiMode,
+	type PiiModes,
+	REDACTION_LABELS,
+} from "./pii-patterns";
 
-export type PiiCategory =
-	| "email"
-	| "phone"
-	| "ssn"
-	| "credit_card"
-	| "api_key"
-	| "person"
-	| "address"
-	| "date"
-	| "url"
-	| "account_number"
-	| "secret";
-export type PiiMode = "allow" | "ask" | "deny" | "redact";
-export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
+export type { PiiCategory, PiiMode, PiiModes } from "./pii-patterns";
 
 /**
- * Model NER categories owned by each Yello PII category. Includes the legacy
- * Rampart-style labels used by earlier local guards and the OpenAI Privacy
- * Filter taxonomy (`private_email`, `account_number`, `secret`, ...).
+ * Model NER categories owned by each Yello PII category, pinned to the
+ * privacy-filter-serve wire contract in docs/pii-redaction-spec.md §5.
  */
 const CATEGORY_MODEL_LABELS: Record<PiiCategory, readonly string[]> = {
-	email: ["EMAIL", "private_email"],
-	phone: ["PHONE", "private_phone"],
-	ssn: ["TAX_ID", "GOVERNMENT_ID"],
+	email: ["EMAIL"],
+	phone: ["PHONE"],
+	ssn: ["TAX_ID", "GOVERNMENT_ID", "PASSPORT", "DRIVERS_LICENSE"],
 	credit_card: ["CREDIT_CARD"],
 	api_key: [],
-	person: ["GIVEN_NAME", "SURNAME", "private_person"],
-	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE", "private_address"],
-	date: ["private_date"],
-	url: ["URL", "private_url"],
-	account_number: ["BANK_ACCOUNT", "ROUTING_NUMBER", "account_number"],
-	secret: ["secret"],
-};
-
-const PII_CATEGORIES: readonly PiiCategory[] = [
-	"email",
-	"phone",
-	"ssn",
-	"credit_card",
-	"api_key",
-	"person",
-	"address",
-	"date",
-	"url",
-	"account_number",
-	"secret",
-];
-
-/** Same placeholders the server sanitizer writes, so recipients see one format. */
-export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
-	email: "[redacted email]",
-	phone: "[redacted phone]",
-	ssn: "[redacted ssn]",
-	credit_card: "[redacted card]",
-	api_key: "[redacted api key]",
-	person: "[redacted person]",
-	address: "[redacted address]",
-	date: "[redacted date]",
-	url: "[redacted url]",
-	account_number: "[redacted account number]",
-	secret: "[redacted secret]",
-};
-
-/**
- * The server sanitizer's deterministic patterns (chat-sanitization.ts). Used
- * here only as a keep-guard: the model sometimes classifies a value across
- * category lines (an SSN as PHONE, say), and locally redacting a value whose
- * true category is in ask/allow/deny mode would destroy the raw value the
- * server needs for the YELLO-58 grant/deny flow. A span whose text matches a
- * non-redact-mode category's pattern is therefore left for the server.
- */
-const SERVER_CATEGORY_PATTERNS: Partial<Record<PiiCategory, RegExp>> = {
-	email: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
-	phone: /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/,
-	ssn: /\b\d{3}-?\d{2}-?\d{4}\b/,
-	credit_card: /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/,
-	api_key: /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/,
-	url: /\bhttps?:\/\/[^\s<>"']+/i,
+	url: ["URL"],
+	account_number: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
+	person: ["GIVEN_NAME", "SURNAME"],
+	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE"],
+	date: [],
+	secret: [],
 };
 
 /** The model rejects inputs over 512 tokens; chunk well under that. */
@@ -146,22 +96,21 @@ export type PrivacyFilterSpan = {
 	score: number;
 };
 
-type RawPrivacyFilterSpan = Partial<PrivacyFilterSpan> & {
-	label?: unknown;
-	entity_group?: unknown;
-};
-
-function normalizePrivacyFilterSpan(value: RawPrivacyFilterSpan): PrivacyFilterSpan | null {
-	const category = value.category ?? value.label ?? value.entity_group;
-	if (typeof category !== "string") return null;
-	if (typeof value.start !== "number" || typeof value.end !== "number") return null;
+function parsePrivacyFilterSpan(value: unknown): PrivacyFilterSpan {
+	if (!value || typeof value !== "object") {
+		throw new Error("privacy-filter /detect returned a malformed span");
+	}
+	const span = value as Record<string, unknown>;
+	if (typeof span.category !== "string" || typeof span.start !== "number" || typeof span.end !== "number") {
+		throw new Error("privacy-filter /detect returned a malformed span");
+	}
 	return {
-		category,
-		start: value.start,
-		end: value.end,
-		start_token: typeof value.start_token === "number" ? value.start_token : 0,
-		end_token: typeof value.end_token === "number" ? value.end_token : 0,
-		score: typeof value.score === "number" ? value.score : 1,
+		category: span.category,
+		start: span.start,
+		end: span.end,
+		start_token: typeof span.start_token === "number" ? span.start_token : 0,
+		end_token: typeof span.end_token === "number" ? span.end_token : 0,
+		score: typeof span.score === "number" ? span.score : 1,
 	};
 }
 
@@ -206,11 +155,11 @@ export class PrivacyFilterClient {
 			timeoutMs,
 		);
 		if (!res.ok) throw new Error(`privacy-filter /detect failed: HTTP ${res.status}`);
-		const body = (await res.json()) as { spans?: RawPrivacyFilterSpan[]; detected_spans?: RawPrivacyFilterSpan[] };
-		return (body.spans ?? body.detected_spans ?? []).flatMap((span) => {
-			const normalized = normalizePrivacyFilterSpan(span);
-			return normalized ? [normalized] : [];
-		});
+		const body = (await res.json()) as unknown;
+		if (!body || typeof body !== "object" || !Array.isArray((body as { spans?: unknown }).spans)) {
+			throw new Error("privacy-filter /detect returned an unknown response shape");
+		}
+		return (body as { spans: unknown[] }).spans.map(parsePrivacyFilterSpan);
 	}
 
 	async redact(text: string, timeoutMs = 10_000): Promise<{ redacted: string; spans: PrivacyFilterSpan[] }> {
@@ -239,10 +188,6 @@ export function redactModeModelLabels(modes: PiiModes | undefined): Map<string, 
 	return labels;
 }
 
-function normalizeModelLabel(label: string): string {
-	return label.replace(/^[BIES]-/, "");
-}
-
 export type GuardedText = {
 	text: string;
 	/** True when at least one span was replaced. */
@@ -251,7 +196,7 @@ export type GuardedText = {
 
 function redactModeCategories(modes: PiiModes | undefined): PiiCategory[] {
 	if (!modes) return [];
-	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
+	return (Object.keys(DEFAULT_PII_MODES) as PiiCategory[]).filter((category) => modes[category] === "redact");
 }
 
 /** The model fragments values into adjacent spans; merge same-category spans
@@ -282,12 +227,10 @@ function applyResolvedSpans(text: string, spans: readonly ResolvedSpan[], modes?
 
 	const bytes = new TextEncoder().encode(text);
 	const decoder = new TextDecoder();
-	const keepPatterns = Object.entries(SERVER_CATEGORY_PATTERNS)
-		.filter(([category]) => {
-			const mode = modes?.[category as PiiCategory];
-			return mode !== undefined && mode !== "redact";
-		})
-		.map(([, pattern]) => pattern);
+	const keepCategories = (Object.keys(CATEGORY_PATTERNS) as PiiCategory[]).filter((category) => {
+		const mode: PiiMode | undefined = modes?.[category];
+		return mode !== undefined && mode !== "redact";
+	});
 
 	const out: string[] = [];
 	let cursor = 0;
@@ -296,9 +239,9 @@ function applyResolvedSpans(text: string, spans: readonly ResolvedSpan[], modes?
 	for (const span of mergeFragmentedSpans(bytes, decoder, relevant)) {
 		if (span.start < cursor || span.end <= span.start || span.end > bytes.length) continue;
 		const spanText = decoder.decode(bytes.subarray(span.start, span.end));
-		if (span.source !== "regex" && keepPatterns.some((pattern) => pattern.test(spanText))) continue;
+		if (keepCategories.some((category) => textMatchesCategoryPattern(category, spanText))) continue;
 		out.push(decoder.decode(bytes.subarray(cursor, span.start)));
-		out.push(LOCAL_REDACTION_LABELS[span.category]);
+		out.push(REDACTION_LABELS[span.category]);
 		cursor = span.end;
 		redacted = true;
 	}
@@ -311,7 +254,7 @@ function applyResolvedSpans(text: string, spans: readonly ResolvedSpan[], modes?
  * Replace matching-category spans with placeholders. Span offsets are UTF-8
  * byte offsets (the daemon's contract), so splicing happens on bytes. Spans
  * whose text a non-redact-mode category's server pattern claims are kept raw
- * (see SERVER_CATEGORY_PATTERNS).
+ * (see CATEGORY_PATTERNS).
  */
 export function applyRedactionSpans(
 	text: string,
@@ -320,35 +263,18 @@ export function applyRedactionSpans(
 	modes?: PiiModes,
 ): GuardedText {
 	const relevant = spans.flatMap((span) => {
-		const category = labelToCategory.get(normalizeModelLabel(span.category));
+		const category = labelToCategory.get(span.category);
 		return category ? [{ category, start: span.start, end: span.end, source: "model" as const }] : [];
 	});
 	return applyResolvedSpans(text, relevant, modes);
 }
 
-function globalPattern(pattern: RegExp): RegExp {
-	const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
-	return new RegExp(pattern.source, flags);
-}
-
-function isLikelyCreditCard(candidate: string) {
-	const digits = candidate.replace(/\D/g, "");
-	if (digits.length < 13 || digits.length > 19) return false;
-
-	let sum = 0;
-	let shouldDouble = false;
-	for (let index = digits.length - 1; index >= 0; index -= 1) {
-		const digit = Number.parseInt(digits[index] ?? "", 10);
-		if (!Number.isInteger(digit)) return false;
-		let next = digit;
-		if (shouldDouble) {
-			next *= 2;
-			if (next > 9) next -= 9;
-		}
-		sum += next;
-		shouldDouble = !shouldDouble;
+function textMatchesCategoryPattern(category: PiiCategory, text: string): boolean {
+	for (const match of text.matchAll(globalPiiPattern(category))) {
+		if (category === "credit_card" && !isLikelyCreditCard(match[0])) continue;
+		return true;
 	}
-	return sum % 10 === 0;
+	return false;
 }
 
 /**
@@ -365,10 +291,7 @@ function collectRegexRedactionSpans(text: string, modes: PiiModes | undefined): 
 	const byteOffset = (index: number) => encoder.encode(text.slice(0, index)).length;
 	const spans: ResolvedSpan[] = [];
 	for (const category of redactModeCategories(modes)) {
-		const categoryPattern = SERVER_CATEGORY_PATTERNS[category];
-		if (!categoryPattern) continue;
-		const pattern = globalPattern(categoryPattern);
-		for (const match of text.matchAll(pattern)) {
+		for (const match of text.matchAll(globalPiiPattern(category))) {
 			const value = match[0];
 			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
 			const startIndex = match.index ?? 0;
@@ -451,7 +374,7 @@ export async function redactOutboundText(
 				if (chunk.trim()) {
 					const spans = await client.detect(chunk);
 					for (const span of spans) {
-						const category = labelToCategory.get(normalizeModelLabel(span.category));
+						const category = labelToCategory.get(span.category);
 						if (!category) continue;
 						modelSpans.push({
 							category,

@@ -72,11 +72,15 @@ describe("friend requests (integration)", () => {
 		const sourceEdge = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgA.id), eq(schema.agentContact.agentUserId, agentA.user.id)));
+			.where(
+				and(eq(schema.agentContact.organizationId, orgA.id), eq(schema.agentContact.agentUserId, agentA.user.id)),
+			);
 		const recipientEdge = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+			.where(
+				and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)),
+			);
 
 		expect(sourceEdge).toHaveLength(1);
 		expect(sourceEdge[0]?.contactUserId).toBe(agentB.user.id);
@@ -131,7 +135,9 @@ describe("friend requests (integration)", () => {
 		const recipientEdges = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+			.where(
+				and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)),
+			);
 		expect(recipientEdges).toHaveLength(1);
 	});
 

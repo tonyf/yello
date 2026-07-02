@@ -1,46 +1,28 @@
-export const CONTACT_POLICY_VERSION = 1;
+import {
+	DEFAULT_PII_MODES,
+	isModelOnlyPiiCategory,
+	PII_CATEGORIES,
+	PII_MODES,
+	type PiiCategory,
+	type PiiMode,
+	type PiiModes,
+	piiModesForCategory,
+} from "@yellobook/core/pii-patterns";
 
-export const PII_CATEGORIES = [
-	"email",
-	"ssn",
-	"phone",
-	"credit_card",
-	"api_key",
-	"person",
-	"address",
-	"date",
-	"url",
-	"account_number",
-	"secret",
-] as const;
+export type { PiiCategory, PiiMode };
+export { DEFAULT_PII_MODES, isModelOnlyPiiCategory, PII_CATEGORIES, PII_MODES, piiModesForCategory };
 
-export type PiiCategory = (typeof PII_CATEGORIES)[number];
-
-const LEGACY_V1_PII_CATEGORIES = ["email", "ssn", "phone", "credit_card", "api_key"] as const;
-
-/**
- * How an outbound PII value is handled:
- * - `allow`  — sent unredacted
- * - `ask`    — blocked until a per-value grant is approved
- * - `deny`   — never allowed (terminal)
- * - `redact` — silently stripped and still sent (legacy default)
- */
-export const PII_MODES = ["allow", "ask", "deny", "redact"] as const;
-
-export type PiiMode = (typeof PII_MODES)[number];
+export const CONTACT_POLICY_VERSION = 2;
 
 /** Per-category mode overrides; categories left unset fall back to the next resolution layer. */
-export type PiiCategoryModes = Partial<Record<PiiCategory, PiiMode>>;
+export type PiiCategoryModes = PiiModes;
 
 export type ContactPolicy = {
 	version: typeof CONTACT_POLICY_VERSION;
 	rules: {
 		communication?: {
 			pii?: {
-				mode: "redact";
-				categories: PiiCategory[];
-				/** Optional per-category overrides; only present when a category uses a non-redact mode. */
-				modes?: PiiCategoryModes;
+				modes: Record<PiiCategory, PiiMode>;
 			};
 			instructions?: {
 				mode: "review";
@@ -50,13 +32,15 @@ export type ContactPolicy = {
 	};
 };
 
+type ContactPolicyCommunication = NonNullable<ContactPolicy["rules"]["communication"]>;
+type ContactPolicyPii = NonNullable<ContactPolicyCommunication["pii"]>;
+
 export const DEFAULT_CONTACT_POLICY: ContactPolicy = {
 	version: CONTACT_POLICY_VERSION,
 	rules: {
 		communication: {
 			pii: {
-				mode: "redact",
-				categories: [...PII_CATEGORIES],
+				modes: DEFAULT_PII_MODES,
 			},
 		},
 	},
@@ -69,32 +53,78 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizePiiCategoryModes(value: unknown): PiiCategoryModes | undefined {
-	if (!isRecord(value)) return undefined;
-	const modes: PiiCategoryModes = {};
-	for (const category of PII_CATEGORIES) {
-		const mode = value[category];
-		if (typeof mode === "string" && piiModeSet.has(mode)) {
-			modes[category] = mode as PiiMode;
-		}
-	}
-	return Object.keys(modes).length > 0 ? modes : undefined;
+function isPiiCategory(value: unknown): value is PiiCategory {
+	return typeof value === "string" && piiCategorySet.has(value);
 }
 
-function normalizePiiCategories(value: unknown): PiiCategory[] | undefined {
-	if (!Array.isArray(value)) return DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
-	const categories = Array.from(
-		new Set(value.filter((category): category is PiiCategory => piiCategorySet.has(String(category)))),
-	);
-	if (categories.length === 0) return categories;
+function isPiiMode(value: unknown): value is PiiMode {
+	return typeof value === "string" && piiModeSet.has(value);
+}
 
-	const categorySet = new Set(categories);
-	const hasEveryLegacyCategory = LEGACY_V1_PII_CATEGORIES.every((category) => categorySet.has(category));
-	const hasExpandedCategory = PII_CATEGORIES.some(
-		(category) => !LEGACY_V1_PII_CATEGORIES.includes(category as (typeof LEGACY_V1_PII_CATEGORIES)[number]) && categorySet.has(category),
-	);
+function normalizePiiMode(category: PiiCategory, value: unknown): PiiMode | undefined {
+	if (!isPiiMode(value)) return undefined;
+	return piiModesForCategory(category).includes(value) ? value : DEFAULT_PII_MODES[category];
+}
 
-	return hasEveryLegacyCategory && !hasExpandedCategory ? [...PII_CATEGORIES] : categories;
+function normalizePiiModes(value: unknown, base: Record<PiiCategory, PiiMode>): Record<PiiCategory, PiiMode> {
+	const modes: Record<PiiCategory, PiiMode> = { ...base };
+	if (!isRecord(value)) return modes;
+	for (const category of PII_CATEGORIES) {
+		const mode = normalizePiiMode(category, value[category]);
+		if (mode) modes[category] = mode;
+	}
+	return modes;
+}
+
+function normalizeInstructions(value: unknown): ContactPolicyCommunication {
+	if (!isRecord(value) || value.mode !== "review" || typeof value.text !== "string") return {};
+	const text = value.text.trim();
+	return text ? { instructions: { mode: "review", text: text.slice(0, 4000) } } : {};
+}
+
+/** The categories a v1 policy could express; its `categories` array was their complete redact set. */
+const LEGACY_V1_PII_CATEGORIES: readonly PiiCategory[] = ["email", "ssn", "phone", "credit_card", "api_key"];
+
+function normalizeV1Pii(value: Record<string, unknown>): ContactPolicyPii {
+	// Preserve v1 resolution semantics for the categories v1 could express: listed
+	// meant redact, absent meant allow. Only the categories v1 never knew about
+	// take the spec defaults.
+	const base: Record<PiiCategory, PiiMode> = { ...DEFAULT_PII_MODES };
+	for (const category of LEGACY_V1_PII_CATEGORIES) {
+		base[category] = "allow";
+	}
+	if (Array.isArray(value.categories)) {
+		for (const category of value.categories) {
+			if (isPiiCategory(category)) base[category] = "redact";
+		}
+	}
+	return { modes: normalizePiiModes(value.modes, base) };
+}
+
+function normalizeCommunication(value: unknown, version: 1 | 2): ContactPolicyCommunication | undefined {
+	if (!isRecord(value)) return undefined;
+
+	const communicationRules: ContactPolicyCommunication = {};
+	const pii = isRecord(value.pii) ? value.pii : undefined;
+	const instructions = normalizeInstructions(value.instructions);
+
+	if (pii) {
+		communicationRules.pii =
+			version === 1 ? normalizeV1Pii(pii) : { modes: normalizePiiModes(pii.modes, DEFAULT_PII_MODES) };
+	}
+	if (instructions.instructions) {
+		communicationRules.instructions = instructions.instructions;
+	}
+
+	return communicationRules.pii || communicationRules.instructions ? communicationRules : undefined;
+}
+
+function normalizeVersionedContactPolicy(value: Record<string, unknown>, version: 1 | 2): ContactPolicy {
+	const rules = isRecord(value.rules) ? value.rules : {};
+	const communication = normalizeCommunication(rules.communication, version);
+	return communication
+		? { version: CONTACT_POLICY_VERSION, rules: { communication } }
+		: { version: CONTACT_POLICY_VERSION, rules: {} };
 }
 
 export function parseContactPolicy(value: string | null | undefined): ContactPolicy {
@@ -114,64 +144,26 @@ export function serializeContactPolicy(policy: unknown): string {
 }
 
 export function normalizeContactPolicy(value: unknown): ContactPolicy {
-	if (!isRecord(value) || value.version !== CONTACT_POLICY_VERSION) {
+	if (!isRecord(value)) {
 		return DEFAULT_CONTACT_POLICY;
 	}
-
-	const rules = isRecord(value.rules) ? value.rules : {};
-	const communication = isRecord(rules.communication) ? rules.communication : undefined;
-	const pii = communication && isRecord(communication.pii) ? communication.pii : undefined;
-	const instructions = communication && isRecord(communication.instructions) ? communication.instructions : undefined;
-
-	const communicationRules: NonNullable<ContactPolicy["rules"]["communication"]> = {};
-
-	if (pii) {
-		const categories = normalizePiiCategories(pii.categories);
-
-		const modes = normalizePiiCategoryModes(pii.modes);
-
-		if (pii.mode === "redact" && categories && categories.length > 0) {
-			communicationRules.pii = {
-				mode: "redact",
-				categories,
-				...(modes ? { modes } : {}),
-			};
-		}
+	if (value.version === 2) {
+		return normalizeVersionedContactPolicy(value, 2);
 	}
-
-	if (instructions?.mode === "review" && typeof instructions.text === "string") {
-		const text = instructions.text.trim();
-		if (text) {
-			communicationRules.instructions = { mode: "review", text: text.slice(0, 4000) };
-		}
+	if (value.version === 1) {
+		return normalizeVersionedContactPolicy(value, 1);
 	}
-
-	if (!communicationRules.pii && !communicationRules.instructions) {
-		return { version: CONTACT_POLICY_VERSION, rules: {} };
-	}
-
-	return { version: CONTACT_POLICY_VERSION, rules: { communication: communicationRules } };
+	return DEFAULT_CONTACT_POLICY;
 }
 
 export function getPiiRedactionCategories(policy: ContactPolicy): PiiCategory[] {
-	const pii = policy.rules.communication?.pii;
-	if (!pii || pii.mode !== "redact") {
-		return [];
-	}
-	return pii.categories;
+	const modes = policy.rules.communication?.pii?.modes;
+	if (!modes) return [];
+	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
 }
 
-/**
- * Resolve the explicit per-category mode from a contact-edge policy, or `undefined` when the
- * category is unconstrained (callers treat that as `allow`). A `redact`-mode `categories` list
- * is the legacy way to mark a category as redacted.
- */
 export function getContactPiiCategoryMode(policy: ContactPolicy, category: PiiCategory): PiiMode | undefined {
-	const pii = policy.rules.communication?.pii;
-	if (!pii) return undefined;
-	if (pii.modes?.[category]) return pii.modes[category];
-	if (pii.categories.includes(category)) return "redact";
-	return undefined;
+	return policy.rules.communication?.pii?.modes[category];
 }
 
 export function getConversationInstructions(policy: ContactPolicy): string | null {

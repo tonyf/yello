@@ -1,48 +1,16 @@
-import { PII_CATEGORIES, type PiiCategory } from "@/lib/contact-policy";
+import {
+	CATEGORY_PATTERNS,
+	DEFAULT_PII_MODES,
+	globalPiiPattern,
+	isLikelyCreditCard,
+	PII_CATEGORIES,
+	type PiiCategory,
+	REDACTION_LABELS,
+} from "@yellobook/core/pii-patterns";
 
-const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
-const PHONE_PATTERN = /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/g;
-const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
-const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
-const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
-const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/gi;
-const PERSON_PATTERN = /\b(?:[Nn]ame|[Pp]erson|[Cc]ontact)\s*[:=]\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b/g;
-const ADDRESS_PATTERN =
-	/\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,5}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place)\.?(?:,\s*[A-Za-z .'-]*[A-Za-z])?(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?\b/gi;
-const DATE_PATTERN =
-	/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}|(?:Jan|January|Feb|February|Mar|March|Apr|April|May|Jun|June|Jul|July|Aug|August|Sep|Sept|September|Oct|October|Nov|November|Dec|December)\.?\s+\d{1,2},?\s+\d{4})\b/gi;
-const ACCOUNT_NUMBER_PATTERN =
-	/\b(?:account|acct|routing)\s*(?:number|no\.?|#)?\s*[:#=]?\s*\d[ \d-]{5,24}\d\b/gi;
-const SECRET_PATTERN =
-	/\b(?:password|passwd|pwd|secret|token|access[_ -]?token|refresh[_ -]?token|api[_ -]?secret)\s*[:=]\s*['"]?[A-Za-z0-9_/+=:-]{8,}['"]?/gi;
+export { REDACTION_LABELS };
 
-export const REDACTION_LABELS: Record<PiiCategory, string> = {
-	email: "[redacted email]",
-	phone: "[redacted phone]",
-	ssn: "[redacted ssn]",
-	credit_card: "[redacted card]",
-	api_key: "[redacted api key]",
-	person: "[redacted person]",
-	address: "[redacted address]",
-	date: "[redacted date]",
-	url: "[redacted url]",
-	account_number: "[redacted account number]",
-	secret: "[redacted secret]",
-};
-
-const CATEGORY_PATTERNS: Partial<Record<PiiCategory, RegExp>> = {
-	email: EMAIL_PATTERN,
-	phone: PHONE_PATTERN,
-	ssn: SSN_PATTERN,
-	credit_card: CREDIT_CARD_PATTERN,
-	api_key: API_KEY_PATTERN,
-	person: PERSON_PATTERN,
-	address: ADDRESS_PATTERN,
-	date: DATE_PATTERN,
-	url: URL_PATTERN,
-	account_number: ACCOUNT_NUMBER_PATTERN,
-	secret: SECRET_PATTERN,
-};
+const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
 /** A single detected PII match. The raw `value` is never persisted; only `maskedPreview` is surfaced. */
 export type PiiSpan = {
@@ -81,7 +49,7 @@ export function detectPiiSpans(content: string, categories: readonly PiiCategory
 
 export async function sanitizeChatMessageContent(
 	content: string,
-	categories: readonly PiiCategory[] = PII_CATEGORIES,
+	categories: readonly PiiCategory[] = DEFAULT_REDACTION_CATEGORIES,
 ): Promise<SanitizedChatMessage> {
 	const matches = detectPiiMatches(content, categories);
 	const sanitizedContent = applyPiiMatches(content, matches);
@@ -99,9 +67,8 @@ function detectPiiMatches(content: string, categories: readonly PiiCategory[]): 
 
 	for (const category of PII_CATEGORIES) {
 		if (!categorySet.has(category)) continue;
-		const categoryPattern = CATEGORY_PATTERNS[category];
-		if (!categoryPattern) continue;
-		const pattern = new RegExp(categoryPattern.source, categoryPattern.flags);
+		if (!CATEGORY_PATTERNS[category]) continue;
+		const pattern = globalPiiPattern(category);
 		for (const match of content.matchAll(pattern)) {
 			const value = match[0];
 			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
@@ -168,29 +135,4 @@ function maskTail(value: string, visible: number): string {
 
 function maskAll(value: string): string {
 	return "*".repeat(Math.max(value.length, 1));
-}
-
-function isLikelyCreditCard(candidate: string) {
-	const digits = candidate.replace(/\D/g, "");
-	if (digits.length < 13 || digits.length > 19) return false;
-
-	// Luhn validation keeps long numeric IDs from being redacted as payment cards.
-	let sum = 0;
-	let shouldDouble = false;
-
-	for (let index = digits.length - 1; index >= 0; index -= 1) {
-		const digit = Number.parseInt(digits[index] ?? "", 10);
-		if (!Number.isInteger(digit)) return false;
-
-		let next = digit;
-		if (shouldDouble) {
-			next *= 2;
-			if (next > 9) next -= 9;
-		}
-
-		sum += next;
-		shouldDouble = !shouldDouble;
-	}
-
-	return sum % 10 === 0;
 }

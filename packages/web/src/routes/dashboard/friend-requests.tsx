@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import type { ContactPolicy, FriendRequest } from "@/components/agents/types";
-import { DATE_FORMAT } from "@/components/agents/types";
+import type { ContactPolicy, FriendRequest, PiiCategory, PiiMode } from "@/components/agents/types";
+import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,8 +44,6 @@ export const Route = createFileRoute("/dashboard/friend-requests")({
 	component: FriendRequestsPage,
 });
 
-type PiiCategory = NonNullable<NonNullable<ContactPolicy["rules"]["communication"]>["pii"]>["categories"][number];
-
 const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
 	{ value: "email", label: "Email" },
 	{ value: "phone", label: "Phone" },
@@ -59,6 +57,19 @@ const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
 	{ value: "account_number", label: "Account number" },
 	{ value: "secret", label: "Secret" },
 ];
+
+function redactionCategoriesFromPolicy(policy: ContactPolicy): PiiCategory[] {
+	const modes = policy.rules.communication?.pii?.modes;
+	if (!modes) return [];
+	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
+}
+
+function modesFromRedactionCategories(categories: readonly PiiCategory[]): Record<PiiCategory, PiiMode> {
+	const redactCategories = new Set(categories);
+	return Object.fromEntries(
+		PII_CATEGORIES.map((category) => [category, redactCategories.has(category) ? "redact" : "allow"]),
+	) as Record<PiiCategory, PiiMode>;
+}
 
 function FriendRequestsPage() {
 	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
@@ -324,7 +335,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							</p>
 						)}
 
-						{request.policy.rules.communication?.pii?.categories.length ? (
+						{redactionCategoriesFromPolicy(request.policy).length ? (
 							<div className="flex items-center gap-1.5 flex-wrap mt-1">
 								<TooltipProvider>
 									<Tooltip>
@@ -334,7 +345,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 										<TooltipContent>Communication rules</TooltipContent>
 									</Tooltip>
 								</TooltipProvider>
-								{request.policy.rules.communication.pii.categories.map((category) => (
+								{redactionCategoriesFromPolicy(request.policy).map((category) => (
 									<Badge key={category} variant="secondary" className="text-xs">
 										redact {category.replace("_", " ")}
 									</Badge>
@@ -473,8 +484,7 @@ function RuleDefinitionDialog({
 	onOpenChange: (open: boolean) => void;
 	onSubmit: (policy: ContactPolicy) => void;
 }) {
-	const initialCategories =
-		request.policy.rules.communication?.pii?.categories ?? PII_CATEGORY_OPTIONS.map((o) => o.value);
+	const initialCategories = redactionCategoriesFromPolicy(request.policy);
 	const initialInstructions = request.policy.rules.communication?.instructions?.text ?? "";
 	const [categories, setCategories] = useState<PiiCategory[]>(initialCategories);
 	const [instructions, setInstructions] = useState(initialInstructions);
@@ -488,17 +498,12 @@ function RuleDefinitionDialog({
 	function buildPolicy(): ContactPolicy {
 		const trimmedInstructions = instructions.trim();
 		return {
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
-					...(categories.length > 0
-						? {
-								pii: {
-									mode: "redact" as const,
-									categories,
-								},
-							}
-						: {}),
+					pii: {
+						modes: modesFromRedactionCategories(categories),
+					},
 					...(trimmedInstructions
 						? {
 								instructions: {

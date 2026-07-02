@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	applyRegexRedactions,
 	applyRedactionSpans,
+	applyRegexRedactions,
 	chunkTextForDetection,
 	daemonCommandMatchesState,
 	guardChatMessage,
@@ -31,24 +31,24 @@ describe("redactModeModelLabels", () => {
 	test("maps only redact-mode categories to model labels", () => {
 		const labels = redactModeModelLabels({ email: "redact", phone: "allow", ssn: "ask", credit_card: "deny" });
 		expect(labels.get("EMAIL")).toBe("email");
-		expect(labels.get("private_email")).toBe("email");
 		expect(labels.has("PHONE")).toBe(false);
+		expect(labels.has("TAX_ID")).toBe(false);
 	});
 
 	test("identifier families map to their explicit categories", () => {
 		const labels = redactModeModelLabels({ ssn: "redact", credit_card: "redact", account_number: "redact" });
 		expect(labels.get("TAX_ID")).toBe("ssn");
 		expect(labels.get("GOVERNMENT_ID")).toBe("ssn");
+		expect(labels.get("PASSPORT")).toBe("ssn");
+		expect(labels.get("DRIVERS_LICENSE")).toBe("ssn");
 		expect(labels.get("CREDIT_CARD")).toBe("credit_card");
 		expect(labels.get("BANK_ACCOUNT")).toBe("account_number");
 		expect(labels.get("ROUTING_NUMBER")).toBe("account_number");
 	});
 
-	test("OpenAI account and secret labels map into the expanded taxonomy", () => {
-		const labels = redactModeModelLabels({ account_number: "redact", secret: "redact", api_key: "redact" });
-		expect(labels.get("account_number")).toBe("account_number");
-		expect(labels.get("secret")).toBe("secret");
-		expect(redactModeModelLabels({ api_key: "redact" }).has("secret")).toBe(false);
+	test("categories without daemon labels are regex/server only", () => {
+		const labels = redactModeModelLabels({ api_key: "redact", date: "redact", secret: "redact" });
+		expect(labels.size).toBe(0);
 		expect(redactModeModelLabels(undefined).size).toBe(0);
 	});
 });
@@ -93,10 +93,10 @@ describe("applyRedactionSpans", () => {
 		expect(result.text).toBe("héllo → [redacted email]!");
 	});
 
-	test("normalizes BIOES-prefixed OpenAI labels before matching", () => {
+	test("uses daemon labels without BIOES prefix normalization", () => {
 		const text = "mail me at a@b.co today";
-		const result = applyRedactionSpans(text, [span("B-private_email", 11, 17)], redactModeModelLabels(REDACT_ALL));
-		expect(result.text).toBe("mail me at [redacted email] today");
+		const result = applyRedactionSpans(text, [span("B-EMAIL", 11, 17)], redactModeModelLabels(REDACT_ALL));
+		expect(result).toEqual({ text, redacted: false });
 	});
 
 	test("skips overlapping and out-of-range spans", () => {
@@ -137,6 +137,15 @@ describe("applyRedactionSpans", () => {
 		const result = applyRedactionSpans(text, spans, redactModeModelLabels(modes), modes);
 		expect(result.text).toBe("ssn 078-05-1120 and phone [redacted phone]");
 	});
+
+	test("keeps a model URL span raw when it contains an ask-mode email", () => {
+		const modes = { url: "redact", email: "ask" } as const;
+		const text = "see https://example.com/?email=jane@example.com now";
+		const start = text.indexOf("https://");
+		const end = text.indexOf(" now");
+		const result = applyRedactionSpans(text, [span("URL", start, end)], redactModeModelLabels(modes), modes);
+		expect(result).toEqual({ text, redacted: false });
+	});
 });
 
 describe("applyRegexRedactions", () => {
@@ -153,6 +162,18 @@ describe("applyRegexRedactions", () => {
 		const text = "valid 4242 4242 4242 4242 but id 1234 5678 9012 3456";
 		const result = applyRegexRedactions(text, { credit_card: "redact" });
 		expect(result.text).toBe("valid [redacted card] but id 1234 5678 9012 3456");
+	});
+
+	test("keeps a regex URL span raw when it contains an ask-mode email", () => {
+		const text = "see https://example.com/?email=jane@example.com now";
+		const result = applyRegexRedactions(text, { url: "redact", email: "ask" });
+		expect(result).toEqual({ text, redacted: false });
+	});
+
+	test("keeps an account-number regex span raw when it contains an ask-mode card", () => {
+		const text = "account no: 4111 1111 1111 1111";
+		const result = applyRegexRedactions(text, { account_number: "redact", credit_card: "ask" });
+		expect(result).toEqual({ text, redacted: false });
 	});
 });
 
@@ -203,15 +224,26 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 				const { text } = (await req.json()) as { text: string };
 				if (text === "") return new Response("text must not be empty", { status: 400 });
 				if (text.includes("boom")) return new Response("internal server error", { status: 500 });
+				if (text.includes("legacy-shape")) {
+					return Response.json({ detected_spans: [{ category: "EMAIL", start: 13, end: 19, score: 0.99 }] });
+				}
+				if (text.includes("malformed-span")) return Response.json({ spans: [{ category: "EMAIL", start: 0 }] });
 				const bytes = new TextEncoder().encode(text);
 				const needle = new TextEncoder().encode("a@b.co");
-				const spans: Array<PrivacyFilterSpan | { label: string; start: number; end: number; score: number }> = [];
+				const spans: PrivacyFilterSpan[] = [];
 				for (let i = 0; i + needle.length <= bytes.length; i++) {
 					if (needle.every((b, j) => bytes[i + j] === b)) {
-						spans.push({ label: "private_email", start: i, end: i + needle.length, score: 0.99 });
+						spans.push({
+							category: "EMAIL",
+							start: i,
+							end: i + needle.length,
+							start_token: 0,
+							end_token: 1,
+							score: 0.99,
+						});
 					}
 				}
-				return Response.json({ detected_spans: spans });
+				return Response.json({ spans });
 			}
 			return new Response("not found", { status: 404 });
 		},
@@ -249,6 +281,30 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		const client = new PrivacyFilterClient(socketPath);
 		const result = await redactOutboundText(client, { email: "redact" }, "boom a@b.co");
 		expect(result).toEqual({ text: "boom [redacted email]", redacted: true });
+	});
+
+	test("redactOutboundText falls back to regex when the daemon returns a legacy shape", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, "legacy-shape a@b.co");
+		expect(result).toEqual({ text: "legacy-shape [redacted email]", redacted: true });
+	});
+
+	test("redactOutboundText falls back to regex when the daemon returns malformed spans", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, "malformed-span a@b.co");
+		expect(result).toEqual({ text: "malformed-span [redacted email]", redacted: true });
+	});
+
+	test("redactOutboundText applies local regex coverage for secret and account number categories", async () => {
+		const client = new PrivacyFilterClient(join(dir, "missing.sock"));
+		const secret = await redactOutboundText(client, { secret: "redact" }, "my password: hunter2hunter2", {
+			modelEnabled: false,
+		});
+		const account = await redactOutboundText(client, { account_number: "redact" }, "routing number 021000021", {
+			modelEnabled: false,
+		});
+		expect(secret.text).toContain("[redacted secret]");
+		expect(account).toEqual({ text: "[redacted account number]", redacted: true });
 	});
 
 	test("redactOutboundText applies regex against original text after partial model spans", async () => {

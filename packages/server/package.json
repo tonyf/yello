@@ -19,6 +19,7 @@
 	},
 	"dependencies": {
 		"@better-auth/agent-auth": "^0.4.5",
+		"@yellobook/core": "workspace:*",
 		"autumn-js": "^1.2.31",
 		"@better-auth/api-key": "1.6.14",
 		"@better-auth/core": "1.6.14",

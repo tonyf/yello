@@ -283,7 +283,13 @@ vi.mock("drizzle-orm", () => ({
 
 const { default: chatsRouter } = await import("@/api/chats");
 const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
+const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
 const app = new Hono().route("/", chatsRouter);
+const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
+
+// The v1 fixture policy lists only "phone": absent legacy categories upgrade to
+// allow, while the categories v1 could not express take the spec defaults.
+const PHONE_ONLY_V1_REDACT_CATEGORIES = ["phone", "account_number", "secret"];
 
 const chatRow = {
 	id: "chat-1",
@@ -633,7 +639,10 @@ describe("POST /:chatId/message-signature", () => {
 		});
 
 		expect(res.status).toBe(200);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
+			"Call me at 212-555-1212",
+			PHONE_ONLY_V1_REDACT_CATEGORIES,
+		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			organizationId: "org-1",
@@ -673,7 +682,10 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(201);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
+			"Call me at 212-555-1212",
+			PHONE_ONLY_V1_REDACT_CATEGORIES,
+		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			organizationId: "org-1",

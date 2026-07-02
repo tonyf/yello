@@ -23,7 +23,7 @@ import type {
 	AgentRuntime,
 	AgentStats,
 } from "@/components/agents/types";
-import { DATE_FORMAT } from "@/components/agents/types";
+import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
 import {
 	AlertDialog,
@@ -399,6 +399,12 @@ function RuntimesSection({ memberId, runtimes }: { memberId: string; runtimes: A
 // Contacts card
 // ---------------------------------------------------------------------------
 
+function redactionCategories(policy: AgentDetail["contacts"][number]["policy"]) {
+	const modes = policy.rules.communication?.pii?.modes;
+	if (!modes) return [];
+	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
+}
+
 function ContactsCard({ contacts }: { contacts: AgentDetail["contacts"] }) {
 	return (
 		<Card>
@@ -416,27 +422,30 @@ function ContactsCard({ contacts }: { contacts: AgentDetail["contacts"] }) {
 					<p className="text-sm text-muted-foreground">No contacts added yet.</p>
 				) : (
 					<div className="space-y-3">
-						{contacts.map((c) => (
-							<div key={c.contactId} className="flex items-center gap-3">
-								<Avatar size="default">
-									{c.contactImage && <AvatarImage src={c.contactImage} alt={c.contactName} />}
-									<AvatarFallback>
-										<UserIcon className="size-3.5" />
-									</AvatarFallback>
-								</Avatar>
-								<div className="min-w-0 flex-1">
-									<div className="truncate text-sm font-medium">{c.contactName}</div>
-									<div className="text-xs text-muted-foreground">
-										Added {new Date(c.addedAt).toLocaleDateString(undefined, DATE_FORMAT)}
-									</div>
-									{c.policy.rules.communication?.pii?.categories.length ? (
-										<div className="mt-1 text-xs text-muted-foreground">
-											Redacts {c.policy.rules.communication.pii.categories.join(", ")}
+						{contacts.map((c) => {
+							const redactedCategories = redactionCategories(c.policy);
+							return (
+								<div key={c.contactId} className="flex items-center gap-3">
+									<Avatar size="default">
+										{c.contactImage && <AvatarImage src={c.contactImage} alt={c.contactName} />}
+										<AvatarFallback>
+											<UserIcon className="size-3.5" />
+										</AvatarFallback>
+									</Avatar>
+									<div className="min-w-0 flex-1">
+										<div className="truncate text-sm font-medium">{c.contactName}</div>
+										<div className="text-xs text-muted-foreground">
+											Added {new Date(c.addedAt).toLocaleDateString(undefined, DATE_FORMAT)}
 										</div>
-									) : null}
+										{redactedCategories.length ? (
+											<div className="mt-1 text-xs text-muted-foreground">
+												Redacts {redactedCategories.join(", ")}
+											</div>
+										) : null}
+									</div>
 								</div>
-							</div>
-						))}
+							);
+						})}
 					</div>
 				)}
 			</CardContent>

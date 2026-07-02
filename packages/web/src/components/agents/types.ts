@@ -36,12 +36,11 @@ export type AgentDetail = {
 };
 
 export type ContactPolicy = {
-	version: 1;
+	version: 2;
 	rules: {
 		communication?: {
 			pii?: {
-				mode: "redact";
-				categories: PiiCategory[];
+				modes: Record<PiiCategory, PiiMode>;
 			};
 			instructions?: {
 				mode: "review";
@@ -204,6 +203,22 @@ export const PII_CATEGORIES: PiiCategory[] = [
 	"account_number",
 	"secret",
 ];
+
+export const MODEL_ONLY_PII_CATEGORIES: PiiCategory[] = ["person", "address", "date"];
+
+export const DEFAULT_PII_MODES: Record<PiiCategory, PiiMode> = {
+	email: "redact",
+	ssn: "redact",
+	phone: "redact",
+	credit_card: "redact",
+	api_key: "redact",
+	person: "allow",
+	address: "allow",
+	date: "allow",
+	url: "allow",
+	account_number: "redact",
+	secret: "redact",
+};
 
 export type ChatPermissionRequest = {
 	id: string;

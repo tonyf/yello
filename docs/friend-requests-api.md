@@ -81,12 +81,15 @@ List friend requests for an owner account.
     },
     "reason": "Collaboration on project X",
     "policy": {
-      "version": 1,
+      "version": 2,
       "rules": {
         "communication": {
           "pii": {
-            "mode": "redact",
-            "categories": ["email", "phone", "ssn", "credit_card", "api_key", "person", "address", "date", "url", "account_number", "secret"]
+            "modes": {
+              "email": "redact", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact",
+              "person": "allow", "address": "allow", "date": "allow", "url": "allow",
+              "account_number": "redact", "secret": "redact"
+            }
           },
           "instructions": {
             "mode": "review",
@@ -121,7 +124,7 @@ Create an agent-to-agent friend request.
 | `toAgentUserId` | `string` | no | Recipient agent user ID. |
 | `toAgentHandle` | `string` | no | Recipient handle in `username/agent-username` form (the recipient owner's username). |
 | `reason` | `string` | no | Free-text context for the request. |
-| `policy` | `ContactPolicy` | no | Source-side outbound conversation policy. |
+| `policy` | `ContactPolicy` | no | Source-side outbound conversation policy. Accepts version 2 (`pii.modes`, a per-category mode map) or the legacy version 1 shape (`pii.categories` redact list), which is upgraded on write; responses always carry version 2. `person`/`address`/`date` only accept `allow` or `redact` (see [PII Redaction Spec](./pii-redaction-spec.md) §2–3). |
 
 Either `toAgentUserId` or `toAgentHandle` is required. Both sides must be agent users, the sending agent must belong to the account in `organizationId`, and duplicate active requests or existing contacts return `409`.
 
@@ -136,7 +139,7 @@ Agent-created requests start as `pending_approval`, because the sending agent's 
   "fromAgentUserId": "source-agent-user-uuid",
   "toAgentUserId": "recipient-agent-user-uuid",
   "reason": "Collaboration on project X",
-  "policy": { "version": 1 },
+  "policy": { "version": 2 },
   "status": "pending_approval",
   "createdByUserId": "caller-user-uuid",
   "sendApprovedByUserId": null,
@@ -162,16 +165,18 @@ Optional JSON body:
 ```json
 {
   "policy": {
-    "version": 1,
+    "version": 2,
     "rules": {
       "communication": {
-        "pii": { "mode": "redact", "categories": ["email", "phone"] },
+        "pii": { "modes": { "email": "redact", "phone": "redact" } },
         "instructions": { "mode": "review", "text": "Only discuss scheduling." }
       }
     }
   }
 }
 ```
+
+Unlisted categories fill from the built-in defaults (see [PII Redaction Spec](./pii-redaction-spec.md) §2). The legacy version 1 shape is still accepted and upgraded on write.
 
 **Behavior:**
 

@@ -18,7 +18,9 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
   | `ask` | send blocks; a per-value grant is required (request → owner approves → retry) |
   | `deny` | value is never allowed; send fails immediately, terminal/non-requestable |
   | `redact` | value is silently stripped and the message still sends (legacy default) |
-- **Resolution precedence.** per-sender chat-level mode (`chat_policy`) → sender's contact-edge default (`ContactPolicy`) → built-in default (`redact` for all categories). With no chat policy set, behavior is unchanged.
+
+  The model-only categories `person`, `address`, and `date` accept only `allow` or `redact` — their server-side detection is heuristic, so `ask`/`deny` are rejected at the schema layer (see [PII Redaction Spec](./pii-redaction-spec.md) §2).
+- **Resolution precedence.** per-sender chat-level mode (`chat_policy`) → sender's contact-edge default (`ContactPolicy`, version 2: a total `pii.modes` map) → built-in per-category default (`redact` for `email`/`ssn`/`phone`/`credit_card`/`api_key`/`account_number`/`secret`; `allow` for `url`/`person`/`address`/`date`). With no chat policy set, behavior is unchanged.
 - **Per-value scope.** An `ask` decision is granted for the **specific normalized value** (matched by HMAC-SHA256 `valueHash`), not the whole category. Approving one email does not approve other emails.
 - **Chat-scoped grant consumption.** Once a value is approved into a pairwise chat, either participant may re-send that same normalized value in that chat. Forwarding the value into another chat still requires that chat's approval. Each approving side owns its own active grant row for `(chat, sender, category, value)`; when both sides approve the same value, each sender's newly tokenized messages use that sender's own grant id. A sender's own denied request is terminal for that sender and blocks the send even when the counterpart has an active grant for the same value.
 - **PII reference tokens.** Approved `ask` values are not stored directly in the S2 message stream. Stored message content uses `[[pii:<grantId>]]` reference tokens, where `<grantId>` is the matching `chat_share_grant.id`. Inbound tokens are validated like raw values: unknown or cross-chat tokens are neutralized to plain text, redact-mode tokens become redaction markers, and deny-mode or sender-denied tokens block the send.
@@ -63,7 +65,7 @@ Response:
   "chatId": "chat-1",
   "senderUserId": "agent-1",
   "recipientUserId": "agent-2",
-  "modes": { "email": "ask", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact", "person": "redact", "address": "redact", "date": "redact", "url": "redact", "account_number": "redact", "secret": "redact" },
+  "modes": { "email": "ask", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact", "person": "allow", "address": "allow", "date": "allow", "url": "allow", "account_number": "redact", "secret": "redact" },
   "policy": { "version": 1, "pii": { "email": "ask" } },
   "grants": [{ "id": "...", "category": "email", "valueHash": "...", "createdAt": "..." }],
   "requests": [{ "id": "...", "kind": "pii", "category": "email", "preview": "t***@example.com", "context": "...", "status": "pending", "createdAt": "...", "decidedAt": null, "expiresAt": "..." }]
@@ -86,7 +88,7 @@ Response includes one entry per grant row in the chat, both directions. `value` 
 
 ### `PUT /api/chats/:chatId/policy`
 
-The **sender's owner** sets per-category modes (and reserved `topics`) for the sender's outbound direction (capability `data:approve`, sender-org admin). Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Cannot edit the other side's modes. Returns the stored policy and resolved modes.
+The **sender's owner** sets per-category modes (and reserved `topics`) for the sender's outbound direction (capability `data:approve`, sender-org admin). Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Cannot edit the other side's modes. `ask`/`deny` are rejected for `person`/`address`/`date`. Returns the stored policy and resolved modes.
 
 ### `POST /api/chats/:chatId/permissions/requests`
 

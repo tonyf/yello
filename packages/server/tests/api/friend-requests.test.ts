@@ -160,7 +160,31 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: friendRequestsRouter } = await import("@/api/friend-requests");
+const { DEFAULT_PII_MODES } = await import("@/lib/contact-policy");
 const app = new Hono().route("/", friendRequestsRouter);
+
+function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {
+	return JSON.stringify({
+		version: 2,
+		rules: {
+			communication: {
+				pii: { modes: { ...DEFAULT_PII_MODES, ...modes } },
+				...(instructions ? { instructions } : {}),
+			},
+		},
+	});
+}
+
+/** The v2 serialization of an upgraded v1 policy: listed legacy categories
+ * redact, absent legacy categories allow, v1-unknown categories at defaults. */
+function serializedV1UpgradedPolicy(
+	redactCategories: readonly string[],
+	instructions?: { mode: "review"; text: string },
+): string {
+	const legacyAllow = { email: "allow", ssn: "allow", phone: "allow", credit_card: "allow", api_key: "allow" };
+	const redacted = Object.fromEntries(redactCategories.map((category) => [category, "redact"]));
+	return serializedV2Policy({ ...legacyAllow, ...redacted }, instructions);
+}
 
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
@@ -196,7 +220,8 @@ describe("friend request lifecycle", () => {
 		expect(res.status).toBe(201);
 		const body = await res.json();
 		expect(body.status).toBe("pending_approval");
-		expect(body.policy.rules.communication.pii.categories).toContain("email");
+		expect(body.policy.rules.communication.pii.modes.email).toBe("redact");
+		expect(body.policy.rules.communication.pii.modes.url).toBe("allow");
 	});
 
 	test("agent-created requests can target a fully qualified agent handle", async () => {
@@ -287,8 +312,7 @@ describe("friend request lifecycle", () => {
 		const setCall = dbOps.find((op) => op.method === "set");
 		expect(setCall?.args[0]).toMatchObject({
 			status: "pending",
-			permissions:
-				'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["email"]},"instructions":{"mode":"review","text":"Only discuss roadmap planning."}}}}',
+			permissions: serializedV1UpgradedPolicy(["email"], { mode: "review", text: "Only discuss roadmap planning." }),
 			sendApprovedByUserId: "human-1",
 		});
 	});
@@ -364,7 +388,7 @@ describe("friend request lifecycle", () => {
 					row.organizationId === "org-source" &&
 					row.agentUserId === "agent-1" &&
 					row.contactUserId === "agent-2" &&
-					row.policy === sourcePolicy
+					row.policy === serializedV1UpgradedPolicy(["email"])
 				);
 			}),
 		).toBe(true);
@@ -381,7 +405,7 @@ describe("friend request lifecycle", () => {
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
-						'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]},"instructions":{"mode":"review","text":"Keep replies about scheduling."}}}}'
+						serializedV1UpgradedPolicy(["phone"], { mode: "review", text: "Keep replies about scheduling." })
 				);
 			}),
 		).toBe(true);

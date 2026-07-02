@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth-schema";
 
 export {
@@ -21,6 +21,58 @@ export {
 // ---------------------------------------------------------------------------
 // App tables — safe from better-auth regeneration
 // ---------------------------------------------------------------------------
+
+/**
+ * Single source of truth for which personal user or organization owns an agent user.
+ */
+export const agentOwnership = pgTable(
+	"agent_ownership",
+	{
+		id: text("id").primaryKey(),
+		agentUserId: text("agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		ownerType: text("owner_type").$type<"user" | "organization">().notNull(),
+		ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "cascade" }),
+		ownerOrgId: text("owner_org_id").references(() => organization.id, { onDelete: "cascade" }),
+		// FK lands when Better Auth teams are enabled.
+		teamId: text("team_id"),
+		createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("agentOwnership_agentUserId_uidx").on(table.agentUserId),
+		index("agentOwnership_ownerUserId_idx").on(table.ownerUserId),
+		index("agentOwnership_ownerOrgId_idx").on(table.ownerOrgId),
+		check(
+			"agentOwnership_owner_scope_check",
+			sql`(${table.ownerType} = 'user' AND ${table.ownerUserId} IS NOT NULL AND ${table.ownerOrgId} IS NULL) OR (${table.ownerType} = 'organization' AND ${table.ownerOrgId} IS NOT NULL AND ${table.ownerUserId} IS NULL)`,
+		),
+	],
+);
+
+/**
+ * Read/discover grant that makes a private agent visible to a specific organization.
+ */
+export const agentVisibilityGrant = pgTable(
+	"agent_visibility_grant",
+	{
+		id: text("id").primaryKey(),
+		agentUserId: text("agent_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		audienceOrgId: text("audience_org_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		grantedByUserId: text("granted_by_user_id").references(() => user.id, { onDelete: "set null" }),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("agentVisibilityGrant_agent_audience_uidx").on(table.agentUserId, table.audienceOrgId),
+		index("agentVisibilityGrant_audienceOrgId_idx").on(table.audienceOrgId),
+	],
+);
 
 export const agentContact = pgTable(
 	"agent_contact",

@@ -205,6 +205,15 @@ describe("mergeThreadItems", () => {
 		expect(items.map((i) => i.kind)).toEqual(["message"]);
 	});
 
+	test("keeps a durable rejection when the matching record failed verification", () => {
+		// An isValid=false record renders as a placeholder, not a delivery — the actionable
+		// rejection bubble must survive alongside it.
+		const unverified = message({ id: "client-1", isValid: false });
+		const items = mergeThreadItems([unverified], [durableRejection({ clientMessageId: "client-1" })], []);
+
+		expect(items.map((i) => i.kind)).toEqual(["message", "rejection"]);
+	});
+
 	test("drops a pending echo superseded by a blocked item or durable rejection", () => {
 		const blockedItems = mergeThreadItems(
 			[],

@@ -107,7 +107,9 @@ export function mergeThreadItems(
 	for (const message of messages) {
 		items.push({ kind: "message", key: message.id, timestamp: message.timestamp, message });
 		settledClientIds.add(message.id);
-		deliveredIds.add(message.id);
+		// Only a verified record proves the send got through; an isValid=false record renders as an
+		// unverifiable placeholder and must not swallow the actionable rejection bubble.
+		if (message.isValid) deliveredIds.add(message.id);
 	}
 	for (const rejection of rejections) {
 		if (rejection.clientMessageId) settledClientIds.add(rejection.clientMessageId);

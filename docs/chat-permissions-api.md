@@ -74,6 +74,7 @@ Response:
 Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need `chats:read` for their own org. Non-participants can call it only if they are an org admin for either participant's org.
 
 Response includes one entry per grant row in the chat, both directions. `value` is the decrypted grant value when the grant is active and has an encrypted value; otherwise it is `null`.
+`yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens.
 
 ```json
 {

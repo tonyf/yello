@@ -1,4 +1,6 @@
 [install]
 # @nationaldesignstudio/rampart is newer than the global minimumReleaseAge
 # (7 days); tarball was manually reviewed before excluding (2026-07-02).
-minimumReleaseAgeExcludes = ["@nationaldesignstudio/rampart"]
+# portless 0.15.1 (2026-06-30) is inside the window; its tarball was diffed
+# against 0.15.0 before excluding (2026-07-02) — multi-TLD support only.
+minimumReleaseAgeExcludes = ["@nationaldesignstudio/rampart", "portless"]

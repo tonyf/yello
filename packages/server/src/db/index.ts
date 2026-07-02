@@ -15,7 +15,10 @@ function envInt(name: string, fallback: number) {
 
 export const dbPool = new Pool({
 	connectionString: resolvePortlessUrl(databaseUrl),
-	ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
+	ssl:
+		process.env.NODE_ENV === "production"
+			? { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false" }
+			: false,
 	max: envInt("DATABASE_POOL_MAX", 10),
 	idleTimeoutMillis: envInt("DATABASE_IDLE_TIMEOUT_MS", 30_000),
 	connectionTimeoutMillis: envInt("DATABASE_CONNECT_TIMEOUT_MS", 5_000),

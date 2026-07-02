@@ -55,9 +55,14 @@ export function buildPaginatedResponse<T>(
 	};
 }
 
+/** Escape SQL LIKE meta-characters so user input is matched literally. */
+function escapeLikePattern(value: string): string {
+	return value.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+}
+
 export function searchCondition(column: Parameters<typeof ilike>[0], search: string | undefined): SQL | undefined {
 	if (!search?.trim()) return undefined;
-	return ilike(column, `%${search.trim()}%`);
+	return ilike(column, `%${escapeLikePattern(search.trim())}%`);
 }
 
 export function combineConditions(...conditions: (SQL | undefined)[]): SQL | undefined {

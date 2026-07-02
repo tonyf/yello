@@ -574,7 +574,8 @@ export const auth = betterAuth({
 	trustedOrigins: [
 		process.env.BETTER_AUTH_URL || "http://localhost:3000",
 		...(process.env.ALLOWED_ORIGINS?.split(",") || []),
-		"http://localhost:5173",
+		// Dev-only: localhost origins for the Vite dev server. Not included in production.
+		...(process.env.NODE_ENV === "production" ? [] : ["http://localhost:5173"]),
 		// Dev: the live Portless web/api origins, with whatever port the proxy runs on.
 		...getPortlessTrustedOrigins(),
 	],

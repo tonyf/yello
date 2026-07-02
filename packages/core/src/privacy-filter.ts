@@ -1,0 +1,643 @@
+/**
+ * On-device PII redaction for CLI/TUI outbound chat messages (YELLO-56).
+ *
+ * Talks to the `privacy-filter-serve` daemon (github.com/tonyf/privacy-filter),
+ * an ML NER model served as HTTP over a Unix domain socket. Mirrors the web
+ * app's rampart guard (packages/web/src/lib/pii-guard.ts): only `redact`-mode
+ * categories are redacted on-device — `allow`/`ask`/`deny` values must reach
+ * the server raw or the YELLO-58 grant flow (value hashes) breaks. The server
+ * regex sanitizer stays the enforcement backstop, so every failure here fails
+ * open.
+ *
+ * Lifetime model: the daemon is a per-user singleton, started explicitly
+ * (`yello privacy-filter start` or the TUI command palette) and detached from
+ * the client that started it. Send paths never auto-spawn it; they probe the
+ * socket with a short timeout and skip redaction when it is down. State
+ * (pidfile) and logs live under `<config>/privacy-filter/`.
+ */
+
+import { type ChildProcess, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export type PiiCategory = "email" | "phone" | "ssn" | "credit_card" | "api_key";
+export type PiiMode = "allow" | "ask" | "deny" | "redact";
+export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
+
+/**
+ * Model NER categories owned by each Yello PII category. The model has no
+ * exact ssn/credit-card classes, so the closest identifier families stand in;
+ * `api_key` has no model class at all (the server regex still covers it).
+ * Unmapped model classes (names, URLs, addresses, …) are never redacted:
+ * Yello is a messaging app, and the chat policy only speaks these categories.
+ */
+const CATEGORY_MODEL_LABELS: Record<PiiCategory, readonly string[]> = {
+	email: ["EMAIL"],
+	phone: ["PHONE"],
+	ssn: ["TAX_ID", "GOVERNMENT_ID"],
+	credit_card: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
+	api_key: [],
+};
+
+/** Same placeholders the server sanitizer writes, so recipients see one format. */
+export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
+	email: "[redacted email]",
+	phone: "[redacted phone]",
+	ssn: "[redacted ssn]",
+	credit_card: "[redacted card]",
+	api_key: "[redacted api key]",
+};
+
+/**
+ * The server sanitizer's deterministic patterns (chat-sanitization.ts). Used
+ * here only as a keep-guard: the model sometimes classifies a value across
+ * category lines (an SSN as PHONE, say), and locally redacting a value whose
+ * true category is in ask/allow/deny mode would destroy the raw value the
+ * server needs for the YELLO-58 grant/deny flow. A span whose text matches a
+ * non-redact-mode category's pattern is therefore left for the server.
+ */
+const SERVER_CATEGORY_PATTERNS: Record<PiiCategory, RegExp> = {
+	email: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
+	phone: /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/,
+	ssn: /\b\d{3}-?\d{2}-?\d{4}\b/,
+	credit_card: /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/,
+	api_key: /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/,
+};
+
+/** The model rejects inputs over 512 tokens; chunk well under that. */
+const MAX_DETECT_BYTES = 1200;
+
+function yelloConfigDir() {
+	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
+}
+
+export function privacyFilterDir() {
+	return join(yelloConfigDir(), "privacy-filter");
+}
+
+/** Keep this short: macOS caps Unix socket paths at 104 bytes. */
+export function privacyFilterSocketPath() {
+	return process.env.YELLO_PRIVACY_FILTER_SOCKET ?? join(privacyFilterDir(), "daemon.sock");
+}
+
+function daemonStateFile() {
+	return join(privacyFilterDir(), "daemon.json");
+}
+
+export function privacyFilterLogFile() {
+	return join(privacyFilterDir(), "daemon.log");
+}
+
+/** Where `privacy-filter-serve` looks for model assets by default. */
+export function privacyFilterModelCacheDir() {
+	return join(homedir(), ".cache", "privacy-filter");
+}
+
+export const PRIVACY_FILTER_MODEL_FILE = "model_q4.onnx";
+export const PRIVACY_FILTER_TOKENIZER_FILE = "tokenizer.json";
+export const PRIVACY_FILTER_BIN_ENV = "YELLO_PRIVACY_FILTER_BIN";
+export const PRIVACY_FILTER_REPO_URL = "https://github.com/tonyf/privacy-filter.git";
+
+export type PrivacyFilterSpan = {
+	category: string;
+	/** UTF-8 byte offsets into the submitted text. */
+	start: number;
+	end: number;
+	start_token: number;
+	end_token: number;
+	score: number;
+};
+
+/**
+ * HTTP-over-UDS client for privacy-filter-serve. The URL host is a
+ * placeholder; Bun routes the request through the `unix` socket option.
+ */
+export class PrivacyFilterClient {
+	readonly socketPath: string;
+
+	constructor(socketPath = privacyFilterSocketPath()) {
+		this.socketPath = socketPath;
+	}
+
+	private async request(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+		const options: RequestInit & { unix: string } = {
+			...init,
+			unix: this.socketPath,
+			signal: AbortSignal.timeout(timeoutMs),
+		};
+		return fetch(`http://privacy-filter${path}`, options);
+	}
+
+	async health(timeoutMs = 500): Promise<boolean> {
+		if (!existsSync(this.socketPath)) return false;
+		try {
+			const res = await this.request("/health", { method: "GET" }, timeoutMs);
+			return res.ok;
+		} catch {
+			return false;
+		}
+	}
+
+	async detect(text: string, timeoutMs = 10_000): Promise<PrivacyFilterSpan[]> {
+		const res = await this.request(
+			"/detect",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text }),
+			},
+			timeoutMs,
+		);
+		if (!res.ok) throw new Error(`privacy-filter /detect failed: HTTP ${res.status}`);
+		const body = (await res.json()) as { spans?: PrivacyFilterSpan[] };
+		return body.spans ?? [];
+	}
+
+	async redact(text: string, timeoutMs = 10_000): Promise<{ redacted: string; spans: PrivacyFilterSpan[] }> {
+		const res = await this.request(
+			"/redact",
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text }),
+			},
+			timeoutMs,
+		);
+		if (!res.ok) throw new Error(`privacy-filter /redact failed: HTTP ${res.status}`);
+		return (await res.json()) as { redacted: string; spans: PrivacyFilterSpan[] };
+	}
+}
+
+/** Model label → Yello category, for the categories `modes` puts in redact mode. */
+export function redactModeModelLabels(modes: PiiModes | undefined): Map<string, PiiCategory> {
+	const labels = new Map<string, PiiCategory>();
+	if (!modes) return labels;
+	for (const category of Object.keys(CATEGORY_MODEL_LABELS) as PiiCategory[]) {
+		if (modes[category] !== "redact") continue;
+		for (const label of CATEGORY_MODEL_LABELS[category]) labels.set(label, category);
+	}
+	return labels;
+}
+
+export type GuardedText = {
+	text: string;
+	/** True when at least one span was replaced. */
+	redacted: boolean;
+};
+
+/** The model fragments values into adjacent spans; merge same-category spans
+ * split by a short gap that contains no whitespace (fragments of one value). */
+const MERGE_GAP_MAX_BYTES = 16;
+
+type ResolvedSpan = { category: PiiCategory; start: number; end: number };
+
+function mergeFragmentedSpans(bytes: Uint8Array, decoder: TextDecoder, spans: readonly ResolvedSpan[]): ResolvedSpan[] {
+	const merged: ResolvedSpan[] = [];
+	for (const span of spans) {
+		const last = merged[merged.length - 1];
+		if (last && last.category === span.category && span.start >= last.end) {
+			const gap = decoder.decode(bytes.subarray(last.end, span.start));
+			if (span.start - last.end <= MERGE_GAP_MAX_BYTES && !/\s/.test(gap)) {
+				last.end = span.end;
+				continue;
+			}
+		}
+		merged.push({ ...span });
+	}
+	return merged;
+}
+
+/**
+ * Replace matching-category spans with placeholders. Span offsets are UTF-8
+ * byte offsets (the daemon's contract), so splicing happens on bytes. Spans
+ * whose text a non-redact-mode category's server pattern claims are kept raw
+ * (see SERVER_CATEGORY_PATTERNS).
+ */
+export function applyRedactionSpans(
+	text: string,
+	spans: readonly PrivacyFilterSpan[],
+	labelToCategory: ReadonlyMap<string, PiiCategory>,
+	modes?: PiiModes,
+): GuardedText {
+	const relevant = spans
+		.flatMap((span) => {
+			const category = labelToCategory.get(span.category);
+			return category ? [{ category, start: span.start, end: span.end }] : [];
+		})
+		.sort((a, b) => a.start - b.start);
+	if (relevant.length === 0) return { text, redacted: false };
+
+	const bytes = new TextEncoder().encode(text);
+	const decoder = new TextDecoder();
+	const keepPatterns = Object.entries(SERVER_CATEGORY_PATTERNS)
+		.filter(([category]) => {
+			const mode = modes?.[category as PiiCategory];
+			return mode !== undefined && mode !== "redact";
+		})
+		.map(([, pattern]) => pattern);
+
+	const out: string[] = [];
+	let cursor = 0;
+	let redacted = false;
+
+	for (const span of mergeFragmentedSpans(bytes, decoder, relevant)) {
+		if (span.start < cursor || span.end <= span.start || span.end > bytes.length) continue;
+		const spanText = decoder.decode(bytes.subarray(span.start, span.end));
+		if (keepPatterns.some((pattern) => pattern.test(spanText))) continue;
+		out.push(decoder.decode(bytes.subarray(cursor, span.start)));
+		out.push(LOCAL_REDACTION_LABELS[span.category]);
+		cursor = span.end;
+		redacted = true;
+	}
+
+	out.push(decoder.decode(bytes.subarray(cursor)));
+	return { text: out.join(""), redacted };
+}
+
+/**
+ * Partition text into chunks the model can take (≤ maxBytes of UTF-8),
+ * splitting at whitespace so values stay intact. Joining the chunks
+ * reproduces the input exactly.
+ */
+export function chunkTextForDetection(text: string, maxBytes = MAX_DETECT_BYTES): string[] {
+	const encoder = new TextEncoder();
+	if (encoder.encode(text).length <= maxBytes) return [text];
+
+	const chunks: string[] = [];
+	let current = "";
+	let currentBytes = 0;
+
+	const push = () => {
+		if (current) chunks.push(current);
+		current = "";
+		currentBytes = 0;
+	};
+
+	// split(/(\s+)/) partitions the string into word and whitespace pieces.
+	for (const piece of text.split(/(\s+)/)) {
+		if (!piece) continue;
+		const pieceBytes = encoder.encode(piece).length;
+		if (currentBytes + pieceBytes <= maxBytes) {
+			current += piece;
+			currentBytes += pieceBytes;
+			continue;
+		}
+		push();
+		if (pieceBytes <= maxBytes) {
+			current = piece;
+			currentBytes = pieceBytes;
+			continue;
+		}
+		// A single run longer than the budget: hard-split at code points.
+		for (const ch of piece) {
+			const chBytes = encoder.encode(ch).length;
+			if (currentBytes + chBytes > maxBytes) push();
+			current += ch;
+			currentBytes += chBytes;
+		}
+	}
+	push();
+	return chunks;
+}
+
+/**
+ * Redact `redact`-mode PII from outbound text via the daemon. Fails open on
+ * any error — the server sanitizer still redacts these categories.
+ */
+export async function redactOutboundText(
+	client: PrivacyFilterClient,
+	modes: PiiModes | undefined,
+	text: string,
+): Promise<GuardedText> {
+	const labelToCategory = redactModeModelLabels(modes);
+	if (labelToCategory.size === 0 || text.length === 0) return { text, redacted: false };
+	try {
+		const results = await Promise.all(
+			chunkTextForDetection(text).map(async (chunk) => {
+				if (!chunk.trim()) return { text: chunk, redacted: false };
+				const spans = await client.detect(chunk);
+				return applyRedactionSpans(chunk, spans, labelToCategory, modes);
+			}),
+		);
+		return {
+			text: results.map((r) => r.text).join(""),
+			redacted: results.some((r) => r.redacted),
+		};
+	} catch {
+		return { text, redacted: false };
+	}
+}
+
+export type ChatPermissionsSource = {
+	getChatPermissions(chatId: string): Promise<{ modes?: PiiModes | null }>;
+};
+
+export type GuardedChatMessage = GuardedText & {
+	/** False when the daemon was unreachable and the text passed through raw. */
+	filterActive: boolean;
+};
+
+/**
+ * Guard one outbound chat message: probe the daemon, fetch the caller's
+ * outbound PII modes for the chat, and redact redact-mode categories.
+ * Every failure path returns the original text (server backstop).
+ */
+export async function guardChatMessage(
+	api: ChatPermissionsSource,
+	chatId: string,
+	content: string,
+	options: { client?: PrivacyFilterClient; healthTimeoutMs?: number } = {},
+): Promise<GuardedChatMessage> {
+	const client = options.client ?? new PrivacyFilterClient();
+	if (!(await client.health(options.healthTimeoutMs ?? 400))) {
+		return { text: content, redacted: false, filterActive: false };
+	}
+	const modes = await api
+		.getChatPermissions(chatId)
+		.then((result) => result.modes ?? undefined)
+		.catch(() => undefined);
+	const guarded = await redactOutboundText(client, modes, content);
+	return { ...guarded, filterActive: true };
+}
+
+// ---------------------------------------------------------------------------
+// Daemon lifecycle
+// ---------------------------------------------------------------------------
+
+export type PrivacyFilterDaemonState = {
+	version: 1;
+	pid: number;
+	socketPath: string;
+	binary: string;
+	startedAt: string;
+};
+
+export function readDaemonState(): PrivacyFilterDaemonState | null {
+	try {
+		const parsed = JSON.parse(readFileSync(daemonStateFile(), "utf-8")) as Partial<PrivacyFilterDaemonState>;
+		if (typeof parsed.pid !== "number" || typeof parsed.socketPath !== "string") return null;
+		return {
+			version: 1,
+			pid: parsed.pid,
+			socketPath: parsed.socketPath,
+			binary: typeof parsed.binary === "string" ? parsed.binary : "",
+			startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
+		};
+	} catch {
+		return null;
+	}
+}
+
+function writeDaemonState(state: PrivacyFilterDaemonState) {
+	mkdirSync(privacyFilterDir(), { recursive: true, mode: 0o700 });
+	writeFileSync(daemonStateFile(), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+}
+
+function clearDaemonArtifacts() {
+	for (const file of [daemonStateFile(), privacyFilterSocketPath()]) {
+		try {
+			unlinkSync(file);
+		} catch {
+			/* already gone */
+		}
+	}
+}
+
+export function processAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Locate privacy-filter-serve: env override → PATH → ~/.cargo/bin. */
+export function resolvePrivacyFilterBinary(): string | null {
+	const fromEnv = process.env[PRIVACY_FILTER_BIN_ENV];
+	if (fromEnv) return existsSync(fromEnv) ? fromEnv : null;
+	const fromPath = typeof Bun !== "undefined" ? Bun.which("privacy-filter-serve") : null;
+	if (fromPath) return fromPath;
+	const cargoBin = join(homedir(), ".cargo", "bin", "privacy-filter-serve");
+	return existsSync(cargoBin) ? cargoBin : null;
+}
+
+export type PrivacyFilterAssets = {
+	dir: string;
+	modelPath: string;
+	tokenizerPath: string;
+	present: boolean;
+};
+
+function assetReady(path: string): boolean {
+	try {
+		const stats = statSync(path);
+		return stats.isFile() && stats.size > 0;
+	} catch {
+		return false;
+	}
+}
+
+export function privacyFilterModelAssets(): PrivacyFilterAssets {
+	const dir = privacyFilterModelCacheDir();
+	const modelPath = join(dir, PRIVACY_FILTER_MODEL_FILE);
+	const tokenizerPath = join(dir, PRIVACY_FILTER_TOKENIZER_FILE);
+	return { dir, modelPath, tokenizerPath, present: assetReady(modelPath) && assetReady(tokenizerPath) };
+}
+
+export type PrivacyFilterStatus = {
+	healthy: boolean;
+	pid: number | null;
+	pidAlive: boolean;
+	socketPath: string;
+	binary: string | null;
+	assets: PrivacyFilterAssets;
+	startedAt: string | null;
+	logFile: string;
+};
+
+export async function getPrivacyFilterStatus(client = new PrivacyFilterClient()): Promise<PrivacyFilterStatus> {
+	const state = readDaemonState();
+	const pidAlive = state ? processAlive(state.pid) : false;
+	return {
+		healthy: await client.health(),
+		pid: state?.pid ?? null,
+		pidAlive,
+		socketPath: client.socketPath,
+		binary: resolvePrivacyFilterBinary(),
+		assets: privacyFilterModelAssets(),
+		startedAt: state?.startedAt || null,
+		logFile: privacyFilterLogFile(),
+	};
+}
+
+export function readDaemonLogTail(maxBytes = 2000): string {
+	try {
+		const content = readFileSync(privacyFilterLogFile(), "utf-8");
+		return content.slice(-maxBytes).trim();
+	} catch {
+		return "";
+	}
+}
+
+export type StartPrivacyFilterOptions = {
+	binary?: string;
+	/** Explicit model/tokenizer paths, forwarded to the daemon (skips the asset cache). */
+	modelPath?: string;
+	tokenizerPath?: string;
+	/** Run attached to the caller instead of detached (the caller owns the process). */
+	foreground?: boolean;
+	timeoutMs?: number;
+};
+
+export type StartPrivacyFilterResult = {
+	started: boolean;
+	alreadyRunning: boolean;
+	pid: number;
+	socketPath: string;
+	logFile: string;
+	/** Set in foreground mode so the caller can wait on / terminate the child. */
+	child?: ChildProcess;
+};
+
+/**
+ * Start the daemon and wait until it answers /health. Idempotent: a healthy
+ * daemon (or one still loading under a live pid) is reused, never doubled.
+ */
+export async function startPrivacyFilterDaemon(
+	options: StartPrivacyFilterOptions = {},
+): Promise<StartPrivacyFilterResult> {
+	const socketPath = privacyFilterSocketPath();
+	const client = new PrivacyFilterClient(socketPath);
+	const timeoutMs = options.timeoutMs ?? 30_000;
+	const logFile = privacyFilterLogFile();
+
+	const existing = readDaemonState();
+	if (existing && processAlive(existing.pid)) {
+		const healthy = (await client.health()) || (await waitForHealth(client, timeoutMs, () => false));
+		if (healthy) {
+			return { started: false, alreadyRunning: true, pid: existing.pid, socketPath, logFile };
+		}
+		throw new Error(
+			`privacy-filter daemon (pid ${existing.pid}) is running but not responding on ${socketPath}. ` +
+				`Try \`yello privacy-filter stop\` and start again.`,
+		);
+	}
+	clearDaemonArtifacts();
+
+	if (Buffer.byteLength(socketPath, "utf-8") > 100) {
+		throw new Error(
+			`Socket path is too long for a Unix socket (${socketPath}). Set YELLO_PRIVACY_FILTER_SOCKET to a shorter path.`,
+		);
+	}
+
+	const binary = options.binary ?? resolvePrivacyFilterBinary();
+	if (!binary) {
+		throw new Error(
+			`privacy-filter-serve not found. Install it with \`yello privacy-filter install\` ` +
+				`or set ${PRIVACY_FILTER_BIN_ENV}.`,
+		);
+	}
+
+	const args = ["--unix-socket", socketPath];
+	if (options.modelPath || options.tokenizerPath) {
+		if (!options.modelPath || !options.tokenizerPath) {
+			throw new Error("modelPath and tokenizerPath must be provided together.");
+		}
+		args.push("--model", options.modelPath, "--tokenizer", options.tokenizerPath);
+	} else {
+		const assets = privacyFilterModelAssets();
+		if (!assets.present) {
+			throw new Error(
+				`Model assets missing from ${assets.dir} (${PRIVACY_FILTER_MODEL_FILE}, ${PRIVACY_FILTER_TOKENIZER_FILE}). ` +
+					`Provision them with \`yello privacy-filter install --model <path|url> --tokenizer <path|url>\`.`,
+			);
+		}
+	}
+
+	mkdirSync(privacyFilterDir(), { recursive: true, mode: 0o700 });
+	const logFd = openSync(logFile, "a", 0o600);
+	let child: ChildProcess;
+	try {
+		child = spawn(binary, args, {
+			detached: !options.foreground,
+			stdio: ["ignore", logFd, logFd],
+		});
+	} finally {
+		closeSync(logFd);
+	}
+	// The spawn "error" event (e.g. ENOEXEC) otherwise crashes the process.
+	const spawnFailure: { error: Error | null } = { error: null };
+	child.on("error", (error) => {
+		spawnFailure.error = error;
+	});
+	if (!options.foreground) child.unref();
+
+	if (!child.pid) {
+		throw new Error(`Failed to start ${binary}${spawnFailure.error ? `: ${spawnFailure.error.message}` : ""}`);
+	}
+
+	writeDaemonState({
+		version: 1,
+		pid: child.pid,
+		socketPath,
+		binary,
+		startedAt: new Date().toISOString(),
+	});
+
+	const healthy = await waitForHealth(client, timeoutMs, () => child.exitCode !== null || spawnFailure.error !== null);
+	if (!healthy) {
+		if (child.exitCode === null && !spawnFailure.error) child.kill("SIGTERM");
+		clearDaemonArtifacts();
+		const tail = readDaemonLogTail();
+		throw new Error(
+			`privacy-filter daemon failed to become healthy within ${Math.round(timeoutMs / 1000)}s.` +
+				(tail ? `\nLast log output (${logFile}):\n${tail}` : `\nSee ${logFile}.`),
+		);
+	}
+
+	return {
+		started: true,
+		alreadyRunning: false,
+		pid: child.pid,
+		socketPath,
+		logFile,
+		child: options.foreground ? child : undefined,
+	};
+}
+
+async function waitForHealth(client: PrivacyFilterClient, timeoutMs: number, aborted: () => boolean): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (aborted()) return false;
+		if (await client.health(500)) return true;
+		await new Promise((resolve) => setTimeout(resolve, 150));
+	}
+	return false;
+}
+
+export type StopPrivacyFilterResult = {
+	stopped: boolean;
+	wasRunning: boolean;
+	pid: number | null;
+};
+
+/** Stop the daemon (SIGTERM, then SIGKILL after 5s) and clean up socket/state. */
+export async function stopPrivacyFilterDaemon(): Promise<StopPrivacyFilterResult> {
+	const state = readDaemonState();
+	if (!state || !processAlive(state.pid)) {
+		clearDaemonArtifacts();
+		return { stopped: false, wasRunning: false, pid: state?.pid ?? null };
+	}
+
+	process.kill(state.pid, "SIGTERM");
+	const deadline = Date.now() + 5_000;
+	while (Date.now() < deadline && processAlive(state.pid)) {
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	if (processAlive(state.pid)) process.kill(state.pid, "SIGKILL");
+
+	clearDaemonArtifacts();
+	return { stopped: true, wasRunning: true, pid: state.pid };
+}

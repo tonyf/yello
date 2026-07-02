@@ -15,6 +15,7 @@ import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
 import { formatAgentHandle } from "../lib/agent-handle";
+import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
 import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
 
@@ -119,6 +120,7 @@ export function MessagesPane({
 								const signal = parseChatControlRecord(record);
 								if (signal?.event === "permission.grant.revoked" && signal.chatId === streamingChatId) {
 									refreshRevealsRef.current();
+									invalidateChatPiiModes(streamingChatId);
 								}
 								continue;
 							}
@@ -204,7 +206,10 @@ export function MessagesPane({
 
 		try {
 			const clientMessageId = crypto.randomUUID();
-			await api.sendChatMessage(chat.id, { content: trimmed, clientMessageId });
+			// On-device PII redaction (redact-mode categories) when the local
+			// privacy filter is running; the server sanitizer is the backstop.
+			const guarded = await guardTuiMessage(api, chat.id, trimmed);
+			await api.sendChatMessage(chat.id, { content: guarded.text, clientMessageId });
 			reveals.refresh();
 			setComposerText("");
 		} catch {

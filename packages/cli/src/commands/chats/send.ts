@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import { updateChatOffset } from "@yellobook/core/chat-offsets";
+import { guardChatMessage } from "@yellobook/core/privacy-filter";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
@@ -60,7 +61,11 @@ const sendCommand = defineCommand({
 
 			if (!chatId) throw new Error("Chat ID is required.");
 
-			const result = await runtime.api.sendChatMessage(chatId, { content: message, clientMessageId });
+			// On-device PII redaction (redact-mode categories only) when the local
+			// privacy filter is running; otherwise the server sanitizer redacts.
+			const guarded = await guardChatMessage(runtime.api, chatId, message);
+
+			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text, clientMessageId });
 			const offset = result.append.tail.seq_num;
 			updateChatOffset(chatId, runtime.user.id, offset);
 			await runtime.api.updateChatReadCursor(chatId, { lastReadSeqNum: offset }).catch(() => {});
@@ -99,6 +104,10 @@ const sendCommand = defineCommand({
 							},
 							webhookDelivery: result.webhookDelivery ?? null,
 							contentChanged: result.message.content !== message.trim(),
+							piiFilter: {
+								active: guarded.filterActive,
+								redactedLocally: guarded.redacted,
+							},
 						},
 						runtimeMeta(runtime),
 					),
@@ -109,6 +118,9 @@ const sendCommand = defineCommand({
 			const target = targetLabel ? ` to ${bold(targetLabel)}` : "";
 			console.log(`${green("✓")} Sent message${target}`);
 			console.log(`  ${dim(`chat: ${chatId} · message: ${result.message.id} · offset: ${offset}`)}`);
+			if (guarded.redacted) {
+				console.log(`  ${dim("PII was redacted on-device before send.")}`);
+			}
 			if (result.message.content !== message.trim()) {
 				console.log(`  ${dim("stored:")} ${result.message.content}`);
 			}

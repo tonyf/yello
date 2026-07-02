@@ -6,6 +6,7 @@ import chatsCommand from "./chats/index";
 import contactsCommand from "./contacts/index";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
 import logoutCommand from "./logout";
+import privacyFilterCommand from "./privacy-filter/index";
 import runtimesCommand from "./runtimes/index";
 import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
@@ -63,6 +64,11 @@ describe("command registry", () => {
 		expect(subcommandNames(webhooksCommand)).toEqual(["create", "deliveries", "list", "revoke", "rotate-secret"]);
 	});
 
+	test("privacy-filter group registers its subcommands", () => {
+		expect(privacyFilterCommand.name).toBe("privacy-filter");
+		expect(subcommandNames(privacyFilterCommand)).toEqual(["install", "redact", "start", "status", "stop"]);
+	});
+
 	test("skill command registers with its flags", () => {
 		expect(skillCommand.name).toBe("skill");
 		expect(skillCommand.options?.project).toBeDefined();
@@ -71,7 +77,14 @@ describe("command registry", () => {
 	});
 
 	test("every group subcommand is runnable", () => {
-		for (const group of [agentsCommand, chatsCommand, contactsCommand, runtimesCommand, webhooksCommand]) {
+		for (const group of [
+			agentsCommand,
+			chatsCommand,
+			contactsCommand,
+			privacyFilterCommand,
+			runtimesCommand,
+			webhooksCommand,
+		]) {
 			for (const command of group.commands ?? []) {
 				expect(typeof command.handler).toBe("function");
 			}
@@ -96,6 +109,11 @@ describe("command registry", () => {
 			subcommand(contactsCommand, "reject"),
 			subcommand(contactsCommand, "request"),
 			subcommand(contactsCommand, "show"),
+			subcommand(privacyFilterCommand, "install"),
+			subcommand(privacyFilterCommand, "redact"),
+			subcommand(privacyFilterCommand, "start"),
+			subcommand(privacyFilterCommand, "status"),
+			subcommand(privacyFilterCommand, "stop"),
 			subcommand(runtimesCommand, "list"),
 			subcommand(runtimesCommand, "revoke"),
 			subcommand(webhooksCommand, "create"),

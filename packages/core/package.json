@@ -7,7 +7,8 @@
 		".": "./src/index.ts",
 		"./api": "./src/api.ts",
 		"./s2-chat": "./src/s2-chat.ts",
-		"./chat-offsets": "./src/chat-offsets.ts"
+		"./chat-offsets": "./src/chat-offsets.ts",
+		"./privacy-filter": "./src/privacy-filter.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",

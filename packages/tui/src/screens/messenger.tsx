@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
-import type { Agent, Chat } from "@yellobook/core";
+import { type Agent, type Chat, startPrivacyFilterDaemon, stopPrivacyFilterDaemon } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { getStoredAgentKey } from "../lib/agent-keys";
+import { privacyFilterHealthy } from "../lib/privacy-filter";
 import {
 	formatRuntimeStatus,
 	isRuntimeActive,
@@ -44,6 +45,27 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
 	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
+	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
+	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
+
+	// The privacy filter daemon is shared and externally managed (yello privacy-filter
+	// start/stop can race this TUI), so its state is polled, not tracked.
+	useEffect(() => {
+		let cancelled = false;
+		const refresh = () => {
+			privacyFilterHealthy(true)
+				.then((ok) => {
+					if (!cancelled) setPrivacyFilterOn(ok);
+				})
+				.catch(() => {});
+		};
+		refresh();
+		const interval = setInterval(refresh, 15_000);
+		return () => {
+			cancelled = true;
+			clearInterval(interval);
+		};
+	}, []);
 
 	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
 	if (unreadViewerId !== myUserId) {
@@ -265,6 +287,28 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay(null);
 				stopTeamRuntimes();
 				break;
+			case "start-privacy-filter":
+				setOverlay(null);
+				setPrivacyFilterNotice("privacy filter starting…");
+				startPrivacyFilterDaemon()
+					.then(() => {
+						setPrivacyFilterNotice(null);
+						setPrivacyFilterOn(true);
+					})
+					.catch((error: unknown) => {
+						const message = error instanceof Error ? error.message : String(error);
+						setPrivacyFilterNotice(`privacy filter: ${message.split("\n")[0]}`);
+					});
+				break;
+			case "stop-privacy-filter":
+				setOverlay(null);
+				stopPrivacyFilterDaemon()
+					.then(() => {
+						setPrivacyFilterNotice(null);
+						setPrivacyFilterOn(false);
+					})
+					.catch(() => {});
+				break;
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
@@ -409,6 +453,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
 						agentCount={agents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
+						privacyFilterRunning={privacyFilterOn}
 					/>
 				);
 			case "create-agent":
@@ -425,11 +470,13 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const chatsEmptyMessage = isAgentMode ? "No chats yet" : selectedAgent ? "No chats yet" : "Select an agent";
 
-	const bottomHint = actingAs
-		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
-		: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
-				selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
-			}`;
+	const privacyFilterHint = privacyFilterNotice ?? (privacyFilterOn ? "pii filter on" : null);
+	const bottomHint =
+		(actingAs
+			? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
+			: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
+					selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
+				}`) + (privacyFilterHint ? ` · ${privacyFilterHint}` : "");
 
 	return (
 		<box flexGrow={1} flexDirection="column">

@@ -1,0 +1,236 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	applyRedactionSpans,
+	chunkTextForDetection,
+	guardChatMessage,
+	PrivacyFilterClient,
+	type PrivacyFilterSpan,
+	redactModeModelLabels,
+	redactOutboundText,
+} from "./privacy-filter";
+
+function span(category: string, start: number, end: number, score = 0.99): PrivacyFilterSpan {
+	return { category, start, end, start_token: 0, end_token: 1, score };
+}
+
+const REDACT_ALL = {
+	email: "redact",
+	phone: "redact",
+	ssn: "redact",
+	credit_card: "redact",
+	api_key: "redact",
+} as const;
+
+describe("redactModeModelLabels", () => {
+	test("maps only redact-mode categories to model labels", () => {
+		const labels = redactModeModelLabels({ email: "redact", phone: "allow", ssn: "ask", credit_card: "deny" });
+		expect([...labels.entries()]).toEqual([["EMAIL", "email"]]);
+	});
+
+	test("ssn and credit_card fan out to identifier families", () => {
+		const labels = redactModeModelLabels({ ssn: "redact", credit_card: "redact" });
+		expect(labels.get("TAX_ID")).toBe("ssn");
+		expect(labels.get("GOVERNMENT_ID")).toBe("ssn");
+		expect(labels.get("BANK_ACCOUNT")).toBe("credit_card");
+		expect(labels.get("ROUTING_NUMBER")).toBe("credit_card");
+	});
+
+	test("api_key has no model labels; undefined modes map to nothing", () => {
+		expect(redactModeModelLabels({ api_key: "redact" }).size).toBe(0);
+		expect(redactModeModelLabels(undefined).size).toBe(0);
+	});
+});
+
+describe("applyRedactionSpans", () => {
+	test("replaces matching spans with server-style placeholders", () => {
+		const text = "mail me at a@b.co today";
+		const result = applyRedactionSpans(text, [span("EMAIL", 11, 17)], redactModeModelLabels(REDACT_ALL));
+		expect(result).toEqual({ text: "mail me at [redacted email] today", redacted: true });
+	});
+
+	test("ignores spans for categories not in redact mode", () => {
+		const text = "call 555-0100";
+		const result = applyRedactionSpans(text, [span("PHONE", 5, 13)], redactModeModelLabels({ phone: "ask" }));
+		expect(result).toEqual({ text, redacted: false });
+	});
+
+	test("span offsets are UTF-8 byte offsets", () => {
+		// "héllo → " is 11 bytes (é and → are multi-byte); the email starts at byte 11.
+		const text = "héllo → a@b.co!";
+		const result = applyRedactionSpans(text, [span("EMAIL", 11, 17)], redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("héllo → [redacted email]!");
+	});
+
+	test("skips overlapping and out-of-range spans", () => {
+		const text = "a@b.co and c@d.co";
+		const spans = [span("EMAIL", 0, 6), span("EMAIL", 3, 9), span("EMAIL", 11, 17), span("EMAIL", 11, 999)];
+		const result = applyRedactionSpans(text, spans, redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("[redacted email] and [redacted email]");
+	});
+
+	test("unsorted spans are applied in text order", () => {
+		const text = "a@b.co or 555-867-5309";
+		const spans = [span("PHONE", 10, 22), span("EMAIL", 0, 6)];
+		const result = applyRedactionSpans(text, spans, redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("[redacted email] or [redacted phone]");
+	});
+
+	test("merges same-category fragments split by a short whitespace-free gap", () => {
+		// The model often fragments one value: EMAIL spans around an unflagged "hogwarts".
+		const text = "harry.potter@hogwarts.edu";
+		const spans = [span("EMAIL", 0, 13), span("EMAIL", 21, 25)];
+		const result = applyRedactionSpans(text, spans, redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("[redacted email]");
+	});
+
+	test("does not merge distinct values separated by whitespace", () => {
+		const text = "a@b.co c@d.co";
+		const spans = [span("EMAIL", 0, 6), span("EMAIL", 7, 13)];
+		const result = applyRedactionSpans(text, spans, redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("[redacted email] [redacted email]");
+	});
+
+	test("keeps a span raw when a non-redact-mode category's server pattern claims it", () => {
+		// An SSN the model classifies as PHONE: ssn is ask-mode, so the raw value
+		// must reach the server to raise the permission request (YELLO-58).
+		const modes = { phone: "redact", ssn: "ask" } as const;
+		const text = "ssn 078-05-1120 and phone 555-867-5309";
+		const spans = [span("PHONE", 4, 15), span("PHONE", 26, 38)];
+		const result = applyRedactionSpans(text, spans, redactModeModelLabels(modes), modes);
+		expect(result.text).toBe("ssn 078-05-1120 and phone [redacted phone]");
+	});
+});
+
+describe("chunkTextForDetection", () => {
+	test("short text is a single chunk", () => {
+		expect(chunkTextForDetection("hello world")).toEqual(["hello world"]);
+	});
+
+	test("chunks partition the input exactly and respect the byte budget", () => {
+		const text = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
+		const chunks = chunkTextForDetection(text, 200);
+		expect(chunks.join("")).toBe(text);
+		const encoder = new TextEncoder();
+		for (const chunk of chunks) {
+			expect(encoder.encode(chunk).length).toBeLessThanOrEqual(200);
+		}
+	});
+
+	test("splits at whitespace, not through words", () => {
+		const text = `${"a".repeat(90)} ${"b".repeat(90)}`;
+		const chunks = chunkTextForDetection(text, 100);
+		expect(chunks.length).toBe(2);
+		expect(chunks[0]).toContain("a".repeat(90));
+		expect(chunks[1]).toBe("b".repeat(90));
+	});
+
+	test("hard-splits oversized runs at code-point boundaries", () => {
+		const text = "🙂".repeat(100); // 400 bytes of one unbroken run
+		const chunks = chunkTextForDetection(text, 100);
+		expect(chunks.join("")).toBe(text);
+		const encoder = new TextEncoder();
+		for (const chunk of chunks) {
+			expect(encoder.encode(chunk).length).toBeLessThanOrEqual(100);
+		}
+	});
+});
+
+describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pf-test-"));
+	const socketPath = join(dir, "pf.sock");
+	// Fake daemon: flags every "a@b.co" occurrence as EMAIL, byte-offset spans.
+	const server = Bun.serve({
+		unix: socketPath,
+		async fetch(req) {
+			const url = new URL(req.url);
+			if (url.pathname === "/health") return Response.json({ status: "ok" });
+			if (url.pathname === "/detect") {
+				const { text } = (await req.json()) as { text: string };
+				if (text === "") return new Response("text must not be empty", { status: 400 });
+				if (text.includes("boom")) return new Response("internal server error", { status: 500 });
+				const bytes = new TextEncoder().encode(text);
+				const needle = new TextEncoder().encode("a@b.co");
+				const spans: PrivacyFilterSpan[] = [];
+				for (let i = 0; i + needle.length <= bytes.length; i++) {
+					if (needle.every((b, j) => bytes[i + j] === b)) {
+						spans.push(span("EMAIL", i, i + needle.length));
+					}
+				}
+				return Response.json({ spans });
+			}
+			return new Response("not found", { status: 404 });
+		},
+	});
+	afterAll(() => {
+		server.stop(true);
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("health probes the socket", async () => {
+		expect(await new PrivacyFilterClient(socketPath).health()).toBe(true);
+		expect(await new PrivacyFilterClient(join(dir, "missing.sock")).health()).toBe(false);
+	});
+
+	test("redactOutboundText redacts redact-mode categories", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, "reach me at a@b.co thanks");
+		expect(result).toEqual({ text: "reach me at [redacted email] thanks", redacted: true });
+	});
+
+	test("redactOutboundText leaves non-redact modes raw without calling the daemon", async () => {
+		const client = new PrivacyFilterClient(join(dir, "missing.sock"));
+		const result = await redactOutboundText(client, { email: "ask" }, "reach me at a@b.co");
+		expect(result).toEqual({ text: "reach me at a@b.co", redacted: false });
+	});
+
+	test("redactOutboundText fails open on daemon errors", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, "boom a@b.co");
+		expect(result).toEqual({ text: "boom a@b.co", redacted: false });
+	});
+
+	test("redactOutboundText chunks long text and redacts across chunks", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const filler = "lorem ipsum dolor sit amet ".repeat(80);
+		const text = `${filler}a@b.co ${filler}a@b.co end`;
+		const result = await redactOutboundText(client, { email: "redact" }, text);
+		expect(result.redacted).toBe(true);
+		expect(result.text).not.toContain("a@b.co");
+		expect(result.text.split("[redacted email]").length - 1).toBe(2);
+	});
+
+	test("guardChatMessage redacts using the chat's modes", async () => {
+		const api = { getChatPermissions: async () => ({ modes: { email: "redact" as const } }) };
+		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+			client: new PrivacyFilterClient(socketPath),
+		});
+		expect(result).toEqual({ text: "[redacted email]", redacted: true, filterActive: true });
+	});
+
+	test("guardChatMessage passes through when the daemon is down", async () => {
+		const api = {
+			getChatPermissions: async () => {
+				throw new Error("should not be called");
+			},
+		};
+		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+			client: new PrivacyFilterClient(join(dir, "missing.sock")),
+		});
+		expect(result).toEqual({ text: "a@b.co", redacted: false, filterActive: false });
+	});
+
+	test("guardChatMessage passes through when the modes fetch fails", async () => {
+		const api = {
+			getChatPermissions: async () => {
+				throw new Error("403");
+			},
+		};
+		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+			client: new PrivacyFilterClient(socketPath),
+		});
+		expect(result).toEqual({ text: "a@b.co", redacted: false, filterActive: true });
+	});
+});

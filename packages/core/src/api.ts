@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
+import type { PiiModes } from "./privacy-filter";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
 // matching chat-offsets.ts.
@@ -248,6 +249,26 @@ export type ChatPiiReveal = {
 export type ChatPiiRevealsResponse = {
 	chatId: string;
 	reveals: ChatPiiReveal[];
+};
+
+export type ChatPermissions = {
+	chatId: string;
+	senderUserId: string;
+	recipientUserId: string;
+	modes: PiiModes;
+	policy: unknown;
+	grants: Array<{ id: string; category: string; valueHash: string; createdAt: string }>;
+	requests: Array<{
+		id: string;
+		kind: string;
+		category: string | null;
+		preview: string | null;
+		context: string | null;
+		status: string;
+		createdAt: string;
+		decidedAt: string | null;
+		expiresAt: string | null;
+	}>;
 };
 
 export type ChatMessageRecord = {
@@ -1208,6 +1229,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {
 			return request<ChatPiiRevealsResponse>(`/api/chats/${encodeURIComponent(chatId)}/permissions/reveals`, {
 				capability: "chats:read",
+			});
+		},
+
+		async getChatPermissions(chatId: string): Promise<ChatPermissions> {
+			return request<ChatPermissions>(`/api/chats/${encodeURIComponent(chatId)}/permissions`, {
+				capability: "data:request",
 			});
 		},
 

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -75,7 +75,10 @@ export async function makeUser(db: TestDb, overrides: Partial<typeof schema.user
 	return row;
 }
 
-export async function makeMember(db: TestDb, input: { organizationId: string; userId: string; role?: string }) {
+export async function makeMember(
+	db: TestDb,
+	input: { organizationId: string; userId: string; role?: string },
+) {
 	const [row] = await db
 		.insert(schema.member)
 		.values({

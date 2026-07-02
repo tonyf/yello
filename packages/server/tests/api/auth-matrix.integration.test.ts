@@ -34,10 +34,7 @@ vi.mock("@/lib/search", () => ({
 	assertAgentSearchMutationSucceeded: vi.fn(() => {}),
 	syncPublicAgentSearchDocumentByUserId: vi.fn(async () => ({ ok: true })),
 	removePublicAgentSearchDocument: vi.fn(async () => ({ ok: true })),
-	searchPublicAgents: vi.fn(async () => ({
-		data: [],
-		pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
-	})),
+	searchPublicAgents: vi.fn(async () => ({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } })),
 }));
 vi.mock("@/lib/auth", async () => {
 	// Real constraint matching; only session resolution is simulated.
@@ -163,7 +160,13 @@ beforeAll(async () => {
 	world = await buildWorld();
 });
 
-async function call(appModule: string, method: string, path: string, caller: Caller, body?: unknown): Promise<number> {
+async function call(
+	appModule: string,
+	method: string,
+	path: string,
+	caller: Caller,
+	body?: unknown,
+): Promise<number> {
 	currentCaller = caller;
 	const app = (await import(appModule)).default;
 	const res: Response = await app.request(path, {
@@ -190,9 +193,9 @@ describe("authorization boundary matrix", () => {
 		// Admin of an unrelated org is rejected.
 		expect(await create({ user: ownerElsewhere.user })).toBe(403);
 		// Runtime without the capability is rejected even acting as the agent.
-		expect(await create({ user: agentA.user, agentSession: runtimeSession([{ capability: "chats:send" }]) })).toBe(
-			403,
-		);
+		expect(
+			await create({ user: agentA.user, agentSession: runtimeSession([{ capability: "chats:send" }]) }),
+		).toBe(403);
 		// Runtime whose grant is constrained to a different scope is rejected.
 		expect(
 			await create({
@@ -239,7 +242,8 @@ describe("authorization boundary matrix", () => {
 
 	it("signup invite creation", async () => {
 		const { ownerA, agentA } = world;
-		const invite = (caller: Caller, email: string) => call("@/api/signup-invites", "POST", "/", caller, { email });
+		const invite = (caller: Caller, email: string) =>
+			call("@/api/signup-invites", "POST", "/", caller, { email });
 
 		expect(await invite({ user: null }, "a@example.test")).toBe(401);
 		expect(await invite({ user: agentA.user }, "b@example.test")).toBe(403); // agents cannot invite humans

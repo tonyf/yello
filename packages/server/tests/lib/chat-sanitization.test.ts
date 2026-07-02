@@ -47,6 +47,33 @@ describe("sanitizeChatMessageContent", () => {
 		]);
 	});
 
+	test("redacts a whole URL before nested email markers can corrupt it", async () => {
+		const result = await sanitizeChatMessageContent("Open https://example.com/?email=jane@example.com now.", [
+			"email",
+			"url",
+		]);
+
+		expect(result.sanitizedContent).toBe("Open [redacted url] now.");
+	});
+
+	test("redacts deterministic expanded taxonomy categories on the server", async () => {
+		const result = await sanitizeChatMessageContent(
+			"Name: Jane Doe lives at 123 Main St, NY 10001. Date 2026-07-02. Account number 123456789. Password=supersecret1.",
+			["person", "address", "date", "account_number", "secret"],
+		);
+
+		expect(result.sanitizedContent).toBe(
+			"[redacted person] lives at [redacted address]. Date [redacted date]. [redacted account number]. [redacted secret].",
+		);
+		expect(result.spans.map((span) => span.category)).toEqual([
+			"person",
+			"address",
+			"date",
+			"account_number",
+			"secret",
+		]);
+	});
+
 	test("leaves existing PII reference tokens untouched", async () => {
 		const content = "Use [[pii:550e8400-e29b-41d4-a716-446655440000]] for the approved value.";
 		const result = await sanitizeChatMessageContent(content);

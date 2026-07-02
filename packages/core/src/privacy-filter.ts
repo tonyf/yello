@@ -47,7 +47,7 @@ const CATEGORY_MODEL_LABELS: Record<PiiCategory, readonly string[]> = {
 	phone: ["PHONE", "private_phone"],
 	ssn: ["TAX_ID", "GOVERNMENT_ID"],
 	credit_card: ["CREDIT_CARD"],
-	api_key: ["secret"],
+	api_key: [],
 	person: ["GIVEN_NAME", "SURNAME", "private_person"],
 	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE", "private_address"],
 	date: ["private_date"],
@@ -258,13 +258,13 @@ function redactModeCategories(modes: PiiModes | undefined): PiiCategory[] {
  * split by a short gap that contains no whitespace (fragments of one value). */
 const MERGE_GAP_MAX_BYTES = 16;
 
-type ResolvedSpan = { category: PiiCategory; start: number; end: number };
+type ResolvedSpan = { category: PiiCategory; start: number; end: number; source?: "model" | "regex" };
 
 function mergeFragmentedSpans(bytes: Uint8Array, decoder: TextDecoder, spans: readonly ResolvedSpan[]): ResolvedSpan[] {
 	const merged: ResolvedSpan[] = [];
 	for (const span of spans) {
 		const last = merged[merged.length - 1];
-		if (last && last.category === span.category && span.start >= last.end) {
+		if (last && last.category === span.category && last.source === span.source && span.start >= last.end) {
 			const gap = decoder.decode(bytes.subarray(last.end, span.start));
 			if (span.start - last.end <= MERGE_GAP_MAX_BYTES && !/\s/.test(gap)) {
 				last.end = span.end;
@@ -276,24 +276,8 @@ function mergeFragmentedSpans(bytes: Uint8Array, decoder: TextDecoder, spans: re
 	return merged;
 }
 
-/**
- * Replace matching-category spans with placeholders. Span offsets are UTF-8
- * byte offsets (the daemon's contract), so splicing happens on bytes. Spans
- * whose text a non-redact-mode category's server pattern claims are kept raw
- * (see SERVER_CATEGORY_PATTERNS).
- */
-export function applyRedactionSpans(
-	text: string,
-	spans: readonly PrivacyFilterSpan[],
-	labelToCategory: ReadonlyMap<string, PiiCategory>,
-	modes?: PiiModes,
-): GuardedText {
-	const relevant = spans
-		.flatMap((span) => {
-			const category = labelToCategory.get(normalizeModelLabel(span.category));
-			return category ? [{ category, start: span.start, end: span.end }] : [];
-		})
-		.sort((a, b) => a.start - b.start);
+function applyResolvedSpans(text: string, spans: readonly ResolvedSpan[], modes?: PiiModes): GuardedText {
+	const relevant = [...spans].sort((a, b) => a.start - b.start || b.end - a.end);
 	if (relevant.length === 0) return { text, redacted: false };
 
 	const bytes = new TextEncoder().encode(text);
@@ -312,7 +296,7 @@ export function applyRedactionSpans(
 	for (const span of mergeFragmentedSpans(bytes, decoder, relevant)) {
 		if (span.start < cursor || span.end <= span.start || span.end > bytes.length) continue;
 		const spanText = decoder.decode(bytes.subarray(span.start, span.end));
-		if (keepPatterns.some((pattern) => pattern.test(spanText))) continue;
+		if (span.source !== "regex" && keepPatterns.some((pattern) => pattern.test(spanText))) continue;
 		out.push(decoder.decode(bytes.subarray(cursor, span.start)));
 		out.push(LOCAL_REDACTION_LABELS[span.category]);
 		cursor = span.end;
@@ -321,6 +305,25 @@ export function applyRedactionSpans(
 
 	out.push(decoder.decode(bytes.subarray(cursor)));
 	return { text: out.join(""), redacted };
+}
+
+/**
+ * Replace matching-category spans with placeholders. Span offsets are UTF-8
+ * byte offsets (the daemon's contract), so splicing happens on bytes. Spans
+ * whose text a non-redact-mode category's server pattern claims are kept raw
+ * (see SERVER_CATEGORY_PATTERNS).
+ */
+export function applyRedactionSpans(
+	text: string,
+	spans: readonly PrivacyFilterSpan[],
+	labelToCategory: ReadonlyMap<string, PiiCategory>,
+	modes?: PiiModes,
+): GuardedText {
+	const relevant = spans.flatMap((span) => {
+		const category = labelToCategory.get(normalizeModelLabel(span.category));
+		return category ? [{ category, start: span.start, end: span.end, source: "model" as const }] : [];
+	});
+	return applyResolvedSpans(text, relevant, modes);
 }
 
 function globalPattern(pattern: RegExp): RegExp {
@@ -354,20 +357,30 @@ function isLikelyCreditCard(candidate: string) {
  * (notably API keys, which have no model label).
  */
 export function applyRegexRedactions(text: string, modes: PiiModes | undefined): GuardedText {
-	let redactedText = text;
+	return applyResolvedSpans(text, collectRegexRedactionSpans(text, modes), modes);
+}
+
+function collectRegexRedactionSpans(text: string, modes: PiiModes | undefined): ResolvedSpan[] {
+	const encoder = new TextEncoder();
+	const byteOffset = (index: number) => encoder.encode(text.slice(0, index)).length;
+	const spans: ResolvedSpan[] = [];
 	for (const category of redactModeCategories(modes)) {
 		const categoryPattern = SERVER_CATEGORY_PATTERNS[category];
 		if (!categoryPattern) continue;
 		const pattern = globalPattern(categoryPattern);
-		if (category === "credit_card") {
-			redactedText = redactedText.replace(pattern, (candidate) =>
-				isLikelyCreditCard(candidate) ? LOCAL_REDACTION_LABELS.credit_card : candidate,
-			);
-		} else {
-			redactedText = redactedText.replace(pattern, LOCAL_REDACTION_LABELS[category]);
+		for (const match of text.matchAll(pattern)) {
+			const value = match[0];
+			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
+			const startIndex = match.index ?? 0;
+			spans.push({
+				category,
+				start: byteOffset(startIndex),
+				end: byteOffset(startIndex + value.length),
+				source: "regex",
+			});
 		}
 	}
-	return { text: redactedText, redacted: redactedText !== text };
+	return spans;
 }
 
 /**
@@ -429,29 +442,32 @@ export async function redactOutboundText(
 ): Promise<GuardedText> {
 	if (text.length === 0) return { text, redacted: false };
 	const labelToCategory = redactModeModelLabels(modes);
-	let modelResult: GuardedText = { text, redacted: false };
+	let modelSpans: ResolvedSpan[] = [];
 	if (options.modelEnabled !== false && labelToCategory.size > 0) {
 		try {
-			const results = await Promise.all(
-				chunkTextForDetection(text).map(async (chunk) => {
-					if (!chunk.trim()) return { text: chunk, redacted: false };
+			const encoder = new TextEncoder();
+			let chunkByteOffset = 0;
+			for (const chunk of chunkTextForDetection(text)) {
+				if (chunk.trim()) {
 					const spans = await client.detect(chunk);
-					return applyRedactionSpans(chunk, spans, labelToCategory, modes);
-				}),
-			);
-			modelResult = {
-				text: results.map((r) => r.text).join(""),
-				redacted: results.some((r) => r.redacted),
-			};
+					for (const span of spans) {
+						const category = labelToCategory.get(normalizeModelLabel(span.category));
+						if (!category) continue;
+						modelSpans.push({
+							category,
+							start: chunkByteOffset + span.start,
+							end: chunkByteOffset + span.end,
+							source: "model",
+						});
+					}
+				}
+				chunkByteOffset += encoder.encode(chunk).length;
+			}
 		} catch {
-			modelResult = { text, redacted: false };
+			modelSpans = [];
 		}
 	}
-	const regexResult = applyRegexRedactions(modelResult.text, modes);
-	return {
-		text: regexResult.text,
-		redacted: modelResult.redacted || regexResult.redacted,
-	};
+	return applyResolvedSpans(text, [...collectRegexRedactionSpans(text, modes), ...modelSpans], modes);
 }
 
 export type ChatPermissionsSource = {

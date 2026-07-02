@@ -6,6 +6,15 @@ const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
 const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
 const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/gi;
+const PERSON_PATTERN = /\b(?:[Nn]ame|[Pp]erson|[Cc]ontact)\s*[:=]\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b/g;
+const ADDRESS_PATTERN =
+	/\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,5}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place)\.?(?:,\s*[A-Za-z .'-]*[A-Za-z])?(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?\b/gi;
+const DATE_PATTERN =
+	/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}|(?:Jan|January|Feb|February|Mar|March|Apr|April|May|Jun|June|Jul|July|Aug|August|Sep|Sept|September|Oct|October|Nov|November|Dec|December)\.?\s+\d{1,2},?\s+\d{4})\b/gi;
+const ACCOUNT_NUMBER_PATTERN =
+	/\b(?:account|acct|routing)\s*(?:number|no\.?|#)?\s*[:#=]?\s*\d[ \d-]{5,24}\d\b/gi;
+const SECRET_PATTERN =
+	/\b(?:password|passwd|pwd|secret|token|access[_ -]?token|refresh[_ -]?token|api[_ -]?secret)\s*[:=]\s*['"]?[A-Za-z0-9_/+=:-]{8,}['"]?/gi;
 
 export const REDACTION_LABELS: Record<PiiCategory, string> = {
 	email: "[redacted email]",
@@ -27,7 +36,12 @@ const CATEGORY_PATTERNS: Partial<Record<PiiCategory, RegExp>> = {
 	ssn: SSN_PATTERN,
 	credit_card: CREDIT_CARD_PATTERN,
 	api_key: API_KEY_PATTERN,
+	person: PERSON_PATTERN,
+	address: ADDRESS_PATTERN,
+	date: DATE_PATTERN,
 	url: URL_PATTERN,
+	account_number: ACCOUNT_NUMBER_PATTERN,
+	secret: SECRET_PATTERN,
 };
 
 /** A single detected PII match. The raw `value` is never persisted; only `maskedPreview` is surfaced. */
@@ -36,6 +50,8 @@ export type PiiSpan = {
 	value: string;
 	maskedPreview: string;
 };
+
+type PiiMatch = { category: PiiCategory; value: string; start: number; end: number };
 
 export type SanitizedChatMessage = {
 	sanitizedContent: string;
@@ -50,23 +66,14 @@ export type SanitizedChatMessage = {
  * permission decision. Credit-card candidates are Luhn-checked to avoid flagging long IDs.
  */
 export function detectPiiSpans(content: string, categories: readonly PiiCategory[] = PII_CATEGORIES): PiiSpan[] {
-	const categorySet = new Set(categories);
 	const seen = new Set<string>();
 	const spans: PiiSpan[] = [];
 
-	for (const category of PII_CATEGORIES) {
-		if (!categorySet.has(category)) continue;
-		const categoryPattern = CATEGORY_PATTERNS[category];
-		if (!categoryPattern) continue;
-		const pattern = new RegExp(categoryPattern.source, categoryPattern.flags);
-		for (const match of content.matchAll(pattern)) {
-			const value = match[0];
-			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
-			const dedupeKey = `${category}:${value}`;
-			if (seen.has(dedupeKey)) continue;
-			seen.add(dedupeKey);
-			spans.push({ category, value, maskedPreview: maskPiiValue(category, value) });
-		}
+	for (const { category, value } of detectPiiMatches(content, categories)) {
+		const dedupeKey = `${category}:${value}`;
+		if (seen.has(dedupeKey)) continue;
+		seen.add(dedupeKey);
+		spans.push({ category, value, maskedPreview: maskPiiValue(category, value) });
 	}
 
 	return spans;
@@ -76,35 +83,48 @@ export async function sanitizeChatMessageContent(
 	content: string,
 	categories: readonly PiiCategory[] = PII_CATEGORIES,
 ): Promise<SanitizedChatMessage> {
-	const categorySet = new Set(categories);
-	let sanitizedContent = content;
-
-	if (categorySet.has("email")) {
-		sanitizedContent = sanitizedContent.replace(EMAIL_PATTERN, REDACTION_LABELS.email);
-	}
-	if (categorySet.has("phone")) {
-		sanitizedContent = sanitizedContent.replace(PHONE_PATTERN, REDACTION_LABELS.phone);
-	}
-	if (categorySet.has("ssn")) {
-		sanitizedContent = sanitizedContent.replace(SSN_PATTERN, REDACTION_LABELS.ssn);
-	}
-	if (categorySet.has("credit_card")) {
-		sanitizedContent = sanitizedContent.replace(CREDIT_CARD_PATTERN, (candidate) => {
-			return isLikelyCreditCard(candidate) ? REDACTION_LABELS.credit_card : candidate;
-		});
-	}
-	if (categorySet.has("api_key")) {
-		sanitizedContent = sanitizedContent.replace(API_KEY_PATTERN, REDACTION_LABELS.api_key);
-	}
-	if (categorySet.has("url")) {
-		sanitizedContent = sanitizedContent.replace(URL_PATTERN, REDACTION_LABELS.url);
-	}
+	const matches = detectPiiMatches(content, categories);
+	const sanitizedContent = applyPiiMatches(content, matches);
 
 	return {
 		sanitizedContent,
 		redactionsApplied: sanitizedContent !== content,
 		spans: detectPiiSpans(content, categories),
 	};
+}
+
+function detectPiiMatches(content: string, categories: readonly PiiCategory[]): PiiMatch[] {
+	const categorySet = new Set(categories);
+	const matches: PiiMatch[] = [];
+
+	for (const category of PII_CATEGORIES) {
+		if (!categorySet.has(category)) continue;
+		const categoryPattern = CATEGORY_PATTERNS[category];
+		if (!categoryPattern) continue;
+		const pattern = new RegExp(categoryPattern.source, categoryPattern.flags);
+		for (const match of content.matchAll(pattern)) {
+			const value = match[0];
+			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
+			const start = match.index ?? 0;
+			matches.push({ category, value, start, end: start + value.length });
+		}
+	}
+
+	return matches;
+}
+
+function applyPiiMatches(content: string, matches: readonly PiiMatch[]): string {
+	const sorted = [...matches].sort((a, b) => a.start - b.start || b.end - a.end);
+	const out: string[] = [];
+	let cursor = 0;
+	for (const match of sorted) {
+		if (match.start < cursor || match.end <= match.start || match.end > content.length) continue;
+		out.push(content.slice(cursor, match.start));
+		out.push(REDACTION_LABELS[match.category]);
+		cursor = match.end;
+	}
+	out.push(content.slice(cursor));
+	return out.join("");
 }
 
 /** Produce a masked, non-reversible preview suitable for showing a human reviewer. */

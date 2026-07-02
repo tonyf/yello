@@ -29,7 +29,7 @@ export async function privacyFilterHealthy(force = false): Promise<boolean> {
 }
 
 const MODES_TTL_MS = 60_000;
-const modesCache = new Map<string, { at: number; modes: PiiModes | undefined }>();
+const modesCache = new Map<string, { at: number; modes: PiiModes }>();
 
 function modesCacheKey(chatId: string, senderUserId: string) {
 	return `${chatId}\0${senderUserId}`;
@@ -55,10 +55,8 @@ async function chatPiiModes(
 	const key = modesCacheKey(chatId, senderUserId);
 	const cached = modesCache.get(key);
 	if (cached && Date.now() - cached.at < MODES_TTL_MS) return cached.modes;
-	const modes = await api
-		.getChatPermissions(chatId)
-		.then((result) => result.modes ?? undefined)
-		.catch(() => undefined);
+	const modes = await api.getChatPermissions(chatId).then((result) => result.modes ?? undefined);
+	if (!modes) return undefined;
 	modesCache.set(key, { at: Date.now(), modes });
 	return modes;
 }
@@ -75,7 +73,7 @@ export async function guardTuiMessage(
 	senderUserId: string,
 	content: string,
 ): Promise<GuardedChatMessage> {
-	const modes = await chatPiiModes(api, chatId, senderUserId);
+	const modes = await chatPiiModes(api, chatId, senderUserId).catch(() => undefined);
 	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
 	const modelActive = await privacyFilterHealthy();
 	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });

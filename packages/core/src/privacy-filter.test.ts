@@ -48,6 +48,7 @@ describe("redactModeModelLabels", () => {
 		const labels = redactModeModelLabels({ account_number: "redact", secret: "redact", api_key: "redact" });
 		expect(labels.get("account_number")).toBe("account_number");
 		expect(labels.get("secret")).toBe("secret");
+		expect(redactModeModelLabels({ api_key: "redact" }).has("secret")).toBe(false);
 		expect(redactModeModelLabels(undefined).size).toBe(0);
 	});
 });
@@ -250,6 +251,14 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		expect(result).toEqual({ text: "boom [redacted email]", redacted: true });
 	});
 
+	test("redactOutboundText applies regex against original text after partial model spans", async () => {
+		const client = {
+			detect: async () => [span("PHONE", 5, 12)],
+		} as unknown as PrivacyFilterClient;
+		const result = await redactOutboundText(client, { phone: "redact" }, "call 555-867-5309");
+		expect(result).toEqual({ text: "call [redacted phone]", redacted: true });
+	});
+
 	test("redactOutboundText chunks long text and redacts across chunks", async () => {
 		const client = new PrivacyFilterClient(socketPath);
 		const filler = "lorem ipsum dolor sit amet ".repeat(80);
@@ -258,6 +267,23 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		expect(result.redacted).toBe(true);
 		expect(result.text).not.toContain("a@b.co");
 		expect(result.text.split("[redacted email]").length - 1).toBe(2);
+	});
+
+	test("redactOutboundText processes model chunks sequentially", async () => {
+		let active = 0;
+		let maxActive = 0;
+		const client = {
+			detect: async () => {
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				await Bun.sleep(1);
+				active -= 1;
+				return [];
+			},
+		} as unknown as PrivacyFilterClient;
+		const text = `${"x".repeat(1600)} ${"y".repeat(1600)} ${"z".repeat(1600)}`;
+		await redactOutboundText(client, { email: "redact" }, text);
+		expect(maxActive).toBe(1);
 	});
 
 	test("guardChatMessage redacts using the chat's modes", async () => {

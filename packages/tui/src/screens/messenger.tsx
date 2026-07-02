@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
-import { type Agent, type Chat, startPrivacyFilterDaemon, stopPrivacyFilterDaemon } from "@yellobook/core";
+import { type Agent, type Chat, getPrivacyFilterStatus, startPrivacyFilterDaemon, stopPrivacyFilterDaemon } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
@@ -46,6 +46,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
 	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
 	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
+	const [privacyFilterProcessRunning, setPrivacyFilterProcessRunning] = useState(false);
 	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
 
 	// The privacy filter daemon is shared and externally managed (yello privacy-filter
@@ -53,9 +54,11 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	useEffect(() => {
 		let cancelled = false;
 		const refresh = () => {
-			privacyFilterHealthy(true)
-				.then((ok) => {
-					if (!cancelled) setPrivacyFilterOn(ok);
+			getPrivacyFilterStatus()
+				.then((status) => {
+					if (cancelled) return;
+					setPrivacyFilterOn(status.healthy);
+					setPrivacyFilterProcessRunning(status.pidAlive && status.pidMatchesState);
 				})
 				.catch(() => {});
 		};
@@ -295,6 +298,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						await privacyFilterHealthy(true);
 						setPrivacyFilterNotice(null);
 						setPrivacyFilterOn(true);
+						setPrivacyFilterProcessRunning(true);
 					})
 					.catch((error: unknown) => {
 						const message = error instanceof Error ? error.message : String(error);
@@ -307,6 +311,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					.then(() => {
 						setPrivacyFilterNotice(null);
 						setPrivacyFilterOn(false);
+						setPrivacyFilterProcessRunning(false);
 					})
 					.catch(() => {});
 				break;
@@ -454,7 +459,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
 						agentCount={agents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
-						privacyFilterRunning={privacyFilterOn}
+						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>
 				);
 			case "create-agent":

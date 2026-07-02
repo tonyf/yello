@@ -37,6 +37,7 @@ const DEFAULT_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"data:request",
 ] as const;
 
 /** Shell commands that credential a headless agent and teach it the CLI. */

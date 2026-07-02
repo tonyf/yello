@@ -32,6 +32,22 @@ describe("contact policy", () => {
 		expect(JSON.parse(serializeContactPolicy(policy))).toEqual(policy);
 	});
 
+	test("expands legacy default category sets to the current taxonomy", () => {
+		const policy = normalizeContactPolicy({
+			version: 1,
+			rules: {
+				communication: {
+					pii: {
+						mode: "redact",
+						categories: ["email", "ssn", "phone", "credit_card", "api_key"],
+					},
+				},
+			},
+		});
+
+		expect(policy.rules.communication?.pii?.categories).toEqual([...PII_CATEGORIES]);
+	});
+
 	test("normalizes natural-language review instructions", () => {
 		const policy = normalizeContactPolicy({
 			version: 1,

@@ -30,7 +30,7 @@ export function CommandPalette({
 	selectedAgentRuntimeStatus,
 	agentCount,
 	hasRunningRuntimes,
-	privacyFilterRunning,
+	privacyFilterProcessRunning,
 }: {
 	onSelect: (command: string) => void;
 	onClose: () => void;
@@ -39,7 +39,7 @@ export function CommandPalette({
 	selectedAgentRuntimeStatus?: string | null;
 	agentCount: number;
 	hasRunningRuntimes: boolean;
-	privacyFilterRunning: boolean;
+	privacyFilterProcessRunning: boolean;
 }) {
 	useKeyboard((key) => {
 		if (key.name === "escape") onClose();
@@ -67,7 +67,7 @@ export function CommandPalette({
 			cmds = cmds.filter((c) => c.value !== "stop-team");
 		}
 
-		cmds = cmds.filter((c) => c.value !== (privacyFilterRunning ? "start-privacy-filter" : "stop-privacy-filter"));
+		cmds = cmds.filter((c) => c.value !== (privacyFilterProcessRunning ? "start-privacy-filter" : "stop-privacy-filter"));
 
 		return cmds;
 	}, [
@@ -75,7 +75,7 @@ export function CommandPalette({
 		hasRunningRuntimes,
 		hasSelectedAgent,
 		isActingAsAgent,
-		privacyFilterRunning,
+		privacyFilterProcessRunning,
 		selectedAgentRuntimeStatus,
 	]);
 

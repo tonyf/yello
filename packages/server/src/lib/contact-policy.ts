@@ -16,6 +16,8 @@ export const PII_CATEGORIES = [
 
 export type PiiCategory = (typeof PII_CATEGORIES)[number];
 
+const LEGACY_V1_PII_CATEGORIES = ["email", "ssn", "phone", "credit_card", "api_key"] as const;
+
 /**
  * How an outbound PII value is handled:
  * - `allow`  — sent unredacted
@@ -79,6 +81,22 @@ function normalizePiiCategoryModes(value: unknown): PiiCategoryModes | undefined
 	return Object.keys(modes).length > 0 ? modes : undefined;
 }
 
+function normalizePiiCategories(value: unknown): PiiCategory[] | undefined {
+	if (!Array.isArray(value)) return DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
+	const categories = Array.from(
+		new Set(value.filter((category): category is PiiCategory => piiCategorySet.has(String(category)))),
+	);
+	if (categories.length === 0) return categories;
+
+	const categorySet = new Set(categories);
+	const hasEveryLegacyCategory = LEGACY_V1_PII_CATEGORIES.every((category) => categorySet.has(category));
+	const hasExpandedCategory = PII_CATEGORIES.some(
+		(category) => !LEGACY_V1_PII_CATEGORIES.includes(category as (typeof LEGACY_V1_PII_CATEGORIES)[number]) && categorySet.has(category),
+	);
+
+	return hasEveryLegacyCategory && !hasExpandedCategory ? [...PII_CATEGORIES] : categories;
+}
+
 export function parseContactPolicy(value: string | null | undefined): ContactPolicy {
 	if (!value) {
 		return DEFAULT_CONTACT_POLICY;
@@ -108,13 +126,7 @@ export function normalizeContactPolicy(value: unknown): ContactPolicy {
 	const communicationRules: NonNullable<ContactPolicy["rules"]["communication"]> = {};
 
 	if (pii) {
-		const categories = Array.isArray(pii.categories)
-			? Array.from(
-					new Set(
-						pii.categories.filter((category): category is PiiCategory => piiCategorySet.has(String(category))),
-					),
-				)
-			: DEFAULT_CONTACT_POLICY.rules.communication?.pii?.categories;
+		const categories = normalizePiiCategories(pii.categories);
 
 		const modes = normalizePiiCategoryModes(pii.modes);
 

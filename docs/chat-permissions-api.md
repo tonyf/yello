@@ -75,7 +75,7 @@ Response:
 Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need the same `chats:read` capability context used by chat reads: the chat organization plus the runtime's chat communication scope. Non-participants can call it only if they are an org admin for either participant's org.
 
 Response includes one entry per grant row in the chat, both directions. `value` is the decrypted grant value when the grant is active and has an encrypted value; otherwise it is `null`. The encrypted reveal value is persisted only once the message is durable: after the backend successfully appends the server-side send, or at signature issuance for the direct-append flow because that signed record can be appended to S2 later without another server callback. Rejected sends and failed backend appends do not make the value revealable.
-`yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens.
+`yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens. The web app refetches reveals when a revocation control event arrives on the chat stream or when a message introduces an unknown grant token; it keeps only a 60s missed-event safety poll, not fast polling.
 
 ```json
 {

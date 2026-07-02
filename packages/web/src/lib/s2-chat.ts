@@ -252,9 +252,13 @@ export function controlSignalQueryKeys(signal: ChatControlSignal): unknown[][] {
 			return [["chats", "rejections", signal.chatId]];
 		case "permission.request.created":
 		case "permission.request.decided":
-		case "permission.grant.revoked":
 		case "policy.updated":
 			return [["chats", "permissions", signal.chatId]];
+		case "permission.grant.revoked":
+			return [
+				["chats", "permissions", signal.chatId],
+				["chats", "piiReveals", signal.chatId],
+			];
 	}
 }
 

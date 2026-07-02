@@ -749,6 +749,7 @@ export class ChatSendError extends Error {
 }
 
 export function useSendChatMessage(chatId: string) {
+	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
@@ -767,6 +768,9 @@ export function useSendChatMessage(chatId: string) {
 				});
 			}
 			return res.json() as Promise<SendChatMessageResult>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
 		},
 	});
 }
@@ -836,7 +840,8 @@ export function useChatPiiReveals(chatId: string | undefined) {
 			return res.json();
 		},
 		enabled: !!chatId,
-		refetchInterval: 5_000,
+		// Chat control events and unknown-token refetches are the primary signals; this poll is only a missed-event safety net.
+		refetchInterval: 60_000,
 	});
 }
 

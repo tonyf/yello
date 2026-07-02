@@ -10,10 +10,21 @@ function renderWithTooltips(ui: ReactElement) {
 	return render(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-function renderWithReveals(ui: ReactElement, value: ChatRevealsContextValue) {
+type TestChatRevealsContextValue = Omit<ChatRevealsContextValue, "missingIds" | "reportUnknownGrantId"> &
+	Partial<Pick<ChatRevealsContextValue, "missingIds" | "reportUnknownGrantId">>;
+
+function renderWithReveals(ui: ReactElement, value: TestChatRevealsContextValue) {
 	return render(
 		<TooltipProvider>
-			<ChatRevealsContext.Provider value={value}>{ui}</ChatRevealsContext.Provider>
+			<ChatRevealsContext.Provider
+				value={{
+					missingIds: new Set(),
+					reportUnknownGrantId: () => {},
+					...value,
+				}}
+			>
+				{ui}
+			</ChatRevealsContext.Provider>
 		</TooltipProvider>,
 	);
 }
@@ -131,12 +142,12 @@ describe("RedactedText", () => {
 		expect(screen.getByText("Email revoked")).toBeInTheDocument();
 	});
 
-	test("renders unknown ready granted PII values as revoked", () => {
+	test("renders confirmed-missing granted PII values as revoked", () => {
 		renderWithReveals(
 			<p>
 				<RedactedText text={`email [[pii:${UNKNOWN_GRANT_ID}]]`} />
 			</p>,
-			{ status: "ready", byId: new Map() },
+			{ status: "ready", byId: new Map(), missingIds: new Set([UNKNOWN_GRANT_ID]) },
 		);
 		expect(screen.getByText("Revoked")).toBeInTheDocument();
 	});

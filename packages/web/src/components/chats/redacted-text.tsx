@@ -1,5 +1,5 @@
 import { EyeOffIcon, ShieldCheckIcon } from "lucide-react";
-import { Fragment, useMemo } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { useChatReveals } from "@/components/chats/chat-reveals-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -159,21 +159,32 @@ function RedactionChip({ segment }: { segment: RedactionTokenSegment }) {
 	);
 }
 
+function SharedInfoChip() {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
+					<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-70" />
+					Shared info
+				</span>
+			</TooltipTrigger>
+			<TooltipContent>Loading shared info</TooltipContent>
+		</Tooltip>
+	);
+}
+
 function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 	const reveals = useChatReveals();
 	const reveal = reveals.byId.get(segment.grantId);
+	const shouldReportUnknown =
+		reveals.status === "ready" && reveal === undefined && !reveals.missingIds.has(segment.grantId);
+
+	useEffect(() => {
+		if (shouldReportUnknown) reveals.reportUnknownGrantId(segment.grantId);
+	}, [segment.grantId, shouldReportUnknown, reveals.reportUnknownGrantId]);
+
 	if (reveals.status === "loading") {
-		return (
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
-						<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-70" />
-						Shared info
-					</span>
-				</TooltipTrigger>
-				<TooltipContent>Loading shared info</TooltipContent>
-			</Tooltip>
-		);
+		return <SharedInfoChip />;
 	}
 
 	if (reveal && reveal.value !== null) {
@@ -189,6 +200,8 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 			</Tooltip>
 		);
 	}
+
+	if (shouldReportUnknown) return <SharedInfoChip />;
 
 	const label = reveal ? `${GRANT_CATEGORY_LABELS[reveal.category] ?? "Value"} revoked` : "Revoked";
 	return (

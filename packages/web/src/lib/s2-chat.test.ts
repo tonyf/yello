@@ -198,13 +198,15 @@ describe("controlSignalQueryKeys", () => {
 	});
 
 	test("permission and policy events invalidate the chat's permissions queries", () => {
-		for (const event of [
-			"permission.request.created",
-			"permission.request.decided",
-			"permission.grant.revoked",
-			"policy.updated",
-		] as const) {
+		for (const event of ["permission.request.created", "permission.request.decided", "policy.updated"] as const) {
 			expect(controlSignalQueryKeys({ ...signal, event })).toEqual([["chats", "permissions", "chat-1"]]);
 		}
+	});
+
+	test("grant revocation events invalidate permissions and reveal values", () => {
+		expect(controlSignalQueryKeys({ ...signal, event: "permission.grant.revoked" })).toEqual([
+			["chats", "permissions", "chat-1"],
+			["chats", "piiReveals", "chat-1"],
+		]);
 	});
 });

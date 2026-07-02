@@ -3,7 +3,7 @@
 	"private": true,
 	"scripts": {
 		"dev": "bun run dev:web",
-		"dev:web": "portless --script dev:web",
+		"dev:web": "bun run scripts/dev-stack.ts dev:web",
 		"dev:docker": "docker compose up --build",
 		"dev:docker:detached": "docker compose up --build -d",
 		"dev:docker:down": "docker compose down",
@@ -35,7 +35,7 @@
 		"dotenv": "^17.4.2",
 		"pg": "^8.21.0",
 		"pglite-server": "^0.1.5",
-		"portless": "^0.13.1",
+		"portless": "^0.15.1",
 		"redis-memory-server": "^0.16.1",
 		"typescript": "^5.9.3"
 	},

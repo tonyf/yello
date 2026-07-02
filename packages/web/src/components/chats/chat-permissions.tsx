@@ -1,0 +1,583 @@
+import { CheckIcon, ClockIcon, LoaderIcon, ShieldAlertIcon, ShieldCheckIcon, TrashIcon, XIcon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import type { Chat, ChatPermissionRequest, ChatShareGrant, PiiCategory, PiiMode } from "@/components/agents/types";
+import { PII_CATEGORIES } from "@/components/agents/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
+import {
+	useAgents,
+	useApprovePermissionRequest,
+	useChatPermissions,
+	useDenyPermissionRequest,
+	useRevokeChatGrant,
+	useSetChatPolicy,
+} from "@/lib/queries";
+import { cn } from "@/lib/utils";
+
+const CATEGORY_LABELS: Record<PiiCategory, string> = {
+	email: "Email",
+	ssn: "SSN",
+	phone: "Phone",
+	credit_card: "Credit card",
+	api_key: "API key",
+};
+
+const MODE_LABELS: Record<PiiMode, string> = {
+	allow: "Allow",
+	ask: "Ask each time",
+	deny: "Never share",
+	redact: "Redact",
+};
+
+const MODE_HINTS: Record<PiiMode, string> = {
+	allow: "Sent unredacted",
+	ask: "Blocks until you approve the value",
+	deny: "Send fails; never shareable",
+	redact: "Silently stripped, message still sends",
+};
+
+/**
+ * Shared controller for a chat's PII sharing permissions. Resolves which participant the current user
+ * manages (their own identity or one of their org's agents — the "sender"), loads that sender's
+ * outbound modes/grants/requests, and owns the review-dialog open state so the header button and the
+ * review banner drive the same dialog. Call once per `ChatDetailPanel`, before any early return.
+ */
+export function useChatPermissionsController({
+	chat,
+	currentUserId,
+}: {
+	chat: Chat | undefined;
+	currentUserId: string | null;
+}) {
+	const orgId = chat?.organizationId;
+	const { data: activeOrg } = authClient.useActiveOrganization();
+	const { data: agents = [] } = useAgents(orgId);
+	const [open, setOpen] = useState(false);
+	const [senderUserId, setSenderUserId] = useState<string | null>(null);
+
+	const isAdmin = useMemo(() => {
+		const member = activeOrg?.members?.find((m) => m.userId === currentUserId);
+		return member?.role === "owner" || member?.role === "admin";
+	}, [activeOrg, currentUserId]);
+
+	// Senders the current user can manage: their own identity plus any agent owned by their org that
+	// participates in this chat. Never the external participant (the endpoint would 403).
+	const candidates = useMemo(() => {
+		if (!chat) return [];
+		const owned = new Set<string>(agents.map((a) => a.userId));
+		if (currentUserId) owned.add(currentUserId);
+		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
+	}, [chat, agents, currentUserId]);
+
+	useEffect(() => {
+		if (candidates.length === 0) {
+			if (senderUserId !== null) setSenderUserId(null);
+			return;
+		}
+		if (!senderUserId || !candidates.includes(senderUserId)) {
+			setSenderUserId(candidates[0] ?? null);
+		}
+	}, [candidates, senderUserId]);
+
+	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
+	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
+	const canView = !!senderUserId && (isAdmin || senderUserId === currentUserId);
+	const { data: permissions } = useChatPermissions(chat?.id, senderUserId ?? undefined, canView);
+
+	const pendingRequests = useMemo(
+		() => permissions?.requests.filter((r) => r.status === "pending") ?? [],
+		[permissions],
+	);
+
+	return {
+		chat,
+		available: candidates.length > 0,
+		candidates,
+		senderUserId,
+		setSenderUserId,
+		isAdmin,
+		canView,
+		permissions,
+		pendingCount: pendingRequests.length,
+		open,
+		setOpen,
+	};
+}
+
+export type ChatPermissionsController = ReturnType<typeof useChatPermissionsController>;
+
+/** Shield icon button for the chat header; badges the pending-request count. */
+export function ChatPermissionsButton({ controller }: { controller: ChatPermissionsController }) {
+	if (!controller.available) return null;
+	const { pendingCount } = controller;
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label="Sharing permissions"
+					className="relative"
+					onClick={() => controller.setOpen(true)}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					{pendingCount > 0 ? (
+						<ShieldAlertIcon data-icon="inline-start" />
+					) : (
+						<ShieldCheckIcon data-icon="inline-start" />
+					)}
+					{pendingCount > 0 && (
+						<Badge
+							className="absolute -top-1 -right-1 size-4 justify-center rounded-full p-0 text-[10px] leading-none"
+							variant="destructive"
+						>
+							{pendingCount > 9 ? "9+" : pendingCount}
+						</Badge>
+					)}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>
+				{pendingCount > 0
+					? `${pendingCount} sharing request${pendingCount === 1 ? "" : "s"} to review`
+					: "Sharing permissions"}
+			</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/** Review prompt shown below the chat header when requests are awaiting the owner's decision. */
+export function ChatPermissionsBanner({ controller }: { controller: ChatPermissionsController }) {
+	if (!controller.available || controller.pendingCount === 0) return null;
+	const { pendingCount } = controller;
+	return (
+		<div className="shrink-0 border-b bg-background px-4 py-2">
+			<Alert className="flex items-center gap-3">
+				<ShieldAlertIcon />
+				<div className="flex-1">
+					<AlertTitle>
+						{pendingCount} sharing request{pendingCount === 1 ? "" : "s"} need{pendingCount === 1 ? "s" : ""} your
+						review
+					</AlertTitle>
+					<AlertDescription>An agent wants to share sensitive data in this chat.</AlertDescription>
+				</div>
+				<Button onClick={() => controller.setOpen(true)} size="sm" type="button">
+					Review
+				</Button>
+			</Alert>
+		</div>
+	);
+}
+
+/** The permissions dialog: requests, per-category policy, and active grants. Rendered once per chat. */
+export function ChatPermissionsDialog({ controller }: { controller: ChatPermissionsController }) {
+	const { chat, permissions, senderUserId, isAdmin, candidates } = controller;
+	if (!chat || !controller.available) return null;
+
+	const recipientName = permissions ? participantName(chat, permissions.recipientUserId) : null;
+
+	return (
+		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
+			<DialogContent className="sm:max-w-lg">
+				<DialogHeader>
+					<DialogTitle>Sharing permissions</DialogTitle>
+					<DialogDescription>
+						Control which sensitive values{" "}
+						<span className="font-medium text-foreground">
+							{senderUserId ? participantName(chat, senderUserId) : "this sender"}
+						</span>{" "}
+						may send{recipientName ? ` to ${recipientName}` : ""}.
+					</DialogDescription>
+				</DialogHeader>
+
+				{candidates.length > 1 && senderUserId && (
+					<div className="flex items-center gap-2">
+						<span className="text-sm text-muted-foreground">Sender</span>
+						<Select value={senderUserId} onValueChange={controller.setSenderUserId}>
+							<SelectTrigger className="flex-1">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{candidates.map((id) => (
+									<SelectItem key={id} value={id}>
+										{participantName(chat, id)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				)}
+
+				{!controller.canView ? (
+					<p className="py-6 text-center text-sm text-muted-foreground">
+						Only the account owner or an admin can review sharing permissions.
+					</p>
+				) : !permissions ? (
+					<div className="flex justify-center py-8">
+						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
+					</div>
+				) : (
+					<Tabs defaultValue="requests">
+						<TabsList className="w-full">
+							<TabsTrigger className="flex-1 gap-1.5" value="requests">
+								Requests
+								{controller.pendingCount > 0 && (
+									<Badge className="text-[10px]" variant="secondary">
+										{controller.pendingCount}
+									</Badge>
+								)}
+							</TabsTrigger>
+							<TabsTrigger className="flex-1" value="policy">
+								Policy
+							</TabsTrigger>
+							<TabsTrigger className="flex-1 gap-1.5" value="grants">
+								Grants
+								{permissions.grants.length > 0 && (
+									<Badge className="text-[10px]" variant="secondary">
+										{permissions.grants.length}
+									</Badge>
+								)}
+							</TabsTrigger>
+						</TabsList>
+
+						<TabsContent value="requests">
+							<RequestsTab
+								chatId={chat.id}
+								senderUserId={senderUserId}
+								canManage={isAdmin}
+								requests={permissions.requests}
+							/>
+						</TabsContent>
+						<TabsContent value="policy">
+							<PolicyTab
+								key={senderUserId ?? ""}
+								chatId={chat.id}
+								senderUserId={senderUserId}
+								canManage={isAdmin}
+								modes={permissions.modes}
+							/>
+						</TabsContent>
+						<TabsContent value="grants">
+							<GrantsTab
+								chatId={chat.id}
+								senderUserId={senderUserId}
+								canManage={isAdmin}
+								grants={permissions.grants}
+							/>
+						</TabsContent>
+					</Tabs>
+				)}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+function RequestsTab({
+	chatId,
+	senderUserId,
+	canManage,
+	requests,
+}: {
+	chatId: string;
+	senderUserId: string | null;
+	canManage: boolean;
+	requests: ChatPermissionRequest[];
+}) {
+	const approve = useApprovePermissionRequest(chatId, senderUserId ?? undefined);
+	const deny = useDenyPermissionRequest(chatId, senderUserId ?? undefined);
+	const pending = requests.filter((r) => r.status === "pending");
+	const past = requests.filter((r) => r.status !== "pending");
+
+	async function handleApprove(id: string) {
+		try {
+			await approve.mutateAsync(id);
+			toast.success("Sharing approved");
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Failed to approve request");
+		}
+	}
+	async function handleDeny(id: string) {
+		try {
+			await deny.mutateAsync(id);
+			toast.success("Sharing denied");
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Failed to deny request");
+		}
+	}
+
+	if (requests.length === 0) {
+		return <EmptyState icon={<ShieldCheckIcon />} text="No sharing requests." />;
+	}
+
+	return (
+		<div className="flex max-h-96 flex-col gap-3 overflow-y-auto py-2">
+			{pending.map((req) => {
+				const approving = approve.isPending && approve.variables === req.id;
+				const denying = deny.isPending && deny.variables === req.id;
+				const busy = approving || denying;
+				return (
+					<div className="flex flex-col gap-2 rounded-lg border p-3" key={req.id}>
+						<div className="flex items-center gap-2">
+							<Badge variant="outline">{CATEGORY_LABELS[req.category]}</Badge>
+							<code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{req.preview}</code>
+							{req.expiresAt && (
+								<span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+									<ClockIcon className="size-3" />
+									expires {formatRelative(req.expiresAt)}
+								</span>
+							)}
+						</div>
+						<p className="text-sm text-muted-foreground">
+							{req.context ? req.context : <span className="italic">No context provided.</span>}
+						</p>
+						<div className="flex justify-end gap-2">
+							{canManage ? (
+								<>
+									<Button
+										disabled={busy}
+										onClick={() => void handleDeny(req.id)}
+										size="sm"
+										type="button"
+										variant="outline"
+									>
+										{denying ? <LoaderIcon className="animate-spin" /> : <XIcon />}
+										Deny
+									</Button>
+									<Button disabled={busy} onClick={() => void handleApprove(req.id)} size="sm" type="button">
+										{approving ? <LoaderIcon className="animate-spin" /> : <CheckIcon />}
+										Approve
+									</Button>
+								</>
+							) : (
+								<span className="text-xs text-muted-foreground">Only the account owner can decide.</span>
+							)}
+						</div>
+					</div>
+				);
+			})}
+			{past.length > 0 && (
+				<div className="flex flex-col gap-1.5 pt-1">
+					<span className="px-1 text-xs font-medium text-muted-foreground">Past</span>
+					{past.map((req) => (
+						<div className="flex items-center gap-2 rounded-md px-1 py-1 text-sm" key={req.id}>
+							<Badge className="text-xs" variant="outline">
+								{CATEGORY_LABELS[req.category]}
+							</Badge>
+							<code className="truncate font-mono text-xs text-muted-foreground">{req.preview}</code>
+							<span className="ml-auto">
+								{req.status === "approved" ? (
+									<Badge className="text-xs" variant="default">
+										<CheckIcon className="size-3" />
+										Approved
+									</Badge>
+								) : (
+									<Badge className="text-xs" variant="destructive">
+										<XIcon className="size-3" />
+										Denied
+									</Badge>
+								)}
+							</span>
+						</div>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function PolicyTab({
+	chatId,
+	senderUserId,
+	canManage,
+	modes,
+}: {
+	chatId: string;
+	senderUserId: string | null;
+	canManage: boolean;
+	modes: Record<PiiCategory, PiiMode>;
+}) {
+	const setPolicy = useSetChatPolicy(chatId);
+	const [draft, setDraft] = useState<Record<PiiCategory, PiiMode>>(modes);
+	const dirty = PII_CATEGORIES.some((c) => draft[c] !== modes[c]);
+
+	async function handleSave() {
+		if (!senderUserId) return;
+		try {
+			await setPolicy.mutateAsync({ senderUserId, pii: draft });
+			toast.success("Sharing policy updated");
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Failed to update policy");
+		}
+	}
+
+	return (
+		<div className="flex flex-col gap-3 py-2">
+			<div className="flex flex-col divide-y rounded-lg border">
+				{PII_CATEGORIES.map((category) => (
+					<div className="flex items-center gap-3 p-3" key={category}>
+						<div className="flex-1">
+							<div className="text-sm font-medium">{CATEGORY_LABELS[category]}</div>
+							<div className="text-xs text-muted-foreground">{MODE_HINTS[draft[category]]}</div>
+						</div>
+						<Select
+							disabled={!canManage}
+							onValueChange={(v) => setDraft((prev) => ({ ...prev, [category]: v as PiiMode }))}
+							value={draft[category]}
+						>
+							<SelectTrigger className="w-40">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								{(Object.keys(MODE_LABELS) as PiiMode[]).map((mode) => (
+									<SelectItem key={mode} value={mode}>
+										{MODE_LABELS[mode]}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				))}
+			</div>
+			{canManage ? (
+				<Button
+					className="self-end"
+					disabled={!dirty || setPolicy.isPending}
+					onClick={() => void handleSave()}
+					size="sm"
+					type="button"
+				>
+					{setPolicy.isPending && <LoaderIcon className="animate-spin" />}
+					Save policy
+				</Button>
+			) : (
+				<span className="self-end text-xs text-muted-foreground">Only the account owner can edit the policy.</span>
+			)}
+		</div>
+	);
+}
+
+function GrantsTab({
+	chatId,
+	senderUserId,
+	canManage,
+	grants,
+}: {
+	chatId: string;
+	senderUserId: string | null;
+	canManage: boolean;
+	grants: ChatShareGrant[];
+}) {
+	const revoke = useRevokeChatGrant(chatId, senderUserId ?? undefined);
+	const [toRevoke, setToRevoke] = useState<ChatShareGrant | null>(null);
+
+	async function handleRevoke() {
+		if (!toRevoke) return;
+		try {
+			await revoke.mutateAsync(toRevoke.id);
+			toast.success("Grant revoked");
+			setToRevoke(null);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Failed to revoke grant");
+		}
+	}
+
+	if (grants.length === 0) {
+		return <EmptyState icon={<ShieldCheckIcon />} text="No active grants. Approved values appear here." />;
+	}
+
+	return (
+		<>
+			<div className="flex max-h-96 flex-col gap-2 overflow-y-auto py-2">
+				{grants.map((grant) => (
+					<div className="flex items-center gap-2 rounded-lg border p-3" key={grant.id}>
+						<Badge variant="outline">{CATEGORY_LABELS[grant.category]}</Badge>
+						<code className="truncate font-mono text-xs text-muted-foreground" title={grant.valueHash}>
+							{grant.valueHash.slice(0, 12)}…
+						</code>
+						<span className="ml-auto text-xs text-muted-foreground">{formatRelative(grant.createdAt)}</span>
+						{canManage && (
+							<Button
+								aria-label="Revoke grant"
+								onClick={() => setToRevoke(grant)}
+								size="icon-sm"
+								type="button"
+								variant="ghost"
+							>
+								<TrashIcon data-icon="inline-start" />
+							</Button>
+						)}
+					</div>
+				))}
+			</div>
+			<AlertDialog open={!!toRevoke} onOpenChange={(o) => !o && !revoke.isPending && setToRevoke(null)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Revoke this grant?</AlertDialogTitle>
+						<AlertDialogDescription>
+							The sender will need approval again before it can share this value.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={revoke.isPending}>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							disabled={revoke.isPending}
+							onClick={(e) => {
+								e.preventDefault();
+								void handleRevoke();
+							}}
+							variant="destructive"
+						>
+							{revoke.isPending ? "Revoking" : "Revoke"}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</>
+	);
+}
+
+function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
+	return (
+		<div className="flex flex-col items-center gap-2 py-10 text-center">
+			<div className={cn("flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground")}>
+				{icon}
+			</div>
+			<p className="text-sm text-muted-foreground">{text}</p>
+		</div>
+	);
+}
+
+function participantName(chat: Chat, userId: string) {
+	if (chat.userAId === userId) return chat.userAName;
+	if (chat.userBId === userId) return chat.userBName;
+	return "Unknown";
+}
+
+function formatRelative(value: string) {
+	const then = new Date(value).getTime();
+	const diffMs = then - Date.now();
+	const abs = Math.abs(diffMs);
+	const minute = 60_000;
+	const hour = 60 * minute;
+	const day = 24 * hour;
+	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+	if (abs < hour) return rtf.format(Math.round(diffMs / minute), "minute");
+	if (abs < day) return rtf.format(Math.round(diffMs / hour), "hour");
+	return rtf.format(Math.round(diffMs / day), "day");
+}

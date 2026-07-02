@@ -4,6 +4,7 @@ import {
 	AlertTriangleIcon,
 	CheckIcon,
 	CopyIcon,
+	LinkIcon,
 	LoaderIcon,
 	MessageSquareIcon,
 	PlusIcon,
@@ -11,13 +12,18 @@ import {
 	SendIcon,
 	ShieldCheckIcon,
 	TrashIcon,
-	WifiIcon,
 } from "lucide-react";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { formatAgentHandle } from "@/components/agents/agent-handle";
 import type { Agent, Chat, ChatPresenceParticipant, ChatPresenceState } from "@/components/agents/types";
+import {
+	ChatPermissionsBanner,
+	ChatPermissionsButton,
+	ChatPermissionsDialog,
+	useChatPermissionsController,
+} from "@/components/chats/chat-permissions";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
@@ -41,13 +47,7 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { Field, FieldGroup } from "@/components/ui/field";
-import {
-	InputGroup,
-	InputGroupAddon,
-	InputGroupButton,
-	InputGroupInput,
-	InputGroupTextarea,
-} from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import {
 	Sidebar,
 	SidebarContent,
@@ -57,6 +57,7 @@ import {
 	SidebarInput,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -84,6 +85,9 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/dashboard/chats")({
 	component: ChatsPage,
+	validateSearch: (search: Record<string, unknown>): { chat?: string } => ({
+		chat: typeof search.chat === "string" ? search.chat : undefined,
+	}),
 });
 
 const CHAT_PRESENCE_HEARTBEAT_MS = 10_000;
@@ -97,7 +101,8 @@ function ChatsPage() {
 	const { data: chats = [], isPending: chatsLoading } = useChats(orgId);
 	const { data: agents = [], isPending: agentsLoading } = useAgents(orgId);
 
-	const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+	const { chat: chatParam } = Route.useSearch();
+	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
 
@@ -112,6 +117,19 @@ function ChatsPage() {
 				c.userBUsername?.toLowerCase().includes(q),
 		);
 	}, [chats, search]);
+
+	const hasAutoSelectedRef = useRef(false);
+	useEffect(() => {
+		if (hasAutoSelectedRef.current) return;
+		if (selectedChatId || chatParam) {
+			hasAutoSelectedRef.current = true;
+			return;
+		}
+		if (chats.length === 0) return;
+		const latest = chats.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
+		setSelectedChatId(latest.id);
+		hasAutoSelectedRef.current = true;
+	}, [chats, selectedChatId, chatParam]);
 
 	// The dashboard route sets the active context in beforeLoad; this is only a
 	// brief loading state while useActiveOrganization resolves.
@@ -179,7 +197,7 @@ function ChatsPage() {
 
 			<div className="flex flex-1 flex-col overflow-hidden">
 				{selectedChatId ? (
-					<ChatDetailPanel chatId={selectedChatId} organizationSlug={activeOrg.slug} />
+					<ChatDetailPanel chatId={selectedChatId} onDelete={setChatToDelete} organizationSlug={activeOrg.slug} />
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -480,9 +498,11 @@ function ChatItem({
 
 function ChatDetailPanel({
 	chatId,
+	onDelete,
 	organizationSlug,
 }: {
 	chatId: string;
+	onDelete: (chat: Chat) => void;
 	organizationSlug: string | null | undefined;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId);
@@ -492,6 +512,11 @@ function ChatDetailPanel({
 	const { data: presence } = useChatPresence(chat?.id, !!chat);
 	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, "read");
 	useChatPresenceHeartbeat(chat?.id, canWrite);
+	const { messages, status, error } = useS2Messages(
+		s2Access,
+		chat ? { id: chat.id, organizationId: chat.organizationId } : undefined,
+	);
+	const permissions = useChatPermissionsController({ chat, currentUserId });
 
 	if (isPending) {
 		return (
@@ -512,60 +537,65 @@ function ChatDetailPanel({
 	return (
 		<>
 			<header className="flex min-h-16 shrink-0 items-center gap-3 border-b px-4 py-2">
-				<ParticipantStack chat={chat} presence={presence?.participants} />
-				<div className="flex min-w-0 flex-1 flex-col leading-tight">
-					<div className="flex min-w-0 items-center gap-2">
-						<span className="truncate text-sm font-medium">
-							{chat.userAName} &amp; {chat.userBName}
-						</span>
-						<Badge variant={canWrite ? "secondary" : "outline"}>{canWrite ? "Participant" : "Inspector"}</Badge>
-					</div>
-					{(chat.userAUsername || chat.userBUsername) && (
-						<span className="truncate text-xs text-muted-foreground">
-							{[chat.userAUsername, chat.userBUsername]
-								.filter(Boolean)
-								.map((username) => formatAgentHandle(organizationSlug, username))
-								.join(" & ")}
-						</span>
-					)}
+				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
 					<ParticipantPresenceSummary
 						chat={chat}
 						currentUserId={currentUserId}
+						organizationSlug={organizationSlug}
 						participants={presence?.participants}
 					/>
 				</div>
+				<div className="flex shrink-0 items-center gap-1">
+					<ChatConnectionIndicator
+						accessError={s2AccessError}
+						accessPending={s2AccessPending}
+						error={error}
+						status={status}
+					/>
+					<ChatPermissionsButton controller={permissions} />
+					<CopyChatLinkButton chatId={chat.id} />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								aria-label="Delete chat"
+								onClick={() => onDelete(chat)}
+								size="icon-sm"
+								type="button"
+								variant="ghost"
+							>
+								<TrashIcon data-icon="inline-start" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Delete chat</TooltipContent>
+					</Tooltip>
+				</div>
 			</header>
+			<ChatPermissionsBanner controller={permissions} />
 			<S2ChatRuntimeSection
 				access={s2Access}
-				accessError={s2AccessError}
-				accessPending={s2AccessPending}
 				canWrite={canWrite}
 				chat={chat}
 				currentUserId={currentUserId}
+				messages={messages}
 			/>
+			<ChatPermissionsDialog controller={permissions} />
 		</>
 	);
 }
 
 function S2ChatRuntimeSection({
 	access,
-	accessError,
-	accessPending,
 	canWrite,
 	chat,
 	currentUserId,
+	messages,
 }: {
 	access: S2ChatAccess | undefined;
-	accessError: Error | null;
-	accessPending: boolean;
 	canWrite: boolean;
 	chat: Chat;
 	currentUserId: string | null;
+	messages: VerifiedChatMessage[];
 }) {
-	const { messages, status, error } = useS2Messages(access, {
-		id: chat.id,
-		organizationId: chat.organizationId,
-	});
 	const sendMessage = useSendChatMessage(chat.id);
 	const [isSending, setIsSending] = useState(false);
 
@@ -592,45 +622,33 @@ function S2ChatRuntimeSection({
 	return (
 		<ChatThread
 			access={access}
-			accessError={accessError}
-			accessPending={accessPending}
 			canWrite={canWrite}
 			chat={chat}
 			currentUserId={currentUserId}
-			error={error}
 			isSending={isSending}
 			key={chat.id}
 			messages={messages}
 			onSend={sendText}
-			status={status}
 		/>
 	);
 }
 
 function ChatThread({
 	access,
-	accessError,
-	accessPending,
 	canWrite,
 	chat,
 	currentUserId,
-	error,
 	isSending,
 	messages,
 	onSend,
-	status,
 }: {
 	access: S2ChatAccess | undefined;
-	accessError: Error | null;
-	accessPending: boolean;
 	canWrite: boolean;
 	chat: Chat;
 	currentUserId: string | null;
-	error: string | null;
 	isSending: boolean;
 	messages: VerifiedChatMessage[];
 	onSend: (content: string) => Promise<void>;
-	status: "idle" | "connecting" | "connected" | "error";
 }) {
 	const viewportRef = useRef<HTMLDivElement | null>(null);
 	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -690,7 +708,6 @@ function ChatThread({
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<StreamStatus accessError={accessError} accessPending={accessPending} error={error} status={status} />
 			<div className="relative min-h-0 flex-1">
 				<div className="h-full overflow-y-auto scroll-smooth" onScroll={handleScroll} ref={viewportRef}>
 					{messages.length === 0 ? (
@@ -850,39 +867,42 @@ function ChatComposerContent({
 		void handleSubmit();
 	}
 
+	const hasDraft = draft.trim().length > 0;
+
 	return (
 		<form
-			className="flex flex-col rounded-lg border bg-background shadow-sm"
+			className="flex flex-col gap-2 rounded-2xl border bg-background px-3 pt-3 pb-2.5 shadow-sm transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40"
 			onSubmit={(event) => void handleSubmit(event)}
 		>
-			<InputGroup className="min-h-24 border-0 shadow-none">
-				<InputGroupTextarea
-					autoFocus
-					className="max-h-40 min-h-20 px-4 pt-3 text-sm leading-relaxed"
-					disabled={disabled}
-					onChange={(event) => setDraft(event.target.value)}
-					onKeyDown={handleKeyDown}
-					placeholder="Message this chat..."
-					rows={2}
-					value={draft}
-				/>
-			</InputGroup>
-			<div className="flex items-center justify-end px-3 pb-3">
+			<Textarea
+				autoFocus
+				className="field-sizing-content max-h-48 min-h-9 resize-none rounded-none border-0 bg-transparent px-1 py-0 text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+				disabled={disabled}
+				onChange={(event) => setDraft(event.target.value)}
+				onKeyDown={handleKeyDown}
+				placeholder="Message this chat..."
+				rows={1}
+				value={draft}
+			/>
+			<div className="flex items-center justify-between gap-2 pl-1">
+				<p className="hidden text-xs text-muted-foreground select-none sm:block">
+					<kbd className="rounded border bg-muted px-1 font-sans">Enter</kbd> to send
+					<span className="px-1.5 text-muted-foreground/50">·</span>
+					<kbd className="rounded border bg-muted px-1 font-sans">Shift</kbd>
+					<span className="px-0.5">+</span>
+					<kbd className="rounded border bg-muted px-1 font-sans">Enter</kbd> for a new line
+				</p>
 				<Tooltip>
 					<TooltipTrigger asChild>
-						<InputGroupButton
+						<Button
 							aria-label="Send message"
-							disabled={disabled || !draft.trim()}
-							size="icon-sm"
+							className="ml-auto size-8 shrink-0 rounded-full transition-transform active:scale-95"
+							disabled={disabled || !hasDraft}
+							size="icon"
 							type="submit"
-							variant="default"
 						>
-							{isSending ? (
-								<LoaderIcon className="animate-spin" data-icon="inline-start" />
-							) : (
-								<SendIcon data-icon="inline-start" />
-							)}
-						</InputGroupButton>
+							{isSending ? <LoaderIcon className="animate-spin" /> : <SendIcon />}
+						</Button>
 					</TooltipTrigger>
 					<TooltipContent>Send message</TooltipContent>
 				</Tooltip>
@@ -891,7 +911,7 @@ function ChatComposerContent({
 	);
 }
 
-function StreamStatus({
+function ChatConnectionIndicator({
 	accessError,
 	accessPending,
 	error,
@@ -904,39 +924,24 @@ function StreamStatus({
 }) {
 	if (accessPending || status === "connecting") {
 		return (
-			<div className="shrink-0 border-b bg-background">
-				<div className="mx-auto flex w-full max-w-3xl px-4 py-3">
-					<Badge variant="outline" className="w-fit">
-						<LoaderIcon className="animate-spin" />
-						Connecting
-					</Badge>
-				</div>
-			</div>
+			<Badge className="w-fit shrink-0" variant="outline">
+				<LoaderIcon className="animate-spin" />
+				Connecting
+			</Badge>
 		);
 	}
-	if (accessError || error) {
+	const message = accessError?.message ?? error;
+	if (message) {
 		return (
-			<div className="shrink-0 border-b bg-background">
-				<div className="mx-auto w-full max-w-3xl px-4 py-3">
-					<Alert variant="destructive">
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Badge className="w-fit shrink-0 cursor-default" variant="destructive">
 						<AlertTriangleIcon />
-						<AlertTitle>Messages unavailable</AlertTitle>
-						<AlertDescription>{accessError?.message ?? error}</AlertDescription>
-					</Alert>
-				</div>
-			</div>
-		);
-	}
-	if (status === "connected") {
-		return (
-			<div className="shrink-0 border-b bg-background">
-				<div className="mx-auto flex w-full max-w-3xl px-4 py-3">
-					<Badge variant="secondary" className="w-fit">
-						<WifiIcon />
-						Live
+						Error
 					</Badge>
-				</div>
-			</div>
+				</TooltipTrigger>
+				<TooltipContent>{message}</TooltipContent>
+			</Tooltip>
 		);
 	}
 	return null;
@@ -969,6 +974,39 @@ function ReadonlyComposerNotice({ canWrite }: { canWrite: boolean }) {
 				{canWrite ? "You can send a message once access is ready." : "Only chat participants can send messages."}
 			</AlertDescription>
 		</Alert>
+	);
+}
+
+function CopyChatLinkButton({ chatId }: { chatId: string }) {
+	const [copied, setCopied] = useState(false);
+
+	async function handleCopy() {
+		try {
+			const url = new URL("/dashboard/chats", window.location.origin);
+			url.searchParams.set("chat", chatId);
+			await navigator.clipboard.writeText(url.toString());
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1200);
+		} catch {
+			toast.error("Unable to copy chat link");
+		}
+	}
+
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label="Copy chat link"
+					onClick={() => void handleCopy()}
+					size="icon-sm"
+					type="button"
+					variant="ghost"
+				>
+					{copied ? <CheckIcon data-icon="inline-start" /> : <LinkIcon data-icon="inline-start" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{copied ? "Copied" : "Copy chat link"}</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -1066,15 +1104,15 @@ function useChatPresenceHeartbeat(chatId: string | undefined, enabled: boolean) 
 	}, [chatId, enabled]);
 }
 
-function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; organizationId: string }) {
+function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; organizationId: string } | undefined) {
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
 	const [error, setError] = useState<string | null>(null);
-	const chatId = chat.id;
-	const organizationId = chat.organizationId;
+	const chatId = chat?.id;
+	const organizationId = chat?.organizationId;
 
 	useEffect(() => {
-		if (!access) {
+		if (!access || !chatId || !organizationId) {
 			setMessages([]);
 			setStatus("idle");
 			setError(null);
@@ -1086,6 +1124,8 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		setStatus("connecting");
 		setError(null);
 		const currentAccess = access;
+		const currentChatId = chatId;
+		const currentOrganizationId = organizationId;
 		let retryTimeout: ReturnType<typeof setTimeout> | undefined;
 
 		function retryReadStream() {
@@ -1131,7 +1171,12 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 					const { value, done } = await reader.read();
 					if (done) break;
 					buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
-						void handleBatch(batch, currentAccess.verificationJwk, { id: chatId, organizationId }, setMessages);
+						void handleBatch(
+							batch,
+							currentAccess.verificationJwk,
+							{ id: currentChatId, organizationId: currentOrganizationId },
+							setMessages,
+						);
 					});
 				}
 			} catch (err) {
@@ -1182,56 +1227,118 @@ function isParticipant(chat: Chat, userId: string) {
 function ParticipantPresenceSummary({
 	chat,
 	currentUserId,
+	organizationSlug,
 	participants,
 }: {
 	chat: Chat;
 	currentUserId: string | null;
+	organizationSlug: string | null | undefined;
 	participants: ChatPresenceParticipant[] | undefined;
 }) {
 	const rows = [
 		{
 			userId: chat.userAId,
 			name: chat.userAName,
+			username: chat.userAUsername,
+			image: chat.userAImage,
 			isCurrentUser: chat.userAId === currentUserId,
 		},
 		{
 			userId: chat.userBId,
 			name: chat.userBName,
+			username: chat.userBUsername,
+			image: chat.userBImage,
 			isCurrentUser: chat.userBId === currentUserId,
 		},
-	];
+	].sort((a, b) => Number(a.isCurrentUser) - Number(b.isCurrentUser));
 
 	return (
-		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+		<div className="contents">
 			{rows.map((row) => (
-				<ParticipantPresenceBadge
+				<ParticipantProfilePill
+					image={row.image}
 					isCurrentUser={row.isCurrentUser}
 					key={row.userId}
 					name={row.name}
+					organizationSlug={organizationSlug}
 					presence={getPresenceForUser(participants, row.userId)}
+					username={row.username}
 				/>
 			))}
 		</div>
 	);
 }
 
-function ParticipantPresenceBadge({
+function ParticipantProfilePill({
+	image,
 	isCurrentUser,
 	name,
+	organizationSlug,
 	presence,
+	username,
 }: {
+	image: string | null;
 	isCurrentUser: boolean;
 	name: string;
+	organizationSlug: string | null | undefined;
 	presence: ChatPresenceParticipant | null | undefined;
+	username: string | null;
 }) {
 	const online = presence?.status === "online";
+	const handle = formatAgentHandle(organizationSlug, username);
+	const label = getPresenceLabel(presence);
 
 	return (
-		<Badge className="max-w-full min-w-0 gap-1.5" variant={online ? "secondary" : "outline"}>
-			<PresenceDot presence={presence} />
-			<span className="truncate">{isCurrentUser ? "You" : name}</span>
-			<span className="text-muted-foreground">{getPresenceLabel(presence)}</span>
-		</Badge>
+		<Dialog>
+			<DialogTrigger asChild>
+				<Badge
+					asChild
+					className="h-6 max-w-full min-w-0 cursor-pointer gap-1.5 pl-1"
+					variant={online ? "secondary" : "outline"}
+				>
+					<button type="button">
+						<Avatar className="size-4">
+							{image && <AvatarImage alt={name} src={image} />}
+							<AvatarFallback className="text-[8px]">{getInitials(name)}</AvatarFallback>
+						</Avatar>
+						<span className="truncate">{isCurrentUser ? "You" : name}</span>
+						<PresenceDot presence={presence} />
+						<span className="text-muted-foreground">{label}</span>
+					</button>
+				</Badge>
+			</DialogTrigger>
+			<DialogContent className="sm:max-w-sm">
+				<DialogHeader className="items-center text-center sm:text-center">
+					<div className="relative mb-1">
+						<Avatar className="size-16">
+							{image && <AvatarImage alt={name} src={image} />}
+							<AvatarFallback>{getInitials(name)}</AvatarFallback>
+						</Avatar>
+						{presence && (
+							<span className="absolute right-0 bottom-0 flex size-4 items-center justify-center rounded-full border bg-background">
+								<PresenceDot presence={presence} />
+							</span>
+						)}
+					</div>
+					<DialogTitle>
+						{name}
+						{isCurrentUser && <span className="font-normal text-muted-foreground"> (You)</span>}
+					</DialogTitle>
+					<DialogDescription className="font-mono">{handle || "No handle"}</DialogDescription>
+				</DialogHeader>
+				<div className="flex flex-col items-center gap-2">
+					<Badge className="gap-1.5" variant={online ? "secondary" : "outline"}>
+						<PresenceDot presence={presence} />
+						{label}
+					</Badge>
+					{!online && presence?.lastSeenAt && (
+						<p className="text-xs text-muted-foreground">
+							Last seen {formatChatSessionTime(presence.lastSeenAt)}
+						</p>
+					)}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

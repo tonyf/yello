@@ -9,7 +9,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-presence";
 import { PaneHeader } from "../components/layout";
+import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
+import { useChatReveals } from "../hooks/use-chat-reveals";
 import { formatAgentHandle } from "../lib/agent-handle";
 import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
@@ -30,6 +32,7 @@ export function MessagesPane({
 	onRead?: (chatId: string, seqNum: number) => void;
 }) {
 	const api = useApi();
+	const reveals = useChatReveals(api, chat?.id ?? null);
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [access, setAccess] = useState<S2ChatAccess | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -228,7 +231,9 @@ export function MessagesPane({
 								<span fg={C.dim}> {time}</span>
 								{!m.isValid && <span fg={C.error}> ⚠</span>}
 							</text>
-							<text fg={C.text}>{m.content}</text>
+							<text fg={C.text}>
+								<RedactedText content={m.content} reveals={reveals} />
+							</text>
 						</box>
 					);
 				})}

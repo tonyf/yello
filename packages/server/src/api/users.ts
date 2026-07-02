@@ -2,8 +2,10 @@ import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
 import { aliasedTable, and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { getUserScopes } from "@/lib/agent-ownership";
 import {
 	listContactUserIdsForAgent,
 	listContactUserIdsForOrganizationAgents,
@@ -33,6 +35,7 @@ import {
 	SearchPublicUsersQuery,
 	UpdateUserBody,
 	UserIdParam,
+	UserScopesResponse,
 } from "@/schemas/users";
 
 function parseExcludeUserIds(value: string | undefined) {
@@ -108,6 +111,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		return c.json(membership);
+	})
+
+	/** GET /me/scopes - Return scopes visible to the authenticated human user. */
+	.get("/me/scopes", async (c) => {
+		const user = c.get("user");
+		if (user.role === "agent") {
+			return c.json({ error: "Authenticated user is an agent" }, 403);
+		}
+
+		return c.json(v.parse(UserScopesResponse, { scopes: await getUserScopes(user.id) }));
 	})
 
 	/** GET /generate-username - Return a unique username suggestion. */

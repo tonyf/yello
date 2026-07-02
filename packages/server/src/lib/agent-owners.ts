@@ -1,47 +1,84 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 
 /**
- * Resolve org owner info for a set of agent user IDs.
+ * @deprecated Use `resolveAgentOwnersMap` from `@/lib/agent-ownership` for the
+ * canonical user-or-organization owner shape.
+ *
+ * Resolve owner card info for a set of agent user IDs.
  * Returns a map: agentUserId -> { name, email, image }.
  */
 export async function resolveAgentOwners(agentUserIds: string[]) {
 	const ownerMap: Record<string, { name: string; email: string; image: string | null }> = {};
-	if (agentUserIds.length === 0) return ownerMap;
+	const uniqueAgentUserIds = Array.from(new Set(agentUserIds));
+	if (uniqueAgentUserIds.length === 0) return ownerMap;
 
-	const memberRows = await db
+	const ownershipRows = await db
 		.select({
-			agentUserId: schema.member.userId,
-			ownerOrgId: schema.member.organizationId,
+			agentUserId: schema.agentOwnership.agentUserId,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
 		})
-		.from(schema.member)
-		.where(and(inArray(schema.member.userId, agentUserIds), eq(schema.member.role, "agent")));
+		.from(schema.agentOwnership)
+		.where(inArray(schema.agentOwnership.agentUserId, uniqueAgentUserIds));
 
-	const orgIds = [...new Set(memberRows.map((r) => r.ownerOrgId))];
-	if (orgIds.length === 0) return ownerMap;
+	const userIds = Array.from(
+		new Set(
+			ownershipRows
+				.filter((row) => row.ownerType === "user" && row.ownerUserId)
+				.map((row) => row.ownerUserId as string),
+		),
+	);
+	const orgIds = Array.from(
+		new Set(
+			ownershipRows
+				.filter((row) => row.ownerType === "organization" && row.ownerOrgId)
+				.map((row) => row.ownerOrgId as string),
+		),
+	);
 
-	const ownerRows = await db
-		.select({
-			userId: schema.member.userId,
-			orgId: schema.member.organizationId,
-			name: schema.user.name,
-			email: schema.user.email,
-			image: schema.user.image,
-		})
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-		.where(and(inArray(schema.member.organizationId, orgIds), eq(schema.member.role, "owner")));
+	const userRows =
+		userIds.length > 0
+			? await db
+					.select({
+						userId: schema.user.id,
+						name: schema.user.name,
+						email: schema.user.email,
+						image: schema.user.image,
+					})
+					.from(schema.user)
+					.where(inArray(schema.user.id, userIds))
+			: [];
+	const orgRows =
+		orgIds.length > 0
+			? await db
+					.select({
+						orgId: schema.organization.id,
+						name: schema.organization.name,
+						logo: schema.organization.logo,
+					})
+					.from(schema.organization)
+					.where(inArray(schema.organization.id, orgIds))
+			: [];
 
-	const orgToOwner: Record<string, { name: string; email: string; image: string | null }> = {};
-	for (const row of ownerRows) {
-		orgToOwner[row.orgId] = { name: row.name, email: row.email, image: row.image };
-	}
+	const usersById = new Map(
+		userRows.map((row) => [row.userId, { name: row.name, email: row.email, image: row.image }]),
+	);
+	const orgsById = new Map(orgRows.map((row) => [row.orgId, { name: row.name, email: "", image: row.logo }]));
 
-	for (const mRow of memberRows) {
-		const owner = orgToOwner[mRow.ownerOrgId];
+	for (const row of ownershipRows) {
+		const owner =
+			row.ownerType === "user"
+				? row.ownerUserId
+					? usersById.get(row.ownerUserId)
+					: null
+				: row.ownerOrgId
+					? orgsById.get(row.ownerOrgId)
+					: null;
 		if (owner) {
-			ownerMap[mRow.agentUserId] = owner;
+			ownerMap[row.agentUserId] = owner;
 		}
 	}
 

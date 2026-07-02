@@ -79,40 +79,6 @@ function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
 	return decision;
 }
 
-/**
- * Mirrors the publicAgentSearch decision queue above: user.update.before decides whether the
- * matching user.update.after must create the user's default account org (the null→username
- * claim case), keyed on the request context so concurrent updates stay paired.
- */
-const defaultOrgCreationDecisions = new WeakMap<object, Array<"create" | "skip">>();
-
-function rememberDefaultOrgCreationDecision(context: object | null | undefined, decision: "create" | "skip") {
-	if (!context) {
-		return;
-	}
-
-	const decisions = defaultOrgCreationDecisions.get(context) ?? [];
-	decisions.push(decision);
-	defaultOrgCreationDecisions.set(context, decisions);
-}
-
-function takeDefaultOrgCreationDecision(context: object | null | undefined) {
-	if (!context) {
-		return null;
-	}
-
-	const decisions = defaultOrgCreationDecisions.get(context);
-	if (!decisions || decisions.length === 0) {
-		return null;
-	}
-
-	const decision = decisions.shift() ?? null;
-	if (decisions.length === 0) {
-		defaultOrgCreationDecisions.delete(context);
-	}
-	return decision;
-}
-
 type AuthHookContext = {
 	path?: string;
 	body?: Record<string, unknown>;
@@ -151,50 +117,6 @@ async function validateNewUsername(rawUsername: unknown): Promise<string> {
 
 function getSignupInviteReservation(context: object | null | undefined) {
 	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
-}
-
-async function createDefaultOrganizationForUser(user: {
-	id: string;
-	name: string;
-	role?: string | null;
-	username?: string | null;
-}) {
-	if (user.role === "agent" || !user.username) {
-		return;
-	}
-
-	const [existingMembership] = await db
-		.select({ id: schema.member.id })
-		.from(schema.member)
-		.where(eq(schema.member.userId, user.id))
-		.limit(1);
-
-	if (existingMembership) {
-		return;
-	}
-
-	const now = new Date();
-	const organizationId = crypto.randomUUID();
-
-	await db.transaction(async (tx) => {
-		await tx.insert(schema.organization).values({
-			id: organizationId,
-			name: user.name,
-			slug: user.username as string,
-			createdAt: now,
-		});
-		await tx.insert(schema.member).values({
-			id: crypto.randomUUID(),
-			organizationId,
-			userId: user.id,
-			role: "owner",
-			createdAt: now,
-		});
-	});
-
-	// Provision the Autumn billing customer (the org) up front so its Free plan
-	// exists immediately. Best-effort — never blocks account creation.
-	await ensureBillingCustomer(organizationId, user.name);
 }
 
 const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
@@ -662,7 +584,9 @@ export const auth = betterAuth({
 					};
 				},
 				after: async (user, context) => {
-					await createDefaultOrganizationForUser(user);
+					if (user.role !== "agent") {
+						await ensureBillingCustomer(user.id, user.name);
+					}
 					const reservation = getSignupInviteReservation(context);
 					if (reservation && user.role !== "agent") {
 						const accepted = await acceptReservedSignupInvite({
@@ -688,7 +612,6 @@ export const auth = betterAuth({
 					const sessionUser = hookContext?.path === "/update-user" ? hookContext.context?.session?.user : null;
 
 					if (user.username === undefined || !sessionUser) {
-						rememberDefaultOrgCreationDecision(context, "skip");
 						return;
 					}
 
@@ -696,29 +619,20 @@ export const auth = betterAuth({
 					switch (decision.kind) {
 						case "skip":
 						case "noop": {
-							rememberDefaultOrgCreationDecision(context, "skip");
 							return;
 						}
 						case "immutable": {
-							rememberDefaultOrgCreationDecision(context, "skip");
 							throw new APIError("BAD_REQUEST", {
 								message: "Username cannot be changed once set",
 							});
 						}
 						case "claim": {
 							const username = await validateNewUsername(user.username);
-							// Claiming a username also has to backfill the default account org —
-							// signup couldn't create it without a slug.
-							rememberDefaultOrgCreationDecision(context, "create");
 							return { data: { username } };
 						}
 					}
 				},
 				after: async (user, context) => {
-					if (takeDefaultOrgCreationDecision(context) === "create") {
-						await createDefaultOrganizationForUser(user);
-					}
-
 					if (takePublicAgentSearchUserUpdateSyncDecision(context) === "skip") {
 						return;
 					}

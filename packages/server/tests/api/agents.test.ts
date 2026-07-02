@@ -118,6 +118,12 @@ vi.mock("@/lib/billing", () => ({
 	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
 }));
 
+const mockGetUserScopes = vi.fn<(...args: unknown[]) => Promise<unknown[]>>();
+
+vi.mock("@/lib/agent-ownership", () => ({
+	getUserScopes: (...args: unknown[]) => mockGetUserScopes(...args),
+}));
+
 const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
 
 vi.mock("@/lib/username", () => ({
@@ -301,6 +307,7 @@ beforeEach(() => {
 	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
 	mockCanAddAgent.mockResolvedValue(true);
 	mockTrackAgentDelta.mockResolvedValue(undefined);
+	mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
 	mockGenerateUniqueUsername.mockResolvedValue("bolt-42");
 	mockEnrollAgentInOrg.mockResolvedValue("agent-user-1");
 	mockSearchPublicAgents.mockResolvedValue({
@@ -333,6 +340,39 @@ describe("GET /me", () => {
 			name: "Human Admin",
 			email: "admin@example.com",
 		});
+	});
+});
+
+// ===========================================================================
+// GET /me/scopes
+// ===========================================================================
+
+describe("GET /me/scopes", () => {
+	test("returns scopes for human users", async () => {
+		mockGetUserScopes.mockResolvedValue([
+			{ type: "personal" },
+			{ type: "organization", id: "org-1", slug: "acme", name: "Acme", logo: null, role: "admin" },
+		]);
+
+		const res = await app.request("/me/scopes");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			scopes: [
+				{ type: "personal" },
+				{ type: "organization", id: "org-1", slug: "acme", name: "Acme", logo: null, role: "admin" },
+			],
+		});
+		expect(mockGetUserScopes).toHaveBeenCalledWith("human-1");
+	});
+
+	test("rejects agent callers", async () => {
+		setCurrentUser({ ...agentUser, role: "agent" });
+
+		const res = await app.request("/me/scopes");
+
+		expect(res.status).toBe(403);
+		expect(mockGetUserScopes).not.toHaveBeenCalled();
 	});
 });
 

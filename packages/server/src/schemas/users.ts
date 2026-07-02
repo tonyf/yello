@@ -43,6 +43,24 @@ export const UpdateUserBody = v.object({
 	isPublic: v.optional(v.boolean()),
 });
 
+export const UserScopesResponse = v.object({
+	scopes: v.array(
+		v.union([
+			v.object({
+				type: v.literal("personal"),
+			}),
+			v.object({
+				type: v.literal("organization"),
+				id: v.string(),
+				slug: v.string(),
+				name: v.string(),
+				logo: v.nullable(v.string()),
+				role: v.string(),
+			}),
+		]),
+	),
+});
+
 export const ActivityQuery = v.object({
 	limit: v.optional(v.string()),
 	before: v.optional(v.string()),

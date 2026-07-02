@@ -26,6 +26,7 @@ import type {
 	ChatPresenceState,
 } from "@/components/agents/types";
 import {
+	activeBlockedKeys,
 	ChatBlockedMessage,
 	classifyRejection,
 	type LocalBlockedMessage,
@@ -81,6 +82,7 @@ import { authClient } from "@/lib/auth-client";
 import { chatPiiGuards } from "@/lib/pii-guard";
 import {
 	ChatSendError,
+	queryKeys,
 	useAgents,
 	useChatDetail,
 	useChatPresence,
@@ -626,6 +628,7 @@ function S2ChatRuntimeSection({
 	messages: VerifiedChatMessage[];
 }) {
 	const sendMessage = useSendChatMessage(chat.id);
+	const queryClient = useQueryClient();
 	const [isSending, setIsSending] = useState(false);
 	const [localBlocked, setLocalBlocked] = useState<LocalBlockedMessage[]>([]);
 	const [localPending, setLocalPending] = useState<LocalPendingMessage[]>([]);
@@ -706,10 +709,11 @@ function S2ChatRuntimeSection({
 				if (err instanceof ChatSendError) {
 					const rejection = classifyRejection(err);
 					if (rejection) {
-						// A structured rejection replaces the echo with a blocked item.
+						// A structured rejection replaces the echo with a blocked item. A resend that bounces
+						// again replaces its old blocked item (same clientMessageId) instead of stacking a twin.
 						setLocalPending((prev) => prev.filter((p) => p.clientMessageId !== clientMessageId));
 						setLocalBlocked((prev) => [
-							...prev,
+							...prev.filter((b) => b.clientMessageId !== clientMessageId),
 							{
 								localId: crypto.randomUUID(),
 								clientMessageId,
@@ -718,6 +722,13 @@ function S2ChatRuntimeSection({
 								...rejection,
 							},
 						]);
+						if (rejection.reason === "permission_required" && controller.senderUserId) {
+							// The 403 just minted permission requests; refresh the polled permissions query now
+							// so the Review dialog and bubble statuses don't wait out the poll interval.
+							queryClient.invalidateQueries({
+								queryKey: queryKeys.chats.permissions(chat.id, controller.senderUserId),
+							});
+						}
 						return false;
 					}
 				}
@@ -729,7 +740,7 @@ function S2ChatRuntimeSection({
 				setIsSending(false);
 			}
 		},
-		[chat.id, patchPending, piiModes, sendMessage, upsertPending],
+		[chat.id, controller.senderUserId, patchPending, piiModes, queryClient, sendMessage, upsertPending],
 	);
 
 	const sendText = useCallback(
@@ -762,6 +773,13 @@ function S2ChatRuntimeSection({
 		[messages, durableRejections, localBlocked, localPending],
 	);
 
+	// Blocked items superseded by a later attempt at the same share (newer block or delivered resend,
+	// linked via request ids) render compact; the rejections carry the request-id link for delivered ones.
+	const liveBlockedKeys = useMemo(
+		() => activeBlockedKeys(items, currentUserId, durableRejections),
+		[items, currentUserId, durableRejections],
+	);
+
 	return (
 		<ChatThread
 			access={access}
@@ -771,6 +789,7 @@ function S2ChatRuntimeSection({
 			isSending={isSending}
 			items={items}
 			key={chat.id}
+			liveBlockedKeys={liveBlockedKeys}
 			onResend={handleResend}
 			onRetryPending={handleRetryPending}
 			onReview={() => controller.setOpen(true)}
@@ -787,6 +806,7 @@ function ChatThread({
 	currentUserId,
 	isSending,
 	items,
+	liveBlockedKeys,
 	onResend,
 	onRetryPending,
 	onReview,
@@ -799,6 +819,7 @@ function ChatThread({
 	currentUserId: string | null;
 	isSending: boolean;
 	items: ThreadItem[];
+	liveBlockedKeys: Set<string>;
 	onResend: (blocked: LocalBlockedMessage) => void;
 	onRetryPending: (pending: LocalPendingMessage) => void;
 	onReview: () => void;
@@ -914,6 +935,7 @@ function ChatThread({
 											/>
 										) : (
 											<ChatBlockedMessage
+												compact={!liveBlockedKeys.has(item.key)}
 												onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
 												onReview={onReview}
 												requests={permissionRequests}

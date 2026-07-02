@@ -1,8 +1,8 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { type ChatPolicy, resolvePiiShareDecision, type SendContext } from "@/lib/chat-permissions";
-import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
+import { type ChatPolicy, resolvePiiShareDecision, type SendContext, type TokenAction } from "@/lib/chat-permissions";
+import { REDACTION_LABELS, sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 import { type ContactPolicy, getConversationInstructions } from "@/lib/contact-policy";
 import { encryptSecret } from "@/lib/secret-encryption";
 
@@ -28,7 +28,7 @@ export async function applyOutboundConversationPolicy(
 ): Promise<ConversationPolicyResult> {
 	// Resolve per-category modes first: this may throw PermissionRequired/PermissionDeniedError,
 	// blocking the send before anything is appended.
-	const { grantedSpans, redactCategories } = await resolvePiiShareDecision({
+	const { grantedSpans, redactCategories, tokenActions } = await resolvePiiShareDecision({
 		content,
 		chatPolicy: options.chatPolicy,
 		contactPolicy: options.contactPolicy,
@@ -36,23 +36,10 @@ export async function applyOutboundConversationPolicy(
 	});
 
 	const { sanitizedContent, redactionsApplied } = await sanitizeChatMessageContent(content, redactCategories);
-	let tokenizedContent = sanitizedContent;
-	const backfilledGrantIds = new Set<string>();
+	const tokenActionResult = applyTokenActions(sanitizedContent, tokenActions);
+	let tokenizedContent = tokenActionResult.content;
 
 	for (const span of grantedSpans) {
-		if (span.encryptedValueMissing && !backfilledGrantIds.has(span.grantId)) {
-			backfilledGrantIds.add(span.grantId);
-			await db
-				.update(schema.chatShareGrant)
-				.set({ encryptedValue: await encryptSecret(span.value) })
-				.where(
-					and(
-						eq(schema.chatShareGrant.id, span.grantId),
-						isNull(schema.chatShareGrant.revokedAt),
-						isNull(schema.chatShareGrant.encryptedValue),
-					),
-				);
-		}
 		tokenizedContent = tokenizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
 	}
 
@@ -68,7 +55,25 @@ export async function applyOutboundConversationPolicy(
 		}
 	}
 
-	return { sanitizedContent: tokenizedContent, redactionsApplied };
+	const backfilledGrantIds = new Set<string>();
+	// Backfill only after every send-time check passes; rejected messages must not make values revealable.
+	for (const span of grantedSpans) {
+		if (span.encryptedValueMissing && !backfilledGrantIds.has(span.grantId)) {
+			backfilledGrantIds.add(span.grantId);
+			await db
+				.update(schema.chatShareGrant)
+				.set({ encryptedValue: await encryptSecret(span.value) })
+				.where(
+					and(
+						eq(schema.chatShareGrant.id, span.grantId),
+						isNull(schema.chatShareGrant.revokedAt),
+						isNull(schema.chatShareGrant.encryptedValue),
+					),
+				);
+		}
+	}
+
+	return { sanitizedContent: tokenizedContent, redactionsApplied: redactionsApplied || tokenActionResult.redacted };
 }
 
 export class ConversationPolicyUnavailableError extends Error {
@@ -130,4 +135,21 @@ async function reviewConversationInstructions(input: {
 	} catch {
 		throw new ConversationPolicyUnavailableError("Conversation policy review returned an invalid decision");
 	}
+}
+
+function applyTokenActions(content: string, actions: TokenAction[]): { content: string; redacted: boolean } {
+	let nextContent = content;
+	let redacted = false;
+
+	for (const action of actions) {
+		const token = `[[pii:${action.grantId}]]`;
+		if (action.action === "escape") {
+			nextContent = nextContent.split(token).join(`[pii:${action.grantId}]`);
+		} else if (action.category) {
+			redacted = true;
+			nextContent = nextContent.split(token).join(REDACTION_LABELS[action.category]);
+		}
+	}
+
+	return { content: nextContent, redacted };
 }

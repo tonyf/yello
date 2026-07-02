@@ -1,5 +1,5 @@
 {
-  "id": "13c88254-5325-46f7-a637-95fd6a90bd16",
+  "id": "a92c1468-afdf-4ca4-9e7b-7fa6f303b18c",
   "prevId": "ab510653-3a16-4f81-9588-5b602ad7aac8",
   "version": "7",
   "dialect": "postgresql",
@@ -3700,6 +3700,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "encrypted_value": {
+          "name": "encrypted_value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "granted_by_user_id": {
           "name": "granted_by_user_id",
           "type": "text",
@@ -3744,6 +3750,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"chat_share_grant\".\"revoked_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

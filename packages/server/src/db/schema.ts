@@ -235,7 +235,9 @@ export const chatShareGrant = pgTable(
 		revokedAt: timestamp("revoked_at"),
 	},
 	(table) => [
-		uniqueIndex("chatShareGrant_chat_category_value_uidx").on(table.chatId, table.category, table.valueHash),
+		uniqueIndex("chatShareGrant_chat_category_value_uidx")
+			.on(table.chatId, table.category, table.valueHash)
+			.where(sql`${table.revokedAt} IS NULL`),
 		index("chatShareGrant_chatId_idx").on(table.chatId),
 		index("chatShareGrant_agentUserId_idx").on(table.agentUserId),
 	],

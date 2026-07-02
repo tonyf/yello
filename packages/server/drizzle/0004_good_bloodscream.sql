@@ -1,1 +1,0 @@
-ALTER TABLE "chat_share_grant" ADD COLUMN "encrypted_value" text;

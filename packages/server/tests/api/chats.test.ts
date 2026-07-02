@@ -169,6 +169,13 @@ vi.mock("@/lib/s2-chat", () => ({
 }));
 
 vi.mock("@/lib/chat-sanitization", () => ({
+	REDACTION_LABELS: {
+		email: "[redacted email]",
+		phone: "[redacted phone]",
+		ssn: "[redacted ssn]",
+		credit_card: "[redacted card]",
+		api_key: "[redacted api key]",
+	},
 	sanitizeChatMessageContent: (...args: unknown[]) => mockSanitizeChatMessageContent(...args),
 	detectPiiSpans: (...args: unknown[]) => mockDetectPiiSpans(...args),
 	maskPiiValue: (category: string, value: string) => `masked:${category}:${value}`,

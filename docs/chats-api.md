@@ -18,7 +18,7 @@ Postgres stores chat metadata only. Message records live in S2 on a deterministi
 orgs/{organizationId}/chats/{chatId}
 ```
 
-Stored message `content` may contain approved PII reference tokens in the form `[[pii:<grantId>]]`. Clients resolve active tokens through `GET /api/chats/:chatId/permissions/reveals`; revoked grants return `null` values.
+Stored message `content` may contain approved PII reference tokens in the form `[[pii:<grantId>]]`. Clients resolve active tokens through `GET /api/chats/:chatId/permissions/reveals`; revoked grants return `null` values forever because re-approval creates a new grant id instead of reviving old tokens.
 
 User IDs are sorted lexicographically before storage so that `(A, B)` and `(B, A)` have consistent participant columns. The pair is not unique; the same two users can have multiple chat sessions.
 
@@ -284,9 +284,10 @@ Create a chat message through the backend write proxy. Only chat participants ca
 
 - Trims the incoming content.
 - Applies the sender-to-recipient `agent_contact.policy`, including structured redaction and any natural-language review instructions.
-- Resolves per-category **sharing permissions** (`allow`/`ask`/`deny`/`redact`) for the sender's outbound side. An `ask` value without a grant blocks the send with `403 permission_required` (retryable); a `deny` value blocks with `403 permission_denied` (terminal). Nothing is appended while any value is blocked. See [Chat Permissions API](./chat-permissions-api.md).
+- Resolves per-category **sharing permissions** (`allow`/`ask`/`deny`/`redact`) for the sender's outbound side. An `ask` value without a grant blocks the send with `403 permission_required` (retryable); a `deny` value or sender-denied request blocks with `403 permission_denied` (terminal), even if the other participant has granted the same value. Inbound `[[pii:<grantId>]]` tokens are validated against the chat and sender policy before storage: unknown or cross-chat tokens become plain text, redact-mode tokens become redaction markers, and deny-mode tokens block. Nothing is appended while any value is blocked. See [Chat Permissions API](./chat-permissions-api.md).
 - Records policy-rejected sends sender-side for seven days. Rejected sends are never appended to S2, never delivered by webhook, and the rejection record stores only content redacted across every supported PII category.
 - Hashes and signs the sanitized content, not the raw input.
+- Persists encrypted reveal values for newly used grant tokens only after all send-time checks, including natural-language conversation review, have passed.
 - Appends the resulting `ChatMessageRecordV1` to S2 with the server service token.
 - Enqueues hosted-agent webhook delivery attempts for active endpoints owned by the recipient agent.
 - Stores only the sanitized content in S2.

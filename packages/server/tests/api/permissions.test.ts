@@ -252,20 +252,54 @@ describe("approve / deny", () => {
 	};
 
 	test("approve creates a grant and flips the request to approved", async () => {
-		pushDbResult([pendingRequest], [], []); // select request, insert grant, update request
+		pushDbResult([pendingRequest], [{ id: "grant-new" }], []); // select request, insert grant, update request
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { approved: boolean; grantId: string };
 		expect(body.approved).toBe(true);
-		expect(body.grantId).toBeTruthy();
+		expect(body.grantId).toBe("grant-new");
 		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(1);
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
-		const conflict = dbOps.find((op) => op.method === "onConflictDoUpdate");
-		const conflictArgs = JSON.stringify(conflict?.args);
-		expect(conflictArgs).toContain("chatShareGrant.chatId");
-		expect(conflictArgs).toContain("chatShareGrant.category");
-		expect(conflictArgs).toContain("chatShareGrant.valueHash");
-		expect(conflictArgs).not.toContain("chatShareGrant.agentUserId");
+		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
+		expect(dbOps.some((op) => op.method === "onConflictDoNothing")).toBe(true);
+		expect(dbOps.find((op) => op.method === "set")?.args[0]).not.toHaveProperty("revokedAt");
+	});
+
+	test("re-approval after revoke inserts a new grant row instead of resurrecting the old one", async () => {
+		pushDbResult([pendingRequest], [{ id: "grant-new-after-revoke" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-new-after-revoke",
+		});
+		const values = dbOps.find((op) => op.method === "values")?.args[0] as
+			| { id?: string; revokedAt?: Date }
+			| undefined;
+		expect(values?.id).toBeTruthy();
+		expect(values?.id).not.toBe("grant-old-revoked");
+		expect(values).not.toHaveProperty("revokedAt");
+		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
+	});
+
+	test("approving when an active grant already exists returns that active grant id", async () => {
+		pushDbResult([pendingRequest], [], [{ id: "grant-active" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-active",
+		});
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(2);
+		expect(
+			dbOps
+				.filter((op) => op.method === "where")
+				.some((op) => JSON.stringify(op.args).includes("chatShareGrant.revokedAt")),
+		).toBe(true);
 	});
 
 	test("approve fails when the request is already decided", async () => {

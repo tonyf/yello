@@ -362,7 +362,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const now = new Date();
 		const grantId = crypto.randomUUID();
-		await db
+		// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
+		const [insertedGrant] = await db
 			.insert(schema.chatShareGrant)
 			.values({
 				id: grantId,
@@ -375,16 +376,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				grantedByUserId: caller.id,
 				createdAt: now,
 			})
-			.onConflictDoUpdate({
-				target: [schema.chatShareGrant.chatId, schema.chatShareGrant.category, schema.chatShareGrant.valueHash],
-				set: { revokedAt: null, grantedByUserId: caller.id, createdAt: now },
-			});
+			.onConflictDoNothing()
+			.returning({ id: schema.chatShareGrant.id });
+		let effectiveGrantId = insertedGrant?.id;
+		if (!effectiveGrantId) {
+			const [activeGrant] = await db
+				.select({ id: schema.chatShareGrant.id })
+				.from(schema.chatShareGrant)
+				.where(
+					and(
+						eq(schema.chatShareGrant.chatId, request.chatId),
+						eq(schema.chatShareGrant.category, request.category),
+						eq(schema.chatShareGrant.valueHash, request.valueHash),
+						isNull(schema.chatShareGrant.revokedAt),
+					),
+				)
+				.limit(1);
+			effectiveGrantId = activeGrant?.id;
+		}
+		if (!effectiveGrantId) return c.json({ error: "Approved grant could not be created" }, 500);
+
 		await db
 			.update(schema.chatPermissionRequest)
 			.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
 			.where(eq(schema.chatPermissionRequest.id, requestId));
 
-		return c.json({ approved: true, grantId });
+		return c.json({ approved: true, grantId: effectiveGrantId });
 	})
 
 	/** POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails. */

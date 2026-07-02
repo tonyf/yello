@@ -1,5 +1,6 @@
-import { EyeOffIcon } from "lucide-react";
-import { Fragment, useMemo } from "react";
+import { EyeOffIcon, ShieldCheckIcon } from "lucide-react";
+import { Fragment, useEffect, useMemo } from "react";
+import { useChatReveals } from "@/components/chats/chat-reveals-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
@@ -48,7 +49,20 @@ const SERVER_TOKEN_LABELS: Record<string, string> = {
 	"api key": "API key",
 };
 
-const TOKEN_PATTERN = /\[([A-Z][A-Z0-9_]*)_(\d+)\]|\[redacted (email|phone|ssn|card|api key)\]/g;
+/** Friendly names for granted PII reveal categories. */
+const GRANT_CATEGORY_LABELS: Record<string, string> = {
+	email: "Email",
+	phone: "Phone",
+	ssn: "SSN",
+	credit_card: "Card",
+	api_key: "API key",
+};
+
+const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const TOKEN_PATTERN = new RegExp(
+	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key)\\]|\\[\\[pii:(${UUID_PATTERN})\\]\\]`,
+	"g",
+);
 
 export type RedactedSegment =
 	| { kind: "text"; text: string }
@@ -58,6 +72,14 @@ export type RedactedSegment =
 			/** Entity number, only set when the same label has 2+ distinct entities in this text. */
 			index: number | null;
 			origin: "device" | "server";
+			raw: string;
+	  }
+	| {
+			kind: "token";
+			origin: "grant";
+			grantId: string;
+			label?: never;
+			index?: never;
 			raw: string;
 	  };
 
@@ -83,7 +105,7 @@ export function parseRedactedSegments(text: string): RedactedSegment[] {
 	for (const m of matches) {
 		const start = m.index;
 		if (start > cursor) segments.push({ kind: "text", text: text.slice(cursor, start) });
-		const [raw, deviceLabel, entity, serverCategory] = m;
+		const [raw, deviceLabel, entity, serverCategory, grantId] = m;
 		if (deviceLabel !== undefined && entity !== undefined) {
 			const numbered = (entityNumbers.get(deviceLabel)?.size ?? 0) > 1;
 			segments.push({
@@ -101,6 +123,13 @@ export function parseRedactedSegments(text: string): RedactedSegment[] {
 				origin: "server",
 				raw,
 			});
+		} else if (grantId !== undefined) {
+			segments.push({
+				kind: "token",
+				origin: "grant",
+				grantId,
+				raw,
+			});
 		}
 		cursor = start + raw.length;
 	}
@@ -108,7 +137,10 @@ export function parseRedactedSegments(text: string): RedactedSegment[] {
 	return segments;
 }
 
-function RedactionChip({ segment }: { segment: RedactedSegment & { kind: "token" } }) {
+type RedactionTokenSegment = Extract<RedactedSegment, { kind: "token"; origin: "device" | "server" }>;
+type GrantTokenSegment = Extract<RedactedSegment, { kind: "token"; origin: "grant" }>;
+
+function RedactionChip({ segment }: { segment: RedactionTokenSegment }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -127,6 +159,71 @@ function RedactionChip({ segment }: { segment: RedactedSegment & { kind: "token"
 	);
 }
 
+function SharedInfoChip() {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
+					<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-70" />
+					Shared info
+				</span>
+			</TooltipTrigger>
+			<TooltipContent>Loading shared info</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function GrantChip({ segment }: { segment: GrantTokenSegment }) {
+	const reveals = useChatReveals();
+	const reveal = reveals.byId.get(segment.grantId);
+	const isPendingReveal = reveal !== undefined && reveal.value === null && !reveal.revoked;
+	const shouldReportUnknown =
+		reveals.status === "ready" &&
+		((reveal === undefined && !reveals.missingIds.has(segment.grantId)) || isPendingReveal);
+
+	useEffect(() => {
+		if (shouldReportUnknown) reveals.reportUnknownGrantId(segment.grantId);
+	}, [segment.grantId, shouldReportUnknown, reveals.reportUnknownGrantId]);
+
+	if (reveals.status === "loading") {
+		return <SharedInfoChip />;
+	}
+
+	if (reveal && reveal.value !== null) {
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.85em] leading-relaxed font-normal whitespace-nowrap">
+						<ShieldCheckIcon aria-hidden="true" className="size-3 opacity-60" />
+						{reveal.value}
+					</span>
+				</TooltipTrigger>
+				<TooltipContent>Shared with permission — the sender can revoke this</TooltipContent>
+			</Tooltip>
+		);
+	}
+
+	if (isPendingReveal || shouldReportUnknown) return <SharedInfoChip />;
+
+	const label = reveal?.revoked ? `${GRANT_CATEGORY_LABELS[reveal.category] ?? "Value"} revoked` : "Revoked";
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<span className="mx-px inline-flex -translate-y-px cursor-default items-center gap-1 rounded-md border border-current/15 bg-current/5 px-1.5 align-middle text-[0.72rem] leading-relaxed font-medium whitespace-nowrap opacity-70">
+					<EyeOffIcon aria-hidden="true" className="size-3 opacity-70" />
+					{label}
+				</span>
+			</TooltipTrigger>
+			<TooltipContent>This shared value was revoked by its owner</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function TokenChip({ segment }: { segment: Extract<RedactedSegment, { kind: "token" }> }) {
+	if (segment.origin === "grant") return <GrantChip segment={segment} />;
+	return <RedactionChip segment={segment} />;
+}
+
 /** Message text with redaction tokens rendered as chips. Plain text passes through untouched. */
 export function RedactedText({ text }: { text: string }) {
 	const segments = useMemo(() => parseRedactedSegments(text), [text]);
@@ -139,7 +236,7 @@ export function RedactedText({ text }: { text: string }) {
 					<Fragment key={i}>{segment.text}</Fragment>
 				) : (
 					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and re-parsed wholesale on text change
-					<RedactionChip key={i} segment={segment} />
+					<TokenChip key={i} segment={segment} />
 				),
 			)}
 		</>

@@ -8,6 +8,7 @@ import {
 	type BillingSummary,
 	type Chat,
 	type ChatPermissions,
+	type ChatPiiRevealsResponse,
 	type ChatPresence,
 	type ChatPresenceState,
 	type ChatRejectionsResponse,
@@ -89,6 +90,7 @@ export const queryKeys = {
 		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
+		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
 		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
 	friendRequests: {
@@ -747,6 +749,7 @@ export class ChatSendError extends Error {
 }
 
 export function useSendChatMessage(chatId: string) {
+	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
@@ -765,6 +768,9 @@ export function useSendChatMessage(chatId: string) {
 				});
 			}
 			return res.json() as Promise<SendChatMessageResult>;
+		},
+		onSuccess: () => {
+			qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
 		},
 	});
 }
@@ -816,6 +822,25 @@ export function useChatPermissions(chatId: string | undefined, senderUserId: str
 		},
 		enabled: !!chatId && !!senderUserId && enabled,
 		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
+		refetchInterval: 60_000,
+	});
+}
+
+export function useChatPiiReveals(chatId: string | undefined) {
+	return useQuery<ChatPiiRevealsResponse>({
+		queryKey: queryKeys.chats.piiReveals(chatId ?? ""),
+		queryFn: async () => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions/reveals`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load shared values");
+			}
+			return res.json();
+		},
+		enabled: !!chatId,
+		// Chat control events and unknown-token refetches are the primary signals; this poll is only a missed-event safety net.
 		refetchInterval: 60_000,
 	});
 }
@@ -884,6 +909,9 @@ export function useDenyPermissionRequest(chatId: string | undefined, senderUserI
 			if (chatId && senderUserId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
 			}
+			if (chatId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
+			}
 		},
 	});
 }
@@ -905,6 +933,9 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 		onSuccess: () => {
 			if (chatId && senderUserId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			}
+			if (chatId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
 			}
 		},
 	});

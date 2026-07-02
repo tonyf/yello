@@ -78,6 +78,7 @@ vi.mock("@/db/schema", () => {
 			"contactUserId",
 			"category",
 			"valueHash",
+			"encryptedValue",
 			"revokedAt",
 			"createdAt",
 		]),
@@ -119,12 +120,20 @@ vi.mock("@/lib/authorization", () => ({
 
 const chatRow = { id: "chat-1", organizationId: "org-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
+const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
+const mockGetOrgMembership = vi.fn(
+	async () => ({ id: "member-1", role: "owner" }) as { id: string; role: string } | null,
+);
+const mockIsOrgInspector = vi.fn((role: string) => role === "owner" || role === "admin");
 vi.mock("@/lib/chats", () => ({
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
+	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getAgentOrganizationId: vi.fn(async () => "org-1"),
 	getDirectionalContactPolicy: vi.fn(async () => null),
+	getOrgMembership: (...a: unknown[]) => mockGetOrgMembership(...(a as [])),
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
 		chat.userAId === userId || chat.userBId === userId,
+	isOrgInspector: (...a: unknown[]) => mockIsOrgInspector(...(a as [])),
 }));
 
 vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
@@ -144,6 +153,7 @@ vi.mock("@/lib/validators", () => ({
 }));
 
 const { default: permissionsRouter } = await import("@/api/permissions");
+const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
 const app = new Hono().route("/", permissionsRouter);
 
 function req(method: string, path: string, body?: Record<string, unknown>) {
@@ -162,6 +172,9 @@ beforeEach(() => {
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "owner" });
 	mockGetChatDetail.mockResolvedValue(chatRow);
+	mockGetAgentChatCommunicationScope.mockResolvedValue("contacts");
+	mockGetOrgMembership.mockResolvedValue({ id: "member-1", role: "owner" });
+	mockIsOrgInspector.mockImplementation((role: string) => role === "owner" || role === "admin");
 });
 
 describe("PUT /chats/:chatId/policy", () => {
@@ -247,6 +260,22 @@ describe("POST /chats/:chatId/permissions/requests", () => {
 		expect(body).toMatchObject({ id: "req-existing", status: "denied" });
 	});
 
+	test("normalizes values before hashing new permission requests", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([{ id: "req-stored", status: "pending" }]);
+
+		const res = await req("POST", "/chats/chat-1/permissions/requests", {
+			category: "phone",
+			value: "+1 555 123 4567",
+			context: "callback number",
+		});
+
+		expect(res.status).toBe(201);
+		const values = dbOps.find((op) => op.method === "values")?.args[0] as { valueHash?: string } | undefined;
+		expect(values?.valueHash).toBe(await hashShareValueForCategory("phone", "555-123-4567"));
+	});
+
 	test("an agent without data:request is rejected", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		currentAgentSession = { agent: {} };
@@ -272,14 +301,17 @@ describe("approve / deny", () => {
 	};
 
 	test("approve creates a grant and flips the request to approved", async () => {
-		pushDbResult([pendingRequest], [], []); // select request, insert grant, update request
+		pushDbResult([pendingRequest], [{ id: "grant-new" }], []); // select request, insert grant, update request
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { approved: boolean; grantId: string };
 		expect(body.approved).toBe(true);
-		expect(body.grantId).toBeTruthy();
+		expect(body.grantId).toBe("grant-new");
 		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(1);
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
+		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
+		expect(dbOps.some((op) => op.method === "onConflictDoNothing")).toBe(true);
+		expect(dbOps.find((op) => op.method === "set")?.args[0]).not.toHaveProperty("revokedAt");
 		// The emit is fire-and-forget (chat lookup then append), so it may land after the response.
 		await vi.waitFor(() =>
 			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
@@ -292,6 +324,63 @@ describe("approve / deny", () => {
 				}),
 			),
 		);
+	});
+
+	test("re-approval after revoke inserts a new grant row instead of resurrecting the old one", async () => {
+		pushDbResult([pendingRequest], [{ id: "grant-new-after-revoke" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-new-after-revoke",
+		});
+		const values = dbOps.find((op) => op.method === "values")?.args[0] as
+			| { id?: string; revokedAt?: Date }
+			| undefined;
+		expect(values?.id).toBeTruthy();
+		expect(values?.id).not.toBe("grant-old-revoked");
+		expect(values).not.toHaveProperty("revokedAt");
+		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
+	});
+
+	test("approving when an active grant already exists returns that active grant id", async () => {
+		pushDbResult([pendingRequest], [], [{ id: "grant-active" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-active",
+		});
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(2);
+		expect(
+			dbOps
+				.filter((op) => op.method === "where")
+				.some((op) => JSON.stringify(op.args).includes("chatShareGrant.revokedAt")),
+		).toBe(true);
+		expect(
+			dbOps
+				.filter((op) => op.method === "where")
+				.some((op) => JSON.stringify(op.args).includes("chatShareGrant.agentUserId")),
+		).toBe(true);
+	});
+
+	test("a counterpart-owned active grant does not block a new sender-owned grant", async () => {
+		pushDbResult([pendingRequest], [{ id: "grant-sender-owned" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-sender-owned",
+		});
+		const values = dbOps.find((op) => op.method === "values")?.args[0] as { agentUserId?: string } | undefined;
+		expect(values?.agentUserId).toBe("agent-1");
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(1);
 	});
 
 	test("approve fails when the request is already decided", async () => {
@@ -330,6 +419,10 @@ describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 		expect(res.status).toBe(200);
 		expect((await res.json()) as { revoked: boolean }).toMatchObject({ revoked: true });
 		expect(dbOps.some((op) => op.method === "update")).toBe(true);
+		expect(dbOps.find((op) => op.method === "set")?.args[0]).toMatchObject({
+			encryptedValue: null,
+			revokedAt: expect.any(Date),
+		});
 		await vi.waitFor(() =>
 			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
 				expect.objectContaining({ event: "permission.grant.revoked", senderUserId: "agent-1", refId: "grant-1" }),
@@ -341,6 +434,110 @@ describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 		pushDbResult([]);
 		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
 		expect(res.status).toBe(404);
+	});
+});
+
+describe("GET /chats/:chatId/permissions/reveals", () => {
+	test("participant agent sessions use the chat read communication scope", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		mockGetAgentChatCommunicationScope.mockResolvedValue("organization");
+		pushDbResult([]);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(200);
+		expect(mockGetAgentChatCommunicationScope).toHaveBeenCalledWith(currentAgentSession, chatRow);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
+			organizationId: "org-1",
+			scope: "organization",
+			communicationScope: "organization",
+		});
+	});
+
+	test("a participant can reveal active grants and sees revoked grants as dark", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		const revokedAt = new Date("2026-04-18T12:00:00.000Z");
+		pushDbResult([
+			{
+				id: "grant-active",
+				category: "email",
+				encryptedValue: "tony@example.com",
+				revokedAt: null,
+			},
+			{
+				id: "grant-revoked",
+				category: "phone",
+				encryptedValue: "212-555-1212",
+				revokedAt,
+			},
+		]);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			chatId: "chat-1",
+			reveals: [
+				{ id: "grant-active", category: "email", value: "tony@example.com", revokedAt: null },
+				{ id: "grant-revoked", category: "phone", value: null, revokedAt: revokedAt.toISOString() },
+			],
+		});
+	});
+
+	test("a non-participant without inspector access in the chat org cannot reveal grants", async () => {
+		mockGetOrgMembership.mockResolvedValue(null);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You do not have permission to reveal chat permissions" });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "select")).toBe(false);
+	});
+
+	test("a non-participant admin in only the counterpart org cannot reveal grants", async () => {
+		mockRequireOrgAdmin.mockResolvedValue({ id: "counterpart-admin", role: "owner" });
+		mockGetOrgMembership.mockResolvedValue(null);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You do not have permission to reveal chat permissions" });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "select")).toBe(false);
+	});
+
+	test("a non-participant inspector in the chat org can reveal grants", async () => {
+		mockGetOrgMembership.mockResolvedValue({ id: "member-1", role: "admin" });
+		pushDbResult([]);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ chatId: "chat-1", reveals: [] });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockIsOrgInspector).toHaveBeenCalledWith("admin");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
+	});
+
+	test("a participant agent runtime without chats:read cannot reveal grants", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		mockAgentSessionHasCapability.mockReturnValue(false);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires chats:read" });
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
+			organizationId: "org-1",
+			scope: "organization",
+			communicationScope: "contacts",
+		});
+		expect(dbOps.some((op) => op.method === "select")).toBe(false);
 	});
 });
 

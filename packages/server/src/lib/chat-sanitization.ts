@@ -6,7 +6,7 @@ const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
 const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
 const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
 
-const REDACTION_LABELS: Record<PiiCategory, string> = {
+export const REDACTION_LABELS: Record<PiiCategory, string> = {
 	email: "[redacted email]",
 	phone: "[redacted phone]",
 	ssn: "[redacted ssn]",

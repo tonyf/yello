@@ -36,6 +36,15 @@ describe("sanitizeChatMessageContent", () => {
 		expect(result.redactionsApplied).toBe(true);
 		expect(result.spans).toEqual([{ category: "api_key", value: "yl_abcdefghijklmnop", maskedPreview: "yl_***op" }]);
 	});
+
+	test("leaves existing PII reference tokens untouched", async () => {
+		const content = "Use [[pii:550e8400-e29b-41d4-a716-446655440000]] for the approved value.";
+		const result = await sanitizeChatMessageContent(content);
+
+		expect(result.sanitizedContent).toBe(content);
+		expect(result.redactionsApplied).toBe(false);
+		expect(result.spans).toEqual([]);
+	});
 });
 
 describe("detectPiiSpans", () => {

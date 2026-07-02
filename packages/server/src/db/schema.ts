@@ -207,8 +207,8 @@ export const chatPolicy = pgTable(
 	],
 );
 
-// Per-value approval that lets a specific PII value (or v2 topic) pass on the sender's outbound
-// side of a chat. Chat-scoped and directional; lives forever until `revokedAt` is set.
+// Per-value approval that lets a specific PII value (or v2 topic) pass within a chat.
+// `agentUserId` records the disclosing side for ownership/revocation.
 export const chatShareGrant = pgTable(
 	"chat_share_grant",
 	{
@@ -227,6 +227,7 @@ export const chatShareGrant = pgTable(
 			.references(() => user.id, { onDelete: "cascade" }),
 		category: text("category").notNull(),
 		valueHash: text("value_hash").notNull(),
+		encryptedValue: text("encrypted_value"),
 		grantedByUserId: text("granted_by_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -234,12 +235,9 @@ export const chatShareGrant = pgTable(
 		revokedAt: timestamp("revoked_at"),
 	},
 	(table) => [
-		uniqueIndex("chatShareGrant_chat_agent_category_value_uidx").on(
-			table.chatId,
-			table.agentUserId,
-			table.category,
-			table.valueHash,
-		),
+		uniqueIndex("chatShareGrant_chat_agent_category_value_active_uidx")
+			.on(table.chatId, table.agentUserId, table.category, table.valueHash)
+			.where(sql`${table.revokedAt} IS NULL`),
 		index("chatShareGrant_chatId_idx").on(table.chatId),
 		index("chatShareGrant_agentUserId_idx").on(table.agentUserId),
 	],

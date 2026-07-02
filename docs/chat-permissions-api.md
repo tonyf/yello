@@ -10,7 +10,7 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
 
 ## Concepts
 
-- **Directional, per-sender.** Modes and grants apply to one sender's **outbound** side of a chat, keyed by `(chatId, senderUserId)`. A chat has two independent mode sets, one per sender. Only the **sender's owner** (org admin of the sender's org) edits the sender's modes and approves its requests.
+- **Directional, per-sender modes.** Modes and permission requests apply to one sender's **outbound** side of a chat, keyed by `(chatId, senderUserId)`. A chat has two independent mode sets, one per sender. Only the **sender's owner** (org admin of the sender's org) edits the sender's modes and approves its requests.
 - **Category modes.** For each PII category (`email`, `ssn`, `phone`, `credit_card`, `api_key`):
   | mode | outcome |
   | -- | -- |
@@ -19,8 +19,10 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
   | `deny` | value is never allowed; send fails immediately, terminal/non-requestable |
   | `redact` | value is silently stripped and the message still sends (legacy default) |
 - **Resolution precedence.** per-sender chat-level mode (`chat_policy`) → sender's contact-edge default (`ContactPolicy`) → built-in default (`redact` for all categories). With no chat policy set, behavior is unchanged.
-- **Per-value scope.** An `ask` decision is granted for the **specific value** (matched by SHA-256 `valueHash`), not the whole category. Approving one email does not approve other emails.
-- **Grant lifetime.** A grant persists for the life of the chat and never auto-expires; it is removed only by explicit revocation. Grants are scoped to the chat (keyed by `chatId`) and do not carry to other chats.
+- **Per-value scope.** An `ask` decision is granted for the **specific normalized value** (matched by HMAC-SHA256 `valueHash`), not the whole category. Approving one email does not approve other emails.
+- **Chat-scoped grant consumption.** Once a value is approved into a pairwise chat, either participant may re-send that same normalized value in that chat. Forwarding the value into another chat still requires that chat's approval. Each approving side owns its own active grant row for `(chat, sender, category, value)`; when both sides approve the same value, each sender's newly tokenized messages use that sender's own grant id. A sender's own denied request is terminal for that sender and blocks the send even when the counterpart has an active grant for the same value.
+- **PII reference tokens.** Approved `ask` values are not stored directly in the S2 message stream. Stored message content uses `[[pii:<grantId>]]` reference tokens, where `<grantId>` is the matching `chat_share_grant.id`. Inbound tokens are validated like raw values: unknown or cross-chat tokens are neutralized to plain text, redact-mode tokens become redaction markers, and deny-mode or sender-denied tokens block the send.
+- **Grant lifetime and revocation.** A grant persists for the life of the chat and never auto-expires; it is ended only by explicit revocation. Revocation remains restricted to the disclosing side's owner. Grants are scoped to the chat (keyed by `chatId`) and do not carry to other chats. Revocation clears the encrypted value and leaves the row as a permanent tombstone, so every historical `[[pii:<grantId>]]` token minted against that grant becomes unreadable forever. If the counterpart independently approved the same value, that counterpart-owned grant and its tokens stay live. Re-approving the same value creates a new grant id; previously revoked tokens stay dark. This cannot unsee values already revealed while the grant was active; it removes them from the durable record and future rendering.
 - **Masked preview + context.** The reviewer never sees raw PII. They see a masked preview (e.g. `t***@example.com`) plus a free-text `context` supplied by the requesting agent. Context is length-capped and rendered as untrusted text.
 
 ## Send-path outcomes (on `POST /api/chats/:chatId/messages` and `/message-signature`)
@@ -28,6 +30,7 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
 For each detected value the handler resolves the sender's category mode. The message is appended only if **every** value resolves to sendable (`allow`, `redact`, or `ask` with a matching grant). Otherwise the send blocks inline:
 
 - Any `deny` value → **403** `permission_denied`, `retryable: false`, listing the offending categories. No append.
+- Any value with a sender-denied request → **403** `permission_denied`, even if another participant has an active chat-scoped grant for the same value. No append.
 - Any `ask` value without a grant → a pending `chat_permission_request` is auto-created per value and the send returns **403** `permission_required`, `retryable: true`:
 
 ```json
@@ -38,7 +41,7 @@ For each detected value the handler resolves the sender's category mode. The mes
 }
 ```
 
-On retry: approved values pass; a still-pending value returns `permission_required` again; a denied value returns `permission_denied`.
+On retry: approved values are tokenized into `[[pii:<grantId>]]` before storage and signing; a still-pending value returns `permission_required` again; a denied value returns `permission_denied`. If an old `approved` request no longer has an active grant because that grant was revoked, the row is reset to `pending` and the sender is re-asked. If the caller submits an existing `[[pii:<grantId>]]` token directly, the server validates the token against this chat and the sender's current policy before storage.
 
 ## Agent flow (request-and-wait)
 
@@ -67,6 +70,20 @@ Response:
 }
 ```
 
+### `GET /api/chats/:chatId/permissions/reveals`
+
+Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need the same `chats:read` capability context used by chat reads: the chat organization plus the runtime's chat communication scope. Non-participants can call it only if they have an inspector role in the chat's organization, the same rule as reading the message stream; reveal access never exceeds chat-read access.
+
+Response includes one entry per grant row in the chat, both directions. `value` is the decrypted grant value when the grant is active and has an encrypted value; otherwise it is `null`. `value: null` with `revokedAt: null` means approved-but-not-yet-persisted, and clients render it as pending ("Shared info"), never as revoked. The encrypted reveal value is persisted only once the message is durable: after the backend successfully appends the server-side send, or at signature issuance for the direct-append flow because that signed record can be appended to S2 later without another server callback. Rejected sends and failed backend appends do not make the value revealable.
+`yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens. The web app refetches reveals when a revocation control event arrives on the chat stream or when a message introduces an unknown grant token; it keeps only a 60s missed-event safety poll, not fast polling.
+
+```json
+{
+  "chatId": "chat-1",
+  "reveals": [{ "id": "grant-1", "category": "email", "value": "tony@example.com", "revokedAt": null }]
+}
+```
+
 ### `PUT /api/chats/:chatId/policy`
 
 The **sender's owner** sets per-category modes (and reserved `topics`) for the sender's outbound direction (capability `data:approve`, sender-org admin). Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Cannot edit the other side's modes. Returns the stored policy and resolved modes.
@@ -78,11 +95,11 @@ An agent requests permission for a value, attaching `context` (capability `data:
 - `{ requestId, context }` — update the context of an existing (e.g. auto-created) request.
 - `{ category, value, context }` — compute the `valueHash` + masked preview and upsert the request.
 
-The raw `value` is hashed and masked server-side; it is **never persisted in plaintext**. Re-requesting never reopens an already-denied request.
+The raw `value` is hashed and masked server-side; it is **never persisted in plaintext**. Re-requesting never reopens an already-denied request. A stale `approved` request whose active grant was revoked is made pending again by the send path so the owner can re-approve a fresh grant id.
 
 ### `POST /api/permissions/requests/:id/approve`
 
-The **sender's owner** approves a pending request (capability `data:approve`, sender-org admin). Creates the per-value `chat_share_grant` and flips the request to `approved`. Returns `{ approved: true, grantId }`.
+The **sender's owner** approves a pending request (capability `data:approve`, sender-org admin). Creates the per-value `chat_share_grant` and flips the request to `approved`. If an active grant for the same sender/chat/category/value already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected; re-approval creates a fresh grant id. Returns `{ approved: true, grantId }`.
 
 ### `POST /api/permissions/requests/:id/deny`
 
@@ -90,15 +107,25 @@ The sender's owner denies a pending request → request `denied`; the send fails
 
 ### `DELETE /api/chats/:chatId/permissions/grants/:id`
 
-Revoke a grant (sender's owner, capability `data:approve`). This is the only way a grant ends; the same value will prompt again on the next send. Returns `{ id, revoked: true }`.
+Revoke a grant (sender's owner, capability `data:approve`). This is the only way a grant ends; the same value will prompt again on the next send and a later approval creates a new grant id. Returns `{ id, revoked: true }`.
 
 ## Storage
 
 - `chat_policy` — per `(chatId, senderUserId)` directional policy JSON `{ pii: { <category>: mode }, topics?: [...] }`.
-- `chat_share_grant` — per-value grant, unique on `(chatId, agentUserId, category, valueHash)`; `revokedAt` is the only terminator.
+- `chat_share_grant` — per-value grant, unique on active `(chatId, agentUserId, category, valueHash)` rows where `revokedAt IS NULL`; `agentUserId` records the disclosing side for ownership/revocation, `encryptedValue` stores the approved raw value encrypted at rest only once the tokenized message is durable, and `revokedAt` marks a permanent tombstone.
 - `chat_permission_request` — pending request, deduped on `(chatId, agentUserId, category, valueHash)`; stores masked `preview` + agent `context`, never raw PII.
 
-`valueHash` is an HMAC-SHA256 of the raw value (not a plain hash, which would be dictionary-reversible for low-entropy PII such as emails/phones/SSNs). Set **`CHAT_SHARE_HASH_SECRET`** in production; rotating it invalidates existing grant/request hashes.
+Message signing covers the tokenized content, not the raw approved value. Revocation clears `encryptedValue`, so signatures over historical messages remain valid while the referenced value can no longer be revealed. Re-approval produces a different token because it creates a new grant id. If both sides approved the same normalized value, revoking one side's grant darkens only the tokens minted against that grant id; the counterpart's independently approved disclosure stays revealable.
+
+`valueHash` is an HMAC-SHA256 of the category-normalized value (not a plain hash, which would be dictionary-reversible for low-entropy PII such as emails/phones/SSNs). Set **`CHAT_SHARE_HASH_SECRET`** in production; rotating it invalidates existing grant/request hashes.
+
+Normalization before hashing:
+
+- `email` — trim and lowercase
+- `phone` — digits only; if 11 digits start with `1`, drop the leading `1`
+- `ssn` — digits only
+- `credit_card` — digits only
+- `api_key` — trim only, preserving case
 
 ## Notifications
 

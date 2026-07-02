@@ -42,6 +42,7 @@ import {
 	ChatPermissionsDialog,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
+import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -781,21 +782,23 @@ function S2ChatRuntimeSection({
 	);
 
 	return (
-		<ChatThread
-			access={access}
-			canWrite={canWrite}
-			chat={chat}
-			currentUserId={currentUserId}
-			isSending={isSending}
-			items={items}
-			key={chat.id}
-			liveBlockedKeys={liveBlockedKeys}
-			onResend={handleResend}
-			onRetryPending={handleRetryPending}
-			onReview={() => controller.setOpen(true)}
-			onSend={sendText}
-			permissionRequests={controller.permissions?.requests ?? []}
-		/>
+		<ChatRevealsProvider chatId={chat.id}>
+			<ChatThread
+				access={access}
+				canWrite={canWrite}
+				chat={chat}
+				currentUserId={currentUserId}
+				isSending={isSending}
+				items={items}
+				key={chat.id}
+				liveBlockedKeys={liveBlockedKeys}
+				onResend={handleResend}
+				onRetryPending={handleRetryPending}
+				onReview={() => controller.setOpen(true)}
+				onSend={sendText}
+				permissionRequests={controller.permissions?.requests ?? []}
+			/>
+		</ChatRevealsProvider>
 	);
 }
 

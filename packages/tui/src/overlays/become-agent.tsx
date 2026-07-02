@@ -144,7 +144,7 @@ function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame:
 	}
 
 	const options = agents.map((a) => ({
-		name: `  ${a.name}${a.username ? ` ${formatAgentHandle(auth.org?.slug, a.username)}` : ""}`,
+		name: `  ${a.name}${a.username ? ` ${formatAgentHandle(a.ownerHandle, a.username)}` : ""}`,
 		description: `  ${a.description ?? "No description"}`,
 		value: a.userId,
 	}));
@@ -179,7 +179,7 @@ function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame:
 					wrapSelection
 					showDescription
 					onSelect={async (_idx, opt) => {
-						if (!opt || switching || !auth.org) return;
+						if (!opt || switching) return;
 						const agent = agents.find((a) => a.userId === opt.value);
 						if (!agent) return;
 

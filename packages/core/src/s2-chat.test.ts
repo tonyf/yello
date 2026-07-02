@@ -13,7 +13,6 @@ const controlBody: ChatControlRecordV1 = {
 	type: "chat.control",
 	event: "rejection.recorded",
 	chatId: "chat-1",
-	organizationId: "org-1",
 	senderUserId: "user-1",
 	refId: "rejection-1",
 	createdAt: "2026-07-02T00:00:00.000Z",

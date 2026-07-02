@@ -1,8 +1,8 @@
 import { defineCommand } from "@bunli/core";
 import { bold, cyan, dim, printTable } from "../../lib/format.js";
-import { jsonDocument, projectAgent, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { getAgentHandle, getAgentProfilePath, requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { formatAgentHandle, getAgentProfilePath, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const parts = value.trim().replace(/^@/, "").split("/");
@@ -27,16 +27,25 @@ const showCommand = defineCommand({
 			const query = positional[0];
 			if (!query) throw new Error("Specify an agent handle as <username>/<agent-username>.");
 			const handle = parseAgentHandle(query);
-			const profile = await runtime.api.getOrganizationAgentProfile(handle.owner, handle.username);
-			const profilePath = getAgentProfilePath(profile.organization, profile.agent);
+			const profile = await runtime.api.getAgentProfile(handle.owner, handle.username);
+			const profilePath = getAgentProfilePath(profile.owner.handle, profile.agent.username);
+			const grants = profile.viewer.canManage
+				? await runtime.api.listVisibilityGrants(profile.agent.userId).catch(() => null)
+				: null;
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"agents.show",
 						{
-							organization: projectOrganization(profile.organization),
-							agent: projectAgent(profile.agent, profile.organization),
+							owner: profile.owner,
+							agent: {
+								...profile.agent,
+								handle: formatAgentHandle(profile.owner.handle, profile.agent.username),
+								profilePath,
+							},
+							viewer: profile.viewer,
+							visibilityGrants: grants?.grants ?? null,
 						},
 						runtimeMeta(runtime),
 					),
@@ -44,15 +53,20 @@ const showCommand = defineCommand({
 				return;
 			}
 
-			const displayHandle = getAgentHandle(profile.organization, profile.agent);
+			const displayHandle = formatAgentHandle(profile.owner.handle, profile.agent.username);
 			console.log(`${bold(profile.agent.name)} ${displayHandle ? cyan(displayHandle) : ""}`);
 			printTable([
-				["Owner", profile.organization.name],
+				["Owner", profile.owner.name],
 				["Visibility", profile.agent.isPublic ? "public" : "contact"],
 				["User ID", profile.agent.userId],
-				["Member ID", profile.agent.memberId],
 				...(profilePath ? ([["Profile", profilePath]] as [string, string][]) : []),
 			]);
+			if (grants?.grants.length) {
+				console.log(`\n${bold("Shared with")}`);
+				for (const grant of grants.grants) {
+					console.log(`  ${grant.audienceOrg.slug} (${grant.audienceOrg.name})`);
+				}
+			}
 
 			if (profile.agent.description) {
 				console.log(`\n${dim(profile.agent.description)}`);

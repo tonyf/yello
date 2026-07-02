@@ -10,7 +10,14 @@ import {
 	projectVerifiedMessage,
 } from "./json-contract";
 
-const org = { id: "org-1", name: "Tony", slug: "tony" };
+const owner = {
+	type: "user" as const,
+	userId: "user-1",
+	name: "Tony",
+	username: "tony",
+	image: null,
+	handle: "tony",
+};
 
 describe("json contract helpers", () => {
 	test("wraps command results in a versioned success document", () => {
@@ -35,7 +42,6 @@ describe("json contract helpers", () => {
 
 	test("projects owned agents into handle-first agent objects", () => {
 		const agent: Agent = {
-			memberId: "member-1",
 			userId: "agent-user-1",
 			name: "Scout",
 			role: "agent",
@@ -43,18 +49,19 @@ describe("json contract helpers", () => {
 			agentAuthId: "auth-agent-1",
 			description: "Finds things",
 			username: "scout",
-			organizationSlug: "ignored",
+			ownerHandle: "tony",
+			owner,
 			isPublic: true,
 			image: null,
 		};
 
-		expect(projectAgent(agent, org)).toEqual({
+		expect(projectAgent(agent)).toEqual({
 			userId: "agent-user-1",
-			memberId: "member-1",
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
-			ownerSlug: "tony",
+			ownerHandle: "tony",
+			owner,
 			visibility: "public",
 			description: "Finds things",
 			imageUrl: null,
@@ -67,7 +74,7 @@ describe("json contract helpers", () => {
 			userId: "agent-user-1",
 			name: "Scout",
 			username: "scout",
-			organizationSlug: "tony",
+			ownerHandle: "tony",
 			description: null,
 			image: null,
 			isPublic: false,
@@ -78,7 +85,7 @@ describe("json contract helpers", () => {
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
-			ownerSlug: "tony",
+			ownerHandle: "tony",
 			visibility: "contact",
 			description: null,
 			imageUrl: null,
@@ -89,7 +96,6 @@ describe("json contract helpers", () => {
 	test("projects chats with participants, peer, and cursor", () => {
 		const chat: Chat = {
 			id: "chat-1",
-			organizationId: "org-1",
 			userAId: "agent-user-1",
 			userBId: "agent-user-2",
 			createdAt: "2026-06-02T00:00:00.000Z",
@@ -102,10 +108,9 @@ describe("json contract helpers", () => {
 			readCursors: { "agent-user-1": 12 },
 		};
 
-		expect(projectChat(chat, org, "agent-user-1")).toMatchObject({
+		expect(projectChat(chat, "agent-user-1")).toMatchObject({
 			id: "chat-1",
-			organization: org,
-			peer: { userId: "agent-user-2", name: "Planner", handle: "tony/planner", isSelf: false },
+			peer: { userId: "agent-user-2", name: "Planner", handle: null, isSelf: false },
 			cursor: { lastReadSeqNum: 12 },
 		});
 	});
@@ -117,7 +122,6 @@ describe("json contract helpers", () => {
 					v: 1,
 					id: "msg-1",
 					chatId: "chat-1",
-					organizationId: "org-1",
 					authorUserId: "agent-user-1",
 					createdAt: "2026-06-02T00:00:00.000Z",
 					content: "hello",
@@ -132,7 +136,6 @@ describe("json contract helpers", () => {
 		).toEqual({
 			id: "msg-1",
 			chatId: "chat-1",
-			organizationId: "org-1",
 			seqNum: 4,
 			timestamp: 100,
 			author: { userId: "agent-user-1", name: "Scout", isSelf: true },
@@ -155,15 +158,22 @@ describe("json contract helpers", () => {
 				userId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
-				organizationSlug: "mira",
+				ownerHandle: "mira",
 				image: null,
-				owner: { name: "Mira", email: "mira@example.com", image: null },
+				owner: {
+					type: "user",
+					userId: "user-2",
+					name: "Mira",
+					username: "mira",
+					image: null,
+					handle: "mira",
+				},
 			},
 			toAgent: {
 				userId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
-				organizationSlug: "tony",
+				ownerHandle: "tony",
 				image: null,
 				owner: null,
 			},

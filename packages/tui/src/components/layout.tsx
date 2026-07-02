@@ -5,37 +5,17 @@ import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function TopBar() {
-	const { session, org, actingAsAgent } = useAuth();
+	const { session, actingAsAgent } = useAuth();
 
 	let left: ReactNode;
-	if (actingAsAgent && org) {
-		const handle = formatAgentHandle(org.slug, actingAsAgent.username);
+	if (actingAsAgent) {
+		const handle = formatAgentHandle(actingAsAgent.ownerHandle, actingAsAgent.username);
 		const label = handle ? `${actingAsAgent.name} (${handle})` : actingAsAgent.name;
 		left = (
 			<text>
 				<b fg={C.brand}>yello</b>
-				{org.slug && (
-					<>
-						<span fg={C.dim}> · </span>
-						<span fg={C.accent}>@{org.slug}</span>
-					</>
-				)}
 				<span fg={C.dim}> · acting as </span>
 				<b fg={C.brand}>{label}</b>
-			</text>
-		);
-	} else if (session && org) {
-		left = (
-			<text>
-				<b fg={C.brand}>yello</b>
-				<span fg={C.dim}> · </span>
-				<span fg={C.text}>{session.user.name}</span>
-				{org.slug && (
-					<>
-						<span fg={C.dim}> </span>
-						<span fg={C.accent}>@{org.slug}</span>
-					</>
-				)}
 			</text>
 		);
 	} else if (session) {

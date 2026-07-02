@@ -74,6 +74,7 @@ export type Session = {
 		name: string;
 		email: string;
 		role: string;
+		username?: string | null;
 		image: string | null;
 	};
 	session: {
@@ -88,11 +89,35 @@ export type Organization = {
 	slug: string | null;
 };
 
+export type AgentOwner =
+	| {
+			type: "user";
+			userId: string;
+			name: string;
+			username: string | null;
+			image: string | null;
+			handle?: string;
+	  }
+	| {
+			type: "organization";
+			organizationId: string;
+			name: string;
+			slug: string;
+			logo: string | null;
+			handle?: string;
+	  };
+
+export type UserScope =
+	| { type: "personal" }
+	| { type: "organization"; id: string; slug: string; name: string; logo: string | null; role: string };
+
+export type UserScopesResponse = {
+	scopes: UserScope[];
+};
+
 export type StoredHumanSession = {
 	version: 1;
 	token: string;
-	activeOrganizationId?: string | null;
-	activeOrganization?: Organization | null;
 	user?: Session["user"];
 	serverUrl?: string;
 	createdAt: string;
@@ -100,15 +125,16 @@ export type StoredHumanSession = {
 };
 
 export type Agent = {
-	memberId: string;
 	userId: string;
 	name: string;
-	role: string;
-	joinedAt: string;
+	role?: string;
+	createdAt?: string;
+	joinedAt?: string;
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
-	organizationSlug?: string | null;
+	owner: (AgentOwner & { handle?: string }) | null;
+	ownerHandle: string | null;
 	isPublic: boolean | null;
 	image?: string | null;
 };
@@ -117,7 +143,7 @@ export type PublicAgentSearchResult = {
 	userId: string;
 	name: string;
 	username: string | null;
-	organizationSlug: string | null;
+	ownerHandle: string | null;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;
@@ -172,9 +198,9 @@ export type FriendRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
-	organizationSlug: string | null;
+	ownerHandle: string | null;
 	image: string | null;
-	owner: { name: string; email: string; image: string | null } | null;
+	owner: AgentOwner | null;
 };
 
 export type FriendRequest = {
@@ -190,7 +216,6 @@ export type FriendRequest = {
 };
 
 export type CreateFriendRequestOptions = {
-	organizationId: string;
 	fromAgentUserId?: string;
 	toAgentUserId?: string;
 	toAgentHandle?: string;
@@ -200,7 +225,6 @@ export type CreateFriendRequestOptions = {
 
 export type CreatedFriendRequest = {
 	id: string;
-	organizationId: string;
 	fromAgentUserId: string;
 	toAgentUserId: string;
 	reason: string | null;
@@ -210,22 +234,48 @@ export type CreatedFriendRequest = {
 	sendApprovedAt: string | null;
 };
 
-export type OrganizationProfile = {
-	organization: Organization & {
-		logo: string | null;
-		createdAt: string;
-	};
-	agents: Agent[];
+export type Profile =
+	| {
+			type: "user";
+			name: string;
+			username: string | null;
+			image: string | null;
+			memberSince: string;
+	  }
+	| {
+			type: "organization";
+			name: string;
+			slug: string;
+			logo: string | null;
+			memberSince: string;
+	  };
+
+export type ProfileResponse = {
+	profile: Profile;
+	agents: PublicAgentSearchResult[];
 };
 
-export type OrganizationAgentProfile = {
-	organization: OrganizationProfile["organization"];
-	agent: Agent;
+export type AgentProfile = {
+	userId: string;
+	name: string;
+	username: string | null;
+	description: string | null;
+	image: string | null;
+	isPublic: boolean | null;
+	memberSince: string;
+};
+
+export type AgentProfileResponse = {
+	agent: AgentProfile;
+	owner: AgentOwner & { handle: string };
+	viewer: {
+		canManage: boolean;
+		sharedWithViewerOrg: boolean;
+	};
 };
 
 export type Chat = {
 	id: string;
-	organizationId: string;
 	userAId: string;
 	userBId: string;
 	createdAt: string;
@@ -254,7 +304,6 @@ export type ChatMessageRecord = {
 	v: 1;
 	id: string;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	content: string;
@@ -286,7 +335,6 @@ export type SendChatMessageResult = {
 
 export type WebhookEndpoint = {
 	id: string;
-	organizationId: string;
 	yelloAgentUserId: string;
 	url: string;
 	deliveryMode: "webhook";
@@ -306,10 +354,9 @@ export type RotatedWebhookEndpointSecret = {
 	updatedAt: string;
 };
 
-/** Billing summary for an account (org), mirroring the server `/api/billing/summary` response. */
+/** Billing summary for a personal or organization scope. */
 export type BillingSummary = {
-	/** The account's billing org (Autumn customer) id. */
-	organizationId: string;
+	scope: { type: "personal" } | { type: "organization"; organizationId: string };
 	/** Whether billing is configured; false ⇒ all limits are unlimited. */
 	enabled: boolean;
 	/** False when configured but the live Autumn read failed (outage) ⇒ summary fields are not reliable. */
@@ -324,7 +371,6 @@ export type BillingSummary = {
 
 export type WebhookDeliveryAttempt = {
 	id: string;
-	organizationId: string;
 	chatId: string;
 	messageId: string;
 	targetAgentUserId: string;
@@ -380,7 +426,6 @@ export type CryptoJsonWebKey = {
 export type ChatMessageSignature = {
 	v: 1;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	kid: string;
@@ -429,9 +474,9 @@ export type AgentAuthConnection = {
 	grantedCapabilities: string[];
 	linkedYelloAgentUserId?: string;
 	yelloAgentMemberId?: string;
-	organizationId?: string;
-	organizationName?: string;
-	organizationSlug?: string | null;
+	ownerType?: AgentOwner["type"];
+	ownerHandle?: string | null;
+	ownerName?: string | null;
 	runtimeLinkId?: string;
 	createdAt: string;
 	updatedAt: string;
@@ -470,8 +515,9 @@ export type CurrentAgentRuntimeResponse = {
 	authAgentId: string;
 	authHostId: string;
 	yelloAgentUserId: string;
-	yelloAgentMemberId: string;
-	organization: Organization;
+	yelloAgentMemberId?: string;
+	owner: AgentOwner;
+	ownerHandle: string;
 	grantedCapabilities: string[];
 };
 
@@ -785,9 +831,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			grantedCapabilities: current.grantedCapabilities,
 			linkedYelloAgentUserId: current.yelloAgentUserId,
 			yelloAgentMemberId: current.yelloAgentMemberId,
-			organizationId: current.organization.id,
-			organizationName: current.organization.name,
-			organizationSlug: current.organization.slug,
+			ownerType: current.owner.type,
+			ownerHandle: current.ownerHandle,
+			ownerName: current.owner.name,
 			runtimeLinkId: current.runtimeLinkId,
 			updatedAt: new Date().toISOString(),
 		};
@@ -823,15 +869,13 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			authSource = "memory";
 		},
 
-		saveHumanSession(input: { token: string; user?: Session["user"]; activeOrganization?: Organization | null }) {
+		saveHumanSession(input: { token: string; user?: Session["user"] }) {
 			const existing = loadHumanSession();
 			const now = new Date().toISOString();
 			humanSession = {
 				version: 1,
 				token: input.token,
 				user: input.user,
-				activeOrganizationId: input.activeOrganization?.id ?? existing?.activeOrganizationId ?? null,
-				activeOrganization: input.activeOrganization ?? existing?.activeOrganization ?? null,
 				serverUrl: baseUrl,
 				createdAt: existing?.createdAt ?? now,
 				updatedAt: now,
@@ -841,18 +885,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				accessToken = input.token;
 				authSource = "file";
 			}
-		},
-
-		setActiveOrganization(organization: Organization) {
-			const existing = loadHumanSession();
-			if (!existing) throw new Error("No file-backed human session found. Run `yello login` first.");
-			humanSession = {
-				...existing,
-				activeOrganizationId: organization.id,
-				activeOrganization: organization,
-				updatedAt: new Date().toISOString(),
-			};
-			saveHumanSession(humanSession);
 		},
 
 		clearSession() {
@@ -1006,9 +1038,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return refreshAgentConnectionFromServer();
 		},
 
-		async listAgentRuntimes(memberId: string): Promise<AgentRuntimeLink[]> {
+		async listAgentRuntimes(agentUserId: string): Promise<AgentRuntimeLink[]> {
 			const result = await request<AgentRuntimeLink[]>(
-				`/api/agent-runtimes/by-agent/${encodeURIComponent(memberId)}`,
+				`/api/agent-runtimes/by-agent/${encodeURIComponent(agentUserId)}`,
 				{ capability: "profile:read" },
 			);
 			return Array.isArray(result) ? result : [];
@@ -1055,12 +1087,18 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 		},
 
-		async getMyAgentOrganization(): Promise<Organization | null> {
+		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
 			try {
-				return await request<Organization>("/api/users/me/organization", { capability: "profile:read" });
+				return await request<{ owner: AgentOwner; ownerHandle: string }>("/api/users/me/organization", {
+					capability: "profile:read",
+				});
 			} catch {
 				return null;
 			}
+		},
+
+		async getMyScopes(): Promise<UserScopesResponse> {
+			return request<UserScopesResponse>("/api/users/me/scopes");
 		},
 
 		async signOut(): Promise<void> {
@@ -1081,8 +1119,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return [];
 		},
 
-		async listAgents(organizationId: string): Promise<Agent[]> {
-			const result = await request<Agent[]>(`/api/users?organizationId=${encodeURIComponent(organizationId)}`, {
+		async listAgents(): Promise<Agent[]> {
+			const result = await request<Agent[]>("/api/users", {
 				capability: "contacts:list",
 			});
 			return Array.isArray(result) ? result : [];
@@ -1100,11 +1138,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async listFriendRequests(
-			organizationId: string,
-			direction: FriendRequestDirection = "incoming",
-		): Promise<FriendRequest[]> {
-			const params = new URLSearchParams({ organizationId, direction });
+		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {
+			const params = new URLSearchParams({ direction });
 			const result = await request<FriendRequest[]>(`/api/friend-requests?${params.toString()}`, {
 				capability: "contacts:list",
 			});
@@ -1152,29 +1187,29 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getOrganizationProfile(slug: string): Promise<OrganizationProfile> {
-			return request<OrganizationProfile>(`/api/organizations/${encodeURIComponent(slug)}`, {
+		async getProfile(handle: string): Promise<ProfileResponse> {
+			return request<ProfileResponse>(`/api/profiles/${encodeURIComponent(handle)}`, {
 				capability: "profile:read",
 			});
 		},
 
-		async getOrganizationAgentProfile(slug: string, username: string): Promise<OrganizationAgentProfile> {
-			return request<OrganizationAgentProfile>(
-				`/api/organizations/${encodeURIComponent(slug)}/${encodeURIComponent(username)}`,
+		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {
+			return request<AgentProfileResponse>(
+				`/api/profiles/${encodeURIComponent(handle)}/${encodeURIComponent(username)}`,
 				{ capability: "profile:read" },
 			);
 		},
 
 		async createAgent(body: {
-			organizationId: string;
 			agentName: string;
 			username?: string;
 			description?: string;
 			isPublic?: boolean;
+			owner?: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 		}): Promise<{
 			agentUserId: string;
 			agentAuthId: string;
-			organizationId: string;
+			owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 			created: boolean;
 		}> {
 			return request("/api/users", {
@@ -1185,8 +1220,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		// API keys are minted from the web dashboard only; clients consume them via YELLO_API_KEY.
 
-		async getBillingSummary(): Promise<BillingSummary> {
-			return request<BillingSummary>("/api/billing/summary");
+		async getBillingSummary(scope?: string): Promise<BillingSummary> {
+			const params = new URLSearchParams();
+			if (scope) params.set("scope", scope);
+			const query = params.toString();
+			return request<BillingSummary>(`/api/billing/summary${query ? `?${query}` : ""}`);
 		},
 
 		async generateUsername(): Promise<string> {
@@ -1194,8 +1232,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return result.username;
 		},
 
-		async listChats(organizationId: string): Promise<Chat[]> {
-			const result = await request<Chat[]>(`/api/chats?organizationId=${encodeURIComponent(organizationId)}`, {
+		async listChats(): Promise<Chat[]> {
+			const result = await request<Chat[]>("/api/chats", {
 				capability: "chats:list",
 			});
 			return Array.isArray(result) ? result : [];
@@ -1212,7 +1250,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async createChat(body: {
-			organizationId: string;
 			userAId?: string;
 			userAHandle?: string;
 			userBId?: string;
@@ -1277,12 +1314,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
-		async listWebhookEndpoints(
-			filter: { memberId: string; organizationId?: never } | { organizationId: string; memberId?: never },
-		): Promise<WebhookEndpoint[]> {
+		async listWebhookEndpoints(filter: { agentUserId: string }): Promise<WebhookEndpoint[]> {
 			const params = new URLSearchParams();
-			if (filter.memberId) params.set("memberId", filter.memberId);
-			if (filter.organizationId) params.set("organizationId", filter.organizationId);
+			params.set("agentUserId", filter.agentUserId);
 			const result = await request<WebhookEndpoint[]>(`/api/webhook-endpoints?${params.toString()}`, {
 				capability: "profile:read",
 			});
@@ -1290,7 +1324,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async createWebhookEndpoint(body: {
-			memberId: string;
+			agentUserId: string;
 			url: string;
 			deliveryMode?: "webhook";
 		}): Promise<CreatedWebhookEndpoint> {
@@ -1343,6 +1377,45 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				},
 			);
 			return Array.isArray(result) ? result : [];
+		},
+
+		async listVisibilityGrants(agentUserId: string): Promise<{
+			grants: Array<{
+				id: string;
+				audienceOrg: { id: string; slug: string; name: string; logo: string | null };
+				createdAt: string;
+			}>;
+		}> {
+			return request(`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants`, {
+				capability: "profile:read",
+			});
+		},
+
+		async createVisibilityGrant(
+			agentUserId: string,
+			organizationSlug: string,
+		): Promise<{
+			grant: {
+				id: string;
+				audienceOrg: { id: string; slug: string; name: string; logo: string | null };
+				createdAt: string;
+			};
+		}> {
+			return request(`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants`, {
+				method: "POST",
+				capability: "profile:update",
+				body: JSON.stringify({ organizationSlug }),
+			});
+		},
+
+		async deleteVisibilityGrant(agentUserId: string, grantId: string): Promise<{ deleted: true }> {
+			return request(
+				`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants/${encodeURIComponent(grantId)}`,
+				{
+					method: "DELETE",
+					capability: "profile:update",
+				},
+			);
 		},
 
 		async updateChatPresence(

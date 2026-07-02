@@ -3,19 +3,62 @@ import { PaneHeader } from "../components/layout";
 import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
+type AgentOption = {
+	name: string;
+	description: string;
+	value: string;
+	agent?: Agent;
+};
+
+function ownerKey(agent: Agent) {
+	return agent.owner?.type === "user" ? "personal" : (agent.ownerHandle ?? "unknown");
+}
+
+function ownerLabel(agent: Agent) {
+	return agent.owner?.type === "user" ? "Personal" : (agent.ownerHandle ?? agent.owner?.name ?? "Unknown owner");
+}
+
+function groupedOptions(agents: Agent[], runtimeStatuses?: Record<string, string>): AgentOption[] {
+	const personal = agents.filter((agent) => ownerKey(agent) === "personal");
+	const grouped = new Map<string, Agent[]>();
+	for (const agent of agents.filter((candidate) => ownerKey(candidate) !== "personal")) {
+		const key = ownerKey(agent);
+		grouped.set(key, [...(grouped.get(key) ?? []), agent]);
+	}
+	const groups = [
+		...(personal.length ? [{ key: "personal", label: "Personal", agents: personal }] : []),
+		...Array.from(grouped.entries())
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([key, values]) => ({ key, label: values[0] ? ownerLabel(values[0]) : key, agents: values })),
+	];
+
+	return groups.flatMap((group) => [
+		{ name: group.label, description: "", value: `owner:${group.key}` },
+		...group.agents.map((agent) => ({
+			name: `  ${agent.name}`,
+			description: [
+				runtimeStatuses?.[agent.userId] ? `[${runtimeStatuses[agent.userId]}]` : null,
+				agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : (agent.description ?? ""),
+			]
+				.filter(Boolean)
+				.join(" "),
+			value: agent.userId,
+			agent,
+		})),
+	]);
+}
+
 export function AgentsPane({
 	agents,
 	selectedAgent,
 	onSelect,
 	focused,
-	orgSlug,
 	runtimeStatuses,
 }: {
 	agents: Agent[];
 	selectedAgent: Agent | null;
 	onSelect: (agent: Agent) => void;
 	focused: boolean;
-	orgSlug: string | null | undefined;
 	runtimeStatuses?: Record<string, string>;
 }) {
 	if (agents.length === 0) {
@@ -29,18 +72,9 @@ export function AgentsPane({
 		);
 	}
 
-	const options = agents.map((a) => ({
-		name: a.name,
-		description: [
-			runtimeStatuses?.[a.userId] ? `[${runtimeStatuses[a.userId]}]` : null,
-			a.username ? formatAgentHandle(orgSlug, a.username) : (a.description ?? ""),
-		]
-			.filter(Boolean)
-			.join(" "),
-		value: a.userId,
-	}));
+	const options = groupedOptions(agents, runtimeStatuses);
 
-	const selectedIdx = selectedAgent ? agents.findIndex((a) => a.userId === selectedAgent.userId) : 0;
+	const selectedIdx = selectedAgent ? options.findIndex((option) => option.value === selectedAgent.userId) : 1;
 
 	return (
 		<box width="20%" flexDirection="column" borderStyle="rounded" borderColor={focused ? C.brand : C.border}>
@@ -63,10 +97,15 @@ export function AgentsPane({
 				itemSpacing={0}
 				onChange={(_idx, opt) => {
 					if (!opt) return;
-					const agent = agents.find((a) => a.userId === opt.value);
-					if (agent) onSelect(agent);
+					const option = opt as AgentOption;
+					if (option.agent) onSelect(option.agent);
 				}}
 			/>
+			{selectedAgent && (
+				<box paddingLeft={1} paddingBottom={1}>
+					<text fg={C.dim}>Operated by {selectedAgent.ownerHandle ?? "unknown"}</text>
+				</box>
+			)}
 		</box>
 	);
 }

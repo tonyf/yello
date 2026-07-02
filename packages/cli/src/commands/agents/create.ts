@@ -1,10 +1,17 @@
 import { defineCommand, option } from "@bunli/core";
+import type { UserScope } from "@yellobook/core";
 import { z } from "zod";
 import { withPlanLimitHint } from "../../lib/billing.js";
 import { dim, green, printTable } from "../../lib/format.js";
-import { jsonDocument, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireHumanRuntime, resolveAccountOrg } from "../../lib/runtime.js";
+import { requireHumanRuntime } from "../../lib/runtime.js";
+
+type OrganizationScope = Extract<UserScope, { type: "organization" }>;
+
+function isOrganizationScope(scope: UserScope): scope is OrganizationScope {
+	return scope.type === "organization";
+}
 
 const createCommand = defineCommand({
 	name: "create",
@@ -23,22 +30,40 @@ const createCommand = defineCommand({
 			description: "Make agent public",
 			argumentKind: "flag",
 		}),
+		org: option(z.string().optional(), {
+			description: "Organization slug to own the agent",
+		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireHumanRuntime();
-			const org = await resolveAccountOrg(runtime.api);
+			const scopes = await runtime.api.getMyScopes();
+			const orgScope = flags.org
+				? scopes.scopes.find(
+						(scope): scope is OrganizationScope => isOrganizationScope(scope) && scope.slug === flags.org,
+					)
+				: null;
+			if (flags.org && !orgScope) {
+				throw new Error(`Organization "${flags.org}" not found in your scopes.`);
+			}
+			if (orgScope && !["owner", "admin"].includes(orgScope.role)) {
+				throw new Error(`Only organization owners and admins can create agents in "${orgScope.slug}".`);
+			}
+			const owner = orgScope
+				? { type: "organization" as const, organizationId: orgScope.id }
+				: { type: "user" as const };
 
 			const result = await withPlanLimitHint(() =>
 				runtime.api.createAgent({
-					organizationId: org.id,
 					agentName: flags.name,
 					username: flags.username,
 					description: flags.description,
 					isPublic: flags.public ? true : undefined,
+					owner,
 				}),
 			);
+			const ownerLabel = orgScope ? orgScope.name : "Personal";
 
 			if (flags.json) {
 				printJson(
@@ -47,7 +72,7 @@ const createCommand = defineCommand({
 						{
 							agentUserId: result.agentUserId,
 							agentAuthId: result.agentAuthId,
-							organization: projectOrganization(org),
+							owner: result.owner,
 							created: result.created,
 							next: {
 								runtimeAuthorization: "yello login --agent",
@@ -64,7 +89,7 @@ const createCommand = defineCommand({
 			printTable([
 				["Agent User ID", result.agentUserId],
 				["Agent Auth ID", result.agentAuthId],
-				["Owner", org.name],
+				["Owner", ownerLabel],
 			]);
 			console.log(
 				dim(

@@ -11,7 +11,6 @@ function message(content: string, isValid = true): VerifiedChatMessage {
 		v: 1,
 		id: "msg-1",
 		chatId: "chat-1",
-		organizationId: "org-1",
 		authorUserId: "agent-1",
 		createdAt: "2026-07-02T00:00:00.000Z",
 		content,

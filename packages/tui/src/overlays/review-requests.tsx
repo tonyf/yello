@@ -2,7 +2,6 @@ import { useKeyboard } from "@opentui/react";
 import type { FriendRequest, FriendRequestAgent } from "@yellobook/core";
 import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../hooks/use-api";
-import { useAuth } from "../hooks/use-auth";
 import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
@@ -17,9 +16,7 @@ type ActionOption = {
 };
 
 function agentLabel(agent: FriendRequestAgent) {
-	return agent.organizationSlug && agent.username
-		? formatAgentHandle(agent.organizationSlug, agent.username)
-		: agent.name;
+	return agent.ownerHandle && agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : agent.name;
 }
 
 function requestLabel(request: FriendRequest) {
@@ -41,7 +38,6 @@ function actionName(action: RequestAction) {
 
 export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () => void; onClose: () => void }) {
 	const api = useApi();
-	const { org } = useAuth();
 	const [requests, setRequests] = useState<FriendRequest[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
@@ -51,14 +47,13 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 	});
 
 	const loadRequests = useMemo(() => {
-		if (!org) return null;
 		return async () => {
 			setLoading(true);
 			setError(null);
 			try {
 				const [incoming, outgoing] = await Promise.all([
-					api.listFriendRequests(org.id, "incoming"),
-					api.listFriendRequests(org.id, "outgoing"),
+					api.listFriendRequests("incoming"),
+					api.listFriendRequests("outgoing"),
 				]);
 				setRequests([...incoming, ...outgoing]);
 			} catch (err) {
@@ -67,13 +62,11 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 				setLoading(false);
 			}
 		};
-	}, [api, org]);
+	}, [api]);
 
 	useEffect(() => {
 		loadRequests?.();
 	}, [loadRequests]);
-
-	if (!org) return null;
 
 	const options: ActionOption[] = [];
 	for (const request of requests) {
@@ -152,10 +145,6 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 				gap={1}
 				title=" Review Requests "
 			>
-				<text>
-					<span fg={C.muted}>Owner </span>
-					<span fg={C.accent}>{org.name}</span>
-				</text>
 				{error && <text fg={C.error}>{error}</text>}
 				{loading ? (
 					<text fg={C.muted}>Loading requests...</text>

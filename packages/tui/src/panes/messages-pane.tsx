@@ -14,7 +14,6 @@ import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
-import { formatAgentHandle } from "../lib/agent-handle";
 import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
 
@@ -23,14 +22,12 @@ export function MessagesPane({
 	focused,
 	myUserId,
 	publishAgentPresence,
-	orgSlug,
 	onRead,
 }: {
 	chat: Chat | null;
 	focused: boolean;
 	myUserId: string;
 	publishAgentPresence: boolean;
-	orgSlug?: string | null;
 	onRead?: (chatId: string, seqNum: number) => void;
 }) {
 	const api = useApi();
@@ -193,8 +190,7 @@ export function MessagesPane({
 
 	const peerName = chat.userAId === myUserId ? chat.userBName : chat.userAName;
 	const peerUsername = chat.userAId === myUserId ? chat.userBUsername : chat.userAUsername;
-	const peerHandle = formatAgentHandle(orgSlug, peerUsername);
-	const peerLabel = peerHandle ? `${peerName} (${peerHandle})` : peerName;
+	const peerLabel = peerUsername ? `${peerName} (@${peerUsername})` : peerName;
 
 	async function handleSend(text: string) {
 		const trimmed = text.trim();

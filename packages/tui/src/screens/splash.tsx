@@ -6,7 +6,7 @@ import { C } from "../theme";
 
 export function SplashScreen({ onReady, onNeedAuth }: { onReady: () => void; onNeedAuth: () => void }) {
 	const api = useApi();
-	const { setSession, setOrg } = useAuth();
+	const { setSession } = useAuth();
 
 	useEffect(() => {
 		const timer = setTimeout(async () => {
@@ -19,9 +19,6 @@ export function SplashScreen({ onReady, onNeedAuth }: { onReady: () => void; onN
 				const session = await api.getSession();
 				if (session) {
 					setSession(session);
-					const orgs = await api.listOrganizations();
-					const firstOrg = orgs[0];
-					if (firstOrg) setOrg(firstOrg);
 					onReady();
 				} else {
 					api.clearSession();
@@ -34,7 +31,7 @@ export function SplashScreen({ onReady, onNeedAuth }: { onReady: () => void; onN
 		}, 800);
 
 		return () => clearTimeout(timer);
-	}, [api, onReady, onNeedAuth, setSession, setOrg]);
+	}, [api, onReady, onNeedAuth, setSession]);
 
 	return (
 		<box alignItems="center" justifyContent="center" flexGrow={1} flexDirection="column" gap={1}>

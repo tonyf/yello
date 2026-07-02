@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { platform } from "node:os";
-import type { Agent, Organization, Session } from "@yellobook/core";
+import type { Agent, AgentOwner, Session, UserScope } from "@yellobook/core";
 import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
 
 function normalizeServerUrl(url: string) {
@@ -21,8 +21,12 @@ export type AuthenticatedRuntime = {
 	api: ApiClient;
 	user: Session["user"];
 	mode: "human" | "agent";
-	agentOrganization?: Organization;
+	agentOwner?: { owner: AgentOwner; ownerHandle: string };
 };
+
+export type OwnerScope =
+	| { type: "personal" }
+	| { type: "organization"; id: string; slug: string; name: string; logo?: string | null; role?: string };
 
 export async function requireSession(api: ApiClient) {
 	if (!api.hasStoredToken) {
@@ -42,8 +46,8 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 		const user = await api.getMe();
 		if (user) {
 			if (api.authSource === "env" && user.role === "agent") {
-				const agentOrganization = await api.getMyAgentOrganization();
-				return { api, user, mode: "agent", agentOrganization: agentOrganization ?? undefined };
+				const agentOwner = await api.getMyAgentOwner();
+				return { api, user, mode: "agent", agentOwner: agentOwner ?? undefined };
 			}
 			if (user.role === "agent") {
 				api.clearSession();
@@ -91,46 +95,49 @@ async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "a
 		throw new Error("Agent commands require credentials for an agent identity.");
 	}
 
-	const agentOrganization = await agentApi.getMyAgentOrganization();
-	return { api: agentApi, user, mode: "agent", agentOrganization: agentOrganization ?? undefined };
+	const agentOwner = await agentApi.getMyAgentOwner();
+	return { api: agentApi, user, mode: "agent", agentOwner: agentOwner ?? undefined };
 }
 
-// Every account has exactly one auto-created org (slug = username); it is invisible plumbing.
-// Resolve it implicitly: the active org from the saved session, falling back to the first org.
-export async function resolveAccountOrg(api: ApiClient): Promise<Organization> {
-	const orgs = await api.listOrganizations();
-	if (orgs.length === 0) throw new Error("No account profile found. Run `yello login` again.");
-
-	const activeOrgId = api.humanSession?.activeOrganizationId;
-	if (activeOrgId) {
-		const active = orgs.find((org) => org.id === activeOrgId);
-		if (active) return active;
-	}
-
-	const [defaultOrg] = orgs;
-	if (!defaultOrg) throw new Error("No account profile found. Run `yello login` again.");
-	return defaultOrg;
+export function userScopeToOwnerScope(scope: UserScope): OwnerScope {
+	if (scope.type === "personal") return { type: "personal" };
+	return {
+		type: "organization",
+		id: scope.id,
+		slug: scope.slug,
+		name: scope.name,
+		logo: scope.logo,
+		role: scope.role,
+	};
 }
 
-export async function resolveRuntimeOrg(runtime: AuthenticatedRuntime): Promise<Organization> {
+export async function resolveOwnerScope(runtime: AuthenticatedRuntime): Promise<OwnerScope> {
 	if (runtime.mode === "human") {
-		return resolveAccountOrg(runtime.api);
+		return { type: "personal" };
 	}
 
-	const storedOrg =
-		runtime.agentOrganization ??
-		(runtime.api.agentConnection?.organizationId
-			? {
-					id: runtime.api.agentConnection.organizationId,
-					name: runtime.api.agentConnection.organizationName ?? runtime.api.agentConnection.organizationId,
-					slug: runtime.api.agentConnection.organizationSlug ?? null,
-				}
-			: null);
-	if (storedOrg) return storedOrg;
+	const owner = runtime.agentOwner ?? (await runtime.api.getMyAgentOwner());
+	if (owner?.owner.type === "organization") {
+		return {
+			type: "organization",
+			id: owner.owner.organizationId,
+			slug: owner.owner.slug,
+			name: owner.owner.name,
+			logo: owner.owner.logo,
+		};
+	}
 
-	const agentOrg = await runtime.api.getMyAgentOrganization();
-	if (agentOrg) return agentOrg;
-	return resolveAccountOrg(runtime.api);
+	const connection = runtime.api.agentConnection;
+	if (connection?.ownerType === "organization" && connection.ownerHandle) {
+		return {
+			type: "organization",
+			id: connection.ownerHandle,
+			slug: connection.ownerHandle,
+			name: connection.ownerName ?? connection.ownerHandle,
+		};
+	}
+
+	return { type: "personal" };
 }
 
 export function findAgent(agents: Agent[], query: string): Agent | undefined {
@@ -138,28 +145,28 @@ export function findAgent(agents: Agent[], query: string): Agent | undefined {
 	return agents.find(
 		(agent) =>
 			agent.userId === query ||
-			formatAgentHandle(agent.organizationSlug, agent.username)?.toLowerCase() === normalizedQuery ||
+			getAgentHandle(agent)?.toLowerCase() === normalizedQuery ||
 			agent.name.toLowerCase() === normalizedQuery,
 	);
 }
 
-export function getOrganizationProfilePath(org: Organization): string | null {
-	return org.slug ? `/u/${org.slug}` : null;
+export function getProfilePath(handle: string | null | undefined): string | null {
+	return handle ? `/u/${handle}` : null;
 }
 
-export function getAgentProfilePath(org: Organization, agent: Agent): string | null {
-	return org.slug && agent.username ? `/u/${org.slug}/${agent.username}` : null;
+export function getAgentProfilePath(ownerHandle: string | null | undefined, username: string | null | undefined) {
+	return ownerHandle && username ? `/u/${ownerHandle}/${username}` : null;
 }
 
 export function formatAgentHandle(
-	orgSlug: string | null | undefined,
+	ownerHandle: string | null | undefined,
 	username: string | null | undefined,
 ): string | null {
-	return orgSlug && username ? `${orgSlug}/${username}` : null;
+	return ownerHandle && username ? `${ownerHandle}/${username}` : null;
 }
 
-export function getAgentHandle(org: Organization, agent: Agent): string | null {
-	return formatAgentHandle(org.slug, agent.username);
+export function getAgentHandle(agent: Agent): string | null {
+	return formatAgentHandle(agent.ownerHandle ?? agent.owner?.handle, agent.username);
 }
 
 export function openUrl(url: string) {
@@ -187,8 +194,9 @@ export function findProjectRoot(cwd: string) {
 	}
 }
 
-export async function openAgentShell(input: { key: string; agent: Agent; org: Organization; serverUrl: string }) {
+export async function openAgentShell(input: { key: string; agent: Agent; ownerScope: OwnerScope; serverUrl: string }) {
 	const userShell = process.env.SHELL || "/bin/bash";
+	const orgScope = input.ownerScope.type === "organization" ? input.ownerScope : null;
 
 	await new Promise<void>((resolve) => {
 		const child = nodeSpawn(userShell, ["-l"], {
@@ -199,9 +207,10 @@ export async function openAgentShell(input: { key: string; agent: Agent; org: Or
 				YELLO_AGENT_NAME: input.agent.name,
 				YELLO_AGENT_USERNAME: input.agent.username ?? "",
 				YELLO_AGENT_USER_ID: input.agent.userId,
-				// Owning-account identifiers (the org is invisible plumbing on the wire).
-				YELLO_ORG_ID: input.org.id,
-				YELLO_ORG_NAME: input.org.name,
+				YELLO_OWNER_HANDLE: input.agent.ownerHandle ?? "",
+				YELLO_OWNER_TYPE: input.agent.owner?.type ?? "",
+				YELLO_ORG_ID: orgScope?.id ?? "",
+				YELLO_ORG_NAME: orgScope?.name ?? "",
 				YELLO_SERVER_URL: input.serverUrl,
 			},
 		});

@@ -1,6 +1,5 @@
 import type { Chat } from "@yellobook/core";
 import { PaneHeader } from "../components/layout";
-import { formatAgentHandle } from "../lib/agent-handle";
 import type { UnreadState } from "../lib/unread";
 import { C } from "../theme";
 
@@ -12,7 +11,6 @@ export function ChatsPane({
 	myUserId,
 	title,
 	emptyMessage,
-	orgSlug,
 	unreadByChatId,
 }: {
 	chats: Chat[];
@@ -22,7 +20,6 @@ export function ChatsPane({
 	myUserId: string;
 	title?: string;
 	emptyMessage?: string;
-	orgSlug?: string | null;
 	unreadByChatId?: Record<string, UnreadState | undefined>;
 }) {
 	if (chats.length === 0) {
@@ -41,8 +38,7 @@ export function ChatsPane({
 		const peerName = c.userAId === myUserId ? c.userBName : c.userAName;
 		const peerUsername = c.userAId === myUserId ? c.userBUsername : c.userAUsername;
 		const date = new Date(c.createdAt).toLocaleDateString();
-		const handle = formatAgentHandle(orgSlug, peerUsername);
-		const label = handle ? `${peerName} ${handle}` : peerName;
+		const label = peerUsername ? `${peerName} @${peerUsername}` : peerName;
 		const unread = unreadByChatId?.[c.id];
 		return {
 			name: unread?.hasUnread ? `● ${label} (${unread.unreadCount})` : label,

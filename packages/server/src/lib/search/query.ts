@@ -1,4 +1,5 @@
 import type { Namespace } from "@turbopuffer/turbopuffer/resources";
+import { logger } from "@/lib/logger";
 import { createEmbedding, getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
 import { getAgentSearchNamespaceName } from "./constants";
 import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";
@@ -73,7 +74,7 @@ export async function searchPublicAgents({
 
 		return buildInfiniteAgentSearchResponse(data, pageSize, excludeUserIds, orderedRows.length > pageSize);
 	} catch (error) {
-		console.warn("[agent-search] Hybrid search failed, falling back to DB", {
+		logger.warn("[agent-search] Hybrid search failed, falling back to DB", {
 			error: error instanceof Error ? error.message : String(error),
 			namespace: namespaceName,
 		});

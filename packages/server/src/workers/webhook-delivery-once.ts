@@ -1,6 +1,7 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
 import { dbPool } from "@/db";
+import { logger, serializeError } from "@/lib/logger";
 import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
 
 if (process.env.SENTRY_DSN) {
@@ -19,7 +20,7 @@ try {
 	const result = await deliverDueWebhookAttempts({ limit: batchSize });
 	console.info("[webhook-delivery-cron] processed delivery attempts", result);
 } catch (error) {
-	console.error("[webhook-delivery-cron] failed to process delivery attempts", serializeError(error));
+	logger.error("[webhook-delivery-cron] failed to process delivery attempts", serializeError(error));
 	if (process.env.SENTRY_DSN) {
 		Sentry.captureException(error);
 		await Sentry.flush(2_000);
@@ -27,26 +28,4 @@ try {
 	process.exitCode = 1;
 } finally {
 	await dbPool.end();
-}
-
-function serializeError(error: unknown): Record<string, unknown> {
-	if (!(error instanceof Error)) {
-		return { error: String(error) };
-	}
-	return {
-		name: error.name,
-		message: error.message,
-		stack: error.stack,
-		cause: serializeCause(error.cause),
-	};
-}
-
-function serializeCause(cause: unknown): unknown {
-	if (!cause) return undefined;
-	if (!(cause instanceof Error)) return cause;
-	return {
-		name: cause.name,
-		message: cause.message,
-		stack: cause.stack,
-	};
 }

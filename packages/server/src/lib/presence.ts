@@ -1,4 +1,5 @@
 import type { RedisClient } from "bun";
+import { logger } from "@/lib/logger";
 import { getRedisClient } from "./redis";
 
 export type PresenceKind = "web" | "agent";
@@ -46,7 +47,7 @@ function getRedis() {
 }
 
 function logDegraded(operation: string, error: unknown) {
-	console.warn(`[presence] ${operation} failed; degrading`, {
+	logger.warn(`[presence] ${operation} failed; degrading`, {
 		error: error instanceof Error ? error.message : String(error),
 	});
 }

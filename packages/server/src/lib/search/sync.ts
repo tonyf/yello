@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_SCHEMA, getAgentSearchNamespaceName } from "./constants";
 import { loadPublicAgentSearchSourceByUserId, type PublicAgentSearchSourceDb } from "./source";
@@ -22,7 +23,7 @@ export function assertAgentSearchMutationSucceeded(result: AgentSearchMutationRe
  * depend on optional infrastructure, and search queries already fall back to the database.
  */
 function searchSyncSkipped(userId: string, reason: string): AgentSearchMutationResult {
-	console.warn("[agent-search] Skipping search index sync", { reason, userId });
+	logger.warn("[agent-search] Skipping search index sync", { reason, userId });
 	return { ok: true, action: "skipped", reason, userId };
 }
 
@@ -64,7 +65,7 @@ export async function syncPublicAgentSearchDocumentByUserId(
 		});
 		return { ok: true, action: "upsert", userId };
 	} catch (error) {
-		console.warn("[agent-search] Failed to upsert public agent search document", {
+		logger.warn("[agent-search] Failed to upsert public agent search document", {
 			error: error instanceof Error ? error.message : String(error),
 			userId,
 		});
@@ -96,7 +97,7 @@ export async function removePublicAgentSearchDocument(userId: string): Promise<A
 		await namespace.write({ deletes: [userId] });
 		return { ok: true, action: "delete", userId };
 	} catch (error) {
-		console.warn("[agent-search] Failed to delete public agent search document", {
+		logger.warn("[agent-search] Failed to delete public agent search document", {
 			error: error instanceof Error ? error.message : String(error),
 			userId,
 		});

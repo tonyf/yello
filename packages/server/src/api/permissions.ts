@@ -24,6 +24,7 @@ import {
 	isOrgInspector,
 } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
+import { logger } from "@/lib/logger";
 import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
 import { decryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
@@ -57,7 +58,7 @@ function emitChatControlEvent(chatId: string, event: ChatControlEvent, senderUse
 		if (!chat) return;
 		await appendChatControlEvent({ organizationId: chat.organizationId, chatId, event, senderUserId, refId });
 	})().catch((error) => {
-		console.error("[chat-control] Failed to emit chat control event", {
+		logger.error("[chat-control] Failed to emit chat control event", {
 			chatId,
 			event,
 			error: error instanceof Error ? error.message : String(error),

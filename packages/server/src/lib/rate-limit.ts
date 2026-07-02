@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { logger } from "@/lib/logger";
 import { getRedisClient } from "./redis";
 
 /**
@@ -82,7 +83,7 @@ async function incrementCount(key: string, windowSeconds: number, resetAtMs: num
 			}
 			return count;
 		} catch (error) {
-			console.warn("[rate-limit] Redis unavailable, using in-memory fallback", {
+			logger.warn("[rate-limit] Redis unavailable, using in-memory fallback", {
 				error: error instanceof Error ? error.message : String(error),
 			});
 		}

@@ -805,11 +805,9 @@ describe("POST /:chatId/messages", () => {
 			expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledTimes(1);
 			expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
 			expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(0);
-			expect(consoleError).toHaveBeenCalledWith("[chat-reveals] Failed to persist chat grant reveals", {
-				chatId: "chat-1",
-				messageId: "message-1",
-				error: "bad encryption key",
-			});
+			expect(consoleError).toHaveBeenCalledWith(
+				expect.stringContaining("[chat-reveals] Failed to persist chat grant reveals"),
+			);
 			expect(await res.json()).toMatchObject({
 				message: {
 					id: "message-1",

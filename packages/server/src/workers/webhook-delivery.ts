@@ -1,6 +1,7 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
 import { dbPool } from "@/db";
+import { logger, serializeError } from "@/lib/logger";
 import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
 
 if (process.env.SENTRY_DSN) {
@@ -22,9 +23,7 @@ async function tick() {
 				console.info("[webhook-delivery-worker] processed delivery attempts", result);
 			}
 		} catch (error) {
-			console.error("[webhook-delivery-worker] failed to process delivery attempts", {
-				error: error instanceof Error ? error.message : String(error),
-			});
+			logger.error("[webhook-delivery-worker] failed to process delivery attempts", serializeError(error));
 			if (process.env.SENTRY_DSN) Sentry.captureException(error);
 		} finally {
 			currentTick = null;

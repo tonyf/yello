@@ -30,7 +30,12 @@ const createCommand = defineCommand({
 			});
 
 			if (flags.json) {
-				const detail = await runtime.api.getChatDetail(result.id).catch(() => null);
+				const detail = await runtime.api.getChatDetail(result.id).catch((error) => {
+					process.stderr.write(
+						`Warning: failed to fetch chat detail: ${error instanceof Error ? error.message : String(error)}\n`,
+					);
+					return null;
+				});
 				printJson(
 					jsonDocument(
 						"chats.create",

@@ -16,6 +16,7 @@ import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from 
 import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { ensureBillingCustomer, isOrgBillingManager } from "@/lib/billing";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
+import { logger } from "@/lib/logger";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -901,13 +902,21 @@ export const setupAuth = createMiddleware<{
 	const agentAuthJwtType = getAgentAuthJwtType(c.req.raw.headers);
 	const session = agentAuthJwtType
 		? null
-		: await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+		: await auth.api.getSession({ headers: c.req.raw.headers }).catch((error) => {
+				logger.warn("session retrieval failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+				return null;
+			});
 	if (!session) {
 		let agentSession: AgentSession | null = null;
 		if (agentAuthJwtType !== "host+jwt") {
 			try {
 				agentSession = (await auth.api.getAgentSession({ headers: c.req.raw.headers })) as AgentSession | null;
-			} catch {
+			} catch (error) {
+				logger.warn("agent session retrieval failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
 				agentSession = null;
 			}
 		}
@@ -977,8 +986,10 @@ export const setupAuth = createMiddleware<{
 						}
 					}
 				}
-			} catch {
-				// API key verification failed, fall through to unauthenticated
+			} catch (error) {
+				logger.warn("API key verification failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 		}
 

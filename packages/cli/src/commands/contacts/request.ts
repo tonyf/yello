@@ -46,7 +46,12 @@ const requestCommand = defineCommand({
 				const fullRequest = await runtime.api
 					.listFriendRequests(org.id, "outgoing")
 					.then((requests) => requests.find((candidate) => candidate.id === request.id) ?? null)
-					.catch(() => null);
+					.catch((error) => {
+						process.stderr.write(
+							`Warning: failed to fetch request detail: ${error instanceof Error ? error.message : String(error)}\n`,
+						);
+						return null;
+					});
 				const requestData = fullRequest
 					? projectFriendRequest(fullRequest)
 					: {

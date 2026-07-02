@@ -1,3 +1,5 @@
+import { logger } from "@/lib/logger";
+
 const CHAT_MESSAGE_SIGNING_VERSION = "yello.chat.message.v1";
 
 /** JSON Web Key shape; mirrors CryptoJsonWebKey in @yellobook/core. */
@@ -246,7 +248,7 @@ export async function appendChatControlEvent(opts: {
 			throw new Error(message);
 		}
 	} catch (error) {
-		console.error("[chat-control] Failed to append chat control event", {
+		logger.error("[chat-control] Failed to append chat control event", {
 			chatId: opts.chatId,
 			event: opts.event,
 			error: error instanceof Error ? error.message : String(error),

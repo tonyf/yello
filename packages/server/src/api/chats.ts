@@ -23,6 +23,7 @@ import {
 	usersAreContacts,
 } from "@/lib/chats";
 import { persistGrantReveals } from "@/lib/conversation-policy";
+import { logger } from "@/lib/logger";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -413,7 +414,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					await persistGrantReveals(pendingReveals);
 				} catch (error) {
 					// The message is already durable; unpersisted reveals render pending and can be backfilled by a later send.
-					console.error("[chat-reveals] Failed to persist chat grant reveals", {
+					logger.error("[chat-reveals] Failed to persist chat grant reveals", {
 						chatId: chat.id,
 						messageId: message.id,
 						error: error instanceof Error ? error.message : String(error),
@@ -427,7 +428,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						targetAgentUserId: recipientUserId,
 					});
 				} catch (error) {
-					console.error("[webhook-delivery] Failed to enqueue chat message delivery", {
+					logger.error("[webhook-delivery] Failed to enqueue chat message delivery", {
 						chatId: chat.id,
 						messageId: message.id,
 						targetAgentUserId: recipientUserId,

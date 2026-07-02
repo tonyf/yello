@@ -19,7 +19,9 @@ import {
 	getAgentOrganizationId,
 	getChatDetail,
 	getDirectionalContactPolicy,
+	getOrgMembership,
 	isChatParticipant,
+	isOrgInspector,
 } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
@@ -172,15 +174,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Agent runtime requires chats:read" }, 403);
 			}
 		} else {
-			const [orgA, orgB] = await Promise.all([
-				senderOrganizationId(chat, chat.userAId),
-				senderOrganizationId(chat, chat.userBId),
-			]);
-			const [adminA, adminB] = await Promise.all([
-				requireOrgAdmin(caller.id, orgA),
-				requireOrgAdmin(caller.id, orgB),
-			]);
-			if (!adminA && !adminB) {
+			const membership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!membership || !isOrgInspector(membership.role)) {
 				return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
 			}
 		}

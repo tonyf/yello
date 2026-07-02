@@ -409,7 +409,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 				} satisfies ChatMessageRecordV1;
 				const append = await appendChatMessage({ record: message });
-				await persistGrantReveals(pendingReveals);
+				try {
+					await persistGrantReveals(pendingReveals);
+				} catch (error) {
+					// The message is already durable; unpersisted reveals render pending and can be backfilled by a later send.
+					console.error("[chat-reveals] Failed to persist chat grant reveals", {
+						chatId: chat.id,
+						messageId: message.id,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
 				let webhookDelivery: { enqueued: number; error?: string };
 				try {
 					webhookDelivery = await enqueueWebhookDeliveriesForMessage({

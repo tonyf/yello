@@ -45,7 +45,8 @@ export async function applyOutboundConversationPolicy(
 	const tokenActionResult = applyTokenActions(sanitizedContent, tokenActions);
 	let tokenizedContent = tokenActionResult.content;
 
-	for (const span of grantedSpans) {
+	// Longer values go first so a substring-approved value cannot corrupt a longer approved value.
+	for (const span of [...grantedSpans].sort((a, b) => b.value.length - a.value.length)) {
 		tokenizedContent = tokenizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
 	}
 	const pendingReveals = pendingRevealsForGrantedSpans(grantedSpans);

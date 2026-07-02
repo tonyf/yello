@@ -13,6 +13,7 @@ type DbResult = unknown[];
 let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
 let dbOps: { method: string; args: unknown[] }[] = [];
+let dbUpdateError: Error | null = null;
 
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
@@ -22,6 +23,7 @@ function resetDb() {
 	dbResults = [];
 	dbResultIndex = 0;
 	dbOps = [];
+	dbUpdateError = null;
 }
 
 function nextDbResult() {
@@ -62,6 +64,21 @@ const mockDb = {
 	},
 	update: (...args: unknown[]) => {
 		dbOps.push({ method: "update", args });
+		if (dbUpdateError) {
+			const error = dbUpdateError;
+			dbUpdateError = null;
+			return {
+				set: (...setArgs: unknown[]) => {
+					dbOps.push({ method: "set", args: setArgs });
+					return {
+						where: (...whereArgs: unknown[]) => {
+							dbOps.push({ method: "where", args: whereArgs });
+							return Promise.reject(error);
+						},
+					};
+				},
+			};
+		}
 		return createChainableMock();
 	},
 	delete: (...args: unknown[]) => {
@@ -753,6 +770,56 @@ describe("POST /:chatId/messages", () => {
 		expect(res.status).toBe(503);
 		expect(mockAppendChatMessage).toHaveBeenCalledTimes(1);
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
+	});
+
+	test("continues when reveal persistence fails after the S2 append", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValueOnce([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		mockSanitizeChatMessageContent.mockImplementationOnce(async (content: string) => ({
+			sanitizedContent: content,
+			redactionsApplied: false,
+		}));
+		mockSha256Base64Url.mockResolvedValueOnce("hash-tokenized");
+		dbUpdateError = new Error("bad encryption key");
+		pushDbResult(
+			[chatRow],
+			[{ organizationId: "org-1" }],
+			[],
+			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
+			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
+			[],
+		);
+
+		try {
+			const res = await jsonPost("/chat-1/messages", {
+				content: "Email tony@example.com",
+				clientMessageId: "message-1",
+			});
+
+			expect(res.status).toBe(201);
+			expect(mockAppendChatMessage).toHaveBeenCalledTimes(1);
+			expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledTimes(1);
+			expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
+			expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(0);
+			expect(consoleError).toHaveBeenCalledWith("[chat-reveals] Failed to persist chat grant reveals", {
+				chatId: "chat-1",
+				messageId: "message-1",
+				error: "bad encryption key",
+			});
+			expect(await res.json()).toMatchObject({
+				message: {
+					id: "message-1",
+					content: "Email [[pii:grant-1]]",
+				},
+				webhookDelivery: { enqueued: 1 },
+			});
+		} finally {
+			consoleError.mockRestore();
+		}
 	});
 
 	test("rejects messages that become empty after sanitization", async () => {

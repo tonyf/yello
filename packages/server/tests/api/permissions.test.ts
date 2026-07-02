@@ -121,13 +121,19 @@ vi.mock("@/lib/authorization", () => ({
 const chatRow = { id: "chat-1", organizationId: "org-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
+const mockGetOrgMembership = vi.fn(
+	async () => ({ id: "member-1", role: "owner" }) as { id: string; role: string } | null,
+);
+const mockIsOrgInspector = vi.fn((role: string) => role === "owner" || role === "admin");
 vi.mock("@/lib/chats", () => ({
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
 	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getAgentOrganizationId: vi.fn(async () => "org-1"),
 	getDirectionalContactPolicy: vi.fn(async () => null),
+	getOrgMembership: (...a: unknown[]) => mockGetOrgMembership(...(a as [])),
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
 		chat.userAId === userId || chat.userBId === userId,
+	isOrgInspector: (...a: unknown[]) => mockIsOrgInspector(...(a as [])),
 }));
 
 vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
@@ -167,6 +173,8 @@ beforeEach(() => {
 	mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "owner" });
 	mockGetChatDetail.mockResolvedValue(chatRow);
 	mockGetAgentChatCommunicationScope.mockResolvedValue("contacts");
+	mockGetOrgMembership.mockResolvedValue({ id: "member-1", role: "owner" });
+	mockIsOrgInspector.mockImplementation((role: string) => role === "owner" || role === "admin");
 });
 
 describe("PUT /chats/:chatId/policy", () => {
@@ -477,14 +485,42 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 		});
 	});
 
-	test("a non-participant non-admin cannot reveal grants", async () => {
-		mockRequireOrgAdmin.mockResolvedValue(null);
+	test("a non-participant without inspector access in the chat org cannot reveal grants", async () => {
+		mockGetOrgMembership.mockResolvedValue(null);
 
 		const res = await req("GET", "/chats/chat-1/permissions/reveals");
 
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({ error: "You do not have permission to reveal chat permissions" });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
 		expect(dbOps.some((op) => op.method === "select")).toBe(false);
+	});
+
+	test("a non-participant admin in only the counterpart org cannot reveal grants", async () => {
+		mockRequireOrgAdmin.mockResolvedValue({ id: "counterpart-admin", role: "owner" });
+		mockGetOrgMembership.mockResolvedValue(null);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You do not have permission to reveal chat permissions" });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "select")).toBe(false);
+	});
+
+	test("a non-participant inspector in the chat org can reveal grants", async () => {
+		mockGetOrgMembership.mockResolvedValue({ id: "member-1", role: "admin" });
+		pushDbResult([]);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ chatId: "chat-1", reveals: [] });
+		expect(mockGetOrgMembership).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockIsOrgInspector).toHaveBeenCalledWith("admin");
+		expect(mockRequireOrgAdmin).not.toHaveBeenCalled();
 	});
 
 	test("a participant agent runtime without chats:read cannot reveal grants", async () => {

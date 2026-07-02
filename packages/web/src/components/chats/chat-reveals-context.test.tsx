@@ -44,8 +44,8 @@ function setQueryState(options: Parameters<typeof makeQuery>[0]) {
 	queryState = makeQuery(options);
 }
 
-function reveal(id: string, value: string | null): ChatPiiReveal {
-	return { id, category: "email", value, revokedAt: value === null ? "2026-07-01T00:00:00.000Z" : null };
+function reveal(id: string, value: string | null, revokedAt: string | null = null): ChatPiiReveal {
+	return { id, category: "email", value, revokedAt };
 }
 
 function renderTree(text: string) {
@@ -103,6 +103,42 @@ describe("ChatRevealsProvider unknown grant ids", () => {
 		expect(screen.getByText("tony@example.com")).toBeInTheDocument();
 		expect(screen.queryByText("Revoked")).not.toBeInTheDocument();
 		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+
+	test("keeps active-null reveals pending, refetches once, and renders the value when it arrives", async () => {
+		setQueryState({ reveals: [reveal(UNKNOWN_GRANT_ID, null)], dataUpdatedAt: 1 });
+		const view = render(renderTree(`email [[pii:${UNKNOWN_GRANT_ID}]]`));
+
+		expect(screen.getByText("Shared info")).toBeInTheDocument();
+		expect(screen.queryByText("Email revoked")).not.toBeInTheDocument();
+		await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+
+		setQueryState({ reveals: [reveal(UNKNOWN_GRANT_ID, null)], dataUpdatedAt: 2 });
+		view.rerender(renderTree(`email [[pii:${UNKNOWN_GRANT_ID}]]`));
+
+		expect(screen.getByText("Shared info")).toBeInTheDocument();
+		expect(screen.queryByText("Revoked")).not.toBeInTheDocument();
+		await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+
+		setQueryState({ reveals: [reveal(UNKNOWN_GRANT_ID, "tony@example.com")], dataUpdatedAt: 3 });
+		view.rerender(renderTree(`email [[pii:${UNKNOWN_GRANT_ID}]]`));
+
+		expect(screen.getByText("tony@example.com")).toBeInTheDocument();
+		expect(screen.queryByText("Shared info")).not.toBeInTheDocument();
+		expect(refetch).toHaveBeenCalledTimes(1);
+	});
+
+	test("renders revoked reveal rows with their category", () => {
+		setQueryState({
+			reveals: [reveal(UNKNOWN_GRANT_ID, null, "2026-07-01T00:00:00.000Z")],
+			dataUpdatedAt: 1,
+		});
+
+		render(renderTree(`email [[pii:${UNKNOWN_GRANT_ID}]]`));
+
+		expect(screen.getByText("Email revoked")).toBeInTheDocument();
+		expect(screen.queryByText("Shared info")).not.toBeInTheDocument();
+		expect(refetch).not.toHaveBeenCalled();
 	});
 
 	test("keeps the chip neutral after a failed refetch", async () => {

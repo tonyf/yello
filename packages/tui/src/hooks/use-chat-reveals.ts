@@ -54,7 +54,11 @@ export function useChatReveals(api: ApiClient, chatId: string | null): ChatRevea
 
 				const byId = new Map<string, ChatRevealValue>();
 				for (const reveal of response.reveals) {
-					byId.set(reveal.id, { category: reveal.category, value: reveal.value });
+					byId.set(reveal.id, {
+						category: reveal.category,
+						value: reveal.value,
+						revoked: reveal.revokedAt !== null,
+					});
 				}
 
 				const { missingIds, resolvedIds } = reconcileReportedGrantIds(reportedAtRef.current, byId, seq);

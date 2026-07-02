@@ -121,12 +121,26 @@ describe("RedactedText", () => {
 			</p>,
 			{
 				status: "ready",
-				byId: new Map([[GRANT_ID, { category: "email" as const, value: "tony@example.com" }]]),
+				byId: new Map([[GRANT_ID, { category: "email" as const, value: "tony@example.com", revoked: false }]]),
 			},
 		);
 		const content = screen.getByTestId("content");
 		expect(content).toHaveTextContent("email tony@example.com");
 		expect(content.textContent).not.toContain("[[pii:");
+	});
+
+	test("renders active-null granted PII values as pending shared info", () => {
+		renderWithReveals(
+			<p>
+				<RedactedText text={`email [[pii:${GRANT_ID}]]`} />
+			</p>,
+			{
+				status: "ready",
+				byId: new Map([[GRANT_ID, { category: "email" as const, value: null, revoked: false }]]),
+			},
+		);
+		expect(screen.getByText("Shared info")).toBeInTheDocument();
+		expect(screen.queryByText("Email revoked")).not.toBeInTheDocument();
 	});
 
 	test("renders revoked granted PII values with their category", () => {
@@ -136,7 +150,7 @@ describe("RedactedText", () => {
 			</p>,
 			{
 				status: "ready",
-				byId: new Map([[GRANT_ID, { category: "email" as const, value: null }]]),
+				byId: new Map([[GRANT_ID, { category: "email" as const, value: null, revoked: true }]]),
 			},
 		);
 		expect(screen.getByText("Email revoked")).toBeInTheDocument();

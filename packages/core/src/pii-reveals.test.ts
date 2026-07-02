@@ -11,6 +11,7 @@ const emailId = "123e4567-e89b-12d3-a456-426614174000";
 const phoneId = "123e4567-e89b-12d3-a456-426614174001";
 const ssnId = "123e4567-e89b-12d3-a456-426614174002";
 const apiKeyId = "123e4567-e89b-12d3-a456-426614174003";
+const pendingEmailId = "123e4567-e89b-12d3-a456-426614174004";
 
 function reveal(id: string, category: string, value: string | null, revokedAt: string | null = null): ChatPiiReveal {
 	return { id, category, value, revokedAt };
@@ -42,6 +43,7 @@ describe("PII reveal tokens", () => {
 	test("resolves active, revoked, unknown, and unavailable reveals", () => {
 		const byId = new Map([
 			[emailId, reveal(emailId, "email", "tony@example.com")],
+			[pendingEmailId, reveal(pendingEmailId, "email", null)],
 			[ssnId, reveal(ssnId, "ssn", null, "2026-07-02T00:00:00.000Z")],
 			[apiKeyId, reveal(apiKeyId, "custom", null, "2026-07-02T00:00:00.000Z")],
 		]);
@@ -49,6 +51,7 @@ describe("PII reveal tokens", () => {
 		expect(resolvePiiRevealTokens(`email [[pii:${emailId}]] ssn [[pii:${ssnId}]]`, byId)).toBe(
 			"email tony@example.com ssn [SSN revoked]",
 		);
+		expect(resolvePiiRevealTokens(`pending [[pii:${pendingEmailId}]]`, byId)).toBe("pending [shared email]");
 		expect(resolvePiiRevealTokens(`unknown [[pii:${phoneId}]]`, byId)).toBe("unknown [shared value revoked]");
 		expect(resolvePiiRevealTokens(`missing map [[pii:${emailId}]]`, undefined)).toBe("missing map [shared value]");
 		expect(resolvePiiRevealTokens(`unknown category [[pii:${apiKeyId}]]`, byId)).toBe(
@@ -137,6 +140,19 @@ describe("PII reveal resolver", () => {
 
 		expect(await resolver.resolve(`missing [[pii:${emailId}]]`)).toBe("missing [shared value revoked]");
 		expect(await resolver.resolve(`still missing [[pii:${emailId}]]`)).toBe("still missing [shared value revoked]");
+		expect(calls).toBe(2);
+	});
+
+	test("refetches once for a pending reveal id and not once per message", async () => {
+		let calls = 0;
+		const resolver = createPiiRevealResolver(async () => {
+			calls++;
+			return response([reveal(emailId, "email", null)]);
+		});
+
+		expect(await resolver.resolve(`pending [[pii:${emailId}]]`)).toBe("pending [shared email]");
+		expect(calls).toBe(2);
+		expect(await resolver.resolve(`still pending [[pii:${emailId}]]`)).toBe("still pending [shared email]");
 		expect(calls).toBe(2);
 	});
 

@@ -119,7 +119,7 @@ describe("redactedSegmentDisplay", () => {
 	});
 
 	test("renders grant loading and error states as shared info", () => {
-		const state = reveals("loading", [[emailId, { category: "email", value: "tony@example.com" }]]);
+		const state = reveals("loading", [[emailId, { category: "email", value: "tony@example.com", revoked: false }]]);
 		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), state)).toEqual({
 			text: "[Shared info]",
 			tone: "placeholder",
@@ -127,17 +127,25 @@ describe("redactedSegmentDisplay", () => {
 	});
 
 	test("renders active grant values inline", () => {
-		const state = reveals("ready", [[emailId, { category: "email", value: "tony@example.com" }]]);
+		const state = reveals("ready", [[emailId, { category: "email", value: "tony@example.com", revoked: false }]]);
 		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), state)).toEqual({
 			text: "tony@example.com",
 			tone: "value",
 		});
 	});
 
+	test("renders active-null grants as shared info", () => {
+		const state = reveals("ready", [[emailId, { category: "email", value: null, revoked: false }]]);
+		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), state)).toEqual({
+			text: "[Shared info]",
+			tone: "placeholder",
+		});
+	});
+
 	test("renders revoked grants with friendly categories", () => {
 		const state = reveals("ready", [
-			[emailId, { category: "email", value: null }],
-			[phoneId, { category: "credit_card", value: null }],
+			[emailId, { category: "email", value: null, revoked: true }],
+			[phoneId, { category: "credit_card", value: null, revoked: true }],
 		]);
 
 		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), state)).toEqual({
@@ -166,7 +174,29 @@ describe("reconcileReportedGrantIds", () => {
 	test("resolves reported ids that are now present", () => {
 		const result = reconcileReportedGrantIds(
 			new Map([[emailId, 1]]),
-			new Map([[emailId, { category: "email", value: "tony@example.com" }]]),
+			new Map([[emailId, { category: "email", value: "tony@example.com", revoked: false }]]),
+			2,
+		);
+
+		expect(result.resolvedIds).toEqual(new Set([emailId]));
+		expect(result.missingIds).toEqual(new Set());
+	});
+
+	test("does not resolve or mark missing reported ids that are present but pending", () => {
+		const result = reconcileReportedGrantIds(
+			new Map([[emailId, 1]]),
+			new Map([[emailId, { category: "email", value: null, revoked: false }]]),
+			2,
+		);
+
+		expect(result.resolvedIds).toEqual(new Set());
+		expect(result.missingIds).toEqual(new Set());
+	});
+
+	test("resolves revoked reported ids", () => {
+		const result = reconcileReportedGrantIds(
+			new Map([[emailId, 1]]),
+			new Map([[emailId, { category: "email", value: null, revoked: true }]]),
 			2,
 		);
 
@@ -200,7 +230,7 @@ describe("reconcileReportedGrantIds", () => {
 				[phoneId, 1],
 				[lateId, 2],
 			]),
-			new Map([[emailId, { category: "email", value: "tony@example.com" }]]),
+			new Map([[emailId, { category: "email", value: "tony@example.com", revoked: false }]]),
 			2,
 		);
 

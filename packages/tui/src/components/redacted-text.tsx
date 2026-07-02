@@ -11,7 +11,9 @@ export function RedactedText({ content, reveals }: { content: string; reveals: C
 
 		for (const segment of segments) {
 			if (segment.kind !== "token" || segment.origin !== "grant") continue;
-			if (reveals.byId.has(segment.grantId) || reveals.missingIds.has(segment.grantId)) continue;
+			const reveal = reveals.byId.get(segment.grantId);
+			if (reveals.missingIds.has(segment.grantId)) continue;
+			if (reveal && (reveal.value !== null || reveal.revoked)) continue;
 			reveals.reportUnknownGrantId(segment.grantId);
 		}
 	}, [segments, reveals.status, reveals.byId, reveals.missingIds, reveals.reportUnknownGrantId]);

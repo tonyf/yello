@@ -626,6 +626,34 @@ describe("applyOutboundConversationPolicy", () => {
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
 	});
 
+	test("tokenizes granted values longest-first when one value is a substring of another", async () => {
+		const shortValue = "sk_live_shared";
+		const longValue = "sk_live_shared_tail";
+		const shortHash = await hashShareValueForCategory("api_key", shortValue);
+		const longHash = await hashShareValueForCategory("api_key", longValue);
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "api_key", value: shortValue, maskedPreview: "sk_***ared" },
+			{ category: "api_key", value: longValue, maskedPreview: "sk_***tail" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { api_key: "ask" } });
+		pushDbResult(
+			[
+				{ id: "grant-short", category: "api_key", valueHash: shortHash, encryptedValue: null },
+				{ id: "grant-long", category: "api_key", valueHash: longHash, encryptedValue: null },
+			],
+			[],
+		);
+
+		const result = await applyOutboundConversationPolicy(`Use ${longValue} and ${shortValue}.`, {
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe("Use [[pii:grant-long]] and [[pii:grant-short]].");
+		expect(result.sanitizedContent).not.toContain("tail");
+	});
+
 	test("persists pending reveal values with a guarded grant update", async () => {
 		await persistGrantReveals([{ grantId: "grant-1", value: "tony@example.com" }]);
 

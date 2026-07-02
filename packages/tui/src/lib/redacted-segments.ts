@@ -66,6 +66,7 @@ export type RedactedTokenSegment = Extract<RedactedSegment, { kind: "token" }>;
 export type ChatRevealValue = {
 	category: string;
 	value: string | null;
+	revoked: boolean;
 };
 
 export type ChatRevealsState = {
@@ -154,6 +155,7 @@ export function redactedSegmentDisplay(
 		};
 	}
 	if (reveal.value !== null) return { text: reveal.value, tone: "value" };
+	if (!reveal.revoked) return { text: "[Shared info]", tone: "placeholder" };
 
 	const label = GRANT_CATEGORY_LABELS[reveal.category] ?? "Value";
 	return { text: `[${label} revoked]`, tone: "placeholder" };
@@ -168,9 +170,10 @@ export function reconcileReportedGrantIds(
 	const resolvedIds = new Set<string>();
 
 	for (const [grantId, reportedFetchSeq] of reportedAt) {
-		if (byId.has(grantId)) {
+		const reveal = byId.get(grantId);
+		if (reveal && (reveal.value !== null || reveal.revoked)) {
 			resolvedIds.add(grantId);
-		} else if (reportedFetchSeq < completedFetchSeq) {
+		} else if (!reveal && reportedFetchSeq < completedFetchSeq) {
 			missingIds.add(grantId);
 		}
 	}

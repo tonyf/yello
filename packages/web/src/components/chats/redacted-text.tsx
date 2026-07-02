@@ -176,8 +176,10 @@ function SharedInfoChip() {
 function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 	const reveals = useChatReveals();
 	const reveal = reveals.byId.get(segment.grantId);
+	const isPendingReveal = reveal !== undefined && reveal.value === null && !reveal.revoked;
 	const shouldReportUnknown =
-		reveals.status === "ready" && reveal === undefined && !reveals.missingIds.has(segment.grantId);
+		reveals.status === "ready" &&
+		((reveal === undefined && !reveals.missingIds.has(segment.grantId)) || isPendingReveal);
 
 	useEffect(() => {
 		if (shouldReportUnknown) reveals.reportUnknownGrantId(segment.grantId);
@@ -201,9 +203,9 @@ function GrantChip({ segment }: { segment: GrantTokenSegment }) {
 		);
 	}
 
-	if (shouldReportUnknown) return <SharedInfoChip />;
+	if (isPendingReveal || shouldReportUnknown) return <SharedInfoChip />;
 
-	const label = reveal ? `${GRANT_CATEGORY_LABELS[reveal.category] ?? "Value"} revoked` : "Revoked";
+	const label = reveal?.revoked ? `${GRANT_CATEGORY_LABELS[reveal.category] ?? "Value"} revoked` : "Revoked";
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>

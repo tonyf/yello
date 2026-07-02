@@ -42,6 +42,7 @@ export function resolvePiiRevealTokens(
 		if (reveal.value !== null && reveal.revokedAt === null) return value(reveal.value);
 
 		const label = PII_CATEGORY_LABELS[reveal.category] ?? "value";
+		if (reveal.revokedAt === null) return placeholder(`[shared ${label}]`);
 		return placeholder(`[${label} revoked]`);
 	});
 	PII_REVEAL_TOKEN_PATTERN.lastIndex = 0;
@@ -55,6 +56,7 @@ export function createPiiRevealResolver(
 	let byId: Map<string, ChatPiiReveal> | undefined;
 	let fetchPromise: Promise<Map<string, ChatPiiReveal>> | null = null;
 	const missingAfterRefetch = new Set<string>();
+	const pendingAfterRefetch = new Set<string>();
 	const fetchFailedForIds = new Set<string>();
 
 	async function refresh(failedIds: Iterable<string>) {
@@ -98,18 +100,26 @@ export function createPiiRevealResolver(
 			}
 
 			const currentMap = revealMap;
-			const unknownIds = tokenIds.filter(
-				(id) => !currentMap.has(id) && !missingAfterRefetch.has(id) && !fetchFailedForIds.has(id),
-			);
-			if (unknownIds.length > 0) {
-				const refreshedMap = await refresh(unknownIds);
+			const idsNeedingRefetch = tokenIds.filter((id) => {
+				if (fetchFailedForIds.has(id)) return false;
+				const reveal = currentMap.get(id);
+				if (!reveal) return !missingAfterRefetch.has(id);
+				return reveal.value === null && reveal.revokedAt === null && !pendingAfterRefetch.has(id);
+			});
+			if (idsNeedingRefetch.length > 0) {
+				const refreshedMap = await refresh(idsNeedingRefetch);
 				if (!refreshedMap) return resolvePiiRevealTokens(content, undefined, decorate);
 
 				revealMap = refreshedMap;
 				for (const id of tokenIds) {
 					fetchFailedForIds.delete(id);
-					if (!revealMap.has(id) && unknownIds.includes(id)) {
+					if (!idsNeedingRefetch.includes(id)) continue;
+
+					const reveal = revealMap.get(id);
+					if (!reveal) {
 						missingAfterRefetch.add(id);
+					} else if (reveal.value === null && reveal.revokedAt === null) {
+						pendingAfterRefetch.add(id);
 					}
 				}
 			}

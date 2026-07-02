@@ -5,6 +5,7 @@ import { useChatPiiReveals } from "@/lib/queries";
 export type ChatRevealValue = {
 	category: PiiCategory;
 	value: string | null;
+	revoked: boolean;
 };
 
 export type ChatRevealsContextValue = {
@@ -54,7 +55,7 @@ export function ChatRevealsProvider({ chatId, children }: { chatId: string | und
 	const byId = useMemo(() => {
 		const next = new Map<string, ChatRevealValue>();
 		for (const reveal of reveals.data?.reveals ?? []) {
-			next.set(reveal.id, { category: reveal.category, value: reveal.value });
+			next.set(reveal.id, { category: reveal.category, value: reveal.value, revoked: reveal.revokedAt !== null });
 		}
 		return next;
 	}, [reveals.data]);
@@ -80,10 +81,11 @@ export function ChatRevealsProvider({ chatId, children }: { chatId: string | und
 
 		const nextMissing = new Set<string>();
 		for (const id of Array.from(reportedIdsRef.current)) {
-			if (byId.has(id)) {
+			const reveal = byId.get(id);
+			if (reveal && (reveal.value !== null || reveal.revoked)) {
 				reportedIdsRef.current.delete(id);
 				reportedAtRef.current.delete(id);
-			} else if (reveals.dataUpdatedAt > (reportedAtRef.current.get(id) ?? 0)) {
+			} else if (!reveal && reveals.dataUpdatedAt > (reportedAtRef.current.get(id) ?? 0)) {
 				nextMissing.add(id);
 			}
 		}

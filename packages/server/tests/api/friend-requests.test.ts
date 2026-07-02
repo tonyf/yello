@@ -175,17 +175,6 @@ function serializedV2Policy(modes: Record<string, string>, instructions?: { mode
 	});
 }
 
-/** The v2 serialization of an upgraded v1 policy: listed legacy categories
- * redact, absent legacy categories allow, v1-unknown categories at defaults. */
-function serializedV1UpgradedPolicy(
-	redactCategories: readonly string[],
-	instructions?: { mode: "review"; text: string },
-): string {
-	const legacyAllow = { email: "allow", ssn: "allow", phone: "allow", credit_card: "allow", api_key: "allow" };
-	const redacted = Object.fromEntries(redactCategories.map((category) => [category, "redact"]));
-	return serializedV2Policy({ ...legacyAllow, ...redacted }, instructions);
-}
-
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
 		method: "POST",
@@ -284,10 +273,10 @@ describe("friend request lifecycle", () => {
 	test("source admins approve sending agent-created requests", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		const policy = {
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
-					pii: { mode: "redact", categories: ["email"] },
+					pii: { modes: { email: "ask" } },
 					instructions: { mode: "review", text: "Only discuss roadmap planning." },
 				},
 			},
@@ -312,7 +301,7 @@ describe("friend request lifecycle", () => {
 		const setCall = dbOps.find((op) => op.method === "set");
 		expect(setCall?.args[0]).toMatchObject({
 			status: "pending",
-			permissions: serializedV1UpgradedPolicy(["email"], { mode: "review", text: "Only discuss roadmap planning." }),
+			permissions: serializedV2Policy({ email: "ask" }, { mode: "review", text: "Only discuss roadmap planning." }),
 			sendApprovedByUserId: "human-1",
 		});
 	});
@@ -346,12 +335,12 @@ describe("friend request lifecycle", () => {
 
 	test("recipient admins accept pending requests and create directional contacts with local policies", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		const sourcePolicy = '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["email"]}}}}';
+		const sourcePolicy = '{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"ask"}}}}}';
 		const recipientPolicy = {
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
-					pii: { mode: "redact", categories: ["phone"] },
+					pii: { modes: { phone: "ask" } },
 					instructions: { mode: "review", text: "Keep replies about scheduling." },
 				},
 			},
@@ -388,7 +377,7 @@ describe("friend request lifecycle", () => {
 					row.organizationId === "org-source" &&
 					row.agentUserId === "agent-1" &&
 					row.contactUserId === "agent-2" &&
-					row.policy === serializedV1UpgradedPolicy(["email"])
+					row.policy === serializedV2Policy({ email: "ask" })
 				);
 			}),
 		).toBe(true);
@@ -405,7 +394,7 @@ describe("friend request lifecycle", () => {
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
-						serializedV1UpgradedPolicy(["phone"], { mode: "review", text: "Keep replies about scheduling." })
+						serializedV2Policy({ phone: "ask" }, { mode: "review", text: "Keep replies about scheduling." })
 				);
 			}),
 		).toBe(true);

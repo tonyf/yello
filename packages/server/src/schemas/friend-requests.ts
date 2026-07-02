@@ -24,27 +24,7 @@ const ContactInstructionsSchema = v.object({
 	text: v.pipe(v.string(), v.maxLength(4000)),
 });
 
-const ContactPolicyV1Schema = v.object({
-	version: v.literal(1),
-	rules: v.optional(
-		v.object({
-			communication: v.optional(
-				v.object({
-					pii: v.optional(
-						v.object({
-							mode: v.literal("redact"),
-							categories: v.array(PiiCategory),
-							modes: v.optional(PiiModes),
-						}),
-					),
-					instructions: v.optional(ContactInstructionsSchema),
-				}),
-			),
-		}),
-	),
-});
-
-const ContactPolicyV2Schema = v.object({
+export const ContactPolicySchema = v.object({
 	version: v.literal(2),
 	rules: v.optional(
 		v.object({
@@ -61,8 +41,6 @@ const ContactPolicyV2Schema = v.object({
 		}),
 	),
 });
-
-export const ContactPolicySchema = v.union([ContactPolicyV1Schema, ContactPolicyV2Schema]);
 
 export const ListFriendRequestsQuery = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId query parameter is required")),

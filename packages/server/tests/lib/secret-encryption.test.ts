@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { decryptSecret, encryptSecret, isEncryptedSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
+import {
+	decryptSecret,
+	encryptSecret,
+	isEncryptedSecret,
+	resetSecretEncryptionKeyCache,
+} from "@/lib/secret-encryption";
 
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");
 

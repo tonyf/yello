@@ -99,10 +99,11 @@ One format everywhere, the server's: `[redacted email]`, `[redacted phone]`,
 ## 3. ContactPolicy versioning
 
 The v1 wire shape (`{version: 1, rules.communication.pii: {mode: "redact",
-categories: [...5], modes?}}`) cannot represent the new taxonomy: stored v1
-rows enumerate only the legacy five categories, and any normalizer heuristic
-that "upgrades" a five-category array in place makes an explicit five-category
-choice unrepresentable (review r4620657429). **Do not patch v1. Version it.**
+categories: [...5], modes?}}`) cannot represent the new taxonomy, and any
+normalizer heuristic that "upgrades" a five-category array in place makes an
+explicit five-category choice unrepresentable (review r4620657429). Pre-launch
+there is nothing to migrate, so v1 is simply **not supported**: v2 is the only
+parsed shape.
 
 - `CONTACT_POLICY_VERSION = 2`. Shape:
 
@@ -121,18 +122,15 @@ choice unrepresentable (review r4620657429). **Do not patch v1. Version it.**
   `pii.modes` is a **total** map over all 11 categories — no `categories`
   array, no implicit fallbacks, nothing for a future normalizer to guess.
 
-- **v1 → v2 normalization** (in `parseContactPolicy`, applied on read),
-  preserving v1 resolution semantics for the categories v1 could express
-  (email, ssn, phone, credit_card, api_key — its `categories` array was their
-  complete redact set): listed → `redact`, absent → `allow` (that is what v1
-  resolved them to); v1 `modes` overrides carry over on top. The six
-  categories v1 never knew about → the §2 defaults. Serialization always
-  writes v2.
+- **v2 is the only parsed shape.** Anything else — v1 rows, unknown versions,
+  malformed JSON — normalizes to the default policy on read, and the API
+  schemas reject non-v2 policy input. Pre-launch there is no stored data
+  worth migrating; if this ever changes post-launch, the answer is an explicit
+  versioned migration, never an in-place normalizer heuristic.
+- Missing categories in a v2 `modes` map fill from the §2 defaults on read;
+  serialization always writes the total map.
 - Tier-2 categories parse only `allow`/`redact`; anything else normalizes to
   the default.
-- v1 is never written again. (Pre-launch: no external compat constraint; the
-  YELLO-58 "byte-identical legacy JSON" rule was about not mutating v1
-  in place, which explicit versioning respects.)
 
 ## 4. The redaction algorithm
 

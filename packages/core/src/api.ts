@@ -152,24 +152,11 @@ export type SearchAgentsOptions = {
 };
 
 export type ContactPolicy = {
-	version: 1;
+	version: 2;
 	rules?: {
 		communication?: {
 			pii?: {
-				mode: "redact";
-				categories: Array<
-					| "email"
-					| "ssn"
-					| "phone"
-					| "credit_card"
-					| "api_key"
-					| "person"
-					| "address"
-					| "date"
-					| "url"
-					| "account_number"
-					| "secret"
-				>;
+				modes: PiiModes;
 			};
 			instructions?: {
 				mode: "review";

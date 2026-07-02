@@ -18,88 +18,6 @@ describe("contact policy", () => {
 		expect(getPiiRedactionCategories(DEFAULT_CONTACT_POLICY)).toEqual(DEFAULT_REDACTION_CATEGORIES);
 	});
 
-	test("upgrades v1 category rows to v2 modes without legacy expansion", () => {
-		const policy = normalizeContactPolicy({
-			version: 1,
-			rules: {
-				communication: {
-					pii: {
-						mode: "redact",
-						categories: ["email", "ssn", "phone", "credit_card", "api_key"],
-					},
-				},
-			},
-		});
-
-		expect(policy.version).toBe(2);
-		expect(policy.rules.communication?.pii?.modes).toEqual({
-			...DEFAULT_PII_MODES,
-			email: "redact",
-			ssn: "redact",
-			phone: "redact",
-			credit_card: "redact",
-			api_key: "redact",
-			person: "allow",
-			address: "allow",
-			date: "allow",
-			url: "allow",
-			account_number: "redact",
-			secret: "redact",
-		});
-	});
-
-	test("v1 legacy categories absent from the redact list upgrade to allow, not defaults", () => {
-		// v1 resolution treated an unlisted category as allow; the upgrade must
-		// preserve that explicit choice for the categories v1 could express.
-		const policy = normalizeContactPolicy({
-			version: 1,
-			rules: {
-				communication: {
-					pii: {
-						mode: "redact",
-						categories: ["email", "ssn"],
-					},
-				},
-			},
-		});
-
-		expect(policy.rules.communication?.pii?.modes).toMatchObject({
-			email: "redact",
-			ssn: "redact",
-			phone: "allow",
-			credit_card: "allow",
-			api_key: "allow",
-			// Categories v1 never knew about take the spec defaults.
-			account_number: "redact",
-			secret: "redact",
-			url: "allow",
-		});
-	});
-
-	test("applies v1 modes overrides during upgrade", () => {
-		const policy = normalizeContactPolicy({
-			version: 1,
-			rules: {
-				communication: {
-					pii: {
-						mode: "redact",
-						categories: ["email", "phone"],
-						modes: { email: "ask", phone: "allow", url: "deny", person: "ask" },
-					},
-				},
-			},
-		});
-
-		expect(policy.rules.communication?.pii?.modes).toMatchObject({
-			email: "ask",
-			phone: "allow",
-			url: "deny",
-			person: "allow",
-			account_number: "redact",
-			secret: "redact",
-		});
-	});
-
 	test("passes through v2 policies and fills missing categories from defaults", () => {
 		const policy = normalizeContactPolicy({
 			version: 2,
@@ -146,14 +64,29 @@ describe("contact policy", () => {
 		expect(policy.rules.communication?.pii?.modes.date).toBe("redact");
 	});
 
-	test("serializes upgraded policies as v2", () => {
-		const serialized = serializeContactPolicy({
+	test("non-v2 policies normalize to the default policy (no legacy compat, pre-launch)", () => {
+		const legacyV1 = {
 			version: 1,
 			rules: {
 				communication: {
+					pii: { mode: "redact", categories: ["email", "phone"] },
+				},
+			},
+		};
+
+		expect(normalizeContactPolicy(legacyV1)).toEqual(DEFAULT_CONTACT_POLICY);
+		expect(normalizeContactPolicy({ version: 3 })).toEqual(DEFAULT_CONTACT_POLICY);
+		expect(normalizeContactPolicy("nonsense")).toEqual(DEFAULT_CONTACT_POLICY);
+		expect(parseContactPolicy("not json")).toEqual(DEFAULT_CONTACT_POLICY);
+	});
+
+	test("serialization round-trips v2 and ignores unknown mode values", () => {
+		const serialized = serializeContactPolicy({
+			version: 2,
+			rules: {
+				communication: {
 					pii: {
-						mode: "redact",
-						categories: ["email", "api_key", "unsupported"],
+						modes: { email: "ask", api_key: "redact", ssn: "shout" },
 					},
 				},
 			},
@@ -166,12 +99,8 @@ describe("contact policy", () => {
 					pii: {
 						modes: {
 							...DEFAULT_PII_MODES,
-							email: "redact",
+							email: "ask",
 							api_key: "redact",
-							// Legacy categories absent from the v1 redact list resolved to allow.
-							ssn: "allow",
-							phone: "allow",
-							credit_card: "allow",
 						},
 					},
 				},
@@ -181,7 +110,7 @@ describe("contact policy", () => {
 
 	test("normalizes natural-language review instructions", () => {
 		const policy = normalizeContactPolicy({
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
 					instructions: {

@@ -19,16 +19,16 @@ describe("PII mode schema validation", () => {
 		);
 	});
 
-	test("accepts v1 and v2 friend request policies but rejects tier-2 ask/deny modes", () => {
+	test("accepts v2 friend request policies but rejects tier-2 ask/deny modes", () => {
 		expect(
 			v.safeParse(CreateFriendRequestBody, {
 				organizationId: "org-1",
 				toAgentUserId: "agent-2",
 				policy: {
-					version: 1,
+					version: 2,
 					rules: {
 						communication: {
-							pii: { mode: "redact", categories: ["email"], modes: { email: "ask" } },
+							pii: { modes: { email: "ask" } },
 						},
 					},
 				},
@@ -48,5 +48,20 @@ describe("PII mode schema validation", () => {
 
 		expect(result.success).toBe(false);
 		expect(result.issues?.[0]?.message).toBe(tier2Message);
+	});
+
+	test("rejects legacy v1 policies (v2 is the only accepted shape)", () => {
+		expect(
+			v.safeParse(FriendRequestPolicyBody, {
+				policy: {
+					version: 1,
+					rules: {
+						communication: {
+							pii: { mode: "redact", categories: ["email"] },
+						},
+					},
+				},
+			}).success,
+		).toBe(false);
 	});
 });

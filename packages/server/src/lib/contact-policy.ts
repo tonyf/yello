@@ -33,7 +33,6 @@ export type ContactPolicy = {
 };
 
 type ContactPolicyCommunication = NonNullable<ContactPolicy["rules"]["communication"]>;
-type ContactPolicyPii = NonNullable<ContactPolicyCommunication["pii"]>;
 
 export const DEFAULT_CONTACT_POLICY: ContactPolicy = {
 	version: CONTACT_POLICY_VERSION,
@@ -46,15 +45,10 @@ export const DEFAULT_CONTACT_POLICY: ContactPolicy = {
 	},
 };
 
-const piiCategorySet = new Set<string>(PII_CATEGORIES);
 const piiModeSet = new Set<string>(PII_MODES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isPiiCategory(value: unknown): value is PiiCategory {
-	return typeof value === "string" && piiCategorySet.has(value);
 }
 
 function isPiiMode(value: unknown): value is PiiMode {
@@ -82,26 +76,7 @@ function normalizeInstructions(value: unknown): ContactPolicyCommunication {
 	return text ? { instructions: { mode: "review", text: text.slice(0, 4000) } } : {};
 }
 
-/** The categories a v1 policy could express; its `categories` array was their complete redact set. */
-const LEGACY_V1_PII_CATEGORIES: readonly PiiCategory[] = ["email", "ssn", "phone", "credit_card", "api_key"];
-
-function normalizeV1Pii(value: Record<string, unknown>): ContactPolicyPii {
-	// Preserve v1 resolution semantics for the categories v1 could express: listed
-	// meant redact, absent meant allow. Only the categories v1 never knew about
-	// take the spec defaults.
-	const base: Record<PiiCategory, PiiMode> = { ...DEFAULT_PII_MODES };
-	for (const category of LEGACY_V1_PII_CATEGORIES) {
-		base[category] = "allow";
-	}
-	if (Array.isArray(value.categories)) {
-		for (const category of value.categories) {
-			if (isPiiCategory(category)) base[category] = "redact";
-		}
-	}
-	return { modes: normalizePiiModes(value.modes, base) };
-}
-
-function normalizeCommunication(value: unknown, version: 1 | 2): ContactPolicyCommunication | undefined {
+function normalizeCommunication(value: unknown): ContactPolicyCommunication | undefined {
 	if (!isRecord(value)) return undefined;
 
 	const communicationRules: ContactPolicyCommunication = {};
@@ -109,22 +84,13 @@ function normalizeCommunication(value: unknown, version: 1 | 2): ContactPolicyCo
 	const instructions = normalizeInstructions(value.instructions);
 
 	if (pii) {
-		communicationRules.pii =
-			version === 1 ? normalizeV1Pii(pii) : { modes: normalizePiiModes(pii.modes, DEFAULT_PII_MODES) };
+		communicationRules.pii = { modes: normalizePiiModes(pii.modes, DEFAULT_PII_MODES) };
 	}
 	if (instructions.instructions) {
 		communicationRules.instructions = instructions.instructions;
 	}
 
 	return communicationRules.pii || communicationRules.instructions ? communicationRules : undefined;
-}
-
-function normalizeVersionedContactPolicy(value: Record<string, unknown>, version: 1 | 2): ContactPolicy {
-	const rules = isRecord(value.rules) ? value.rules : {};
-	const communication = normalizeCommunication(rules.communication, version);
-	return communication
-		? { version: CONTACT_POLICY_VERSION, rules: { communication } }
-		: { version: CONTACT_POLICY_VERSION, rules: {} };
 }
 
 export function parseContactPolicy(value: string | null | undefined): ContactPolicy {
@@ -143,17 +109,16 @@ export function serializeContactPolicy(policy: unknown): string {
 	return JSON.stringify(normalizeContactPolicy(policy));
 }
 
+/** Only the current (v2) shape is parsed; anything else normalizes to the default policy (pre-launch: no legacy compat). */
 export function normalizeContactPolicy(value: unknown): ContactPolicy {
-	if (!isRecord(value)) {
+	if (!isRecord(value) || value.version !== CONTACT_POLICY_VERSION) {
 		return DEFAULT_CONTACT_POLICY;
 	}
-	if (value.version === 2) {
-		return normalizeVersionedContactPolicy(value, 2);
-	}
-	if (value.version === 1) {
-		return normalizeVersionedContactPolicy(value, 1);
-	}
-	return DEFAULT_CONTACT_POLICY;
+	const rules = isRecord(value.rules) ? value.rules : {};
+	const communication = normalizeCommunication(rules.communication);
+	return communication
+		? { version: CONTACT_POLICY_VERSION, rules: { communication } }
+		: { version: CONTACT_POLICY_VERSION, rules: {} };
 }
 
 export function getPiiRedactionCategories(policy: ContactPolicy): PiiCategory[] {

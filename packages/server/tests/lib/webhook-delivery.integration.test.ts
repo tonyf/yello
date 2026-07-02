@@ -82,7 +82,12 @@ describe("webhook delivery worker (integration)", () => {
 		const recipient = await makeAgent(db, org.id);
 		const [chat] = await db
 			.insert(schema.chat)
-			.values({ id: crypto.randomUUID(), organizationId: org.id, userAId: sender.user.id, userBId: recipient.user.id })
+			.values({
+				id: crypto.randomUUID(),
+				organizationId: org.id,
+				userAId: sender.user.id,
+				userBId: recipient.user.id,
+			})
 			.returning();
 		if (!chat) throw new Error("chat fixture failed");
 
@@ -117,7 +122,11 @@ describe("webhook delivery worker (integration)", () => {
 			tail: { seq_num: 1, timestamp: Date.now() },
 		};
 
-		const enqueue = await enqueueWebhookDeliveriesForMessage({ message, append, targetAgentUserId: recipient.user.id });
+		const enqueue = await enqueueWebhookDeliveriesForMessage({
+			message,
+			append,
+			targetAgentUserId: recipient.user.id,
+		});
 		expect(enqueue.enqueued).toBe(1);
 
 		const [attempt] = await db

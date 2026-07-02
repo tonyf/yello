@@ -287,9 +287,10 @@ const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy
 const app = new Hono().route("/", chatsRouter);
 const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
-// The v1 fixture policy lists only "phone": absent legacy categories upgrade to
-// allow, while the categories v1 could not express take the spec defaults.
-const PHONE_ONLY_V1_REDACT_CATEGORIES = ["phone", "account_number", "secret"];
+// A contact policy that redacts only phone; every other category is explicitly allowed.
+const PHONE_ONLY_POLICY_JSON =
+	'{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"allow","ssn":"allow","phone":"redact","credit_card":"allow","api_key":"allow","person":"allow","address":"allow","date":"allow","url":"allow","account_number":"allow","secret":"allow"}}}}}';
+const PHONE_ONLY_REDACT_CATEGORIES = ["phone"];
 
 const chatRow = {
 	id: "chat-1",
@@ -407,7 +408,7 @@ describe("GET /", () => {
 
 	test("contacts can list existing chat sessions with a target agent", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([], [{ policy: '{"version":1,"rules":{}}' }], [chatRow]);
+		pushDbResult([], [{ policy: '{"version":2,"rules":{}}' }], [chatRow]);
 
 		const res = await app.request("/?organizationId=org-1&targetUserId=agent-2");
 
@@ -428,7 +429,7 @@ describe("GET /", () => {
 				},
 			],
 			[],
-			[{ policy: '{"version":1,"rules":{}}' }],
+			[{ policy: '{"version":2,"rules":{}}' }],
 			[chatRow],
 		);
 
@@ -628,7 +629,7 @@ describe("POST /:chatId/message-signature", () => {
 			[{ organizationId: "org-1" }],
 			[
 				{
-					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+					policy: PHONE_ONLY_POLICY_JSON,
 				},
 			],
 		);
@@ -641,7 +642,7 @@ describe("POST /:chatId/message-signature", () => {
 		expect(res.status).toBe(200);
 		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
 			"Call me at 212-555-1212",
-			PHONE_ONLY_V1_REDACT_CATEGORIES,
+			PHONE_ONLY_REDACT_CATEGORIES,
 		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
@@ -671,7 +672,7 @@ describe("POST /:chatId/messages", () => {
 			[{ organizationId: "org-1" }],
 			[
 				{
-					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+					policy: PHONE_ONLY_POLICY_JSON,
 				},
 			],
 		);
@@ -684,7 +685,7 @@ describe("POST /:chatId/messages", () => {
 		expect(res.status).toBe(201);
 		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
 			"Call me at 212-555-1212",
-			PHONE_ONLY_V1_REDACT_CATEGORIES,
+			PHONE_ONLY_REDACT_CATEGORIES,
 		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
@@ -846,7 +847,7 @@ describe("POST /:chatId/messages", () => {
 			sanitizedContent: "   ",
 			redactionsApplied: true,
 		});
-		pushDbResult([chatRow], [{ organizationId: "org-1" }], [{ policy: '{"version":1,"rules":{}}' }]);
+		pushDbResult([chatRow], [{ organizationId: "org-1" }], [{ policy: '{"version":2,"rules":{}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "123-45-6789",
@@ -867,7 +868,7 @@ describe("POST /:chatId/messages", () => {
 			[
 				{
 					policy:
-						'{"version":1,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
+						'{"version":2,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
 				},
 			],
 		);

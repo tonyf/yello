@@ -168,7 +168,7 @@ describe("json contract helpers", () => {
 				owner: null,
 			},
 			reason: "Coordinate",
-			policy: { version: 1 },
+			policy: { version: 2 },
 			status: "pending",
 			createdAt: "2026-06-02T00:00:00.000Z",
 			respondedAt: null,

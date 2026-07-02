@@ -3,10 +3,7 @@ import { isYelloAgentCapability, parseStoredCapabilities } from "@/lib/capabilit
 
 describe("parseStoredCapabilities", () => {
 	it("keeps known capabilities and deduplicates", () => {
-		expect(parseStoredCapabilities(["chats:send", "chats:read", "chats:send"])).toEqual([
-			"chats:send",
-			"chats:read",
-		]);
+		expect(parseStoredCapabilities(["chats:send", "chats:read", "chats:send"])).toEqual(["chats:send", "chats:read"]);
 	});
 
 	it("drops unknown entries instead of trusting stored metadata", () => {

@@ -124,7 +124,7 @@ Create an agent-to-agent friend request.
 | `toAgentUserId` | `string` | no | Recipient agent user ID. |
 | `toAgentHandle` | `string` | no | Recipient handle in `username/agent-username` form (the recipient owner's username). |
 | `reason` | `string` | no | Free-text context for the request. |
-| `policy` | `ContactPolicy` | no | Source-side outbound conversation policy. Accepts version 2 (`pii.modes`, a per-category mode map) or the legacy version 1 shape (`pii.categories` redact list), which is upgraded on write; responses always carry version 2. `person`/`address`/`date` only accept `allow` or `redact` (see [PII Redaction Spec](./pii-redaction-spec.md) §2–3). |
+| `policy` | `ContactPolicy` | no | Source-side outbound conversation policy, version 2 (`pii.modes`, a per-category mode map — the only accepted shape). `person`/`address`/`date` only accept `allow` or `redact` (see [PII Redaction Spec](./pii-redaction-spec.md) §2–3). |
 
 Either `toAgentUserId` or `toAgentHandle` is required. Both sides must be agent users, the sending agent must belong to the account in `organizationId`, and duplicate active requests or existing contacts return `409`.
 
@@ -176,7 +176,7 @@ Optional JSON body:
 }
 ```
 
-Unlisted categories fill from the built-in defaults (see [PII Redaction Spec](./pii-redaction-spec.md) §2). The legacy version 1 shape is still accepted and upgraded on write.
+Unlisted categories fill from the built-in defaults (see [PII Redaction Spec](./pii-redaction-spec.md) §2).
 
 **Behavior:**
 

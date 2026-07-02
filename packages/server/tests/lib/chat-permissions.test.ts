@@ -406,6 +406,42 @@ describe("resolvePiiShareDecision", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
+	test("allow-mode value whose prior request was denied fails terminally", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "allow" } });
+		pushDbResult([
+			{
+				id: "req-1",
+				category: "email",
+				valueHash: await hashShareValueForCategory("email", "j@x.com"),
+				status: "denied",
+			},
+		]);
+
+		await expect(
+			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
+		).rejects.toMatchObject({ name: "PermissionDeniedError", categories: ["email"] });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("allow-mode value with no denial passes without raising a request", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "allow" } });
+		pushDbResult([]);
+
+		const result = await resolvePiiShareDecision({
+			content: "email j@x.com",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([]);
+		expect(result.tokenActions).toEqual([]);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockNotify).not.toHaveBeenCalled();
+	});
+
 	test("resets a stale approved request to pending when no active grant exists", async () => {
 		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
 		const valueHash = await hashShareValueForCategory("email", "j@x.com");

@@ -264,11 +264,19 @@ export async function resolvePiiShareDecision(input: {
 	const redactCategories = PII_CATEGORIES.filter((category) => modes[category] === "redact");
 	const askCategories = PII_CATEGORIES.filter((category) => modes[category] === "ask");
 	const denyCategories = PII_CATEGORIES.filter((category) => modes[category] === "deny");
+	// Allow-mode values are detected too: a sender-denied request is terminal for that value even
+	// after the owner relaxes the category to allow, so allow spans still need denial screening.
+	const allowCategories = PII_CATEGORIES.filter((category) => modes[category] === "allow");
 	const tokenIds = parseInboundPiiTokenIds(input.content);
 	const tokenActions: TokenAction[] = [];
 
 	// Nothing requires a per-value decision: keep the cheap legacy path (no extra detection/db).
-	if (askCategories.length === 0 && denyCategories.length === 0 && tokenIds.length === 0) {
+	if (
+		askCategories.length === 0 &&
+		denyCategories.length === 0 &&
+		allowCategories.length === 0 &&
+		tokenIds.length === 0
+	) {
 		return { redactCategories, grantedSpans: [], tokenActions };
 	}
 
@@ -293,8 +301,8 @@ export async function resolvePiiShareDecision(input: {
 	const tokenGrantById = new Map(tokenGrantRows.map((row) => [row.id, row]));
 
 	const spans =
-		askCategories.length > 0 || denyCategories.length > 0
-			? detectPiiSpans(input.content, [...askCategories, ...denyCategories])
+		askCategories.length > 0 || denyCategories.length > 0 || allowCategories.length > 0
+			? detectPiiSpans(input.content, [...askCategories, ...denyCategories, ...allowCategories])
 			: [];
 
 	const deniedCategories = new Set<PiiCategory>();
@@ -326,6 +334,15 @@ export async function resolvePiiShareDecision(input: {
 		const first = duplicates[0];
 		if (first) askSpans.push(first);
 	}
+
+	const allowSpanChecks = await Promise.all(
+		spans
+			.filter((span) => modes[span.category] === "allow")
+			.map(async (span) => ({
+				category: span.category,
+				valueHash: await hashShareValueForCategory(span.category, span.value),
+			})),
+	);
 
 	const grantedSpans: GrantedSpan[] = [];
 
@@ -364,7 +381,13 @@ export async function resolvePiiShareDecision(input: {
 			return mode === "ask" || mode === "allow";
 		})
 		.map((row) => ({ category: row.category as PiiCategory, valueHash: row.valueHash }));
-	const requestHashes = Array.from(new Set([...askHashes, ...tokenRequestChecks.map((row) => row.valueHash)]));
+	const requestHashes = Array.from(
+		new Set([
+			...askHashes,
+			...allowSpanChecks.map((span) => span.valueHash),
+			...tokenRequestChecks.map((row) => row.valueHash),
+		]),
+	);
 	const requestRows =
 		requestHashes.length > 0
 			? await db
@@ -386,6 +409,12 @@ export async function resolvePiiShareDecision(input: {
 	const existing = new Map<string, RequestRow>(
 		requestRows.map((row) => [requestKey(row.category, row.valueHash), row]),
 	);
+
+	for (const span of allowSpanChecks) {
+		if (existing.get(requestKey(span.category, span.valueHash))?.status === "denied") {
+			deniedCategories.add(span.category);
+		}
+	}
 
 	for (const grantId of tokenIds) {
 		const row = tokenGrantById.get(grantId);

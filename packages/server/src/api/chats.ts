@@ -7,10 +7,13 @@ import { resolveAgentIdentifier } from "@/lib/agent-handles";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { requireOrgAdmin } from "@/lib/authorization";
+import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
 import {
 	capabilityError,
 	conversationPolicyErrorResponse,
 	getAgentChatCommunicationScope,
+	getAgentOrganizationId,
 	getChatDetail,
 	getDirectionalContactPolicy,
 	getOrgMembership,
@@ -38,6 +41,7 @@ import {
 	ChatPresenceParams,
 	CreateChatBody,
 	CreateChatMessageBody,
+	ListChatRejectionsQuery,
 	ListChatsQuery,
 	S2ChatAccessBody,
 	UpdateReadCursorBody,
@@ -293,6 +297,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
 			}
 
+			const trimmedContent = content.trim();
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
 				const storedContent = await prepareOutboundMessage({
@@ -300,7 +305,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					organizationId: chat.organizationId,
 					authorUserId: caller.id,
 					recipientUserId,
-					content: content.trim(),
+					content: trimmedContent,
 				});
 				const contentSha256 = await sha256Base64Url(storedContent);
 				const signature = await signChatMessage({
@@ -312,6 +317,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 				return c.json({ ...signature, contentSha256, sanitizedContent: storedContent });
 			} catch (error) {
+				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				await recordChatMessageRejection({
+					chat,
+					authorUserId: caller.id,
+					recipientUserId,
+					clientMessageId: clientMessageId ?? null,
+					content: trimmedContent,
+					error,
+				});
 				const policyResponse = conversationPolicyErrorResponse(c, error);
 				if (policyResponse) return policyResponse;
 				return c.json({ error: error instanceof Error ? error.message : "Failed to sign chat message" }, 503);
@@ -423,10 +437,56 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					201,
 				);
 			} catch (error) {
+				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				await recordChatMessageRejection({
+					chat,
+					authorUserId: caller.id,
+					recipientUserId,
+					clientMessageId: clientMessageId ?? null,
+					content: trimmedContent,
+					error,
+				});
 				const policyResponse = conversationPolicyErrorResponse(c, error);
 				if (policyResponse) return policyResponse;
 				return c.json({ error: error instanceof Error ? error.message : "Failed to send chat message" }, 503);
 			}
+		},
+	)
+
+	.get(
+		"/:chatId/rejections",
+		sValidator("param", ChatParams, validationHook),
+		sValidator("query", ListChatRejectionsQuery, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { senderUserId: requestedSender } = c.req.valid("query");
+			const caller = c.get("user");
+			const chat = await getChatDetail(chatId);
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const senderUserId = requestedSender ?? caller.id;
+			if (!isChatParticipant(chat, senderUserId)) {
+				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
+			}
+			const senderOrg = (await getAgentOrganizationId(senderUserId)) ?? chat.organizationId;
+
+			if (caller.id === senderUserId) {
+				if (
+					!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
+						organizationId: senderOrg,
+						scope: "organization",
+					})
+				) {
+					return c.json(capabilityError("chats:read"), 403);
+				}
+			} else if (!(await requireOrgAdmin(caller.id, senderOrg))) {
+				return c.json({ error: "You do not have permission to view these message rejections" }, 403);
+			}
+
+			const rejections = await listChatMessageRejections(chatId, senderUserId);
+			return c.json({ chatId, senderUserId, rejections });
 		},
 	)
 

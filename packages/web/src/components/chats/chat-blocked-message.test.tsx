@@ -1,0 +1,278 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import type { ChatMessageRejection, ChatPermissionRequest } from "@/components/agents/types";
+import {
+	ChatBlockedMessage,
+	classifyRejection,
+	type LocalBlockedMessage,
+	mergeThreadItems,
+	toBlockedView,
+} from "@/components/chats/chat-blocked-message";
+import type { LocalPendingMessage } from "@/components/chats/chat-pending-message";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { ChatSendError, ChatSendErrorBody } from "@/lib/queries";
+import type { VerifiedChatMessage } from "@/lib/s2-chat";
+
+// ChatBlockedMessage only borrows CATEGORY_LABELS from chat-permissions, whose module imports these hooks;
+// stub them so importing the component tree has no real network/auth side effects. The component itself
+// calls none of them.
+vi.mock("@/lib/queries", () => ({
+	useAgents: () => ({ data: [] }),
+	useChatPermissions: () => ({ data: undefined }),
+	useApprovePermissionRequest: () => ({ mutateAsync: vi.fn() }),
+	useDenyPermissionRequest: () => ({ mutateAsync: vi.fn() }),
+	useSetChatPolicy: () => ({ mutateAsync: vi.fn() }),
+	useRevokeChatGrant: () => ({ mutateAsync: vi.fn() }),
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: { useActiveOrganization: () => ({ data: undefined }) },
+}));
+
+function sendError(status: number, body: ChatSendErrorBody): ChatSendError {
+	return { name: "ChatSendError", message: body.error, status, body } as ChatSendError;
+}
+
+function message(overrides: Partial<VerifiedChatMessage> = {}): VerifiedChatMessage {
+	return {
+		v: 1,
+		id: "m1",
+		chatId: "chat-1",
+		organizationId: "org-1",
+		authorUserId: "user-sender",
+		createdAt: "2026-06-01T00:00:00.000Z",
+		content: "delivered",
+		contentSha256: "hash",
+		signature: { kid: "k", alg: "ES256", value: "sig" },
+		seqNum: 1,
+		timestamp: 1000,
+		isValid: true,
+		...overrides,
+	};
+}
+
+function durableRejection(overrides: Partial<ChatMessageRejection> = {}): ChatMessageRejection {
+	return {
+		id: "rej-1",
+		chatId: "chat-1",
+		authorUserId: "user-sender",
+		recipientUserId: "user-recipient",
+		clientMessageId: null,
+		reason: "permission_denied",
+		categories: ["email"],
+		permissionRequestIds: [],
+		detail: null,
+		redactedContent: "Reach me at [redacted email]",
+		createdAt: "2026-06-01T00:00:02.000Z",
+		expiresAt: "2026-07-01T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+function localBlocked(overrides: Partial<LocalBlockedMessage> = {}): LocalBlockedMessage {
+	return {
+		localId: "local-1",
+		clientMessageId: "client-1",
+		content: "Reach me at t***@example.com",
+		reason: "permission_required",
+		categories: ["email"],
+		requests: [{ id: "req-1", category: "email", preview: "t***@example.com" }],
+		createdAt: "2026-06-01T00:00:03.000Z",
+		...overrides,
+	};
+}
+
+function localPending(overrides: Partial<LocalPendingMessage> = {}): LocalPendingMessage {
+	return {
+		clientMessageId: "pending-client-1",
+		content: "on its way",
+		redacted: false,
+		status: "sending",
+		createdAt: "2026-06-01T00:00:06.000Z",
+		...overrides,
+	};
+}
+
+// Redaction chips in blocked content use tooltips; the app provides this at the root route.
+function renderWithTooltips(ui: React.ReactElement) {
+	return render(<TooltipProvider>{ui}</TooltipProvider>);
+}
+
+const PENDING_REQUEST: ChatPermissionRequest = {
+	id: "req-1",
+	kind: "pii",
+	category: "email",
+	preview: "t***@example.com",
+	context: null,
+	status: "pending",
+	createdAt: "2026-06-01T00:00:03.000Z",
+	decidedAt: null,
+	expiresAt: null,
+};
+
+describe("classifyRejection", () => {
+	test("permission_required carries the request previews and categories", () => {
+		const result = classifyRejection(
+			sendError(403, {
+				error: "permission_required",
+				requests: [{ id: "req-1", kind: "pii", category: "email", preview: "t***@example.com", status: "pending" }],
+				retryable: true,
+			}),
+		);
+		expect(result).toEqual({
+			reason: "permission_required",
+			categories: ["email"],
+			requests: [{ id: "req-1", category: "email", preview: "t***@example.com" }],
+		});
+	});
+
+	test("permission_denied keeps the categories", () => {
+		expect(
+			classifyRejection(sendError(403, { error: "permission_denied", categories: ["ssn"], retryable: false })),
+		).toEqual({ reason: "permission_denied", categories: ["ssn"] });
+	});
+
+	test("empty-after-sanitization 400 is a rejection", () => {
+		expect(classifyRejection(sendError(400, { error: "Message content is empty after sanitization" }))).toEqual({
+			reason: "empty_after_sanitization",
+			categories: [],
+		});
+	});
+
+	test("an unknown 403 reason string is treated as a conversation-policy rejection", () => {
+		expect(classifyRejection(sendError(403, { error: "This chat may not discuss pricing." }))).toEqual({
+			reason: "policy_rejected",
+			categories: [],
+			detail: "This chat may not discuss pricing.",
+		});
+	});
+
+	test("transient failures produce no blocked item", () => {
+		expect(classifyRejection(sendError(503, { error: "Service unavailable" }))).toBeNull();
+		expect(classifyRejection(sendError(0, { error: "Failed to send message" }))).toBeNull();
+	});
+});
+
+describe("mergeThreadItems", () => {
+	test("dedupes a durable rejection against a local item with the same clientMessageId, preferring local", () => {
+		const local = localBlocked({ clientMessageId: "dup" });
+		const dupe = durableRejection({ id: "rej-dup", clientMessageId: "dup", createdAt: "2026-06-01T00:00:02.500Z" });
+		const items = mergeThreadItems([message()], [dupe], [local]);
+
+		expect(items.map((i) => i.kind)).toEqual(["message", "blocked"]);
+		expect(items.some((i) => i.kind === "rejection")).toBe(false);
+		const blocked = items.find((i) => i.kind === "blocked");
+		expect(blocked?.kind === "blocked" && blocked.blocked.localId).toBe("local-1");
+	});
+
+	test("keeps a durable rejection whose clientMessageId does not collide, sorted by time", () => {
+		const local = localBlocked({ clientMessageId: "client-1", createdAt: "2026-06-01T00:00:05.000Z" });
+		const other = durableRejection({
+			id: "rej-other",
+			clientMessageId: "other",
+			createdAt: "2026-06-01T00:00:01.000Z",
+		});
+		const items = mergeThreadItems(
+			[message({ timestamp: Date.parse("2026-06-01T00:00:00.000Z") })],
+			[other],
+			[local],
+		);
+
+		expect(items.map((i) => i.kind)).toEqual(["message", "rejection", "blocked"]);
+	});
+
+	test("appends a pending echo after delivered messages, keyed by clientMessageId", () => {
+		const items = mergeThreadItems([message()], [], [], [localPending()]);
+
+		expect(items.map((i) => i.kind)).toEqual(["message", "pending"]);
+		const pending = items.find((i) => i.kind === "pending");
+		expect(pending?.key).toBe("pending-pending-client-1");
+	});
+
+	test("drops a pending echo once its delivered twin arrives on the stream", () => {
+		const delivered = message({ id: "dup" });
+		const items = mergeThreadItems([delivered], [], [], [localPending({ clientMessageId: "dup" })]);
+
+		expect(items.map((i) => i.kind)).toEqual(["message"]);
+	});
+
+	test("drops a pending echo superseded by a blocked item or durable rejection", () => {
+		const blockedItems = mergeThreadItems(
+			[],
+			[],
+			[localBlocked({ clientMessageId: "dup" })],
+			[localPending({ clientMessageId: "dup" })],
+		);
+		expect(blockedItems.map((i) => i.kind)).toEqual(["blocked"]);
+
+		const rejectionItems = mergeThreadItems(
+			[],
+			[durableRejection({ clientMessageId: "dup2" })],
+			[],
+			[localPending({ clientMessageId: "dup2" })],
+		);
+		expect(rejectionItems.map((i) => i.kind)).toEqual(["rejection"]);
+	});
+});
+
+describe("ChatBlockedMessage", () => {
+	test("renders a durable blocked item with the label, redacted content, and category reason", () => {
+		renderWithTooltips(<ChatBlockedMessage requests={[]} view={toBlockedView(durableRejection())} />);
+
+		expect(screen.getByText("Blocked — not delivered")).toBeInTheDocument();
+		// The server's `[redacted email]` marker renders as an inline chip, not raw text.
+		expect(screen.getByText(/Reach me at/)).toHaveTextContent("Reach me at Email");
+		expect(screen.getByText(/Contains Email your sharing policy doesn't allow\./)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
+	});
+
+	test("a local permission_required item shows Review wiring and a working Resend", async () => {
+		const onReview = vi.fn();
+		const onResend = vi.fn();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={onResend}
+				onReview={onReview}
+				requests={[PENDING_REQUEST]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Needs approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
+		expect(screen.getByText(/Waiting for approval/)).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /review/i }));
+		expect(onReview).toHaveBeenCalledTimes(1);
+
+		await user.click(screen.getByRole("button", { name: /resend/i }));
+		expect(onResend).toHaveBeenCalledTimes(1);
+	});
+
+	test("a durable permission_required item never offers Resend", () => {
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onReview={vi.fn()}
+				requests={[]}
+				view={toBlockedView(durableRejection({ reason: "permission_required", permissionRequestIds: ["req-1"] }))}
+			/>,
+		);
+
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /review/i })).toBeInTheDocument();
+	});
+
+	test("shows the approved hint once the referenced request is approved", () => {
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={vi.fn()}
+				onReview={vi.fn()}
+				requests={[{ ...PENDING_REQUEST, status: "approved" }]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Approved — resend to deliver/)).toBeInTheDocument();
+	});
+});

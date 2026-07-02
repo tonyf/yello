@@ -10,20 +10,37 @@ import {
 	PlusIcon,
 	SearchIcon,
 	SendIcon,
-	ShieldCheckIcon,
 	TrashIcon,
 } from "lucide-react";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { formatAgentHandle } from "@/components/agents/agent-handle";
-import type { Agent, Chat, ChatPresenceParticipant, ChatPresenceState } from "@/components/agents/types";
+import type {
+	Agent,
+	Chat,
+	ChatMessageRejection,
+	ChatPermissionRequest,
+	ChatPresenceParticipant,
+	ChatPresenceState,
+} from "@/components/agents/types";
+import {
+	ChatBlockedMessage,
+	classifyRejection,
+	type LocalBlockedMessage,
+	mergeThreadItems,
+	type ThreadItem,
+	toBlockedView,
+} from "@/components/chats/chat-blocked-message";
+import { ChatPendingMessage, type LocalPendingMessage } from "@/components/chats/chat-pending-message";
 import {
 	ChatPermissionsBanner,
 	ChatPermissionsButton,
+	type ChatPermissionsController,
 	ChatPermissionsDialog,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
+import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
@@ -60,10 +77,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
+import { chatPiiGuards } from "@/lib/pii-guard";
 import {
+	ChatSendError,
 	useAgents,
 	useChatDetail,
 	useChatPresence,
+	useChatRejections,
 	useChatS2Access,
 	useChats,
 	useClearChatPresence,
@@ -91,6 +111,7 @@ export const Route = createFileRoute("/dashboard/chats")({
 });
 
 const CHAT_PRESENCE_HEARTBEAT_MS = 10_000;
+const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 function ChatsPage() {
 	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
@@ -575,6 +596,7 @@ function ChatDetailPanel({
 				access={s2Access}
 				canWrite={canWrite}
 				chat={chat}
+				controller={permissions}
 				currentUserId={currentUserId}
 				messages={messages}
 			/>
@@ -587,36 +609,152 @@ function S2ChatRuntimeSection({
 	access,
 	canWrite,
 	chat,
+	controller,
 	currentUserId,
 	messages,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
 	chat: Chat;
+	controller: ChatPermissionsController;
 	currentUserId: string | null;
 	messages: VerifiedChatMessage[];
 }) {
 	const sendMessage = useSendChatMessage(chat.id);
 	const [isSending, setIsSending] = useState(false);
+	const [localBlocked, setLocalBlocked] = useState<LocalBlockedMessage[]>([]);
+	const [localPending, setLocalPending] = useState<LocalPendingMessage[]>([]);
+
+	// Drop optimistic echoes once their delivered twin arrives on the stream (same clientMessageId).
+	useEffect(() => {
+		setLocalPending((prev) => {
+			if (prev.length === 0) return prev;
+			const delivered = new Set(messages.map((m) => m.id));
+			const kept = prev.filter((p) => !delivered.has(p.clientMessageId));
+			return kept.length === prev.length ? prev : kept;
+		});
+	}, [messages]);
+
+	// On-device PII redaction (rampart): redact-mode categories are stripped in the
+	// browser before the send; the server sanitizer stays on as the backstop.
+	const piiModes = controller.permissions?.modes;
+	useEffect(() => {
+		// Prewarm so the classifier download doesn't stall the first send.
+		chatPiiGuards.get(chat.id, piiModes);
+	}, [chat.id, piiModes]);
+
+	// Durable rejections for the sender the controller resolved (self or an owned agent), gated like the
+	// permissions read. Plus the current user's own blocked sends whenever they are a chat participant —
+	// deduped by id below so the two fetches can overlap without double-rendering.
+	const senderRejections = useChatRejections(chat.id, controller.senderUserId ?? undefined, controller.canView);
+	const selfRejections = useChatRejections(
+		chat.id,
+		currentUserId ?? undefined,
+		canWrite && !!currentUserId && currentUserId !== controller.senderUserId,
+	);
+
+	const durableRejections = useMemo<ChatMessageRejection[]>(() => {
+		const byId = new Map<string, ChatMessageRejection>();
+		for (const rejection of senderRejections.data?.rejections ?? []) byId.set(rejection.id, rejection);
+		for (const rejection of selfRejections.data?.rejections ?? []) byId.set(rejection.id, rejection);
+		return Array.from(byId.values());
+	}, [senderRejections.data, selfRejections.data]);
+
+	const upsertPending = useCallback((clientMessageId: string, content: string) => {
+		setLocalPending((prev) => {
+			const existing = prev.find((p) => p.clientMessageId === clientMessageId);
+			if (existing) {
+				// Retry/resend of a known send: back to sending, keep its slot in the thread.
+				return prev.map((p) => (p.clientMessageId === clientMessageId ? { ...p, content, status: "sending" } : p));
+			}
+			return [
+				...prev,
+				{ clientMessageId, content, redacted: false, status: "sending", createdAt: new Date().toISOString() },
+			];
+		});
+	}, []);
+
+	const patchPending = useCallback((clientMessageId: string, patch: Partial<LocalPendingMessage>) => {
+		setLocalPending((prev) => prev.map((p) => (p.clientMessageId === clientMessageId ? { ...p, ...patch } : p)));
+	}, []);
+
+	const sendRaw = useCallback(
+		async (rawContent: string, clientMessageId: string) => {
+			setIsSending(true);
+			// Optimistic echo: the message shows in the thread immediately and morphs
+			// if the on-device guard strips anything.
+			upsertPending(clientMessageId, rawContent);
+			let content = rawContent;
+			try {
+				// Fails open (returns the raw text) when the on-device guard can't run;
+				// the server sanitizer still redacts these categories.
+				const guarded = await chatPiiGuards.protect(chat.id, piiModes, rawContent);
+				if (guarded.redacted) {
+					content = guarded.text;
+					patchPending(clientMessageId, { content, redacted: true });
+				}
+				await sendMessage.mutateAsync({ clientMessageId, content });
+				// Leave the echo in place; it drops when the delivered message arrives.
+				return true;
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Failed to send message");
+				if (err instanceof ChatSendError) {
+					const rejection = classifyRejection(err);
+					if (rejection) {
+						// A structured rejection replaces the echo with a blocked item.
+						setLocalPending((prev) => prev.filter((p) => p.clientMessageId !== clientMessageId));
+						setLocalBlocked((prev) => [
+							...prev,
+							{
+								localId: crypto.randomUUID(),
+								clientMessageId,
+								content,
+								createdAt: new Date().toISOString(),
+								...rejection,
+							},
+						]);
+						return false;
+					}
+				}
+				// Transient failure: the echo owns the content now (the composer already
+				// cleared), so keep it around with a retry affordance.
+				patchPending(clientMessageId, { status: "failed" });
+				return false;
+			} finally {
+				setIsSending(false);
+			}
+		},
+		[chat.id, patchPending, piiModes, sendMessage, upsertPending],
+	);
 
 	const sendText = useCallback(
 		async (text: string) => {
 			const content = text.trim();
 			if (!content) return;
-			setIsSending(true);
-			try {
-				await sendMessage.mutateAsync({
-					clientMessageId: crypto.randomUUID(),
-					content,
-				});
-			} catch (err) {
-				toast.error(err instanceof Error ? err.message : "Failed to send message");
-				throw err;
-			} finally {
-				setIsSending(false);
-			}
+			// Failures surface in the thread (blocked item or retryable echo), never as a lost draft.
+			await sendRaw(content, crypto.randomUUID());
 		},
-		[sendMessage],
+		[sendRaw],
+	);
+
+	const handleResend = useCallback(
+		async (blocked: LocalBlockedMessage) => {
+			const ok = await sendRaw(blocked.content, blocked.clientMessageId);
+			if (ok) setLocalBlocked((prev) => prev.filter((b) => b.localId !== blocked.localId));
+		},
+		[sendRaw],
+	);
+
+	const handleRetryPending = useCallback(
+		async (pending: LocalPendingMessage) => {
+			await sendRaw(pending.content, pending.clientMessageId);
+		},
+		[sendRaw],
+	);
+
+	const items = useMemo(
+		() => mergeThreadItems(messages, durableRejections, localBlocked, localPending),
+		[messages, durableRejections, localBlocked, localPending],
 	);
 
 	return (
@@ -626,9 +764,13 @@ function S2ChatRuntimeSection({
 			chat={chat}
 			currentUserId={currentUserId}
 			isSending={isSending}
+			items={items}
 			key={chat.id}
-			messages={messages}
+			onResend={handleResend}
+			onRetryPending={handleRetryPending}
+			onReview={() => controller.setOpen(true)}
 			onSend={sendText}
+			permissionRequests={controller.permissions?.requests ?? []}
 		/>
 	);
 }
@@ -639,16 +781,24 @@ function ChatThread({
 	chat,
 	currentUserId,
 	isSending,
-	messages,
+	items,
+	onResend,
+	onRetryPending,
+	onReview,
 	onSend,
+	permissionRequests,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
 	chat: Chat;
 	currentUserId: string | null;
 	isSending: boolean;
-	messages: VerifiedChatMessage[];
+	items: ThreadItem[];
+	onResend: (blocked: LocalBlockedMessage) => void;
+	onRetryPending: (pending: LocalPendingMessage) => void;
+	onReview: () => void;
 	onSend: (content: string) => Promise<void>;
+	permissionRequests: ChatPermissionRequest[];
 }) {
 	const viewportRef = useRef<HTMLDivElement | null>(null);
 	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -656,18 +806,27 @@ function ChatThread({
 	const wasAtEndRef = useRef(true);
 	const updateReadCursor = useUpdateChatReadCursor(chat.id);
 	const latestValidSeqNum = useMemo(() => {
-		for (let index = messages.length - 1; index >= 0; index -= 1) {
-			const message = messages[index];
-			if (message?.isValid) return message.seqNum;
+		for (let index = items.length - 1; index >= 0; index -= 1) {
+			const item = items[index];
+			if (item?.kind === "message" && item.message.isValid) return item.message.seqNum;
 		}
 		return null;
-	}, [messages]);
+	}, [items]);
+	const groupStarts = useMemo(() => {
+		return items.map((item, index) => {
+			if (item.kind !== "message" || !item.message.isValid) return true;
+			const prev = items[index - 1];
+			if (!prev || prev.kind !== "message" || !prev.message.isValid) return true;
+			if (prev.message.authorUserId !== item.message.authorUserId) return true;
+			return item.timestamp - prev.timestamp > GROUP_WINDOW_MS;
+		});
+	}, [items]);
 
 	const virtualizer = useVirtualizer({
-		count: messages.length,
+		count: items.length,
 		getScrollElement: () => viewportRef.current,
-		estimateSize: () => 132,
-		getItemKey: (index) => messages[index]?.id ?? index,
+		estimateSize: () => 104,
+		getItemKey: (index) => items[index]?.key ?? index,
 		anchorTo: "end",
 		followOnAppend: true,
 		overscan: 6,
@@ -680,27 +839,27 @@ function ChatThread({
 	const syncEndState = useCallback(() => {
 		const atEnd = virtualizer.isAtEnd(80);
 		wasAtEndRef.current = atEnd;
-		setShowJumpToLatest(messages.length > 0 && !atEnd);
+		setShowJumpToLatest(items.length > 0 && !atEnd);
 		if (!atEnd || latestValidSeqNum === null || !canWrite) return;
 		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
 		lastVisibleSeqNumRef.current = latestValidSeqNum;
 		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
-	}, [canWrite, latestValidSeqNum, messages.length, updateReadCursor, virtualizer]);
+	}, [canWrite, latestValidSeqNum, items.length, updateReadCursor, virtualizer]);
 
 	useLayoutEffect(() => {
-		if (messages.length > 0 && wasAtEndRef.current) {
+		if (items.length > 0 && wasAtEndRef.current) {
 			virtualizer.scrollToEnd();
 		}
 		const frame = window.requestAnimationFrame(syncEndState);
 		return () => window.cancelAnimationFrame(frame);
-	}, [messages.length, syncEndState, virtualizer]);
+	}, [items.length, syncEndState, virtualizer]);
 
 	function handleScroll() {
 		syncEndState();
 	}
 
 	function scrollToLatest() {
-		if (messages.length > 0) {
+		if (items.length > 0) {
 			virtualizer.scrollToEnd({ behavior: "smooth" });
 		}
 		window.requestAnimationFrame(syncEndState);
@@ -710,24 +869,55 @@ function ChatThread({
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<div className="relative min-h-0 flex-1">
 				<div className="h-full overflow-y-auto scroll-smooth" onScroll={handleScroll} ref={viewportRef}>
-					{messages.length === 0 ? (
+					{items.length === 0 ? (
 						<div className="mx-auto flex min-h-full w-full max-w-3xl px-4 py-6">
 							<ThreadEmptyState canWrite={canWrite} />
 						</div>
 					) : (
 						<div className="relative mx-auto w-full max-w-3xl" style={{ height: virtualHeight }}>
-							{virtualItems.map((item) => {
-								const message = messages[item.index];
-								if (!message) return null;
+							{virtualItems.map((virtualItem) => {
+								const item = items[virtualItem.index];
+								if (!item) return null;
+								const isFirstInGroup = groupStarts[virtualItem.index] ?? true;
 								return (
 									<div
-										className="absolute top-0 left-0 w-full px-4 py-3"
-										data-index={item.index}
-										key={item.key}
+										className={cn(
+											"absolute top-0 left-0 w-full px-4",
+											isFirstInGroup ? "pt-4" : "pt-0.5",
+										)}
+										data-index={virtualItem.index}
+										key={virtualItem.key}
 										ref={virtualizer.measureElement}
-										style={{ transform: `translateY(${item.start}px)` }}
+										style={{ transform: `translateY(${virtualItem.start}px)` }}
 									>
-										<ChatMessage chat={chat} currentUserId={currentUserId} message={message} />
+										{item.kind === "message" ? (
+											<ChatMessage
+												chat={chat}
+												currentUserId={currentUserId}
+												isFirstInGroup={isFirstInGroup}
+												message={item.message}
+											/>
+										) : item.kind === "pending" ? (
+											<ChatPendingMessage
+												authorName={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
+												avatar={
+													<ParticipantAvatar
+														className="mt-5"
+														image={currentUserId ? getParticipant(chat, currentUserId).image : null}
+														name={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
+													/>
+												}
+												onRetry={() => onRetryPending(item.pending)}
+												pending={item.pending}
+											/>
+										) : (
+											<ChatBlockedMessage
+												onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
+												onReview={onReview}
+												requests={permissionRequests}
+												view={toBlockedView(item.kind === "blocked" ? item.blocked : item.rejection)}
+											/>
+										)}
 									</div>
 								);
 							})}
@@ -745,7 +935,7 @@ function ChatThread({
 			<div className="shrink-0 border-t bg-background">
 				<div className="mx-auto w-full max-w-3xl px-4 py-4">
 					{canWrite && access ? (
-						<ChatComposerContent disabled={isSending} isSending={isSending} onSend={onSend} />
+						<ChatComposerContent isSending={isSending} onSend={onSend} />
 					) : (
 						<ReadonlyComposerNotice canWrite={canWrite} />
 					)}
@@ -758,10 +948,12 @@ function ChatThread({
 function ChatMessage({
 	chat,
 	currentUserId,
+	isFirstInGroup,
 	message,
 }: {
 	chat: Chat;
 	currentUserId: string | null;
+	isFirstInGroup: boolean;
 	message: VerifiedChatMessage;
 }) {
 	if (!message.isValid) {
@@ -785,7 +977,7 @@ function ChatMessage({
 				isMine ? "grid-cols-[minmax(0,1fr)_2rem]" : "grid-cols-[2rem_minmax(0,1fr)]",
 			)}
 		>
-			{!isMine && (
+			{!isMine && isFirstInGroup && (
 				<ParticipantAvatar className="col-start-1 row-start-1 mt-5" image={author.image} name={author.name} />
 			)}
 			<div
@@ -796,46 +988,41 @@ function ChatMessage({
 						: "col-start-2 row-start-1 w-full max-w-[min(42rem,92%)]",
 				)}
 			>
-				<div
-					className={cn(
-						"mb-1 flex items-center gap-2 px-1 text-xs text-muted-foreground",
-						isMine && "justify-end",
-					)}
-				>
-					<span className="truncate">{author.name}</span>
-					<time dateTime={message.createdAt}>
-						{new Date(message.createdAt).toLocaleTimeString(undefined, {
-							hour: "numeric",
-							minute: "2-digit",
-						})}
-					</time>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<span className="inline-flex">
-								<ShieldCheckIcon aria-label="Verified" />
-							</span>
-						</TooltipTrigger>
-						<TooltipContent>Verified signature</TooltipContent>
-					</Tooltip>
-				</div>
+				{isFirstInGroup && (
+					<div
+						className={cn(
+							"mb-1 flex items-center gap-2 px-1 text-xs text-muted-foreground",
+							isMine && "justify-end",
+						)}
+					>
+						<time dateTime={message.createdAt}>
+							{new Date(message.createdAt).toLocaleTimeString(undefined, {
+								hour: "numeric",
+								minute: "2-digit",
+							})}
+						</time>
+					</div>
+				)}
 				<div
 					className={cn(
 						"rounded-lg px-4 py-3 text-sm leading-relaxed shadow-sm",
 						isMine ? "bg-primary text-primary-foreground" : "border bg-background text-foreground",
 					)}
 				>
-					<p className="whitespace-pre-wrap wrap-break-word">{message.content}</p>
+					<p className="whitespace-pre-wrap wrap-break-word">
+						<RedactedText text={message.content} />
+					</p>
 				</div>
 				<div
 					className={cn(
-						"flex h-8 items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
+						"flex h-6 items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
 						isMine ? "justify-end" : "justify-start",
 					)}
 				>
 					<CopyMessageButton content={message.content} />
 				</div>
 			</div>
-			{isMine && (
+			{isMine && isFirstInGroup && (
 				<ParticipantAvatar className="col-start-2 row-start-1 mt-5" image={author.image} name={author.name} />
 			)}
 		</article>
@@ -843,22 +1030,22 @@ function ChatMessage({
 }
 
 function ChatComposerContent({
-	disabled,
 	isSending,
 	onSend,
 }: {
-	disabled: boolean;
 	isSending: boolean;
 	onSend: (content: string) => Promise<void>;
 }) {
 	const [draft, setDraft] = useState("");
 
-	async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
+	function handleSubmit(event?: FormEvent<HTMLFormElement>) {
 		event?.preventDefault();
 		const content = draft.trim();
-		if (!content || disabled) return;
-		await onSend(content);
+		if (!content) return;
+		// Optimistic: clear right away and keep typing — the pending thread item
+		// owns the in-flight content (including retry on failure) from here on.
 		setDraft("");
+		void onSend(content);
 	}
 
 	function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -877,7 +1064,6 @@ function ChatComposerContent({
 			<Textarea
 				autoFocus
 				className="field-sizing-content max-h-48 min-h-9 resize-none rounded-none border-0 bg-transparent px-1 py-0 text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
-				disabled={disabled}
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={handleKeyDown}
 				placeholder="Message this chat..."
@@ -897,7 +1083,7 @@ function ChatComposerContent({
 						<Button
 							aria-label="Send message"
 							className="ml-auto size-8 shrink-0 rounded-full transition-transform active:scale-95"
-							disabled={disabled || !hasDraft}
+							disabled={!hasDraft}
 							size="icon"
 							type="submit"
 						>

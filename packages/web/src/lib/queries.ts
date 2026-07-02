@@ -10,6 +10,7 @@ import {
 	type ChatPermissions,
 	type ChatPresence,
 	type ChatPresenceState,
+	type ChatRejectionsResponse,
 	type ContactPolicy,
 	type CreatedWebhookEndpoint,
 	type EnrollmentKey,
@@ -88,6 +89,7 @@ export const queryKeys = {
 		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
+		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
 	friendRequests: {
 		list: (orgId: string, direction: string) => ["friendRequests", "list", orgId, direction] as const,
@@ -710,6 +712,40 @@ export function useSignChatMessage(chatId: string) {
 	});
 }
 
+/** A permission request preview inlined in a `permission_required` send rejection (403) body. */
+export type ChatSendRejectedRequest = {
+	id: string;
+	kind: string;
+	category: PiiCategory;
+	preview: string;
+	status: string;
+};
+
+/** Parsed body of a rejected `POST /chats/:chatId/messages` response. `error` is always present. */
+export type ChatSendErrorBody = {
+	error: string;
+	requests?: ChatSendRejectedRequest[];
+	categories?: PiiCategory[];
+	retryable?: boolean;
+};
+
+/**
+ * Thrown by `useSendChatMessage` when the server refuses a send. Carries the HTTP `status` and parsed
+ * `body` so callers can distinguish a structured permission/policy rejection (which becomes an inline
+ * "blocked" thread item) from a transient failure (toast only). `.message` mirrors the server's `error`
+ * string for backward-compatible toast usage.
+ */
+export class ChatSendError extends Error {
+	readonly status: number;
+	readonly body: ChatSendErrorBody;
+	constructor(status: number, body: ChatSendErrorBody) {
+		super(body.error || "Failed to send message");
+		this.name = "ChatSendError";
+		this.status = status;
+		this.body = body;
+	}
+}
+
 export function useSendChatMessage(chatId: string) {
 	return useMutation({
 		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
@@ -720,11 +756,42 @@ export function useSendChatMessage(chatId: string) {
 				body: JSON.stringify(body),
 			});
 			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to send message");
+				const parsed = (await res.json().catch(() => ({}))) as Partial<ChatSendErrorBody>;
+				throw new ChatSendError(res.status, {
+					error: parsed.error ?? "Failed to send message",
+					requests: parsed.requests,
+					categories: parsed.categories,
+					retryable: parsed.retryable,
+				});
 			}
 			return res.json() as Promise<SendChatMessageResult>;
 		},
+	});
+}
+
+/**
+ * Durable blocked-send records for one sender in a chat (YELLO). Content is already PII-redacted
+ * server-side. Gate `enabled` exactly like `useChatPermissions` (only fetch a side the caller may view).
+ * `senderUserId` is optional server-side (defaults to the caller); when omitted the query still runs.
+ */
+export function useChatRejections(chatId: string | undefined, senderUserId: string | undefined, enabled = true) {
+	return useQuery<ChatRejectionsResponse>({
+		queryKey: queryKeys.chats.rejections(chatId ?? "", senderUserId ?? ""),
+		queryFn: async () => {
+			const params = new URLSearchParams();
+			if (senderUserId) params.set("senderUserId", senderUserId);
+			const query = params.toString();
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/rejections${query ? `?${query}` : ""}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load blocked messages");
+			}
+			return res.json();
+		},
+		enabled: !!chatId && enabled,
+		refetchInterval: 5_000,
 	});
 }
 

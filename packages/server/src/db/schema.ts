@@ -289,6 +289,37 @@ export const chatPermissionRequest = pgTable(
 	],
 );
 
+export const chatMessageRejection = pgTable(
+	"chat_message_rejection",
+	{
+		id: text("id").primaryKey(),
+		organizationId: text("organization_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		authorUserId: text("author_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		recipientUserId: text("recipient_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientMessageId: text("client_message_id"),
+		reason: text("reason").notNull(),
+		categories: text("categories"),
+		permissionRequestIds: text("permission_request_ids"),
+		detail: text("detail"),
+		redactedContent: text("redacted_content").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		expiresAt: timestamp("expires_at").notNull(),
+	},
+	(table) => [
+		index("chatMessageRejection_chat_author_idx").on(table.chatId, table.authorUserId),
+		index("chatMessageRejection_expiresAt_idx").on(table.expiresAt),
+	],
+);
+
 export const agentWebhookEndpoint = pgTable(
 	"agent_webhook_endpoint",
 	{

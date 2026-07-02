@@ -6,6 +6,10 @@ export const ListChatsQuery = v.object({
 	targetUserHandle: v.optional(v.string()),
 });
 
+export const ListChatRejectionsQuery = v.object({
+	senderUserId: v.optional(v.string()),
+});
+
 export const CreateChatBody = v.object({
 	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
 	userAId: v.optional(v.string()),

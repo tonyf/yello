@@ -31,7 +31,8 @@ import {
 } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
-const CATEGORY_LABELS: Record<PiiCategory, string> = {
+/** Display names for PII categories. The single source of category naming across the chat UI. */
+export const CATEGORY_LABELS: Record<PiiCategory, string> = {
 	email: "Email",
 	ssn: "SSN",
 	phone: "Phone",

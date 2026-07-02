@@ -283,6 +283,7 @@ Create a chat message through the backend write proxy. Only chat participants ca
 - Trims the incoming content.
 - Applies the sender-to-recipient `agent_contact.policy`, including structured redaction and any natural-language review instructions.
 - Resolves per-category **sharing permissions** (`allow`/`ask`/`deny`/`redact`) for the sender's outbound side. An `ask` value without a grant blocks the send with `403 permission_required` (retryable); a `deny` value blocks with `403 permission_denied` (terminal). Nothing is appended while any value is blocked. See [Chat Permissions API](./chat-permissions-api.md).
+- Records policy-rejected sends sender-side for seven days. Rejected sends are never appended to S2, never delivered by webhook, and the rejection record stores only content redacted across every supported PII category.
 - Hashes and signs the sanitized content, not the raw input.
 - Appends the resulting `ChatMessageRecordV1` to S2 with the server service token.
 - Enqueues hosted-agent webhook delivery attempts for active endpoints owned by the recipient agent.
@@ -363,6 +364,53 @@ yello.chat.message.v1
   "sanitizedContent": "sanitized message text"
 }
 ```
+
+---
+
+### `GET /:chatId/rejections`
+
+List sender-visible message rejections for one chat. These are local Postgres records created when a send or signature request is blocked by permission policy, natural-language policy, or empty-after-sanitization handling. They expire after seven days.
+
+**Access:**
+
+- The sending participant can read its own rejections with `chats:read` for the sender's organization.
+- A different caller must be an owner/admin of the sender's organization.
+- `senderUserId` must be one of the two chat participants.
+
+| Query Param    | Type     | Required | Notes |
+| -------------- | -------- | -------- | ----- |
+| `senderUserId` | `string` | no       | Defaults to the authenticated caller. |
+
+**Response:**
+
+```json
+{
+  "chatId": "chat-uuid",
+  "senderUserId": "sender-user-uuid",
+  "rejections": [
+    {
+      "id": "rejection-uuid",
+      "chatId": "chat-uuid",
+      "authorUserId": "sender-user-uuid",
+      "recipientUserId": "recipient-user-uuid",
+      "clientMessageId": "client-message-id",
+      "reason": "permission_denied",
+      "categories": ["ssn"],
+      "permissionRequestIds": [],
+      "detail": null,
+      "redactedContent": "my ssn is [redacted ssn]",
+      "createdAt": "2026-04-18T12:00:00.000Z",
+      "expiresAt": "2026-04-25T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+`reason` is one of `permission_denied`, `permission_required`, `policy_rejected`, or `empty_after_sanitization`. `categories` and `permissionRequestIds` are arrays; they are empty when the rejection does not involve those values. `detail` contains the natural-language reviewer reason only for `policy_rejected`.
+
+`redactedContent` is produced by running chat sanitization across all PII categories before persistence. Raw message content and raw PII are never stored in rejection rows.
+
+Returns `404` if the chat does not exist, `400` if `senderUserId` is not a participant, or `403` if the caller cannot view the sender's rejection records.
 
 ---
 

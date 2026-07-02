@@ -1,0 +1,146 @@
+/**
+ * On-device PII redaction for outbound chat messages (YELLO-56 follow-on).
+ *
+ * Runs @nationaldesignstudio/rampart (deterministic recognizers + a ~15 MB ONNX
+ * classifier via transformers.js) in the browser so that redact-mode PII is
+ * stripped *before* the message leaves the device. The server-side regex
+ * sanitizer is unchanged and remains the enforcement backstop — this layer only
+ * makes the redaction happen earlier, so raw values never reach the wire.
+ *
+ * Interaction with the YELLO-58 permission model, per category mode:
+ * - `redact` — redacted here, on-device.
+ * - `allow` / `ask` / `deny` — the raw value is sent through untouched: the
+ *   server must see it to honor grants (`ask` hashes the value), pass allowed
+ *   values verbatim, or block the send (`deny`). Redacting client-side would
+ *   silently change those semantics.
+ * Every other rampart label (names, URLs, addresses, …) is kept: Yello is a
+ * messaging app, not an LLM proxy, so we only redact what the chat policy says
+ * to redact.
+ */
+import { type ChatGuard, createGuard, type PiiLabel } from "@nationaldesignstudio/rampart";
+import type { PiiCategory, PiiMode } from "@/components/agents/types";
+
+/**
+ * Rampart labels owned by each Yello PII category. `api_key` has no rampart
+ * class; the server regex still covers it, so its redact mode stays server-side.
+ */
+const CATEGORY_LABELS: Record<PiiCategory, readonly PiiLabel[]> = {
+	email: ["EMAIL"],
+	phone: ["PHONE"],
+	ssn: ["SSN"],
+	credit_card: ["CREDIT_CARD"],
+	api_key: [],
+};
+
+/** Exhaustive over rampart's label union — a compile error here means rampart
+ * added a class and we must decide whether Yello keeps or redacts it. */
+const ALL_LABELS = Object.keys({
+	SSN: true,
+	CREDIT_CARD: true,
+	IP_ADDRESS: true,
+	GIVEN_NAME: true,
+	SURNAME: true,
+	EMAIL: true,
+	PHONE: true,
+	URL: true,
+	TAX_ID: true,
+	BANK_ACCOUNT: true,
+	ROUTING_NUMBER: true,
+	GOVERNMENT_ID: true,
+	PASSPORT: true,
+	DRIVERS_LICENSE: true,
+	BUILDING_NUMBER: true,
+	STREET_NAME: true,
+	SECONDARY_ADDRESS: true,
+	CITY: true,
+	STATE: true,
+	ZIP_CODE: true,
+} satisfies Record<PiiLabel, true>) as PiiLabel[];
+
+export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
+
+/** Labels the client must redact under `modes` — the `redact`-mode categories. */
+export function clientRedactLabels(modes: PiiModes | undefined): PiiLabel[] {
+	if (!modes) return [];
+	const labels = new Set<PiiLabel>();
+	for (const category of Object.keys(CATEGORY_LABELS) as PiiCategory[]) {
+		if (modes[category] !== "redact") continue;
+		for (const label of CATEGORY_LABELS[category]) labels.add(label);
+	}
+	return [...labels].sort();
+}
+
+function keepLabelsFor(redactLabels: readonly PiiLabel[]): PiiLabel[] {
+	const drop = new Set(redactLabels);
+	return ALL_LABELS.filter((label) => !drop.has(label));
+}
+
+export type GuardLoader = (keepLabels: readonly PiiLabel[]) => Promise<ChatGuard>;
+
+async function defaultLoader(keepLabels: readonly PiiLabel[]): Promise<ChatGuard> {
+	try {
+		// Dynamic so the worker asset URL is only resolved in the browser bundle.
+		const { default: workerUrl } = await import("@/workers/pii-ner-worker?worker&url");
+		return await createGuard({ keepLabels, worker: workerUrl, device: "wasm" });
+	} catch {
+		// Model or worker unavailable (offline, blocked CDN, unsupported browser):
+		// rampart's synchronous recognizers still catch structured PII locally and
+		// the server regex remains the backstop for the rest.
+		return createGuard({ keepLabels, heuristicsOnly: true });
+	}
+}
+
+export type ProtectedMessage = {
+	text: string;
+	/** True when at least one value was replaced with a placeholder. */
+	redacted: boolean;
+};
+
+/**
+ * Per-chat guard cache. Each chat keeps one rampart session table so repeated
+ * values map to stable placeholders; the guard is rebuilt when the chat's
+ * redact set changes.
+ */
+export class ChatPiiGuards {
+	private readonly entries = new Map<string, { key: string; guard: Promise<ChatGuard> }>();
+	private readonly load: GuardLoader;
+
+	constructor(load: GuardLoader = defaultLoader) {
+		this.load = load;
+	}
+
+	/** Resolve (or start loading) the guard for a chat. `null` when the policy
+	 * asks for no on-device redaction — callers then send the text untouched. */
+	get(chatId: string, modes: PiiModes | undefined): Promise<ChatGuard> | null {
+		const redactLabels = clientRedactLabels(modes);
+		if (redactLabels.length === 0) {
+			this.entries.delete(chatId);
+			return null;
+		}
+		const key = redactLabels.join(",");
+		const existing = this.entries.get(chatId);
+		if (existing?.key === key) return existing.guard;
+		const guard = this.load(keepLabelsFor(redactLabels));
+		this.entries.set(chatId, { key, guard });
+		return guard;
+	}
+
+	/**
+	 * Redact `content` for sending. Fails open: on any guard error the original
+	 * text is returned, because the server sanitizer still redacts these
+	 * categories — on-device redaction is defense in depth, not the enforcer.
+	 */
+	async protect(chatId: string, modes: PiiModes | undefined, content: string): Promise<ProtectedMessage> {
+		const guard = this.get(chatId, modes);
+		if (!guard) return { text: content, redacted: false };
+		try {
+			const result = await (await guard).protect(content);
+			return { text: result.text, redacted: result.placeholders.length > 0 };
+		} catch {
+			this.entries.delete(chatId);
+			return { text: content, redacted: false };
+		}
+	}
+}
+
+export const chatPiiGuards = new ChatPiiGuards();

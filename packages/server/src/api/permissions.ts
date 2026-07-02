@@ -8,15 +8,24 @@ import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
 import {
 	getChatPolicy,
-	hashShareValue,
+	hashShareValueForCategory,
 	PERMISSION_REQUEST_TTL_MS,
 	resolveCategoryModes,
 	serializeChatPolicy,
 } from "@/lib/chat-permissions";
 import { maskPiiValue } from "@/lib/chat-sanitization";
-import { getAgentOrganizationId, getChatDetail, getDirectionalContactPolicy, isChatParticipant } from "@/lib/chats";
+import {
+	getAgentChatCommunicationScope,
+	getAgentOrganizationId,
+	getChatDetail,
+	getDirectionalContactPolicy,
+	getOrgMembership,
+	isChatParticipant,
+	isOrgInspector,
+} from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
+import { decryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
 import {
 	ChatGrantParams,
@@ -145,6 +154,53 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 		},
 	)
+
+	/** GET /chats/:chatId/permissions/reveals — map durable PII tokens back to active grant values. */
+	.get("/chats/:chatId/permissions/reveals", sValidator("param", ChatPermissionsParams, validationHook), async (c) => {
+		const { chatId } = c.req.valid("param");
+		const caller = c.get("user");
+		const chat = await getChatDetail(chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
+
+		if (isChatParticipant(chat, caller.id)) {
+			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
+			if (
+				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
+					organizationId: chat.organizationId,
+					scope: "organization",
+					communicationScope,
+				})
+			) {
+				return c.json({ error: "Agent runtime requires chats:read" }, 403);
+			}
+		} else {
+			const membership = await getOrgMembership(caller.id, chat.organizationId);
+			if (!membership || !isOrgInspector(membership.role)) {
+				return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
+			}
+		}
+
+		const grants = await db
+			.select({
+				id: schema.chatShareGrant.id,
+				category: schema.chatShareGrant.category,
+				encryptedValue: schema.chatShareGrant.encryptedValue,
+				revokedAt: schema.chatShareGrant.revokedAt,
+			})
+			.from(schema.chatShareGrant)
+			.where(eq(schema.chatShareGrant.chatId, chatId));
+
+		const reveals = await Promise.all(
+			grants.map(async (grant) => ({
+				id: grant.id,
+				category: grant.category,
+				value: grant.revokedAt || !grant.encryptedValue ? null : await decryptSecret(grant.encryptedValue),
+				revokedAt: grant.revokedAt ? grant.revokedAt.toISOString() : null,
+			})),
+		);
+
+		return c.json({ chatId, reveals });
+	})
 
 	/** PUT /chats/:chatId/policy — the sender's owner sets per-category modes for their outbound side. */
 	.put(
@@ -277,7 +333,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const category = body.category as PiiCategory;
-			const valueHash = await hashShareValue(body.value);
+			const valueHash = await hashShareValueForCategory(category, body.value);
 			const preview = maskPiiValue(category, body.value);
 			const recipientUserId = otherParticipant(chat, caller.id);
 			const id = crypto.randomUUID();
@@ -351,7 +407,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const now = new Date();
 		const grantId = crypto.randomUUID();
-		await db
+		// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
+		const [insertedGrant] = await db
 			.insert(schema.chatShareGrant)
 			.values({
 				id: grantId,
@@ -364,22 +421,34 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				grantedByUserId: caller.id,
 				createdAt: now,
 			})
-			.onConflictDoUpdate({
-				target: [
-					schema.chatShareGrant.chatId,
-					schema.chatShareGrant.agentUserId,
-					schema.chatShareGrant.category,
-					schema.chatShareGrant.valueHash,
-				],
-				set: { revokedAt: null, grantedByUserId: caller.id, createdAt: now },
-			});
+			.onConflictDoNothing()
+			.returning({ id: schema.chatShareGrant.id });
+		let effectiveGrantId = insertedGrant?.id;
+		if (!effectiveGrantId) {
+			const [activeGrant] = await db
+				.select({ id: schema.chatShareGrant.id })
+				.from(schema.chatShareGrant)
+				.where(
+					and(
+						eq(schema.chatShareGrant.chatId, request.chatId),
+						eq(schema.chatShareGrant.agentUserId, request.agentUserId),
+						eq(schema.chatShareGrant.category, request.category),
+						eq(schema.chatShareGrant.valueHash, request.valueHash),
+						isNull(schema.chatShareGrant.revokedAt),
+					),
+				)
+				.limit(1);
+			effectiveGrantId = activeGrant?.id;
+		}
+		if (!effectiveGrantId) return c.json({ error: "Approved grant could not be created" }, 500);
+
 		await db
 			.update(schema.chatPermissionRequest)
 			.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
 			.where(eq(schema.chatPermissionRequest.id, requestId));
 
 		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
-		return c.json({ approved: true, grantId });
+		return c.json({ approved: true, grantId: effectiveGrantId });
 	})
 
 	/** POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails. */
@@ -443,7 +512,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		await db
 			.update(schema.chatShareGrant)
-			.set({ revokedAt: new Date() })
+			.set({ encryptedValue: null, revokedAt: new Date() })
 			.where(eq(schema.chatShareGrant.id, grantId));
 
 		emitChatControlEvent(chatId, "permission.grant.revoked", grant.agentUserId, grantId);

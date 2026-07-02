@@ -1,15 +1,25 @@
-import { type ChatPolicy, resolvePiiShareDecision, type SendContext } from "@/lib/chat-permissions";
-import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
+import { and, eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { type ChatPolicy, resolvePiiShareDecision, type SendContext, type TokenAction } from "@/lib/chat-permissions";
+import { REDACTION_LABELS, sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 import { type ContactPolicy, getConversationInstructions } from "@/lib/contact-policy";
+import { encryptSecret } from "@/lib/secret-encryption";
 
 export type ConversationPolicyResult = {
 	sanitizedContent: string;
 	redactionsApplied: boolean;
+	pendingReveals: PendingGrantReveal[];
 };
 
 type PolicyDecision = {
 	allow: boolean;
 	reason?: string;
+};
+
+export type PendingGrantReveal = {
+	grantId: string;
+	value: string;
 };
 
 const DEFAULT_POLICY_MODEL = "gpt-4.1-mini";
@@ -24,7 +34,7 @@ export async function applyOutboundConversationPolicy(
 ): Promise<ConversationPolicyResult> {
 	// Resolve per-category modes first: this may throw PermissionRequired/PermissionDeniedError,
 	// blocking the send before anything is appended.
-	const { redactCategories } = await resolvePiiShareDecision({
+	const { grantedSpans, redactCategories, tokenActions } = await resolvePiiShareDecision({
 		content,
 		chatPolicy: options.chatPolicy,
 		contactPolicy: options.contactPolicy,
@@ -32,19 +42,61 @@ export async function applyOutboundConversationPolicy(
 	});
 
 	const { sanitizedContent, redactionsApplied } = await sanitizeChatMessageContent(content, redactCategories);
+	const tokenActionResult = applyTokenActions(sanitizedContent, tokenActions);
+	let tokenizedContent = tokenActionResult.content;
+
+	// Longer values go first so a substring-approved value cannot corrupt a longer approved value.
+	for (const span of [...grantedSpans].sort((a, b) => b.value.length - a.value.length)) {
+		tokenizedContent = tokenizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
+	}
+	const pendingReveals = pendingRevealsForGrantedSpans(grantedSpans);
+
 	const instructions = options.contactPolicy ? getConversationInstructions(options.contactPolicy) : null;
 
 	if (instructions) {
 		const decision = await reviewConversationInstructions({
 			instructions,
-			content: sanitizedContent,
+			content: tokenizedContent,
 		});
 		if (!decision.allow) {
 			throw new ConversationPolicyRejectedError(decision.reason ?? "Message violates conversation rules");
 		}
 	}
 
-	return { sanitizedContent, redactionsApplied };
+	return {
+		sanitizedContent: tokenizedContent,
+		redactionsApplied: redactionsApplied || tokenActionResult.redacted,
+		pendingReveals,
+	};
+}
+
+function pendingRevealsForGrantedSpans(
+	grantedSpans: Array<{ grantId: string; value: string; encryptedValueMissing: boolean }>,
+) {
+	const seenGrantIds = new Set<string>();
+	const pendingReveals: PendingGrantReveal[] = [];
+	for (const span of grantedSpans) {
+		if (span.encryptedValueMissing && !seenGrantIds.has(span.grantId)) {
+			seenGrantIds.add(span.grantId);
+			pendingReveals.push({ grantId: span.grantId, value: span.value });
+		}
+	}
+	return pendingReveals;
+}
+
+export async function persistGrantReveals(pendingReveals: PendingGrantReveal[]) {
+	for (const reveal of pendingReveals) {
+		await db
+			.update(schema.chatShareGrant)
+			.set({ encryptedValue: await encryptSecret(reveal.value) })
+			.where(
+				and(
+					eq(schema.chatShareGrant.id, reveal.grantId),
+					isNull(schema.chatShareGrant.revokedAt),
+					isNull(schema.chatShareGrant.encryptedValue),
+				),
+			);
+	}
 }
 
 export class ConversationPolicyUnavailableError extends Error {
@@ -106,4 +158,21 @@ async function reviewConversationInstructions(input: {
 	} catch {
 		throw new ConversationPolicyUnavailableError("Conversation policy review returned an invalid decision");
 	}
+}
+
+function applyTokenActions(content: string, actions: TokenAction[]): { content: string; redacted: boolean } {
+	let nextContent = content;
+	let redacted = false;
+
+	for (const action of actions) {
+		const token = `[[pii:${action.grantId}]]`;
+		if (action.action === "escape") {
+			nextContent = nextContent.split(token).join(`[pii:${action.grantId}]`);
+		} else if (action.category) {
+			redacted = true;
+			nextContent = nextContent.split(token).join(REDACTION_LABELS[action.category]);
+		}
+	}
+
+	return { content: nextContent, redacted };
 }

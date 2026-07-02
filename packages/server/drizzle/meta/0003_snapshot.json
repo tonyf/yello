@@ -1,5 +1,5 @@
 {
-  "id": "57365c3b-2099-4b8c-b1c5-f9760eec75d5",
+  "id": "22b22bcc-3383-46f6-9dfa-433b3afe615b",
   "prevId": "ab510653-3a16-4f81-9588-5b602ad7aac8",
   "version": "7",
   "dialect": "postgresql",
@@ -2183,179 +2183,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.agent_ownership": {
-      "name": "agent_ownership",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "agent_user_id": {
-          "name": "agent_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_type": {
-          "name": "owner_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_user_id": {
-          "name": "owner_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "owner_org_id": {
-          "name": "owner_org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "agentOwnership_agentUserId_uidx": {
-          "name": "agentOwnership_agentUserId_uidx",
-          "columns": [
-            {
-              "expression": "agent_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "agentOwnership_ownerUserId_idx": {
-          "name": "agentOwnership_ownerUserId_idx",
-          "columns": [
-            {
-              "expression": "owner_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "agentOwnership_ownerOrgId_idx": {
-          "name": "agentOwnership_ownerOrgId_idx",
-          "columns": [
-            {
-              "expression": "owner_org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "agent_ownership_agent_user_id_user_id_fk": {
-          "name": "agent_ownership_agent_user_id_user_id_fk",
-          "tableFrom": "agent_ownership",
-          "tableTo": "user",
-          "columnsFrom": [
-            "agent_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_ownership_owner_user_id_user_id_fk": {
-          "name": "agent_ownership_owner_user_id_user_id_fk",
-          "tableFrom": "agent_ownership",
-          "tableTo": "user",
-          "columnsFrom": [
-            "owner_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_ownership_owner_org_id_organization_id_fk": {
-          "name": "agent_ownership_owner_org_id_organization_id_fk",
-          "tableFrom": "agent_ownership",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "owner_org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_ownership_created_by_user_id_user_id_fk": {
-          "name": "agent_ownership_created_by_user_id_user_id_fk",
-          "tableFrom": "agent_ownership",
-          "tableTo": "user",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "agentOwnership_owner_scope_check": {
-          "name": "agentOwnership_owner_scope_check",
-          "value": "(\"agent_ownership\".\"owner_type\" = 'user' AND \"agent_ownership\".\"owner_user_id\" IS NOT NULL AND \"agent_ownership\".\"owner_org_id\" IS NULL) OR (\"agent_ownership\".\"owner_type\" = 'organization' AND \"agent_ownership\".\"owner_org_id\" IS NOT NULL AND \"agent_ownership\".\"owner_user_id\" IS NULL)"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.agent_runtime_link": {
       "name": "agent_runtime_link",
       "schema": "",
@@ -2533,127 +2360,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.agent_visibility_grant": {
-      "name": "agent_visibility_grant",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "agent_user_id": {
-          "name": "agent_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "audience_org_id": {
-          "name": "audience_org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "granted_by_user_id": {
-          "name": "granted_by_user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "agentVisibilityGrant_agent_audience_uidx": {
-          "name": "agentVisibilityGrant_agent_audience_uidx",
-          "columns": [
-            {
-              "expression": "agent_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "audience_org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "agentVisibilityGrant_audienceOrgId_idx": {
-          "name": "agentVisibilityGrant_audienceOrgId_idx",
-          "columns": [
-            {
-              "expression": "audience_org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "agent_visibility_grant_agent_user_id_user_id_fk": {
-          "name": "agent_visibility_grant_agent_user_id_user_id_fk",
-          "tableFrom": "agent_visibility_grant",
-          "tableTo": "user",
-          "columnsFrom": [
-            "agent_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_visibility_grant_audience_org_id_organization_id_fk": {
-          "name": "agent_visibility_grant_audience_org_id_organization_id_fk",
-          "tableFrom": "agent_visibility_grant",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "audience_org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "agent_visibility_grant_granted_by_user_id_user_id_fk": {
-          "name": "agent_visibility_grant_granted_by_user_id_user_id_fk",
-          "tableFrom": "agent_visibility_grant",
-          "tableTo": "user",
-          "columnsFrom": [
-            "granted_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -3994,6 +3700,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "encrypted_value": {
+          "name": "encrypted_value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "granted_by_user_id": {
           "name": "granted_by_user_id",
           "type": "text",
@@ -4015,8 +3727,8 @@
         }
       },
       "indexes": {
-        "chatShareGrant_chat_agent_category_value_uidx": {
-          "name": "chatShareGrant_chat_agent_category_value_uidx",
+        "chatShareGrant_chat_agent_category_value_active_uidx": {
+          "name": "chatShareGrant_chat_agent_category_value_active_uidx",
           "columns": [
             {
               "expression": "chat_id",
@@ -4044,6 +3756,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"chat_share_grant\".\"revoked_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

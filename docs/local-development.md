@@ -31,11 +31,41 @@ bun run dev:tui              # TUI, same backend discovery
 bun run db:migrate           # migrations against the Portless postgres
 ```
 
-`scripts/dev-surface.ts` discovers (or boots) the backend for the CLI/TUI; if the proxy is
-down it prints the commands above. The web dev server resolves its `/api` proxy target from
-`portless get api.yello.dev`, so it works on any proxy port; override with
-`API_PROXY_TARGET` if needed. `db:migrate` resolves the Portless hostname in `DATABASE_URL`
-to the live local port the same way the server does.
+`bun run dev` runs `scripts/dev-stack.ts`, which starts one single-app `portless` process
+per package (server, web, postgres, redis) instead of Portless's multi-app runner — that is
+what makes git worktrees work (see below). `scripts/dev-surface.ts` discovers (or boots) the
+backend for the CLI/TUI; if the proxy is down it prints the commands above. The web dev
+server resolves its `/api` proxy target from `portless get api.yello.dev`, so it works on
+any proxy port; override with `API_PROXY_TARGET` if needed. `db:migrate` resolves the
+Portless hostname in `DATABASE_URL` to the live local port the same way the server does.
+
+### Git worktrees
+
+Each git worktree runs its own concurrent copy of the stack. Portless prefixes hostnames
+with the branch name: the main checkout keeps `api.yello.dev.localhost`, while a worktree
+on branch `fix-ui` gets `fix-ui.api.yello.dev.localhost` (and likewise for web, postgres,
+redis). Consumers resolve the effective hostname through `portless get`, which is
+worktree-aware, so `.env` files keep the unprefixed base hostnames everywhere.
+
+Each worktree also gets its own PGlite data dir (`.db/` inside the worktree) and its own
+in-memory redis. Setting up a new worktree:
+
+```sh
+bun install                  # per-worktree node_modules
+# copy packages/*/.env from the main checkout (they are untracked)
+bun run dev                  # start the stack (registers the prefixed routes)
+bun run db:migrate           # then migrate this worktree's fresh PGlite DB
+```
+
+Caveats:
+
+- Two worktrees on the **same branch name** still collide — the prefix is derived from the
+  branch. The main checkout on `main`/`master` gets no prefix.
+- `bun run db:migrate` needs the worktree's postgres route registered, so start the stack
+  (or at least `bun run dev`) before migrating.
+- CLI/TUI credentials in `~/.config/yello/` are shared across worktrees; set
+  `YELLO_CONFIG_DIR` to isolate a worktree's sessions.
+- `portless doctor` is the troubleshooting entry point (proxy health, routes, trust store).
 
 If you run the proxy on a custom port (e.g. :1355), also set `WEB_URL` in
 `packages/server/.env` to include that port — the device-authorization URL printed by

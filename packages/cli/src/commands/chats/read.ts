@@ -1,6 +1,8 @@
 import { defineCommand, option } from "@bunli/core";
 import {
+	type ChatPiiRevealsResponse,
 	consumeS2SseText,
+	createPiiRevealResolver,
 	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
@@ -35,6 +37,25 @@ function formatTime(value: string) {
 	});
 }
 
+type MessageContentResolver = {
+	resolve(content: string): Promise<string>;
+};
+
+export function createHumanReadablePiiResolver(fetchReveals: () => Promise<ChatPiiRevealsResponse>) {
+	return createPiiRevealResolver(fetchReveals, {
+		value: cyan,
+		placeholder: dim,
+	});
+}
+
+export async function resolveHumanReadableMessageContent(
+	message: VerifiedChatMessage,
+	resolver: MessageContentResolver,
+) {
+	if (!message.isValid) return message.content;
+	return resolver.resolve(message.content);
+}
+
 function printMessage(
 	message: VerifiedChatMessage,
 	labels: {
@@ -43,6 +64,7 @@ function printMessage(
 		userAName: string;
 		userBName: string;
 	},
+	content = message.content,
 ) {
 	if (!message.isValid) {
 		console.log(`${dim(`#${message.seqNum}`)} ${red("invalid")} ${dim(message.invalidReason ?? "Invalid message")}`);
@@ -58,7 +80,7 @@ function printMessage(
 				: labels.userBName;
 	const name = isMe ? "You" : author;
 	console.log(`${dim(`#${message.seqNum}`)} ${bold(name)} ${dim(formatTime(message.createdAt))}`);
-	console.log(message.content);
+	console.log(content);
 }
 
 function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; organizationId: string }) {
@@ -89,8 +111,8 @@ async function readMessages(input: {
 	seqNum: number;
 	follow: boolean;
 	limit: number | null;
-	onInitialMessages: (messages: VerifiedChatMessage[]) => void;
-	onFollowMessage: (message: VerifiedChatMessage) => void;
+	onInitialMessages: (messages: VerifiedChatMessage[]) => void | Promise<void>;
+	onFollowMessage: (message: VerifiedChatMessage) => void | Promise<void>;
 }) {
 	const abortController = new AbortController();
 	const url = `${input.access.endpoint}/v1/streams/${encodeURIComponent(input.access.stream)}/records?seq_num=${input.seqNum}&clamp=true`;
@@ -112,25 +134,33 @@ async function readMessages(input: {
 	let buffer = "";
 	let initialTailSeq: number | null = null;
 	let initialPrinted = false;
+	let initialFinishPromise: Promise<void> | null = null;
 	const collected: VerifiedChatMessage[] = [];
 	let initialIdleTimer: ReturnType<typeof setTimeout> | undefined;
 
 	function finishInitial() {
-		if (initialPrinted) return;
+		if (initialFinishPromise) return initialFinishPromise;
+		if (initialPrinted) return Promise.resolve();
 		initialPrinted = true;
-		input.onInitialMessages(input.limit === null ? collected : collected.slice(-input.limit));
-		if (!input.follow) {
-			abortController.abort();
-		}
+		initialFinishPromise = Promise.resolve(
+			input.onInitialMessages(input.limit === null ? collected : collected.slice(-input.limit)),
+		).then(() => {
+			if (!input.follow) {
+				abortController.abort();
+			}
+		});
+		return initialFinishPromise;
 	}
 
 	function scheduleInitialFallback() {
 		if (input.follow || initialPrinted) return;
 		if (initialIdleTimer) clearTimeout(initialIdleTimer);
-		initialIdleTimer = setTimeout(finishInitial, 1000);
+		initialIdleTimer = setTimeout(() => {
+			void finishInitial();
+		}, 1000);
 	}
 
-	function printInitialIfReady(batch: S2Batch, messages: VerifiedChatMessage[]) {
+	async function printInitialIfReady(batch: S2Batch, messages: VerifiedChatMessage[]) {
 		if (initialPrinted) return;
 		if (initialTailSeq === null && batch.tail) {
 			initialTailSeq = batch.tail.seq_num;
@@ -145,7 +175,7 @@ async function readMessages(input: {
 		if (!reachedTail) return;
 
 		if (initialIdleTimer) clearTimeout(initialIdleTimer);
-		finishInitial();
+		await finishInitial();
 	}
 
 	scheduleInitialFallback();
@@ -162,15 +192,15 @@ async function readMessages(input: {
 		const pendingBatches: Array<Promise<void>> = [];
 		buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
 			pendingBatches.push(
-				verifyBatch(batch, input.access, input.chat).then((messages) => {
+				verifyBatch(batch, input.access, input.chat).then(async (messages) => {
 					for (const message of messages) {
 						if (initialPrinted && input.follow) {
-							input.onFollowMessage(message);
+							await input.onFollowMessage(message);
 						} else {
 							collected.push(message);
 						}
 					}
-					printInitialIfReady(batch, messages);
+					await printInitialIfReady(batch, messages);
 				}),
 			);
 		});
@@ -243,6 +273,7 @@ const readCommand = defineCommand({
 			if (!chatId) throw new Error("Chat ID is required.");
 
 			const chat = await runtime.api.getChatDetail(chatId);
+			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));
 			if (chat.organizationId !== chatOrg.id) {
 				chatOrg = { id: chat.organizationId, name: chat.organizationId, slug: null };
 			}
@@ -253,6 +284,7 @@ const readCommand = defineCommand({
 					{ name: participant.name, handle: participant.handle },
 				]),
 			);
+			// JSON output keeps raw content tokens so machine consumers can resolve via the API.
 			const projectMessage = (message: VerifiedChatMessage) =>
 				projectVerifiedMessage(message, {
 					currentUserId: runtime.user.id,
@@ -306,7 +338,7 @@ const readCommand = defineCommand({
 				seqNum,
 				follow: flags.follow,
 				limit,
-				onInitialMessages: (messages) => {
+				onInitialMessages: async (messages) => {
 					const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
 					if (flags.json) {
 						if (flags.follow) {
@@ -335,38 +367,53 @@ const readCommand = defineCommand({
 								),
 							);
 						}
-						void recordCheckpoint(lastSeqNum);
+						await recordCheckpoint(lastSeqNum);
 						return;
 					}
 					if (messages.length === 0) {
 						console.log(dim("No messages."));
 						return;
 					}
-					for (const message of messages) {
-						printMessage(message, {
+					const printableMessages = await Promise.all(
+						messages.map(async (message) => ({
+							message,
+							content: await resolveHumanReadableMessageContent(message, piiResolver),
+						})),
+					);
+					for (const { message, content } of printableMessages) {
+						printMessage(
+							message,
+							{
+								currentUserId: runtime.user.id,
+								userAId: chat.userAId,
+								userAName: chat.userAName,
+								userBName: chat.userBName,
+							},
+							content,
+						);
+						console.log();
+					}
+					await recordCheckpoint(lastSeqNum);
+				},
+				onFollowMessage: async (message) => {
+					if (flags.json) {
+						printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
+						await recordCheckpoint(message.seqNum);
+						return;
+					}
+					const content = await resolveHumanReadableMessageContent(message, piiResolver);
+					printMessage(
+						message,
+						{
 							currentUserId: runtime.user.id,
 							userAId: chat.userAId,
 							userAName: chat.userAName,
 							userBName: chat.userBName,
-						});
-						console.log();
-					}
-					void recordCheckpoint(lastSeqNum);
-				},
-				onFollowMessage: (message) => {
-					if (flags.json) {
-						printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
-						void recordCheckpoint(message.seqNum);
-						return;
-					}
-					printMessage(message, {
-						currentUserId: runtime.user.id,
-						userAId: chat.userAId,
-						userAName: chat.userAName,
-						userBName: chat.userBName,
-					});
+						},
+						content,
+					);
 					console.log();
-					void recordCheckpoint(message.seqNum);
+					await recordCheckpoint(message.seqNum);
 				},
 			});
 		}),

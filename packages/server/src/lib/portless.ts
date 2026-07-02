@@ -36,6 +36,25 @@ function readRoutes(): PortlessRoute[] {
 	}
 }
 
+/**
+ * The worktree-effective hostname for a base hostname from `.env` (e.g.
+ * `postgres.yello.dev.localhost` → `<branch>.postgres.yello.dev.localhost` in
+ * a git worktree). `portless get` applies the branch prefix and returns the
+ * canonical URL; null when Portless is unavailable or outside local dev.
+ */
+function getEffectiveHostname(hostname: string) {
+	const baseName = hostname.split(".").slice(0, -1).join(".");
+	if (!baseName) return null;
+
+	const url = getPortlessPublicUrl(baseName);
+	if (!url) return null;
+	try {
+		return new URL(url).hostname;
+	} catch {
+		return null;
+	}
+}
+
 export function resolvePortlessUrl(rawUrl: string) {
 	let url: URL;
 	try {
@@ -44,7 +63,11 @@ export function resolvePortlessUrl(rawUrl: string) {
 		return rawUrl;
 	}
 
-	const route = readRoutes().find((candidate) => candidate.hostname === url.hostname);
+	const routes = readRoutes();
+	const effectiveHostname = getEffectiveHostname(url.hostname);
+	const route =
+		routes.find((candidate) => candidate.hostname === effectiveHostname) ??
+		routes.find((candidate) => candidate.hostname === url.hostname);
 	if (!route) {
 		return rawUrl;
 	}

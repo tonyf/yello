@@ -54,21 +54,45 @@ function normalizeServerUrl(url: string) {
 }
 
 async function getActivePortlessUrl(name: string) {
-	const list = Bun.spawn(["portless", "list"], {
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	const [stdout, exitCode] = await Promise.all([new Response(list.stdout).text(), list.exited]);
-	if (exitCode !== 0 || !stdout.includes(name)) return null;
-
+	// `portless get` applies the git-worktree branch prefix, so this resolves to
+	// the hostname owned by THIS checkout (e.g. `my-branch.api.yello.dev`).
 	const url = await getPortlessUrl(name);
 	if (!url) return null;
+
+	if (!(await isRouteRegistered(url))) return null;
 
 	for (const candidate of getApiUrlCandidates(url)) {
 		if (await isApiUrlReady(candidate)) return candidate;
 	}
 
 	return null;
+}
+
+/** Whether the effective URL's exact hostname is registered with the proxy. */
+async function isRouteRegistered(url: string) {
+	let hostname: string;
+	try {
+		hostname = new URL(url).hostname;
+	} catch {
+		return false;
+	}
+
+	const list = Bun.spawn(["portless", "list"], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [stdout, exitCode] = await Promise.all([new Response(list.stdout).text(), list.exited]);
+	if (exitCode !== 0) return false;
+
+	// Match whole hostnames from listed URLs; a substring check would match
+	// another worktree's `<branch>.api.yello.dev` route.
+	return stdout.split(/\s+/).some((token) => {
+		try {
+			return new URL(token).hostname === hostname;
+		} catch {
+			return false;
+		}
+	});
 }
 
 function getApiUrlCandidates(url: string) {
@@ -107,7 +131,7 @@ const PROXY_HELP = [
 ].join("\n");
 
 async function startBackendAndGetServerUrl() {
-	startedStack = Bun.spawn(["portless", "--script", BACKEND_SCRIPT], {
+	startedStack = Bun.spawn(["bun", "run", `${import.meta.dir}/dev-stack.ts`, BACKEND_SCRIPT], {
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",

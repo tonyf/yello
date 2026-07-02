@@ -59,7 +59,9 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 
 ### Local dev model: Portless
 
-`portless.json` names the dev services (`api.yello.dev`, `web.yello.dev`, `postgres.yello.dev`, `redis.yello.dev`). `bun run dev` orchestrates them through Portless; `scripts/dev-surface.ts` is how cli/tui sessions find (or boot) the backend. Docker Compose is the alternative path — see `docs/local-development.md`.
+`portless.json` names the dev services (`api.yello.dev`, `web.yello.dev`, `postgres.yello.dev`, `redis.yello.dev`). `bun run dev` runs `scripts/dev-stack.ts`, which starts one single-app `portless` process per package; `scripts/dev-surface.ts` is how cli/tui sessions find (or boot) the backend. Docker Compose is the alternative path — see `docs/local-development.md`.
+
+Git worktrees run concurrently: Portless prefixes hostnames with the branch name (branch `fix-ui` → `fix-ui.api.yello.dev.localhost`; the main checkout keeps unprefixed names), and each worktree has its own PGlite `.db/` and redis — run `bun run db:migrate` once per worktree with its stack up. Consumers resolve effective hostnames via `portless get` (worktree-aware); `.env` files keep base hostnames. Caveats: same branch name in two worktrees collides; `~/.config/yello/` CLI credentials are shared (set `YELLO_CONFIG_DIR` to isolate); `portless doctor` for troubleshooting.
 
 ### Auth surfaces
 
@@ -82,6 +84,23 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 ### API documentation convention
 
 Each `packages/server/src/api/*.ts` route file has a matching Markdown page in `docs/` (indexed by `docs/api-index.md`). When you change routes or auth behavior, update the corresponding doc page.
+
+## Task management (Linear)
+
+Work on this repo is tracked in Linear (via the Linear MCP tools — load them with ToolSearch). Issues live in the **Yello** team (prefix `YELLO-`); attach them to the **Yello** project.
+
+Tie every piece of work to an issue, and keep its status in sync:
+
+- Starting on an existing issue → mark it **In Progress**.
+- No issue exists for the work → create one (team `Yello`), label it, and mark it In Progress.
+- PR pushed → mark it **In Review**. Conductor branch names don't match Linear's, so autolinking won't fire — include the issue ID (e.g. `YELLO-72`) in the PR title or body, and add the PR URL as a link on the issue.
+- PR merged → mark it **Done**.
+
+When you build out a spec, save it as the issue's description (Markdown). If the work decomposes cleanly, create sub-issues (`parentId` → parent) — see YELLO-60 → YELLO-61..64 for the pattern.
+
+Add labels to keep things organized. Current Yello labels: `Backend`, `Auth/RBAC`, `Privacy`, `DevEx`. Create new labels team-scoped to Yello (with a description) when a recurring theme has no label; don't use other projects' workspace labels (Marketplace, Robotics, GPUI, Desktop App, …).
+
+Available statuses: Backlog, Todo, In Progress, In Review, Done, Canceled, Duplicate.
 
 ## Development
 
@@ -107,17 +126,20 @@ How to apply:
 - Mechanics: gpt-5.5 is only reachable through the Codex CLI - 'codex exec / "codex review" (my ~/. codex/config.toml defaults to gpt-5.5). Use the codex-implementation, codex-review, and codex-computer-use skills; for work they don't cover (investigation, data analysis), run codex exec -s read-only directly with a self-contained prompt.
 - Claude models (sonnet-5, opus-4.8, fable-5) run via the Agent/Workflow model parameter. 
 
-Using gpt-5.5 inside workflows and subagents (the model parameter only takes Claude models, so use a wrapper):
-- Spawn a thin Claude wrapper agent with `model: 'sonnet', effort: 'low'` whose prompt instructs it to: write a self-contained codex prompt, run `codex exec` via Bash, and return codex's output verbatim as its final message. The wrapper is plumbing — it must not add its own analysis, edits, or commentary on top of codex's work.
+Using gpt-5.5 inside workflows and subagents:
+- Direct dispatch first: from the main session, don't spawn a wrapper — run `codex exec` yourself via Bash with `run_in_background: true` and keep planning or validating while it runs. Backgrounding is safe only from the main session (harness-tracked); inside a wrapper agent, codex must run foreground or the child dies when the wrapper exits.
+- Wrappers are only for Workflow scripts, where agent() is the sole primitive. The wrapper is pure plumbing: spawn `model: 'sonnet', effort: 'low'`, put the complete, final `codex exec …` command in its prompt (the main agent writes it — see spec-before-code), and instruct it to run that exact command and return codex's stdout verbatim. The wrapper must not compose or rewrite the codex prompt, and must not add its own analysis, edits, or commentary on top of codex's work.
 - Spec before code: before dispatching any implementation work, write a spec — objective, constraints, acceptance criteria (the exact test command that must pass), and what not to touch. For frontend work the spec also carries the design intent. The spec is the body of the codex prompt.
 - The codex prompt must be fully self-contained: gpt-5.5 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
-- Dispatch in the background and keep working: run implementation wrappers as background agents and continue planning or validating in parallel instead of sitting and waiting on codex.
+- Parallel fan-out: independent codex tasks run concurrently — multiple background Bash dispatches from the main session, pipeline()/parallel() over wrappers in workflows — never one at a time.
+- Reasoning effort: xhigh (the config default) is right for most work — codex is essentially free, so don't trade quality for speed. Drop to `-c model_reasoning_effort="medium"` only for small mechanical tasks (rename sweeps, single-file transforms) where xhigh just burns minutes.
+- Resume for feedback loops: on corrective re-dispatch (visual-validation rounds, two-strikes retry), continue the session with `codex exec resume <session-id> '<feedback>'` instead of a fresh full-context run — codex keeps everything it already learned about the repo. The session id is printed in each run's output header; `--last` is safe only when a single codex session is running.
 - Git stays in the main session: codex never touches git. When the diff comes back, the main agent reviews it, commits, and opens PRs itself.
-- Sandbox: use `codex exec -s read-only` for investigation/analysis/review; plain `codex exec` (workspace-write) when codex should edit files. For parallel file-editing codex agents, give each wrapper `isolation: 'worktree'` so they don't clobber each other.
+- Sandbox: use `codex exec -s read-only` for investigation/analysis/review; plain `codex exec` (workspace-write) when codex should edit files. Parallel file-editing codex runs each need their own worktree so they don't clobber each other: `isolation: 'worktree'` on wrappers in workflows, `git worktree add` for main-session dispatches.
 - Structured output: put the JSON `schema` on the wrapper agent() call and tell the wrapper to parse codex's output into it — codex itself just needs to be told to emit JSON.
-- Timeouts: codex runs at xhigh reasoning effort and can take several minutes on hard problems; the wrapper should pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
+- Timeouts: codex at xhigh can take several minutes on hard problems; pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
 - Verify before trusting: codex output re-enters the workflow like any other agent result — apply the same review/verify stages you'd use for a Claude agent's work.
-- Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback until it looks right.
+- Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback (via `resume`) until it looks right.
 - Escape hatch (two strikes): never predict that codex will fail ("this is too hard for it") — struggle has to be observed. But if a re-dispatch with corrective feedback still misses the acceptance criteria, stop looping: the premium model writes the code itself and salvages what it can from codex's diff.
 - Example wrapper prompt: "Run this exact command via Bash and return its stdout verbatim: codex exec -s read-only 'Analyze /abs/path/foo.ts for N+1 query patterns. For each, report file:line and a one-line fix. Output JSON: [{file, line, issue, fix}]'"
 

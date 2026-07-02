@@ -61,13 +61,26 @@ vi.mock("@/db/schema", () => {
 		return table;
 	};
 	return {
-		chatShareGrant: makeTable("chatShareGrant", ["chatId", "agentUserId", "category", "valueHash", "revokedAt"]),
+		chatShareGrant: makeTable("chatShareGrant", [
+			"id",
+			"chatId",
+			"agentUserId",
+			"category",
+			"valueHash",
+			"encryptedValue",
+			"revokedAt",
+		]),
 		chatPermissionRequest: makeTable("chatPermissionRequest", [
+			"id",
 			"chatId",
 			"agentUserId",
 			"category",
 			"valueHash",
 			"status",
+			"decidedByUserId",
+			"decidedAt",
+			"requestedByUserId",
+			"expiresAt",
 		]),
 		chatPolicy: makeTable("chatPolicy", ["chatId", "senderUserId", "policy"]),
 	};
@@ -80,8 +93,17 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const mockDetectPiiSpans = vi.fn();
+const mockSanitizeChatMessageContent = vi.fn();
 vi.mock("@/lib/chat-sanitization", () => ({
+	REDACTION_LABELS: {
+		email: "[redacted email]",
+		phone: "[redacted phone]",
+		ssn: "[redacted ssn]",
+		credit_card: "[redacted card]",
+		api_key: "[redacted api key]",
+	},
 	detectPiiSpans: (...a: unknown[]) => mockDetectPiiSpans(...a),
+	sanitizeChatMessageContent: (...a: unknown[]) => mockSanitizeChatMessageContent(...a),
 	maskPiiValue: (category: string, value: string) => `masked:${category}:${value}`,
 }));
 
@@ -90,14 +112,23 @@ vi.mock("@/lib/notifications", () => ({
 	notifyPiiShareRequested: (...a: unknown[]) => mockNotify(...a),
 }));
 
+const mockResponsesCreate = vi.fn();
+vi.mock("openai", () => ({
+	OpenAI: vi.fn(() => ({ responses: { create: mockResponsesCreate } })),
+}));
+
 const {
 	resolveCategoryMode,
 	resolvePiiShareDecision,
 	normalizeChatPolicy,
-	hashShareValue,
+	normalizeShareValue,
+	hashShareValueForCategory,
 	PermissionDeniedError,
 	PermissionRequiredError,
 } = await import("@/lib/chat-permissions");
+const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persistGrantReveals } = await import(
+	"@/lib/conversation-policy"
+);
 
 const sendContext = {
 	chatId: "chat-1",
@@ -111,7 +142,14 @@ beforeEach(() => {
 	resetDb();
 	mockDetectPiiSpans.mockReset();
 	mockDetectPiiSpans.mockReturnValue([]);
+	mockSanitizeChatMessageContent.mockReset();
+	mockSanitizeChatMessageContent.mockImplementation(async (content: string) => ({
+		sanitizedContent: content,
+		redactionsApplied: false,
+		spans: [],
+	}));
 	mockNotify.mockReset();
+	mockResponsesCreate.mockReset();
 });
 
 describe("resolveCategoryMode precedence", () => {
@@ -120,6 +158,22 @@ describe("resolveCategoryMode precedence", () => {
 		expect(resolveCategoryMode("email", chatPolicy, null)).toBe("ask");
 		// unset category falls through to built-in redact default when no contact policy
 		expect(resolveCategoryMode("phone", chatPolicy, null)).toBe("redact");
+	});
+});
+
+describe("share value normalization and hashing", () => {
+	test("normalizes values by PII category", () => {
+		expect(normalizeShareValue("phone", "(555) 123-4567")).toBe("5551234567");
+		expect(normalizeShareValue("phone", "555-123-4567")).toBe("5551234567");
+		expect(normalizeShareValue("phone", "+1 555 123 4567")).toBe("5551234567");
+		expect(normalizeShareValue("email", "Foo@Example.COM")).toBe("foo@example.com");
+		expect(normalizeShareValue("api_key", "  AbC-123  ")).toBe("AbC-123");
+	});
+
+	test("category-aware hashing matches equivalent phone formats", async () => {
+		await expect(hashShareValueForCategory("phone", "(555) 123-4567")).resolves.toBe(
+			await hashShareValueForCategory("phone", "+1 555 123 4567"),
+		);
 	});
 });
 
@@ -132,6 +186,8 @@ describe("resolvePiiShareDecision", () => {
 			sendContext,
 		});
 		expect(result.redactCategories).toEqual(["email", "ssn", "phone", "credit_card", "api_key"]);
+		expect(result.grantedSpans).toEqual([]);
+		expect(result.tokenActions).toEqual([]);
 		expect(dbOps).toHaveLength(0);
 		expect(mockDetectPiiSpans).not.toHaveBeenCalled();
 	});
@@ -168,11 +224,67 @@ describe("resolvePiiShareDecision", () => {
 		expect(mockNotify).toHaveBeenCalledTimes(1);
 	});
 
-	test("ask with a matching grant lets the value pass", async () => {
-		const valueHash = await hashShareValue("j@x.com");
+	test("dedupes same-normalized ask values in one message and uses the persisted request id", async () => {
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "phone", value: "+1 555 123 4567", maskedPreview: "***4567" },
+			{ category: "phone", value: "(555) 123-4567", maskedPreview: "***4567" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { phone: "ask" } });
+		pushDbResult([], [], [{ id: "req-stored", status: "pending" }]);
+
+		const error = await resolvePiiShareDecision({
+			content: "Call +1 555 123 4567 or (555) 123-4567",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		}).catch((e) => e);
+
+		expect(error).toBeInstanceOf(PermissionRequiredError);
+		expect(error.requests).toEqual([
+			{ id: "req-stored", kind: "pii", category: "phone", preview: "***4567", status: "pending" },
+		]);
+		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(1);
+		expect(mockNotify).toHaveBeenCalledTimes(1);
+	});
+
+	test("uses the persisted request row when insert loses a race", async () => {
+		const valueHash = await hashShareValueForCategory("email", "j@x.com");
 		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
-		pushDbResult([{ category: "email", valueHash }]); // grant select returns a match
+		pushDbResult([], [], [], [{ id: "req-race", category: "email", valueHash, status: "pending" }]);
+
+		const error = await resolvePiiShareDecision({
+			content: "email j@x.com",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		}).catch((e) => e);
+
+		expect(error).toBeInstanceOf(PermissionRequiredError);
+		expect(error.requests).toEqual([
+			{ id: "req-race", kind: "pii", category: "email", preview: "j***@x.com", status: "pending" },
+		]);
+		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(1);
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(3);
+	});
+
+	test("treats a denied persisted race fallback as terminal", async () => {
+		const valueHash = await hashShareValueForCategory("email", "j@x.com");
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([], [], [], [{ id: "req-denied", category: "email", valueHash, status: "denied" }]);
+
+		await expect(
+			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
+		).rejects.toBeInstanceOf(PermissionDeniedError);
+		expect(mockNotify).not.toHaveBeenCalled();
+	});
+
+	test("ask with a matching grant lets the value pass", async () => {
+		const valueHash = await hashShareValueForCategory("email", "j@x.com");
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null }], []); // grant, request
 
 		const result = await resolvePiiShareDecision({
 			content: "email j@x.com",
@@ -182,7 +294,95 @@ describe("resolvePiiShareDecision", () => {
 		});
 		// email passes via the grant; the other categories keep the built-in redact default
 		expect(result.redactCategories).toEqual(["ssn", "phone", "credit_card", "api_key"]);
+		expect(result.grantedSpans).toEqual([
+			{ grantId: "grant-1", category: "email", value: "j@x.com", encryptedValueMissing: true },
+		]);
 		expect(mockNotify).not.toHaveBeenCalled();
+	});
+
+	test("ask with matching grants returns grant spans with ciphertext state", async () => {
+		const emailHash = await hashShareValueForCategory("email", "j@x.com");
+		const phoneHash = await hashShareValueForCategory("phone", "555-123-4567");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" },
+			{ category: "phone", value: "555-123-4567", maskedPreview: "***4567" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask", phone: "ask" } });
+		pushDbResult(
+			[
+				{ id: "grant-email", category: "email", valueHash: emailHash, encryptedValue: null },
+				{ id: "grant-phone", category: "phone", valueHash: phoneHash, encryptedValue: "ciphertext" },
+			],
+			[],
+		);
+
+		const result = await resolvePiiShareDecision({
+			content: "email j@x.com phone 555-123-4567",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([
+			{ grantId: "grant-email", category: "email", value: "j@x.com", encryptedValueMissing: true },
+			{ grantId: "grant-phone", category: "phone", value: "555-123-4567", encryptedValueMissing: false },
+		]);
+	});
+
+	test("ask with a matching grant from the other sender lets the value pass", async () => {
+		const valueHash = await hashShareValueForCategory("phone", "555-123-4567");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "phone", value: "+1 555 123 4567", maskedPreview: "(***) ***-4567" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { phone: "ask" } });
+		pushDbResult(
+			[{ id: "grant-1", category: "phone", valueHash, encryptedValue: "ciphertext", agentUserId: "agent-2" }],
+			[],
+		);
+
+		const result = await resolvePiiShareDecision({
+			content: "call +1 555 123 4567",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.redactCategories).toEqual(["email", "ssn", "credit_card", "api_key"]);
+		const grantWhere = dbOps.find((op) => op.method === "where");
+		expect(JSON.stringify(grantWhere?.args)).not.toContain("chatShareGrant.agentUserId");
+		expect(mockNotify).not.toHaveBeenCalled();
+	});
+
+	test("prefers the sender's own grant when both participants approved the same value", async () => {
+		const valueHash = await hashShareValueForCategory("phone", "555-123-4567");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "phone", value: "(555) 123-4567", maskedPreview: "(***) ***-4567" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { phone: "ask" } });
+		pushDbResult(
+			[
+				{
+					id: "grant-counterpart",
+					category: "phone",
+					valueHash,
+					encryptedValue: "ciphertext",
+					agentUserId: "agent-2",
+				},
+				{ id: "grant-sender", category: "phone", valueHash, encryptedValue: "ciphertext", agentUserId: "agent-1" },
+			],
+			[],
+		);
+
+		const result = await resolvePiiShareDecision({
+			content: "call (555) 123-4567",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([
+			{ grantId: "grant-sender", category: "phone", value: "(555) 123-4567", encryptedValueMissing: false },
+		]);
 	});
 
 	test("ask whose prior request was denied fails terminally", async () => {
@@ -190,12 +390,385 @@ describe("resolvePiiShareDecision", () => {
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
 		pushDbResult(
 			[],
-			[{ id: "req-1", category: "email", valueHash: await hashShareValue("j@x.com"), status: "denied" }],
+			[
+				{
+					id: "req-1",
+					category: "email",
+					valueHash: await hashShareValueForCategory("email", "j@x.com"),
+					status: "denied",
+				},
+			],
 		);
 
 		await expect(
 			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
 		).rejects.toBeInstanceOf(PermissionDeniedError);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("allow-mode value whose prior request was denied fails terminally", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "allow" } });
+		pushDbResult([
+			{
+				id: "req-1",
+				category: "email",
+				valueHash: await hashShareValueForCategory("email", "j@x.com"),
+				status: "denied",
+			},
+		]);
+
+		await expect(
+			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
+		).rejects.toMatchObject({ name: "PermissionDeniedError", categories: ["email"] });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("allow-mode value with no denial passes without raising a request", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "allow" } });
+		pushDbResult([]);
+
+		const result = await resolvePiiShareDecision({
+			content: "email j@x.com",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([]);
+		expect(result.tokenActions).toEqual([]);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockNotify).not.toHaveBeenCalled();
+	});
+
+	test("resets a stale approved request to pending when no active grant exists", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const valueHash = await hashShareValueForCategory("email", "j@x.com");
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([], [{ id: "req-approved", category: "email", valueHash, status: "approved" }]);
+
+		const error = await resolvePiiShareDecision({
+			content: "email j@x.com",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		}).catch((e) => e);
+
+		expect(error).toBeInstanceOf(PermissionRequiredError);
+		expect(error.requests).toEqual([
+			{ id: "req-approved", kind: "pii", category: "email", preview: "j***@x.com", status: "pending" },
+		]);
+		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
+		expect(dbOps.find((op) => op.method === "set")?.args[0]).toMatchObject({
+			status: "pending",
+			decidedByUserId: null,
+			decidedAt: null,
+			requestedByUserId: "agent-1",
+			expiresAt: expect.any(Date),
+		});
+	});
+
+	test("sender-denied request blocks even when an active chat grant exists", async () => {
+		const valueHash = await hashShareValueForCategory("email", "j@x.com");
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult(
+			[{ id: "grant-1", category: "email", valueHash, encryptedValue: "ciphertext" }],
+			[{ id: "req-1", category: "email", valueHash, status: "denied" }],
+		);
+
+		await expect(
+			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
+		).rejects.toBeInstanceOf(PermissionDeniedError);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("active token is denied when its category is deny-mode", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440000";
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "deny" } });
+		pushDbResult([{ id: grantId, category: "email", valueHash: "hash-1", revokedAt: null }]);
+
+		await expect(
+			resolvePiiShareDecision({
+				content: `Use [[pii:${grantId}]].`,
+				chatPolicy,
+				contactPolicy: null,
+				sendContext,
+			}),
+		).rejects.toBeInstanceOf(PermissionDeniedError);
+	});
+
+	test("active token is redacted when its category is redact-mode", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440001";
+		pushDbResult([{ id: grantId, category: "email", valueHash: "hash-1", revokedAt: null }]);
+
+		const result = await resolvePiiShareDecision({
+			content: `Use [[pii:${grantId}]].`,
+			chatPolicy: null,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.tokenActions).toEqual([{ grantId, action: "redact", category: "email" }]);
+	});
+
+	test("active ask-mode token is denied when the sender has a denied request", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440002";
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult(
+			[{ id: grantId, category: "email", valueHash: "hash-1", revokedAt: null }],
+			[{ id: "req-1", category: "email", valueHash: "hash-1", status: "denied" }],
+		);
+
+		await expect(
+			resolvePiiShareDecision({
+				content: `Use [[pii:${grantId}]].`,
+				chatPolicy,
+				contactPolicy: null,
+				sendContext,
+			}),
+		).rejects.toBeInstanceOf(PermissionDeniedError);
+	});
+
+	test("active ask and allow-mode tokens pass when no sender denial exists", async () => {
+		const askGrantId = "550e8400-e29b-41d4-a716-446655440003";
+		const allowGrantId = "550e8400-e29b-41d4-a716-446655440004";
+
+		pushDbResult(
+			[{ id: askGrantId, category: "email", valueHash: "hash-1", revokedAt: null }],
+			[],
+			[{ id: allowGrantId, category: "email", valueHash: "hash-1", revokedAt: null }],
+			[],
+		);
+
+		await expect(
+			resolvePiiShareDecision({
+				content: `Use [[pii:${askGrantId}]].`,
+				chatPolicy: normalizeChatPolicy({ pii: { email: "ask" } }),
+				contactPolicy: null,
+				sendContext,
+			}),
+		).resolves.toMatchObject({ tokenActions: [] });
+		await expect(
+			resolvePiiShareDecision({
+				content: `Use [[pii:${allowGrantId}]].`,
+				chatPolicy: normalizeChatPolicy({ pii: { email: "allow" } }),
+				contactPolicy: null,
+				sendContext,
+			}),
+		).resolves.toMatchObject({ tokenActions: [] });
+	});
+
+	test("unknown or cross-chat token is escaped", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440005";
+		pushDbResult([]);
+
+		const result = await resolvePiiShareDecision({
+			content: `Use [[pii:${grantId}]].`,
+			chatPolicy: null,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.tokenActions).toEqual([{ grantId, action: "escape", category: null }]);
+	});
+
+	test("revoked token passes through without action", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440006";
+		pushDbResult([{ id: grantId, category: "email", valueHash: "hash-1", revokedAt: new Date() }]);
+
+		const result = await resolvePiiShareDecision({
+			content: `Use [[pii:${grantId}]].`,
+			chatPolicy: null,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.tokenActions).toEqual([]);
+	});
+
+	test("content without tokens does not issue a grant-by-id query", async () => {
+		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([], []);
+
+		await resolvePiiShareDecision({
+			content: "email j@x.com",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		}).catch(() => undefined);
+
+		const wherePayloads = dbOps.filter((op) => op.method === "where").map((op) => JSON.stringify(op.args));
+		expect(wherePayloads.some((payload) => payload.includes("chatShareGrant.id"))).toBe(false);
+	});
+});
+
+describe("applyOutboundConversationPolicy", () => {
+	test("tokenizes granted values and returns pending reveals without writing them", async () => {
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null }], []);
+
+		const result = await applyOutboundConversationPolicy("Email tony@example.com, then tony@example.com again.", {
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe("Email [[pii:grant-1]], then [[pii:grant-1]] again.");
+		expect(result.sanitizedContent).not.toContain("tony@example.com");
+		expect(result.pendingReveals).toEqual([{ grantId: "grant-1", value: "tony@example.com" }]);
+		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
+	});
+
+	test("tokenizes granted values longest-first when one value is a substring of another", async () => {
+		const shortValue = "sk_live_shared";
+		const longValue = "sk_live_shared_tail";
+		const shortHash = await hashShareValueForCategory("api_key", shortValue);
+		const longHash = await hashShareValueForCategory("api_key", longValue);
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "api_key", value: shortValue, maskedPreview: "sk_***ared" },
+			{ category: "api_key", value: longValue, maskedPreview: "sk_***tail" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { api_key: "ask" } });
+		pushDbResult(
+			[
+				{ id: "grant-short", category: "api_key", valueHash: shortHash, encryptedValue: null },
+				{ id: "grant-long", category: "api_key", valueHash: longHash, encryptedValue: null },
+			],
+			[],
+		);
+
+		const result = await applyOutboundConversationPolicy(`Use ${longValue} and ${shortValue}.`, {
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe("Use [[pii:grant-long]] and [[pii:grant-short]].");
+		expect(result.sanitizedContent).not.toContain("tail");
+	});
+
+	test("persists pending reveal values with a guarded grant update", async () => {
+		await persistGrantReveals([{ grantId: "grant-1", value: "tony@example.com" }]);
+
+		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
+		expect(dbOps.find((op) => op.method === "set")?.args[0]).toMatchObject({
+			encryptedValue: "tony@example.com",
+		});
+		const wherePayload = JSON.stringify(dbOps.find((op) => op.method === "where")?.args);
+		expect(wherePayload).toContain("chatShareGrant.id");
+		expect(wherePayload).toContain("chatShareGrant.revokedAt");
+		expect(wherePayload).toContain("chatShareGrant.encryptedValue");
+	});
+
+	test("tokenizes granted values without overwriting an existing ciphertext", async () => {
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: "ciphertext" }]);
+
+		const result = await applyOutboundConversationPolicy("Email tony@example.com.", {
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe("Email [[pii:grant-1]].");
+		expect(result.pendingReveals).toEqual([]);
+		expect(dbOps.some((op) => op.method === "update")).toBe(false);
+	});
+
+	test("escapes unknown PII reference tokens before storage", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440010";
+		pushDbResult([]);
+
+		const result = await applyOutboundConversationPolicy(`Use [[pii:${grantId}]] for the approved value.`, {
+			chatPolicy: null,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe(`Use [pii:${grantId}] for the approved value.`);
+		expect(result.pendingReveals).toEqual([]);
+	});
+
+	test("redacts PII reference tokens when token validation returns a redact action", async () => {
+		const grantId = "550e8400-e29b-41d4-a716-446655440011";
+		pushDbResult([{ id: grantId, category: "email", valueHash: "hash-1", revokedAt: null }]);
+
+		const result = await applyOutboundConversationPolicy(`Use [[pii:${grantId}]].`, {
+			chatPolicy: null,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.sanitizedContent).toBe("Use [redacted email].");
+		expect(result.redactionsApplied).toBe(true);
+		expect(result.pendingReveals).toEqual([]);
+	});
+
+	test("returns pending reveals after conversation review allows the message", async () => {
+		const previousApiKey = process.env.OPENAI_API_KEY;
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		mockResponsesCreate.mockResolvedValue({ output_text: '{"allow":true,"reason":""}' });
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null }], []);
+
+		try {
+			const result = await applyOutboundConversationPolicy("Email tony@example.com.", {
+				chatPolicy: normalizeChatPolicy({ pii: { email: "ask" } }),
+				contactPolicy: {
+					version: 1,
+					rules: { communication: { instructions: { mode: "review", text: "Only scheduling." } } },
+				},
+				sendContext,
+			});
+
+			expect(result.sanitizedContent).toBe("Email [[pii:grant-1]].");
+			expect(result.pendingReveals).toEqual([{ grantId: "grant-1", value: "tony@example.com" }]);
+			expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
+		} finally {
+			if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+			else process.env.OPENAI_API_KEY = previousApiKey;
+		}
+	});
+
+	test("does not return pending reveals when conversation review rejects the message", async () => {
+		const previousApiKey = process.env.OPENAI_API_KEY;
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		mockResponsesCreate.mockResolvedValue({ output_text: '{"allow":false,"reason":"No billing details."}' });
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValue([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null }], []);
+
+		try {
+			await expect(
+				applyOutboundConversationPolicy("Email tony@example.com.", {
+					chatPolicy: normalizeChatPolicy({ pii: { email: "ask" } }),
+					contactPolicy: {
+						version: 1,
+						rules: { communication: { instructions: { mode: "review", text: "Only scheduling." } } },
+					},
+					sendContext,
+				}),
+			).rejects.toBeInstanceOf(ConversationPolicyRejectedError);
+			expect(dbOps.some((op) => op.method === "update")).toBe(false);
+		} finally {
+			if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+			else process.env.OPENAI_API_KEY = previousApiKey;
+		}
 	});
 });

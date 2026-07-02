@@ -2,6 +2,7 @@ import {
 	type Chat,
 	consumeS2SseText,
 	isChatControlS2Record,
+	parseChatControlRecord,
 	type S2Batch,
 	type S2ChatAccess,
 	type VerifiedChatMessage,
@@ -10,7 +11,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-presence";
 import { PaneHeader } from "../components/layout";
+import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
+import { useChatReveals } from "../hooks/use-chat-reveals";
 import { formatAgentHandle } from "../lib/agent-handle";
 import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
@@ -31,6 +34,7 @@ export function MessagesPane({
 	onRead?: (chatId: string, seqNum: number) => void;
 }) {
 	const api = useApi();
+	const reveals = useChatReveals(api, chat?.id ?? null);
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [access, setAccess] = useState<S2ChatAccess | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -39,6 +43,8 @@ export function MessagesPane({
 	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
 	const currentChatIdRef = useRef<string | null>(null);
 	const lastMarkedReadSeqRef = useRef<number | null>(null);
+	const refreshRevealsRef = useRef(reveals.refresh);
+	refreshRevealsRef.current = reveals.refresh;
 
 	useEffect(() => {
 		if (!chat) {
@@ -78,6 +84,9 @@ export function MessagesPane({
 	useEffect(() => {
 		if (!access) return;
 
+		const streamingChatId = currentChatIdRef.current;
+		if (!streamingChatId) return;
+
 		const abortController = new AbortController();
 
 		async function streamMessages(acc: S2ChatAccess) {
@@ -106,7 +115,13 @@ export function MessagesPane({
 						const newMessages: VerifiedChatMessage[] = [];
 						for (const record of batch.records) {
 							// chat.control records are invalidation signals, not thread content.
-							if (isChatControlS2Record(record)) continue;
+							if (isChatControlS2Record(record)) {
+								const signal = parseChatControlRecord(record);
+								if (signal?.event === "permission.grant.revoked" && signal.chatId === streamingChatId) {
+									refreshRevealsRef.current();
+								}
+								continue;
+							}
 							const verified = await verifyChatMessageRecord(record, acc.verificationJwk);
 							newMessages.push(verified);
 						}
@@ -190,6 +205,7 @@ export function MessagesPane({
 		try {
 			const clientMessageId = crypto.randomUUID();
 			await api.sendChatMessage(chat.id, { content: trimmed, clientMessageId });
+			reveals.refresh();
 			setComposerText("");
 		} catch {
 			// send failed -- user can retry
@@ -231,7 +247,9 @@ export function MessagesPane({
 								<span fg={C.dim}> {time}</span>
 								{!m.isValid && <span fg={C.error}> ⚠</span>}
 							</text>
-							<text fg={C.text}>{m.content}</text>
+							<text fg={C.text}>
+								<RedactedText content={m.content} reveals={reveals} />
+							</text>
 						</box>
 					);
 				})}

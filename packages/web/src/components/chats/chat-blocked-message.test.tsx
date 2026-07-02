@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import type { ChatMessageRejection, ChatPermissionRequest } from "@/components/agents/types";
 import {
+	activeBlockedKeys,
 	ChatBlockedMessage,
 	classifyRejection,
 	type LocalBlockedMessage,
@@ -197,6 +198,22 @@ describe("mergeThreadItems", () => {
 		expect(items.map((i) => i.kind)).toEqual(["message"]);
 	});
 
+	test("drops a durable rejection once its send got through (approve → resend → delivered)", () => {
+		const delivered = message({ id: "client-1" });
+		const items = mergeThreadItems([delivered], [durableRejection({ clientMessageId: "client-1" })], []);
+
+		expect(items.map((i) => i.kind)).toEqual(["message"]);
+	});
+
+	test("keeps a durable rejection when the matching record failed verification", () => {
+		// An isValid=false record renders as a placeholder, not a delivery — the actionable
+		// rejection bubble must survive alongside it.
+		const unverified = message({ id: "client-1", isValid: false });
+		const items = mergeThreadItems([unverified], [durableRejection({ clientMessageId: "client-1" })], []);
+
+		expect(items.map((i) => i.kind)).toEqual(["message", "rejection"]);
+	});
+
 	test("drops a pending echo superseded by a blocked item or durable rejection", () => {
 		const blockedItems = mergeThreadItems(
 			[],
@@ -220,31 +237,62 @@ describe("ChatBlockedMessage", () => {
 	test("renders a durable blocked item with the label, redacted content, and category reason", () => {
 		renderWithTooltips(<ChatBlockedMessage requests={[]} view={toBlockedView(durableRejection())} />);
 
-		expect(screen.getByText("Blocked — not delivered")).toBeInTheDocument();
+		expect(screen.getByText("Not delivered")).toBeInTheDocument();
 		// The server's `[redacted email]` marker renders as an inline chip, not raw text.
 		expect(screen.getByText(/Reach me at/)).toHaveTextContent("Reach me at Email");
 		expect(screen.getByText(/Contains Email your sharing policy doesn't allow\./)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
 	});
 
-	test("a local permission_required item shows Review wiring and a working Resend", async () => {
+	test("a local item awaiting approval offers Review but holds Resend (it would only bounce again)", async () => {
 		const onReview = vi.fn();
-		const onResend = vi.fn();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		renderWithTooltips(
 			<ChatBlockedMessage
-				onResend={onResend}
+				onResend={vi.fn()}
 				onReview={onReview}
 				requests={[PENDING_REQUEST]}
 				view={toBlockedView(localBlocked())}
 			/>,
 		);
 
-		expect(screen.getByText(/Needs approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
-		expect(screen.getByText(/Waiting for approval/)).toBeInTheDocument();
+		expect(screen.getByText(/Waiting for approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /review/i }));
 		expect(onReview).toHaveBeenCalledTimes(1);
+	});
+
+	test("a freshly blocked local item is review-only before the permissions query catches up", () => {
+		// The 403 minted req-1 as pending, but the polled permissions query hasn't returned it yet.
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={vi.fn()}
+				onReview={vi.fn()}
+				requests={[]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Waiting for approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /review/i })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
+	});
+
+	test("an approved local item swaps Review for a working Resend", async () => {
+		const onResend = vi.fn();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={onResend}
+				onReview={vi.fn()}
+				requests={[{ ...PENDING_REQUEST, status: "approved" }]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Approved — resend to deliver/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /review/i })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /resend/i }));
 		expect(onResend).toHaveBeenCalledTimes(1);
@@ -263,9 +311,10 @@ describe("ChatBlockedMessage", () => {
 		expect(screen.getByRole("button", { name: /review/i })).toBeInTheDocument();
 	});
 
-	test("shows the approved hint once the referenced request is approved", () => {
+	test("compact mode keeps the label and content but drops the reason and actions", () => {
 		renderWithTooltips(
 			<ChatBlockedMessage
+				compact
 				onResend={vi.fn()}
 				onReview={vi.fn()}
 				requests={[{ ...PENDING_REQUEST, status: "approved" }]}
@@ -273,6 +322,113 @@ describe("ChatBlockedMessage", () => {
 			/>,
 		);
 
-		expect(screen.getByText(/Approved — resend to deliver/)).toBeInTheDocument();
+		expect(screen.getByText("Not delivered")).toBeInTheDocument();
+		expect(screen.getByText(/Reach me at/)).toBeInTheDocument();
+		expect(screen.queryByText(/Approved/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+});
+
+describe("activeBlockedKeys", () => {
+	const SENDER = "user-sender";
+
+	test("the newest attempt at the same request is live; older ones are superseded", () => {
+		// Both attempts share req-1 (the server reuses one request per chat/sender/value).
+		const older = localBlocked({
+			localId: "local-old",
+			clientMessageId: "c-old",
+			createdAt: "2026-06-01T00:00:01.000Z",
+		});
+		const newer = localBlocked({
+			localId: "local-new",
+			clientMessageId: "c-new",
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const items = mergeThreadItems([], [], [older, newer]);
+
+		const active = activeBlockedKeys(items, SENDER);
+		expect(active.has("local-new")).toBe(true);
+		expect(active.has("local-old")).toBe(false);
+	});
+
+	test("a newer attempt at a different request leaves the older one actionable", () => {
+		const email = localBlocked({
+			localId: "local-email",
+			clientMessageId: "c-email",
+			createdAt: "2026-06-01T00:00:01.000Z",
+		});
+		const phone = localBlocked({
+			localId: "local-phone",
+			clientMessageId: "c-phone",
+			categories: ["phone"],
+			requests: [{ id: "req-2", category: "phone", preview: "…1234" }],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const items = mergeThreadItems([], [], [email, phone]);
+
+		const active = activeBlockedKeys(items, SENDER);
+		expect(active.has("local-email")).toBe(true);
+		expect(active.has("local-phone")).toBe(true);
+	});
+
+	test("an unrelated later message from the sender does not supersede a still-pending attempt", () => {
+		// The blocked send still needs review/resend; sending other messages must not bury its controls.
+		const blocked = durableRejection({
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const unrelated = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([unrelated], [blocked], []);
+
+		expect(activeBlockedKeys(items, SENDER, [blocked]).has("rej-1")).toBe(true);
+	});
+
+	test("a delivered resend covering the same request supersedes the older attempt", () => {
+		// The "same PII approved on a later send" flow: attempt 2 is approved and resent, so its
+		// delivered message (linked through its rejection twin) compacts attempt 1's bubble.
+		const attempt1 = durableRejection({
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const attempt2 = durableRejection({
+			id: "rej-2",
+			clientMessageId: "c2",
+			reason: "permission_required",
+			permissionRequestIds: ["req-1"],
+			createdAt: "2026-06-01T00:00:03.000Z",
+		});
+		const delivered = message({ id: "c2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([delivered], [attempt1, attempt2], []);
+
+		// attempt2's rejection dedupes away (it delivered); attempt1 goes compact.
+		expect(items.map((i) => i.kind)).toEqual(["rejection", "message"]);
+		expect(activeBlockedKeys(items, SENDER, [attempt1, attempt2]).has("rej-1")).toBe(false);
+	});
+
+	test("a request-less rejection compacts once the same author sends anything later", () => {
+		const policy = durableRejection({
+			reason: "policy_rejected",
+			categories: [],
+			detail: "No pricing talk.",
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const later = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([later], [policy], []);
+
+		expect(activeBlockedKeys(items, SENDER, [policy]).has("rej-1")).toBe(false);
+	});
+
+	test("a reply from the other participant does not supersede the sender's blocked attempt", () => {
+		const rejection = durableRejection({ createdAt: "2026-06-01T00:00:02.000Z" });
+		const reply = message({
+			id: "m2",
+			authorUserId: "user-recipient",
+			timestamp: Date.parse("2026-06-01T00:00:05.000Z"),
+		});
+		const items = mergeThreadItems([reply], [rejection], []);
+
+		expect(activeBlockedKeys(items, SENDER, [rejection]).has("rej-1")).toBe(true);
 	});
 });

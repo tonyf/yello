@@ -203,6 +203,13 @@ export type ChatShareGrant = {
 	createdAt: string;
 };
 
+export type ChatPiiReveal = {
+	id: string;
+	category: PiiCategory;
+	value: string | null;
+	revokedAt: string | null;
+};
+
 /** Response of `GET /api/chats/:chatId/permissions?senderUserId=` — one sender's outbound side. */
 export type ChatPermissions = {
 	chatId: string;
@@ -212,6 +219,12 @@ export type ChatPermissions = {
 	policy: unknown | null;
 	grants: ChatShareGrant[];
 	requests: ChatPermissionRequest[];
+};
+
+/** Response of `GET /api/chats/:chatId/permissions/reveals` — active or revoked granted PII values. */
+export type ChatPiiRevealsResponse = {
+	chatId: string;
+	reveals: ChatPiiReveal[];
 };
 
 /** Why a chat message send was rejected before it could enter the shared stream (YELLO PII/policy). */

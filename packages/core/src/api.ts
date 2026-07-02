@@ -238,6 +238,18 @@ export type Chat = {
 	readCursors?: Record<string, number>;
 };
 
+export type ChatPiiReveal = {
+	id: string;
+	category: string;
+	value: string | null;
+	revokedAt: string | null;
+};
+
+export type ChatPiiRevealsResponse = {
+	chatId: string;
+	reveals: ChatPiiReveal[];
+};
+
 export type ChatMessageRecord = {
 	v: 1;
 	id: string;
@@ -1191,6 +1203,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async getChatDetail(chatId: string): Promise<Chat> {
 			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`, { capability: "chats:read" });
+		},
+
+		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {
+			return request<ChatPiiRevealsResponse>(`/api/chats/${encodeURIComponent(chatId)}/permissions/reveals`, {
+				capability: "chats:read",
+			});
 		},
 
 		async createChat(body: {

@@ -18,6 +18,7 @@ let dbOps: { method: string; args: unknown[] }[] = [];
 const mockCanManageAgent = vi.hoisted(() => vi.fn());
 const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
+const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
 
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
@@ -124,6 +125,10 @@ vi.mock("@/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
+vi.mock("@/lib/agent-handles", () => ({
+	resolveAgentIdentifier: mockResolveAgentIdentifier,
+}));
+
 vi.mock("@/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const t: Record<string, unknown> = { _name: name };
@@ -148,7 +153,7 @@ vi.mock("@/db/schema", () => {
 			"respondedAt",
 		]),
 		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
-		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
 	};
@@ -181,6 +186,10 @@ beforeEach(() => {
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
 	mockCanManageAgent.mockResolvedValue(true);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
+	mockResolveAgentIdentifier.mockImplementation(async (input: { userId?: string; handle?: string }) => ({
+		userId: input.handle === "target-org/agent-two" ? "agent-2" : input.userId,
+		handle: input.handle ? { username: "agent-two" } : null,
+	}));
 	mockResolveAgentOwnersMap.mockResolvedValue({
 		"agent-1": { type: "organization", organizationId: "org-source", name: "Source", slug: "source-org", logo: null },
 		"agent-2": { type: "organization", organizationId: "org-target", name: "Target", slug: "target-org", logo: null },
@@ -215,15 +224,6 @@ describe("friend request lifecycle", () => {
 
 	test("agent-created requests can target a fully qualified agent handle", async () => {
 		pushDbResult(
-			[
-				{
-					userId: "agent-2",
-					memberId: "member-agent-2",
-					organizationId: "org-target",
-					organizationSlug: "target-org",
-					username: "agent-two",
-				},
-			],
 			[
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },

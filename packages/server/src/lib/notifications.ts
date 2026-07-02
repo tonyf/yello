@@ -1,7 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import type { AgentOwner } from "@/lib/agent-ownership";
+import { type AgentOwner, resolveAgentOwner } from "@/lib/agent-ownership";
 import { sendFriendRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
 import { getWebUrl } from "@/lib/portless";
@@ -80,11 +80,10 @@ async function getUserName(userId: string): Promise<string | null> {
 }
 
 /**
- * Notify the sending agent's org admins (the approvers) that an outbound value needs explicit
+ * Notify the sending agent's owner approvers that an outbound value needs explicit
  * permission to share. Shows the masked preview + agent-supplied context — never the raw value.
  */
 export function notifyPiiShareRequested(input: {
-	organizationId: string;
 	chatId: string;
 	agentUserId: string;
 	contactUserId: string;
@@ -95,11 +94,12 @@ export function notifyPiiShareRequested(input: {
 		if (process.env.RESEND_API_KEY === undefined) return;
 		if (input.previews.length === 0) return;
 
-		const [emails, agentName, contactName] = await Promise.all([
-			listOrgAdminEmails(input.organizationId),
+		const [owner, agentName, contactName] = await Promise.all([
+			resolveAgentOwner(input.agentUserId),
 			getUserName(input.agentUserId),
 			getUserName(input.contactUserId),
 		]);
+		const emails = await listOwnerEmails(owner);
 		if (emails.length === 0) return;
 
 		await Promise.all(

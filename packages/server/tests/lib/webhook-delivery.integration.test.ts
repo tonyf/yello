@@ -84,7 +84,6 @@ describe("webhook delivery worker (integration)", () => {
 			.insert(schema.chat)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				userAId: sender.user.id,
 				userBId: recipient.user.id,
 			})
@@ -107,7 +106,6 @@ describe("webhook delivery worker (integration)", () => {
 			v: 1 as const,
 			id: crypto.randomUUID(),
 			chatId: chat.id,
-			organizationId: org.id,
 			authorUserId: sender.user.id,
 			createdAt: new Date().toISOString(),
 			content: "hello",
@@ -115,7 +113,7 @@ describe("webhook delivery worker (integration)", () => {
 			signature: { kid: "k", alg: "ES256" as const, value: "sig" },
 		};
 		const append = {
-			stream: `chats/${org.id}/${chat.id}`,
+			stream: `chats/${chat.id}`,
 			start: { seq_num: 0, timestamp: Date.now() },
 			end: { seq_num: 1, timestamp: Date.now() },
 			tail: { seq_num: 1, timestamp: Date.now() },

@@ -28,7 +28,6 @@ export type S2ChatAccess = {
 };
 
 export type ChatMessageSignatureInput = {
-	organizationId: string;
 	chatId: string;
 	authorUserId: string;
 	clientMessageId: string;
@@ -39,7 +38,6 @@ export type ChatMessageSignatureInput = {
 export type ChatMessageSignature = {
 	v: 1;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	kid: string;
@@ -51,7 +49,6 @@ export type ChatMessageRecordV1 = {
 	v: 1;
 	id: string;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	content: string;
@@ -85,7 +82,6 @@ export type ChatControlRecordV1 = {
 	type: "chat.control";
 	event: ChatControlEvent;
 	chatId: string;
-	organizationId: string;
 	senderUserId: string;
 	refId: string | null;
 	createdAt: string;
@@ -136,12 +132,11 @@ let cachedSigningMaterial:
 	  }
 	| undefined;
 
-export function getS2ChatStreamName(organizationId: string, chatId: string) {
-	return `orgs/${organizationId}/chats/${chatId}`;
+export function getS2ChatStreamName(chatId: string) {
+	return `chats/${chatId}`;
 }
 
 export function getChatMessageSigningPayload(input: {
-	organizationId: string;
 	chatId: string;
 	authorUserId: string;
 	clientMessageId: string;
@@ -150,7 +145,6 @@ export function getChatMessageSigningPayload(input: {
 }) {
 	return [
 		CHAT_MESSAGE_SIGNING_VERSION,
-		input.organizationId,
 		input.chatId,
 		input.authorUserId,
 		input.clientMessageId,
@@ -174,7 +168,6 @@ export function buildS2AppendPayload(record: ChatMessageRecordV1) {
 					["type", "chat.message"],
 					["schema-version", "1"],
 					["chat-id", record.chatId],
-					["organization-id", record.organizationId],
 					["author-user-id", record.authorUserId],
 				],
 				timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
@@ -193,7 +186,6 @@ export function buildChatControlAppendPayload(record: ChatControlRecordV1) {
 					["type", "chat.control"],
 					["schema-version", "1"],
 					["chat-id", record.chatId],
-					["organization-id", record.organizationId],
 					["sender-user-id", record.senderUserId],
 				],
 				timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
@@ -208,7 +200,6 @@ export function buildChatControlAppendPayload(record: ChatControlRecordV1) {
  * the hint could not be delivered — clients fall back to their safety-net poll.
  */
 export async function appendChatControlEvent(opts: {
-	organizationId: string;
 	chatId: string;
 	event: ChatControlEvent;
 	senderUserId: string;
@@ -219,14 +210,13 @@ export async function appendChatControlEvent(opts: {
 		const basin = requireEnv("S2_BASIN");
 		const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 		const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
-		const stream = getS2ChatStreamName(opts.organizationId, opts.chatId);
+		const stream = getS2ChatStreamName(opts.chatId);
 		const fetchImpl = opts.fetchFn ?? fetch;
 		const record: ChatControlRecordV1 = {
 			v: 1,
 			type: "chat.control",
 			event: opts.event,
 			chatId: opts.chatId,
-			organizationId: opts.organizationId,
 			senderUserId: opts.senderUserId,
 			refId: opts.refId ?? null,
 			createdAt: new Date().toISOString(),
@@ -255,7 +245,6 @@ export async function appendChatControlEvent(opts: {
 }
 
 export async function issueS2ChatAccessToken(opts: {
-	organizationId: string;
 	chatId: string;
 	mode: S2ChatAccessMode;
 	now?: Date;
@@ -268,7 +257,7 @@ export async function issueS2ChatAccessToken(opts: {
 	const ttlSeconds = parsePositiveInt(process.env.S2_CHAT_TOKEN_TTL_SECONDS, 300);
 	const now = opts.now ?? new Date();
 	const expiresAt = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
-	const stream = getS2ChatStreamName(opts.organizationId, opts.chatId);
+	const stream = getS2ChatStreamName(opts.chatId);
 	const tokenId = `chat/${opts.chatId}/${opts.mode}/${crypto.randomUUID()}`;
 	const fetchImpl = opts.fetchFn ?? fetch;
 
@@ -326,7 +315,7 @@ export async function appendChatMessage(opts: {
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
-	const stream = getS2ChatStreamName(opts.record.organizationId, opts.record.chatId);
+	const stream = getS2ChatStreamName(opts.record.chatId);
 	const fetchImpl = opts.fetchFn ?? fetch;
 
 	const response = await fetchImpl(`${basinEndpoint}/v1/streams/${encodeURIComponent(stream)}/records`, {
@@ -356,11 +345,11 @@ export async function appendChatMessage(opts: {
 	};
 }
 
-export async function deleteS2ChatStream(opts: { organizationId: string; chatId: string; fetchFn?: typeof fetch }) {
+export async function deleteS2ChatStream(opts: { chatId: string; fetchFn?: typeof fetch }) {
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
-	const stream = getS2ChatStreamName(opts.organizationId, opts.chatId);
+	const stream = getS2ChatStreamName(opts.chatId);
 	const fetchImpl = opts.fetchFn ?? fetch;
 
 	const response = await fetchImpl(`${basinEndpoint}/v1/streams/${encodeURIComponent(stream)}`, {
@@ -385,7 +374,6 @@ export async function signChatMessage(input: ChatMessageSignatureInput) {
 	const createdAt = (input.createdAt ?? new Date()).toISOString();
 	const material = await getSigningMaterial();
 	const payload = getChatMessageSigningPayload({
-		organizationId: input.organizationId,
 		chatId: input.chatId,
 		authorUserId: input.authorUserId,
 		clientMessageId: input.clientMessageId,
@@ -402,7 +390,6 @@ export async function signChatMessage(input: ChatMessageSignatureInput) {
 	return {
 		v: 1,
 		chatId: input.chatId,
-		organizationId: input.organizationId,
 		authorUserId: input.authorUserId,
 		createdAt,
 		kid: material.kid,

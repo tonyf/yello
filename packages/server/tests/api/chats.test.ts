@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-let currentUser: { id: string; name: string; email: string } = {
+let currentUser: { id: string; name: string; email: string; role?: string | null } = {
 	id: "human-1",
 	name: "Human",
 	email: "human@example.com",
@@ -101,7 +101,7 @@ vi.mock("@/lib/auth", () => ({
 			},
 			next: () => Promise<void>,
 		) => {
-			c.set("user", currentUser);
+			c.set("user", { role: currentUser.id.startsWith("agent") ? "agent" : "user", ...currentUser });
 			c.set("session", currentSession);
 			await next();
 		},
@@ -122,7 +122,7 @@ vi.mock("@/lib/validators", () => ({
 const mockIssueS2ChatAccessToken = vi.fn().mockResolvedValue({
 	basin: "basin",
 	endpoint: "https://basin.example",
-	stream: "orgs/org-1/chats/chat-1",
+	stream: "chats/chat-1",
 	accessToken: "token",
 	expiresAt: "2026-04-18T12:05:00.000Z",
 	mode: "read",
@@ -131,7 +131,6 @@ const mockIssueS2ChatAccessToken = vi.fn().mockResolvedValue({
 const mockSignChatMessage = vi.fn().mockResolvedValue({
 	v: 1,
 	chatId: "chat-1",
-	organizationId: "org-1",
 	authorUserId: "agent-1",
 	createdAt: "2026-04-18T12:00:00.000Z",
 	kid: "kid",
@@ -140,14 +139,14 @@ const mockSignChatMessage = vi.fn().mockResolvedValue({
 });
 const mockSha256Base64Url = vi.fn().mockResolvedValue("hash");
 const mockAppendChatMessage = vi.fn().mockResolvedValue({
-	stream: "orgs/org-1/chats/chat-1",
+	stream: "chats/chat-1",
 	start: { seq_num: 7, timestamp: 1_776_513_600_000 },
 	end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 	tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 });
 const mockEnqueueWebhookDeliveriesForMessage = vi.fn().mockResolvedValue({ enqueued: 1 });
 const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
-	stream: "orgs/org-1/chats/chat-1",
+	stream: "chats/chat-1",
 	deleted: true,
 });
 const mockSanitizeChatMessageContent = vi.fn().mockResolvedValue({
@@ -180,9 +179,66 @@ const mockGetChatPresence = vi.fn().mockResolvedValue({
 	],
 });
 const mockClearChatPresence = vi.fn().mockResolvedValue(true);
+const mockAppendChatControlEvent = vi.fn().mockResolvedValue(undefined);
+const mockCanManageAgent = vi.fn(async () => false);
+const mockListManagedAgentUserIds = vi.fn(async () => ["agent-1", "agent-2"]);
+const mockResolveAgentOwner = vi.fn(async () => ({
+	type: "user",
+	userId: "human-1",
+	name: "Human",
+	username: "human",
+	image: null,
+}));
+const mockCanAccessChat = vi.fn(
+	async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
+		chat.userAId === caller.id ||
+		chat.userBId === caller.id ||
+		(await mockCanManageAgent(caller.id, chat.userAId)) ||
+		(await mockCanManageAgent(caller.id, chat.userBId)),
+);
+const mockUsersShareOwnerScope = vi.fn(async () => true);
+const mockUsersAreContacts = vi.fn(async () => false);
+const mockGetChatCommunicationScope = vi.fn(async () => "organization");
+const mockGetAgentChatCommunicationScope = vi.fn(async () => undefined);
+const mockResolveAgentIdentifier = vi.fn(
+	async (input: { userId?: string; handle?: string; userIdField: string; handleField: string }) => {
+		if (!input.handle) return { userId: input.userId, handle: null };
+		const userIdByHandle: Record<string, string> = {
+			"source-org/agent-one": "agent-1",
+			"source-org/agent-two": "agent-2",
+			"target-org/agent-two": "agent-2",
+		};
+		return { userId: userIdByHandle[input.handle] ?? input.userId, handle: { username: input.handle.split("/")[1] } };
+	},
+);
+
+vi.mock("@/lib/agent-handles", () => ({
+	resolveAgentIdentifier: (...args: unknown[]) => mockResolveAgentIdentifier(...(args as [])),
+}));
+
+vi.mock("@/lib/agent-ownership", () => ({
+	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
+	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
+}));
+
+vi.mock("@/lib/chats", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/chats")>();
+	return {
+		...actual,
+		canAccessChat: (...args: unknown[]) => mockCanAccessChat(...(args as [])),
+		getAccessibleChatParticipantIds: async (caller: { id: string; role?: string | null }) =>
+			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
+		getAgentChatCommunicationScope: (...args: unknown[]) => mockGetAgentChatCommunicationScope(...(args as [])),
+		getChatCommunicationScope: (...args: unknown[]) => mockGetChatCommunicationScope(...(args as [])),
+		usersAreContacts: (...args: unknown[]) => mockUsersAreContacts(...(args as [])),
+		usersShareOwnerScope: (...args: unknown[]) => mockUsersShareOwnerScope(...(args as [])),
+	};
+});
 
 vi.mock("@/lib/s2-chat", () => ({
 	appendChatMessage: (...args: unknown[]) => mockAppendChatMessage(...args),
+	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...args),
 	deleteS2ChatStream: (...args: unknown[]) => mockDeleteS2ChatStream(...args),
 	issueS2ChatAccessToken: (...args: unknown[]) => mockIssueS2ChatAccessToken(...args),
 	sha256Base64Url: (...args: unknown[]) => mockSha256Base64Url(...args),
@@ -219,8 +275,8 @@ vi.mock("@/db/schema", () => {
 		return table;
 	};
 	return {
-		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId", "policy"]),
-		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy"]),
+		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		chatPolicy: makeTable("chatPolicy", ["id", "chatId", "senderUserId", "policy"]),
 		chatShareGrant: makeTable("chatShareGrant", [
@@ -243,7 +299,6 @@ vi.mock("@/db/schema", () => {
 		]),
 		chatMessageRejection: makeTable("chatMessageRejection", [
 			"id",
-			"organizationId",
 			"chatId",
 			"authorUserId",
 			"recipientUserId",
@@ -281,7 +336,6 @@ const app = new Hono().route("/", chatsRouter);
 
 const chatRow = {
 	id: "chat-1",
-	organizationId: "org-1",
 	userAId: "agent-1",
 	userBId: "agent-2",
 	createdAt: new Date("2026-04-18T12:00:00.000Z"),
@@ -312,19 +366,19 @@ beforeEach(() => {
 	mockIssueS2ChatAccessToken.mockResolvedValue({
 		basin: "basin",
 		endpoint: "https://basin.example",
-		stream: "orgs/org-1/chats/chat-1",
+		stream: "chats/chat-1",
 		accessToken: "token",
 		expiresAt: "2026-04-18T12:05:00.000Z",
 		mode: "read",
 		verificationJwk: { kty: "EC", crv: "P-256", x: "x", y: "y", kid: "kid" },
 	});
 	mockDeleteS2ChatStream.mockResolvedValue({
-		stream: "orgs/org-1/chats/chat-1",
+		stream: "chats/chat-1",
 		deleted: true,
 	});
 	mockSha256Base64Url.mockResolvedValue("hash");
 	mockAppendChatMessage.mockResolvedValue({
-		stream: "orgs/org-1/chats/chat-1",
+		stream: "chats/chat-1",
 		start: { seq_num: 7, timestamp: 1_776_513_600_000 },
 		end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 		tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
@@ -358,36 +412,55 @@ beforeEach(() => {
 		],
 	});
 	mockClearChatPresence.mockResolvedValue(true);
+	mockAppendChatControlEvent.mockResolvedValue(undefined);
+	mockCanManageAgent.mockResolvedValue(false);
+	mockListManagedAgentUserIds.mockResolvedValue(["agent-1", "agent-2"]);
+	mockResolveAgentOwner.mockResolvedValue({
+		type: "user",
+		userId: "human-1",
+		name: "Human",
+		username: "human",
+		image: null,
+	});
+	mockCanAccessChat.mockImplementation(
+		async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
+			chat.userAId === caller.id ||
+			chat.userBId === caller.id ||
+			(await mockCanManageAgent(caller.id, chat.userAId)) ||
+			(await mockCanManageAgent(caller.id, chat.userBId)),
+	);
+	mockUsersShareOwnerScope.mockResolvedValue(true);
+	mockUsersAreContacts.mockResolvedValue(false);
+	mockGetChatCommunicationScope.mockResolvedValue("organization");
+	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
 });
 
 describe("GET /", () => {
-	test("owners and admins can list all org chats", async () => {
-		pushDbResult([{ id: "member-1", role: "owner" }], [chatRow]);
+	test("humans can list chats for themselves and managed agents", async () => {
+		pushDbResult([chatRow]);
 
-		const res = await app.request("/?organizationId=org-1");
+		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([chatResponse]);
-		const whereCalls = dbOps.filter((op) => op.method === "where");
-		expect(JSON.stringify(whereCalls[whereCalls.length - 1]?.args)).not.toContain('"_op":"or"');
+		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 
 	test("agents list only chats where they are a participant", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([{ id: "member-1", role: "agent" }], [chatRow]);
+		pushDbResult([chatRow]);
 
-		const res = await app.request("/?organizationId=org-1");
+		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([chatResponse]);
-		const whereCalls = dbOps.filter((op) => op.method === "where");
-		expect(JSON.stringify(whereCalls[whereCalls.length - 1]?.args)).toContain('"_op":"or"');
+		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
 	});
 
-	test("non-members only list chats where they are a participant", async () => {
+	test("humans with no matching chats get an empty list", async () => {
 		pushDbResult([]);
 
-		const res = await app.request("/?organizationId=org-1");
+		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([]);
@@ -395,9 +468,9 @@ describe("GET /", () => {
 
 	test("contacts can list existing chat sessions with a target agent", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([], [{ policy: '{"version":1,"rules":{}}' }], [chatRow]);
+		pushDbResult([chatRow]);
 
-		const res = await app.request("/?organizationId=org-1&targetUserId=agent-2");
+		const res = await app.request("/?targetUserId=agent-2");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([chatResponse]);
@@ -405,31 +478,22 @@ describe("GET /", () => {
 
 	test("contacts can list existing chat sessions with a target agent handle", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult(
-			[
-				{
-					userId: "agent-2",
-					memberId: "member-agent-2",
-					organizationId: "org-target",
-					organizationSlug: "target-org",
-					username: "agent-two",
-				},
-			],
-			[],
-			[{ policy: '{"version":1,"rules":{}}' }],
-			[chatRow],
-		);
+		pushDbResult([chatRow]);
 
-		const res = await app.request("/?organizationId=org-1&targetUserHandle=target-org/agent-two");
+		const res = await app.request("/?targetUserHandle=target-org/agent-two");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual([chatResponse]);
+		expect(mockResolveAgentIdentifier).toHaveBeenCalledWith(
+			expect.objectContaining({ handle: "target-org/agent-two" }),
+		);
 	});
 });
 
 describe("GET /:chatId", () => {
-	test("regular members cannot view chats they do not participate in", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "member" }]);
+	test("non-participants cannot view chats they do not manage", async () => {
+		mockCanAccessChat.mockResolvedValueOnce(false);
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1");
 
@@ -438,27 +502,32 @@ describe("GET /:chatId", () => {
 
 	test("participants can view contact chats without org membership", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [], []);
+		pushDbResult([chatRow], []);
 
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ...chatResponse, readCursors: {} });
 	});
+
+	test("human managers can read chats for agents they manage", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow], []);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ...chatResponse, readCursors: {} });
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+	});
 });
 
 describe("POST /", () => {
-	test("creates a new chat session even when the pair already has another session", async () => {
+	test("creates a same-owner chat session even when the pair already has another session", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult(
-			[{ id: "member-caller", role: "agent" }],
-			[{ id: "member-a", role: "agent" }],
-			[{ id: "member-b", role: "agent" }],
-			[{ ...chatRow, id: "chat-2" }],
-		);
+		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-1",
 			userAId: "agent-2",
 			userBId: "agent-1",
 		});
@@ -471,21 +540,16 @@ describe("POST /", () => {
 		});
 		const insertCall = dbOps.find((op) => op.method === "insert");
 		expect(insertCall).toBeTruthy();
-		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(3);
 	});
 
-	test("creates a chat session between org-scoped contacts", async () => {
+	test("creates a chat session between contacts", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult(
-			[{ id: "member-caller", role: "agent" }],
-			[{ id: "member-a", role: "agent" }],
-			[],
-			[{ id: "contact-1" }],
-			[{ ...chatRow, id: "chat-2" }],
-		);
+		mockUsersShareOwnerScope.mockResolvedValueOnce(false);
+		mockUsersAreContacts.mockResolvedValueOnce(true);
+		mockGetChatCommunicationScope.mockResolvedValueOnce("contacts");
+		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-1",
 			userAId: "agent-1",
 			userBId: "agent-2",
 		});
@@ -500,48 +564,24 @@ describe("POST /", () => {
 
 	test("rejects external chat creation before agents are contacts", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([{ id: "member-caller", role: "agent" }], [{ id: "member-a", role: "agent" }], [], []);
+		mockUsersShareOwnerScope.mockResolvedValueOnce(false);
+		mockUsersAreContacts.mockResolvedValueOnce(false);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-1",
 			userAId: "agent-1",
 			userBId: "agent-2",
 		});
 
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "You can only chat with your own agents or approved contacts" });
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Participants must share an owner scope or be contacts" });
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
 	test("creates a chat session using fully qualified agent handles", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult(
-			[
-				{
-					userId: "agent-1",
-					memberId: "member-agent-1",
-					organizationId: "org-1",
-					organizationSlug: "source-org",
-					username: "agent-one",
-				},
-			],
-			[
-				{
-					userId: "agent-2",
-					memberId: "member-agent-2",
-					organizationId: "org-1",
-					organizationSlug: "source-org",
-					username: "agent-two",
-				},
-			],
-			[{ id: "member-caller", role: "agent" }],
-			[{ id: "member-a", role: "agent" }],
-			[{ id: "member-b", role: "agent" }],
-			[{ ...chatRow, id: "chat-2" }],
-		);
+		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-1",
 			userAHandle: "source-org/agent-one",
 			userBHandle: "source-org/agent-two",
 		});
@@ -556,8 +596,9 @@ describe("POST /", () => {
 });
 
 describe("POST /:chatId/s2-access", () => {
-	test("denies read-write S2 access to non-participant inspectors", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+	test("denies read-write S2 access to non-participant managers", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/s2-access", { mode: "read-write" });
 
@@ -565,14 +606,14 @@ describe("POST /:chatId/s2-access", () => {
 		expect(mockIssueS2ChatAccessToken).not.toHaveBeenCalled();
 	});
 
-	test("allows read-only S2 access to owner inspectors", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+	test("allows read-only S2 access to agent managers", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/s2-access", { mode: "read" });
 
 		expect(res.status).toBe(200);
 		expect(mockIssueS2ChatAccessToken).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			mode: "read",
 		});
@@ -581,7 +622,7 @@ describe("POST /:chatId/s2-access", () => {
 
 describe("POST /:chatId/message-signature", () => {
 	test("only participants can sign messages for a chat", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/message-signature", {
 			clientMessageId: "message-1",
@@ -613,7 +654,7 @@ describe("POST /:chatId/message-signature", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
+			[],
 			[
 				{
 					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
@@ -627,10 +668,15 @@ describe("POST /:chatId/message-signature", () => {
 		});
 
 		expect(res.status).toBe(200);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", [
+			"email",
+			"ssn",
+			"phone",
+			"credit_card",
+			"api_key",
+		]);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			clientMessageId: "message-1",
@@ -653,7 +699,7 @@ describe("POST /:chatId/messages", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
+			[],
 			[
 				{
 					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
@@ -667,10 +713,15 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(201);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", ["phone"]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", [
+			"email",
+			"ssn",
+			"phone",
+			"credit_card",
+			"api_key",
+		]);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			clientMessageId: "message-1",
@@ -681,7 +732,6 @@ describe("POST /:chatId/messages", () => {
 				v: 1,
 				id: "message-1",
 				chatId: "chat-1",
-				organizationId: "org-1",
 				authorUserId: "agent-1",
 				createdAt: "2026-04-18T12:00:00.000Z",
 				content: "Call me at [redacted phone]",
@@ -698,7 +748,6 @@ describe("POST /:chatId/messages", () => {
 				v: 1,
 				id: "message-1",
 				chatId: "chat-1",
-				organizationId: "org-1",
 				authorUserId: "agent-1",
 				createdAt: "2026-04-18T12:00:00.000Z",
 				content: "Call me at [redacted phone]",
@@ -710,7 +759,7 @@ describe("POST /:chatId/messages", () => {
 				},
 			},
 			append: {
-				stream: "orgs/org-1/chats/chat-1",
+				stream: "chats/chat-1",
 				start: { seq_num: 7, timestamp: 1_776_513_600_000 },
 				end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 				tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
@@ -722,7 +771,6 @@ describe("POST /:chatId/messages", () => {
 				v: 1,
 				id: "message-1",
 				chatId: "chat-1",
-				organizationId: "org-1",
 				authorUserId: "agent-1",
 				createdAt: "2026-04-18T12:00:00.000Z",
 				content: "Call me at [redacted phone]",
@@ -755,7 +803,6 @@ describe("POST /:chatId/messages", () => {
 		mockAppendChatMessage.mockRejectedValueOnce(new Error("S2 append failed"));
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
 			[],
 			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
 			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
@@ -787,7 +834,6 @@ describe("POST /:chatId/messages", () => {
 		dbUpdateError = new Error("bad encryption key");
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
 			[],
 			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
 			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
@@ -828,7 +874,7 @@ describe("POST /:chatId/messages", () => {
 			sanitizedContent: "   ",
 			redactionsApplied: true,
 		});
-		pushDbResult([chatRow], [{ organizationId: "org-1" }], [{ policy: '{"version":1,"rules":{}}' }]);
+		pushDbResult([chatRow], [], [{ policy: '{"version":1,"rules":{}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "123-45-6789",
@@ -845,13 +891,13 @@ describe("POST /:chatId/messages", () => {
 		delete process.env.OPENAI_API_KEY;
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
 			[
 				{
 					policy:
 						'{"version":1,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
 				},
 			],
+			[],
 		);
 
 		const res = await jsonPost("/chat-1/messages", {
@@ -865,7 +911,7 @@ describe("POST /:chatId/messages", () => {
 	});
 
 	test("only participants can send messages for a chat", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "hello",
@@ -883,7 +929,6 @@ describe("POST /:chatId/messages", () => {
 		]);
 		pushDbResult(
 			[chatRow], // getChatDetail
-			[{ organizationId: "org-1" }], // getAgentOrganizationId
 			[], // getDirectionalContactPolicy (none)
 			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }], // getChatPolicy
 			[], // grant lookup (none)
@@ -905,7 +950,7 @@ describe("POST /:chatId/messages", () => {
 	test("a deny-mode value returns permission_denied and is not appended", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		mockDetectPiiSpans.mockReturnValueOnce([{ category: "ssn", value: "123-45-6789", maskedPreview: "***6789" }]);
-		pushDbResult([chatRow], [{ organizationId: "org-1" }], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
+		pushDbResult([chatRow], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", { content: "my ssn is 123-45-6789" });
 
@@ -921,7 +966,7 @@ describe("POST /:chatId/messages", () => {
 describe("chat presence", () => {
 	test("participants can publish chat presence", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/presence", {
 			clientId: "client-1",
@@ -953,7 +998,6 @@ describe("chat presence", () => {
 			],
 		});
 		expect(mockUpsertChatPresence).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			userId: "agent-1",
 			role: "agent",
@@ -963,14 +1007,14 @@ describe("chat presence", () => {
 		});
 	});
 
-	test("owners can read presence for chats they inspect", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+	test("managers can read presence for managed agent chats", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1/presence");
 
 		expect(res.status).toBe(200);
 		expect(mockGetChatPresence).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			participantUserIds: ["agent-1", "agent-2"],
 		});
@@ -978,7 +1022,7 @@ describe("chat presence", () => {
 
 	test("participants can clear their own presence client", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1/presence/client-1", { method: "DELETE" });
 
@@ -995,8 +1039,9 @@ describe("chat presence", () => {
 		});
 	});
 
-	test("non-participant inspectors cannot publish presence", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }]);
+	test("non-participant managers cannot publish presence", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/presence", {
 			clientId: "client-1",
@@ -1012,7 +1057,7 @@ describe("chat presence", () => {
 describe("DELETE /:chatId", () => {
 	test("participants can delete their own chat and S2 stream", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }], []);
+		pushDbResult([chatRow], []);
 
 		const res = await app.request("/chat-1", { method: "DELETE" });
 
@@ -1020,18 +1065,18 @@ describe("DELETE /:chatId", () => {
 		expect(await res.json()).toEqual({
 			id: "chat-1",
 			deleted: true,
-			stream: "orgs/org-1/chats/chat-1",
+			stream: "chats/chat-1",
 			s2Deleted: true,
 		});
 		expect(mockDeleteS2ChatStream).toHaveBeenCalledWith({
-			organizationId: "org-1",
 			chatId: "chat-1",
 		});
 		expect(dbOps.some((op) => op.method === "delete")).toBe(true);
 	});
 
-	test("owners can delete chats they inspect", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "owner" }], []);
+	test("managers can delete managed agent chats", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow], []);
 
 		const res = await app.request("/chat-1", { method: "DELETE" });
 
@@ -1039,8 +1084,9 @@ describe("DELETE /:chatId", () => {
 		expect(mockDeleteS2ChatStream).toHaveBeenCalled();
 	});
 
-	test("regular members cannot delete chats they do not participate in", async () => {
-		pushDbResult([chatRow], [{ id: "member-1", role: "member" }]);
+	test("non-participants cannot delete chats they do not manage", async () => {
+		mockCanAccessChat.mockResolvedValueOnce(false);
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1", { method: "DELETE" });
 
@@ -1052,7 +1098,7 @@ describe("DELETE /:chatId", () => {
 	test("does not remove chat metadata when S2 stream deletion fails", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		mockDeleteS2ChatStream.mockRejectedValue(new Error("S2 failed"));
-		pushDbResult([chatRow], [{ id: "member-1", role: "agent" }]);
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1", { method: "DELETE" });
 

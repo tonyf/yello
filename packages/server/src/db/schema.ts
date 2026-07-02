@@ -178,9 +178,6 @@ export const chat = pgTable(
 	"chat",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		userAId: text("user_a_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -190,8 +187,7 @@ export const chat = pgTable(
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [
-		index("chat_org_user_pair_idx").on(table.organizationId, table.userAId, table.userBId),
-		index("chat_organizationId_idx").on(table.organizationId),
+		index("chat_user_pair_idx").on(table.userAId, table.userBId),
 		index("chat_userAId_idx").on(table.userAId),
 		index("chat_userBId_idx").on(table.userBId),
 	],
@@ -224,9 +220,6 @@ export const chatPolicy = pgTable(
 	"chat_policy",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -250,9 +243,6 @@ export const chatShareGrant = pgTable(
 	"chat_share_grant",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -287,9 +277,6 @@ export const chatPermissionRequest = pgTable(
 	"chat_permission_request",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -328,9 +315,6 @@ export const chatMessageRejection = pgTable(
 	"chat_message_rejection",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),

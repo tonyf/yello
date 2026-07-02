@@ -6,7 +6,6 @@ export type PresenceState = "active" | "background" | "idle";
 export type PresenceStatus = "online" | "offline";
 
 export type ChatPresenceEntry = {
-	organizationId: string;
 	chatId: string;
 	userId: string;
 	clientId: string;
@@ -64,7 +63,6 @@ function keyPart(value: string) {
 }
 
 export async function upsertChatPresence(input: {
-	organizationId: string;
 	chatId: string;
 	userId: string;
 	role: string;
@@ -86,7 +84,6 @@ export async function upsertChatPresence(input: {
 		}
 	}
 	const entry: ChatPresenceEntry = {
-		organizationId: input.organizationId,
 		chatId: input.chatId,
 		userId: input.userId,
 		clientId: input.clientId,
@@ -110,7 +107,7 @@ export async function upsertChatPresence(input: {
 	return entry;
 }
 
-export async function getChatPresence(input: { organizationId: string; chatId: string; participantUserIds: string[] }) {
+export async function getChatPresence(input: { chatId: string; participantUserIds: string[] }) {
 	const now = Date.now();
 	const indexKey = chatIndexKey(input.chatId);
 	const staleKeys: string[] = [];
@@ -132,12 +129,7 @@ export async function getChatPresence(input: { organizationId: string; chatId: s
 				}
 
 				const entry = parsePresenceEntry(value);
-				if (
-					!entry ||
-					entry.organizationId !== input.organizationId ||
-					entry.chatId !== input.chatId ||
-					Date.parse(entry.expiresAt) <= now
-				) {
+				if (!entry || entry.chatId !== input.chatId || Date.parse(entry.expiresAt) <= now) {
 					staleKeys.push(keys[i]);
 					continue;
 				}
@@ -223,7 +215,6 @@ function parsePresenceEntry(value: string): ChatPresenceEntry | null {
 	try {
 		const parsed = JSON.parse(value) as Partial<ChatPresenceEntry>;
 		if (
-			typeof parsed.organizationId !== "string" ||
 			typeof parsed.chatId !== "string" ||
 			typeof parsed.userId !== "string" ||
 			typeof parsed.clientId !== "string" ||

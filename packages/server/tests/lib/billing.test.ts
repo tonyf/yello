@@ -41,7 +41,13 @@ vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("@/db/schema", () => ({ member: {} }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
-const { isOrgBillingManager } = await import("@/lib/billing");
+const { isOrgBillingManager, resolveBillingCustomerId } = await import("@/lib/billing");
+
+describe("resolveBillingCustomerId", () => {
+	test("uses the human user id as the personal Autumn customer id", async () => {
+		await expect(resolveBillingCustomerId("user-1")).resolves.toBe("user-1");
+	});
+});
 
 describe("isOrgBillingManager", () => {
 	beforeEach(() => {

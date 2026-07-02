@@ -35,8 +35,8 @@ beforeEach(() => {
 });
 
 describe("getS2ChatStreamName", () => {
-	test("uses the deterministic org/chat stream path", () => {
-		expect(getS2ChatStreamName("org-1", "chat-1")).toBe("orgs/org-1/chats/chat-1");
+	test("uses the deterministic chat stream path", () => {
+		expect(getS2ChatStreamName("chat-1")).toBe("chats/chat-1");
 	});
 });
 
@@ -52,7 +52,6 @@ describe("issueS2ChatAccessToken", () => {
 		};
 
 		const result = await issueS2ChatAccessToken({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			mode: "read",
 			now: new Date("2026-04-18T12:00:00.000Z"),
@@ -62,7 +61,7 @@ describe("issueS2ChatAccessToken", () => {
 		expect(result).toMatchObject({
 			basin: "test-basin",
 			endpoint: "https://basin.example",
-			stream: "orgs/org-1/chats/chat-1",
+			stream: "chats/chat-1",
 			accessToken: "issued-token",
 			expiresAt: "2026-04-18T12:05:00.000Z",
 			mode: "read",
@@ -72,7 +71,7 @@ describe("issueS2ChatAccessToken", () => {
 			expires_at: "2026-04-18T12:05:00.000Z",
 			scope: {
 				basins: { exact: "test-basin" },
-				streams: { exact: "orgs/org-1/chats/chat-1" },
+				streams: { exact: "chats/chat-1" },
 				op_groups: {
 					account: { read: false, write: false },
 					basin: { read: false, write: false },
@@ -90,7 +89,6 @@ describe("issueS2ChatAccessToken", () => {
 		};
 
 		await issueS2ChatAccessToken({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			mode: "read-write",
 			now: new Date("2026-04-18T12:00:00.000Z"),
@@ -120,18 +118,17 @@ describe("deleteS2ChatStream", () => {
 		};
 
 		const result = await deleteS2ChatStream({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			fetchFn: fetchFn as unknown as typeof fetch,
 		});
 
 		expect(result).toEqual({
-			stream: "orgs/org-1/chats/chat-1",
+			stream: "chats/chat-1",
 			deleted: true,
 		});
 		expect(calls).toEqual([
 			{
-				url: "https://basin.example/v1/streams/orgs%2Forg-1%2Fchats%2Fchat-1",
+				url: "https://basin.example/v1/streams/chats%2Fchat-1",
 				method: "DELETE",
 				authorization: "Bearer service-token",
 			},
@@ -142,13 +139,12 @@ describe("deleteS2ChatStream", () => {
 		const fetchFn = async () => new Response(null, { status: 404 });
 
 		const result = await deleteS2ChatStream({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			fetchFn: fetchFn as unknown as typeof fetch,
 		});
 
 		expect(result).toEqual({
-			stream: "orgs/org-1/chats/chat-1",
+			stream: "chats/chat-1",
 			deleted: false,
 		});
 	});
@@ -161,7 +157,6 @@ describe("buildS2AppendPayload", () => {
 				v: 1,
 				id: "message-1",
 				chatId: "chat-1",
-				organizationId: "org-1",
 				authorUserId: "agent-1",
 				createdAt: "2026-04-18T12:00:00.000Z",
 				content: "hello",
@@ -179,7 +174,6 @@ describe("buildS2AppendPayload", () => {
 						["type", "chat.message"],
 						["schema-version", "1"],
 						["chat-id", "chat-1"],
-						["organization-id", "org-1"],
 						["author-user-id", "agent-1"],
 					],
 					timestamp: 1_776_513_600_000,
@@ -214,7 +208,6 @@ describe("appendChatMessage", () => {
 				v: 1,
 				id: "message-1",
 				chatId: "chat-1",
-				organizationId: "org-1",
 				authorUserId: "agent-1",
 				createdAt: "2026-04-18T12:00:00.000Z",
 				content: "hello",
@@ -229,14 +222,14 @@ describe("appendChatMessage", () => {
 		});
 
 		expect(result).toEqual({
-			stream: "orgs/org-1/chats/chat-1",
+			stream: "chats/chat-1",
 			start: { seq_num: 7, timestamp: 1_776_513_600_000 },
 			end: { seq_num: 8, timestamp: 1_776_513_600_000 },
 			tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 		});
 		expect(calls).toEqual([
 			{
-				url: "https://basin.example/v1/streams/orgs%2Forg-1%2Fchats%2Fchat-1/records",
+				url: "https://basin.example/v1/streams/chats%2Fchat-1/records",
 				method: "POST",
 				authorization: "Bearer service-token",
 				body: {
@@ -246,7 +239,6 @@ describe("appendChatMessage", () => {
 								v: 1,
 								id: "message-1",
 								chatId: "chat-1",
-								organizationId: "org-1",
 								authorUserId: "agent-1",
 								createdAt: "2026-04-18T12:00:00.000Z",
 								content: "hello",
@@ -261,7 +253,6 @@ describe("appendChatMessage", () => {
 								["type", "chat.message"],
 								["schema-version", "1"],
 								["chat-id", "chat-1"],
-								["organization-id", "org-1"],
 								["author-user-id", "agent-1"],
 							],
 							timestamp: 1_776_513_600_000,
@@ -287,7 +278,6 @@ describe("appendChatControlEvent", () => {
 		};
 
 		await appendChatControlEvent({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			event: "rejection.recorded",
 			senderUserId: "agent-1",
@@ -297,7 +287,7 @@ describe("appendChatControlEvent", () => {
 
 		expect(calls).toHaveLength(1);
 		expect(calls[0]).toMatchObject({
-			url: "https://basin.example/v1/streams/orgs%2Forg-1%2Fchats%2Fchat-1/records",
+			url: "https://basin.example/v1/streams/chats%2Fchat-1/records",
 			method: "POST",
 			authorization: "Bearer service-token",
 		});
@@ -310,7 +300,6 @@ describe("appendChatControlEvent", () => {
 			type: "chat.control",
 			event: "rejection.recorded",
 			chatId: "chat-1",
-			organizationId: "org-1",
 			senderUserId: "agent-1",
 			refId: "rejection-1",
 		});
@@ -325,7 +314,6 @@ describe("appendChatControlEvent", () => {
 		};
 		await expect(
 			appendChatControlEvent({
-				organizationId: "org-1",
 				chatId: "chat-1",
 				event: "policy.updated",
 				senderUserId: "agent-1",
@@ -336,7 +324,6 @@ describe("appendChatControlEvent", () => {
 		const failingFetch = async () => new Response("boom", { status: 500 });
 		await expect(
 			appendChatControlEvent({
-				organizationId: "org-1",
 				chatId: "chat-1",
 				event: "policy.updated",
 				senderUserId: "agent-1",
@@ -349,7 +336,6 @@ describe("appendChatControlEvent", () => {
 		delete process.env.S2_BASIN;
 		await expect(
 			appendChatControlEvent({
-				organizationId: "org-1",
 				chatId: "chat-1",
 				event: "policy.updated",
 				senderUserId: "agent-1",
@@ -359,9 +345,8 @@ describe("appendChatControlEvent", () => {
 });
 
 describe("signChatMessage", () => {
-	test("binds signatures to org, chat, author, message id, timestamp, and content hash", async () => {
+	test("binds signatures to chat, author, message id, timestamp, and content hash", async () => {
 		const signature = await signChatMessage({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			clientMessageId: "message-1",
@@ -373,7 +358,6 @@ describe("signChatMessage", () => {
 			"verify",
 		]);
 		const payload = getChatMessageSigningPayload({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			clientMessageId: "message-1",
@@ -391,7 +375,6 @@ describe("signChatMessage", () => {
 		expect(signature).toMatchObject({
 			v: 1,
 			chatId: "chat-1",
-			organizationId: "org-1",
 			authorUserId: "agent-1",
 			createdAt: "2026-04-18T12:00:00.000Z",
 			kid: "test-chat-key",

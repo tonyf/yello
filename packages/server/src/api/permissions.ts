@@ -3,9 +3,9 @@ import { and, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { canManageAgent } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
 import {
 	getChatPolicy,
 	hashShareValueForCategory,
@@ -16,12 +16,9 @@ import {
 import { maskPiiValue } from "@/lib/chat-sanitization";
 import {
 	getAgentChatCommunicationScope,
-	getAgentOrganizationId,
 	getChatDetail,
 	getDirectionalContactPolicy,
-	getOrgMembership,
 	isChatParticipant,
-	isOrgInspector,
 } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
@@ -41,21 +38,15 @@ function otherParticipant(chat: Chat, userId: string) {
 	return chat.userAId === userId ? chat.userBId : chat.userAId;
 }
 
-/** Sender org owns the sender→recipient edge; default to the chat org for same-org agents. */
-async function senderOrganizationId(chat: Chat, senderUserId: string) {
-	return (await getAgentOrganizationId(senderUserId)) ?? chat.organizationId;
-}
-
 /**
  * Fire-and-forget chat.control emit for routes that only hold the request/grant row. The stream is
- * named by the CHAT's organization — not the sender org stored on permission rows — so the chat is
- * looked up first. Advisory only: failures are swallowed (clients fall back to their safety-net poll).
+ * advisory only: failures are swallowed (clients fall back to their safety-net poll).
  */
 function emitChatControlEvent(chatId: string, event: ChatControlEvent, senderUserId: string, refId: string | null) {
 	void (async () => {
 		const chat = await getChatDetail(chatId);
 		if (!chat) return;
-		await appendChatControlEvent({ organizationId: chat.organizationId, chatId, event, senderUserId, refId });
+		await appendChatControlEvent({ chatId, event, senderUserId, refId });
 	})().catch((error) => {
 		console.error("[chat-control] Failed to emit chat control event", {
 			chatId,
@@ -84,26 +75,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, senderUserId)) {
 				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
 			}
-			const senderOrg = await senderOrganizationId(chat, senderUserId);
 
-			// The sender agent reads its own state (polling); otherwise only the sender's org admins.
+			// The sender agent reads its own state (polling); otherwise only the sender's managers.
 			if (caller.id === senderUserId) {
 				if (
 					!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-						organizationId: senderOrg,
 						scope: "organization",
 					})
 				) {
 					return c.json({ error: "Agent runtime requires data:request" }, 403);
 				}
-			} else if (!(await requireOrgAdmin(caller.id, senderOrg))) {
+			} else if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "You do not have permission to view these chat permissions" }, 403);
 			}
 
 			const recipientUserId = otherParticipant(chat, senderUserId);
 			const [chatPolicy, contactPolicy] = await Promise.all([
 				getChatPolicy(chatId, senderUserId),
-				getDirectionalContactPolicy(senderOrg, senderUserId, recipientUserId),
+				getDirectionalContactPolicy(senderUserId, recipientUserId),
 			]);
 
 			const [grants, requests] = await Promise.all([
@@ -162,22 +151,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const chat = await getChatDetail(chatId);
 		if (!chat) return c.json({ error: "Chat not found" }, 404);
 
-		if (isChatParticipant(chat, caller.id)) {
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
-				return c.json({ error: "Agent runtime requires chats:read" }, 403);
-			}
-		} else {
-			const membership = await getOrgMembership(caller.id, chat.organizationId);
-			if (!membership || !isOrgInspector(membership.role)) {
-				return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
-			}
+		if (!isChatParticipant(chat, caller.id)) {
+			return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
+		}
+		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
+		if (
+			!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
+				scope: "organization",
+				communicationScope,
+			})
+		) {
+			return c.json({ error: "Agent runtime requires chats:read" }, 403);
 		}
 
 		const grants = await db
@@ -218,17 +202,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, senderUserId)) {
 				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
 			}
-			const senderOrg = await senderOrganizationId(chat, senderUserId);
 
 			if (
 				!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-					organizationId: senderOrg,
 					scope: "organization",
 				})
 			) {
 				return c.json({ error: "Agent runtime requires data:approve" }, 403);
 			}
-			if (!(await requireOrgAdmin(caller.id, senderOrg))) {
+			if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "Only the sending agent's owner can edit chat permissions" }, 403);
 			}
 
@@ -238,7 +220,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.insert(schema.chatPolicy)
 				.values({
 					id: crypto.randomUUID(),
-					organizationId: senderOrg,
 					chatId,
 					senderUserId,
 					policy: serialized,
@@ -251,18 +232,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				});
 
 			void appendChatControlEvent({
-				organizationId: chat.organizationId,
 				chatId,
 				event: "policy.updated",
 				senderUserId,
 				refId: null,
 			});
 
-			const contactPolicy = await getDirectionalContactPolicy(
-				senderOrg,
-				senderUserId,
-				otherParticipant(chat, senderUserId),
-			);
+			const contactPolicy = await getDirectionalContactPolicy(senderUserId, otherParticipant(chat, senderUserId));
 			const chatPolicy = await getChatPolicy(chatId, senderUserId);
 			return c.json({
 				chatId,
@@ -288,10 +264,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only the sending participant can request permission" }, 403);
 			}
-			const senderOrg = await senderOrganizationId(chat, caller.id);
 			if (
 				!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-					organizationId: senderOrg,
 					scope: "organization",
 				})
 			) {
@@ -319,7 +293,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.set({ context: body.context ?? null, requestedByUserId: caller.id })
 					.where(eq(schema.chatPermissionRequest.id, body.requestId));
 				void appendChatControlEvent({
-					organizationId: chat.organizationId,
 					chatId,
 					event: "permission.request.created",
 					senderUserId: caller.id,
@@ -343,7 +316,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.insert(schema.chatPermissionRequest)
 				.values({
 					id,
-					organizationId: senderOrg,
 					chatId,
 					agentUserId: caller.id,
 					contactUserId: recipientUserId,
@@ -369,7 +341,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.returning({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status });
 
 			void appendChatControlEvent({
-				organizationId: chat.organizationId,
 				chatId,
 				event: "permission.request.created",
 				senderUserId: caller.id,
@@ -392,13 +363,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				organizationId: request.organizationId,
 				scope: "organization",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires data:approve" }, 403);
 		}
-		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
+		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can approve sharing requests" }, 403);
 		}
 		if (request.status !== "pending") {
@@ -412,7 +382,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.insert(schema.chatShareGrant)
 			.values({
 				id: grantId,
-				organizationId: request.organizationId,
 				chatId: request.chatId,
 				agentUserId: request.agentUserId,
 				contactUserId: request.contactUserId,
@@ -464,13 +433,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				organizationId: request.organizationId,
 				scope: "organization",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires data:approve" }, 403);
 		}
-		if (!(await requireOrgAdmin(caller.id, request.organizationId))) {
+		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can deny sharing requests" }, 403);
 		}
 		if (request.status !== "pending") {
@@ -500,13 +468,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				organizationId: grant.organizationId,
 				scope: "organization",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires data:approve" }, 403);
 		}
-		if (!(await requireOrgAdmin(caller.id, grant.organizationId))) {
+		if (c.get("agentSession") || !(await canManageAgent(caller.id, grant.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can revoke grants" }, 403);
 		}
 

@@ -704,29 +704,29 @@ export const auth = betterAuth({
 				},
 			},
 		}),
-		// Billing (Autumn over Stripe). The Autumn customer is the active org — in
-		// Yello that org is the account, so every account bills as itself. Exposes
-		// /api/auth/autumn/* for the frontend AutumnProvider (useBetterAuth).
-		//
-		// We use `identify` instead of `customerScope: "organization"` because the
-		// plugin's built-in scope resolver only maps the active org id to the
-		// customer; it does NOT check the caller's role. That would let any
-		// collaborator hit the checkout/portal endpoints for the shared account.
-		// Returning null for non-managers makes the plugin reject the request
-		// ("customerId not found"), so only owners/admins can change the plan.
+		// Billing (Autumn over Stripe). Personal billing uses the human user id as
+		// customer; explicit organization billing uses the organization id and is
+		// gated to org owners/admins. Returning null for agents and non-managers
+		// makes the plugin reject checkout/portal requests for scopes they cannot
+		// manage.
 		// No key is required at boot; requests error only if AUTUMN_SECRET_KEY is
 		// missing when billing is used.
 		autumn({
 			identify: async ({ session, organization }) => {
-				const organizationId = organization?.id ?? session?.session?.activeOrganizationId;
 				const userId = session?.user?.id;
-				if (!organizationId || !userId) {
+				if (!userId) {
 					return null;
 				}
-				if (!(await isOrgBillingManager(organizationId, userId))) {
+				if (organization) {
+					if (!(await isOrgBillingManager(organization.id, userId))) {
+						return null;
+					}
+					return { customerId: organization.id, customerData: { name: organization.name } };
+				}
+				if ((session?.user as { role?: string | null } | undefined)?.role === "agent") {
 					return null;
 				}
-				return { customerId: organizationId, customerData: { name: organization?.name } };
+				return { customerId: userId, customerData: { name: session?.user?.name } };
 			},
 		}),
 		bearer(),

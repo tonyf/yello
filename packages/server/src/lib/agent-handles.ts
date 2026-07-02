@@ -5,9 +5,10 @@ import { isValidUsername, normalizeUsername } from "@/lib/username";
 
 export type ResolvedAgentHandle = {
 	userId: string;
-	memberId: string;
-	organizationId: string;
-	organizationSlug: string;
+	memberId: string | null;
+	organizationId: string | null;
+	organizationSlug: string | null;
+	ownerHandle: string;
 	username: string;
 };
 
@@ -21,55 +22,109 @@ export class AgentHandleError extends Error {
 	}
 }
 
-export function parseAgentHandle(handle: string): { organizationSlug: string; username: string } {
+export function parseAgentHandle(handle: string): { ownerHandle: string; username: string } {
 	const parts = handle.trim().split("/");
 	if (parts.length !== 2) {
 		throw new AgentHandleError("Agent handles must use username/agent-username");
 	}
 
-	const organizationSlug = parts[0]?.trim();
+	const rawOwnerHandle = parts[0]?.trim();
+	const ownerHandle = normalizeUsername(rawOwnerHandle ?? "");
 	const rawUsername = parts[1]?.trim();
 	const username = normalizeUsername(rawUsername ?? "");
 
-	if (!organizationSlug || !rawUsername || rawUsername.startsWith("@") || !username || !isValidUsername(username)) {
+	if (
+		!rawOwnerHandle ||
+		rawOwnerHandle.startsWith("@") ||
+		!ownerHandle ||
+		!isValidUsername(ownerHandle) ||
+		!rawUsername ||
+		rawUsername.startsWith("@") ||
+		!username ||
+		!isValidUsername(username)
+	) {
 		throw new AgentHandleError("Agent handles must use username/agent-username");
 	}
 
-	return { organizationSlug, username };
+	return { ownerHandle, username };
 }
 
 export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentHandle> {
-	const { organizationSlug, username } = parseAgentHandle(handle);
+	const { ownerHandle, username } = parseAgentHandle(handle);
+	const [userOwner] = await db
+		.select({ id: schema.user.id, username: schema.user.username, role: schema.user.role })
+		.from(schema.user)
+		.where(eq(schema.user.username, ownerHandle))
+		.limit(1);
+
+	if (userOwner?.username && userOwner.role !== "agent") {
+		const [agent] = await db
+			.select({
+				userId: schema.user.id,
+				username: schema.user.username,
+			})
+			.from(schema.agentOwnership)
+			.innerJoin(schema.user, eq(schema.user.id, schema.agentOwnership.agentUserId))
+			.where(
+				and(
+					eq(schema.agentOwnership.ownerType, "user"),
+					eq(schema.agentOwnership.ownerUserId, userOwner.id),
+					eq(schema.user.role, "agent"),
+					eq(schema.user.username, username),
+				),
+			)
+			.limit(1);
+
+		if (!agent?.username) {
+			throw new AgentHandleError(`Agent "${handle}" not found`, 404);
+		}
+
+		return {
+			userId: agent.userId,
+			memberId: null,
+			organizationId: null,
+			organizationSlug: null,
+			ownerHandle: userOwner.username,
+			username: agent.username,
+		};
+	}
+
+	const [organizationOwner] = await db
+		.select({ id: schema.organization.id, slug: schema.organization.slug })
+		.from(schema.organization)
+		.where(eq(schema.organization.slug, ownerHandle))
+		.limit(1);
+	if (!organizationOwner) {
+		throw new AgentHandleError(`Agent "${handle}" not found`, 404);
+	}
+
 	const [agent] = await db
 		.select({
 			userId: schema.user.id,
-			memberId: schema.member.id,
-			organizationId: schema.organization.id,
-			organizationSlug: schema.organization.slug,
 			username: schema.user.username,
 		})
-		.from(schema.organization)
-		.innerJoin(schema.member, eq(schema.member.organizationId, schema.organization.id))
-		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
+		.from(schema.agentOwnership)
+		.innerJoin(schema.user, eq(schema.user.id, schema.agentOwnership.agentUserId))
 		.where(
 			and(
-				eq(schema.organization.slug, organizationSlug),
-				eq(schema.member.role, "agent"),
+				eq(schema.agentOwnership.ownerType, "organization"),
+				eq(schema.agentOwnership.ownerOrgId, organizationOwner.id),
 				eq(schema.user.role, "agent"),
 				eq(schema.user.username, username),
 			),
 		)
 		.limit(1);
 
-	if (!agent?.username || !agent.organizationSlug) {
+	if (!agent?.username) {
 		throw new AgentHandleError(`Agent "${handle}" not found`, 404);
 	}
 
 	return {
 		userId: agent.userId,
-		memberId: agent.memberId,
-		organizationId: agent.organizationId,
-		organizationSlug: agent.organizationSlug,
+		memberId: null,
+		organizationId: organizationOwner.id,
+		organizationSlug: organizationOwner.slug,
+		ownerHandle: organizationOwner.slug,
 		username: agent.username,
 	};
 }

@@ -78,9 +78,6 @@ export const agentContact = pgTable(
 	"agent_contact",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		agentUserId: text("agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -91,11 +88,7 @@ export const agentContact = pgTable(
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [
-		uniqueIndex("agentContact_org_agent_contact_uidx").on(
-			table.organizationId,
-			table.agentUserId,
-			table.contactUserId,
-		),
+		uniqueIndex("agentContact_agent_contact_uidx").on(table.agentUserId, table.contactUserId),
 		index("agentContact_agentUserId_idx").on(table.agentUserId),
 		index("agentContact_contactUserId_idx").on(table.contactUserId),
 	],
@@ -105,9 +98,6 @@ export const agentRuntimeLink = pgTable(
 	"agent_runtime_link",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		yelloAgentUserId: text("yello_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -127,7 +117,6 @@ export const agentRuntimeLink = pgTable(
 		index("agentRuntimeLink_yelloAgentUserId_idx").on(table.yelloAgentUserId),
 		index("agentRuntimeLink_authAgentId_idx").on(table.authAgentId),
 		index("agentRuntimeLink_authHostId_idx").on(table.authHostId),
-		index("agentRuntimeLink_organizationId_idx").on(table.organizationId),
 	],
 );
 
@@ -161,9 +150,6 @@ export const friendRequest = pgTable(
 	"friend_request",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		fromAgentUserId: text("from_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -181,7 +167,6 @@ export const friendRequest = pgTable(
 		respondedAt: timestamp("responded_at"),
 	},
 	(table) => [
-		index("friendRequest_organizationId_idx").on(table.organizationId),
 		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
 		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
 		index("friendRequest_status_idx").on(table.status),
@@ -374,9 +359,6 @@ export const agentWebhookEndpoint = pgTable(
 	"agent_webhook_endpoint",
 	{
 		id: text("id").primaryKey(),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		yelloAgentUserId: text("yello_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -390,7 +372,6 @@ export const agentWebhookEndpoint = pgTable(
 		revokedAt: timestamp("revoked_at"),
 	},
 	(table) => [
-		index("agentWebhookEndpoint_organizationId_idx").on(table.organizationId),
 		index("agentWebhookEndpoint_yelloAgentUserId_idx").on(table.yelloAgentUserId),
 		index("agentWebhookEndpoint_status_idx").on(table.status),
 	],
@@ -403,9 +384,6 @@ export const agentWebhookDeliveryAttempt = pgTable(
 		endpointId: text("endpoint_id")
 			.notNull()
 			.references(() => agentWebhookEndpoint.id, { onDelete: "cascade" }),
-		organizationId: text("organization_id")
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -426,7 +404,7 @@ export const agentWebhookDeliveryAttempt = pgTable(
 	(table) => [
 		index("agentWebhookDelivery_endpointId_idx").on(table.endpointId),
 		index("agentWebhookDelivery_status_nextAttemptAt_idx").on(table.status, table.nextAttemptAt),
-		index("agentWebhookDelivery_org_chat_idx").on(table.organizationId, table.chatId),
+		index("agentWebhookDelivery_chatId_idx").on(table.chatId),
 		index("agentWebhookDelivery_targetAgentUserId_idx").on(table.targetAgentUserId),
 	],
 );

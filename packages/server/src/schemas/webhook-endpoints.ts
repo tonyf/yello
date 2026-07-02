@@ -42,12 +42,11 @@ const WebhookUrl = v.pipe(
 );
 
 export const ListWebhookEndpointsQuery = v.object({
-	memberId: v.optional(v.string()),
-	organizationId: v.optional(v.string()),
+	agentUserId: v.optional(v.string()),
 });
 
 export const CreateWebhookEndpointBody = v.object({
-	memberId: v.pipe(v.string(), v.nonEmpty("memberId is required")),
+	agentUserId: v.pipe(v.string(), v.nonEmpty("agentUserId is required")),
 	url: WebhookUrl,
 	deliveryMode: v.optional(v.picklist(["webhook"])),
 });

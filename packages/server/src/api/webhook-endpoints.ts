@@ -1,16 +1,16 @@
 import { sValidator } from "@hono/standard-validator";
 import { and, desc, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { resolveAgentOwner } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
 import { hasWebhooks } from "@/lib/billing";
 import { rateLimit } from "@/lib/rate-limit";
 import { encryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
-import { canManageAgentEndpoint, createWebhookSigningSecret, getAgentMember } from "@/lib/webhook-endpoints";
+import { canManageAgentEndpoint, createWebhookSigningSecret, getAgentUser } from "@/lib/webhook-endpoints";
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
@@ -19,45 +19,68 @@ import {
 	WebhookEndpointParam,
 } from "@/schemas/webhook-endpoints";
 
+async function ownerCustomerIdForAgent(agentUserId: string) {
+	const owner = await resolveAgentOwner(agentUserId);
+	if (!owner) return null;
+	return owner.type === "user" ? owner.userId : owner.organizationId;
+}
+
+async function getManageableEndpoint(
+	c: Context<{ Variables: AuthenticatedAuthType }>,
+	endpointId: string,
+	capability: "profile:read" | "profile:update" = "profile:update",
+) {
+	const [endpoint] = await db
+		.select({
+			id: schema.agentWebhookEndpoint.id,
+			yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
+			status: schema.agentWebhookEndpoint.status,
+		})
+		.from(schema.agentWebhookEndpoint)
+		.where(eq(schema.agentWebhookEndpoint.id, endpointId))
+		.limit(1);
+
+	if (!endpoint) return { response: c.json({ error: "Webhook endpoint not found" }, 404) };
+	if (
+		!(await canManageAgentEndpoint({
+			caller: c.get("user"),
+			agentSession: c.get("agentSession"),
+			agentUserId: endpoint.yelloAgentUserId,
+			capability,
+		}))
+	) {
+		return {
+			response: c.json({ error: "You do not have permission to manage this webhook endpoint" }, 403),
+		};
+	}
+	return { endpoint };
+}
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	.get("/", sValidator("query", ListWebhookEndpointsQuery, validationHook), async (c) => {
-		const caller = c.get("user");
-		const { memberId, organizationId } = c.req.valid("query");
-
-		if (!memberId && !organizationId) {
-			return c.json({ error: "memberId or organizationId is required" }, 400);
+		const { agentUserId } = c.req.valid("query");
+		if (!agentUserId) {
+			return c.json({ error: "agentUserId is required" }, 400);
 		}
 
-		const conditions = [];
-		if (memberId) {
-			const member = await getAgentMember(memberId);
-			if (!member) return c.json({ error: "Agent member not found" }, 404);
-			if (
-				!(await canManageAgentEndpoint({
-					caller,
-					agentSession: c.get("agentSession"),
-					member,
-					capability: "profile:read",
-				}))
-			) {
-				return c.json({ error: "You do not have permission to view webhook endpoints for this agent" }, 403);
-			}
-			conditions.push(eq(schema.agentWebhookEndpoint.yelloAgentUserId, member.userId));
-		}
-
-		if (organizationId) {
-			if (!(await requireOrgAdmin(caller.id, organizationId))) {
-				return c.json({ error: "Only the agent's owner can list its webhook endpoints" }, 403);
-			}
-			conditions.push(eq(schema.agentWebhookEndpoint.organizationId, organizationId));
+		const agent = await getAgentUser(agentUserId);
+		if (!agent) return c.json({ error: "Agent not found" }, 404);
+		if (
+			!(await canManageAgentEndpoint({
+				caller: c.get("user"),
+				agentSession: c.get("agentSession"),
+				agentUserId,
+				capability: "profile:read",
+			}))
+		) {
+			return c.json({ error: "You do not have permission to view webhook endpoints for this agent" }, 403);
 		}
 
 		const rows = await db
 			.select({
 				id: schema.agentWebhookEndpoint.id,
-				organizationId: schema.agentWebhookEndpoint.organizationId,
 				yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 				url: schema.agentWebhookEndpoint.url,
 				deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
@@ -67,7 +90,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				revokedAt: schema.agentWebhookEndpoint.revokedAt,
 			})
 			.from(schema.agentWebhookEndpoint)
-			.where(and(...conditions));
+			.where(eq(schema.agentWebhookEndpoint.yelloAgentUserId, agentUserId));
 
 		return c.json(
 			rows.map((row) => ({
@@ -86,14 +109,23 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const caller = c.get("user");
 			const body = c.req.valid("json");
-			const member = await getAgentMember(body.memberId);
-			if (!member) return c.json({ error: "Agent member not found" }, 404);
-			if (!(await canManageAgentEndpoint({ caller, agentSession: c.get("agentSession"), member }))) {
+			const agent = await getAgentUser(body.agentUserId);
+			if (!agent) return c.json({ error: "Agent not found" }, 404);
+			if (
+				!(await canManageAgentEndpoint({
+					caller,
+					agentSession: c.get("agentSession"),
+					agentUserId: body.agentUserId,
+				}))
+			) {
 				return c.json({ error: "You do not have permission to create webhook endpoints for this agent" }, 403);
 			}
 
-			// Plan gate: webhook endpoints are a Pro/Team feature (fails open if billing is off/down).
-			if (!(await hasWebhooks(member.organizationId))) {
+			const ownerCustomerId = await ownerCustomerIdForAgent(body.agentUserId);
+			if (!ownerCustomerId) {
+				return c.json({ error: "Agent owner not found" }, 404);
+			}
+			if (!(await hasWebhooks(ownerCustomerId))) {
 				return c.json({ error: "Webhook endpoints require the Pro or Team plan." }, 402);
 			}
 
@@ -103,8 +135,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.insert(schema.agentWebhookEndpoint)
 				.values({
 					id: crypto.randomUUID(),
-					organizationId: member.organizationId,
-					yelloAgentUserId: member.userId,
+					yelloAgentUserId: body.agentUserId,
 					url: body.url,
 					deliveryMode: body.deliveryMode ?? "webhook",
 					signingSecret: await encryptSecret(signingSecret),
@@ -115,7 +146,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				})
 				.returning({
 					id: schema.agentWebhookEndpoint.id,
-					organizationId: schema.agentWebhookEndpoint.organizationId,
 					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 					url: schema.agentWebhookEndpoint.url,
 					deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
@@ -139,47 +169,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.get("/:endpointId/delivery-attempts", sValidator("param", WebhookEndpointParam, validationHook), async (c) => {
 		const { endpointId } = c.req.valid("param");
-		const [endpoint] = await db
-			.select({
-				id: schema.agentWebhookEndpoint.id,
-				organizationId: schema.agentWebhookEndpoint.organizationId,
-				yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-			})
-			.from(schema.agentWebhookEndpoint)
-			.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-			.limit(1);
-
-		if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
-
-		const [member] = await db
-			.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
-			.from(schema.member)
-			.where(
-				and(
-					eq(schema.member.userId, endpoint.yelloAgentUserId),
-					eq(schema.member.organizationId, endpoint.organizationId),
-				),
-			)
-			.limit(1);
-		if (
-			!member ||
-			!(await canManageAgentEndpoint({
-				caller: c.get("user"),
-				agentSession: c.get("agentSession"),
-				member,
-				capability: "profile:read",
-			}))
-		) {
-			return c.json(
-				{ error: "You do not have permission to view delivery attempts for this webhook endpoint" },
-				403,
-			);
-		}
+		const result = await getManageableEndpoint(c, endpointId, "profile:read");
+		if (result.response) return result.response;
 
 		const attempts = await db
 			.select({
 				id: schema.agentWebhookDeliveryAttempt.id,
-				organizationId: schema.agentWebhookDeliveryAttempt.organizationId,
 				chatId: schema.agentWebhookDeliveryAttempt.chatId,
 				messageId: schema.agentWebhookDeliveryAttempt.messageId,
 				targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
@@ -214,39 +209,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("param", WebhookDeliveryAttemptParam, validationHook),
 		async (c) => {
 			const { endpointId, attemptId } = c.req.valid("param");
-			const [endpoint] = await db
-				.select({
-					id: schema.agentWebhookEndpoint.id,
-					organizationId: schema.agentWebhookEndpoint.organizationId,
-					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-					status: schema.agentWebhookEndpoint.status,
-				})
-				.from(schema.agentWebhookEndpoint)
-				.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-				.limit(1);
+			const result = await getManageableEndpoint(c, endpointId);
+			if (result.response) return result.response;
+			const endpoint = result.endpoint;
 
-			if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
-
-			const [member] = await db
-				.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
-				.from(schema.member)
-				.where(
-					and(
-						eq(schema.member.userId, endpoint.yelloAgentUserId),
-						eq(schema.member.organizationId, endpoint.organizationId),
-					),
-				)
-				.limit(1);
-			if (
-				!member ||
-				!(await canManageAgentEndpoint({
-					caller: c.get("user"),
-					agentSession: c.get("agentSession"),
-					member,
-				}))
-			) {
-				return c.json({ error: "You do not have permission to retry deliveries for this webhook endpoint" }, 403);
-			}
 			if (endpoint.status !== "active") {
 				return c.json({ error: "Only active webhook endpoints can retry deliveries" }, 400);
 			}
@@ -287,39 +253,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const { endpointId } = c.req.valid("param");
 			const body = c.req.valid("json");
-			const [endpoint] = await db
-				.select({
-					id: schema.agentWebhookEndpoint.id,
-					organizationId: schema.agentWebhookEndpoint.organizationId,
-					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-					status: schema.agentWebhookEndpoint.status,
-				})
-				.from(schema.agentWebhookEndpoint)
-				.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-				.limit(1);
+			const result = await getManageableEndpoint(c, endpointId);
+			if (result.response) return result.response;
+			const endpoint = result.endpoint;
 
-			if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
-
-			const [member] = await db
-				.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
-				.from(schema.member)
-				.where(
-					and(
-						eq(schema.member.userId, endpoint.yelloAgentUserId),
-						eq(schema.member.organizationId, endpoint.organizationId),
-					),
-				)
-				.limit(1);
-			if (
-				!member ||
-				!(await canManageAgentEndpoint({
-					caller: c.get("user"),
-					agentSession: c.get("agentSession"),
-					member,
-				}))
-			) {
-				return c.json({ error: "You do not have permission to update this webhook endpoint" }, 403);
-			}
 			if (endpoint.status !== "active") {
 				return c.json({ error: "Only active webhook endpoints can be updated" }, 400);
 			}
@@ -338,7 +275,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.where(eq(schema.agentWebhookEndpoint.id, endpointId))
 				.returning({
 					id: schema.agentWebhookEndpoint.id,
-					organizationId: schema.agentWebhookEndpoint.organizationId,
 					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 					url: schema.agentWebhookEndpoint.url,
 					deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
@@ -363,39 +299,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("param", WebhookEndpointParam, validationHook),
 		async (c) => {
 			const { endpointId } = c.req.valid("param");
-			const [endpoint] = await db
-				.select({
-					id: schema.agentWebhookEndpoint.id,
-					organizationId: schema.agentWebhookEndpoint.organizationId,
-					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-					status: schema.agentWebhookEndpoint.status,
-				})
-				.from(schema.agentWebhookEndpoint)
-				.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-				.limit(1);
+			const result = await getManageableEndpoint(c, endpointId);
+			if (result.response) return result.response;
+			const endpoint = result.endpoint;
 
-			if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
-
-			const [member] = await db
-				.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
-				.from(schema.member)
-				.where(
-					and(
-						eq(schema.member.userId, endpoint.yelloAgentUserId),
-						eq(schema.member.organizationId, endpoint.organizationId),
-					),
-				)
-				.limit(1);
-			if (
-				!member ||
-				!(await canManageAgentEndpoint({
-					caller: c.get("user"),
-					agentSession: c.get("agentSession"),
-					member,
-				}))
-			) {
-				return c.json({ error: "You do not have permission to rotate this webhook endpoint" }, 403);
-			}
 			if (endpoint.status !== "active") {
 				return c.json({ error: "Only active webhook endpoints can be rotated" }, 400);
 			}
@@ -413,39 +320,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	.delete("/:endpointId", sValidator("param", WebhookEndpointParam, validationHook), async (c) => {
 		const { endpointId } = c.req.valid("param");
-		const [endpoint] = await db
-			.select({
-				id: schema.agentWebhookEndpoint.id,
-				organizationId: schema.agentWebhookEndpoint.organizationId,
-				yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-				status: schema.agentWebhookEndpoint.status,
-			})
-			.from(schema.agentWebhookEndpoint)
-			.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-			.limit(1);
+		const result = await getManageableEndpoint(c, endpointId);
+		if (result.response) return result.response;
+		const endpoint = result.endpoint;
 
-		if (!endpoint) return c.json({ error: "Webhook endpoint not found" }, 404);
-
-		const [member] = await db
-			.select({ userId: schema.member.userId, organizationId: schema.member.organizationId })
-			.from(schema.member)
-			.where(
-				and(
-					eq(schema.member.userId, endpoint.yelloAgentUserId),
-					eq(schema.member.organizationId, endpoint.organizationId),
-				),
-			)
-			.limit(1);
-		if (
-			!member ||
-			!(await canManageAgentEndpoint({
-				caller: c.get("user"),
-				agentSession: c.get("agentSession"),
-				member,
-			}))
-		) {
-			return c.json({ error: "You do not have permission to revoke this webhook endpoint" }, 403);
-		}
 		if (endpoint.status !== "active") {
 			return c.json({ id: endpoint.id, revoked: true });
 		}

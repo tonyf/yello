@@ -1,15 +1,12 @@
 import { sValidator } from "@hono/standard-validator";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import {
-	listContactUserIdsForAgent,
-	listContactUserIdsForOrganizationAgents,
-	listVisibleOrganizationAgents,
-} from "@/lib/agent-visibility";
+import { listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import type { AuthType } from "@/lib/auth";
 import { agentSessionHasCapability } from "@/lib/auth";
+import { listContactUserIdsForAgent, listContactUserIdsForAgents } from "@/lib/contacts";
 import { validationHook } from "@/lib/validators";
 import { OrganizationAgentParam, OrganizationSlugParam } from "@/schemas/organizations";
 
@@ -39,7 +36,11 @@ async function getVisiblePrivateAgentUserIds(c: Context<{ Variables: AuthType }>
 	}
 
 	if (viewer && session?.activeOrganizationId) {
-		return listContactUserIdsForOrganizationAgents(session.activeOrganizationId);
+		const agents = await db
+			.select({ userId: schema.member.userId })
+			.from(schema.member)
+			.where(and(eq(schema.member.organizationId, session.activeOrganizationId), eq(schema.member.role, "agent")));
+		return listContactUserIdsForAgents(agents.map((agent) => agent.userId));
 	}
 
 	return [];

@@ -180,10 +180,9 @@ async function call(appModule: string, method: string, path: string, caller: Cal
 
 describe("authorization boundary matrix", () => {
 	it("friend request creation", async () => {
-		const { orgA, agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
+		const { agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
 		const create = (caller: Caller) =>
 			call("@/api/friend-requests", "POST", "/", caller, {
-				organizationId: orgA.id,
 				fromAgentUserId: agentA.user.id,
 				toAgentUserId: agentB.user.id,
 			});
@@ -209,9 +208,8 @@ describe("authorization boundary matrix", () => {
 	});
 
 	it("friend request accept", async () => {
-		const { db, orgA, agentA, agentB, ownerA, memberB, ownerB, ownerElsewhere } = world;
+		const { db, agentA, agentB, ownerA, memberB, ownerB, ownerElsewhere } = world;
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 		});
@@ -222,7 +220,7 @@ describe("authorization boundary matrix", () => {
 		expect(await accept({ user: ownerA.user })).toBe(403); // source org admin ≠ recipient admin
 		expect(await accept({ user: ownerElsewhere.user })).toBe(403);
 		expect(
-			await accept({ user: ownerB.user, agentSession: runtimeSession([{ capability: "contacts:request" }]) }),
+			await accept({ user: agentB.user, agentSession: runtimeSession([{ capability: "contacts:request" }]) }),
 		).toBe(403); // runtime lacking contacts:approve
 		expect(await accept({ user: ownerB.user })).toBe(200);
 	});
@@ -231,7 +229,7 @@ describe("authorization boundary matrix", () => {
 		const { agentB, ownerB, memberB, ownerElsewhere } = world;
 		const create = (caller: Caller) =>
 			call("@/api/webhook-endpoints", "POST", "/", caller, {
-				memberId: agentB.member.id,
+				agentUserId: agentB.user.id,
 				url: "https://receiver.example.test/hook",
 			});
 

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import type { AgentOwner } from "@/lib/agent-ownership";
 import { sendFriendRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
 import { getWebUrl } from "@/lib/portless";
@@ -19,6 +20,17 @@ async function listOrgAdminEmails(organizationId: string) {
 	return Array.from(new Set(rows.map((row) => row.email).filter(Boolean)));
 }
 
+async function listOwnerEmails(owner: AgentOwner | null) {
+	if (!owner) return [];
+	if (owner.type === "organization") return listOrgAdminEmails(owner.organizationId);
+
+	const [row] = await db
+		.select({ email: schema.user.email })
+		.from(schema.user)
+		.where(eq(schema.user.id, owner.userId));
+	return row?.email ? [row.email] : [];
+}
+
 function dashboardUrl(path: string) {
 	const webUrl = getWebUrl();
 	return new URL(path, webUrl).toString();
@@ -33,17 +45,16 @@ export function notifyFriendRequestCreated(input: {
 	status: string;
 	fromAgentName: string;
 	toAgentName: string;
-	sourceOrganizationId: string;
-	recipientOrganizationId: string | null;
+	sourceOwner: AgentOwner | null;
+	recipientOwner: AgentOwner | null;
 }) {
 	void (async () => {
 		if (process.env.RESEND_API_KEY === undefined) return;
 
 		const kind = input.status === "pending_approval" ? ("send-approval" as const) : ("incoming" as const);
-		const organizationId = kind === "send-approval" ? input.sourceOrganizationId : input.recipientOrganizationId;
-		if (!organizationId) return;
+		const owner = kind === "send-approval" ? input.sourceOwner : input.recipientOwner;
 
-		const emails = await listOrgAdminEmails(organizationId);
+		const emails = await listOwnerEmails(owner);
 		await Promise.all(
 			emails.map((email) =>
 				sendFriendRequestEmail(email, {

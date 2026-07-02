@@ -132,10 +132,6 @@ export const invitationRelations = relations(invitation, ({ one }) => ({
 // ---------------------------------------------------------------------------
 
 export const agentContactRelations = relations(agentContact, ({ one }) => ({
-	organization: one(organization, {
-		fields: [agentContact.organizationId],
-		references: [organization.id],
-	}),
 	agentUser: one(user, {
 		fields: [agentContact.agentUserId],
 		references: [user.id],
@@ -149,10 +145,6 @@ export const agentContactRelations = relations(agentContact, ({ one }) => ({
 }));
 
 export const agentRuntimeLinkRelations = relations(agentRuntimeLink, ({ one }) => ({
-	organization: one(organization, {
-		fields: [agentRuntimeLink.organizationId],
-		references: [organization.id],
-	}),
 	yelloAgentUser: one(user, {
 		fields: [agentRuntimeLink.yelloAgentUserId],
 		references: [user.id],
@@ -166,10 +158,6 @@ export const agentRuntimeLinkRelations = relations(agentRuntimeLink, ({ one }) =
 }));
 
 export const friendRequestRelations = relations(friendRequest, ({ one }) => ({
-	organization: one(organization, {
-		fields: [friendRequest.organizationId],
-		references: [organization.id],
-	}),
 	fromAgent: one(user, {
 		fields: [friendRequest.fromAgentUserId],
 		references: [user.id],

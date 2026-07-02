@@ -15,6 +15,10 @@ let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
 let dbOps: { method: string; args: unknown[] }[] = [];
 
+const mockCanManageAgent = vi.hoisted(() => vi.fn());
+const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
+const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
+
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
 }
@@ -111,6 +115,15 @@ vi.mock("@/lib/agent-owners", () => ({
 	resolveAgentOwners: vi.fn(async () => ({})),
 }));
 
+vi.mock("@/lib/agent-ownership", () => ({
+	canManageAgent: mockCanManageAgent,
+	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
+		owner.type === "user" ? (owner.username ?? null) : owner.slug,
+	),
+	listManagedAgentUserIds: mockListManagedAgentUserIds,
+	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
+}));
+
 vi.mock("@/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const t: Record<string, unknown> = { _name: name };
@@ -122,7 +135,6 @@ vi.mock("@/db/schema", () => {
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 		friendRequest: makeTable("friendRequest", [
 			"id",
-			"organizationId",
 			"fromAgentUserId",
 			"toAgentUserId",
 			"reason",
@@ -135,14 +147,7 @@ vi.mock("@/db/schema", () => {
 			"deniedAt",
 			"respondedAt",
 		]),
-		agentContact: makeTable("agentContact", [
-			"id",
-			"organizationId",
-			"agentUserId",
-			"contactUserId",
-			"policy",
-			"createdAt",
-		]),
+		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
 		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
@@ -174,6 +179,12 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	resetDb();
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
+	mockCanManageAgent.mockResolvedValue(true);
+	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
+	mockResolveAgentOwnersMap.mockResolvedValue({
+		"agent-1": { type: "organization", organizationId: "org-source", name: "Source", slug: "source-org", logo: null },
+		"agent-2": { type: "organization", organizationId: "org-target", name: "Target", slug: "target-org", logo: null },
+	});
 });
 
 describe("friend request lifecycle", () => {
@@ -183,13 +194,16 @@ describe("friend request lifecycle", () => {
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			toAgentUserId: "agent-2",
 		});
 
@@ -214,13 +228,16 @@ describe("friend request lifecycle", () => {
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			toAgentHandle: "target-org/agent-two",
 		});
 
@@ -233,18 +250,20 @@ describe("friend request lifecycle", () => {
 	test("source admins can create already-approved requests for one of their agents", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		pushDbResult(
-			[{ id: "membership-owner", role: "owner" }],
 			[
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			fromAgentUserId: "agent-1",
 			toAgentUserId: "agent-2",
 		});
@@ -271,13 +290,12 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
-			[{ id: "member-owner", role: "owner" }],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/approve-send", { policy });
@@ -299,13 +317,12 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
-			[{ id: "member-owner", role: "owner" }],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/deny-send", {});
@@ -336,15 +353,15 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending",
 					permissions: sourcePolicy,
 				},
 			],
-			[{ organizationId: "org-recipient" }],
-			[{ id: "member-owner", role: "owner" }],
+			[],
+			[],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/accept", { policy: recipientPolicy });
@@ -355,29 +372,21 @@ describe("friend request lifecycle", () => {
 		expect(
 			valueCalls.some((op) => {
 				const row = op.args[0] as {
-					organizationId?: string;
 					agentUserId?: string;
 					contactUserId?: string;
 					policy?: string;
 				};
-				return (
-					row.organizationId === "org-source" &&
-					row.agentUserId === "agent-1" &&
-					row.contactUserId === "agent-2" &&
-					row.policy === sourcePolicy
-				);
+				return row.agentUserId === "agent-1" && row.contactUserId === "agent-2" && row.policy === sourcePolicy;
 			}),
 		).toBe(true);
 		expect(
 			valueCalls.some((op) => {
 				const row = op.args[0] as {
-					organizationId?: string;
 					agentUserId?: string;
 					contactUserId?: string;
 					policy?: string;
 				};
 				return (
-					row.organizationId === "org-recipient" &&
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
@@ -389,19 +398,14 @@ describe("friend request lifecycle", () => {
 
 	test("recipient admins cannot accept requests still awaiting source approval", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		pushDbResult(
-			[
-				{
-					id: "request-1",
-					organizationId: "org-source",
-					fromAgentUserId: "agent-1",
-					toAgentUserId: "agent-2",
-					status: "pending_approval",
-				},
-			],
-			[{ organizationId: "org-recipient" }],
-			[{ id: "member-owner", role: "owner" }],
-		);
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				toAgentUserId: "agent-2",
+				status: "pending_approval",
+			},
+		]);
 
 		const res = await jsonPost("/request-1/accept", {});
 

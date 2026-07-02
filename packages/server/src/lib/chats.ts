@@ -57,16 +57,14 @@ export async function getAgentChatCommunicationScope(
 }
 
 export async function usersAreContacts(organizationId: string, userAId: string, userBId: string) {
+	void organizationId;
 	const [contact] = await db
 		.select({ id: schema.agentContact.id })
 		.from(schema.agentContact)
 		.where(
-			and(
-				eq(schema.agentContact.organizationId, organizationId),
-				or(
-					and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
-					and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
-				),
+			or(
+				and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
+				and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
 			),
 		)
 		.limit(1);
@@ -75,15 +73,12 @@ export async function usersAreContacts(organizationId: string, userAId: string, 
 }
 
 export async function getDirectionalContactPolicy(organizationId: string, agentUserId: string, contactUserId: string) {
+	void organizationId;
 	const [contact] = await db
 		.select({ policy: schema.agentContact.policy })
 		.from(schema.agentContact)
 		.where(
-			and(
-				eq(schema.agentContact.organizationId, organizationId),
-				eq(schema.agentContact.agentUserId, agentUserId),
-				eq(schema.agentContact.contactUserId, contactUserId),
-			),
+			and(eq(schema.agentContact.agentUserId, agentUserId), eq(schema.agentContact.contactUserId, contactUserId)),
 		)
 		.limit(1);
 

@@ -79,7 +79,7 @@ vi.mock("@/db/schema", () => {
 			"isPublic",
 			"image",
 		]),
-		agentContact: makeTable("agentContact", ["organizationId", "agentUserId", "contactUserId"]),
+		agentContact: makeTable("agentContact", ["agentUserId", "contactUserId"]),
 	};
 });
 

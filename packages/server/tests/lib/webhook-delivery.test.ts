@@ -76,7 +76,6 @@ vi.mock("@/db/schema", () => {
 	return {
 		agentWebhookEndpoint: makeTable("agentWebhookEndpoint", [
 			"id",
-			"organizationId",
 			"yelloAgentUserId",
 			"url",
 			"signingSecret",
@@ -86,7 +85,6 @@ vi.mock("@/db/schema", () => {
 		agentWebhookDeliveryAttempt: makeTable("agentWebhookDeliveryAttempt", [
 			"id",
 			"endpointId",
-			"organizationId",
 			"targetAgentUserId",
 			"payload",
 			"attemptCount",
@@ -240,7 +238,6 @@ describe("deliverDueWebhookAttempts", () => {
 				{
 					id: "delivery-1",
 					endpointId: "endpoint-1",
-					organizationId: "org-1",
 					targetAgentUserId: "agent-2",
 					payload: JSON.stringify(payload),
 					attemptCount: 0,
@@ -249,7 +246,6 @@ describe("deliverDueWebhookAttempts", () => {
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-2",
 					url: "https://agent.example.com/yello",
 					signingSecret: "secret-1",

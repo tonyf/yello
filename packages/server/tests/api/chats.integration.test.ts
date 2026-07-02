@@ -51,8 +51,8 @@ describe("chats (integration)", () => {
 		const org = await makeOrg(db);
 		const agentA = await makeAgent(db, org.id);
 		const agentB = await makeAgent(db, org.id);
-		await makeContactEdge(db, { organizationId: org.id, agentUserId: agentA.user.id, contactUserId: agentB.user.id });
-		await makeContactEdge(db, { organizationId: org.id, agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
 		const [chat] = await db
 			.insert(schema.chat)
 			.values({ id: crypto.randomUUID(), organizationId: org.id, userAId: agentA.user.id, userBId: agentB.user.id })
@@ -67,7 +67,6 @@ describe("chats (integration)", () => {
 			.insert(schema.agentWebhookEndpoint)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				yelloAgentUserId: agentB.user.id,
 				url: "https://agent-b.example.test/hook",
 				signingSecret: "secret",
@@ -100,12 +99,11 @@ describe("chats (integration)", () => {
 	});
 
 	it("does not enqueue webhook deliveries for revoked endpoints", async () => {
-		const { org, agentA, agentB, chat } = await setupChatPair();
+		const { agentA, agentB, chat } = await setupChatPair();
 		const [endpoint] = await db
 			.insert(schema.agentWebhookEndpoint)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				yelloAgentUserId: agentB.user.id,
 				url: "https://agent-b.example.test/hook",
 				signingSecret: "secret",

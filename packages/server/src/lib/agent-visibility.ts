@@ -61,38 +61,3 @@ export async function listVisibleOrganizationAgents({
 			),
 		);
 }
-
-export async function listContactUserIdsForAgent(agentUserId: string) {
-	const contacts = await db
-		.select({ userId: schema.agentContact.contactUserId })
-		.from(schema.agentContact)
-		.where(eq(schema.agentContact.agentUserId, agentUserId));
-
-	return contacts.map((contact) => contact.userId).filter((userId) => userId !== agentUserId);
-}
-
-export async function listContactUserIdsForOrganizationAgents(organizationId: string) {
-	const agents = await db
-		.select({ userId: schema.member.userId })
-		.from(schema.member)
-		.where(and(eq(schema.member.organizationId, organizationId), eq(schema.member.role, "agent")));
-
-	const agentUserIds = agents.map((agent) => agent.userId);
-	if (agentUserIds.length === 0) {
-		return [];
-	}
-
-	const contacts = await db
-		.select({ userId: schema.agentContact.contactUserId })
-		.from(schema.agentContact)
-		.where(
-			and(
-				eq(schema.agentContact.organizationId, organizationId),
-				inArray(schema.agentContact.agentUserId, agentUserIds),
-			),
-		);
-
-	return Array.from(
-		new Set(contacts.map((contact) => contact.userId).filter((userId) => !agentUserIds.includes(userId))),
-	);
-}

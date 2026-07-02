@@ -1,7 +1,14 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { makeAgent, makeContactEdge, makeFriendRequest, makeHuman, makeOrg } from "../helpers/test-db";
+import {
+	makeAgent,
+	makeContactEdge,
+	makeFriendRequest,
+	makeHuman,
+	makeOrg,
+	makePersonalAgent,
+} from "../helpers/test-db";
 
 // Real PGlite database seeded with the actual migrations; only auth is mocked.
 const testDbPromise = vi.hoisted(async () => {
@@ -53,9 +60,8 @@ describe("friend requests (integration)", () => {
 	}
 
 	it("accept writes status and both directional contact edges atomically", async () => {
-		const { orgA, orgB, agentA, agentB, humanB } = await setupCrossOrgPair();
+		const { agentA, agentB, humanB } = await setupCrossOrgPair();
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 		});
@@ -72,11 +78,11 @@ describe("friend requests (integration)", () => {
 		const sourceEdge = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgA.id), eq(schema.agentContact.agentUserId, agentA.user.id)));
+			.where(eq(schema.agentContact.agentUserId, agentA.user.id));
 		const recipientEdge = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+			.where(eq(schema.agentContact.agentUserId, agentB.user.id));
 
 		expect(sourceEdge).toHaveLength(1);
 		expect(sourceEdge[0]?.contactUserId).toBe(agentB.user.id);
@@ -85,9 +91,8 @@ describe("friend requests (integration)", () => {
 	});
 
 	it("accept is rejected once the request was already responded to", async () => {
-		const { orgA, agentA, agentB, humanB } = await setupCrossOrgPair().then(async (pair) => pair);
+		const { agentA, agentB, humanB } = await setupCrossOrgPair();
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 		});
@@ -101,14 +106,12 @@ describe("friend requests (integration)", () => {
 	});
 
 	it("accept survives a pre-existing contact edge (idempotent against the unique index)", async () => {
-		const { orgA, orgB, agentA, agentB, humanB } = await setupCrossOrgPair();
+		const { agentA, agentB, humanB } = await setupCrossOrgPair();
 		await makeContactEdge(db, {
-			organizationId: orgA.id,
 			agentUserId: agentA.user.id,
 			contactUserId: agentB.user.id,
 		});
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 		});
@@ -121,7 +124,6 @@ describe("friend requests (integration)", () => {
 			.from(schema.agentContact)
 			.where(
 				and(
-					eq(schema.agentContact.organizationId, orgA.id),
 					eq(schema.agentContact.agentUserId, agentA.user.id),
 					eq(schema.agentContact.contactUserId, agentB.user.id),
 				),
@@ -131,14 +133,13 @@ describe("friend requests (integration)", () => {
 		const recipientEdges = await db
 			.select()
 			.from(schema.agentContact)
-			.where(and(eq(schema.agentContact.organizationId, orgB.id), eq(schema.agentContact.agentUserId, agentB.user.id)));
+			.where(eq(schema.agentContact.agentUserId, agentB.user.id));
 		expect(recipientEdges).toHaveLength(1);
 	});
 
 	it("recipient cannot accept a request that is still pending source approval", async () => {
-		const { orgA, agentA, agentB, humanB } = await setupCrossOrgPair();
+		const { agentA, agentB, humanB } = await setupCrossOrgPair();
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 			status: "pending_approval",
@@ -162,7 +163,6 @@ describe("friend requests (integration)", () => {
 		const outsider = await makeHuman(db, orgA.id, "owner"); // admin of the WRONG org
 		const memberOfB = await makeHuman(db, orgB.id, "member"); // right org, not admin
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 		});
@@ -177,10 +177,44 @@ describe("friend requests (integration)", () => {
 		expect(stored?.status).toBe("pending");
 	});
 
-	it("approve-send moves an agent-created request from pending_approval to pending", async () => {
-		const { orgA, agentA, agentB, humanA } = await setupCrossOrgPair();
+	it("recipient org admins can accept", async () => {
+		const { orgB, agentA, agentB } = await setupCrossOrgPair();
+		const adminB = await makeHuman(db, orgB.id, "admin");
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = adminB.user;
+		const res = await post(`/${request.id}/accept`);
+		expect(res.status).toBe(200);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("accepted");
+	});
+
+	it("recipient personal owners can accept", async () => {
+		const org = await makeOrg(db);
+		const sourceOwner = await makeHuman(db, org.id, "owner");
+		const recipientOwner = await makeHuman(db, org.id, "owner");
+		const agentA = await makePersonalAgent(db, sourceOwner.user.id);
+		const agentB = await makePersonalAgent(db, recipientOwner.user.id);
+		const request = await makeFriendRequest(db, {
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = recipientOwner.user;
+		const res = await post(`/${request.id}/accept`);
+		expect(res.status).toBe(200);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("accepted");
+	});
+
+	it("approve-send moves an agent-created request from pending_approval to pending", async () => {
+		const { agentA, agentB, humanA } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 			status: "pending_approval",
@@ -198,10 +232,50 @@ describe("friend requests (integration)", () => {
 		expect(stored?.sendApprovedAt).toBeInstanceOf(Date);
 	});
 
-	it("deny-send marks the request denied with timestamps", async () => {
-		const { orgA, agentA, agentB, humanA } = await setupCrossOrgPair();
+	it("source org admins can approve-send", async () => {
+		const { orgA, agentA, agentB } = await setupCrossOrgPair();
+		const adminA = await makeHuman(db, orgA.id, "admin");
 		const request = await makeFriendRequest(db, {
-			organizationId: orgA.id,
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+			createdByUserId: agentA.user.id,
+		});
+
+		currentUser = adminA.user;
+		const res = await post(`/${request.id}/approve-send`);
+		expect(res.status).toBe(200);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("pending");
+		expect(stored?.sendApprovedByUserId).toBe(adminA.user.id);
+	});
+
+	it("source personal owners can approve-send", async () => {
+		const org = await makeOrg(db);
+		const sourceOwner = await makeHuman(db, org.id, "owner");
+		const recipientOwner = await makeHuman(db, org.id, "owner");
+		const agentA = await makePersonalAgent(db, sourceOwner.user.id);
+		const agentB = await makePersonalAgent(db, recipientOwner.user.id);
+		const request = await makeFriendRequest(db, {
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+			createdByUserId: agentA.user.id,
+		});
+
+		currentUser = sourceOwner.user;
+		const res = await post(`/${request.id}/approve-send`);
+		expect(res.status).toBe(200);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(stored?.status).toBe("pending");
+		expect(stored?.sendApprovedByUserId).toBe(sourceOwner.user.id);
+	});
+
+	it("deny-send marks the request denied with timestamps", async () => {
+		const { agentA, agentB, humanA } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,
 			status: "pending_approval",

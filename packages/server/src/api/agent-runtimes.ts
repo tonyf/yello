@@ -5,25 +5,55 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import {
+	canManageAgent,
+	getOwnerHandle,
+	listManagedAgentUserIds,
+	resolveAgentOwner,
+	resolveAgentOwnersMap,
+} from "@/lib/agent-ownership";
+import {
 	activeCapabilityNames,
 	callAuth,
-	getAdminOrganizationIds,
 	getPendingRuntime,
 	readAuthJson,
 	validateCapabilityList,
 } from "@/lib/agent-runtimes";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
 	ApproveAgentRuntimeBody,
 	DenyAgentRuntimeBody,
 	PendingAgentRuntimeQuery,
+	RuntimeAgentParam,
 	RuntimeLinkParam,
-	RuntimeMemberParam,
 } from "@/schemas/agent-runtimes";
+
+function profileCapabilityContext(callerUserId: string, targetAgentUserId: string, grantableCapabilities?: string[]) {
+	const isSelf = callerUserId === targetAgentUserId;
+	return {
+		scope: isSelf ? "self" : "organization",
+		agentUserId: callerUserId,
+		targetUserId: targetAgentUserId,
+		isSelf,
+		...(grantableCapabilities ? { grantableCapabilities } : {}),
+	};
+}
+
+async function readAgentUser(agentUserId: string) {
+	const [agent] = await db
+		.select({
+			userId: schema.user.id,
+			name: schema.user.name,
+			username: schema.user.username,
+			role: schema.user.role,
+		})
+		.from(schema.user)
+		.where(eq(schema.user.id, agentUserId))
+		.limit(1);
+	return agent?.role === "agent" ? agent : null;
+}
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/register", sValidator("json", AgentRuntimeRegisterBody, validationHook), async (c) => {
@@ -71,21 +101,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				authAgentId: schema.agentRuntimeLink.authAgentId,
 				authHostId: schema.agentRuntimeLink.authHostId,
 				yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
-				yelloAgentMemberId: schema.member.id,
-				organizationId: schema.organization.id,
-				organizationName: schema.organization.name,
-				organizationSlug: schema.organization.slug,
 			})
 			.from(schema.agentRuntimeLink)
-			.innerJoin(schema.organization, eq(schema.organization.id, schema.agentRuntimeLink.organizationId))
-			.innerJoin(
-				schema.member,
-				and(
-					eq(schema.member.userId, schema.agentRuntimeLink.yelloAgentUserId),
-					eq(schema.member.organizationId, schema.agentRuntimeLink.organizationId),
-					eq(schema.member.role, "agent"),
-				),
-			)
 			.where(
 				and(
 					eq(schema.agentRuntimeLink.authAgentId, agentSession.agent.id),
@@ -96,6 +113,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!link) {
 			return c.json({ error: "Active runtime link not found" }, 404);
+		}
+
+		const owner = await resolveAgentOwner(link.yelloAgentUserId);
+		if (!owner) {
+			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
 		const grants = await db
@@ -115,12 +137,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			authAgentId: link.authAgentId,
 			authHostId: link.authHostId,
 			yelloAgentUserId: link.yelloAgentUserId,
-			yelloAgentMemberId: link.yelloAgentMemberId,
-			organization: {
-				id: link.organizationId,
-				name: link.organizationName,
-				slug: link.organizationSlug,
-			},
+			owner,
+			ownerHandle: getOwnerHandle(owner),
 			grantedCapabilities: activeCapabilityNames(grants),
 		});
 	})
@@ -134,53 +152,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Pending runtime request not found" }, 404);
 		}
 
-		const adminMemberships = await db
-			.select({
-				organizationId: schema.member.organizationId,
-				organizationName: schema.organization.name,
-				organizationSlug: schema.organization.slug,
-			})
-			.from(schema.member)
-			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
-			.where(and(eq(schema.member.userId, user.id), inArray(schema.member.role, ["owner", "admin"])));
-
-		const orgIds = adminMemberships.map((membership) => membership.organizationId);
-		if (orgIds.length === 0) {
+		const manageableAgentIds = await listManagedAgentUserIds(user.id);
+		if (manageableAgentIds.length === 0) {
 			return c.json({ error: "No manageable agents found" }, 403);
 		}
 
-		const orgs = new Map(adminMemberships.map((membership) => [membership.organizationId, membership]));
-		const agents = await db
-			.select({
-				memberId: schema.member.id,
-				userId: schema.member.userId,
-				name: schema.user.name,
-				username: schema.user.username,
-				organizationId: schema.member.organizationId,
-			})
-			.from(schema.member)
-			.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-			.where(
-				and(
-					inArray(schema.member.organizationId, orgIds),
-					eq(schema.member.role, "agent"),
-					eq(schema.user.role, "agent"),
-				),
-			);
+		const [agents, owners] = await Promise.all([
+			db
+				.select({
+					userId: schema.user.id,
+					name: schema.user.name,
+					username: schema.user.username,
+				})
+				.from(schema.user)
+				.where(and(inArray(schema.user.id, manageableAgentIds), eq(schema.user.role, "agent"))),
+			resolveAgentOwnersMap(manageableAgentIds),
+		]);
 
 		return c.json({
 			runtime: pending.runtime,
 			capabilities: pending.capabilities,
 			requestedCapabilities: [...pending.requestedCapabilities],
-			manageableOrganizations: adminMemberships.map((membership) => ({
-				id: membership.organizationId,
-				name: membership.organizationName,
-				slug: membership.organizationSlug,
-			})),
 			manageableAgents: agents.map((agent) => ({
-				...agent,
-				organizationName: orgs.get(agent.organizationId)?.organizationName ?? "",
-				organizationSlug: orgs.get(agent.organizationId)?.organizationSlug ?? null,
+				userId: agent.userId,
+				name: agent.name,
+				username: agent.username,
+				ownerHandle: owners[agent.userId] ? getOwnerHandle(owners[agent.userId]) : null,
 			})),
 		});
 	})
@@ -203,33 +200,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Approved capabilities must be a subset of requested capabilities" }, 400);
 		}
 
-		const [agentMember] = await db
-			.select({
-				memberId: schema.member.id,
-				organizationId: schema.member.organizationId,
-				userId: schema.member.userId,
-				memberRole: schema.member.role,
-				userRole: schema.user.role,
-			})
-			.from(schema.member)
-			.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-			.where(and(eq(schema.member.userId, body.yelloAgentUserId), eq(schema.member.role, "agent")))
-			.limit(1);
-
-		if (!agentMember || agentMember.userRole !== "agent") {
+		const agent = await readAgentUser(body.yelloAgentUserId);
+		if (!agent) {
 			return c.json({ error: "Selected Yello identity is not an agent" }, 400);
 		}
-
-		if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
+		if (!(await canManageAgent(user.id, body.yelloAgentUserId))) {
 			return c.json({ error: "Only the agent's owner can approve this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
-			!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-				organizationId: agentMember.organizationId,
-				scope: "organization",
-				grantableCapabilities: body.capabilities,
-			})
+			!agentSessionHasCapability(
+				c.get("agentSession"),
+				"profile:update",
+				profileCapabilityContext(user.id, body.yelloAgentUserId, body.capabilities),
+			)
 		) {
 			return c.json({ error: "Agent runtime grant cannot approve the requested capabilities" }, 403);
 		}
@@ -311,7 +295,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.insert(schema.agentRuntimeLink)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: agentMember.organizationId,
 				yelloAgentUserId: body.yelloAgentUserId,
 				authAgentId: body.authAgentId,
 				authHostId: pending.runtime.authHostId,
@@ -332,35 +315,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Pending runtime request not found" }, 404);
 		}
 
-		let approverOrganizationIds: string[];
+		const targetAgentIds = body.yelloAgentUserId ? [body.yelloAgentUserId] : await listManagedAgentUserIds(user.id);
 		if (body.yelloAgentUserId) {
-			const [agentMember] = await db
-				.select({ organizationId: schema.member.organizationId, userRole: schema.user.role })
-				.from(schema.member)
-				.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-				.where(and(eq(schema.member.userId, body.yelloAgentUserId), eq(schema.member.role, "agent")))
-				.limit(1);
-			if (!agentMember || agentMember.userRole !== "agent") {
+			const agent = await readAgentUser(body.yelloAgentUserId);
+			if (!agent) {
 				return c.json({ error: "Selected Yello identity is not an agent" }, 400);
 			}
-			if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
-				return c.json({ error: "Only the agent's owner can deny this runtime" }, 403);
-			}
-			approverOrganizationIds = [agentMember.organizationId];
-		} else {
-			approverOrganizationIds = await getAdminOrganizationIds(user.id);
 		}
-
-		if (approverOrganizationIds.length === 0) {
+		const canDeny = await Promise.all(targetAgentIds.map((agentUserId) => canManageAgent(user.id, agentUserId)));
+		if (targetAgentIds.length === 0 || !canDeny.some(Boolean)) {
 			return c.json({ error: "Only the agent's owner can deny this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
-			!approverOrganizationIds.some((organizationId) =>
-				agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-					organizationId,
-					scope: "organization",
-				}),
+			!targetAgentIds.some((agentUserId) =>
+				agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:update",
+					profileCapabilityContext(user.id, agentUserId),
+				),
 			)
 		) {
 			return c.json({ error: "Agent runtime requires profile:update" }, 403);
@@ -385,34 +358,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json(denialJson, denialRes.status as 200);
 	})
 
-	.get("/by-agent/:memberId", sValidator("param", RuntimeMemberParam, validationHook), async (c) => {
+	.get("/by-agent/:agentUserId", sValidator("param", RuntimeAgentParam, validationHook), async (c) => {
 		const caller = c.get("user");
-		const { memberId } = c.req.valid("param");
-		const [member] = await db
-			.select({
-				userId: schema.member.userId,
-				organizationId: schema.member.organizationId,
-				role: schema.member.role,
-			})
-			.from(schema.member)
-			.where(and(eq(schema.member.id, memberId), eq(schema.member.role, "agent")))
-			.limit(1);
+		const { agentUserId } = c.req.valid("param");
+		const agent = await readAgentUser(agentUserId);
 
-		if (!member) {
-			return c.json({ error: "Agent member not found" }, 404);
+		if (!agent) {
+			return c.json({ error: "Agent not found" }, 404);
 		}
-		if (caller.id !== member.userId && !(await requireOrgAdmin(caller.id, member.organizationId))) {
+		if (caller.id !== agentUserId && !(await canManageAgent(caller.id, agentUserId))) {
 			return c.json({ error: "You do not have permission to view runtimes for this agent" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
-			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-				organizationId: member.organizationId,
-				scope: caller.id === member.userId ? "self" : "organization",
-				agentUserId: caller.id,
-				targetUserId: member.userId,
-				isSelf: caller.id === member.userId,
-			})
+			!agentSessionHasCapability(
+				c.get("agentSession"),
+				"profile:read",
+				profileCapabilityContext(caller.id, agentUserId),
+			)
 		) {
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
@@ -434,7 +397,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.from(schema.agentRuntimeLink)
 			.innerJoin(schema.agent, eq(schema.agent.id, schema.agentRuntimeLink.authAgentId))
 			.innerJoin(schema.agentHost, eq(schema.agentHost.id, schema.agentRuntimeLink.authHostId))
-			.where(eq(schema.agentRuntimeLink.yelloAgentUserId, member.userId));
+			.where(eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId));
 
 		const agentIds = rows.map((row) => row.authAgentId);
 		const grants =
@@ -468,7 +431,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const [link] = await db
 			.select({
 				id: schema.agentRuntimeLink.id,
-				organizationId: schema.agentRuntimeLink.organizationId,
+				yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
 				authAgentId: schema.agentRuntimeLink.authAgentId,
 				status: schema.agentRuntimeLink.status,
 			})
@@ -479,15 +442,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!link) {
 			return c.json({ error: "Runtime link not found" }, 404);
 		}
-		if (!(await requireOrgAdmin(caller.id, link.organizationId))) {
+		if (!(await canManageAgent(caller.id, link.yelloAgentUserId))) {
 			return c.json({ error: "Only the agent's owner can revoke this runtime" }, 403);
 		}
 		if (
 			c.get("agentSession") &&
-			!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-				organizationId: link.organizationId,
-				scope: "organization",
-			})
+			!agentSessionHasCapability(
+				c.get("agentSession"),
+				"profile:update",
+				profileCapabilityContext(caller.id, link.yelloAgentUserId),
+			)
 		) {
 			return c.json({ error: "Agent runtime requires profile:update" }, 403);
 		}

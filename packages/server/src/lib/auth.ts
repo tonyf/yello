@@ -13,8 +13,9 @@ import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
+import { listVisibleOrganizationAgents } from "@/lib/agent-visibility";
 import { ensureBillingCustomer, isOrgBillingManager } from "@/lib/billing";
+import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
@@ -343,7 +344,6 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 	const [row] = await db
 		.select({
 			runtimeLinkId: schema.agentRuntimeLink.id,
-			organizationId: schema.agentRuntimeLink.organizationId,
 			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
 			authAgentId: schema.agentRuntimeLink.authAgentId,
 			authHostId: schema.agentRuntimeLink.authHostId,
@@ -375,7 +375,6 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 
 	return {
 		runtimeLinkId: row.runtimeLinkId,
-		organizationId: row.organizationId,
 		yelloAgentUserId: row.yelloAgentUserId,
 		authAgentId: row.authAgentId,
 		authHostId: row.authHostId,

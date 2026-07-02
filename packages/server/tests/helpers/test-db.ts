@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -75,10 +75,7 @@ export async function makeUser(db: TestDb, overrides: Partial<typeof schema.user
 	return row;
 }
 
-export async function makeMember(
-	db: TestDb,
-	input: { organizationId: string; userId: string; role?: string },
-) {
+export async function makeMember(db: TestDb, input: { organizationId: string; userId: string; role?: string }) {
 	const [row] = await db
 		.insert(schema.member)
 		.values({
@@ -113,13 +110,45 @@ export async function makeAgent(
 		...overrides,
 	});
 	const member = await makeMember(db, { organizationId, userId: user.id, role: "agent" });
+	await db.insert(schema.agentOwnership).values({
+		id: nextId("ownership"),
+		agentUserId: user.id,
+		ownerType: "organization",
+		ownerUserId: null,
+		ownerOrgId: organizationId,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
 	return { user, member };
+}
+
+export async function makePersonalAgent(
+	db: TestDb,
+	ownerUserId: string,
+	overrides: Partial<typeof schema.user.$inferInsert> = {},
+) {
+	const user = await makeUser(db, {
+		role: "agent",
+		agentAuthId: nextId("agent-auth"),
+		isPublic: true,
+		...overrides,
+	});
+	await db.insert(schema.agentOwnership).values({
+		id: nextId("ownership"),
+		agentUserId: user.id,
+		ownerType: "user",
+		ownerUserId,
+		ownerOrgId: null,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+	return { user };
 }
 
 export async function makeFriendRequest(
 	db: TestDb,
 	input: Partial<typeof schema.friendRequest.$inferInsert> &
-		Pick<typeof schema.friendRequest.$inferInsert, "organizationId" | "fromAgentUserId" | "toAgentUserId">,
+		Pick<typeof schema.friendRequest.$inferInsert, "fromAgentUserId" | "toAgentUserId">,
 ) {
 	const [row] = await db
 		.insert(schema.friendRequest)
@@ -135,13 +164,12 @@ export async function makeFriendRequest(
 
 export async function makeContactEdge(
 	db: TestDb,
-	input: { organizationId: string; agentUserId: string; contactUserId: string; policy?: string | null },
+	input: { agentUserId: string; contactUserId: string; policy?: string | null },
 ) {
 	const [row] = await db
 		.insert(schema.agentContact)
 		.values({
 			id: nextId("contact"),
-			organizationId: input.organizationId,
 			agentUserId: input.agentUserId,
 			contactUserId: input.contactUserId,
 			policy: input.policy ?? null,

@@ -11,6 +11,7 @@ import { RedactedText } from "@/components/chats/redacted-text";
 import { Button } from "@/components/ui/button";
 import type { ChatSendError } from "@/lib/queries";
 import type { VerifiedChatMessage } from "@/lib/s2-chat";
+import { cn } from "@/lib/utils";
 
 /** A permission request captured on the send that was blocked, kept so a local item can show live status. */
 export type LocalBlockedRequest = {
@@ -85,7 +86,8 @@ export type ThreadItem =
 /**
  * Union of the delivered stream, durable rejections, session-local blocked sends, and optimistic pending
  * sends, sorted by time. Dedupe rules, in precedence order for a shared `clientMessageId`:
- * - delivered message wins over everything (a delivered send's `message.id` IS its clientMessageId);
+ * - delivered message wins over everything (a delivered send's `message.id` IS its clientMessageId), so a
+ *   rejection whose send later got through (approve → resend) disappears once the delivery lands;
  * - a local blocked item beats its durable rejection twin (it holds the raw draft text);
  * - a pending item is dropped once a delivered, blocked, or rejection item covers the same send — the
  *   caller also prunes its pending state, but merging defensively here keeps races flicker-free.
@@ -100,13 +102,16 @@ export function mergeThreadItems(
 ): ThreadItem[] {
 	const localClientIds = new Set(localBlocked.map((b) => b.clientMessageId).filter(Boolean));
 	const settledClientIds = new Set<string>(localClientIds);
+	const deliveredIds = new Set<string>();
 	const items: ThreadItem[] = [];
 	for (const message of messages) {
 		items.push({ kind: "message", key: message.id, timestamp: message.timestamp, message });
 		settledClientIds.add(message.id);
+		deliveredIds.add(message.id);
 	}
 	for (const rejection of rejections) {
 		if (rejection.clientMessageId) settledClientIds.add(rejection.clientMessageId);
+		if (rejection.clientMessageId && deliveredIds.has(rejection.clientMessageId)) continue;
 		if (rejection.clientMessageId && localClientIds.has(rejection.clientMessageId)) continue;
 		items.push({ kind: "rejection", key: rejection.id, timestamp: Date.parse(rejection.createdAt), rejection });
 	}
@@ -123,6 +128,30 @@ export function mergeThreadItems(
 		});
 	}
 	return items.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+/**
+ * Keys of blocked/rejection items that are still "live" for their author: the newest failed attempt
+ * with no later delivered message from that author. Everything else is an attempt the sender already
+ * moved past — e.g. the same PII was approved and delivered in a subsequent send — and renders compact.
+ * A reply from the other side does not supersede: the sender may still want to resend.
+ */
+export function activeBlockedKeys(items: ThreadItem[], currentUserId: string | null): Set<string> {
+	const active = new Set<string>();
+	const supersededAuthors = new Set<string>();
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		const item = items[index];
+		if (!item || item.kind === "pending") continue;
+		if (item.kind === "message") {
+			if (item.message.isValid) supersededAuthors.add(item.message.authorUserId);
+			continue;
+		}
+		// Local blocked items are always the current user's own sends.
+		const author = item.kind === "blocked" ? (currentUserId ?? "") : item.rejection.authorUserId;
+		if (!supersededAuthors.has(author)) active.add(item.key);
+		supersededAuthors.add(author);
+	}
+	return active;
 }
 
 /** Presentational shape shared by durable and session-local blocked items. */
@@ -181,78 +210,103 @@ function approvalStatus(requestIds: string[], requests: ChatPermissionRequest[])
 }
 
 /**
- * A sender-only "Blocked — not delivered" thread item. Rendered right-aligned like the sender's own
- * bubbles but with a dashed danger-tinted surface so it can never be mistaken for a delivered message.
+ * A sender-only "Not delivered" thread item. Rendered right-aligned like the sender's own bubbles but
+ * with a dashed danger-tinted surface so it can never be mistaken for a delivered message. The reason
+ * and any actions live in a footer row under the bubble (mirroring the pending bubble's retry row);
+ * `compact` drops that footer for superseded attempts the sender has already moved past.
  * The recipient never receives these — the server keeps rejected sends out of the shared stream.
  */
 export function ChatBlockedMessage({
 	view,
 	requests,
+	compact = false,
 	onReview,
 	onResend,
 }: {
 	view: BlockedView;
 	requests: ChatPermissionRequest[];
+	/** Historical form: dimmed bubble, no reason line or actions. */
+	compact?: boolean;
 	onReview?: () => void;
 	onResend?: () => void;
 }) {
 	const status = view.reason === "permission_required" ? approvalStatus(view.requestIds, requests) : "unknown";
 	const canResend = view.isLocal && view.reason === "permission_required" && !!onResend;
+	// Resending before approval would only bounce again, so Resend waits for an approved (or unknown —
+	// e.g. expired — a resend re-mints the requests) status. Review disappears once nothing is undecided.
+	const showResend = canResend && (status === "approved" || status === "unknown");
+	const showReview =
+		!!onReview && view.reason === "permission_required" && (status === "pending" || status === "unknown");
 
 	return (
 		<article className="group/message grid grid-cols-[minmax(0,1fr)_2rem] gap-3">
 			<div className="col-start-1 row-start-1 w-full max-w-[min(42rem,85%)] min-w-0 justify-self-end">
 				<div className="mb-1 flex items-center justify-end gap-2 px-1 text-xs text-muted-foreground">
-					<span className="truncate font-medium text-destructive">Blocked — not delivered</span>
+					<span className="flex min-w-0 items-center gap-1 font-medium text-destructive">
+						<ShieldXIcon aria-hidden="true" className="size-3" />
+						<span className="truncate">Not delivered</span>
+					</span>
 					<time dateTime={view.createdAt}>
 						{new Date(view.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
 					</time>
 				</div>
-				<div className="rounded-lg border border-dashed border-destructive/50 bg-destructive/5 px-4 py-3 text-sm leading-relaxed text-foreground">
-					<div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-destructive">
-						<ShieldXIcon className="size-3.5" aria-hidden="true" />
-						Not delivered
-					</div>
+				<div
+					className={cn(
+						"rounded-lg border border-dashed border-destructive/50 bg-destructive/5 text-sm leading-relaxed text-foreground",
+						compact ? "px-3 py-2 opacity-75" : "px-4 py-3",
+					)}
+				>
 					<p className="whitespace-pre-wrap wrap-break-word">
 						<RedactedText text={view.content} />
 					</p>
-					<ReasonLine detail={view} status={status} />
-					{(canResend || (view.reason === "permission_required" && status !== "denied" && onReview)) && (
-						<div className="mt-2 flex flex-wrap justify-end gap-2">
-							{view.reason === "permission_required" && status !== "denied" && onReview && (
-								<Button onClick={onReview} size="sm" type="button" variant="outline">
-									Review
-								</Button>
-							)}
-							{canResend && (
-								<Button onClick={onResend} size="sm" type="button" variant="secondary">
-									<RotateCcwIcon data-icon="inline-start" />
-									Resend
-								</Button>
-							)}
-						</div>
-					)}
 				</div>
+				{!compact && (
+					<div className="mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1">
+						<ReasonLine canResend={canResend} detail={view} status={status} />
+						{showReview && (
+							<Button onClick={onReview} size="xs" type="button" variant="outline">
+								Review
+							</Button>
+						)}
+						{showResend && (
+							<Button
+								onClick={onResend}
+								size="xs"
+								type="button"
+								variant={status === "approved" ? "default" : "secondary"}
+							>
+								<RotateCcwIcon data-icon="inline-start" />
+								Resend
+							</Button>
+						)}
+					</div>
+				)}
 			</div>
 			<div aria-hidden="true" className="col-start-2 row-start-1" />
 		</article>
 	);
 }
 
-function ReasonLine({ detail, status }: { detail: BlockedView; status: ApprovalStatus }) {
-	const base = "mt-2 text-xs text-muted-foreground";
+function ReasonLine({
+	canResend,
+	detail,
+	status,
+}: {
+	canResend: boolean;
+	detail: BlockedView;
+	status: ApprovalStatus;
+}) {
+	const base = "text-xs text-muted-foreground";
 	switch (detail.reason) {
 		case "permission_denied":
 			return <p className={base}>Contains {categoryNames(detail.categories)} your sharing policy doesn't allow.</p>;
 		case "permission_required": {
 			const names = detail.previews.length > 0 ? detail.previews.join(", ") : categoryNames(detail.categories);
-			return (
-				<p className={base}>
-					Needs approval to share {names}.{status === "pending" && " Waiting for approval."}
-					{status === "approved" && " Approved — resend to deliver."}
-					{status === "denied" && " Approval denied."}
-				</p>
-			);
+			if (status === "pending") return <p className={base}>Waiting for approval to share {names}.</p>;
+			if (status === "approved")
+				return <p className={base}>Approved — {canResend ? "resend to deliver." : "send it again to deliver."}</p>;
+			if (status === "denied") return <p className={base}>Approval to share {names} was denied.</p>;
+			return <p className={base}>Needs approval to share {names}.</p>;
 		}
 		case "policy_rejected":
 			return <p className={base}>Blocked by conversation policy{detail.detail ? `: ${detail.detail}` : "."}</p>;

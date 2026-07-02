@@ -25,6 +25,7 @@ import type {
 	ChatPresenceState,
 } from "@/components/agents/types";
 import {
+	activeBlockedKeys,
 	ChatBlockedMessage,
 	classifyRejection,
 	type LocalBlockedMessage,
@@ -701,10 +702,11 @@ function S2ChatRuntimeSection({
 				if (err instanceof ChatSendError) {
 					const rejection = classifyRejection(err);
 					if (rejection) {
-						// A structured rejection replaces the echo with a blocked item.
+						// A structured rejection replaces the echo with a blocked item. A resend that bounces
+						// again replaces its old blocked item (same clientMessageId) instead of stacking a twin.
 						setLocalPending((prev) => prev.filter((p) => p.clientMessageId !== clientMessageId));
 						setLocalBlocked((prev) => [
-							...prev,
+							...prev.filter((b) => b.clientMessageId !== clientMessageId),
 							{
 								localId: crypto.randomUUID(),
 								clientMessageId,
@@ -821,6 +823,8 @@ function ChatThread({
 			return item.timestamp - prev.timestamp > GROUP_WINDOW_MS;
 		});
 	}, [items]);
+	// Blocked items the sender already moved past (a newer attempt or delivered send exists) render compact.
+	const liveBlockedKeys = useMemo(() => activeBlockedKeys(items, currentUserId), [items, currentUserId]);
 
 	const virtualizer = useVirtualizer({
 		count: items.length,
@@ -881,10 +885,7 @@ function ChatThread({
 								const isFirstInGroup = groupStarts[virtualItem.index] ?? true;
 								return (
 									<div
-										className={cn(
-											"absolute top-0 left-0 w-full px-4",
-											isFirstInGroup ? "pt-4" : "pt-0.5",
-										)}
+										className={cn("absolute top-0 left-0 w-full px-4", isFirstInGroup ? "pt-4" : "pt-0.5")}
 										data-index={virtualItem.index}
 										key={virtualItem.key}
 										ref={virtualizer.measureElement}
@@ -912,6 +913,7 @@ function ChatThread({
 											/>
 										) : (
 											<ChatBlockedMessage
+												compact={!liveBlockedKeys.has(item.key)}
 												onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
 												onReview={onReview}
 												requests={permissionRequests}

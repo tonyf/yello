@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import type { ChatMessageRejection, ChatPermissionRequest } from "@/components/agents/types";
 import {
+	activeBlockedKeys,
 	ChatBlockedMessage,
 	classifyRejection,
 	type LocalBlockedMessage,
@@ -197,6 +198,13 @@ describe("mergeThreadItems", () => {
 		expect(items.map((i) => i.kind)).toEqual(["message"]);
 	});
 
+	test("drops a durable rejection once its send got through (approve → resend → delivered)", () => {
+		const delivered = message({ id: "client-1" });
+		const items = mergeThreadItems([delivered], [durableRejection({ clientMessageId: "client-1" })], []);
+
+		expect(items.map((i) => i.kind)).toEqual(["message"]);
+	});
+
 	test("drops a pending echo superseded by a blocked item or durable rejection", () => {
 		const blockedItems = mergeThreadItems(
 			[],
@@ -220,31 +228,46 @@ describe("ChatBlockedMessage", () => {
 	test("renders a durable blocked item with the label, redacted content, and category reason", () => {
 		renderWithTooltips(<ChatBlockedMessage requests={[]} view={toBlockedView(durableRejection())} />);
 
-		expect(screen.getByText("Blocked — not delivered")).toBeInTheDocument();
+		expect(screen.getByText("Not delivered")).toBeInTheDocument();
 		// The server's `[redacted email]` marker renders as an inline chip, not raw text.
 		expect(screen.getByText(/Reach me at/)).toHaveTextContent("Reach me at Email");
 		expect(screen.getByText(/Contains Email your sharing policy doesn't allow\./)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
 	});
 
-	test("a local permission_required item shows Review wiring and a working Resend", async () => {
+	test("a local item awaiting approval offers Review but holds Resend (it would only bounce again)", async () => {
 		const onReview = vi.fn();
-		const onResend = vi.fn();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		renderWithTooltips(
 			<ChatBlockedMessage
-				onResend={onResend}
+				onResend={vi.fn()}
 				onReview={onReview}
 				requests={[PENDING_REQUEST]}
 				view={toBlockedView(localBlocked())}
 			/>,
 		);
 
-		expect(screen.getByText(/Needs approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
-		expect(screen.getByText(/Waiting for approval/)).toBeInTheDocument();
+		expect(screen.getByText(/Waiting for approval to share t\*\*\*@example\.com/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /resend/i })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /review/i }));
 		expect(onReview).toHaveBeenCalledTimes(1);
+	});
+
+	test("an approved local item swaps Review for a working Resend", async () => {
+		const onResend = vi.fn();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		renderWithTooltips(
+			<ChatBlockedMessage
+				onResend={onResend}
+				onReview={vi.fn()}
+				requests={[{ ...PENDING_REQUEST, status: "approved" }]}
+				view={toBlockedView(localBlocked())}
+			/>,
+		);
+
+		expect(screen.getByText(/Approved — resend to deliver/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /review/i })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: /resend/i }));
 		expect(onResend).toHaveBeenCalledTimes(1);
@@ -263,9 +286,10 @@ describe("ChatBlockedMessage", () => {
 		expect(screen.getByRole("button", { name: /review/i })).toBeInTheDocument();
 	});
 
-	test("shows the approved hint once the referenced request is approved", () => {
+	test("compact mode keeps the label and content but drops the reason and actions", () => {
 		renderWithTooltips(
 			<ChatBlockedMessage
+				compact
 				onResend={vi.fn()}
 				onReview={vi.fn()}
 				requests={[{ ...PENDING_REQUEST, status: "approved" }]}
@@ -273,6 +297,52 @@ describe("ChatBlockedMessage", () => {
 			/>,
 		);
 
-		expect(screen.getByText(/Approved — resend to deliver/)).toBeInTheDocument();
+		expect(screen.getByText("Not delivered")).toBeInTheDocument();
+		expect(screen.getByText(/Reach me at/)).toBeInTheDocument();
+		expect(screen.queryByText(/Approved/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+});
+
+describe("activeBlockedKeys", () => {
+	const SENDER = "user-sender";
+
+	test("the newest blocked attempt is live; older ones from the same author are superseded", () => {
+		const older = localBlocked({
+			localId: "local-old",
+			clientMessageId: "c-old",
+			createdAt: "2026-06-01T00:00:01.000Z",
+		});
+		const newer = localBlocked({
+			localId: "local-new",
+			clientMessageId: "c-new",
+			createdAt: "2026-06-01T00:00:02.000Z",
+		});
+		const items = mergeThreadItems([], [], [older, newer]);
+
+		const active = activeBlockedKeys(items, SENDER);
+		expect(active.has("local-new")).toBe(true);
+		expect(active.has("local-old")).toBe(false);
+	});
+
+	test("a later delivered message from the same author supersedes the blocked attempt", () => {
+		// The "same PII approved on a later send" flow: the old rejection stays in history, compact.
+		const rejection = durableRejection({ createdAt: "2026-06-01T00:00:02.000Z" });
+		const delivered = message({ id: "m2", timestamp: Date.parse("2026-06-01T00:00:05.000Z") });
+		const items = mergeThreadItems([delivered], [rejection], []);
+
+		expect(activeBlockedKeys(items, SENDER).has("rej-1")).toBe(false);
+	});
+
+	test("a reply from the other participant does not supersede the sender's blocked attempt", () => {
+		const rejection = durableRejection({ createdAt: "2026-06-01T00:00:02.000Z" });
+		const reply = message({
+			id: "m2",
+			authorUserId: "user-recipient",
+			timestamp: Date.parse("2026-06-01T00:00:05.000Z"),
+		});
+		const items = mergeThreadItems([reply], [rejection], []);
+
+		expect(activeBlockedKeys(items, SENDER).has("rej-1")).toBe(true);
 	});
 });

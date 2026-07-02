@@ -123,6 +123,7 @@ vi.mock("@/db/schema", () => {
 			"contactUserId",
 			"category",
 			"valueHash",
+			"encryptedValue",
 			"grantedByUserId",
 			"createdAt",
 			"revokedAt",

@@ -1,0 +1,2 @@
+DROP INDEX "chatShareGrant_chat_agent_category_value_uidx";--> statement-breakpoint
+CREATE UNIQUE INDEX "chatShareGrant_chat_category_value_uidx" ON "chat_share_grant" USING btree ("chat_id","category","value_hash");

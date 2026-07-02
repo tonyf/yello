@@ -117,6 +117,26 @@ export async function hashShareValue(value: string): Promise<string> {
 		.join("");
 }
 
+export function normalizeShareValue(category: PiiCategory, value: string): string {
+	switch (category) {
+		case "email":
+			return value.trim().toLowerCase();
+		case "phone": {
+			const digits = value.replace(/\D/g, "");
+			return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+		}
+		case "ssn":
+		case "credit_card":
+			return value.replace(/\D/g, "");
+		case "api_key":
+			return value.trim();
+	}
+}
+
+export async function hashShareValueForCategory(category: PiiCategory, value: string): Promise<string> {
+	return hashShareValue(normalizeShareValue(category, value));
+}
+
 export async function getChatPolicy(chatId: string, senderUserId: string): Promise<ChatPolicy | null> {
 	const [row] = await db
 		.select({ policy: schema.chatPolicy.policy })
@@ -165,7 +185,15 @@ export type SendContext = {
 type AskSpan = {
 	category: PiiCategory;
 	preview: string;
+	value: string;
 	valueHash: string;
+};
+
+export type GrantedSpan = {
+	grantId: string;
+	category: PiiCategory;
+	value: string;
+	encryptedValueMissing: boolean;
 };
 
 /**
@@ -178,7 +206,7 @@ export async function resolvePiiShareDecision(input: {
 	chatPolicy: ChatPolicy | null;
 	contactPolicy: ContactPolicy | null;
 	sendContext: SendContext;
-}): Promise<{ redactCategories: PiiCategory[] }> {
+}): Promise<{ redactCategories: PiiCategory[]; grantedSpans: GrantedSpan[] }> {
 	const modes = resolveCategoryModes(input.chatPolicy, input.contactPolicy);
 	const redactCategories = PII_CATEGORIES.filter((category) => modes[category] === "redact");
 	const askCategories = PII_CATEGORIES.filter((category) => modes[category] === "ask");
@@ -186,7 +214,7 @@ export async function resolvePiiShareDecision(input: {
 
 	// Nothing requires a per-value decision: keep the cheap legacy path (no extra detection/db).
 	if (askCategories.length === 0 && denyCategories.length === 0) {
-		return { redactCategories };
+		return { redactCategories, grantedSpans: [] };
 	}
 
 	const spans = detectPiiSpans(input.content, [...askCategories, ...denyCategories]);
@@ -204,25 +232,43 @@ export async function resolvePiiShareDecision(input: {
 			.map(async (span) => ({
 				category: span.category,
 				preview: span.maskedPreview,
-				valueHash: await hashShareValue(span.value),
+				value: span.value,
+				valueHash: await hashShareValueForCategory(span.category, span.value),
 			})),
 	);
+
+	const grantedSpans: GrantedSpan[] = [];
 
 	if (askSpans.length > 0) {
 		const hashes = askSpans.map((span) => span.valueHash);
 
 		const grantRows = await db
-			.select({ category: schema.chatShareGrant.category, valueHash: schema.chatShareGrant.valueHash })
+			.select({
+				id: schema.chatShareGrant.id,
+				category: schema.chatShareGrant.category,
+				valueHash: schema.chatShareGrant.valueHash,
+				encryptedValue: schema.chatShareGrant.encryptedValue,
+			})
 			.from(schema.chatShareGrant)
 			.where(
 				and(
 					eq(schema.chatShareGrant.chatId, input.sendContext.chatId),
-					eq(schema.chatShareGrant.agentUserId, input.sendContext.agentUserId),
 					inArray(schema.chatShareGrant.valueHash, hashes),
 					isNull(schema.chatShareGrant.revokedAt),
 				),
 			);
-		const granted = new Set(grantRows.map((row) => `${row.category}:${row.valueHash}`));
+		const granted = new Map(grantRows.map((row) => [`${row.category}:${row.valueHash}`, row]));
+
+		for (const span of askSpans) {
+			const row = granted.get(`${span.category}:${span.valueHash}`);
+			if (!row) continue;
+			grantedSpans.push({
+				grantId: row.id,
+				category: row.category as PiiCategory,
+				value: span.value,
+				encryptedValueMissing: !row.encryptedValue,
+			});
+		}
 
 		const ungranted = askSpans.filter((span) => !granted.has(`${span.category}:${span.valueHash}`));
 
@@ -304,5 +350,5 @@ export async function resolvePiiShareDecision(input: {
 		throw new PermissionDeniedError([...deniedCategories]);
 	}
 
-	return { redactCategories };
+	return { redactCategories, grantedSpans };
 }

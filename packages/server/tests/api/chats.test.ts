@@ -202,6 +202,7 @@ vi.mock("@/db/schema", () => {
 			"contactUserId",
 			"category",
 			"valueHash",
+			"encryptedValue",
 			"revokedAt",
 		]),
 		chatPermissionRequest: makeTable("chatPermissionRequest", [

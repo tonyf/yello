@@ -1,6 +1,10 @@
+import { and, eq, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
 import { type ChatPolicy, resolvePiiShareDecision, type SendContext } from "@/lib/chat-permissions";
 import { sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 import { type ContactPolicy, getConversationInstructions } from "@/lib/contact-policy";
+import { encryptSecret } from "@/lib/secret-encryption";
 
 export type ConversationPolicyResult = {
 	sanitizedContent: string;
@@ -24,7 +28,7 @@ export async function applyOutboundConversationPolicy(
 ): Promise<ConversationPolicyResult> {
 	// Resolve per-category modes first: this may throw PermissionRequired/PermissionDeniedError,
 	// blocking the send before anything is appended.
-	const { redactCategories } = await resolvePiiShareDecision({
+	const { grantedSpans, redactCategories } = await resolvePiiShareDecision({
 		content,
 		chatPolicy: options.chatPolicy,
 		contactPolicy: options.contactPolicy,
@@ -32,19 +36,39 @@ export async function applyOutboundConversationPolicy(
 	});
 
 	const { sanitizedContent, redactionsApplied } = await sanitizeChatMessageContent(content, redactCategories);
+	let tokenizedContent = sanitizedContent;
+	const backfilledGrantIds = new Set<string>();
+
+	for (const span of grantedSpans) {
+		if (span.encryptedValueMissing && !backfilledGrantIds.has(span.grantId)) {
+			backfilledGrantIds.add(span.grantId);
+			await db
+				.update(schema.chatShareGrant)
+				.set({ encryptedValue: await encryptSecret(span.value) })
+				.where(
+					and(
+						eq(schema.chatShareGrant.id, span.grantId),
+						isNull(schema.chatShareGrant.revokedAt),
+						isNull(schema.chatShareGrant.encryptedValue),
+					),
+				);
+		}
+		tokenizedContent = tokenizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
+	}
+
 	const instructions = options.contactPolicy ? getConversationInstructions(options.contactPolicy) : null;
 
 	if (instructions) {
 		const decision = await reviewConversationInstructions({
 			instructions,
-			content: sanitizedContent,
+			content: tokenizedContent,
 		});
 		if (!decision.allow) {
 			throw new ConversationPolicyRejectedError(decision.reason ?? "Message violates conversation rules");
 		}
 	}
 
-	return { sanitizedContent, redactionsApplied };
+	return { sanitizedContent: tokenizedContent, redactionsApplied };
 }
 
 export class ConversationPolicyUnavailableError extends Error {

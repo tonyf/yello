@@ -18,6 +18,8 @@ Postgres stores chat metadata only. Message records live in S2 on a deterministi
 orgs/{organizationId}/chats/{chatId}
 ```
 
+Stored message `content` may contain approved PII reference tokens in the form `[[pii:<grantId>]]`. Clients resolve active tokens through `GET /api/chats/:chatId/permissions/reveals`; revoked grants return `null` values.
+
 User IDs are sorted lexicographically before storage so that `(A, B)` and `(B, A)` have consistent participant columns. The pair is not unique; the same two users can have multiple chat sessions.
 
 ---

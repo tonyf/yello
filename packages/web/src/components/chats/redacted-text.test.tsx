@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, test } from "vitest";
+import { ChatRevealsContext, type ChatRevealsContextValue } from "@/components/chats/chat-reveals-context";
 import { parseRedactedSegments, RedactedText } from "@/components/chats/redacted-text";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -8,6 +9,17 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 function renderWithTooltips(ui: ReactElement) {
 	return render(<TooltipProvider>{ui}</TooltipProvider>);
 }
+
+function renderWithReveals(ui: ReactElement, value: ChatRevealsContextValue) {
+	return render(
+		<TooltipProvider>
+			<ChatRevealsContext.Provider value={value}>{ui}</ChatRevealsContext.Provider>
+		</TooltipProvider>,
+	);
+}
+
+const GRANT_ID = "0b0e6f0a-6a52-4a3f-9df0-64a5b9f7f0d3";
+const UNKNOWN_GRANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
 describe("parseRedactedSegments", () => {
 	test("plain text passes through as a single segment", () => {
@@ -52,6 +64,21 @@ describe("parseRedactedSegments", () => {
 			{ kind: "text", text: "see [SHOUTING_1] and [redacted feelings]" },
 		]);
 	});
+
+	test("recognizes granted PII markers", () => {
+		const segments = parseRedactedSegments(`shared [[pii:${GRANT_ID}]] with permission`);
+		expect(segments).toEqual([
+			{ kind: "text", text: "shared " },
+			{ kind: "token", origin: "grant", grantId: GRANT_ID, raw: `[[pii:${GRANT_ID}]]` },
+			{ kind: "text", text: " with permission" },
+		]);
+	});
+
+	test("malformed granted PII markers stay plain text", () => {
+		expect(parseRedactedSegments(`bad [[pii:notauuid]] and [pii:${GRANT_ID}]`)).toEqual([
+			{ kind: "text", text: `bad [[pii:notauuid]] and [pii:${GRANT_ID}]` },
+		]);
+	});
 });
 
 describe("RedactedText", () => {
@@ -74,5 +101,54 @@ describe("RedactedText", () => {
 			</p>,
 		);
 		expect(screen.getByTestId("content").innerHTML).toBe("no secrets here");
+	});
+
+	test("renders active granted PII values inline", () => {
+		renderWithReveals(
+			<p data-testid="content">
+				<RedactedText text={`email [[pii:${GRANT_ID}]]`} />
+			</p>,
+			{
+				status: "ready",
+				byId: new Map([[GRANT_ID, { category: "email" as const, value: "tony@example.com" }]]),
+			},
+		);
+		const content = screen.getByTestId("content");
+		expect(content).toHaveTextContent("email tony@example.com");
+		expect(content.textContent).not.toContain("[[pii:");
+	});
+
+	test("renders revoked granted PII values with their category", () => {
+		renderWithReveals(
+			<p>
+				<RedactedText text={`email [[pii:${GRANT_ID}]]`} />
+			</p>,
+			{
+				status: "ready",
+				byId: new Map([[GRANT_ID, { category: "email" as const, value: null }]]),
+			},
+		);
+		expect(screen.getByText("Email revoked")).toBeInTheDocument();
+	});
+
+	test("renders unknown ready granted PII values as revoked", () => {
+		renderWithReveals(
+			<p>
+				<RedactedText text={`email [[pii:${UNKNOWN_GRANT_ID}]]`} />
+			</p>,
+			{ status: "ready", byId: new Map() },
+		);
+		expect(screen.getByText("Revoked")).toBeInTheDocument();
+	});
+
+	test("renders loading granted PII values without flashing revoked state", () => {
+		renderWithReveals(
+			<p>
+				<RedactedText text={`email [[pii:${GRANT_ID}]]`} />
+			</p>,
+			{ status: "loading", byId: new Map() },
+		);
+		expect(screen.getByText("Shared info")).toBeInTheDocument();
+		expect(screen.queryByText("Revoked")).not.toBeInTheDocument();
 	});
 });

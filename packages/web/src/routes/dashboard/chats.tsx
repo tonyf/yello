@@ -40,6 +40,7 @@ import {
 	ChatPermissionsDialog,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
+import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -758,20 +759,22 @@ function S2ChatRuntimeSection({
 	);
 
 	return (
-		<ChatThread
-			access={access}
-			canWrite={canWrite}
-			chat={chat}
-			currentUserId={currentUserId}
-			isSending={isSending}
-			items={items}
-			key={chat.id}
-			onResend={handleResend}
-			onRetryPending={handleRetryPending}
-			onReview={() => controller.setOpen(true)}
-			onSend={sendText}
-			permissionRequests={controller.permissions?.requests ?? []}
-		/>
+		<ChatRevealsProvider chatId={chat.id}>
+			<ChatThread
+				access={access}
+				canWrite={canWrite}
+				chat={chat}
+				currentUserId={currentUserId}
+				isSending={isSending}
+				items={items}
+				key={chat.id}
+				onResend={handleResend}
+				onRetryPending={handleRetryPending}
+				onReview={() => controller.setOpen(true)}
+				onSend={sendText}
+				permissionRequests={controller.permissions?.requests ?? []}
+			/>
+		</ChatRevealsProvider>
 	);
 }
 
@@ -881,10 +884,7 @@ function ChatThread({
 								const isFirstInGroup = groupStarts[virtualItem.index] ?? true;
 								return (
 									<div
-										className={cn(
-											"absolute top-0 left-0 w-full px-4",
-											isFirstInGroup ? "pt-4" : "pt-0.5",
-										)}
+										className={cn("absolute top-0 left-0 w-full px-4", isFirstInGroup ? "pt-4" : "pt-0.5")}
 										data-index={virtualItem.index}
 										key={virtualItem.key}
 										ref={virtualizer.measureElement}

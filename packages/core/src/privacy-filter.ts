@@ -21,18 +21,17 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import type { PiiCategory, PiiModes } from "./pii-patterns";
 import {
-	CATEGORY_PATTERNS,
-	DEFAULT_PII_MODES,
-	globalPiiPattern,
-	isLikelyCreditCard,
-	type PiiCategory,
-	type PiiMode,
-	type PiiModes,
-	REDACTION_LABELS,
-} from "./pii-patterns";
+	applyResolvedRedactionSpans,
+	collectRegexRedactionSpans,
+	type GuardedText,
+	type RedactionSpan,
+} from "./pii-redaction";
 
 export type { PiiCategory, PiiMode, PiiModes } from "./pii-patterns";
+export type { GuardedText, RedactionSpan } from "./pii-redaction";
+export { applyRegexRedactions, collectRegexRedactionSpans } from "./pii-redaction";
 
 /**
  * Model NER categories owned by each Yello PII category, pinned to the
@@ -188,68 +187,6 @@ export function redactModeModelLabels(modes: PiiModes | undefined): Map<string, 
 	return labels;
 }
 
-export type GuardedText = {
-	text: string;
-	/** True when at least one span was replaced. */
-	redacted: boolean;
-};
-
-function redactModeCategories(modes: PiiModes | undefined): PiiCategory[] {
-	if (!modes) return [];
-	return (Object.keys(DEFAULT_PII_MODES) as PiiCategory[]).filter((category) => modes[category] === "redact");
-}
-
-/** The model fragments values into adjacent spans; merge same-category spans
- * split by a short gap that contains no whitespace (fragments of one value). */
-const MERGE_GAP_MAX_BYTES = 16;
-
-type ResolvedSpan = { category: PiiCategory; start: number; end: number; source?: "model" | "regex" };
-
-function mergeFragmentedSpans(bytes: Uint8Array, decoder: TextDecoder, spans: readonly ResolvedSpan[]): ResolvedSpan[] {
-	const merged: ResolvedSpan[] = [];
-	for (const span of spans) {
-		const last = merged[merged.length - 1];
-		if (last && last.category === span.category && last.source === span.source && span.start >= last.end) {
-			const gap = decoder.decode(bytes.subarray(last.end, span.start));
-			if (span.start - last.end <= MERGE_GAP_MAX_BYTES && !/\s/.test(gap)) {
-				last.end = span.end;
-				continue;
-			}
-		}
-		merged.push({ ...span });
-	}
-	return merged;
-}
-
-function applyResolvedSpans(text: string, spans: readonly ResolvedSpan[], modes?: PiiModes): GuardedText {
-	const relevant = [...spans].sort((a, b) => a.start - b.start || b.end - a.end);
-	if (relevant.length === 0) return { text, redacted: false };
-
-	const bytes = new TextEncoder().encode(text);
-	const decoder = new TextDecoder();
-	const keepCategories = (Object.keys(CATEGORY_PATTERNS) as PiiCategory[]).filter((category) => {
-		const mode: PiiMode | undefined = modes?.[category];
-		return mode !== undefined && mode !== "redact";
-	});
-
-	const out: string[] = [];
-	let cursor = 0;
-	let redacted = false;
-
-	for (const span of mergeFragmentedSpans(bytes, decoder, relevant)) {
-		if (span.start < cursor || span.end <= span.start || span.end > bytes.length) continue;
-		const spanText = decoder.decode(bytes.subarray(span.start, span.end));
-		if (keepCategories.some((category) => textMatchesCategoryPattern(category, spanText))) continue;
-		out.push(decoder.decode(bytes.subarray(cursor, span.start)));
-		out.push(REDACTION_LABELS[span.category]);
-		cursor = span.end;
-		redacted = true;
-	}
-
-	out.push(decoder.decode(bytes.subarray(cursor)));
-	return { text: out.join(""), redacted };
-}
-
 /**
  * Replace matching-category spans with placeholders. Span offsets are UTF-8
  * byte offsets (the daemon's contract), so splicing happens on bytes. Spans
@@ -266,44 +203,7 @@ export function applyRedactionSpans(
 		const category = labelToCategory.get(span.category);
 		return category ? [{ category, start: span.start, end: span.end, source: "model" as const }] : [];
 	});
-	return applyResolvedSpans(text, relevant, modes);
-}
-
-function textMatchesCategoryPattern(category: PiiCategory, text: string): boolean {
-	for (const match of text.matchAll(globalPiiPattern(category))) {
-		if (category === "credit_card" && !isLikelyCreditCard(match[0])) continue;
-		return true;
-	}
-	return false;
-}
-
-/**
- * Server-equivalent regex redaction for the requested redact-mode categories.
- * Runs after the model stage to catch structured values the model misses
- * (notably API keys, which have no model label).
- */
-export function applyRegexRedactions(text: string, modes: PiiModes | undefined): GuardedText {
-	return applyResolvedSpans(text, collectRegexRedactionSpans(text, modes), modes);
-}
-
-function collectRegexRedactionSpans(text: string, modes: PiiModes | undefined): ResolvedSpan[] {
-	const encoder = new TextEncoder();
-	const byteOffset = (index: number) => encoder.encode(text.slice(0, index)).length;
-	const spans: ResolvedSpan[] = [];
-	for (const category of redactModeCategories(modes)) {
-		for (const match of text.matchAll(globalPiiPattern(category))) {
-			const value = match[0];
-			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
-			const startIndex = match.index ?? 0;
-			spans.push({
-				category,
-				start: byteOffset(startIndex),
-				end: byteOffset(startIndex + value.length),
-				source: "regex",
-			});
-		}
-	}
-	return spans;
+	return applyResolvedRedactionSpans(text, relevant, modes);
 }
 
 /**
@@ -365,7 +265,7 @@ export async function redactOutboundText(
 ): Promise<GuardedText> {
 	if (text.length === 0) return { text, redacted: false };
 	const labelToCategory = redactModeModelLabels(modes);
-	let modelSpans: ResolvedSpan[] = [];
+	let modelSpans: RedactionSpan[] = [];
 	if (options.modelEnabled !== false && labelToCategory.size > 0) {
 		try {
 			const encoder = new TextEncoder();
@@ -390,7 +290,7 @@ export async function redactOutboundText(
 			modelSpans = [];
 		}
 	}
-	return applyResolvedSpans(text, [...collectRegexRedactionSpans(text, modes), ...modelSpans], modes);
+	return applyResolvedRedactionSpans(text, [...collectRegexRedactionSpans(text, modes), ...modelSpans], modes);
 }
 
 export type ChatPermissionsSource = {

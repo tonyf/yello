@@ -91,6 +91,37 @@ describe("ChatPiiGuards.protect", () => {
 		expect(result.text).toBe("reach me at tony@example.com");
 	});
 
+	it("passes ask-mode deterministic values through so server-side grants still see them", async () => {
+		const load = vi.fn();
+		const guards = new ChatPiiGuards(load);
+		const result = await guards.protect("chat-1", { secret: "ask" }, "password: hunter2hunter2");
+		expect(result).toEqual({ text: "password: hunter2hunter2", redacted: false });
+		expect(load).not.toHaveBeenCalled();
+	});
+
+	it("redacts label-less secrets with regex without loading rampart", async () => {
+		const load = vi.fn();
+		const guards = new ChatPiiGuards(load);
+		const result = await guards.protect("chat-1", { secret: "redact" }, "use password: hunter2hunter2");
+		expect(result).toEqual({ text: "use [redacted secret]", redacted: true });
+		expect(load).not.toHaveBeenCalled();
+	});
+
+	it("redacts date and api key values with regex without loading rampart", async () => {
+		const load = vi.fn();
+		const guards = new ChatPiiGuards(load);
+		const result = await guards.protect(
+			"chat-1",
+			{ date: "redact", api_key: "redact" },
+			"due 2026-07-02 with key yl_abcdefghijklmnop",
+		);
+		expect(result).toEqual({
+			text: "due [redacted date] with key [redacted api key]",
+			redacted: true,
+		});
+		expect(load).not.toHaveBeenCalled();
+	});
+
 	it("passes text through untouched when no policy is visible", async () => {
 		const load = vi.fn();
 		const guards = new ChatPiiGuards(load);
@@ -99,14 +130,21 @@ describe("ChatPiiGuards.protect", () => {
 		expect(load).not.toHaveBeenCalled();
 	});
 
-	it("fails open and retries the loader after a guard failure", async () => {
+	it("falls back to regex and retries the loader after a guard failure", async () => {
 		const broken = { protect: () => Promise.reject(new Error("boom")) } as unknown as ChatGuard;
 		const load = vi.fn().mockResolvedValue(broken);
 		const guards = new ChatPiiGuards(load);
-		const result = await guards.protect("chat-1", ALL_REDACT, "reach me at tony@example.com");
-		expect(result).toEqual({ text: "reach me at tony@example.com", redacted: false });
+		const result = await guards.protect(
+			"chat-1",
+			{ email: "redact", secret: "redact" },
+			"reach me at tony@example.com password: hunter2hunter2",
+		);
+		expect(result).toEqual({
+			text: "reach me at [redacted email] [redacted secret]",
+			redacted: true,
+		});
 
-		await guards.protect("chat-1", ALL_REDACT, "hello");
+		await guards.protect("chat-1", { email: "redact", secret: "redact" }, "hello");
 		expect(load).toHaveBeenCalledTimes(2);
 	});
 });

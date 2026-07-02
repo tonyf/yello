@@ -17,6 +17,7 @@
  * says to redact.
  */
 import { type ChatGuard, createGuard, type PiiLabel } from "@nationaldesignstudio/rampart";
+import { applyRegexRedactions } from "@yellobook/core/pii-redaction";
 import type { PiiCategory, PiiMode } from "@/components/agents/types";
 
 /**
@@ -101,6 +102,11 @@ export type ProtectedMessage = {
 	redacted: boolean;
 };
 
+function withRegexFallback(text: string, modes: PiiModes | undefined, alreadyRedacted = false): ProtectedMessage {
+	const regex = applyRegexRedactions(text, modes);
+	return { text: regex.text, redacted: alreadyRedacted || regex.redacted };
+}
+
 /**
  * Per-chat guard cache. Each chat keeps one rampart session table so repeated
  * values map to stable placeholders; the guard is rebuilt when the chat's
@@ -114,8 +120,8 @@ export class ChatPiiGuards {
 		this.load = load;
 	}
 
-	/** Resolve (or start loading) the guard for a chat. `null` when the policy
-	 * asks for no on-device redaction — callers then send the text untouched. */
+	/** Resolve (or start loading) the Rampart guard for a chat. `null` means no
+	 * Rampart labels are needed; callers still run deterministic regex fallback. */
 	get(chatId: string, modes: PiiModes | undefined): Promise<ChatGuard> | null {
 		const redactLabels = clientRedactLabels(modes);
 		if (redactLabels.length === 0) {
@@ -131,19 +137,18 @@ export class ChatPiiGuards {
 	}
 
 	/**
-	 * Redact `content` for sending. Fails open: on any guard error the original
-	 * text is returned, because the server sanitizer still redacts these
-	 * categories — on-device redaction is defense in depth, not the enforcer.
+	 * Redact `content` for sending. Rampart/model errors fail open into the
+	 * deterministic regex fallback; the server sanitizer remains the enforcer.
 	 */
 	async protect(chatId: string, modes: PiiModes | undefined, content: string): Promise<ProtectedMessage> {
 		const guard = this.get(chatId, modes);
-		if (!guard) return { text: content, redacted: false };
+		if (!guard) return withRegexFallback(content, modes);
 		try {
 			const result = await (await guard).protect(content);
-			return { text: result.text, redacted: result.placeholders.length > 0 };
+			return withRegexFallback(result.text, modes, result.placeholders.length > 0);
 		} catch {
 			this.entries.delete(chatId);
-			return { text: content, redacted: false };
+			return withRegexFallback(content, modes);
 		}
 	}
 }

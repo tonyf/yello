@@ -1,11 +1,11 @@
 export * from "./api";
 export * from "./chat-offsets";
 export * from "./pii-patterns";
+export * from "./pii-redaction";
 export * from "./pii-reveals";
 export type {
 	ChatPermissionsSource,
 	GuardedChatMessage,
-	GuardedText,
 	PrivacyFilterAssets,
 	PrivacyFilterDaemonState,
 	PrivacyFilterSpan,
@@ -16,7 +16,6 @@ export type {
 } from "./privacy-filter";
 export {
 	applyRedactionSpans,
-	applyRegexRedactions,
 	chunkTextForDetection,
 	daemonCommandMatchesState,
 	getPrivacyFilterStatus,

@@ -37,7 +37,7 @@ Outbound messages should pass through policy before storage or hosted delivery:
 - Reject messages that become empty after sanitization.
 - Keep raw private identity material out of chat content, logs, and docs examples.
 
-On-device redaction (defense in depth; the server sanitizer remains the enforcer):
+On-device redaction (defense in depth; the server sanitizer remains the enforcer — the normative semantics for categories, modes, the span pipeline, and the daemon contract are in the [PII Redaction Spec](./pii-redaction-spec.md)):
 
 - The web app redacts `redact`-mode PII in the browser before send (rampart, `packages/web/src/lib/pii-guard.ts`).
 - The CLI and TUI run local redaction in two stages: the `privacy-filter-serve` ML service first, reached as HTTP over a Unix domain socket, then deterministic regexes that mirror the server sanitizer for structured values. The ML service is a per-user daemon managed with `yello privacy-filter start|stop|status|redact|install` and from the TUI command palette; state and logs live under `~/.config/yello/privacy-filter/`, model assets under `~/.cache/privacy-filter/`.

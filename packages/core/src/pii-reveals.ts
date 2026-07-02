@@ -9,6 +9,12 @@ export const PII_CATEGORY_LABELS: Record<string, string> = {
 	ssn: "SSN",
 	credit_card: "card",
 	api_key: "API key",
+	person: "person",
+	address: "address",
+	date: "date",
+	url: "URL",
+	account_number: "account number",
+	secret: "secret",
 };
 
 export type PiiRevealDecorators = {

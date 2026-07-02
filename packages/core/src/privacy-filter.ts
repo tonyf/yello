@@ -17,31 +17,58 @@
  * State (pidfile) and logs live under `<config>/privacy-filter/`.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
-export type PiiCategory = "email" | "phone" | "ssn" | "credit_card" | "api_key";
+export type PiiCategory =
+	| "email"
+	| "phone"
+	| "ssn"
+	| "credit_card"
+	| "api_key"
+	| "person"
+	| "address"
+	| "date"
+	| "url"
+	| "account_number"
+	| "secret";
 export type PiiMode = "allow" | "ask" | "deny" | "redact";
 export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
 
 /**
- * Model NER categories owned by each Yello PII category. The model has no
- * exact ssn/credit-card classes, so the closest identifier families stand in;
- * `api_key` has no model class at all (the server regex still covers it).
- * Unmapped model classes (names, URLs, addresses, …) are never redacted:
- * Yello is a messaging app, and the chat policy only speaks these categories.
+ * Model NER categories owned by each Yello PII category. Includes the legacy
+ * Rampart-style labels used by earlier local guards and the OpenAI Privacy
+ * Filter taxonomy (`private_email`, `account_number`, `secret`, ...).
  */
 const CATEGORY_MODEL_LABELS: Record<PiiCategory, readonly string[]> = {
-	email: ["EMAIL"],
-	phone: ["PHONE"],
+	email: ["EMAIL", "private_email"],
+	phone: ["PHONE", "private_phone"],
 	ssn: ["TAX_ID", "GOVERNMENT_ID"],
-	credit_card: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
-	api_key: [],
+	credit_card: ["CREDIT_CARD"],
+	api_key: ["secret"],
+	person: ["GIVEN_NAME", "SURNAME", "private_person"],
+	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE", "private_address"],
+	date: ["private_date"],
+	url: ["URL", "private_url"],
+	account_number: ["BANK_ACCOUNT", "ROUTING_NUMBER", "account_number"],
+	secret: ["secret"],
 };
 
-const PII_CATEGORIES: readonly PiiCategory[] = ["email", "phone", "ssn", "credit_card", "api_key"];
+const PII_CATEGORIES: readonly PiiCategory[] = [
+	"email",
+	"phone",
+	"ssn",
+	"credit_card",
+	"api_key",
+	"person",
+	"address",
+	"date",
+	"url",
+	"account_number",
+	"secret",
+];
 
 /** Same placeholders the server sanitizer writes, so recipients see one format. */
 export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
@@ -50,6 +77,12 @@ export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
 	ssn: "[redacted ssn]",
 	credit_card: "[redacted card]",
 	api_key: "[redacted api key]",
+	person: "[redacted person]",
+	address: "[redacted address]",
+	date: "[redacted date]",
+	url: "[redacted url]",
+	account_number: "[redacted account number]",
+	secret: "[redacted secret]",
 };
 
 /**
@@ -60,12 +93,13 @@ export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
  * server needs for the YELLO-58 grant/deny flow. A span whose text matches a
  * non-redact-mode category's pattern is therefore left for the server.
  */
-const SERVER_CATEGORY_PATTERNS: Record<PiiCategory, RegExp> = {
+const SERVER_CATEGORY_PATTERNS: Partial<Record<PiiCategory, RegExp>> = {
 	email: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
 	phone: /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/,
 	ssn: /\b\d{3}-?\d{2}-?\d{4}\b/,
 	credit_card: /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/,
 	api_key: /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/,
+	url: /\bhttps?:\/\/[^\s<>"']+/i,
 };
 
 /** The model rejects inputs over 512 tokens; chunk well under that. */
@@ -100,7 +134,7 @@ export function privacyFilterModelCacheDir() {
 export const PRIVACY_FILTER_MODEL_FILE = "model_q4.onnx";
 export const PRIVACY_FILTER_TOKENIZER_FILE = "tokenizer.json";
 export const PRIVACY_FILTER_BIN_ENV = "YELLO_PRIVACY_FILTER_BIN";
-export const PRIVACY_FILTER_REPO_URL = "https://github.com/tonyf/privacy-filter.git";
+export const PRIVACY_FILTER_REPO_ENV = "YELLO_PRIVACY_FILTER_REPO";
 
 export type PrivacyFilterSpan = {
 	category: string;
@@ -111,6 +145,25 @@ export type PrivacyFilterSpan = {
 	end_token: number;
 	score: number;
 };
+
+type RawPrivacyFilterSpan = Partial<PrivacyFilterSpan> & {
+	label?: unknown;
+	entity_group?: unknown;
+};
+
+function normalizePrivacyFilterSpan(value: RawPrivacyFilterSpan): PrivacyFilterSpan | null {
+	const category = value.category ?? value.label ?? value.entity_group;
+	if (typeof category !== "string") return null;
+	if (typeof value.start !== "number" || typeof value.end !== "number") return null;
+	return {
+		category,
+		start: value.start,
+		end: value.end,
+		start_token: typeof value.start_token === "number" ? value.start_token : 0,
+		end_token: typeof value.end_token === "number" ? value.end_token : 0,
+		score: typeof value.score === "number" ? value.score : 1,
+	};
+}
 
 /**
  * HTTP-over-UDS client for privacy-filter-serve. The URL host is a
@@ -153,8 +206,11 @@ export class PrivacyFilterClient {
 			timeoutMs,
 		);
 		if (!res.ok) throw new Error(`privacy-filter /detect failed: HTTP ${res.status}`);
-		const body = (await res.json()) as { spans?: PrivacyFilterSpan[] };
-		return body.spans ?? [];
+		const body = (await res.json()) as { spans?: RawPrivacyFilterSpan[]; detected_spans?: RawPrivacyFilterSpan[] };
+		return (body.spans ?? body.detected_spans ?? []).flatMap((span) => {
+			const normalized = normalizePrivacyFilterSpan(span);
+			return normalized ? [normalized] : [];
+		});
 	}
 
 	async redact(text: string, timeoutMs = 10_000): Promise<{ redacted: string; spans: PrivacyFilterSpan[] }> {
@@ -181,6 +237,10 @@ export function redactModeModelLabels(modes: PiiModes | undefined): Map<string, 
 		for (const label of CATEGORY_MODEL_LABELS[category]) labels.set(label, category);
 	}
 	return labels;
+}
+
+function normalizeModelLabel(label: string): string {
+	return label.replace(/^[BIES]-/, "");
 }
 
 export type GuardedText = {
@@ -230,7 +290,7 @@ export function applyRedactionSpans(
 ): GuardedText {
 	const relevant = spans
 		.flatMap((span) => {
-			const category = labelToCategory.get(span.category);
+			const category = labelToCategory.get(normalizeModelLabel(span.category));
 			return category ? [{ category, start: span.start, end: span.end }] : [];
 		})
 		.sort((a, b) => a.start - b.start);
@@ -296,7 +356,9 @@ function isLikelyCreditCard(candidate: string) {
 export function applyRegexRedactions(text: string, modes: PiiModes | undefined): GuardedText {
 	let redactedText = text;
 	for (const category of redactModeCategories(modes)) {
-		const pattern = globalPattern(SERVER_CATEGORY_PATTERNS[category]);
+		const categoryPattern = SERVER_CATEGORY_PATTERNS[category];
+		if (!categoryPattern) continue;
+		const pattern = globalPattern(categoryPattern);
 		if (category === "credit_card") {
 			redactedText = redactedText.replace(pattern, (candidate) =>
 				isLikelyCreditCard(candidate) ? LOCAL_REDACTION_LABELS.credit_card : candidate,
@@ -480,6 +542,24 @@ export function processAlive(pid: number): boolean {
 	}
 }
 
+function processCommand(pid: number): string | null {
+	const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+	if (result.status !== 0) return null;
+	const command = result.stdout.trim();
+	return command || null;
+}
+
+export function daemonCommandMatchesState(state: PrivacyFilterDaemonState, command: string | null): boolean {
+	if (!command) return false;
+	const invoked = basename(command.trim().split(/\s+/)[0] ?? "");
+	const expected = basename(state.binary || "privacy-filter-serve");
+	return invoked === expected && command.includes(state.socketPath);
+}
+
+function daemonStateMatchesProcess(state: PrivacyFilterDaemonState): boolean {
+	return processAlive(state.pid) && daemonCommandMatchesState(state, processCommand(state.pid));
+}
+
 /** Locate privacy-filter-serve: env override → PATH → ~/.cargo/bin. */
 export function resolvePrivacyFilterBinary(): string | null {
 	const fromEnv = process.env[PRIVACY_FILTER_BIN_ENV];
@@ -517,6 +597,7 @@ export type PrivacyFilterStatus = {
 	healthy: boolean;
 	pid: number | null;
 	pidAlive: boolean;
+	pidMatchesState: boolean;
 	socketPath: string;
 	binary: string | null;
 	assets: PrivacyFilterAssets;
@@ -527,10 +608,12 @@ export type PrivacyFilterStatus = {
 export async function getPrivacyFilterStatus(client = new PrivacyFilterClient()): Promise<PrivacyFilterStatus> {
 	const state = readDaemonState();
 	const pidAlive = state ? processAlive(state.pid) : false;
+	const pidMatchesState = state ? daemonCommandMatchesState(state, processCommand(state.pid)) : false;
 	return {
 		healthy: await client.health(),
 		pid: state?.pid ?? null,
 		pidAlive,
+		pidMatchesState,
 		socketPath: client.socketPath,
 		binary: resolvePrivacyFilterBinary(),
 		assets: privacyFilterModelAssets(),
@@ -582,16 +665,20 @@ export async function startPrivacyFilterDaemon(
 
 	const existing = readDaemonState();
 	if (existing && processAlive(existing.pid)) {
-		const healthy = (await client.health()) || (await waitForHealth(client, timeoutMs, () => false));
-		if (healthy) {
-			return { started: false, alreadyRunning: true, pid: existing.pid, socketPath, logFile };
+		if (!daemonStateMatchesProcess(existing)) {
+			clearDaemonArtifacts();
+		} else {
+			const healthy = (await client.health()) || (await waitForHealth(client, timeoutMs, () => false));
+			if (healthy) {
+				return { started: false, alreadyRunning: true, pid: existing.pid, socketPath, logFile };
+			}
+			throw new Error(
+				`privacy-filter daemon (pid ${existing.pid}) is running but not responding on ${socketPath}. ` +
+					`Try \`yello privacy-filter stop\` and start again.`,
+			);
 		}
-		throw new Error(
-			`privacy-filter daemon (pid ${existing.pid}) is running but not responding on ${socketPath}. ` +
-				`Try \`yello privacy-filter stop\` and start again.`,
-		);
 	}
-	clearDaemonArtifacts();
+	if (!existing || !processAlive(existing.pid)) clearDaemonArtifacts();
 
 	if (Buffer.byteLength(socketPath, "utf-8") > 100) {
 		throw new Error(
@@ -696,6 +783,10 @@ export async function stopPrivacyFilterDaemon(): Promise<StopPrivacyFilterResult
 	if (!state || !processAlive(state.pid)) {
 		clearDaemonArtifacts();
 		return { stopped: false, wasRunning: false, pid: state?.pid ?? null };
+	}
+	if (!daemonStateMatchesProcess(state)) {
+		clearDaemonArtifacts();
+		return { stopped: false, wasRunning: false, pid: state.pid };
 	}
 
 	process.kill(state.pid, "SIGTERM");

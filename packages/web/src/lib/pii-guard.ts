@@ -13,16 +13,15 @@
  *   server must see it to honor grants (`ask` hashes the value), pass allowed
  *   values verbatim, or block the send (`deny`). Redacting client-side would
  *   silently change those semantics.
- * Every other rampart label (names, URLs, addresses, …) is kept: Yello is a
- * messaging app, not an LLM proxy, so we only redact what the chat policy says
- * to redact.
+ * Every other rampart label is kept: Yello only redacts what the chat policy
+ * says to redact.
  */
 import { type ChatGuard, createGuard, type PiiLabel } from "@nationaldesignstudio/rampart";
 import type { PiiCategory, PiiMode } from "@/components/agents/types";
 
 /**
- * Rampart labels owned by each Yello PII category. `api_key` has no rampart
- * class; the server regex still covers it, so its redact mode stays server-side.
+ * Rampart labels owned by each Yello PII category. Some expanded backend
+ * categories have no Rampart class and stay server/CLI-model-only.
  */
 const CATEGORY_LABELS: Record<PiiCategory, readonly PiiLabel[]> = {
 	email: ["EMAIL"],
@@ -30,6 +29,12 @@ const CATEGORY_LABELS: Record<PiiCategory, readonly PiiLabel[]> = {
 	ssn: ["SSN"],
 	credit_card: ["CREDIT_CARD"],
 	api_key: [],
+	person: ["GIVEN_NAME", "SURNAME"],
+	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE"],
+	date: [],
+	url: ["URL"],
+	account_number: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
+	secret: [],
 };
 
 /** Exhaustive over rampart's label union — a compile error here means rampart

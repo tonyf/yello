@@ -6,8 +6,10 @@ import {
 	applyRegexRedactions,
 	applyRedactionSpans,
 	chunkTextForDetection,
+	daemonCommandMatchesState,
 	guardChatMessage,
 	PrivacyFilterClient,
+	type PrivacyFilterDaemonState,
 	type PrivacyFilterSpan,
 	redactModeModelLabels,
 	redactOutboundText,
@@ -28,20 +30,45 @@ const REDACT_ALL = {
 describe("redactModeModelLabels", () => {
 	test("maps only redact-mode categories to model labels", () => {
 		const labels = redactModeModelLabels({ email: "redact", phone: "allow", ssn: "ask", credit_card: "deny" });
-		expect([...labels.entries()]).toEqual([["EMAIL", "email"]]);
+		expect(labels.get("EMAIL")).toBe("email");
+		expect(labels.get("private_email")).toBe("email");
+		expect(labels.has("PHONE")).toBe(false);
 	});
 
-	test("ssn and credit_card fan out to identifier families", () => {
-		const labels = redactModeModelLabels({ ssn: "redact", credit_card: "redact" });
+	test("identifier families map to their explicit categories", () => {
+		const labels = redactModeModelLabels({ ssn: "redact", credit_card: "redact", account_number: "redact" });
 		expect(labels.get("TAX_ID")).toBe("ssn");
 		expect(labels.get("GOVERNMENT_ID")).toBe("ssn");
-		expect(labels.get("BANK_ACCOUNT")).toBe("credit_card");
-		expect(labels.get("ROUTING_NUMBER")).toBe("credit_card");
+		expect(labels.get("CREDIT_CARD")).toBe("credit_card");
+		expect(labels.get("BANK_ACCOUNT")).toBe("account_number");
+		expect(labels.get("ROUTING_NUMBER")).toBe("account_number");
 	});
 
-	test("api_key has no model labels; undefined modes map to nothing", () => {
-		expect(redactModeModelLabels({ api_key: "redact" }).size).toBe(0);
+	test("OpenAI account and secret labels map into the expanded taxonomy", () => {
+		const labels = redactModeModelLabels({ account_number: "redact", secret: "redact", api_key: "redact" });
+		expect(labels.get("account_number")).toBe("account_number");
+		expect(labels.get("secret")).toBe("secret");
 		expect(redactModeModelLabels(undefined).size).toBe(0);
+	});
+});
+
+describe("daemon state ownership", () => {
+	const state: PrivacyFilterDaemonState = {
+		version: 1,
+		pid: 123,
+		socketPath: "/tmp/yello-pf.sock",
+		binary: "/opt/bin/privacy-filter-serve",
+		startedAt: "2026-07-02T00:00:00.000Z",
+	};
+
+	test("matches only the recorded binary and socket path", () => {
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket /tmp/yello-pf.sock")).toBe(
+			true,
+		);
+		expect(daemonCommandMatchesState(state, "/usr/bin/sleep 1000")).toBe(false);
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket /tmp/other.sock")).toBe(
+			false,
+		);
 	});
 });
 
@@ -63,6 +90,12 @@ describe("applyRedactionSpans", () => {
 		const text = "héllo → a@b.co!";
 		const result = applyRedactionSpans(text, [span("EMAIL", 11, 17)], redactModeModelLabels(REDACT_ALL));
 		expect(result.text).toBe("héllo → [redacted email]!");
+	});
+
+	test("normalizes BIOES-prefixed OpenAI labels before matching", () => {
+		const text = "mail me at a@b.co today";
+		const result = applyRedactionSpans(text, [span("B-private_email", 11, 17)], redactModeModelLabels(REDACT_ALL));
+		expect(result.text).toBe("mail me at [redacted email] today");
 	});
 
 	test("skips overlapping and out-of-range spans", () => {
@@ -171,13 +204,13 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 				if (text.includes("boom")) return new Response("internal server error", { status: 500 });
 				const bytes = new TextEncoder().encode(text);
 				const needle = new TextEncoder().encode("a@b.co");
-				const spans: PrivacyFilterSpan[] = [];
+				const spans: Array<PrivacyFilterSpan | { label: string; start: number; end: number; score: number }> = [];
 				for (let i = 0; i + needle.length <= bytes.length; i++) {
 					if (needle.every((b, j) => bytes[i + j] === b)) {
-						spans.push(span("EMAIL", i, i + needle.length));
+						spans.push({ label: "private_email", start: i, end: i + needle.length, score: 0.99 });
 					}
 				}
-				return Response.json({ spans });
+				return Response.json({ detected_spans: spans });
 			}
 			return new Response("not found", { status: 404 });
 		},

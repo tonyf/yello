@@ -129,8 +129,14 @@ export function normalizeShareValue(category: PiiCategory, value: string): strin
 		}
 		case "ssn":
 		case "credit_card":
+		case "account_number":
 			return value.replace(/\D/g, "");
 		case "api_key":
+		case "secret":
+		case "person":
+		case "address":
+		case "date":
+		case "url":
 			return value.trim();
 	}
 }

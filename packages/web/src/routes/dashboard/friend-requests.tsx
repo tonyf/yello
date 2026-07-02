@@ -52,6 +52,12 @@ const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
 	{ value: "ssn", label: "SSN" },
 	{ value: "credit_card", label: "Credit card" },
 	{ value: "api_key", label: "API key" },
+	{ value: "person", label: "Person" },
+	{ value: "address", label: "Address" },
+	{ value: "date", label: "Date" },
+	{ value: "url", label: "URL" },
+	{ value: "account_number", label: "Account number" },
+	{ value: "secret", label: "Secret" },
 ];
 
 function FriendRequestsPage() {

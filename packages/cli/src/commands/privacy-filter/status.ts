@@ -29,7 +29,12 @@ const statusCommand = defineCommand({
 				],
 			];
 			if (status.pid !== null) {
-				rows.splice(1, 0, ["PID", `${status.pid}${status.pidAlive ? "" : " (dead — stale state)"}`]);
+				const suffix = !status.pidAlive
+					? " (dead — stale state)"
+					: status.pidMatchesState
+						? ""
+						: " (does not match state)";
+				rows.splice(1, 0, ["PID", `${status.pid}${suffix}`]);
 			}
 			if (status.startedAt) rows.push(["Started", status.startedAt]);
 			rows.push(["Logs", status.logFile]);

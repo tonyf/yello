@@ -1,6 +1,7 @@
 import * as v from "valibot";
+import { PII_CATEGORIES } from "@/lib/contact-policy";
 
-const PiiCategory = v.picklist(["email", "ssn", "phone", "credit_card", "api_key"]);
+const PiiCategory = v.picklist(PII_CATEGORIES);
 const PiiMode = v.picklist(["allow", "ask", "deny", "redact"]);
 
 export const ChatPermissionsParams = v.object({

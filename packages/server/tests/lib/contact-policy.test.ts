@@ -4,6 +4,7 @@ import {
 	getConversationInstructions,
 	getPiiRedactionCategories,
 	normalizeContactPolicy,
+	PII_CATEGORIES,
 	parseContactPolicy,
 	serializeContactPolicy,
 } from "@/lib/contact-policy";
@@ -11,13 +12,7 @@ import {
 describe("contact policy", () => {
 	test("defaults to common PII redaction", () => {
 		expect(parseContactPolicy(null)).toEqual(DEFAULT_CONTACT_POLICY);
-		expect(getPiiRedactionCategories(DEFAULT_CONTACT_POLICY)).toEqual([
-			"email",
-			"ssn",
-			"phone",
-			"credit_card",
-			"api_key",
-		]);
+		expect(getPiiRedactionCategories(DEFAULT_CONTACT_POLICY)).toEqual([...PII_CATEGORIES]);
 	});
 
 	test("normalizes supported communication rules", () => {

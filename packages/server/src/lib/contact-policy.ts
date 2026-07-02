@@ -1,6 +1,18 @@
 export const CONTACT_POLICY_VERSION = 1;
 
-export const PII_CATEGORIES = ["email", "ssn", "phone", "credit_card", "api_key"] as const;
+export const PII_CATEGORIES = [
+	"email",
+	"ssn",
+	"phone",
+	"credit_card",
+	"api_key",
+	"person",
+	"address",
+	"date",
+	"url",
+	"account_number",
+	"secret",
+] as const;
 
 export type PiiCategory = (typeof PII_CATEGORIES)[number];
 

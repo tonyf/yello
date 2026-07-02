@@ -38,6 +38,12 @@ export const CATEGORY_LABELS: Record<PiiCategory, string> = {
 	phone: "Phone",
 	credit_card: "Credit card",
 	api_key: "API key",
+	person: "Person",
+	address: "Address",
+	date: "Date",
+	url: "URL",
+	account_number: "Account number",
+	secret: "Secret",
 };
 
 const MODE_LABELS: Record<PiiMode, string> = {

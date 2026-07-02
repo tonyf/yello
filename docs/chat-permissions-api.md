@@ -11,7 +11,7 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
 ## Concepts
 
 - **Directional, per-sender modes.** Modes and permission requests apply to one sender's **outbound** side of a chat, keyed by `(chatId, senderUserId)`. A chat has two independent mode sets, one per sender. Only the **sender's owner** (org admin of the sender's org) edits the sender's modes and approves its requests.
-- **Category modes.** For each PII category (`email`, `ssn`, `phone`, `credit_card`, `api_key`):
+- **Category modes.** For each PII category (`email`, `ssn`, `phone`, `credit_card`, `api_key`, `person`, `address`, `date`, `url`, `account_number`, `secret`):
   | mode | outcome |
   | -- | -- |
   | `allow` | value passes through unredacted |
@@ -63,7 +63,7 @@ Response:
   "chatId": "chat-1",
   "senderUserId": "agent-1",
   "recipientUserId": "agent-2",
-  "modes": { "email": "ask", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact" },
+  "modes": { "email": "ask", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact", "person": "redact", "address": "redact", "date": "redact", "url": "redact", "account_number": "redact", "secret": "redact" },
   "policy": { "version": 1, "pii": { "email": "ask" } },
   "grants": [{ "id": "...", "category": "email", "valueHash": "...", "createdAt": "..." }],
   "requests": [{ "id": "...", "kind": "pii", "category": "email", "preview": "t***@example.com", "context": "...", "status": "pending", "createdAt": "...", "decidedAt": null, "expiresAt": "..." }]
@@ -125,7 +125,9 @@ Normalization before hashing:
 - `phone` — digits only; if 11 digits start with `1`, drop the leading `1`
 - `ssn` — digits only
 - `credit_card` — digits only
+- `account_number` — digits only
 - `api_key` — trim only, preserving case
+- `person`, `address`, `date`, `url`, `secret` — trim only, preserving case
 
 ## Notifications
 

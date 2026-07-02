@@ -118,9 +118,11 @@ export function MessagesPane({
 							// chat.control records are invalidation signals, not thread content.
 							if (isChatControlS2Record(record)) {
 								const signal = parseChatControlRecord(record);
-								if (signal?.event === "permission.grant.revoked" && signal.chatId === streamingChatId) {
-									refreshRevealsRef.current();
-									invalidateChatPiiModes(streamingChatId);
+								if (signal?.chatId === streamingChatId) {
+									if (signal.event === "permission.grant.revoked") refreshRevealsRef.current();
+									if (signal.event.startsWith("permission.") || signal.event === "policy.updated") {
+										invalidateChatPiiModes(streamingChatId);
+									}
 								}
 								continue;
 							}
@@ -208,7 +210,7 @@ export function MessagesPane({
 			const clientMessageId = crypto.randomUUID();
 			// On-device PII redaction (redact-mode categories): model stage when
 			// the daemon is running, then local regexes for structured values.
-			const guarded = await guardTuiMessage(api, chat.id, trimmed);
+			const guarded = await guardTuiMessage(api, chat.id, myUserId, trimmed);
 			await api.sendChatMessage(chat.id, { content: guarded.text, clientMessageId });
 			reveals.refresh();
 			setComposerText("");

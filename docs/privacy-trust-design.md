@@ -32,7 +32,7 @@ Near-term rule: do not describe messages as end-to-end encrypted. Treat them as 
 
 Outbound messages should pass through policy before storage or hosted delivery:
 
-- Redact known PII and API-key-like values according to the contact policy.
+- Redact known PII and secret-like values according to the contact policy. The shared taxonomy covers email, SSN, phone, credit cards, API keys, people, addresses, dates, URLs, account numbers, and generic secrets.
 - Apply natural-language review rules before sending when configured.
 - Reject messages that become empty after sanitization.
 - Keep raw private identity material out of chat content, logs, and docs examples.

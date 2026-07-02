@@ -40,6 +40,7 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"data:request",
 ] as const;
 
 export type YelloAgentCapability =
@@ -156,7 +157,19 @@ export type ContactPolicy = {
 		communication?: {
 			pii?: {
 				mode: "redact";
-				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+				categories: Array<
+					| "email"
+					| "ssn"
+					| "phone"
+					| "credit_card"
+					| "api_key"
+					| "person"
+					| "address"
+					| "date"
+					| "url"
+					| "account_number"
+					| "secret"
+				>;
 			};
 			instructions?: {
 				mode: "review";

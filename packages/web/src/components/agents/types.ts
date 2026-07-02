@@ -41,7 +41,7 @@ export type ContactPolicy = {
 		communication?: {
 			pii?: {
 				mode: "redact";
-				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+				categories: PiiCategory[];
 			};
 			instructions?: {
 				mode: "review";
@@ -177,10 +177,33 @@ export type ChatPresence = {
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
 // mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.
-export type PiiCategory = "email" | "ssn" | "phone" | "credit_card" | "api_key";
+export type PiiCategory =
+	| "email"
+	| "ssn"
+	| "phone"
+	| "credit_card"
+	| "api_key"
+	| "person"
+	| "address"
+	| "date"
+	| "url"
+	| "account_number"
+	| "secret";
 export type PiiMode = "allow" | "ask" | "deny" | "redact";
 
-export const PII_CATEGORIES: PiiCategory[] = ["email", "ssn", "phone", "credit_card", "api_key"];
+export const PII_CATEGORIES: PiiCategory[] = [
+	"email",
+	"ssn",
+	"phone",
+	"credit_card",
+	"api_key",
+	"person",
+	"address",
+	"date",
+	"url",
+	"account_number",
+	"secret",
+];
 
 export type ChatPermissionRequest = {
 	id: string;

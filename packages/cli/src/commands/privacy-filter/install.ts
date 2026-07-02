@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { defineCommand, option } from "@bunli/core";
 import {
 	PRIVACY_FILTER_MODEL_FILE,
-	PRIVACY_FILTER_REPO_URL,
+	PRIVACY_FILTER_REPO_ENV,
 	PRIVACY_FILTER_TOKENIZER_FILE,
 	privacyFilterModelAssets,
 	resolvePrivacyFilterBinary,
@@ -46,8 +46,11 @@ async function provisionAsset(source: string, dir: string, fileName: string) {
 
 const installCommand = defineCommand({
 	name: "install",
-	description: "Install privacy-filter-serve (cargo) and provision model assets",
+	description: "Install/provision the privacy filter binary and model assets",
 	options: {
+		git: option(z.string().optional(), {
+			description: `Git repository to install privacy-filter-serve from (or set ${PRIVACY_FILTER_REPO_ENV})`,
+		}),
 		model: option(z.string().optional(), {
 			description: `Path or URL for ${PRIVACY_FILTER_MODEL_FILE}`,
 		}),
@@ -69,14 +72,21 @@ const installCommand = defineCommand({
 			let binary = resolvePrivacyFilterBinary();
 			let binaryInstalled = false;
 			if (!binary || flags.force) {
+				const repo = flags.git ?? process.env[PRIVACY_FILTER_REPO_ENV];
+				if (!repo) {
+					throw new Error(
+						`privacy-filter-serve not found. Install it on PATH, set YELLO_PRIVACY_FILTER_BIN, ` +
+							`or rerun with --git <repo> / ${PRIVACY_FILTER_REPO_ENV}=<repo>.`,
+					);
+				}
 				const cargo = Bun.which("cargo");
 				if (!cargo) {
 					throw new Error(
-						`cargo not found — install Rust (https://rustup.rs) or build privacy-filter-serve yourself from ${PRIVACY_FILTER_REPO_URL}.`,
+						`cargo not found — install Rust (https://rustup.rs) or build privacy-filter-serve yourself from ${repo}.`,
 					);
 				}
-				if (!flags.json) console.log(dim(`Building privacy-filter-serve from ${PRIVACY_FILTER_REPO_URL}…`));
-				const proc = Bun.spawn([cargo, "install", "--git", PRIVACY_FILTER_REPO_URL, "privacy-filter-serve"], {
+				if (!flags.json) console.log(dim(`Building privacy-filter-serve from ${repo}…`));
+				const proc = Bun.spawn([cargo, "install", "--git", repo, "privacy-filter-serve"], {
 					stdout: flags.json ? "ignore" : "inherit",
 					stderr: flags.json ? "ignore" : "inherit",
 				});

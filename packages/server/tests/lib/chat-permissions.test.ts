@@ -101,6 +101,12 @@ vi.mock("@/lib/chat-sanitization", () => ({
 		ssn: "[redacted ssn]",
 		credit_card: "[redacted card]",
 		api_key: "[redacted api key]",
+		person: "[redacted person]",
+		address: "[redacted address]",
+		date: "[redacted date]",
+		url: "[redacted url]",
+		account_number: "[redacted account number]",
+		secret: "[redacted secret]",
 	},
 	detectPiiSpans: (...a: unknown[]) => mockDetectPiiSpans(...a),
 	sanitizeChatMessageContent: (...a: unknown[]) => mockSanitizeChatMessageContent(...a),
@@ -126,6 +132,7 @@ const {
 	PermissionDeniedError,
 	PermissionRequiredError,
 } = await import("@/lib/chat-permissions");
+const { PII_CATEGORIES } = await import("@/lib/contact-policy");
 const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persistGrantReveals } = await import(
 	"@/lib/conversation-policy"
 );
@@ -185,7 +192,7 @@ describe("resolvePiiShareDecision", () => {
 			contactPolicy: null,
 			sendContext,
 		});
-		expect(result.redactCategories).toEqual(["email", "ssn", "phone", "credit_card", "api_key"]);
+		expect(result.redactCategories).toEqual([...PII_CATEGORIES]);
 		expect(result.grantedSpans).toEqual([]);
 		expect(result.tokenActions).toEqual([]);
 		expect(dbOps).toHaveLength(0);
@@ -293,7 +300,7 @@ describe("resolvePiiShareDecision", () => {
 			sendContext,
 		});
 		// email passes via the grant; the other categories keep the built-in redact default
-		expect(result.redactCategories).toEqual(["ssn", "phone", "credit_card", "api_key"]);
+		expect(result.redactCategories).toEqual(PII_CATEGORIES.filter((category) => category !== "email"));
 		expect(result.grantedSpans).toEqual([
 			{ grantId: "grant-1", category: "email", value: "j@x.com", encryptedValueMissing: true },
 		]);
@@ -347,7 +354,7 @@ describe("resolvePiiShareDecision", () => {
 			sendContext,
 		});
 
-		expect(result.redactCategories).toEqual(["email", "ssn", "credit_card", "api_key"]);
+		expect(result.redactCategories).toEqual(PII_CATEGORIES.filter((category) => category !== "phone"));
 		const grantWhere = dbOps.find((op) => op.method === "where");
 		expect(JSON.stringify(grantWhere?.args)).not.toContain("chatShareGrant.agentUserId");
 		expect(mockNotify).not.toHaveBeenCalled();
@@ -658,9 +665,9 @@ describe("applyOutboundConversationPolicy", () => {
 		await persistGrantReveals([{ grantId: "grant-1", value: "tony@example.com" }]);
 
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
-		expect(dbOps.find((op) => op.method === "set")?.args[0]).toMatchObject({
-			encryptedValue: "tony@example.com",
-		});
+		const setPayload = dbOps.find((op) => op.method === "set")?.args[0] as { encryptedValue?: string };
+		expect(setPayload.encryptedValue).toMatch(/^enc:v1:/);
+		expect(setPayload.encryptedValue).not.toBe("tony@example.com");
 		const wherePayload = JSON.stringify(dbOps.find((op) => op.method === "where")?.args);
 		expect(wherePayload).toContain("chatShareGrant.id");
 		expect(wherePayload).toContain("chatShareGrant.revokedAt");

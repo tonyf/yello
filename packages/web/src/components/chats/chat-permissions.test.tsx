@@ -1,7 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Chat, ChatPermissions } from "@/components/agents/types";
+import {
+	PII_CATEGORIES,
+	type Chat,
+	type ChatPermissions,
+	type PiiCategory,
+	type PiiMode,
+} from "@/components/agents/types";
 import {
 	ChatPermissionsBanner,
 	ChatPermissionsButton,
@@ -50,11 +56,20 @@ const CHAT: Chat = {
 	userBUsername: "concierge",
 };
 
+const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [category, "redact"])) as Record<
+	PiiCategory,
+	PiiMode
+>;
+
 const PERMISSIONS: ChatPermissions = {
 	chatId: CHAT.id,
 	senderUserId: SENDER_ID,
 	recipientUserId: RECIPIENT_ID,
-	modes: { email: "ask", ssn: "redact", phone: "redact", credit_card: "deny", api_key: "redact" },
+	modes: {
+		...REDACT_ALL_MODES,
+		email: "ask",
+		credit_card: "deny",
+	},
 	policy: null,
 	grants: [{ id: "grant-1", category: "email", valueHash: "abc123def4567890", createdAt: "2026-06-02T00:00:00.000Z" }],
 	requests: [

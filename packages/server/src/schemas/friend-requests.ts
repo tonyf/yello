@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { PII_CATEGORIES } from "@/lib/contact-policy";
 
 export const ContactPolicySchema = v.object({
 	version: v.literal(1),
@@ -9,13 +10,8 @@ export const ContactPolicySchema = v.object({
 					pii: v.optional(
 						v.object({
 							mode: v.literal("redact"),
-							categories: v.array(v.picklist(["email", "ssn", "phone", "credit_card", "api_key"])),
-							modes: v.optional(
-								v.record(
-									v.picklist(["email", "ssn", "phone", "credit_card", "api_key"]),
-									v.picklist(["allow", "ask", "deny", "redact"]),
-								),
-							),
+							categories: v.array(v.picklist(PII_CATEGORIES)),
+							modes: v.optional(v.record(v.picklist(PII_CATEGORIES), v.picklist(["allow", "ask", "deny", "redact"]))),
 						}),
 					),
 					instructions: v.optional(

@@ -37,6 +37,16 @@ describe("sanitizeChatMessageContent", () => {
 		expect(result.spans).toEqual([{ category: "api_key", value: "yl_abcdefghijklmnop", maskedPreview: "yl_***op" }]);
 	});
 
+	test("redacts configured URL values", async () => {
+		const result = await sanitizeChatMessageContent("Profile https://example.com/users/jane is private.", ["url"]);
+
+		expect(result.sanitizedContent).toBe("Profile [redacted url] is private.");
+		expect(result.redactionsApplied).toBe(true);
+		expect(result.spans).toEqual([
+			{ category: "url", value: "https://example.com/users/jane", maskedPreview: "https://example.com/***" },
+		]);
+	});
+
 	test("leaves existing PII reference tokens untouched", async () => {
 		const content = "Use [[pii:550e8400-e29b-41d4-a716-446655440000]] for the approved value.";
 		const result = await sanitizeChatMessageContent(content);
@@ -60,5 +70,7 @@ describe("maskPiiValue", () => {
 		expect(maskPiiValue("phone", "212-555-1212")).toBe("***1212");
 		expect(maskPiiValue("ssn", "123-45-6789")).toBe("***6789");
 		expect(maskPiiValue("api_key", "sk-abcdefghijklmnopqr")).toBe("sk-***qr");
+		expect(maskPiiValue("url", "https://example.com/a/b")).toBe("https://example.com/***");
+		expect(maskPiiValue("person", "Jane Doe")).toBe("********");
 	});
 });

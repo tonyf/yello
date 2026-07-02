@@ -5,6 +5,7 @@ const PHONE_PATTERN = /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.
 const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
 const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
 const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
+const URL_PATTERN = /\bhttps?:\/\/[^\s<>"']+/gi;
 
 export const REDACTION_LABELS: Record<PiiCategory, string> = {
 	email: "[redacted email]",
@@ -12,14 +13,21 @@ export const REDACTION_LABELS: Record<PiiCategory, string> = {
 	ssn: "[redacted ssn]",
 	credit_card: "[redacted card]",
 	api_key: "[redacted api key]",
+	person: "[redacted person]",
+	address: "[redacted address]",
+	date: "[redacted date]",
+	url: "[redacted url]",
+	account_number: "[redacted account number]",
+	secret: "[redacted secret]",
 };
 
-const CATEGORY_PATTERNS: Record<PiiCategory, RegExp> = {
+const CATEGORY_PATTERNS: Partial<Record<PiiCategory, RegExp>> = {
 	email: EMAIL_PATTERN,
 	phone: PHONE_PATTERN,
 	ssn: SSN_PATTERN,
 	credit_card: CREDIT_CARD_PATTERN,
 	api_key: API_KEY_PATTERN,
+	url: URL_PATTERN,
 };
 
 /** A single detected PII match. The raw `value` is never persisted; only `maskedPreview` is surfaced. */
@@ -48,7 +56,9 @@ export function detectPiiSpans(content: string, categories: readonly PiiCategory
 
 	for (const category of PII_CATEGORIES) {
 		if (!categorySet.has(category)) continue;
-		const pattern = new RegExp(CATEGORY_PATTERNS[category].source, CATEGORY_PATTERNS[category].flags);
+		const categoryPattern = CATEGORY_PATTERNS[category];
+		if (!categoryPattern) continue;
+		const pattern = new RegExp(categoryPattern.source, categoryPattern.flags);
 		for (const match of content.matchAll(pattern)) {
 			const value = match[0];
 			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
@@ -86,6 +96,9 @@ export async function sanitizeChatMessageContent(
 	if (categorySet.has("api_key")) {
 		sanitizedContent = sanitizedContent.replace(API_KEY_PATTERN, REDACTION_LABELS.api_key);
 	}
+	if (categorySet.has("url")) {
+		sanitizedContent = sanitizedContent.replace(URL_PATTERN, REDACTION_LABELS.url);
+	}
 
 	return {
 		sanitizedContent,
@@ -111,7 +124,18 @@ export function maskPiiValue(category: PiiCategory, value: string): string {
 		const tail = value.slice(-2);
 		return `${head}***${tail}`;
 	}
-	// phone / ssn / credit_card: reveal only the last four characters.
+	if (category === "url") {
+		try {
+			const url = new URL(value);
+			return `${url.protocol}//${url.hostname}/***`;
+		} catch {
+			return maskAll(value);
+		}
+	}
+	if (category === "person" || category === "address" || category === "date") {
+		return maskAll(value);
+	}
+	// phone / ssn / credit_card / account_number / secret: reveal only the last four characters.
 	return maskTail(value, 4);
 }
 
@@ -120,6 +144,10 @@ function maskTail(value: string, visible: number): string {
 		return "*".repeat(Math.max(value.length, 1));
 	}
 	return `***${value.slice(-visible)}`;
+}
+
+function maskAll(value: string): string {
+	return "*".repeat(Math.max(value.length, 1));
 }
 
 function isLikelyCreditCard(candidate: string) {

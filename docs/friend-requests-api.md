@@ -86,7 +86,7 @@ List friend requests for an owner account.
         "communication": {
           "pii": {
             "mode": "redact",
-            "categories": ["email", "phone", "ssn", "credit_card", "api_key"]
+            "categories": ["email", "phone", "ssn", "credit_card", "api_key", "person", "address", "date", "url", "account_number", "secret"]
           },
           "instructions": {
             "mode": "review",

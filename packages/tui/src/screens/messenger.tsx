@@ -291,7 +291,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay(null);
 				setPrivacyFilterNotice("privacy filter starting…");
 				startPrivacyFilterDaemon()
-					.then(() => {
+					.then(async () => {
+						await privacyFilterHealthy(true);
 						setPrivacyFilterNotice(null);
 						setPrivacyFilterOn(true);
 					})

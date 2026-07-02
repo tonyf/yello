@@ -15,6 +15,13 @@
       "when": 1782849546892,
       "tag": "0001_normal_turbo",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1782963536124,
+      "tag": "0002_minor_silk_fever",
+      "breakpoints": true
     }
   ]
 }

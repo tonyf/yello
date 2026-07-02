@@ -214,6 +214,45 @@ export type ChatPermissions = {
 	requests: ChatPermissionRequest[];
 };
 
+/** Why a chat message send was rejected before it could enter the shared stream (YELLO PII/policy). */
+export type ChatMessageRejectionReason =
+	| "permission_denied"
+	| "permission_required"
+	| "policy_rejected"
+	| "empty_after_sanitization";
+
+/**
+ * A durable record of a send the server refused to deliver. Fetched from
+ * `GET /api/chats/:chatId/rejections`; `redactedContent` is already PII-redacted server-side, so it is
+ * safe to render even to an org owner reviewing an owned agent's blocked send. The recipient never sees it.
+ */
+export type ChatMessageRejection = {
+	id: string;
+	chatId: string;
+	authorUserId: string;
+	recipientUserId: string;
+	/** Client-supplied id of the draft; used to dedupe against the sender's session-local blocked item. */
+	clientMessageId: string | null;
+	reason: ChatMessageRejectionReason;
+	/** PII categories implicated; may be empty. */
+	categories: PiiCategory[];
+	/** Ids into the permission requests surfaced by `useChatPermissions`; may be empty. */
+	permissionRequestIds: string[];
+	/** Natural-language reviewer reason for `policy_rejected`; null otherwise. */
+	detail: string | null;
+	/** Message content with PII already redacted by the server. */
+	redactedContent: string;
+	createdAt: string;
+	expiresAt: string;
+};
+
+/** Response of `GET /api/chats/:chatId/rejections?senderUserId=` — one sender's blocked sends. */
+export type ChatRejectionsResponse = {
+	chatId: string;
+	senderUserId: string;
+	rejections: ChatMessageRejection[];
+};
+
 export type PendingAgentRuntime = {
 	runtime: {
 		authAgentId: string;

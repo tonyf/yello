@@ -175,6 +175,45 @@ export type ChatPresence = {
 	participants: ChatPresenceParticipant[];
 };
 
+// Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
+// mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.
+export type PiiCategory = "email" | "ssn" | "phone" | "credit_card" | "api_key";
+export type PiiMode = "allow" | "ask" | "deny" | "redact";
+
+export const PII_CATEGORIES: PiiCategory[] = ["email", "ssn", "phone", "credit_card", "api_key"];
+
+export type ChatPermissionRequest = {
+	id: string;
+	kind: "pii";
+	category: PiiCategory;
+	/** Masked preview of the requested value (e.g. `t***@example.com`); never the raw PII. */
+	preview: string;
+	/** Free-text justification supplied by the requesting agent. Render as untrusted text. */
+	context: string | null;
+	status: "pending" | "approved" | "denied";
+	createdAt: string;
+	decidedAt: string | null;
+	expiresAt: string | null;
+};
+
+export type ChatShareGrant = {
+	id: string;
+	category: PiiCategory;
+	valueHash: string;
+	createdAt: string;
+};
+
+/** Response of `GET /api/chats/:chatId/permissions?senderUserId=` — one sender's outbound side. */
+export type ChatPermissions = {
+	chatId: string;
+	senderUserId: string;
+	recipientUserId: string;
+	modes: Record<PiiCategory, PiiMode>;
+	policy: unknown | null;
+	grants: ChatShareGrant[];
+	requests: ChatPermissionRequest[];
+};
+
 export type PendingAgentRuntime = {
 	runtime: {
 		authAgentId: string;

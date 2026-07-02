@@ -7,6 +7,7 @@ import {
 	type AgentStats,
 	type BillingSummary,
 	type Chat,
+	type ChatPermissions,
 	type ChatPresence,
 	type ChatPresenceState,
 	type ContactPolicy,
@@ -14,6 +15,8 @@ import {
 	type EnrollmentKey,
 	type FriendRequest,
 	type PendingAgentRuntime,
+	type PiiCategory,
+	type PiiMode,
 	SERVER,
 	type SignupInvite,
 	type WebhookDeliveryAttempt,
@@ -84,6 +87,7 @@ export const queryKeys = {
 		detail: (chatId: string) => ["chats", "detail", chatId] as const,
 		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
+		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
 	},
 	friendRequests: {
 		list: (orgId: string, direction: string) => ["friendRequests", "list", orgId, direction] as const,
@@ -720,6 +724,119 @@ export function useSendChatMessage(chatId: string) {
 				throw new Error((err as { error?: string }).error ?? "Failed to send message");
 			}
 			return res.json() as Promise<SendChatMessageResult>;
+		},
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Chat Permission Hooks (explicit PII sharing, YELLO-58)
+// ---------------------------------------------------------------------------
+
+export function useChatPermissions(chatId: string | undefined, senderUserId: string | undefined, enabled = true) {
+	return useQuery<ChatPermissions>({
+		queryKey: queryKeys.chats.permissions(chatId ?? "", senderUserId ?? ""),
+		queryFn: async () => {
+			const params = new URLSearchParams({ senderUserId: senderUserId ?? "" });
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions?${params.toString()}`, {
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load chat permissions");
+			}
+			return res.json();
+		},
+		enabled: !!chatId && !!senderUserId && enabled,
+		refetchInterval: 5_000,
+	});
+}
+
+export function useSetChatPolicy(chatId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { senderUserId: string; pii: Record<PiiCategory, PiiMode>; topics?: string[] }) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/policy`, {
+				method: "PUT",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to update sharing policy");
+			}
+			return res.json() as Promise<ChatPermissions>;
+		},
+		onSuccess: (_data, variables) => {
+			if (chatId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, variables.senderUserId) });
+			}
+		},
+	});
+}
+
+export function useApprovePermissionRequest(chatId: string | undefined, senderUserId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/permissions/requests/${requestId}/approve`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to approve request");
+			}
+			return res.json() as Promise<{ approved: boolean; grantId: string }>;
+		},
+		onSuccess: () => {
+			if (chatId && senderUserId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			}
+		},
+	});
+}
+
+export function useDenyPermissionRequest(chatId: string | undefined, senderUserId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (requestId: string) => {
+			const res = await fetch(`${SERVER}/api/permissions/requests/${requestId}/deny`, {
+				method: "POST",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to deny request");
+			}
+			return res.json() as Promise<{ denied: boolean }>;
+		},
+		onSuccess: () => {
+			if (chatId && senderUserId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			}
+		},
+	});
+}
+
+export function useRevokeChatGrant(chatId: string | undefined, senderUserId: string | undefined) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (grantId: string) => {
+			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions/grants/${grantId}`, {
+				method: "DELETE",
+				credentials: "include",
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to revoke grant");
+			}
+			return res.json() as Promise<{ id: string; revoked: boolean }>;
+		},
+		onSuccess: () => {
+			if (chatId && senderUserId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			}
 		},
 	});
 }

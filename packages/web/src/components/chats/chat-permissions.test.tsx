@@ -1,0 +1,191 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { Chat, ChatPermissions } from "@/components/agents/types";
+import {
+	ChatPermissionsBanner,
+	ChatPermissionsButton,
+	type ChatPermissionsController,
+	ChatPermissionsDialog,
+} from "@/components/chats/chat-permissions";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+// The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
+// approve/deny/revoke calls. useAgents/useChatPermissions are only used by the controller hook, which
+// these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
+const { approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+	approveMutate: vi.fn(),
+	denyMutate: vi.fn(),
+	setPolicyMutate: vi.fn(),
+	revokeMutate: vi.fn(),
+}));
+
+vi.mock("@/lib/queries", () => ({
+	useAgents: () => ({ data: [] }),
+	useChatPermissions: () => ({ data: undefined }),
+	useApprovePermissionRequest: () => ({ mutateAsync: approveMutate, isPending: false, variables: undefined }),
+	useDenyPermissionRequest: () => ({ mutateAsync: denyMutate, isPending: false, variables: undefined }),
+	useSetChatPolicy: () => ({ mutateAsync: setPolicyMutate, isPending: false }),
+	useRevokeChatGrant: () => ({ mutateAsync: revokeMutate, isPending: false }),
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: { useActiveOrganization: () => ({ data: undefined }) },
+}));
+
+const SENDER_ID = "user-sender";
+const RECIPIENT_ID = "user-recipient";
+
+const CHAT: Chat = {
+	id: "chat-1",
+	organizationId: "org-1",
+	userAId: SENDER_ID,
+	userBId: RECIPIENT_ID,
+	createdAt: "2026-06-01T00:00:00.000Z",
+	userAName: "Mailbot",
+	userAImage: null,
+	userAUsername: "mailbot",
+	userBName: "Acme Concierge",
+	userBImage: null,
+	userBUsername: "concierge",
+};
+
+const PERMISSIONS: ChatPermissions = {
+	chatId: CHAT.id,
+	senderUserId: SENDER_ID,
+	recipientUserId: RECIPIENT_ID,
+	modes: { email: "ask", ssn: "redact", phone: "redact", credit_card: "deny", api_key: "redact" },
+	policy: null,
+	grants: [{ id: "grant-1", category: "email", valueHash: "abc123def4567890", createdAt: "2026-06-02T00:00:00.000Z" }],
+	requests: [
+		{
+			id: "req-1",
+			kind: "pii",
+			category: "email",
+			preview: "t***@example.com",
+			context: "Need to CC the client on the thread.",
+			status: "pending",
+			createdAt: "2026-06-30T00:00:00.000Z",
+			decidedAt: null,
+			expiresAt: "2026-07-02T00:00:00.000Z",
+		},
+	],
+};
+
+function makeController(overrides: Partial<ChatPermissionsController> = {}): ChatPermissionsController {
+	return {
+		chat: CHAT,
+		available: true,
+		candidates: [SENDER_ID],
+		senderUserId: SENDER_ID,
+		setSenderUserId: vi.fn(),
+		isAdmin: true,
+		canView: true,
+		permissions: PERMISSIONS,
+		pendingCount: 1,
+		open: true,
+		setOpen: vi.fn(),
+		...overrides,
+	};
+}
+
+afterEach(() => {
+	approveMutate.mockReset();
+	denyMutate.mockReset();
+	setPolicyMutate.mockReset();
+	revokeMutate.mockReset();
+});
+
+describe("ChatPermissionsButton", () => {
+	test("badges the pending count and opens the dialog on click", async () => {
+		const controller = makeController();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(
+			<TooltipProvider>
+				<ChatPermissionsButton controller={controller} />
+			</TooltipProvider>,
+		);
+
+		const button = screen.getByRole("button", { name: /sharing permissions/i });
+		expect(within(button).getByText("1")).toBeInTheDocument();
+
+		await user.click(button);
+		expect(controller.setOpen).toHaveBeenCalledWith(true);
+	});
+
+	test("renders nothing when no sender is manageable", () => {
+		const { container } = render(<ChatPermissionsButton controller={makeController({ available: false })} />);
+		expect(container).toBeEmptyDOMElement();
+	});
+});
+
+describe("ChatPermissionsBanner", () => {
+	test("prompts review and opens the dialog", async () => {
+		const controller = makeController();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsBanner controller={controller} />);
+
+		expect(screen.getByText(/1 sharing request needs your review/i)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /review/i }));
+		expect(controller.setOpen).toHaveBeenCalledWith(true);
+	});
+
+	test("stays hidden when there is nothing pending", () => {
+		const { container } = render(<ChatPermissionsBanner controller={makeController({ pendingCount: 0 })} />);
+		expect(container).toBeEmptyDOMElement();
+	});
+});
+
+describe("ChatPermissionsDialog", () => {
+	test("shows the pending request with masked preview and context", () => {
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		expect(screen.getByText("t***@example.com")).toBeInTheDocument();
+		expect(screen.getByText("Need to CC the client on the thread.")).toBeInTheDocument();
+	});
+
+	test("approve and deny call the matching mutations with the request id", async () => {
+		approveMutate.mockResolvedValue({ approved: true, grantId: "grant-x" });
+		denyMutate.mockResolvedValue({ denied: true });
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		await user.click(screen.getByRole("button", { name: /approve/i }));
+		await waitFor(() => expect(approveMutate).toHaveBeenCalledWith("req-1"));
+
+		await user.click(screen.getByRole("button", { name: /deny/i }));
+		await waitFor(() => expect(denyMutate).toHaveBeenCalledWith("req-1"));
+	});
+
+	test("hides decide actions for non-admins", () => {
+		render(<ChatPermissionsDialog controller={makeController({ isAdmin: false })} />);
+
+		expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
+		expect(screen.getByText(/only the account owner can decide/i)).toBeInTheDocument();
+	});
+
+	test("revoking a grant confirms then calls revoke", async () => {
+		revokeMutate.mockResolvedValue({ id: "grant-1", revoked: true });
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		await user.click(screen.getByRole("tab", { name: /grants/i }));
+		expect(screen.getByText(/abc123def456/)).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /revoke grant/i }));
+		const confirm = await screen.findByRole("alertdialog");
+		await user.click(within(confirm).getByRole("button", { name: "Revoke" }));
+
+		await waitFor(() => expect(revokeMutate).toHaveBeenCalledWith("grant-1"));
+	});
+
+	test("policy tab lists categories and gates Save until dirty", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		await user.click(screen.getByRole("tab", { name: /policy/i }));
+		expect(screen.getByText("Email")).toBeInTheDocument();
+		expect(screen.getByText("Credit card")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /save policy/i })).toBeDisabled();
+	});
+});

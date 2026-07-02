@@ -115,7 +115,7 @@ export async function prepareOutboundMessage(input: {
 	);
 	const chatPolicy = await getChatPolicy(input.chatId, input.authorUserId);
 
-	const { sanitizedContent } = await applyOutboundConversationPolicy(input.content, {
+	const { sanitizedContent, pendingReveals } = await applyOutboundConversationPolicy(input.content, {
 		contactPolicy,
 		chatPolicy,
 		sendContext: {
@@ -130,7 +130,7 @@ export async function prepareOutboundMessage(input: {
 	if (!storedContent) {
 		throw new EmptySanitizedMessageError();
 	}
-	return storedContent;
+	return { storedContent, pendingReveals };
 }
 
 export class EmptySanitizedMessageError extends Error {

@@ -60,6 +60,10 @@ const mockDb = {
 		dbOps.push({ method: "insert", args });
 		return createChainableMock();
 	},
+	update: (...args: unknown[]) => {
+		dbOps.push({ method: "update", args });
+		return createChainableMock();
+	},
 	delete: (...args: unknown[]) => {
 		dbOps.push({ method: "delete", args });
 		return createChainableMock();
@@ -255,6 +259,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: chatsRouter } = await import("@/api/chats");
+const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
 const app = new Hono().route("/", chatsRouter);
 
 const chatRow = {
@@ -718,6 +723,36 @@ describe("POST /:chatId/messages", () => {
 				tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 			},
 		});
+	});
+
+	test("does not persist reveal values when the S2 append fails", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
+		mockDetectPiiSpans.mockReturnValueOnce([
+			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
+		]);
+		mockSanitizeChatMessageContent.mockImplementationOnce(async (content: string) => ({
+			sanitizedContent: content,
+			redactionsApplied: false,
+		}));
+		mockAppendChatMessage.mockRejectedValueOnce(new Error("S2 append failed"));
+		pushDbResult(
+			[chatRow],
+			[{ organizationId: "org-1" }],
+			[],
+			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
+			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
+			[],
+		);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "Email tony@example.com",
+			clientMessageId: "message-1",
+		});
+
+		expect(res.status).toBe(503);
+		expect(mockAppendChatMessage).toHaveBeenCalledTimes(1);
+		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
 	});
 
 	test("rejects messages that become empty after sanitization", async () => {

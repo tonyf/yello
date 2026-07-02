@@ -1,5 +1,5 @@
 {
-  "id": "a92c1468-afdf-4ca4-9e7b-7fa6f303b18c",
+  "id": "22b22bcc-3383-46f6-9dfa-433b3afe615b",
   "prevId": "ab510653-3a16-4f81-9588-5b602ad7aac8",
   "version": "7",
   "dialect": "postgresql",
@@ -3727,11 +3727,17 @@
         }
       },
       "indexes": {
-        "chatShareGrant_chat_category_value_uidx": {
-          "name": "chatShareGrant_chat_category_value_uidx",
+        "chatShareGrant_chat_agent_category_value_active_uidx": {
+          "name": "chatShareGrant_chat_agent_category_value_active_uidx",
           "columns": [
             {
               "expression": "chat_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "agent_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

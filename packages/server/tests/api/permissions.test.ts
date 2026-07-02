@@ -120,8 +120,10 @@ vi.mock("@/lib/authorization", () => ({
 
 const chatRow = { id: "chat-1", organizationId: "org-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
+const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
 vi.mock("@/lib/chats", () => ({
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
+	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getAgentOrganizationId: vi.fn(async () => "org-1"),
 	getDirectionalContactPolicy: vi.fn(async () => null),
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
@@ -158,6 +160,7 @@ beforeEach(() => {
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "owner" });
 	mockGetChatDetail.mockResolvedValue(chatRow);
+	mockGetAgentChatCommunicationScope.mockResolvedValue("contacts");
 });
 
 describe("PUT /chats/:chatId/policy", () => {
@@ -300,6 +303,26 @@ describe("approve / deny", () => {
 				.filter((op) => op.method === "where")
 				.some((op) => JSON.stringify(op.args).includes("chatShareGrant.revokedAt")),
 		).toBe(true);
+		expect(
+			dbOps
+				.filter((op) => op.method === "where")
+				.some((op) => JSON.stringify(op.args).includes("chatShareGrant.agentUserId")),
+		).toBe(true);
+	});
+
+	test("a counterpart-owned active grant does not block a new sender-owned grant", async () => {
+		pushDbResult([pendingRequest], [{ id: "grant-sender-owned" }], []);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()) as { approved: boolean; grantId: string }).toEqual({
+			approved: true,
+			grantId: "grant-sender-owned",
+		});
+		const values = dbOps.find((op) => op.method === "values")?.args[0] as { agentUserId?: string } | undefined;
+		expect(values?.agentUserId).toBe("agent-1");
+		expect(dbOps.filter((op) => op.method === "select")).toHaveLength(1);
 	});
 
 	test("approve fails when the request is already decided", async () => {
@@ -344,6 +367,23 @@ describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 });
 
 describe("GET /chats/:chatId/permissions/reveals", () => {
+	test("participant agent sessions use the chat read communication scope", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		mockGetAgentChatCommunicationScope.mockResolvedValue("organization");
+		pushDbResult([]);
+
+		const res = await req("GET", "/chats/chat-1/permissions/reveals");
+
+		expect(res.status).toBe(200);
+		expect(mockGetAgentChatCommunicationScope).toHaveBeenCalledWith(currentAgentSession, chatRow);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
+			organizationId: "org-1",
+			scope: "organization",
+			communicationScope: "organization",
+		});
+	});
+
 	test("a participant can reveal active grants and sees revoked grants as dark", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		const revokedAt = new Date("2026-04-18T12:00:00.000Z");
@@ -396,6 +436,7 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
 			organizationId: "org-1",
 			scope: "organization",
+			communicationScope: "contacts",
 		});
 		expect(dbOps.some((op) => op.method === "select")).toBe(false);
 	});

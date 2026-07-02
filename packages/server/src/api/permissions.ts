@@ -14,7 +14,13 @@ import {
 	serializeChatPolicy,
 } from "@/lib/chat-permissions";
 import { maskPiiValue } from "@/lib/chat-sanitization";
-import { getAgentOrganizationId, getChatDetail, getDirectionalContactPolicy, isChatParticipant } from "@/lib/chats";
+import {
+	getAgentChatCommunicationScope,
+	getAgentOrganizationId,
+	getChatDetail,
+	getDirectionalContactPolicy,
+	isChatParticipant,
+} from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { decryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
@@ -135,11 +141,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!chat) return c.json({ error: "Chat not found" }, 404);
 
 		if (isChatParticipant(chat, caller.id)) {
-			const callerOrg = await senderOrganizationId(chat, caller.id);
+			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 			if (
 				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: callerOrg,
+					organizationId: chat.organizationId,
 					scope: "organization",
+					communicationScope,
 				})
 			) {
 				return c.json({ error: "Agent runtime requires chats:read" }, 403);
@@ -386,6 +393,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.where(
 					and(
 						eq(schema.chatShareGrant.chatId, request.chatId),
+						eq(schema.chatShareGrant.agentUserId, request.agentUserId),
 						eq(schema.chatShareGrant.category, request.category),
 						eq(schema.chatShareGrant.valueHash, request.valueHash),
 						isNull(schema.chatShareGrant.revokedAt),

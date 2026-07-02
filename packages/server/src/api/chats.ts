@@ -22,6 +22,7 @@ import {
 	prepareOutboundMessage,
 	usersAreContacts,
 } from "@/lib/chats";
+import { persistGrantReveals } from "@/lib/conversation-policy";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -300,7 +301,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const trimmedContent = content.trim();
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
-				const storedContent = await prepareOutboundMessage({
+				const { storedContent, pendingReveals } = await prepareOutboundMessage({
 					chatId: chat.id,
 					organizationId: chat.organizationId,
 					authorUserId: caller.id,
@@ -315,6 +316,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					clientMessageId,
 					contentSha256,
 				});
+				// The signed record is the durability unit for direct append: the caller may append it to S2
+				// later, so reveal tokens must resolve as soon as a signature over tokenized content exists.
+				await persistGrantReveals(pendingReveals);
 				return c.json({ ...signature, contentSha256, sanitizedContent: storedContent });
 			} catch (error) {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
@@ -372,7 +376,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
-				const storedContent = await prepareOutboundMessage({
+				const { storedContent, pendingReveals } = await prepareOutboundMessage({
 					chatId: chat.id,
 					organizationId: chat.organizationId,
 					authorUserId: caller.id,
@@ -405,6 +409,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 				} satisfies ChatMessageRecordV1;
 				const append = await appendChatMessage({ record: message });
+				await persistGrantReveals(pendingReveals);
 				let webhookDelivery: { enqueued: number; error?: string };
 				try {
 					webhookDelivery = await enqueueWebhookDeliveriesForMessage({

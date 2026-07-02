@@ -9,11 +9,17 @@ import { encryptSecret } from "@/lib/secret-encryption";
 export type ConversationPolicyResult = {
 	sanitizedContent: string;
 	redactionsApplied: boolean;
+	pendingReveals: PendingGrantReveal[];
 };
 
 type PolicyDecision = {
 	allow: boolean;
 	reason?: string;
+};
+
+export type PendingGrantReveal = {
+	grantId: string;
+	value: string;
 };
 
 const DEFAULT_POLICY_MODEL = "gpt-4.1-mini";
@@ -42,6 +48,7 @@ export async function applyOutboundConversationPolicy(
 	for (const span of grantedSpans) {
 		tokenizedContent = tokenizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
 	}
+	const pendingReveals = pendingRevealsForGrantedSpans(grantedSpans);
 
 	const instructions = options.contactPolicy ? getConversationInstructions(options.contactPolicy) : null;
 
@@ -55,25 +62,40 @@ export async function applyOutboundConversationPolicy(
 		}
 	}
 
-	const backfilledGrantIds = new Set<string>();
-	// Backfill only after every send-time check passes; rejected messages must not make values revealable.
+	return {
+		sanitizedContent: tokenizedContent,
+		redactionsApplied: redactionsApplied || tokenActionResult.redacted,
+		pendingReveals,
+	};
+}
+
+function pendingRevealsForGrantedSpans(
+	grantedSpans: Array<{ grantId: string; value: string; encryptedValueMissing: boolean }>,
+) {
+	const seenGrantIds = new Set<string>();
+	const pendingReveals: PendingGrantReveal[] = [];
 	for (const span of grantedSpans) {
-		if (span.encryptedValueMissing && !backfilledGrantIds.has(span.grantId)) {
-			backfilledGrantIds.add(span.grantId);
-			await db
-				.update(schema.chatShareGrant)
-				.set({ encryptedValue: await encryptSecret(span.value) })
-				.where(
-					and(
-						eq(schema.chatShareGrant.id, span.grantId),
-						isNull(schema.chatShareGrant.revokedAt),
-						isNull(schema.chatShareGrant.encryptedValue),
-					),
-				);
+		if (span.encryptedValueMissing && !seenGrantIds.has(span.grantId)) {
+			seenGrantIds.add(span.grantId);
+			pendingReveals.push({ grantId: span.grantId, value: span.value });
 		}
 	}
+	return pendingReveals;
+}
 
-	return { sanitizedContent: tokenizedContent, redactionsApplied: redactionsApplied || tokenActionResult.redacted };
+export async function persistGrantReveals(pendingReveals: PendingGrantReveal[]) {
+	for (const reveal of pendingReveals) {
+		await db
+			.update(schema.chatShareGrant)
+			.set({ encryptedValue: await encryptSecret(reveal.value) })
+			.where(
+				and(
+					eq(schema.chatShareGrant.id, reveal.grantId),
+					isNull(schema.chatShareGrant.revokedAt),
+					isNull(schema.chatShareGrant.encryptedValue),
+				),
+			);
+	}
 }
 
 export class ConversationPolicyUnavailableError extends Error {

@@ -61,8 +61,8 @@ const sendCommand = defineCommand({
 
 			if (!chatId) throw new Error("Chat ID is required.");
 
-			// On-device PII redaction (redact-mode categories only) when the local
-			// privacy filter is running; otherwise the server sanitizer redacts.
+			// On-device PII redaction (redact-mode categories only): model stage
+			// when the daemon is running, then local regexes for structured values.
 			const guarded = await guardChatMessage(runtime.api, chatId, message);
 
 			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text, clientMessageId });
@@ -106,6 +106,8 @@ const sendCommand = defineCommand({
 							contentChanged: result.message.content !== message.trim(),
 							piiFilter: {
 								active: guarded.filterActive,
+								modelActive: guarded.modelActive,
+								regexActive: guarded.regexActive,
 								redactedLocally: guarded.redacted,
 							},
 						},

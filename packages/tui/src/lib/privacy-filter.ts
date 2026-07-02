@@ -3,7 +3,8 @@
  * client per process, with short-lived health and per-chat mode caches so the
  * send path never blocks on a dead socket or refetches policy per keystroke.
  * The daemon itself is shared and detached — starting/stopping it from the
- * command palette affects other CLI/TUI sessions too, by design.
+ * command palette affects the model stage for other CLI/TUI sessions too, by
+ * design. Regex redaction still runs locally without the daemon.
  */
 import {
 	type ChatPermissionsSource,
@@ -48,16 +49,18 @@ async function chatPiiModes(api: ChatPermissionsSource, chatId: string): Promise
 
 /**
  * Guard one outbound message. Mirrors the web guard: only redact-mode
- * categories are redacted, and every failure fails open to the server
- * sanitizer.
+ * categories are redacted. If the model daemon is healthy, model spans run
+ * first; deterministic regex redaction runs after that and does not require
+ * the daemon.
  */
 export async function guardTuiMessage(
 	api: ChatPermissionsSource,
 	chatId: string,
 	content: string,
 ): Promise<GuardedChatMessage> {
-	if (!(await privacyFilterHealthy())) return { text: content, redacted: false, filterActive: false };
 	const modes = await chatPiiModes(api, chatId);
-	const guarded = await redactOutboundText(client, modes, content);
-	return { ...guarded, filterActive: true };
+	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
+	const modelActive = await privacyFilterHealthy();
+	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });
+	return { ...guarded, filterActive: true, modelActive, regexActive: true };
 }

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	applyRegexRedactions,
 	applyRedactionSpans,
 	chunkTextForDetection,
 	guardChatMessage,
@@ -104,6 +105,23 @@ describe("applyRedactionSpans", () => {
 	});
 });
 
+describe("applyRegexRedactions", () => {
+	test("redacts only redact-mode structured values", () => {
+		const text = "email a@b.co, phone 555-867-5309, key yl_abcdefghijklmnop";
+		const result = applyRegexRedactions(text, { email: "ask", phone: "redact", api_key: "redact" });
+		expect(result).toEqual({
+			text: "email a@b.co, phone [redacted phone], key [redacted api key]",
+			redacted: true,
+		});
+	});
+
+	test("uses the server luhn check for credit-card candidates", () => {
+		const text = "valid 4242 4242 4242 4242 but id 1234 5678 9012 3456";
+		const result = applyRegexRedactions(text, { credit_card: "redact" });
+		expect(result.text).toBe("valid [redacted card] but id 1234 5678 9012 3456");
+	});
+});
+
 describe("chunkTextForDetection", () => {
 	test("short text is a single chunk", () => {
 		expect(chunkTextForDetection("hello world")).toEqual(["hello world"]);
@@ -174,10 +192,17 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		expect(await new PrivacyFilterClient(join(dir, "missing.sock")).health()).toBe(false);
 	});
 
-	test("redactOutboundText redacts redact-mode categories", async () => {
+	test("redactOutboundText runs model first and regex second", async () => {
 		const client = new PrivacyFilterClient(socketPath);
-		const result = await redactOutboundText(client, { email: "redact" }, "reach me at a@b.co thanks");
-		expect(result).toEqual({ text: "reach me at [redacted email] thanks", redacted: true });
+		const result = await redactOutboundText(
+			client,
+			{ email: "redact", phone: "redact", api_key: "redact" },
+			"reach me at a@b.co or 555-867-5309 with yl_abcdefghijklmnop",
+		);
+		expect(result).toEqual({
+			text: "reach me at [redacted email] or [redacted phone] with [redacted api key]",
+			redacted: true,
+		});
 	});
 
 	test("redactOutboundText leaves non-redact modes raw without calling the daemon", async () => {
@@ -186,10 +211,10 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		expect(result).toEqual({ text: "reach me at a@b.co", redacted: false });
 	});
 
-	test("redactOutboundText fails open on daemon errors", async () => {
+	test("redactOutboundText falls back to regex when the model errors", async () => {
 		const client = new PrivacyFilterClient(socketPath);
 		const result = await redactOutboundText(client, { email: "redact" }, "boom a@b.co");
-		expect(result).toEqual({ text: "boom a@b.co", redacted: false });
+		expect(result).toEqual({ text: "boom [redacted email]", redacted: true });
 	});
 
 	test("redactOutboundText chunks long text and redacts across chunks", async () => {
@@ -207,19 +232,27 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
 			client: new PrivacyFilterClient(socketPath),
 		});
-		expect(result).toEqual({ text: "[redacted email]", redacted: true, filterActive: true });
+		expect(result).toEqual({
+			text: "[redacted email]",
+			redacted: true,
+			filterActive: true,
+			modelActive: true,
+			regexActive: true,
+		});
 	});
 
-	test("guardChatMessage passes through when the daemon is down", async () => {
-		const api = {
-			getChatPermissions: async () => {
-				throw new Error("should not be called");
-			},
-		};
+	test("guardChatMessage still applies regex when the daemon is down", async () => {
+		const api = { getChatPermissions: async () => ({ modes: { email: "redact" as const } }) };
 		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
 			client: new PrivacyFilterClient(join(dir, "missing.sock")),
 		});
-		expect(result).toEqual({ text: "a@b.co", redacted: false, filterActive: false });
+		expect(result).toEqual({
+			text: "[redacted email]",
+			redacted: true,
+			filterActive: true,
+			modelActive: false,
+			regexActive: true,
+		});
 	});
 
 	test("guardChatMessage passes through when the modes fetch fails", async () => {
@@ -231,6 +264,12 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
 			client: new PrivacyFilterClient(socketPath),
 		});
-		expect(result).toEqual({ text: "a@b.co", redacted: false, filterActive: true });
+		expect(result).toEqual({
+			text: "a@b.co",
+			redacted: false,
+			filterActive: false,
+			modelActive: false,
+			regexActive: false,
+		});
 	});
 });

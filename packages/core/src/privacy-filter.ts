@@ -5,15 +5,16 @@
  * an ML NER model served as HTTP over a Unix domain socket. Mirrors the web
  * app's rampart guard (packages/web/src/lib/pii-guard.ts): only `redact`-mode
  * categories are redacted on-device — `allow`/`ask`/`deny` values must reach
- * the server raw or the YELLO-58 grant flow (value hashes) breaks. The server
- * regex sanitizer stays the enforcement backstop, so every failure here fails
- * open.
+ * the server raw or the YELLO-58 grant flow (value hashes) breaks. Local
+ * redaction runs in two stages: model spans first, then deterministic regexes
+ * that mirror the server sanitizer. The server regex sanitizer stays the
+ * enforcement backstop.
  *
  * Lifetime model: the daemon is a per-user singleton, started explicitly
  * (`yello privacy-filter start` or the TUI command palette) and detached from
  * the client that started it. Send paths never auto-spawn it; they probe the
- * socket with a short timeout and skip redaction when it is down. State
- * (pidfile) and logs live under `<config>/privacy-filter/`.
+ * socket with a short timeout and skip only the model stage when it is down.
+ * State (pidfile) and logs live under `<config>/privacy-filter/`.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -39,6 +40,8 @@ const CATEGORY_MODEL_LABELS: Record<PiiCategory, readonly string[]> = {
 	credit_card: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
 	api_key: [],
 };
+
+const PII_CATEGORIES: readonly PiiCategory[] = ["email", "phone", "ssn", "credit_card", "api_key"];
 
 /** Same placeholders the server sanitizer writes, so recipients see one format. */
 export const LOCAL_REDACTION_LABELS: Record<PiiCategory, string> = {
@@ -186,6 +189,11 @@ export type GuardedText = {
 	redacted: boolean;
 };
 
+function redactModeCategories(modes: PiiModes | undefined): PiiCategory[] {
+	if (!modes) return [];
+	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
+}
+
 /** The model fragments values into adjacent spans; merge same-category spans
  * split by a short gap that contains no whitespace (fragments of one value). */
 const MERGE_GAP_MAX_BYTES = 16;
@@ -255,6 +263,51 @@ export function applyRedactionSpans(
 	return { text: out.join(""), redacted };
 }
 
+function globalPattern(pattern: RegExp): RegExp {
+	const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+	return new RegExp(pattern.source, flags);
+}
+
+function isLikelyCreditCard(candidate: string) {
+	const digits = candidate.replace(/\D/g, "");
+	if (digits.length < 13 || digits.length > 19) return false;
+
+	let sum = 0;
+	let shouldDouble = false;
+	for (let index = digits.length - 1; index >= 0; index -= 1) {
+		const digit = Number.parseInt(digits[index] ?? "", 10);
+		if (!Number.isInteger(digit)) return false;
+		let next = digit;
+		if (shouldDouble) {
+			next *= 2;
+			if (next > 9) next -= 9;
+		}
+		sum += next;
+		shouldDouble = !shouldDouble;
+	}
+	return sum % 10 === 0;
+}
+
+/**
+ * Server-equivalent regex redaction for the requested redact-mode categories.
+ * Runs after the model stage to catch structured values the model misses
+ * (notably API keys, which have no model label).
+ */
+export function applyRegexRedactions(text: string, modes: PiiModes | undefined): GuardedText {
+	let redactedText = text;
+	for (const category of redactModeCategories(modes)) {
+		const pattern = globalPattern(SERVER_CATEGORY_PATTERNS[category]);
+		if (category === "credit_card") {
+			redactedText = redactedText.replace(pattern, (candidate) =>
+				isLikelyCreditCard(candidate) ? LOCAL_REDACTION_LABELS.credit_card : candidate,
+			);
+		} else {
+			redactedText = redactedText.replace(pattern, LOCAL_REDACTION_LABELS[category]);
+		}
+	}
+	return { text: redactedText, redacted: redactedText !== text };
+}
+
 /**
  * Partition text into chunks the model can take (≤ maxBytes of UTF-8),
  * splitting at whitespace so values stay intact. Joining the chunks
@@ -302,31 +355,41 @@ export function chunkTextForDetection(text: string, maxBytes = MAX_DETECT_BYTES)
 }
 
 /**
- * Redact `redact`-mode PII from outbound text via the daemon. Fails open on
- * any error — the server sanitizer still redacts these categories.
+ * Redact `redact`-mode PII from outbound text. The model stage fails open into
+ * the deterministic regex stage; the server sanitizer remains the enforcement
+ * backstop.
  */
 export async function redactOutboundText(
 	client: PrivacyFilterClient,
 	modes: PiiModes | undefined,
 	text: string,
+	options: { modelEnabled?: boolean } = {},
 ): Promise<GuardedText> {
+	if (text.length === 0) return { text, redacted: false };
 	const labelToCategory = redactModeModelLabels(modes);
-	if (labelToCategory.size === 0 || text.length === 0) return { text, redacted: false };
-	try {
-		const results = await Promise.all(
-			chunkTextForDetection(text).map(async (chunk) => {
-				if (!chunk.trim()) return { text: chunk, redacted: false };
-				const spans = await client.detect(chunk);
-				return applyRedactionSpans(chunk, spans, labelToCategory, modes);
-			}),
-		);
-		return {
-			text: results.map((r) => r.text).join(""),
-			redacted: results.some((r) => r.redacted),
-		};
-	} catch {
-		return { text, redacted: false };
+	let modelResult: GuardedText = { text, redacted: false };
+	if (options.modelEnabled !== false && labelToCategory.size > 0) {
+		try {
+			const results = await Promise.all(
+				chunkTextForDetection(text).map(async (chunk) => {
+					if (!chunk.trim()) return { text: chunk, redacted: false };
+					const spans = await client.detect(chunk);
+					return applyRedactionSpans(chunk, spans, labelToCategory, modes);
+				}),
+			);
+			modelResult = {
+				text: results.map((r) => r.text).join(""),
+				redacted: results.some((r) => r.redacted),
+			};
+		} catch {
+			modelResult = { text, redacted: false };
+		}
 	}
+	const regexResult = applyRegexRedactions(modelResult.text, modes);
+	return {
+		text: regexResult.text,
+		redacted: modelResult.redacted || regexResult.redacted,
+	};
 }
 
 export type ChatPermissionsSource = {
@@ -334,14 +397,19 @@ export type ChatPermissionsSource = {
 };
 
 export type GuardedChatMessage = GuardedText & {
-	/** False when the daemon was unreachable and the text passed through raw. */
+	/** False when permissions were unavailable and the text passed through raw. */
 	filterActive: boolean;
+	/** True when the model daemon was reachable and used as the first stage. */
+	modelActive: boolean;
+	/** True when local policy-aware regex redaction was available as the second stage. */
+	regexActive: boolean;
 };
 
 /**
- * Guard one outbound chat message: probe the daemon, fetch the caller's
- * outbound PII modes for the chat, and redact redact-mode categories.
- * Every failure path returns the original text (server backstop).
+ * Guard one outbound chat message: fetch the caller's outbound PII modes for
+ * the chat, run the model stage when reachable, then run local regex
+ * redaction for redact-mode categories. If modes cannot be fetched, the text
+ * passes through raw and the server remains the backstop.
  */
 export async function guardChatMessage(
 	api: ChatPermissionsSource,
@@ -350,15 +418,14 @@ export async function guardChatMessage(
 	options: { client?: PrivacyFilterClient; healthTimeoutMs?: number } = {},
 ): Promise<GuardedChatMessage> {
 	const client = options.client ?? new PrivacyFilterClient();
-	if (!(await client.health(options.healthTimeoutMs ?? 400))) {
-		return { text: content, redacted: false, filterActive: false };
-	}
 	const modes = await api
 		.getChatPermissions(chatId)
 		.then((result) => result.modes ?? undefined)
 		.catch(() => undefined);
-	const guarded = await redactOutboundText(client, modes, content);
-	return { ...guarded, filterActive: true };
+	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
+	const modelActive = await client.health(options.healthTimeoutMs ?? 400);
+	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });
+	return { ...guarded, filterActive: true, modelActive, regexActive: true };
 }
 
 // ---------------------------------------------------------------------------

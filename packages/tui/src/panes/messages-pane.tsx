@@ -206,8 +206,8 @@ export function MessagesPane({
 
 		try {
 			const clientMessageId = crypto.randomUUID();
-			// On-device PII redaction (redact-mode categories) when the local
-			// privacy filter is running; the server sanitizer is the backstop.
+			// On-device PII redaction (redact-mode categories): model stage when
+			// the daemon is running, then local regexes for structured values.
 			const guarded = await guardTuiMessage(api, chat.id, trimmed);
 			await api.sendChatMessage(chat.id, { content: guarded.text, clientMessageId });
 			reveals.refresh();

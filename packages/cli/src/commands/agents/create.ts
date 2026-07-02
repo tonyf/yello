@@ -1,17 +1,11 @@
 import { defineCommand, option } from "@bunli/core";
-import type { UserScope } from "@yellobook/core";
 import { z } from "zod";
 import { withPlanLimitHint } from "../../lib/billing.js";
 import { dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
-
-type OrganizationScope = Extract<UserScope, { type: "organization" }>;
-
-function isOrganizationScope(scope: UserScope): scope is OrganizationScope {
-	return scope.type === "organization";
-}
+import { resolveOrganizationScope, resolveOrganizationTeam } from "../orgs/helpers.js";
 
 const createCommand = defineCommand({
 	name: "create",
@@ -33,25 +27,27 @@ const createCommand = defineCommand({
 		org: option(z.string().optional(), {
 			description: "Organization slug to own the agent",
 		}),
+		team: option(z.string().optional(), {
+			description: "Organization team name or ID",
+		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
+			if (flags.team && !flags.org) throw new Error("Specify --org when using --team.");
+
 			const runtime = await requireHumanRuntime();
 			const scopes = await runtime.api.getMyScopes();
-			const orgScope = flags.org
-				? scopes.scopes.find(
-						(scope): scope is OrganizationScope => isOrganizationScope(scope) && scope.slug === flags.org,
-					)
-				: null;
-			if (flags.org && !orgScope) {
-				throw new Error(`Organization "${flags.org}" not found in your scopes.`);
-			}
+			const orgScope = flags.org ? resolveOrganizationScope(scopes, flags.org) : null;
 			if (orgScope && !["owner", "admin"].includes(orgScope.role)) {
 				throw new Error(`Only organization owners and admins can create agents in "${orgScope.slug}".`);
 			}
+			const team =
+				flags.team && orgScope
+					? resolveOrganizationTeam(await runtime.api.listTeams(orgScope.id), flags.team)
+					: null;
 			const owner = orgScope
-				? { type: "organization" as const, organizationId: orgScope.id }
+				? { type: "organization" as const, organizationId: orgScope.id, ...(team ? { teamId: team.id } : {}) }
 				: { type: "user" as const };
 
 			const result = await withPlanLimitHint(() =>
@@ -90,6 +86,7 @@ const createCommand = defineCommand({
 				["Agent User ID", result.agentUserId],
 				["Agent Auth ID", result.agentAuthId],
 				["Owner", ownerLabel],
+				...(team ? ([["Team", `${team.name} (${team.id})`]] as [string, string][]) : []),
 			]);
 			console.log(
 				dim(

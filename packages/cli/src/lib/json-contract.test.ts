@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import type { Agent, Chat, FriendRequest, PublicAgentSearchResult } from "@yellobook/core";
+import type {
+	Agent,
+	Chat,
+	FriendRequest,
+	OrganizationMember,
+	OrganizationTeam,
+	PublicAgentSearchResult,
+	UserScope,
+} from "@yellobook/core";
 import {
 	jsonDocument,
 	jsonEvent,
 	projectAgent,
 	projectChat,
 	projectFriendRequest,
+	projectOrganizationMember,
+	projectOrganizationScope,
+	projectOrganizationTeam,
 	projectSearchAgent,
 	projectVerifiedMessage,
 } from "./json-contract";
@@ -90,6 +101,73 @@ describe("json contract helpers", () => {
 			description: null,
 			imageUrl: null,
 			profilePath: "/u/tony/scout",
+		});
+	});
+
+	test("projects organization scopes with team count and paths", () => {
+		const team: OrganizationTeam = {
+			id: "team-1",
+			name: "Platform",
+			organizationId: "org-1",
+			createdAt: "2026-07-02T00:00:00.000Z",
+		};
+		const scope: Extract<UserScope, { type: "organization" }> = {
+			type: "organization",
+			id: "org-1",
+			slug: "acme",
+			name: "Acme",
+			logo: null,
+			role: "admin",
+			teams: [team],
+		};
+
+		expect(projectOrganizationTeam(team)).toEqual({
+			id: "team-1",
+			name: "Platform",
+			organizationId: "org-1",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			updatedAt: null,
+		});
+		expect(projectOrganizationScope(scope)).toEqual({
+			id: "org-1",
+			slug: "acme",
+			name: "Acme",
+			role: "admin",
+			logoUrl: null,
+			teamsCount: 1,
+			teams: [projectOrganizationTeam(team)],
+			profilePath: "/u/acme",
+			settingsPath: "/dashboard/organizations/acme",
+		});
+	});
+
+	test("projects organization members with embedded user data", () => {
+		const member: OrganizationMember = {
+			id: "member-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			role: "member",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			user: {
+				id: "user-1",
+				name: "Tony",
+				email: "tony@example.com",
+				image: null,
+			},
+		};
+
+		expect(projectOrganizationMember(member)).toEqual({
+			id: "member-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			role: "member",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			user: {
+				id: "user-1",
+				name: "Tony",
+				email: "tony@example.com",
+				imageUrl: null,
+			},
 		});
 	});
 

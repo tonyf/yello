@@ -87,6 +87,48 @@ export type Organization = {
 	id: string;
 	name: string;
 	slug: string | null;
+	logo?: string | null;
+	createdAt?: string;
+	updatedAt?: string | null;
+};
+
+export type OrganizationMember = {
+	id: string;
+	userId: string;
+	organizationId: string;
+	role: string;
+	createdAt?: string;
+	user?: {
+		id: string;
+		name: string;
+		email: string;
+		image?: string | null;
+	};
+};
+
+export type OrganizationMembersResponse = {
+	members: OrganizationMember[];
+	total: number;
+};
+
+export type OrganizationInvitation = {
+	id: string;
+	email: string;
+	role: string;
+	organizationId: string;
+	inviterId: string;
+	status: string;
+	expiresAt?: string;
+	createdAt?: string;
+	teamId?: string | null;
+};
+
+export type OrganizationTeam = {
+	id: string;
+	name: string;
+	organizationId: string;
+	createdAt?: string;
+	updatedAt?: string | null;
 };
 
 export type AgentOwner =
@@ -109,7 +151,15 @@ export type AgentOwner =
 
 export type UserScope =
 	| { type: "personal" }
-	| { type: "organization"; id: string; slug: string; name: string; logo: string | null; role: string };
+	| {
+			type: "organization";
+			id: string;
+			slug: string;
+			name: string;
+			logo: string | null;
+			role: string;
+			teams?: OrganizationTeam[];
+	  };
 
 export type UserScopesResponse = {
 	scopes: UserScope[];
@@ -746,6 +796,13 @@ function getPortlessCaPath() {
 	return existsSync(caPath) ? caPath : null;
 }
 
+function unwrapData<T>(result: T | { data?: T }): T {
+	if (result && typeof result === "object" && "data" in result) {
+		return (result as { data?: T }).data as T;
+	}
+	return result as T;
+}
+
 /** Error thrown by the API client for non-2xx responses, carrying the HTTP status
  *  so callers can branch on it (e.g. 402 for plan limits). */
 export class ApiError extends Error {
@@ -1112,11 +1169,95 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async listOrganizations(): Promise<Organization[]> {
 			const result = await request<Organization[] | { data: Organization[] }>("/api/auth/organization/list");
-			if (Array.isArray(result)) return result;
-			if (result && typeof result === "object" && "data" in result) {
-				return (result as { data: Organization[] }).data ?? [];
-			}
-			return [];
+			const organizations = unwrapData(result);
+			return Array.isArray(organizations) ? organizations : [];
+		},
+
+		async createOrganization(input: {
+			name: string;
+			slug: string;
+		}): Promise<Organization & { members?: OrganizationMember[] }> {
+			const result = await request<
+				| (Organization & { members?: OrganizationMember[] })
+				| { data: Organization & { members?: OrganizationMember[] } }
+			>("/api/auth/organization/create", {
+				method: "POST",
+				body: JSON.stringify({
+					name: input.name,
+					slug: input.slug,
+					keepCurrentActiveOrganization: true,
+				}),
+			});
+			return unwrapData(result);
+		},
+
+		async listOrganizationMembers(orgId: string): Promise<OrganizationMembersResponse> {
+			const params = new URLSearchParams({ organizationId: orgId });
+			const result = await request<OrganizationMembersResponse | { data: OrganizationMembersResponse }>(
+				`/api/auth/organization/list-members?${params.toString()}`,
+			);
+			const members = unwrapData(result);
+			return {
+				members: Array.isArray(members?.members) ? members.members : [],
+				total: typeof members?.total === "number" ? members.total : (members?.members?.length ?? 0),
+			};
+		},
+
+		async inviteOrganizationMember(
+			orgId: string,
+			email: string,
+			role: "member" | "admin",
+		): Promise<OrganizationInvitation> {
+			const result = await request<OrganizationInvitation | { data: OrganizationInvitation }>(
+				"/api/auth/organization/invite-member",
+				{
+					method: "POST",
+					body: JSON.stringify({ organizationId: orgId, email, role }),
+				},
+			);
+			return unwrapData(result);
+		},
+
+		async removeOrganizationMember(orgId: string, memberIdOrEmail: string): Promise<{ member: OrganizationMember }> {
+			const result = await request<{ member: OrganizationMember } | { data: { member: OrganizationMember } }>(
+				"/api/auth/organization/remove-member",
+				{
+					method: "POST",
+					body: JSON.stringify({ organizationId: orgId, memberIdOrEmail }),
+				},
+			);
+			return unwrapData(result);
+		},
+
+		async listTeams(orgId: string): Promise<OrganizationTeam[]> {
+			const params = new URLSearchParams({ organizationId: orgId });
+			const result = await request<OrganizationTeam[] | { data: OrganizationTeam[] }>(
+				`/api/auth/organization/list-teams?${params.toString()}`,
+			);
+			const teams = unwrapData(result);
+			return Array.isArray(teams) ? teams : [];
+		},
+
+		async createTeam(orgId: string, name: string): Promise<OrganizationTeam> {
+			const result = await request<OrganizationTeam | { data: OrganizationTeam }>(
+				"/api/auth/organization/create-team",
+				{
+					method: "POST",
+					body: JSON.stringify({ organizationId: orgId, name }),
+				},
+			);
+			return unwrapData(result);
+		},
+
+		async deleteTeam(teamId: string, orgId?: string): Promise<{ message: string }> {
+			const result = await request<{ message: string } | { data: { message: string } }>(
+				"/api/auth/organization/remove-team",
+				{
+					method: "POST",
+					body: JSON.stringify({ teamId, ...(orgId ? { organizationId: orgId } : {}) }),
+				},
+			);
+			return unwrapData(result);
 		},
 
 		async listAgents(): Promise<Agent[]> {

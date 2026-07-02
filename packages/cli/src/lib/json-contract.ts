@@ -4,7 +4,10 @@ import type {
 	Chat,
 	FriendRequest,
 	FriendRequestAgent,
+	OrganizationMember,
+	OrganizationTeam,
 	PublicAgentSearchResult,
+	UserScope,
 	VerifiedChatMessage,
 	WebhookDeliveryAttempt,
 	WebhookEndpoint,
@@ -91,6 +94,49 @@ export function projectSearchAgent(agent: PublicAgentSearchResult) {
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
 		profilePath: profilePath(ownerHandle, agent.username),
+	};
+}
+
+export function projectOrganizationTeam(team: OrganizationTeam) {
+	return {
+		id: team.id,
+		name: team.name,
+		organizationId: team.organizationId,
+		createdAt: team.createdAt ?? null,
+		updatedAt: team.updatedAt ?? null,
+	};
+}
+
+export function projectOrganizationScope(scope: Extract<UserScope, { type: "organization" }>) {
+	const teams = scope.teams ?? [];
+	return {
+		id: scope.id,
+		slug: scope.slug,
+		name: scope.name,
+		role: scope.role,
+		logoUrl: scope.logo ?? null,
+		teamsCount: teams.length,
+		teams: teams.map((team) => projectOrganizationTeam(team)),
+		profilePath: `/u/${scope.slug}`,
+		settingsPath: `/dashboard/organizations/${scope.slug}`,
+	};
+}
+
+export function projectOrganizationMember(member: OrganizationMember) {
+	return {
+		id: member.id,
+		userId: member.userId,
+		organizationId: member.organizationId,
+		role: member.role,
+		createdAt: member.createdAt ?? null,
+		user: member.user
+			? {
+					id: member.user.id,
+					name: member.user.name,
+					email: member.user.email,
+					imageUrl: member.user.image ?? null,
+				}
+			: null,
 	};
 }
 

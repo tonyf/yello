@@ -82,3 +82,42 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 ### API documentation convention
 
 Each `packages/server/src/api/*.ts` route file has a matching Markdown page in `docs/` (indexed by `docs/api-index.md`). When you change routes or auth behavior, update the corresponding doc page.
+
+## Development
+
+### Picking the right models for workflows and subagents
+
+Rankings, higher = better. Cost reflects what I actually pay (OpenAI has really generous limits), not list price. Intelligence is how hard a problem you can hand the model
+unsupervised. Taste covers UI/UX, code quality, API design, and copy.
+
+| model       | cost | intelligence | taste |
+|-------------|------|--------------|-------|
+| **gpt-5.5** | 9    | 8            | 5     |
+| **sonnet-5** | 5   | 5            | 7     |
+| **opus-4.8** | 4   | 7            | 8     |
+| **fable-5** | 2    | 9            | 9     |
+
+How to apply:
+- These are defaults, not limits. You have standing permission to override them: if a cheaper model's output doesn't meet the bar, rerun or redo the work with a smarter model without asking. Judge the output, not the price tag. Escalating costs less than shipping mediocre work. 
+- Cost is a tie-breaker only; when axes conflict for anything that ships, intelligence > taste › cost. 
+- Bulk/mechanical work (clear-spec implementation, data analysis, migrations): gpt-5.5 - it's effectively free.
+- Anything user-facing (UI, copy, API design) needs taste ≥ 7. 
+- Reviews of plans/implementations: fable-5 or opus-4.8, optionally gpt-5.5 as an extra independent perspective.
+- Never use Haiku.
+- Mechanics: gpt-5.5 is only reachable through the Codex CLI - 'codex exec / "codex review" (my ~/. codex/config.toml defaults to gpt-5.5). Use the codex-implementation, codex-review, and codex-computer-use skills; for work they don't cover (investigation, data analysis), run codex exec -s read-only directly with a self-contained prompt.
+- Claude models (sonnet-5, opus-4.8, fable-5) run via the Agent/Workflow model parameter. 
+
+Using gpt-5.5 inside workflows and subagents (the model parameter only takes Claude models, so use a wrapper):
+- Spawn a thin Claude wrapper agent with `model: 'sonnet', effort: 'low'` whose prompt instructs it to: write a self-contained codex prompt, run `codex exec` via Bash, and return codex's output verbatim as its final message. The wrapper is plumbing — it must not add its own analysis, edits, or commentary on top of codex's work.
+- Spec before code: before dispatching any implementation work, write a spec — objective, constraints, acceptance criteria (the exact test command that must pass), and what not to touch. For frontend work the spec also carries the design intent. The spec is the body of the codex prompt.
+- The codex prompt must be fully self-contained: gpt-5.5 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
+- Dispatch in the background and keep working: run implementation wrappers as background agents and continue planning or validating in parallel instead of sitting and waiting on codex.
+- Git stays in the main session: codex never touches git. When the diff comes back, the main agent reviews it, commits, and opens PRs itself.
+- Sandbox: use `codex exec -s read-only` for investigation/analysis/review; plain `codex exec` (workspace-write) when codex should edit files. For parallel file-editing codex agents, give each wrapper `isolation: 'worktree'` so they don't clobber each other.
+- Structured output: put the JSON `schema` on the wrapper agent() call and tell the wrapper to parse codex's output into it — codex itself just needs to be told to emit JSON.
+- Timeouts: codex runs at xhigh reasoning effort and can take several minutes on hard problems; the wrapper should pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
+- Verify before trusting: codex output re-enters the workflow like any other agent result — apply the same review/verify stages you'd use for a Claude agent's work.
+- Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback until it looks right.
+- Escape hatch (two strikes): never predict that codex will fail ("this is too hard for it") — struggle has to be observed. But if a re-dispatch with corrective feedback still misses the acceptance criteria, stop looping: the premium model writes the code itself and salvages what it can from codex's diff.
+- Example wrapper prompt: "Run this exact command via Bash and return its stdout verbatim: codex exec -s read-only 'Analyze /abs/path/foo.ts for N+1 query patterns. For each, report file:line and a one-line fix. Output JSON: [{file, line, issue, fix}]'"
+

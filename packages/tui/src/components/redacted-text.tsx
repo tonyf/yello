@@ -1,14 +1,21 @@
-import { Fragment, type ReactNode, useMemo } from "react";
-import {
-	type ChatRevealsState,
-	parseRedactedSegments,
-	type RedactedTokenSegment,
-	redactedSegmentDisplay,
-} from "../lib/redacted-segments";
+import { Fragment, type ReactNode, useEffect, useMemo } from "react";
+import type { ChatRevealsHookResult } from "../hooks/use-chat-reveals";
+import { parseRedactedSegments, type RedactedTokenSegment, redactedSegmentDisplay } from "../lib/redacted-segments";
 import { C } from "../theme";
 
-export function RedactedText({ content, reveals }: { content: string; reveals: ChatRevealsState }): ReactNode {
+export function RedactedText({ content, reveals }: { content: string; reveals: ChatRevealsHookResult }): ReactNode {
 	const segments = useMemo(() => parseRedactedSegments(content), [content]);
+
+	useEffect(() => {
+		if (reveals.status !== "ready") return;
+
+		for (const segment of segments) {
+			if (segment.kind !== "token" || segment.origin !== "grant") continue;
+			if (reveals.byId.has(segment.grantId) || reveals.missingIds.has(segment.grantId)) continue;
+			reveals.reportUnknownGrantId(segment.grantId);
+		}
+	}, [segments, reveals.status, reveals.byId, reveals.missingIds, reveals.reportUnknownGrantId]);
+
 	if (segments.length === 1 && segments[0]?.kind === "text") return content;
 
 	return (
@@ -26,7 +33,7 @@ export function RedactedText({ content, reveals }: { content: string; reveals: C
 	);
 }
 
-function TokenSpan({ segment, reveals }: { segment: RedactedTokenSegment; reveals: ChatRevealsState }) {
+function TokenSpan({ segment, reveals }: { segment: RedactedTokenSegment; reveals: ChatRevealsHookResult }) {
 	const display = redactedSegmentDisplay(segment, reveals);
 	return <span fg={display.tone === "value" ? C.accent : C.muted}>{display.text}</span>;
 }

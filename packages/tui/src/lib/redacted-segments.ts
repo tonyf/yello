@@ -71,6 +71,7 @@ export type ChatRevealValue = {
 export type ChatRevealsState = {
 	status: "loading" | "ready";
 	byId: Map<string, ChatRevealValue>;
+	missingIds: ReadonlySet<string>;
 };
 
 export type RedactedSegmentDisplay = {
@@ -146,9 +147,33 @@ export function redactedSegmentDisplay(
 	if (reveals.status === "loading") return { text: "[Shared info]", tone: "placeholder" };
 
 	const reveal = reveals.byId.get(segment.grantId);
-	if (!reveal) return { text: "[Revoked]", tone: "placeholder" };
+	if (!reveal) {
+		return {
+			text: reveals.missingIds.has(segment.grantId) ? "[Revoked]" : "[Shared info]",
+			tone: "placeholder",
+		};
+	}
 	if (reveal.value !== null) return { text: reveal.value, tone: "value" };
 
 	const label = GRANT_CATEGORY_LABELS[reveal.category] ?? "Value";
 	return { text: `[${label} revoked]`, tone: "placeholder" };
+}
+
+export function reconcileReportedGrantIds(
+	reportedAt: ReadonlyMap<string, number>,
+	byId: ReadonlyMap<string, ChatRevealValue>,
+	completedFetchSeq: number,
+): { missingIds: Set<string>; resolvedIds: Set<string> } {
+	const missingIds = new Set<string>();
+	const resolvedIds = new Set<string>();
+
+	for (const [grantId, reportedFetchSeq] of reportedAt) {
+		if (byId.has(grantId)) {
+			resolvedIds.add(grantId);
+		} else if (reportedFetchSeq < completedFetchSeq) {
+			missingIds.add(grantId);
+		}
+	}
+
+	return { missingIds, resolvedIds };
 }

@@ -4,6 +4,7 @@ import {
 	type ChatRevealValue,
 	parseRedactedSegments,
 	type RedactedTokenSegment,
+	reconcileReportedGrantIds,
 	redactedSegmentDisplay,
 } from "./redacted-segments";
 
@@ -20,8 +21,12 @@ function firstToken(text: string): RedactedTokenSegment {
 	return token;
 }
 
-function reveals(status: ChatRevealsState["status"], entries: [string, ChatRevealValue][] = []): ChatRevealsState {
-	return { status, byId: new Map(entries) };
+function reveals(
+	status: ChatRevealsState["status"],
+	entries: [string, ChatRevealValue][] = [],
+	missingIds: string[] = [],
+): ChatRevealsState {
+	return { status, byId: new Map(entries), missingIds: new Set(missingIds) };
 }
 
 describe("parseRedactedSegments", () => {
@@ -145,10 +150,61 @@ describe("redactedSegmentDisplay", () => {
 		});
 	});
 
-	test("renders missing grants as revoked only after reveals are ready", () => {
+	test("renders ready unknown grants neutrally until confirmed missing", () => {
 		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), reveals("ready"))).toEqual({
+			text: "[Shared info]",
+			tone: "placeholder",
+		});
+		expect(redactedSegmentDisplay(firstToken(`[[pii:${emailId}]]`), reveals("ready", [], [emailId]))).toEqual({
 			text: "[Revoked]",
 			tone: "placeholder",
 		});
+	});
+});
+
+describe("reconcileReportedGrantIds", () => {
+	test("resolves reported ids that are now present", () => {
+		const result = reconcileReportedGrantIds(
+			new Map([[emailId, 1]]),
+			new Map([[emailId, { category: "email", value: "tony@example.com" }]]),
+			2,
+		);
+
+		expect(result.resolvedIds).toEqual(new Set([emailId]));
+		expect(result.missingIds).toEqual(new Set());
+	});
+
+	test("marks absent ids missing only when reported before the completed fetch", () => {
+		const lateId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+		const futureId = "99999999-8888-7777-6666-555555555555";
+		const result = reconcileReportedGrantIds(
+			new Map([
+				[emailId, 1],
+				[phoneId, 2],
+				[lateId, 3],
+				[futureId, 4],
+			]),
+			new Map(),
+			3,
+		);
+
+		expect(result.missingIds).toEqual(new Set([emailId, phoneId]));
+		expect(result.resolvedIds).toEqual(new Set());
+	});
+
+	test("handles mixed resolved missing and pending reported ids", () => {
+		const lateId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+		const result = reconcileReportedGrantIds(
+			new Map([
+				[emailId, 1],
+				[phoneId, 1],
+				[lateId, 2],
+			]),
+			new Map([[emailId, { category: "email", value: "tony@example.com" }]]),
+			2,
+		);
+
+		expect(result.resolvedIds).toEqual(new Set([emailId]));
+		expect(result.missingIds).toEqual(new Set([phoneId]));
 	});
 });

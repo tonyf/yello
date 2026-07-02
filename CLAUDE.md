@@ -85,6 +85,23 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 
 Each `packages/server/src/api/*.ts` route file has a matching Markdown page in `docs/` (indexed by `docs/api-index.md`). When you change routes or auth behavior, update the corresponding doc page.
 
+## Task management (Linear)
+
+Work on this repo is tracked in Linear (via the Linear MCP tools — load them with ToolSearch). Issues live in the **Yello** team (prefix `YELLO-`); attach them to the **Yello** project.
+
+Tie every piece of work to an issue, and keep its status in sync:
+
+- Starting on an existing issue → mark it **In Progress**.
+- No issue exists for the work → create one (team `Yello`), label it, and mark it In Progress.
+- PR pushed → mark it **In Review**. Conductor branch names don't match Linear's, so autolinking won't fire — include the issue ID (e.g. `YELLO-72`) in the PR title or body, and add the PR URL as a link on the issue.
+- PR merged → mark it **Done**.
+
+When you build out a spec, save it as the issue's description (Markdown). If the work decomposes cleanly, create sub-issues (`parentId` → parent) — see YELLO-60 → YELLO-61..64 for the pattern.
+
+Add labels to keep things organized. Current Yello labels: `Backend`, `Auth/RBAC`, `Privacy`, `DevEx`. Create new labels team-scoped to Yello (with a description) when a recurring theme has no label; don't use other projects' workspace labels (Marketplace, Robotics, GPUI, Desktop App, …).
+
+Available statuses: Backlog, Todo, In Progress, In Review, Done, Canceled, Duplicate.
+
 ## Development
 
 ### Picking the right models for workflows and subagents

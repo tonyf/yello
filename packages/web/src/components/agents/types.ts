@@ -16,9 +16,22 @@ export type AgentOwner =
 			handle?: string | null;
 	  };
 
+export type OrganizationTeam = {
+	id: string;
+	name: string;
+};
+
 export type Scope =
 	| { type: "personal" }
-	| { type: "organization"; id: string; slug: string; name: string; logo: string | null; role: string };
+	| {
+			type: "organization";
+			id: string;
+			slug: string;
+			name: string;
+			logo: string | null;
+			role: string;
+			teams: OrganizationTeam[];
+	  };
 
 export type VisibilityGrant = {
 	id: string;
@@ -40,6 +53,7 @@ export type Agent = {
 	username: string | null;
 	image: string | null;
 	isPublic: boolean | null;
+	teamId: string | null;
 	owner: AgentOwner | null;
 	ownerHandle: string | null;
 };

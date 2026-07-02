@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { LoaderIcon, PlusIcon } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { LoaderIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { useState } from "react";
 import { AgentsTable } from "@/components/agents/agents-table";
 import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
@@ -95,7 +95,14 @@ export function AgentsGroupedSections({
 	const personalAgents = agents.filter((agent) => agent.owner?.type === "user");
 	const orgGroups = new Map<
 		string,
-		{ title: string; ownerHandle: string | null; canManage: boolean; agents: Agent[] }
+		{
+			title: string;
+			ownerHandle: string | null;
+			settingsSlug: string | null;
+			canManage: boolean;
+			teamsById: Record<string, string>;
+			agents: Agent[];
+		}
 	>();
 
 	for (const agent of agents) {
@@ -105,7 +112,9 @@ export function AgentsGroupedSections({
 		const group = orgGroups.get(key) ?? {
 			title: agent.owner.name,
 			ownerHandle: agent.ownerHandle,
+			settingsSlug: scope?.slug ?? null,
 			canManage: scope ? hasManagingRole(scope.role) : false,
+			teamsById: Object.fromEntries((scope?.teams ?? []).map((team) => [team.id, team.name])),
 			agents: [],
 		};
 		group.agents.push(agent);
@@ -131,11 +140,21 @@ export function AgentsGroupedSections({
 		<div className="grid gap-8">
 			{sections.map((section) => (
 				<section key={section.key} className="grid gap-3">
-					<div>
-						<h2 className="text-base font-semibold">{section.title}</h2>
-						<p className="text-sm text-muted-foreground">
-							{section.agents.length} agent{section.agents.length !== 1 ? "s" : ""}
-						</p>
+					<div className="flex items-center justify-between gap-3">
+						<div>
+							<h2 className="text-base font-semibold">{section.title}</h2>
+							<p className="text-sm text-muted-foreground">
+								{section.agents.length} agent{section.agents.length !== 1 ? "s" : ""}
+							</p>
+						</div>
+						{"settingsSlug" in section && section.settingsSlug && (
+							<Button asChild variant="outline" size="sm">
+								<Link to="/dashboard/organizations/$slug" params={{ slug: section.settingsSlug }}>
+									<SettingsIcon className="size-4" />
+									Settings
+								</Link>
+							</Button>
+						)}
 					</div>
 					<AgentsTable
 						agents={section.agents}
@@ -143,6 +162,7 @@ export function AgentsGroupedSections({
 						onEdit={onEdit}
 						onRemove={onRemove}
 						ownerHandle={section.ownerHandle}
+						teamsById={"teamsById" in section ? section.teamsById : undefined}
 					/>
 				</section>
 			))}

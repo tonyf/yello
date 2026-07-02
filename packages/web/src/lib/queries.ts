@@ -92,6 +92,29 @@ export type PublicAgentProfile = {
 
 export type CreateAgentOwner = { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 
+export class ApiRequestError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+		this.name = "ApiRequestError";
+	}
+}
+
+export function isApiRequestError(error: unknown, status?: number): error is ApiRequestError {
+	if (error instanceof ApiRequestError) {
+		return status === undefined || error.status === status;
+	}
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"status" in error &&
+		typeof (error as { status?: unknown }).status === "number" &&
+		(status === undefined || (error as { status: number }).status === status)
+	);
+}
+
 function ownerHandle(owner: Agent["owner"] | PublicAgentProfile["owner"] | undefined | null) {
 	if (!owner) return null;
 	if (typeof owner.handle === "string" && owner.handle) return owner.handle;
@@ -180,7 +203,12 @@ export function useMeScopes() {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load scopes");
 			}
-			return res.json();
+			const data = (await res.json()) as { scopes: Scope[] };
+			return {
+				scopes: data.scopes.map((scope) =>
+					scope.type === "organization" ? { ...scope, teams: scope.teams ?? [] } : scope,
+				),
+			};
 		},
 	});
 }
@@ -440,7 +468,7 @@ export function useCreateAgent() {
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+				throw new ApiRequestError((err as { error?: string }).error ?? "Failed to create agent", res.status);
 			}
 			return res.json();
 		},
@@ -463,6 +491,7 @@ export function useUpdateAgent() {
 				username?: string;
 				description?: string;
 				isPublic?: boolean;
+				teamId?: string | null;
 			};
 		}) => {
 			const patchRes = await fetch(`${SERVER}/api/users/${userId}`, {

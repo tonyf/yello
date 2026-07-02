@@ -1,4 +1,5 @@
 import { useForm } from "@tanstack/react-form";
+import { useRouter } from "@tanstack/react-router";
 import { BotIcon, CopyIcon, KeyIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+	isApiRequestError,
 	useCreateAgent,
 	useCreateEnrollmentKey,
 	useEnrollmentKeys,
@@ -48,8 +50,10 @@ export function CreateAgentDialog({
 	scopes: Scope[];
 	userHandle: string | null | undefined;
 }) {
+	const router = useRouter();
 	const [tab, setTab] = useState<string>("manual");
 	const [selectedScope, setSelectedScope] = useState("personal");
+	const [selectedTeamId, setSelectedTeamId] = useState("none");
 	const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
 	const [newKeyName, setNewKeyName] = useState("");
 	const [createdKeyValue, setCreatedKeyValue] = useState<string | null>(null);
@@ -86,12 +90,30 @@ export function CreateAgentDialog({
 					username: value.username.trim() || undefined,
 					isPublic: value.isPublic,
 					owner: selectedOrgScope
-						? { type: "organization", organizationId: selectedOrgScope.id }
+						? {
+								type: "organization",
+								organizationId: selectedOrgScope.id,
+								...(selectedTeamId !== "none" ? { teamId: selectedTeamId } : {}),
+							}
 						: { type: "user" },
 				});
 				toast.success(`Agent "${value.name.trim()}" created`);
 				onOpenChange(false);
 			} catch (err) {
+				if (selectedOrgScope && isApiRequestError(err, 402)) {
+					toast.error("This organization needs the Org plan before it can create agents.", {
+						action: {
+							label: "Open billing",
+							onClick: () =>
+								router.navigate({
+									to: "/dashboard/organizations/$slug",
+									params: { slug: selectedOrgScope.slug },
+									hash: "billing",
+								}),
+						},
+					});
+					return;
+				}
 				toast.error(err instanceof Error ? err.message : "Failed to create agent");
 			}
 		},
@@ -102,6 +124,7 @@ export function CreateAgentDialog({
 		form.reset();
 		setTab("manual");
 		setSelectedScope("personal");
+		setSelectedTeamId("none");
 		setCreatedKeyValue(null);
 		setNewKeyName("");
 	}, [open, form]);
@@ -164,7 +187,13 @@ export function CreateAgentDialog({
 
 				<div className="grid gap-2">
 					<Label htmlFor="agent-scope">Scope</Label>
-					<Select value={selectedScope} onValueChange={setSelectedScope}>
+					<Select
+						value={selectedScope}
+						onValueChange={(value) => {
+							setSelectedScope(value);
+							setSelectedTeamId("none");
+						}}
+					>
 						<SelectTrigger id="agent-scope" className="w-full">
 							<SelectValue />
 						</SelectTrigger>
@@ -178,6 +207,25 @@ export function CreateAgentDialog({
 						</SelectContent>
 					</Select>
 				</div>
+
+				{selectedOrgScope && (
+					<div className="grid gap-2">
+						<Label htmlFor="agent-team">Team (optional)</Label>
+						<Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
+							<SelectTrigger id="agent-team" className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="none">No team</SelectItem>
+								{selectedOrgScope.teams.map((team) => (
+									<SelectItem key={team.id} value={team.id}>
+										{team.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				)}
 
 				<Tabs value={tab} onValueChange={setTab} className="mt-1">
 					<TabsList className="w-full">

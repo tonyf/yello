@@ -13,12 +13,14 @@ export function AgentsTable({
 	onEdit,
 	onRemove,
 	ownerHandle,
+	teamsById,
 }: {
 	agents: Agent[];
 	isAdmin: boolean;
 	onEdit: (agent: Agent) => void;
 	onRemove: (agent: Agent) => void;
 	ownerHandle?: string | null;
+	teamsById?: Record<string, string>;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -54,70 +56,87 @@ export function AgentsTable({
 					</TableRow>
 				</TableHeader>
 				<TableBody>
-					{agents.map((agent) => (
-						<TableRow key={agent.userId} className="group cursor-pointer">
-							<TableCell>
-								<Link
-									to="/dashboard/agents/$agentId"
-									params={{ agentId: agent.userId }}
-									className="flex items-center gap-3"
-								>
-									<Avatar size="default">
-										<AvatarFallback>
-											<BotIcon className="size-3.5" />
-										</AvatarFallback>
-									</Avatar>
-									<div className="min-w-0">
-										<div className="truncate font-medium leading-tight group-hover:underline">
-											{agent.name}
-										</div>
-										{agent.description && (
-											<div className="truncate text-sm text-muted-foreground">{agent.description}</div>
-										)}
-									</div>
-								</Link>
-							</TableCell>
-							<TableCell>
-								{agent.username ? (
-									<code className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-										<AgentHandle ownerHandle={ownerHandle ?? agent.ownerHandle} username={agent.username} />
-									</code>
-								) : (
-									<span className="text-xs text-muted-foreground">—</span>
-								)}
-							</TableCell>
-							<TableCell className="hidden md:table-cell">
-								{agent.isPublic ? (
-									<Badge variant="default" className="gap-1">
-										<GlobeIcon className="size-3" />
-										Public
-									</Badge>
-								) : (
-									<Badge variant="secondary" className="gap-1">
-										<LockIcon className="size-3" />
-										Private
-									</Badge>
-								)}
-							</TableCell>
-							<TableCell className="hidden text-muted-foreground sm:table-cell">
-								{new Date(agent.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
-							</TableCell>
-							{isAdmin && (
+					{agents.map((agent) => {
+						const teamName = agent.teamId ? teamsById?.[agent.teamId] : null;
+						return (
+							<TableRow key={agent.userId} className="group cursor-pointer">
 								<TableCell>
-									<div className="flex items-center gap-1">
-										<Button variant="ghost" size="icon-sm" onClick={() => onEdit(agent)}>
-											<PencilIcon className="size-4" />
-											<span className="sr-only">Edit</span>
-										</Button>
-										<Button variant="ghost" size="icon-sm" onClick={() => onRemove(agent)}>
-											<TrashIcon className="size-4 text-destructive" />
-											<span className="sr-only">Remove</span>
-										</Button>
-									</div>
+									<Link
+										to="/dashboard/agents/$agentId"
+										params={{ agentId: agent.userId }}
+										className="flex items-center gap-3"
+									>
+										<Avatar size="default">
+											<AvatarFallback>
+												<BotIcon className="size-3.5" />
+											</AvatarFallback>
+										</Avatar>
+										<div className="min-w-0">
+											<div className="truncate font-medium leading-tight group-hover:underline">
+												{agent.name}
+											</div>
+											{(agent.description || teamName) && (
+												<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
+													{agent.description && (
+														<span className="truncate text-sm text-muted-foreground">
+															{agent.description}
+														</span>
+													)}
+													{teamName && (
+														<Badge variant="outline" className="max-w-40 truncate">
+															{teamName}
+														</Badge>
+													)}
+												</div>
+											)}
+										</div>
+									</Link>
 								</TableCell>
-							)}
-						</TableRow>
-					))}
+								<TableCell>
+									{agent.username ? (
+										<code className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
+											<AgentHandle
+												ownerHandle={ownerHandle ?? agent.ownerHandle}
+												username={agent.username}
+											/>
+										</code>
+									) : (
+										<span className="text-xs text-muted-foreground">—</span>
+									)}
+								</TableCell>
+								<TableCell className="hidden md:table-cell">
+									{agent.isPublic ? (
+										<Badge variant="default" className="gap-1">
+											<GlobeIcon className="size-3" />
+											Public
+										</Badge>
+									) : (
+										<Badge variant="secondary" className="gap-1">
+											<LockIcon className="size-3" />
+											Private
+										</Badge>
+									)}
+								</TableCell>
+								<TableCell className="hidden text-muted-foreground sm:table-cell">
+									{new Date(agent.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
+								</TableCell>
+								{isAdmin && (
+									<TableCell>
+										<div className="flex items-center gap-1">
+											<Button variant="ghost" size="icon-sm" onClick={() => onEdit(agent)}>
+												<PencilIcon className="size-4" />
+												<span className="sr-only">Edit</span>
+											</Button>
+											<Button variant="ghost" size="icon-sm" onClick={() => onRemove(agent)}>
+												<TrashIcon className="size-4 text-destructive" />
+												<span className="sr-only">Remove</span>
+											</Button>
+										</div>
+									</TableCell>
+								)}
+							</TableRow>
+						);
+					})}
 				</TableBody>
 			</Table>
 		</div>

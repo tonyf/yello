@@ -18,6 +18,7 @@ const agents: Agent[] = [
 		username: "scout",
 		image: null,
 		isPublic: true,
+		teamId: null,
 		owner: {
 			type: "user",
 			userId: "user-1",
@@ -37,6 +38,7 @@ const agents: Agent[] = [
 		username: "ops",
 		image: null,
 		isPublic: false,
+		teamId: "team-1",
 		owner: {
 			type: "organization",
 			organizationId: "org-1",
@@ -51,7 +53,15 @@ const agents: Agent[] = [
 
 const scopes: Scope[] = [
 	{ type: "personal" },
-	{ type: "organization", id: "org-1", slug: "acme", name: "Acme", logo: null, role: "admin" },
+	{
+		type: "organization",
+		id: "org-1",
+		slug: "acme",
+		name: "Acme",
+		logo: null,
+		role: "admin",
+		teams: [{ id: "team-1", name: "Platform" }],
+	},
 ];
 
 describe("AgentsGroupedSections", () => {
@@ -70,5 +80,7 @@ describe("AgentsGroupedSections", () => {
 		expect(within(personalSection as HTMLElement).getByText("tony/")).toBeInTheDocument();
 		expect(within(orgSection as HTMLElement).getByText("Ops Bot")).toBeInTheDocument();
 		expect(within(orgSection as HTMLElement).getByText("acme/")).toBeInTheDocument();
+		expect(within(orgSection as HTMLElement).getByText("Platform")).toBeInTheDocument();
+		expect(within(orgSection as HTMLElement).getByRole("link", { name: /settings/i })).toBeInTheDocument();
 	});
 });

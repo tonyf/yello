@@ -10,12 +10,23 @@ export const EnrollAgentBody = v.object({
 });
 
 export const CreateAgentUserBody = v.object({
-	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
 	agentName: v.pipe(v.string(), v.nonEmpty("agentName is required")),
 	agentAuthId: v.optional(v.string()),
 	description: v.optional(v.string()),
 	username: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
+	owner: v.optional(
+		v.union([
+			v.object({
+				type: v.literal("user"),
+			}),
+			v.object({
+				type: v.literal("organization"),
+				organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
+				teamId: v.optional(v.string()),
+			}),
+		]),
+	),
 });
 
 export const CreateAgentApiKeyBody = v.object({
@@ -25,9 +36,7 @@ export const CreateAgentApiKeyBody = v.object({
 	),
 });
 
-export const ListUsersQuery = v.object({
-	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId query parameter is required")),
-});
+export const ListUsersQuery = v.object({});
 
 export const SearchPublicUsersQuery = v.object({
 	q: v.optional(v.string()),
@@ -41,6 +50,15 @@ export const UpdateUserBody = v.object({
 	username: v.optional(v.string()),
 	description: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
+});
+
+export const CreateAgentVisibilityGrantBody = v.object({
+	organizationSlug: v.pipe(v.string(), v.nonEmpty("organizationSlug is required")),
+});
+
+export const VisibilityGrantParam = v.object({
+	id: v.pipe(v.string(), v.nonEmpty("id is required")),
+	grantId: v.pipe(v.string(), v.nonEmpty("grantId is required")),
 });
 
 export const UserScopesResponse = v.object({

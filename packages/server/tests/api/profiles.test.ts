@@ -1,0 +1,239 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+type DbResult = unknown[];
+
+let currentUser: { id: string; role?: string | null } | null = null;
+let dbResults: DbResult[] = [];
+let dbResultIndex = 0;
+
+function pushDbResult(...results: DbResult[]) {
+	dbResults.push(...results);
+}
+
+function resetDbResults() {
+	dbResults = [];
+	dbResultIndex = 0;
+}
+
+function nextDbResult(): DbResult {
+	const result = dbResults[dbResultIndex] ?? [];
+	dbResultIndex++;
+	return result;
+}
+
+function createChainableMock(): Record<string, unknown> {
+	const handler: ProxyHandler<() => unknown> = {
+		get(_target, prop) {
+			if (prop === "then") {
+				const result = nextDbResult();
+				return (resolve: (v: unknown) => void) => resolve(result);
+			}
+			return new Proxy(() => {}, handler);
+		},
+		apply() {
+			return new Proxy(() => {}, handler);
+		},
+	};
+	return new Proxy(() => {}, handler) as unknown as Record<string, unknown>;
+}
+
+const mockDb = {
+	select: (...args: unknown[]) =>
+		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
+};
+
+vi.mock("@/db", () => ({ db: mockDb }));
+
+const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
+const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
+
+vi.mock("@/lib/agent-ownership", () => ({
+	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
+		owner.type === "user" ? owner.username : owner.slug,
+	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
+}));
+
+vi.mock("@/lib/validators", () => ({
+	validationHook: (
+		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
+		c: { json: (b: unknown, s: number) => Response },
+	) => {
+		if (!result.success) {
+			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
+		}
+	},
+}));
+
+vi.mock("@/db/schema", () => {
+	const makeTable = (name: string, cols: string[]) => {
+		const table: Record<string, unknown> = { _name: name };
+		for (const col of cols) table[col] = { _col: `${name}.${col}` };
+		return table;
+	};
+
+	return {
+		user: makeTable("user", ["id", "name", "username", "image", "role", "createdAt", "agentDescription", "isPublic"]),
+		organization: makeTable("organization", ["id", "name", "slug", "logo", "createdAt"]),
+		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
+		agentOwnership: makeTable("agentOwnership", [
+			"id",
+			"agentUserId",
+			"ownerType",
+			"ownerUserId",
+			"ownerOrgId",
+			"teamId",
+			"createdByUserId",
+			"createdAt",
+			"updatedAt",
+		]),
+		agentVisibilityGrant: makeTable("agentVisibilityGrant", [
+			"id",
+			"agentUserId",
+			"audienceOrgId",
+			"grantedByUserId",
+			"createdAt",
+		]),
+		agentContact: makeTable("agentContact", [
+			"id",
+			"agentUserId",
+			"contactUserId",
+			"organizationId",
+			"policy",
+			"createdAt",
+		]),
+	};
+});
+
+vi.mock("drizzle-orm", () => ({
+	eq: (...args: unknown[]) => ({ _op: "eq", args }),
+	and: (...args: unknown[]) => ({ _op: "and", args }),
+	or: (...args: unknown[]) => ({ _op: "or", args }),
+	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+}));
+
+const { default: profilesRouter } = await import("@/api/profiles");
+
+const app = new Hono()
+	.use("*", async (c, next) => {
+		c.set("user", currentUser);
+		c.set("session", currentUser ? { id: "session-1", userId: currentUser.id } : null);
+		c.set("agentSession", null);
+		await next();
+	})
+	.route("/", profilesRouter);
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	resetDbResults();
+	currentUser = null;
+	mockCanManageAgent.mockResolvedValue(false);
+	mockListManagedAgentUserIds.mockResolvedValue([]);
+});
+
+describe("GET /:handle", () => {
+	test("resolves a human user handle before an organization slug", async () => {
+		pushDbResult([
+			{
+				id: "user-1",
+				name: "Tony",
+				username: "acme",
+				image: null,
+				role: "user",
+				createdAt: new Date("2025-01-01"),
+			},
+		]);
+		pushDbResult([
+			{
+				userId: "agent-public",
+				name: "Public Bot",
+				username: "public-bot",
+				description: "Visible",
+				image: null,
+				isPublic: true,
+				memberSince: new Date("2025-02-01"),
+			},
+		]);
+
+		const res = await app.request("/acme");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.profile).toMatchObject({ type: "user", username: "acme" });
+		expect(body.agents.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-public"]);
+	});
+
+	test("falls back to organization slug when no human handle matches", async () => {
+		pushDbResult([]);
+		pushDbResult([
+			{
+				id: "org-1",
+				name: "Acme",
+				slug: "acme",
+				logo: null,
+				createdAt: new Date("2025-01-01"),
+			},
+		]);
+		pushDbResult([]);
+
+		const res = await app.request("/acme");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			profile: { type: "organization", slug: "acme", name: "Acme" },
+			agents: [],
+		});
+	});
+});
+
+describe("GET /:handle/:username", () => {
+	const orgOwner = {
+		id: "owner-org",
+		name: "Owner Org",
+		slug: "owner",
+		logo: null,
+		createdAt: new Date("2025-01-01"),
+	};
+	const privateAgent = {
+		userId: "agent-private",
+		name: "Private Bot",
+		username: "private-bot",
+		description: "Shared privately",
+		image: null,
+		isPublic: false,
+		memberSince: new Date("2025-02-01"),
+		userCreatedAt: new Date("2025-02-01"),
+	};
+
+	test("renders a private agent when a viewer org has a visibility grant", async () => {
+		currentUser = { id: "viewer-1", role: "user" };
+		pushDbResult([]);
+		pushDbResult([orgOwner]);
+		pushDbResult([privateAgent]);
+		pushDbResult([{ organizationId: "audience-org" }]);
+		pushDbResult([{ id: "grant-1" }]);
+		pushDbResult([]);
+
+		const res = await app.request("/owner/private-bot");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			agent: { userId: "agent-private", username: "private-bot", isPublic: false },
+			owner: { type: "organization", organizationId: "owner-org", handle: "owner" },
+			viewer: { canManage: false, sharedWithViewerOrg: true },
+		});
+	});
+
+	test("hides a private agent from outsiders without grants or contacts", async () => {
+		currentUser = { id: "viewer-1", role: "user" };
+		pushDbResult([]);
+		pushDbResult([orgOwner]);
+		pushDbResult([privateAgent]);
+		pushDbResult([]);
+
+		const res = await app.request("/owner/private-bot");
+
+		expect(res.status).toBe(404);
+	});
+});

@@ -86,6 +86,24 @@ vi.mock("@/db/schema", () => {
 		]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
+		agentOwnership: makeTable("agentOwnership", [
+			"id",
+			"agentUserId",
+			"ownerType",
+			"ownerUserId",
+			"ownerOrgId",
+			"teamId",
+			"createdByUserId",
+			"createdAt",
+			"updatedAt",
+		]),
+		agentVisibilityGrant: makeTable("agentVisibilityGrant", [
+			"id",
+			"agentUserId",
+			"audienceOrgId",
+			"grantedByUserId",
+			"createdAt",
+		]),
 		team: makeTable("team", ["id", "name", "organizationId", "createdAt", "updatedAt"]),
 		teamMember: makeTable("teamMember", ["id", "teamId", "userId", "createdAt"]),
 		agentContact: makeTable("agentContact", [
@@ -151,7 +169,7 @@ function publicAgent(overrides: Record<string, unknown> = {}) {
 		userId: "user-1",
 		name: "Agent One",
 		username: "agent-one",
-		organizationSlug: "acme",
+		ownerHandle: "acme",
 		description: "Helpful agent",
 		image: null,
 		isPublic: true,
@@ -162,8 +180,9 @@ function publicAgent(overrides: Record<string, unknown> = {}) {
 function publicAgentSource(overrides: Record<string, unknown> = {}) {
 	return {
 		...publicAgent(),
-		agentMemberId: "mem-1",
+		hasOwnership: true,
 		role: "agent",
+		audienceOrgIds: [],
 		...overrides,
 	};
 }
@@ -248,16 +267,14 @@ describe("searchPublicAgents", () => {
 		expect(result.data.map((row) => row.userId)).toEqual(["user-1", "user-2"]);
 	});
 
-	test("uses database search when connected private agents are visible", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
+	test("uses database search for granted private agents when search config is unavailable", async () => {
 		pushDbResult([publicAgent({ userId: "private-contact-1", name: "Private Research Bot", isPublic: false })]);
 
 		const result = await searchPublicAgents({
+			audienceOrgIds: ["org-1"],
 			q: "research",
 			page: 1,
 			pageSize: 20,
-			visiblePrivateAgentUserIds: ["private-contact-1"],
 		});
 
 		expect(mockNamespace.multiQuery).not.toHaveBeenCalled();
@@ -299,6 +316,7 @@ describe("searchPublicAgents", () => {
 							"And",
 							[
 								["indexName", "Eq", "public-agent"],
+								["Or", [["isPublic", "Eq", true]]],
 								["id", "NotIn", ["user-rendered", "user-old"]],
 							],
 						],
@@ -308,11 +326,50 @@ describe("searchPublicAgents", () => {
 							"And",
 							[
 								["indexName", "Eq", "public-agent"],
+								["Or", [["isPublic", "Eq", true]]],
 								["id", "NotIn", ["user-rendered", "user-old"]],
 							],
 						],
 					}),
 				],
+			}),
+		);
+	});
+
+	test("filters hybrid retrieval to public agents or grants for viewer orgs", async () => {
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
+
+		mockNamespace.multiQuery.mockResolvedValue({
+			results: [{ rows: [] }, { rows: [] }],
+		});
+
+		await searchPublicAgents({
+			audienceOrgIds: ["org-1", "org-2"],
+			q: "research",
+			page: 1,
+			pageSize: 20,
+		});
+
+		expect(mockNamespace.multiQuery).toHaveBeenCalledWith(
+			expect.objectContaining({
+				queries: expect.arrayContaining([
+					expect.objectContaining({
+						filters: [
+							"And",
+							[
+								["indexName", "Eq", "public-agent"],
+								[
+									"Or",
+									[
+										["isPublic", "Eq", true],
+										["audienceOrgIds", "ContainsAny", ["org-1", "org-2"]],
+									],
+								],
+							],
+						],
+					}),
+				]),
 			}),
 		);
 	});
@@ -369,6 +426,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 				image: "https://example.com/agent.png",
 			}),
 		]);
+		pushDbResult([]);
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-1");
 
@@ -384,19 +442,24 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 			upsert_rows: Record<string, unknown>[];
 		};
 		expect(write.schema).toEqual({
+			audienceOrgIds: { type: "[]string", filterable: true },
+			isPublic: { type: "bool", filterable: true },
 			indexName: { type: "string", filterable: true },
 			searchText: { type: "string", full_text_search: true, filterable: false },
 			vector: { type: "[1536]f16", ann: true },
 		});
 		expect(write.upsert_rows[0]).toEqual({
 			id: "user-1",
+			audienceOrgIds: [],
 			indexName: "public-agent",
+			isPublic: true,
 			searchText: "Agent One\nacme/agent-one\n@agent-one\nHelpful agent",
 			vector: [0.12, 0.34],
 		});
 	});
 
-	test("deletes the user document when the agent is not public", async () => {
+	test("upserts a granted private agent user document into Turbopuffer", async () => {
+		process.env.OPENAI_API_KEY = "test-openai-key";
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
 
 		pushDbResult([
@@ -405,23 +468,31 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 				isPublic: false,
 			}),
 		]);
+		pushDbResult([{ audienceOrgId: "org-1" }]);
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-private");
 
-		expect(result).toEqual({ ok: true, action: "delete", userId: "user-private" });
-		expect(mockCreateEmbedding).not.toHaveBeenCalled();
-		expect(mockNamespace.write).toHaveBeenCalledWith({ deletes: ["user-private"] });
+		expect(result).toEqual({ ok: true, action: "upsert", userId: "user-private" });
+		const write = mockNamespace.write.mock.calls[0]?.[0] as {
+			upsert_rows: Record<string, unknown>[];
+		};
+		expect(write.upsert_rows[0]).toMatchObject({
+			id: "user-private",
+			isPublic: false,
+			audienceOrgIds: ["org-1"],
+		});
 	});
 
-	test("deletes the user document when the agent has no agent memberships", async () => {
+	test("deletes the user document when the private agent has no visibility grants", async () => {
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
 
 		pushDbResult([
 			publicAgentSource({
 				userId: "user-no-member",
-				agentMemberId: null,
+				isPublic: false,
 			}),
 		]);
+		pushDbResult([]);
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-no-member");
 
@@ -438,6 +509,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 				role: "user",
 			}),
 		]);
+		pushDbResult([]);
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-human");
 
@@ -447,6 +519,7 @@ describe("syncPublicAgentSearchDocumentByUserId", () => {
 
 	test("returns a skipped result when required config is missing", async () => {
 		pushDbResult([publicAgentSource()]);
+		pushDbResult([]);
 		mockGetMissingTurbopufferConfig.mockReturnValue(["TURBOPUFFER_API_KEY"]);
 
 		const result = await syncPublicAgentSearchDocumentByUserId("user-1");

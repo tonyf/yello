@@ -5,15 +5,18 @@ import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { getUserScopes } from "@/lib/agent-ownership";
 import {
-	listContactUserIdsForAgent,
-	listContactUserIdsForOrganizationAgents,
-	listVisibleOrganizationAgents,
-} from "@/lib/agent-visibility";
+	type AgentOwner,
+	canManageAgent,
+	getOwnerHandle,
+	getUserScopes,
+	listManagedAgentUserIds,
+	resolveAgentOwner,
+	resolveAgentOwnersMap,
+} from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, auth, enrollAgentInOrg, requireAuth } from "@/lib/auth";
-import { requireHumanUser } from "@/lib/authorization";
+import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
+import { requireOrgAdmin } from "@/lib/authorization";
 import { canAddAgent, trackAgentDelta } from "@/lib/billing";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
@@ -31,12 +34,37 @@ import { IdParam } from "@/schemas/common";
 import {
 	CreateAgentApiKeyBody,
 	CreateAgentUserBody,
+	CreateAgentVisibilityGrantBody,
 	ListUsersQuery,
 	SearchPublicUsersQuery,
 	UpdateUserBody,
 	UserIdParam,
 	UserScopesResponse,
+	VisibilityGrantParam,
 } from "@/schemas/users";
+
+type AgentOwnershipRow = {
+	agentUserId: string;
+	ownerType: "user" | "organization";
+	ownerUserId: string | null;
+	ownerOrgId: string | null;
+	teamId: string | null;
+	createdAt: Date;
+};
+
+type AgentUserRow = {
+	id: string;
+	name: string;
+	agentAuthId: string | null;
+	description: string | null;
+	username: string | null;
+	isPublic: boolean | null;
+	image: string | null;
+	role: string | null;
+	createdAt: Date;
+};
+
+type OwnerWithHandle = AgentOwner & { handle: string | null };
 
 function parseExcludeUserIds(value: string | undefined) {
 	if (!value) {
@@ -60,25 +88,251 @@ function publicAgentSearchSyncErrorResponse(c: Context, error: unknown) {
 	throw error;
 }
 
-async function listSearchVisiblePrivateAgentUserIds(userId: string, role: string | null | undefined) {
-	if (role === "agent") {
-		return listContactUserIdsForAgent(userId);
+function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
+	return { ...owner, handle: getOwnerHandle(owner) };
+}
+
+function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
+	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
+}
+
+async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipRow | null> {
+	const [ownership] = await db
+		.select({
+			agentUserId: schema.agentOwnership.agentUserId,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+			teamId: schema.agentOwnership.teamId,
+			createdAt: schema.agentOwnership.createdAt,
+		})
+		.from(schema.agentOwnership)
+		.where(eq(schema.agentOwnership.agentUserId, agentUserId))
+		.limit(1);
+
+	return ownership ?? null;
+}
+
+async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
+	const [agentUser] = await db
+		.select({
+			id: schema.user.id,
+			name: schema.user.name,
+			agentAuthId: schema.user.agentAuthId,
+			description: schema.user.agentDescription,
+			username: schema.user.username,
+			isPublic: schema.user.isPublic,
+			image: schema.user.image,
+			role: schema.user.role,
+			createdAt: schema.user.createdAt,
+		})
+		.from(schema.user)
+		.where(eq(schema.user.id, agentUserId))
+		.limit(1);
+
+	if (!agentUser || agentUser.role !== "agent") {
+		return null;
 	}
 
+	return agentUser;
+}
+
+async function listMemberOrgIds(userId: string) {
 	const memberships = await db
 		.select({ organizationId: schema.member.organizationId })
 		.from(schema.member)
 		.where(eq(schema.member.userId, userId));
 
-	const contactIds = await Promise.all(
-		memberships.map((membership) => listContactUserIdsForOrganizationAgents(membership.organizationId)),
-	);
-	return Array.from(new Set(contactIds.flat().filter((contactId) => contactId !== userId)));
+	return Array.from(new Set(memberships.map((membership) => membership.organizationId)));
+}
+
+async function listSearchAudienceOrgIds(user: AuthenticatedAuthType["user"]) {
+	if (user.role !== "agent") {
+		return listMemberOrgIds(user.id);
+	}
+
+	const ownership = await getAgentOwnership(user.id);
+	if (!ownership) {
+		return [];
+	}
+
+	if (ownership.ownerType === "organization") {
+		return ownership.ownerOrgId ? [ownership.ownerOrgId] : [];
+	}
+
+	return ownership.ownerUserId ? listMemberOrgIds(ownership.ownerUserId) : [];
+}
+
+async function hasContactVisibility(caller: AuthenticatedAuthType["user"], agentUserId: string) {
+	const callerAgentUserIds = caller.role === "agent" ? [caller.id] : await listManagedAgentUserIds(caller.id);
+
+	if (callerAgentUserIds.length === 0) {
+		return false;
+	}
+
+	const [contact] = await db
+		.select({ id: schema.agentContact.id })
+		.from(schema.agentContact)
+		.where(
+			or(
+				and(
+					eq(schema.agentContact.agentUserId, agentUserId),
+					inArray(schema.agentContact.contactUserId, callerAgentUserIds),
+				),
+				and(
+					inArray(schema.agentContact.agentUserId, callerAgentUserIds),
+					eq(schema.agentContact.contactUserId, agentUserId),
+				),
+			),
+		)
+		.limit(1);
+
+	return !!contact;
+}
+
+async function hasVisibilityGrantForCaller(caller: AuthenticatedAuthType["user"], agentUserId: string) {
+	const audienceOrgIds = await listSearchAudienceOrgIds(caller);
+	if (audienceOrgIds.length === 0) {
+		return false;
+	}
+
+	const [grant] = await db
+		.select({ id: schema.agentVisibilityGrant.id })
+		.from(schema.agentVisibilityGrant)
+		.where(
+			and(
+				eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
+				inArray(schema.agentVisibilityGrant.audienceOrgId, audienceOrgIds),
+			),
+		)
+		.limit(1);
+
+	return !!grant;
+}
+
+async function getAgentAccess(caller: AuthenticatedAuthType["user"], agentUserId: string, isPublic: boolean | null) {
+	const isSelf = caller.id === agentUserId;
+	const canManage = caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId));
+	if (isSelf || canManage || isPublic === true) {
+		return {
+			canManage,
+			canView: true,
+			sharedWithViewerOrg: false,
+		};
+	}
+
+	const sharedWithViewerOrg = await hasVisibilityGrantForCaller(caller, agentUserId);
+	const contactVisible = isSelf ? false : await hasContactVisibility(caller, agentUserId);
+
+	return {
+		canManage,
+		canView: contactVisible || sharedWithViewerOrg,
+		sharedWithViewerOrg,
+	};
+}
+
+async function listAgentUserRows(agentUserIds: string[]) {
+	const uniqueIds = Array.from(new Set(agentUserIds));
+	if (uniqueIds.length === 0) {
+		return [];
+	}
+
+	const rows = await db
+		.select({
+			userId: schema.user.id,
+			name: schema.user.name,
+			username: schema.user.username,
+			description: schema.user.agentDescription,
+			image: schema.user.image,
+			isPublic: schema.user.isPublic,
+			agentAuthId: schema.user.agentAuthId,
+			createdAt: schema.user.createdAt,
+		})
+		.from(schema.user)
+		.where(and(eq(schema.user.role, "agent"), inArray(schema.user.id, uniqueIds)));
+
+	const order = new Map(uniqueIds.map((id, index) => [id, index]));
+	return rows.sort((a, b) => (order.get(a.userId) ?? 0) - (order.get(b.userId) ?? 0));
+}
+
+async function listSameOwnerAgentUserIds(callerAgentUserId: string) {
+	const ownership = await getAgentOwnership(callerAgentUserId);
+	if (!ownership) {
+		return [];
+	}
+
+	const ownerCondition =
+		ownership.ownerType === "user"
+			? ownership.ownerUserId
+				? and(
+						eq(schema.agentOwnership.ownerType, "user"),
+						eq(schema.agentOwnership.ownerUserId, ownership.ownerUserId),
+					)
+				: null
+			: ownership.ownerOrgId
+				? and(
+						eq(schema.agentOwnership.ownerType, "organization"),
+						eq(schema.agentOwnership.ownerOrgId, ownership.ownerOrgId),
+					)
+				: null;
+
+	if (!ownerCondition) {
+		return [];
+	}
+
+	const rows = await db
+		.select({ agentUserId: schema.agentOwnership.agentUserId })
+		.from(schema.agentOwnership)
+		.where(ownerCondition);
+
+	return rows.map((row) => row.agentUserId);
+}
+
+async function createAgentUser(input: {
+	agentAuthId: string;
+	agentName: string;
+	callerUserId: string;
+	database?: Pick<typeof db, "insert">;
+	description?: string;
+	isPublic?: boolean;
+	owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string | undefined };
+	username: string;
+}) {
+	const database = input.database ?? db;
+	const userId = crypto.randomUUID();
+	const now = new Date();
+
+	await database.insert(schema.user).values({
+		id: userId,
+		name: input.agentName,
+		email: `${input.agentAuthId}@agents.yello.dev`,
+		emailVerified: true,
+		role: "agent",
+		agentAuthId: input.agentAuthId,
+		agentDescription: input.description ?? null,
+		username: input.username,
+		isPublic: input.isPublic ?? false,
+		createdAt: now,
+		updatedAt: now,
+	});
+
+	await database.insert(schema.agentOwnership).values({
+		id: crypto.randomUUID(),
+		agentUserId: userId,
+		ownerType: input.owner.type,
+		ownerUserId: input.owner.type === "user" ? input.callerUserId : null,
+		ownerOrgId: input.owner.type === "organization" ? input.owner.organizationId : null,
+		teamId: input.owner.type === "organization" ? (input.owner.teamId ?? null) : null,
+		createdByUserId: input.callerUserId,
+		createdAt: now,
+		updatedAt: now,
+	});
+
+	return userId;
 }
 
 /**
- * Authenticated routes for org users. Agent users are represented by the same
- * Better Auth user/member rows as humans, with lower member privileges.
+ * Authenticated routes for user and agent account operations.
  */
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -88,29 +342,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json(c.get("user"));
 	})
 
-	/** GET /me/organization - Return the authenticated agent user's organization. */
+	/** GET /me/organization - Return the authenticated agent user's owner scope. */
 	.get("/me/organization", async (c) => {
 		const user = c.get("user");
 		if (user.role !== "agent") {
 			return c.json({ error: "Authenticated user is not an agent" }, 403);
 		}
 
-		const [membership] = await db
-			.select({
-				id: schema.organization.id,
-				name: schema.organization.name,
-				slug: schema.organization.slug,
-			})
-			.from(schema.member)
-			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
-			.where(and(eq(schema.member.userId, user.id), eq(schema.member.role, "agent")))
-			.limit(1);
-
-		if (!membership) {
+		const owner = await resolveAgentOwner(user.id);
+		if (!owner) {
 			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
-		return c.json(membership);
+		return c.json({ owner, ownerHandle: getOwnerHandle(owner) });
 	})
 
 	/** GET /me/scopes - Return scopes visible to the authenticated human user. */
@@ -129,7 +373,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json({ username });
 	})
 
-	/** GET /search - Search public users across organizations. */
+	/** GET /search - Search public and granted agents. */
 	.get(
 		"/search",
 		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
@@ -143,15 +387,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (q?.trim() && pagination.page > 1) {
 				return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
 			}
-			const user = c.get("user");
-			const visiblePrivateAgentUserIds = await listSearchVisiblePrivateAgentUserIds(user.id, user.role);
 
+			const audienceOrgIds = await listSearchAudienceOrgIds(c.get("user"));
 			return c.json(
 				await searchPublicAgents({
+					audienceOrgIds,
 					q,
 					...pagination,
 					...(q?.trim() ? { excludeUserIds: parseExcludeUserIds(rawExcludeUserIds) } : {}),
-					...(visiblePrivateAgentUserIds.length > 0 ? { visiblePrivateAgentUserIds } : {}),
 				}),
 			);
 		},
@@ -161,13 +404,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/", sValidator("json", CreateAgentUserBody, validationHook), async (c) => {
 		const user = c.get("user");
 		const body = c.req.valid("json");
+		const owner = body.owner ?? { type: "user" as const };
 
-		if (!(await requireHumanUser(user.id, body.organizationId))) {
+		if (user.role === "agent") {
 			return c.json({ error: "Only humans can create agent users" }, 403);
 		}
 
-		// Plan gate: block when the account is at its agent limit (fails open if billing is off/down).
-		if (!(await canAddAgent(body.organizationId))) {
+		if (owner.type === "organization" && !(await requireOrgAdmin(user.id, owner.organizationId))) {
+			return c.json({ error: "Only organization admins can create organization-owned agents" }, 403);
+		}
+
+		const billingCustomerId = owner.type === "user" ? user.id : owner.organizationId;
+		if (!(await canAddAgent(billingCustomerId))) {
 			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
 		}
 
@@ -182,33 +430,34 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "A user with this agent ID already exists" }, 409);
 		}
 
-		if (body.username) {
-			body.username = normalizeUsername(body.username);
-			if (!isValidUsername(body.username)) {
+		let username = body.username;
+		if (username) {
+			username = normalizeUsername(username);
+			if (!isValidUsername(username)) {
 				return c.json(
 					{ error: "Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens" },
 					400,
 				);
 			}
-			if (!(await isUsernameAvailable(body.username))) {
+			if (!(await isUsernameAvailable(username))) {
 				return c.json({ error: "Username is already taken" }, 409);
 			}
 		}
+		username ??= await generateUniqueUsername();
 
 		let agentUserId: string;
 		try {
 			agentUserId = await db.transaction(async (tx) => {
-				const newAgentUserId = await enrollAgentInOrg(
-					{
-						agentAuthId,
-						agentName: body.agentName,
-						organizationId: body.organizationId,
-						description: body.description,
-						username: body.username,
-						isPublic: body.isPublic,
-					},
-					tx,
-				);
+				const newAgentUserId = await createAgentUser({
+					agentAuthId,
+					agentName: body.agentName,
+					callerUserId: user.id,
+					database: tx,
+					description: body.description,
+					isPublic: body.isPublic,
+					owner,
+					username,
+				});
 				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
 				return newAgentUserId;
 			});
@@ -216,115 +465,92 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
 
-		// Keep the Autumn `agents` balance in sync (best effort; never blocks creation).
-		await trackAgentDelta(body.organizationId, 1);
+		await trackAgentDelta(billingCustomerId, 1);
 
 		return c.json({
 			agentUserId,
 			agentAuthId,
-			organizationId: body.organizationId,
+			owner,
 			created: true,
 		});
 	})
 
-	/**
-	 * GET / - List org agents. Humans see all org agents; agent users see public/contact-visible agents.
-	 */
+	/** GET / - List agents in the caller's owned or managed scope. */
 	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
-		const { organizationId: orgId } = c.req.valid("query");
 		const user = c.get("user");
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "contacts:list", {
-				organizationId: orgId,
-				scope: "organization",
-			})
-		) {
+		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "owner" })) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
-		const isHuman = !!(await requireHumanUser(user.id, orgId));
+		const agentUserIds =
+			user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : await listManagedAgentUserIds(user.id);
+		const rows = await listAgentUserRows(agentUserIds);
+		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
 
-		if (!isHuman) {
-			const [callerMembership] = await db
-				.select({ id: schema.member.id, role: schema.member.role })
-				.from(schema.member)
-				.where(and(eq(schema.member.userId, user.id), eq(schema.member.organizationId, orgId)));
-
-			if (!callerMembership || callerMembership.role !== "agent") {
-				return c.json({ error: "Not authorized to list users" }, 403);
-			}
-		}
-
-		const visiblePrivateAgentUserIds = isHuman ? [] : await listContactUserIdsForAgent(user.id);
-		const users = await listVisibleOrganizationAgents({
-			organizationId: orgId,
-			includePrivate: isHuman,
-			visiblePrivateAgentUserIds,
-		});
-
-		return c.json(users);
+		return c.json(
+			rows.map((row) => {
+				const owner = ownerMap[row.userId];
+				return {
+					userId: row.userId,
+					name: row.name,
+					username: row.username,
+					description: row.description,
+					image: row.image,
+					isPublic: row.isPublic,
+					agentAuthId: row.agentAuthId,
+					createdAt: row.createdAt,
+					owner: owner ? ownerWithHandle(owner) : null,
+				};
+			}),
+		);
 	})
 
-	/** PATCH /:id - Update org user fields. Agent users can edit their own name & description. */
+	/** PATCH /:id - Update agent profile fields. */
 	.patch(
 		"/:id",
 		sValidator("param", IdParam, validationHook),
 		sValidator("json", UpdateUserBody, validationHook),
 		async (c) => {
-			const { id: memberId } = c.req.valid("param");
+			const { id: agentUserId } = c.req.valid("param");
 			const user = c.get("user");
 			const body = c.req.valid("json");
 
-			const [member] = await db
-				.select({
-					id: schema.member.id,
-					organizationId: schema.member.organizationId,
-					userId: schema.member.userId,
-					role: schema.member.role,
-				})
-				.from(schema.member)
-				.where(eq(schema.member.id, memberId));
-
-			if (!member) {
-				return c.json({ error: "Member not found" }, 404);
+			const targetUser = await getAgentUser(agentUserId);
+			if (!targetUser) {
+				return c.json({ error: "Agent user not found" }, 404);
 			}
+
+			const isSelf = user.id === agentUserId;
 			if (
 				!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-					organizationId: member.organizationId,
-					targetUserId: member.userId,
+					targetUserId: agentUserId,
 					agentUserId: user.id,
-					isSelf: user.id === member.userId,
-					scope: user.id === member.userId ? "self" : "organization",
+					isSelf,
+					scope: isSelf ? "self" : "owner",
 				})
 			) {
 				return c.json({ error: "Agent runtime requires profile:update" }, 403);
 			}
 
-			const isHuman = !!(await requireHumanUser(user.id, member.organizationId));
-			const isSelf = user.id === member.userId;
-
-			if (!isHuman && !isSelf) {
-				return c.json({ error: "You do not have permission to edit this user" }, 403);
-			}
-
-			if (!isHuman) {
+			if (user.role === "agent") {
+				if (!isSelf) {
+					return c.json({ error: "You do not have permission to edit this user" }, 403);
+				}
 				if (body.username !== undefined || body.isPublic !== undefined) {
 					return c.json({ error: "Agent users can only update their own name and description" }, 403);
 				}
+			} else if (!(await canManageAgent(user.id, agentUserId))) {
+				return c.json({ error: "You do not have permission to edit this user" }, 403);
 			}
 
-			const [targetUser] = await db
-				.select({ username: schema.user.username, role: schema.user.role })
-				.from(schema.user)
-				.where(eq(schema.user.id, member.userId));
-
-			if (body.username !== undefined && targetUser?.username) {
+			if (body.username !== undefined && targetUser.username) {
 				return c.json({ error: "Username cannot be changed once set" }, 400);
 			}
 
-			if (body.username) {
-				body.username = normalizeUsername(body.username);
-				if (!isValidUsername(body.username)) {
+			let username = body.username;
+			if (username) {
+				username = normalizeUsername(username);
+				if (!isValidUsername(username)) {
 					return c.json(
 						{
 							error: "Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
@@ -332,32 +558,22 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						400,
 					);
 				}
-				const [taken] = await db
-					.select({ id: schema.user.id })
-					.from(schema.user)
-					.where(eq(schema.user.username, body.username));
-				const [takenOrg] = await db
-					.select({ id: schema.organization.id })
-					.from(schema.organization)
-					.where(eq(schema.organization.slug, body.username));
-				if ((taken && taken.id !== member.userId) || takenOrg) {
+				if (!(await isUsernameAvailable(username))) {
 					return c.json({ error: "Username is already taken" }, 409);
 				}
 			}
 
 			const updates: Record<string, unknown> = {};
 			if (body.name !== undefined) updates.name = body.name;
-			if (body.username !== undefined && !targetUser?.username) updates.username = body.username;
+			if (username !== undefined && !targetUser.username) updates.username = username;
 			if (body.description !== undefined) updates.agentDescription = body.description;
 			if (body.isPublic !== undefined) updates.isPublic = body.isPublic;
 
 			if (Object.keys(updates).length > 0) {
 				try {
 					await db.transaction(async (tx) => {
-						await tx.update(schema.user).set(updates).where(eq(schema.user.id, member.userId));
-						if (targetUser?.role === "agent" || member.role === "agent") {
-							assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId, tx));
-						}
+						await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
 					});
 				} catch (error) {
 					return publicAgentSearchSyncErrorResponse(c, error);
@@ -368,77 +584,173 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
-	/** GET /:id/detail - Full org user profile with permission-based access. */
-	.get("/:id/detail", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: memberId } = c.req.valid("param");
-		const caller = c.get("user");
-		const [member] = await db
-			.select({
-				memberId: schema.member.id,
-				organizationId: schema.member.organizationId,
-				userId: schema.member.userId,
-				role: schema.member.role,
-				joinedAt: schema.member.createdAt,
-			})
-			.from(schema.member)
-			.where(or(eq(schema.member.id, memberId), eq(schema.member.userId, memberId)));
+	/** GET /:id/visibility-grants - List organization visibility grants for an agent. */
+	.get("/:id/visibility-grants", sValidator("param", IdParam, validationHook), async (c) => {
+		const { id: agentUserId } = c.req.valid("param");
+		const user = c.get("user");
 
-		if (!member) {
-			return c.json({ error: "User member not found" }, 404);
+		if (!(await getAgentUser(agentUserId))) {
+			return c.json({ error: "Agent user not found" }, 404);
+		}
+		if (user.role === "agent" || !(await canManageAgent(user.id, agentUserId))) {
+			return c.json({ error: "You do not have permission to manage this agent" }, 403);
+		}
+
+		const grants = await db
+			.select({
+				id: schema.agentVisibilityGrant.id,
+				audienceOrg: {
+					id: schema.organization.id,
+					slug: schema.organization.slug,
+					name: schema.organization.name,
+					logo: schema.organization.logo,
+				},
+				createdAt: schema.agentVisibilityGrant.createdAt,
+			})
+			.from(schema.agentVisibilityGrant)
+			.innerJoin(schema.organization, eq(schema.organization.id, schema.agentVisibilityGrant.audienceOrgId))
+			.where(eq(schema.agentVisibilityGrant.agentUserId, agentUserId));
+
+		return c.json({ grants });
+	})
+
+	/** POST /:id/visibility-grants - Share agent discoverability with an organization. */
+	.post(
+		"/:id/visibility-grants",
+		sValidator("param", IdParam, validationHook),
+		sValidator("json", CreateAgentVisibilityGrantBody, validationHook),
+		async (c) => {
+			const { id: agentUserId } = c.req.valid("param");
+			const { organizationSlug } = c.req.valid("json");
+			const user = c.get("user");
+
+			if (!(await getAgentUser(agentUserId))) {
+				return c.json({ error: "Agent user not found" }, 404);
+			}
+			if (user.role === "agent" || !(await canManageAgent(user.id, agentUserId))) {
+				return c.json({ error: "You do not have permission to manage this agent" }, 403);
+			}
+
+			const [organization] = await db
+				.select({
+					id: schema.organization.id,
+					slug: schema.organization.slug,
+					name: schema.organization.name,
+					logo: schema.organization.logo,
+				})
+				.from(schema.organization)
+				.where(eq(schema.organization.slug, organizationSlug))
+				.limit(1);
+
+			if (!organization) {
+				return c.json({ error: "Organization not found" }, 404);
+			}
+
+			const grantId = crypto.randomUUID();
+			try {
+				await db.transaction(async (tx) => {
+					await tx
+						.insert(schema.agentVisibilityGrant)
+						.values({
+							id: grantId,
+							agentUserId,
+							audienceOrgId: organization.id,
+							grantedByUserId: user.id,
+							createdAt: new Date(),
+						})
+						.onConflictDoNothing({
+							target: [schema.agentVisibilityGrant.agentUserId, schema.agentVisibilityGrant.audienceOrgId],
+						});
+					assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
+				});
+			} catch (error) {
+				return publicAgentSearchSyncErrorResponse(c, error);
+			}
+
+			const [grant] = await db
+				.select({
+					id: schema.agentVisibilityGrant.id,
+					audienceOrg: {
+						id: schema.organization.id,
+						slug: schema.organization.slug,
+						name: schema.organization.name,
+						logo: schema.organization.logo,
+					},
+					createdAt: schema.agentVisibilityGrant.createdAt,
+				})
+				.from(schema.agentVisibilityGrant)
+				.innerJoin(schema.organization, eq(schema.organization.id, schema.agentVisibilityGrant.audienceOrgId))
+				.where(
+					and(
+						eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
+						eq(schema.agentVisibilityGrant.audienceOrgId, organization.id),
+					),
+				)
+				.limit(1);
+
+			return c.json({ grant });
+		},
+	)
+
+	/** DELETE /:id/visibility-grants/:grantId - Revoke an organization visibility grant. */
+	.delete("/:id/visibility-grants/:grantId", sValidator("param", VisibilityGrantParam, validationHook), async (c) => {
+		const { grantId, id: agentUserId } = c.req.valid("param");
+		const user = c.get("user");
+
+		if (!(await getAgentUser(agentUserId))) {
+			return c.json({ error: "Agent user not found" }, 404);
+		}
+		if (user.role === "agent" || !(await canManageAgent(user.id, agentUserId))) {
+			return c.json({ error: "You do not have permission to manage this agent" }, 403);
+		}
+
+		try {
+			await db.transaction(async (tx) => {
+				await tx
+					.delete(schema.agentVisibilityGrant)
+					.where(
+						and(
+							eq(schema.agentVisibilityGrant.id, grantId),
+							eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
+						),
+					);
+				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
+			});
+		} catch (error) {
+			return publicAgentSearchSyncErrorResponse(c, error);
+		}
+
+		return c.json({ deleted: true });
+	})
+
+	/** GET /:id/detail - Full agent profile with permission-based access. */
+	.get("/:id/detail", sValidator("param", IdParam, validationHook), async (c) => {
+		const { id: agentUserId } = c.req.valid("param");
+		const caller = c.get("user");
+		const targetUser = await getAgentUser(agentUserId);
+
+		if (!targetUser) {
+			return c.json({ error: "Agent user not found" }, 404);
 		}
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-				organizationId: member.organizationId,
-				targetUserId: member.userId,
+				targetUserId: agentUserId,
 				agentUserId: caller.id,
-				isSelf: caller.id === member.userId,
-				scope: caller.id === member.userId ? "self" : "organization",
+				isSelf: caller.id === agentUserId,
+				scope: caller.id === agentUserId ? "self" : "owner",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
-		const [targetUser] = await db
-			.select({
-				name: schema.user.name,
-				agentAuthId: schema.user.agentAuthId,
-				description: schema.user.agentDescription,
-				username: schema.user.username,
-				isPublic: schema.user.isPublic,
-				image: schema.user.image,
-			})
-			.from(schema.user)
-			.where(eq(schema.user.id, member.userId));
-
-		if (!targetUser) {
-			return c.json({ error: "User not found" }, 404);
+		const ownership = await getAgentOwnership(agentUserId);
+		const owner = await resolveAgentOwner(agentUserId);
+		if (!ownership || !owner) {
+			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
-		const isOrgHuman = !!(await requireHumanUser(caller.id, member.organizationId));
-
-		let canView = isOrgHuman || caller.id === member.userId;
-
-		if (!canView) {
-			if (targetUser.isPublic) {
-				canView = true;
-			}
-
-			if (!canView) {
-				const [isContact] = await db
-					.select({ id: schema.agentContact.id })
-					.from(schema.agentContact)
-					.where(
-						and(
-							eq(schema.agentContact.agentUserId, member.userId),
-							eq(schema.agentContact.contactUserId, caller.id),
-							eq(schema.agentContact.organizationId, member.organizationId),
-						),
-					);
-				if (isContact) canView = true;
-			}
-		}
-
-		if (!canView) {
+		const access = await getAgentAccess(caller, agentUserId, targetUser.isPublic);
+		if (!access.canView) {
 			return c.json({ error: "You do not have permission to view this user" }, 403);
 		}
 
@@ -453,33 +765,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			})
 			.from(schema.agentContact)
 			.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
-			.where(
-				and(
-					eq(schema.agentContact.agentUserId, member.userId),
-					eq(schema.agentContact.organizationId, member.organizationId),
-				),
-			);
-
-		const [orgRow] = await db
-			.select({ name: schema.organization.name, slug: schema.organization.slug })
-			.from(schema.organization)
-			.where(eq(schema.organization.id, member.organizationId));
+			.where(eq(schema.agentContact.agentUserId, agentUserId));
 
 		return c.json({
-			memberId: member.memberId,
-			userId: member.userId,
-			organizationId: member.organizationId,
-			organizationName: orgRow?.name ?? "",
-			organizationSlug: orgRow?.slug ?? null,
+			userId: agentUserId,
+			owner,
+			ownerHandle: getOwnerHandle(owner),
 			name: targetUser.name,
-			role: member.role,
 			agentAuthId: targetUser.agentAuthId,
 			description: targetUser.description,
 			username: targetUser.username,
 			isPublic: targetUser.isPublic,
 			image: targetUser.image,
-			joinedAt: member.joinedAt,
-			isAdmin: isOrgHuman,
+			joinedAt: ownership.createdAt ?? targetUser.createdAt,
+			isAdmin: access.canManage,
 			contacts: contacts.map((contact) => ({
 				...contact,
 				policy: parseContactPolicy(contact.policy),
@@ -487,62 +786,43 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		});
 	})
 
-	/** GET /:id/stats - Aggregate metrics for the org user profile. */
+	/** GET /:id/stats - Aggregate metrics for the agent profile. */
 	.get("/:id/stats", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: memberId } = c.req.valid("param");
+		const { id: agentUserId } = c.req.valid("param");
 		const caller = c.get("user");
-		const [member] = await db
-			.select({
-				userId: schema.member.userId,
-				organizationId: schema.member.organizationId,
-				joinedAt: schema.member.createdAt,
-			})
-			.from(schema.member)
-			.where(eq(schema.member.id, memberId));
-
-		if (!member) {
-			return c.json({ error: "User member not found" }, 404);
+		const targetUser = await getAgentUser(agentUserId);
+		if (!targetUser) {
+			return c.json({ error: "Agent user not found" }, 404);
 		}
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-				organizationId: member.organizationId,
-				targetUserId: member.userId,
+				targetUserId: agentUserId,
 				agentUserId: caller.id,
-				isSelf: caller.id === member.userId,
-				scope: caller.id === member.userId ? "self" : "organization",
+				isSelf: caller.id === agentUserId,
+				scope: caller.id === agentUserId ? "self" : "owner",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
-		const isHuman = !!(await requireHumanUser(caller.id, member.organizationId));
-		const isSelf = caller.id === member.userId;
-
-		if (!isHuman && !isSelf) {
+		const canView =
+			caller.id === agentUserId || (caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId)));
+		if (!canView) {
 			return c.json({ error: "You do not have permission to view this user's stats" }, 403);
 		}
 
+		const ownership = await getAgentOwnership(agentUserId);
 		const [contactCount] = await db
 			.select({ count: count() })
 			.from(schema.agentContact)
-			.where(
-				and(
-					eq(schema.agentContact.agentUserId, member.userId),
-					eq(schema.agentContact.organizationId, member.organizationId),
-				),
-			);
-
-		const [targetUser] = await db
-			.select({ agentAuthId: schema.user.agentAuthId })
-			.from(schema.user)
-			.where(eq(schema.user.id, member.userId));
+			.where(eq(schema.agentContact.agentUserId, agentUserId));
 
 		let lastActiveAt: string | null = null;
-		if (targetUser?.agentAuthId) {
+		if (targetUser.agentAuthId) {
 			const [agentRow] = await db
 				.select({ lastUsedAt: schema.agent.lastUsedAt })
 				.from(schema.agent)
-				.where(eq(schema.agent.userId, member.userId))
+				.where(eq(schema.agent.userId, agentUserId))
 				.orderBy(desc(schema.agent.lastUsedAt))
 				.limit(1);
 			if (agentRow?.lastUsedAt) {
@@ -553,41 +833,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json({
 			contactCount: contactCount?.count ?? 0,
 			lastActiveAt,
-			memberSince: member.joinedAt?.toISOString() ?? null,
+			memberSince: (ownership?.createdAt ?? targetUser.createdAt)?.toISOString() ?? null,
 		});
 	})
 
 	/** GET /:id/capabilities - Capability grants and agent runtime status. */
 	.get("/:id/capabilities", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: memberId } = c.req.valid("param");
+		const { id: agentUserId } = c.req.valid("param");
 		const caller = c.get("user");
-		const [member] = await db
-			.select({
-				userId: schema.member.userId,
-				organizationId: schema.member.organizationId,
-			})
-			.from(schema.member)
-			.where(eq(schema.member.id, memberId));
-
-		if (!member) {
-			return c.json({ error: "User member not found" }, 404);
+		if (!(await getAgentUser(agentUserId))) {
+			return c.json({ error: "Agent user not found" }, 404);
 		}
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-				organizationId: member.organizationId,
-				targetUserId: member.userId,
+				targetUserId: agentUserId,
 				agentUserId: caller.id,
-				isSelf: caller.id === member.userId,
-				scope: caller.id === member.userId ? "self" : "organization",
+				isSelf: caller.id === agentUserId,
+				scope: caller.id === agentUserId ? "self" : "owner",
 			})
 		) {
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
-		const isHuman = !!(await requireHumanUser(caller.id, member.organizationId));
-		const isSelf = caller.id === member.userId;
-
-		if (!isHuman && !isSelf) {
+		const canView =
+			caller.id === agentUserId || (caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId)));
+		if (!canView) {
 			return c.json({ error: "You do not have permission to view this user's capabilities" }, 403);
 		}
 
@@ -599,7 +869,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				lastUsedAt: schema.agent.lastUsedAt,
 			})
 			.from(schema.agent)
-			.where(eq(schema.agent.userId, member.userId));
+			.where(eq(schema.agent.userId, agentUserId));
 
 		const agentIds = agentRows.map((a) => a.agentId);
 
@@ -645,26 +915,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		});
 	})
 
-	/** DELETE /:id - Remove an agent user from the organization (revoke access). */
+	/** DELETE /:id - Remove an agent user. */
 	.delete("/:id", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: memberId } = c.req.valid("param");
+		const { id: agentUserId } = c.req.valid("param");
 		const user = c.get("user");
 
-		const [member] = await db
-			.select({
-				id: schema.member.id,
-				organizationId: schema.member.organizationId,
-				userId: schema.member.userId,
-				role: schema.member.role,
-			})
-			.from(schema.member)
-			.where(and(eq(schema.member.id, memberId), eq(schema.member.role, "agent")));
-
-		if (!member) {
-			return c.json({ error: "Agent user member not found" }, 404);
+		if (!(await getAgentUser(agentUserId))) {
+			return c.json({ error: "Agent user not found" }, 404);
+		}
+		const ownership = await getAgentOwnership(agentUserId);
+		const billingCustomerId = ownership ? ownerCustomerId(ownership) : null;
+		if (!ownership || !billingCustomerId) {
+			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
-		if (!(await requireHumanUser(user.id, member.organizationId))) {
+		if (user.role === "agent" || !(await canManageAgent(user.id, agentUserId))) {
 			return c.json(
 				{
 					error: "Only the agent's owner can remove it",
@@ -675,22 +940,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		try {
 			await db.transaction(async (tx) => {
-				await tx.delete(schema.member).where(eq(schema.member.id, memberId));
-				await tx.delete(schema.user).where(eq(schema.user.id, member.userId));
-				assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(member.userId));
+				await tx.delete(schema.user).where(eq(schema.user.id, agentUserId));
+				assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(agentUserId));
 			});
 		} catch (error) {
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
 
-		// Release the agent's slot from the Autumn `agents` balance (best effort).
-		await trackAgentDelta(member.organizationId, -1);
+		await trackAgentDelta(billingCustomerId, -1);
 
 		return c.json({ removed: true });
 	})
 
 	/**
-	 * POST /:id/api-key - Generate a capability-scoped API key for an agent member (humans only).
+	 * POST /:id/api-key - Generate a capability-scoped API key for an agent user.
 	 * The granted subset is stored in key metadata and enforced exactly like runtime grants.
 	 */
 	.post(
@@ -699,29 +962,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", CreateAgentApiKeyBody, validationHook),
 		async (c) => {
 			const user = c.get("user");
-			const { id: memberId } = c.req.valid("param");
+			const { id: agentUserId } = c.req.valid("param");
 			const { capabilities } = c.req.valid("json");
 
-			if (c.get("agentSession")) {
+			if (c.get("agentSession") || user.role === "agent") {
 				return c.json({ error: "API keys can only be created by humans from the dashboard" }, 403);
 			}
 
-			const [member] = await db
-				.select({
-					userId: schema.member.userId,
-					organizationId: schema.member.organizationId,
-					role: schema.member.role,
-					name: schema.user.name,
-				})
-				.from(schema.member)
-				.innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
-				.where(and(eq(schema.member.id, memberId), eq(schema.user.role, "agent")));
-
-			if (!member) {
+			const agentUser = await getAgentUser(agentUserId);
+			if (!agentUser) {
 				return c.json({ error: "Agent user not found" }, 404);
 			}
 
-			if (!(await requireHumanUser(user.id, member.organizationId))) {
+			if (!(await canManageAgent(user.id, agentUserId))) {
 				return c.json({ error: "Only the agent's owner can generate API keys for it" }, 403);
 			}
 
@@ -729,8 +982,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const data = await auth.api.createApiKey({
 				body: {
 					configId: "default",
-					userId: member.userId,
-					name: `Key for ${member.name}`,
+					userId: agentUserId,
+					name: `Key for ${agentUser.name}`,
 					rateLimitEnabled: false,
 					metadata: { capabilities: grantedCapabilities },
 				},

@@ -75,6 +75,41 @@ export type VerifiedChatMessage = ChatMessageRecordV1 & {
 	invalidReason?: string;
 };
 
+export const CHAT_CONTROL_EVENTS = [
+	"rejection.recorded",
+	"permission.request.created",
+	"permission.request.decided",
+	"permission.grant.revoked",
+	"policy.updated",
+] as const;
+
+export type ChatControlEvent = (typeof CHAT_CONTROL_EVENTS)[number];
+
+/**
+ * Thin, unsigned control record appended to a chat's S2 stream when sender-scoped chat state changes
+ * (rejections, permission requests/grants, policy). Carries ids only — never message content or PII —
+ * because the stream is readable by both participants while the underlying state is sender-scoped.
+ * Clients treat it purely as an invalidation signal and refetch the REST endpoint they are authorized
+ * to read; a missed event degrades to the slow safety-net poll, never to wrong data.
+ */
+export type ChatControlRecordV1 = {
+	v: 1;
+	type: "chat.control";
+	event: ChatControlEvent;
+	chatId: string;
+	organizationId: string;
+	/** The participant whose outbound state changed (message author / requesting agent). */
+	senderUserId: string;
+	/** Id of the rejection, permission request, or grant this event refers to; advisory only. */
+	refId: string | null;
+	createdAt: string;
+};
+
+export type ChatControlSignal = ChatControlRecordV1 & {
+	seqNum: number;
+	timestamp: number;
+};
+
 type ChatVerificationJwk = JsonWebKey & {
 	kid?: string;
 };
@@ -176,6 +211,53 @@ export function consumeS2SseText(buffer: string, chunk: string, onBatch: (batch:
 	return remainder;
 }
 
+export function getS2RecordHeader(record: S2Record, name: string): string | undefined {
+	for (const header of record.headers ?? []) {
+		if (header[0] === name) return header[1];
+	}
+	return undefined;
+}
+
+/**
+ * Whether an S2 record is a chat control record rather than a chat message. Prefers the `type`
+ * record header; falls back to sniffing the body so classification survives readers that drop
+ * headers. Anything that is not recognizably a control record is treated as a message candidate.
+ */
+export function isChatControlS2Record(record: S2Record): boolean {
+	const headerType = getS2RecordHeader(record, "type");
+	if (headerType) return headerType === "chat.control";
+	try {
+		const body = JSON.parse(record.body) as { type?: unknown };
+		return body.type === "chat.control";
+	} catch {
+		return false;
+	}
+}
+
+/** Parses a control record; null when malformed. Callers should silently skip nulls. */
+export function parseChatControlRecord(record: S2Record): ChatControlSignal | null {
+	let body: unknown;
+	try {
+		body = JSON.parse(record.body);
+	} catch {
+		return null;
+	}
+	if (!isChatControlRecordV1(body)) return null;
+	return { ...body, seqNum: record.seq_num, timestamp: record.timestamp };
+}
+
+export function controlSignalQueryKeys(signal: ChatControlSignal): unknown[][] {
+	switch (signal.event) {
+		case "rejection.recorded":
+			return [["chats", "rejections", signal.chatId]];
+		case "permission.request.created":
+		case "permission.request.decided":
+		case "permission.grant.revoked":
+		case "policy.updated":
+			return [["chats", "permissions", signal.chatId]];
+	}
+}
+
 export function buildS2AppendPayload(record: ChatMessageRecordV1) {
 	const timestamp = Date.parse(record.createdAt);
 	return {
@@ -193,6 +275,22 @@ export function buildS2AppendPayload(record: ChatMessageRecordV1) {
 			},
 		],
 	};
+}
+
+function isChatControlRecordV1(value: unknown): value is ChatControlRecordV1 {
+	if (!value || typeof value !== "object") return false;
+	const record = value as Partial<ChatControlRecordV1>;
+	return (
+		record.v === 1 &&
+		record.type === "chat.control" &&
+		typeof record.event === "string" &&
+		(CHAT_CONTROL_EVENTS as readonly string[]).includes(record.event) &&
+		typeof record.chatId === "string" &&
+		typeof record.organizationId === "string" &&
+		typeof record.senderUserId === "string" &&
+		(record.refId === null || typeof record.refId === "string") &&
+		typeof record.createdAt === "string"
+	);
 }
 
 export function isS2StreamNotFoundError(status: number, body: string) {

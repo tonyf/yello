@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -94,8 +95,12 @@ import {
 	useUpdateChatReadCursor,
 } from "@/lib/queries";
 import {
+	type ChatControlSignal,
 	consumeS2SseText,
+	controlSignalQueryKeys,
+	isChatControlS2Record,
 	isS2StreamNotFoundError,
+	parseChatControlRecord,
 	type S2Batch,
 	type S2ChatAccess,
 	type VerifiedChatMessage,
@@ -881,10 +886,7 @@ function ChatThread({
 								const isFirstInGroup = groupStarts[virtualItem.index] ?? true;
 								return (
 									<div
-										className={cn(
-											"absolute top-0 left-0 w-full px-4",
-											isFirstInGroup ? "pt-4" : "pt-0.5",
-										)}
+										className={cn("absolute top-0 left-0 w-full px-4", isFirstInGroup ? "pt-4" : "pt-0.5")}
 										data-index={virtualItem.index}
 										key={virtualItem.key}
 										ref={virtualizer.measureElement}
@@ -1291,6 +1293,7 @@ function useChatPresenceHeartbeat(chatId: string | undefined, enabled: boolean) 
 }
 
 function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; organizationId: string } | undefined) {
+	const queryClient = useQueryClient();
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
 	const [error, setError] = useState<string | null>(null);
@@ -1313,6 +1316,9 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		const currentChatId = chatId;
 		const currentOrganizationId = organizationId;
 		let retryTimeout: ReturnType<typeof setTimeout> | undefined;
+		// Resume position for reconnects within this effect run. A fresh effect (new chat or new
+		// access token) starts from 0, which is correct because it also clears `messages`.
+		let nextSeqNum = 0;
 
 		function retryReadStream() {
 			if (abortController.signal.aborted) return;
@@ -1321,10 +1327,29 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 			}, 2000);
 		}
 
+		function onControl(signal: ChatControlSignal) {
+			if (signal.chatId !== currentChatId || signal.organizationId !== currentOrganizationId) return;
+			for (const queryKey of controlSignalQueryKeys(signal)) {
+				void queryClient.invalidateQueries({ queryKey });
+			}
+		}
+
+		function onBatch(batch: S2Batch) {
+			const last = batch.records.at(-1);
+			if (last) nextSeqNum = last.seq_num + 1;
+			void handleBatch(
+				batch,
+				currentAccess.verificationJwk,
+				{ id: currentChatId, organizationId: currentOrganizationId },
+				setMessages,
+				onControl,
+			);
+		}
+
 		async function readStream() {
 			try {
 				const encodedStream = encodeURIComponent(currentAccess.stream);
-				const url = `${currentAccess.endpoint}/v1/streams/${encodedStream}/records?seq_num=0&clamp=true`;
+				const url = `${currentAccess.endpoint}/v1/streams/${encodedStream}/records?seq_num=${nextSeqNum}&clamp=true`;
 				const res = await fetch(url, {
 					headers: {
 						Accept: "text/event-stream",
@@ -1339,6 +1364,17 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 						setStatus("idle");
 						setError(null);
 						retryReadStream();
+						return;
+					}
+					if (res.status === 401 || res.status === 403) {
+						// Token expired: re-mint via the s2Access query; the effect re-runs when the
+						// fresh access object arrives. The 2s delay bounds the loop if minting keeps
+						// yielding rejected tokens.
+						setStatus("connecting");
+						retryTimeout = setTimeout(() => {
+							if (abortController.signal.aborted) return;
+							void queryClient.invalidateQueries({ queryKey: ["chats", "s2Access", currentChatId] });
+						}, 2000);
 						return;
 					}
 					throw new Error(body || `S2 read failed with ${res.status}`);
@@ -1356,14 +1392,14 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 				while (!abortController.signal.aborted) {
 					const { value, done } = await reader.read();
 					if (done) break;
-					buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
-						void handleBatch(
-							batch,
-							currentAccess.verificationJwk,
-							{ id: currentChatId, organizationId: currentOrganizationId },
-							setMessages,
-						);
-					});
+					buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), onBatch);
+				}
+
+				// S2 ends long tails (e.g. at token expiry); resume from the last seen seq_num
+				// instead of leaving a dead "connected" stream. A 401 on reconnect re-mints above.
+				if (!abortController.signal.aborted) {
+					setStatus("connecting");
+					retryReadStream();
 				}
 			} catch (err) {
 				if (abortController.signal.aborted) return;
@@ -1378,7 +1414,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 			if (retryTimeout) clearTimeout(retryTimeout);
 			abortController.abort();
 		};
-	}, [access, chatId, organizationId]);
+	}, [access, chatId, organizationId, queryClient]);
 
 	return { messages, status, error };
 }
@@ -1388,8 +1424,16 @@ async function handleBatch(
 	verificationJwk: JsonWebKey,
 	chat: { id: string; organizationId: string },
 	setMessages: Dispatch<SetStateAction<VerifiedChatMessage[]>>,
+	onControl: (signal: ChatControlSignal) => void,
 ) {
-	const verified = await Promise.all(batch.records.map((record) => verifyChatMessageRecord(record, verificationJwk)));
+	// Control records are advisory invalidation signals, never thread content; malformed ones are dropped.
+	const messageRecords = batch.records.filter((record) => {
+		if (!isChatControlS2Record(record)) return true;
+		const signal = parseChatControlRecord(record);
+		if (signal) onControl(signal);
+		return false;
+	});
+	const verified = await Promise.all(messageRecords.map((record) => verifyChatMessageRecord(record, verificationJwk)));
 	const scoped = verified.map((message) => {
 		if (!message.isValid) return message;
 		if (message.chatId !== chat.id || message.organizationId !== chat.organizationId) {

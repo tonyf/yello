@@ -16,6 +16,7 @@ import {
 import { maskPiiValue } from "@/lib/chat-sanitization";
 import { getAgentOrganizationId, getChatDetail, getDirectionalContactPolicy, isChatParticipant } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
+import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
 import { validationHook } from "@/lib/validators";
 import {
 	ChatGrantParams,
@@ -34,6 +35,25 @@ function otherParticipant(chat: Chat, userId: string) {
 /** Sender org owns the sender→recipient edge; default to the chat org for same-org agents. */
 async function senderOrganizationId(chat: Chat, senderUserId: string) {
 	return (await getAgentOrganizationId(senderUserId)) ?? chat.organizationId;
+}
+
+/**
+ * Fire-and-forget chat.control emit for routes that only hold the request/grant row. The stream is
+ * named by the CHAT's organization — not the sender org stored on permission rows — so the chat is
+ * looked up first. Advisory only: failures are swallowed (clients fall back to their safety-net poll).
+ */
+function emitChatControlEvent(chatId: string, event: ChatControlEvent, senderUserId: string, refId: string | null) {
+	void (async () => {
+		const chat = await getChatDetail(chatId);
+		if (!chat) return;
+		await appendChatControlEvent({ organizationId: chat.organizationId, chatId, event, senderUserId, refId });
+	})().catch((error) => {
+		console.error("[chat-control] Failed to emit chat control event", {
+			chatId,
+			event,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	});
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -174,6 +194,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					set: { policy: serialized, updatedAt: now },
 				});
 
+			void appendChatControlEvent({
+				organizationId: chat.organizationId,
+				chatId,
+				event: "policy.updated",
+				senderUserId,
+				refId: null,
+			});
+
 			const contactPolicy = await getDirectionalContactPolicy(
 				senderOrg,
 				senderUserId,
@@ -233,6 +261,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.update(schema.chatPermissionRequest)
 					.set({ context: body.context ?? null, requestedByUserId: caller.id })
 					.where(eq(schema.chatPermissionRequest.id, body.requestId));
+				void appendChatControlEvent({
+					organizationId: chat.organizationId,
+					chatId,
+					event: "permission.request.created",
+					senderUserId: caller.id,
+					refId: existing.id,
+				});
 				return c.json({ id: existing.id, status: existing.status, updated: true });
 			}
 
@@ -276,6 +311,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				})
 				.returning({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status });
 
+			void appendChatControlEvent({
+				organizationId: chat.organizationId,
+				chatId,
+				event: "permission.request.created",
+				senderUserId: caller.id,
+				refId: row?.id ?? id,
+			});
 			return c.json({ id: row?.id ?? id, kind: "pii", category, preview, status: row?.status ?? "pending" }, 201);
 		},
 	)
@@ -335,6 +377,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
 			.where(eq(schema.chatPermissionRequest.id, requestId));
 
+		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
 		return c.json({ approved: true, grantId });
 	})
 
@@ -370,6 +413,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.set({ status: "denied", decidedByUserId: caller.id, decidedAt: now })
 			.where(eq(schema.chatPermissionRequest.id, requestId));
 
+		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
 		return c.json({ denied: true });
 	})
 
@@ -401,6 +445,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.set({ revokedAt: new Date() })
 			.where(eq(schema.chatShareGrant.id, grantId));
 
+		emitChatControlEvent(chatId, "permission.grant.revoked", grant.agentUserId, grantId);
 		return c.json({ id: grantId, revoked: true });
 	});
 

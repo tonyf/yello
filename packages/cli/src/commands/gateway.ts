@@ -1,0 +1,760 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { defineCommand, option } from "@bunli/core";
+import {
+	type Chat,
+	consumeS2SseText,
+	isChatControlS2Record,
+	type S2Batch,
+	type S2ChatAccess,
+	type VerifiedChatMessage,
+	verifyChatMessageRecord,
+} from "@yellobook/core";
+import { z } from "zod";
+import { cyan, dim, green, red } from "../lib/format.js";
+import { composeGatewayPrompt, getChatPeerName } from "../lib/gateway/prompt.js";
+import { type ResolvedGatewayAgent, resolveGatewayAgent } from "../lib/gateway/resolve-agent.js";
+import {
+	assertRunnerAvailable,
+	type RunnerKind,
+	RunnerProcessRegistry,
+	type RunnerResult,
+	runRunner,
+} from "../lib/gateway/runners.js";
+import { decideGatewayStartSeq } from "../lib/gateway/start-seq.js";
+import {
+	GatewayStateStore,
+	gatewayLogPath,
+	gatewayPidPath,
+	isPidAlive,
+	loadGatewayState,
+	readPidFile,
+	removePidFile,
+	summarizeGatewayState,
+	writePidFile,
+} from "../lib/gateway/state.js";
+import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
+import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
+import { SERVER_URL } from "../lib/runtime.js";
+
+type GatewayFlags = {
+	dir?: string;
+	"from-start": boolean;
+	"poll-interval": number;
+	concurrency: number;
+	"run-timeout": number;
+	"runner-arg": string[];
+	detach: boolean;
+	stop: boolean;
+	status: boolean;
+	json: boolean;
+};
+
+class Semaphore {
+	#available: number;
+	#waiters: Array<() => void> = [];
+
+	constructor(count: number) {
+		this.#available = count;
+	}
+
+	async acquire() {
+		if (this.#available > 0) {
+			this.#available -= 1;
+			return this.releaseOnce();
+		}
+		await new Promise<void>((resolve) => this.#waiters.push(resolve));
+		return this.releaseOnce();
+	}
+
+	private releaseOnce() {
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			const next = this.#waiters.shift();
+			if (next) {
+				next();
+				return;
+			}
+			this.#available += 1;
+		};
+	}
+}
+
+class GatewayOutput {
+	readonly json: boolean;
+	readonly meta: Record<string, unknown>;
+
+	constructor(json: boolean, meta: Record<string, unknown>) {
+		this.json = json;
+		this.meta = meta;
+	}
+
+	info(message: string) {
+		if (!this.json) console.log(message);
+	}
+
+	event(type: string, data: unknown) {
+		if (this.json) printJsonLine(jsonEvent(type, data, this.meta));
+	}
+
+	error(type: string, message: string, data: Record<string, unknown> = {}) {
+		if (this.json) {
+			printJsonLine(jsonEvent(type, { message, ...data }, this.meta));
+			return;
+		}
+		console.log(red(message));
+	}
+}
+
+class ChatWorker {
+	readonly chatId: string;
+	readonly agent: ResolvedGatewayAgent;
+	readonly runtime: RunnerKind;
+	readonly cwd: string;
+	readonly fromStart: boolean;
+	readonly extraArgs: string[];
+	readonly timeoutMs: number;
+	readonly semaphore: Semaphore;
+	readonly processRegistry: RunnerProcessRegistry;
+	readonly state: GatewayStateStore;
+	readonly output: GatewayOutput;
+	readonly abortController = new AbortController();
+
+	#chat: Chat | null = null;
+	#peerName = "Peer";
+	#pending: VerifiedChatMessage[] = [];
+	#processing: Promise<void> | null = null;
+	#done: Promise<void> | null = null;
+	#stopped = false;
+	// Highest seq_num observed on the stream (control records included) — survives stream
+	// errors so reconnects resume past everything already received instead of re-reading it.
+	#lastSeenSeq: number | null = null;
+	#lastEnqueuedSeq = -1;
+
+	constructor(input: {
+		chatId: string;
+		agent: ResolvedGatewayAgent;
+		runtime: RunnerKind;
+		cwd: string;
+		fromStart: boolean;
+		extraArgs: string[];
+		timeoutMs: number;
+		semaphore: Semaphore;
+		processRegistry: RunnerProcessRegistry;
+		state: GatewayStateStore;
+		output: GatewayOutput;
+	}) {
+		this.chatId = input.chatId;
+		this.agent = input.agent;
+		this.runtime = input.runtime;
+		this.cwd = input.cwd;
+		this.fromStart = input.fromStart;
+		this.extraArgs = input.extraArgs;
+		this.timeoutMs = input.timeoutMs;
+		this.semaphore = input.semaphore;
+		this.processRegistry = input.processRegistry;
+		this.state = input.state;
+		this.output = input.output;
+	}
+
+	start() {
+		this.#done = this.run().catch((error) => {
+			if (this.#stopped) return;
+			this.output.error("gateway.error", `[chat ${shortId(this.chatId)}] worker stopped: ${errorMessage(error)}`, {
+				chatId: this.chatId,
+			});
+		});
+		return this.#done;
+	}
+
+	stop() {
+		this.#stopped = true;
+		this.abortController.abort();
+	}
+
+	async wait() {
+		await this.#done?.catch(() => {});
+		await this.#processing?.catch(() => {});
+	}
+
+	private async run() {
+		const detail = await this.agent.api.getChatDetail(this.chatId);
+		this.#chat = detail;
+		this.#peerName = getChatPeerName(detail, this.agent.agentUserId);
+		const entry = this.state.getChat(this.chatId);
+		const readCursor = detail.readCursors?.[this.agent.agentUserId] ?? null;
+		const start = decideGatewayStartSeq(entry, readCursor, this.fromStart);
+		let nextSeq = start === "tail" ? Number.MAX_SAFE_INTEGER : start;
+		let failures = 0;
+
+		this.output.info(`[chat ${shortId(this.chatId)}] watching ${cyan(this.#peerName)} from ${start}`);
+		this.output.event("gateway.chat.watch", {
+			chatId: this.chatId,
+			peerName: this.#peerName,
+			startSeq: start,
+		});
+
+		while (!this.#stopped) {
+			try {
+				const access = await this.agent.api.getS2ChatAccess(this.chatId, "read");
+				await this.readStream(access, nextSeq);
+				failures = 0;
+			} catch (error) {
+				if (this.#stopped || this.abortController.signal.aborted) break;
+				failures += 1;
+				const backoffMs = Math.min(30_000, 1000 * 2 ** (failures - 1));
+				this.output.error("gateway.error", `[chat ${shortId(this.chatId)}] stream failed: ${errorMessage(error)}`, {
+					chatId: this.chatId,
+					attempt: failures,
+					backoffMs,
+				});
+				await sleep(backoffMs);
+			}
+			if (this.#lastSeenSeq !== null) nextSeq = this.#lastSeenSeq + 1;
+		}
+	}
+
+	private async readStream(access: S2ChatAccess, seqNum: number) {
+		if (!this.#chat) throw new Error("Chat detail was not loaded.");
+
+		const url = `${access.endpoint}/v1/streams/${encodeURIComponent(access.stream)}/records?seq_num=${seqNum}&clamp=true`;
+		const res = await fetch(url, {
+			headers: {
+				Accept: "text/event-stream",
+				Authorization: `Bearer ${access.accessToken}`,
+			},
+			signal: this.abortController.signal,
+		});
+		if (!res.ok || !res.body) {
+			const body = await res.text().catch(() => "");
+			throw new Error(body || `S2 read failed with ${res.status}`);
+		}
+
+		const reader = res.body.getReader();
+		const decoder = new TextDecoder();
+		let buffer = "";
+
+		while (!this.#stopped) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			const pendingBatches: Array<Promise<void>> = [];
+			buffer = consumeS2SseText(buffer, decoder.decode(value, { stream: true }), (batch) => {
+				// batch.tail is the next seq to be written; pinning to it turns a "start at tail"
+				// sentinel into a concrete position, so idle reconnects can't skip the gap.
+				if (batch.tail) this.#lastSeenSeq = Math.max(this.#lastSeenSeq ?? -1, batch.tail.seq_num - 1);
+				for (const record of batch.records) {
+					this.#lastSeenSeq = Math.max(this.#lastSeenSeq ?? -1, record.seq_num);
+				}
+				pendingBatches.push(this.handleBatch(batch, access));
+			});
+			await Promise.all(pendingBatches);
+		}
+	}
+
+	private async handleBatch(batch: S2Batch, access: S2ChatAccess) {
+		if (!this.#chat) throw new Error("Chat detail was not loaded.");
+		const records = batch.records.filter((record) => !isChatControlS2Record(record));
+		const verified = await Promise.all(
+			records.map((record) => verifyChatMessageRecord(record, access.verificationJwk)),
+		);
+
+		for (const message of verified) {
+			if (!message.isValid) {
+				this.output.error(
+					"gateway.error",
+					`[chat ${shortId(this.chatId)}] skipped invalid message ${message.seqNum}`,
+					{
+						chatId: this.chatId,
+						seqNum: message.seqNum,
+						reason: message.invalidReason ?? "Invalid signature",
+					},
+				);
+				continue;
+			}
+			if (message.chatId !== this.#chat.id || message.organizationId !== this.#chat.organizationId) continue;
+			if (message.authorUserId === this.agent.agentUserId) continue;
+			// Reconnects can overlap already-received records; never hand the runner a duplicate.
+			if (message.seqNum <= this.#lastEnqueuedSeq) continue;
+			if (message.seqNum <= (this.state.getChat(this.chatId)?.lastSeqNum ?? -1)) continue;
+
+			this.#lastEnqueuedSeq = message.seqNum;
+			this.#pending.push(message);
+			this.output.info(`[chat ${shortId(this.chatId)}] <- ${this.#peerName}: ${oneLine(message.content)}`);
+			this.output.event("gateway.message.received", {
+				chatId: this.chatId,
+				seqNum: message.seqNum,
+				authorUserId: message.authorUserId,
+				content: message.content,
+			});
+		}
+		this.processQueue();
+	}
+
+	private processQueue() {
+		if (this.#processing) return;
+		this.#processing = this.drainQueue().finally(() => {
+			this.#processing = null;
+			if (this.#pending.length > 0) this.processQueue();
+		});
+	}
+
+	private async drainQueue() {
+		while (this.#pending.length > 0 && !this.#stopped) {
+			const batch = this.#pending.splice(0).sort((a, b) => a.seqNum - b.seqNum);
+			await this.processBatch(batch);
+		}
+	}
+
+	private async processBatch(batch: VerifiedChatMessage[]) {
+		const lastSeqNum = batch.reduce((max, message) => Math.max(max, message.seqNum), -1);
+		const entry = this.state.getChat(this.chatId);
+		const sessionId = entry?.sessionId ?? null;
+		const prompt = composeGatewayPrompt({
+			agentName: this.agent.agentName,
+			peerName: this.#peerName,
+			messages: batch,
+			isNewSession: !sessionId,
+		});
+
+		let result: RunnerResult | null = null;
+		for (const attempt of [1, 2]) {
+			try {
+				const release = await this.semaphore.acquire();
+				try {
+					result = await runRunner(
+						this.runtime,
+						{
+							prompt,
+							sessionId,
+							cwd: this.cwd,
+							extraArgs: this.extraArgs,
+							timeoutMs: this.timeoutMs,
+						},
+						this.processRegistry,
+					);
+				} finally {
+					release();
+				}
+				if (!result.text.trim()) throw new Error("Runner returned empty output.");
+				break;
+			} catch (error) {
+				this.output.error(
+					"gateway.run.failed",
+					`[chat ${shortId(this.chatId)}] runner failed: ${errorMessage(error)} (attempt ${attempt}/2)`,
+					{
+						chatId: this.chatId,
+						attempt,
+					},
+				);
+				if (attempt === 2) {
+					this.state.updateChat(this.chatId, { lastSeqNum });
+					this.updateReadCursor(lastSeqNum);
+					return;
+				}
+			}
+		}
+
+		if (!result) return;
+		const sent = await this.sendReply(result.text);
+		this.state.updateChat(this.chatId, {
+			sessionId: result.sessionId,
+			lastSeqNum,
+		});
+		this.updateReadCursor(lastSeqNum);
+		if (sent) {
+			this.output.info(
+				`[chat ${shortId(this.chatId)}] -> reply sent (${this.runtime} session ${shortId(result.sessionId)})`,
+			);
+			this.output.event("gateway.reply.sent", {
+				chatId: this.chatId,
+				runtime: this.runtime,
+				sessionId: result.sessionId,
+				lastSeqNum,
+			});
+		}
+	}
+
+	private async sendReply(content: string) {
+		for (const attempt of [1, 2]) {
+			try {
+				await this.agent.api.sendChatMessage(this.chatId, {
+					content,
+					clientMessageId: crypto.randomUUID(),
+				});
+				return true;
+			} catch (error) {
+				if (attempt === 1) {
+					await sleep(2000);
+					continue;
+				}
+				this.output.error(
+					"gateway.error",
+					`[chat ${shortId(this.chatId)}] failed to send reply: ${errorMessage(error)}`,
+					{
+						chatId: this.chatId,
+					},
+				);
+			}
+		}
+		return false;
+	}
+
+	private updateReadCursor(lastReadSeqNum: number) {
+		this.agent.api.updateChatReadCursor(this.chatId, { lastReadSeqNum }).catch(() => {});
+	}
+}
+
+function parseRuntime(value: string | undefined, mode: "run" | "control"): RunnerKind | null {
+	if (!value) {
+		if (mode === "control") return null;
+		throw new Error("Specify a runtime: claude, codex, or hermes.");
+	}
+	if (value === "hermes") throw new Error("The hermes runner is not implemented yet.");
+	if (value === "claude" || value === "codex") return value;
+	throw new Error(`Unknown gateway runtime "${value}". Expected claude, codex, or hermes.`);
+}
+
+function validateControlFlags(flags: GatewayFlags) {
+	if (flags.stop && flags.status) throw new Error("Use only one of --stop or --status.");
+	if (flags.detach && flags.stop) throw new Error("--detach cannot be combined with --stop.");
+	if (flags.detach && flags.status) throw new Error("--detach cannot be combined with --status.");
+}
+
+async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json: boolean }) {
+	const pidFile = gatewayPidPath(input.dir, input.agent.agentUserId);
+	const pid = readPidFile(pidFile);
+	const running = pid !== null && isPidAlive(pid);
+	if (pid !== null && !running) removePidFile(pidFile);
+	const state = loadGatewayState(input.dir, input.agent.agentUserId);
+	const summary = summarizeGatewayState(state);
+
+	if (input.json) {
+		printJson(
+			jsonDocument(
+				"gateway.status",
+				{
+					running,
+					pid: running ? pid : null,
+					dir: input.dir,
+					state: summary,
+				},
+				{ serverUrl: SERVER_URL, agentUserId: input.agent.agentUserId },
+			),
+		);
+		return;
+	}
+
+	console.log(
+		running
+			? `${green("Gateway running")} (pid ${pid}) for ${cyan(input.agent.agentHandle)} in ${input.dir}`
+			: `No gateway running for ${cyan(input.agent.agentHandle)} in ${input.dir}.`,
+	);
+	console.log(
+		dim(`${summary.chatCount} chats, ${summary.sessions.filter((session) => session.hasSession).length} sessions`),
+	);
+	for (const session of summary.sessions) {
+		console.log(
+			`${dim(shortId(session.chatId))} ${session.runtime} ${session.hasSession ? "session" : "no session"} lastSeq=${session.lastSeqNum}`,
+		);
+	}
+}
+
+async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: boolean }) {
+	const pidFile = gatewayPidPath(input.dir, input.agent.agentUserId);
+	const pid = readPidFile(pidFile);
+	if (pid === null || !isPidAlive(pid)) {
+		removePidFile(pidFile);
+		if (input.json) {
+			printJson(
+				jsonDocument(
+					"gateway.stop",
+					{
+						stopped: false,
+						pid: null,
+						message: `No gateway running for ${input.agent.agentHandle} in ${input.dir}.`,
+					},
+					{ serverUrl: SERVER_URL, agentUserId: input.agent.agentUserId },
+				),
+			);
+			return;
+		}
+		console.log(`No gateway running for ${cyan(input.agent.agentHandle)} in ${input.dir}.`);
+		return;
+	}
+
+	process.kill(pid, "SIGTERM");
+	const stopped = await waitForPidExit(pid, 5000);
+	removePidFile(pidFile);
+	if (input.json) {
+		printJson(
+			jsonDocument(
+				"gateway.stop",
+				{ stopped, pid, message: stopped ? "Gateway stopped." : "Gateway is still running after SIGTERM." },
+				{ serverUrl: SERVER_URL, agentUserId: input.agent.agentUserId },
+			),
+		);
+		return;
+	}
+	console.log(stopped ? `Gateway stopped (pid ${pid}).` : `Gateway is still running after SIGTERM (pid ${pid}).`);
+}
+
+function assertNoOtherGateway(pidFile: string) {
+	const pid = readPidFile(pidFile);
+	if (pid === null) return;
+	if (pid === process.pid) return;
+	if (isPidAlive(pid)) throw new Error(`Gateway already running (pid ${pid}). Use --stop first.`);
+	removePidFile(pidFile);
+}
+
+function startDetached(input: {
+	agent: ResolvedGatewayAgent;
+	dir: string;
+	pidFile: string;
+	logFile: string;
+	json: boolean;
+}) {
+	assertNoOtherGateway(input.pidFile);
+	mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
+	const logFd = openSync(input.logFile, "a", 0o600);
+	const childArgs = process.argv
+		.slice(1)
+		.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
+	const child = nodeSpawn(process.execPath, childArgs, {
+		cwd: process.cwd(),
+		detached: true,
+		env: process.env,
+		stdio: ["ignore", logFd, logFd],
+	});
+	child.unref();
+	if (!child.pid) throw new Error("Failed to start detached gateway.");
+	writePidFile(input.pidFile, child.pid);
+	closeSync(logFd);
+
+	if (input.json) {
+		printJson(
+			jsonDocument(
+				"gateway.start",
+				{ detached: true, pid: child.pid, logFile: input.logFile },
+				{ serverUrl: SERVER_URL, agentUserId: input.agent.agentUserId },
+			),
+		);
+		return;
+	}
+	console.log(`Gateway started (pid ${child.pid}). Logs: ${input.logFile}`);
+}
+
+async function runForeground(input: {
+	agent: ResolvedGatewayAgent;
+	runtime: RunnerKind;
+	dir: string;
+	flags: GatewayFlags;
+	pidFile: string;
+	output: GatewayOutput;
+}) {
+	assertNoOtherGateway(input.pidFile);
+	writePidFile(input.pidFile, process.pid);
+
+	const state = new GatewayStateStore({
+		dir: input.dir,
+		agentUserId: input.agent.agentUserId,
+		runtime: input.runtime,
+	});
+	const semaphore = new Semaphore(input.flags.concurrency);
+	const processRegistry = new RunnerProcessRegistry();
+	const workers = new Map<string, ChatWorker>();
+	let discoveryTimer: ReturnType<typeof setTimeout> | null = null;
+	let shuttingDown = false;
+	let announcedChatCount = -1;
+
+	const shutdown = async () => {
+		if (shuttingDown) return;
+		shuttingDown = true;
+		if (discoveryTimer) clearTimeout(discoveryTimer);
+		for (const worker of workers.values()) worker.stop();
+		await processRegistry.waitForExitOrKill(10_000);
+		await Promise.race([Promise.all([...workers.values()].map((worker) => worker.wait())), sleep(1000)]);
+		state.flush();
+		removePidFile(input.pidFile);
+		process.exit(0);
+	};
+
+	process.once("SIGINT", () => {
+		void shutdown();
+	});
+	process.once("SIGTERM", () => {
+		void shutdown();
+	});
+
+	async function discover() {
+		if (shuttingDown) return;
+		try {
+			const chats = await input.agent.api.listChats(input.agent.organization.id);
+			for (const chat of chats) {
+				if (workers.has(chat.id)) continue;
+				const worker = new ChatWorker({
+					chatId: chat.id,
+					agent: input.agent,
+					runtime: input.runtime,
+					cwd: input.dir,
+					fromStart: input.flags["from-start"],
+					extraArgs: input.flags["runner-arg"],
+					timeoutMs: input.flags["run-timeout"] * 1000,
+					semaphore,
+					processRegistry,
+					state,
+					output: input.output,
+				});
+				workers.set(chat.id, worker);
+				worker.start();
+			}
+			if (workers.size !== announcedChatCount) {
+				announcedChatCount = workers.size;
+				input.output.info(`Watching ${workers.size} chats (poll every ${input.flags["poll-interval"]}s)`);
+			}
+		} catch (error) {
+			input.output.error("gateway.error", `Chat discovery failed: ${errorMessage(error)}`);
+		} finally {
+			if (!shuttingDown) discoveryTimer = setTimeout(discover, input.flags["poll-interval"] * 1000);
+		}
+	}
+
+	await discover();
+	await new Promise(() => {});
+}
+
+const gatewayCommand = defineCommand({
+	name: "gateway",
+	description: "Run a local gateway for an agent: yello gateway <agent> <claude|codex>",
+	options: {
+		dir: option(z.string().optional(), {
+			description: "Working directory for runner sessions and gateway state",
+		}),
+		"from-start": option(z.boolean().default(false), {
+			description: "Replay full history when no checkpoint exists",
+			argumentKind: "flag",
+		}),
+		"poll-interval": option(z.coerce.number().min(3).default(15), {
+			description: "Chat discovery interval in seconds",
+		}),
+		concurrency: option(z.coerce.number().int().min(1).default(2), {
+			description: "Maximum concurrent runner processes",
+		}),
+		"run-timeout": option(z.coerce.number().min(1).default(300), {
+			description: "Runner invocation timeout in seconds",
+		}),
+		"runner-arg": option(z.array(z.string()).default([]), {
+			description: "Extra argument appended to every runner invocation",
+			repeatable: true,
+		}),
+		detach: option(z.boolean().default(false), {
+			short: "d",
+			description: "Run gateway in the background",
+			argumentKind: "flag",
+		}),
+		stop: option(z.boolean().default(false), {
+			description: "Stop a running gateway for this agent and directory",
+			argumentKind: "flag",
+		}),
+		status: option(z.boolean().default(false), {
+			description: "Show gateway status for this agent and directory",
+			argumentKind: "flag",
+		}),
+		json: jsonFlag,
+	},
+	handler: async ({ flags, positional }) =>
+		withJsonErrors(flags.json, async () => {
+			const typedFlags = flags as GatewayFlags;
+			validateControlFlags(typedFlags);
+
+			const agentQuery = positional[0];
+			if (!agentQuery) throw new Error("Specify an agent to serve.");
+			const controlMode = typedFlags.stop || typedFlags.status;
+			const runtime = parseRuntime(positional[1], controlMode ? "control" : "run");
+			const dir = resolve(typedFlags.dir ?? process.cwd());
+			const agent = await resolveGatewayAgent(agentQuery);
+			const pidFile = gatewayPidPath(dir, agent.agentUserId);
+			const logFile = gatewayLogPath(dir, agent.agentUserId);
+
+			if (typedFlags.status) {
+				await runStatus({ agent, dir, json: typedFlags.json });
+				return;
+			}
+			if (typedFlags.stop) {
+				await runStop({ agent, dir, json: typedFlags.json });
+				return;
+			}
+			if (!runtime) throw new Error("Specify a runtime: claude, codex, or hermes.");
+			assertRunnerAvailable(runtime);
+
+			if (typedFlags.detach) {
+				startDetached({ agent, dir, pidFile, logFile, json: typedFlags.json });
+				return;
+			}
+
+			const output = new GatewayOutput(typedFlags.json, {
+				serverUrl: SERVER_URL,
+				agentUserId: agent.agentUserId,
+				organizationId: agent.organization.id,
+				runtime,
+			});
+			output.info(`Gateway for ${cyan(agent.agentHandle)} -> ${runtime} - ${dir}`);
+			output.event("gateway.started", {
+				agentUserId: agent.agentUserId,
+				agentName: agent.agentName,
+				agentHandle: agent.agentHandle,
+				organization: agent.organization,
+				runtime,
+				dir,
+				serverUrl: SERVER_URL,
+			});
+			await runForeground({ agent, runtime, dir, flags: typedFlags, pidFile, output });
+		}),
+});
+
+function oneLine(value: string) {
+	return value.replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+function shortId(value: string | null | undefined) {
+	if (!value) return "none";
+	return value.length <= 8 ? value : value.slice(0, 8);
+}
+
+function errorMessage(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function sleep(ms: number) {
+	return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForPidExit(pid: number, timeoutMs: number) {
+	const startedAt = Date.now();
+	while (Date.now() - startedAt < timeoutMs) {
+		if (!isPidAlive(pid)) return true;
+		await sleep(100);
+	}
+	return !isPidAlive(pid);
+}
+
+export function normalizeGatewayRunnerArgv(argv: string[]) {
+	const gatewayIndex = argv.indexOf("gateway");
+	if (gatewayIndex === -1) return argv;
+
+	const normalized = argv.slice(0, gatewayIndex + 1);
+	for (let index = gatewayIndex + 1; index < argv.length; index += 1) {
+		const arg = argv[index];
+		if (arg === "--runner-arg" && argv[index + 1]?.startsWith("-")) {
+			normalized.push(`--runner-arg=${argv[index + 1]}`);
+			index += 1;
+			continue;
+		}
+		if (arg) normalized.push(arg);
+	}
+	return normalized;
+}
+
+export default gatewayCommand;

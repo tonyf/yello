@@ -5,12 +5,15 @@ import agentsCommand from "./commands/agents/index.js";
 import billingCommand from "./commands/billing.js";
 import chatsCommand from "./commands/chats/index.js";
 import contactsCommand from "./commands/contacts/index.js";
+import gatewayCommand, { normalizeGatewayRunnerArgv } from "./commands/gateway.js";
 import loginCommand from "./commands/login.js";
 import logoutCommand from "./commands/logout.js";
 import runtimesCommand from "./commands/runtimes/index.js";
 import skillCommand from "./commands/skill.js";
 import webhooksCommand from "./commands/webhooks/index.js";
 import whoamiCommand from "./commands/whoami.js";
+
+process.argv = normalizeGatewayRunnerArgv(process.argv);
 
 const cli = await createCLI({
 	name: "yello",
@@ -28,5 +31,6 @@ cli.command(contactsCommand);
 cli.command(webhooksCommand);
 cli.command(runtimesCommand);
 cli.command(skillCommand);
+cli.command(gatewayCommand);
 
 await cli.run();

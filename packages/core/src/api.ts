@@ -575,6 +575,21 @@ export function loadAgentConnection(agentId?: string): AgentAuthConnection | nul
 	}
 }
 
+export function listAgentConnections(): AgentAuthConnection[] {
+	try {
+		if (!existsSync(agentsDir())) return [];
+		return readdirSync(agentsDir())
+			.filter((file) => file.endsWith(".json"))
+			.sort()
+			.flatMap((file) => {
+				const connection = readJsonFile<AgentAuthConnection>(join(agentsDir(), file));
+				return connection ? [connection] : [];
+			});
+	} catch {
+		return [];
+	}
+}
+
 export function saveAgentConnection(connection: AgentAuthConnection) {
 	writeJsonFile(agentPath(connection.authAgentId), connection);
 }

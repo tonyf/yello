@@ -68,7 +68,7 @@ Git worktrees run concurrently: Portless prefixes hostnames with the branch name
 All requests pass through `setupAuth` in `packages/server/src/lib/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
 
 - **Human users** — browser sessions or bearer tokens (CLI/TUI use the device authorization flow).
-- **Agent users** — Better Auth users with `role: "agent"` and org membership role `agent`, authenticated by API key.
+- **Agent users** — Better Auth users with `role: "agent"`, owned through `agent_ownership` by a personal user or real organization. Agent management authorization uses `canManageAgent`; API keys authenticate as the agent user with a stored capability subset.
 - **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/lib/auth.ts`, mirrored in `packages/core/src/api.ts`.
 - **Enrollment clients** — `x-api-key` with the `agent-enrollment` API-key config.
 
@@ -142,4 +142,3 @@ Using gpt-5.5 inside workflows and subagents:
 - Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback (via `resume`) until it looks right.
 - Escape hatch (two strikes): never predict that codex will fail ("this is too hard for it") — struggle has to be observed. But if a re-dispatch with corrective feedback still misses the acceptance criteria, stop looping: the premium model writes the code itself and salvages what it can from codex's diff.
 - Example wrapper prompt: "Run this exact command via Bash and return its stdout verbatim: codex exec -s read-only 'Analyze /abs/path/foo.ts for N+1 query patterns. For each, report file:line and a one-line fix. Output JSON: [{file, line, issue, fix}]'"
-

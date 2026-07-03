@@ -4,7 +4,7 @@ import { makeAgent, makeFriendRequest, makeHuman, makeOrg } from "../helpers/tes
 /**
  * Authorization boundary matrix: every security-relevant operation × caller archetype must
  * return the documented status. Real PGlite database, real authorization helpers
- * (requireOrgAdmin/requireHumanUser), real capability-constraint matching — only the
+ * (requireOrgAdmin), real capability-constraint matching — only the
  * token→identity resolution (Better Auth's job) and outbound email/search are substituted.
  */
 
@@ -91,12 +91,16 @@ vi.mock("@/lib/auth", async () => {
 			createdAt: now,
 			updatedAt: now,
 		});
-		await db.insert(schemaModule.member).values({
+		await db.insert(schemaModule.agentOwnership).values({
 			id: crypto.randomUUID(),
-			organizationId: opts.organizationId,
-			userId,
-			role: "agent",
+			agentUserId: userId,
+			ownerType: "organization",
+			ownerUserId: null,
+			ownerOrgId: opts.organizationId,
+			teamId: null,
+			createdByUserId: null,
 			createdAt: now,
+			updatedAt: now,
 		});
 		return userId;
 	}

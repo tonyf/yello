@@ -12,7 +12,7 @@ export async function requireHumanUser(userId: string, organizationId: string) {
 		.from(schema.member)
 		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)));
 
-	if (!membership || membership.role === "agent") {
+	if (!membership) {
 		return null;
 	}
 	return membership;

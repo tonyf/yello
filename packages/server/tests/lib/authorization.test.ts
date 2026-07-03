@@ -46,11 +46,11 @@ describe("authorization helpers", () => {
 		dbResultIndex = 0;
 	});
 
-	test("requireHumanUser returns non-agent memberships only", async () => {
+	test("requireHumanUser returns the matching membership", async () => {
 		pushDbResult([{ role: "admin" }], [{ role: "agent" }], []);
 
 		await expect(requireHumanUser("user-1", "org-1")).resolves.toEqual({ role: "admin" });
-		await expect(requireHumanUser("agent-1", "org-1")).resolves.toBeNull();
+		await expect(requireHumanUser("agent-1", "org-1")).resolves.toEqual({ role: "agent" });
 		await expect(requireHumanUser("missing", "org-1")).resolves.toBeNull();
 	});
 

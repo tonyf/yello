@@ -98,7 +98,7 @@ export async function makeHuman(db: TestDb, organizationId: string, role: "owner
 	return { user, member };
 }
 
-/** An agent user enrolled in the org (role agent on both surfaces). */
+/** An org-owned agent user. */
 export async function makeAgent(
 	db: TestDb,
 	organizationId: string,
@@ -110,7 +110,6 @@ export async function makeAgent(
 		isPublic: true,
 		...overrides,
 	});
-	const member = await makeMember(db, { organizationId, userId: user.id, role: "agent" });
 	await db.insert(schema.agentOwnership).values({
 		id: nextId("ownership"),
 		agentUserId: user.id,
@@ -120,7 +119,7 @@ export async function makeAgent(
 		createdAt: new Date(),
 		updatedAt: new Date(),
 	});
-	return { user, member };
+	return { user };
 }
 
 export async function makePersonalAgent(

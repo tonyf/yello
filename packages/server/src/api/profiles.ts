@@ -1,10 +1,16 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, count, eq, inArray, not, or } from "drizzle-orm";
+import { and, count, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { type AgentOwner, canManageAgent, getOwnerHandle, listManagedAgentUserIds } from "@/lib/agent-ownership";
+import {
+	type AgentOwner,
+	canManageAgent,
+	getOwnerHandle,
+	isDissolvedOrganizationMetadata,
+	listManagedAgentUserIds,
+} from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
@@ -33,6 +39,7 @@ type ProfileOwner =
 			name: string;
 			slug: string;
 			logo: string | null;
+			metadata: string | null;
 			createdAt: Date;
 	  };
 
@@ -90,13 +97,14 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 			name: schema.organization.name,
 			slug: schema.organization.slug,
 			logo: schema.organization.logo,
+			metadata: schema.organization.metadata,
 			createdAt: schema.organization.createdAt,
 		})
 		.from(schema.organization)
 		.where(eq(schema.organization.slug, normalizedHandle))
 		.limit(1);
 
-	if (!organization) {
+	if (!organization || isDissolvedOrganizationMetadata(organization.metadata)) {
 		return null;
 	}
 
@@ -106,6 +114,7 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 		name: organization.name,
 		slug: organization.slug,
 		logo: organization.logo,
+		metadata: organization.metadata,
 		createdAt: organization.createdAt,
 	};
 }
@@ -242,7 +251,7 @@ async function getOrganizationHumanMemberCount(organizationId: string) {
 	const [row] = await db
 		.select({ count: count() })
 		.from(schema.member)
-		.where(and(eq(schema.member.organizationId, organizationId), not(eq(schema.member.role, "agent"))));
+		.where(eq(schema.member.organizationId, organizationId));
 
 	return row?.count ?? 0;
 }

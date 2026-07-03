@@ -9,6 +9,25 @@ import { eq } from "drizzle-orm";
 import { db, dbPool } from "../src/db";
 import * as schema from "../src/db/schema";
 
+function splitRoles(role: string) {
+	return role
+		.split(",")
+		.map((part) => part.trim())
+		.filter(Boolean);
+}
+
+function parseMetadata(metadata: string | null) {
+	if (!metadata) {
+		return {};
+	}
+	try {
+		const parsed = JSON.parse(metadata) as unknown;
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
 async function main() {
 	const agentRows = await db
 		.select({
@@ -66,6 +85,53 @@ async function main() {
 	console.info(
 		`[backfill-agent-ownership] scanned ${agentRows.length} agent members; inserted ${inserted}; already owned ${alreadyOwned}; missing owner ${missingOwner}.`,
 	);
+
+	const orgRows = await db
+		.select({
+			id: schema.organization.id,
+			slug: schema.organization.slug,
+			metadata: schema.organization.metadata,
+		})
+		.from(schema.organization);
+	const memberRows = await db
+		.select({
+			organizationId: schema.member.organizationId,
+			userId: schema.member.userId,
+			role: schema.member.role,
+			username: schema.user.username,
+		})
+		.from(schema.member)
+		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId));
+	type MemberRow = (typeof memberRows)[number];
+	const membersByOrg = new Map<string, MemberRow[]>();
+	for (const member of memberRows) {
+		const members = membersByOrg.get(member.organizationId) ?? [];
+		members.push(member);
+		membersByOrg.set(member.organizationId, members);
+	}
+
+	let dissolved = 0;
+	for (const org of orgRows) {
+		const members = membersByOrg.get(org.id) ?? [];
+		const humanMembers = members.filter((member) => !splitRoles(member.role).includes("agent"));
+		const owner = humanMembers.find((member) => splitRoles(member.role).includes("owner"));
+		if (humanMembers.length !== 1 || !owner || owner.username !== org.slug) {
+			continue;
+		}
+
+		const existingMetadata = parseMetadata(org.metadata);
+		if ((existingMetadata as { dissolved?: unknown }).dissolved === true) {
+			continue;
+		}
+
+		await db
+			.update(schema.organization)
+			.set({ metadata: JSON.stringify({ ...existingMetadata, dissolved: true }) })
+			.where(eq(schema.organization.id, org.id));
+		dissolved++;
+	}
+
+	console.info(`[backfill-agent-ownership] tombstoned ${dissolved} legacy wrapper organizations.`);
 }
 
 try {

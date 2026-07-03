@@ -126,7 +126,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Agent owner not found" }, 404);
 			}
 			if (!(await hasWebhooks(ownerCustomerId))) {
-				return c.json({ error: "Webhook endpoints require the Pro or Team plan." }, 402);
+				return c.json({ error: "Webhook endpoints require the Standard or Org plan." }, 402);
 			}
 
 			const now = new Date();

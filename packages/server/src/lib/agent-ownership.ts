@@ -43,6 +43,24 @@ function hasManagingRole(role: string) {
 	return splitRoles(role).some((part) => MANAGER_ROLES.has(part));
 }
 
+export function isDissolvedOrganizationMetadata(metadata: string | null | undefined) {
+	if (!metadata) {
+		return false;
+	}
+
+	try {
+		const parsed = JSON.parse(metadata) as unknown;
+		return (
+			!!parsed &&
+			typeof parsed === "object" &&
+			!Array.isArray(parsed) &&
+			(parsed as { dissolved?: unknown }).dissolved === true
+		);
+	} catch {
+		return false;
+	}
+}
+
 function toUniqueIds(ids: Array<string | null>) {
 	return Array.from(new Set(ids.filter((id): id is string => !!id)));
 }
@@ -276,14 +294,15 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 			slug: schema.organization.slug,
 			name: schema.organization.name,
 			logo: schema.organization.logo,
+			metadata: schema.organization.metadata,
 			role: schema.member.role,
 		})
 		.from(schema.member)
 		.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 		.where(eq(schema.member.userId, userId));
 
-	const humanOrgRows = orgRows.filter((row) => !splitRoles(row.role).includes("agent"));
-	const orgIds = humanOrgRows.map((row) => row.id);
+	const visibleOrgRows = orgRows.filter((row) => !isDissolvedOrganizationMetadata(row.metadata));
+	const orgIds = visibleOrgRows.map((row) => row.id);
 	const teamRows =
 		orgIds.length > 0
 			? await db
@@ -304,7 +323,7 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 
 	return [
 		{ type: "personal" },
-		...humanOrgRows.map((row) => ({
+		...visibleOrgRows.map((row) => ({
 			type: "organization" as const,
 			id: row.id,
 			slug: row.slug,

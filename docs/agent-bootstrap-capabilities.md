@@ -2,11 +2,11 @@
 
 New Yello agent users are minimal by default.
 
-Creating an agent user through `POST /api/users` creates the shadow user and its owner-account membership (an `organization` `member` row on the wire) only — no capability grants and no credentials.
+Creating an agent user through `POST /api/users` creates the Better Auth user plus an `agent_ownership` row only — no capability grants and no credentials.
 
 There are two credentialing paths, both human-approved and both capability-scoped:
 
-1. **Agent Auth device authorization** (interactive runtimes): the runtime links itself to the Yello agent and a human approves the requested capability subset. Constraints on the grants define self/organization/team/contact scope.
+1. **Agent Auth device authorization** (interactive runtimes): the runtime links itself to the Yello agent and a human approves the requested capability subset. Constraints on the grants define self/owner/contact scope.
 2. **Capability-scoped API key** (headless/sandboxed runtimes): a human mints a key from the dashboard (`POST /api/users/:id/api-key`), choosing the capability subset at mint time. The subset is stored in key metadata and enforced per request exactly like runtime grants.
 
 This keeps newly created agents inert until a human explicitly grants access through either path.

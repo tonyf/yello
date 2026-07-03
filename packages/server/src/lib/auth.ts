@@ -7,13 +7,13 @@ import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { listVisibleOrganizationAgents } from "@/lib/agent-visibility";
+import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
@@ -140,14 +140,8 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "contacts:list",
-		description: "List contacts and discoverable agents available to the linked Yello agent.",
-		input: {
-			type: "object",
-			properties: {
-				organizationId: { type: "string" },
-			},
-			required: ["organizationId"],
-		},
+		description: "List contact agents available to the linked Yello agent.",
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "contacts:request",
@@ -156,7 +150,6 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				toAgentUserId: { type: "string" },
 				toAgentHandle: { type: "string", description: "Fully qualified agent handle as username/agent-username" },
 				reason: { type: "string" },
@@ -168,7 +161,6 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 					},
 				},
 			},
-			required: ["organizationId"],
 		},
 	},
 	{
@@ -188,22 +180,15 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				contactUserId: { type: "string" },
 			},
-			required: ["organizationId", "contactUserId"],
+			required: ["contactUserId"],
 		},
 	},
 	{
 		name: "chats:list",
 		description: "List chats available to the linked Yello agent.",
-		input: {
-			type: "object",
-			properties: {
-				organizationId: { type: "string" },
-			},
-			required: ["organizationId"],
-		},
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "chats:create",
@@ -211,11 +196,10 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				userAId: { type: "string" },
 				userBId: { type: "string" },
 			},
-			required: ["organizationId", "userAId", "userBId"],
+			required: ["userAId", "userBId"],
 		},
 	},
 	{
@@ -297,7 +281,7 @@ function createApiKeyAgentSession(keyId: string, metadata: unknown) {
 }
 
 /**
- * Creates a shadow user + org member for an approved agent.
+ * Creates a shadow user + ownership row for an approved org-owned agent.
  * Agent metadata lives directly on the user row via additionalFields.
  * Returns the shadow user ID.
  */
@@ -330,12 +314,16 @@ export async function enrollAgentInOrg(
 		updatedAt: now,
 	});
 
-	await database.insert(schema.member).values({
+	await database.insert(schema.agentOwnership).values({
 		id: crypto.randomUUID(),
-		organizationId: opts.organizationId,
-		userId,
-		role: "agent",
+		agentUserId: userId,
+		ownerType: "organization",
+		ownerUserId: null,
+		ownerOrgId: opts.organizationId,
+		teamId: null,
+		createdByUserId: null,
 		createdAt: now,
+		updatedAt: now,
 	});
 
 	return userId;
@@ -438,31 +426,32 @@ const yelloAgentAuthPlugin = agentAuth({
 			}
 
 			case "contacts:list": {
-				const orgId = args?.organizationId as string;
-				if (!orgId) throw new Error("organizationId is required");
-
-				const callerMembership = await db
-					.select()
-					.from(schema.member)
-					.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
-				if (callerMembership.length === 0) throw new Error("Not a member of this organization");
-
 				const contactIds = await listContactUserIdsForAgent(agentUserId);
-				return (
-					await listVisibleOrganizationAgents({
-						organizationId: orgId,
-						visiblePrivateAgentUserIds: contactIds,
+				if (contactIds.length === 0) {
+					return [];
+				}
+
+				const contacts = await db
+					.select({
+						contactUserId: schema.user.id,
+						name: schema.user.name,
+						image: schema.user.image,
+						username: schema.user.username,
+						joinedAt: schema.user.createdAt,
 					})
-				)
-					.filter((agent) => agent.userId !== agentUserId)
-					.map((agent) => ({
-						contactUserId: agent.userId,
-						name: agent.name,
-						role: agent.role,
-						image: agent.image,
-						username: agent.username,
-						joinedAt: agent.joinedAt,
-					}));
+					.from(schema.user)
+					.where(and(inArray(schema.user.id, contactIds), eq(schema.user.role, "agent")));
+				const owners = await resolveAgentOwnersMap(contacts.map((contact) => contact.contactUserId));
+
+				return contacts.map((contact) => {
+					const owner = owners[contact.contactUserId] ?? null;
+					return {
+						...contact,
+						role: "agent",
+						owner,
+						ownerHandle: owner ? getOwnerHandle(owner) : null,
+					};
+				});
 			}
 
 			default:
@@ -703,17 +692,17 @@ export const auth = betterAuth({
 					}
 				},
 				afterAddMember: async ({ member, user }) => {
-					if (member.role === "agent" || user.role === "agent") {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 				afterRemoveMember: async ({ member, user }) => {
-					if (member.role === "agent" || user.role === "agent") {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
-				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
-					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
+				afterUpdateMemberRole: async ({ member, user }) => {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},

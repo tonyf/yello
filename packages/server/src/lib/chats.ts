@@ -50,13 +50,6 @@ export async function getOrgMembership(userId: string, organizationId: string) {
 	return membership ?? null;
 }
 
-function roleParts(role: string | null | undefined) {
-	return (role ?? "")
-		.split(",")
-		.map((part) => part.trim())
-		.filter(Boolean);
-}
-
 async function getParticipantScopeKeys(userId: string) {
 	const scopes = new Set<string>();
 	const [user] = await db
@@ -72,9 +65,7 @@ async function getParticipantScopeKeys(userId: string) {
 			.from(schema.member)
 			.where(eq(schema.member.userId, userId));
 		for (const membership of memberships) {
-			if (!roleParts(membership.role).includes("agent")) {
-				scopes.add(`org:${membership.organizationId}`);
-			}
+			scopes.add(`org:${membership.organizationId}`);
 		}
 	}
 

@@ -52,6 +52,14 @@ vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
 		owner.type === "user" ? owner.username : owner.slug,
+	isDissolvedOrganizationMetadata: (metadata: string | null | undefined) => {
+		if (!metadata) return false;
+		try {
+			return (JSON.parse(metadata) as { dissolved?: unknown }).dissolved === true;
+		} catch {
+			return false;
+		}
+	},
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 }));
 
@@ -75,7 +83,7 @@ vi.mock("@/db/schema", () => {
 
 	return {
 		user: makeTable("user", ["id", "name", "username", "image", "role", "createdAt", "agentDescription", "isPublic"]),
-		organization: makeTable("organization", ["id", "name", "slug", "logo", "createdAt"]),
+		organization: makeTable("organization", ["id", "name", "slug", "logo", "metadata", "createdAt"]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
 		agentOwnership: makeTable("agentOwnership", [
 			"id",
@@ -187,6 +195,25 @@ describe("GET /:handle", () => {
 			profile: { type: "organization", slug: "acme", name: "Acme", memberCount: 2 },
 			agents: [],
 		});
+	});
+
+	test("returns 404 for a dissolved organization slug", async () => {
+		pushDbResult([]);
+		pushDbResult([
+			{
+				id: "org-1",
+				name: "Legacy Wrapper",
+				slug: "acme",
+				logo: null,
+				metadata: JSON.stringify({ dissolved: true }),
+				createdAt: new Date("2025-01-01"),
+			},
+		]);
+
+		const res = await app.request("/acme");
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Profile not found" });
 	});
 });
 

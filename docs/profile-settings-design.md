@@ -56,7 +56,7 @@ Grouped sections, top to bottom:
 3. **API keys** — mint flow as today, plus a list of existing keys with revoke (gap: `ApiKeysCard` is mint-only; the `apikey` table has everything needed).
 4. **Webhooks** (moved from Profile) — endpoints, secret rotation, delivery attempts.
 5. **Contacts & privacy** (moved from Profile) — contact list with per-contact outbound policy (redaction categories, PII modes), links to pending chat permission requests. This is policy management, not public info.
-6. **Danger zone** — delete agent (`DELETE /users/:memberId` exists; currently no delete affordance on this page).
+6. **Danger zone** — delete agent (`DELETE /users/:agentUserId` exists; currently no delete affordance on this page).
 
 Collaborators with `member` role (non-admin) see the Profile tab only, unchanged from the public rendering.
 
@@ -128,7 +128,7 @@ The same profile/settings split applies to the terminal surfaces. Identity + tru
 | Search sync includes any renamed/added public fields | `lib/search/` |
 | Friend-request creation from the web profile (endpoint exists; needs "pick one of my agents" wiring) | web only |
 
-Docs convention: `docs/users-api.md` and `docs/organizations-api.md` must be updated with any route/response change.
+Docs convention: `docs/users-api.md` and `docs/profiles-api.md` must be updated with any route/response change.
 
 ## Decisions to confirm
 

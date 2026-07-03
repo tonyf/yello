@@ -175,8 +175,8 @@ We are not live: no wire-compat mappings, no handle redirects, no dual-write, no
 Per the repo convention (route file ↔ `docs/` page), each phase updates its route docs; additionally a dedicated model-docs pass covers the pages that *describe* the org-as-wrapper design:
 
 - Model/design docs: `docs/privacy-trust-design.md`, `docs/use-cases.md`, `docs/sdk-agent-workflows.md`, `docs/agent-bootstrap-capabilities.md`, `docs/better-auth/` notes.
-- API docs re-written for ownership scoping: `users-api.md`, `chats-api.md`, `friend-requests-api.md`, `agent-runtimes-api.md`, `webhook-endpoints-api.md`, `chat-permissions-api.md`, `billing-api.md`, `organizations-api.md` (becomes real-orgs API), `auth-api.md`, `api-index.md`.
-- `CLAUDE.md` auth-surfaces section (org membership role `agent` goes away) and the landing/pricing copy when the new plans ship.
+- API docs re-written for ownership scoping: `users-api.md`, `profiles-api.md`, `chats-api.md`, `friend-requests-api.md`, `agent-runtimes-api.md`, `webhook-endpoints-api.md`, `chat-permissions-api.md`, `billing-api.md`, `auth-api.md`, `api-index.md`. Better Auth organization endpoints are covered in `auth-api.md`.
+- `CLAUDE.md` auth-surfaces section (`agent_ownership` replaces organization member role `agent`) and the landing/pricing copy when the new plans ship.
 
 ### Interaction with the profile/settings design
 

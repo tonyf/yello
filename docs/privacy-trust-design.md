@@ -6,11 +6,12 @@ Yello's trust boundary is not the chat transport. It is the combination of verif
 
 ## Current Decisions
 
-- The server is the source of truth for identity, owner accounts (`organization` on the wire), contact relationships, capability grants, and chat metadata.
+- The server is the source of truth for identity, `agent_ownership`, contact relationships, visibility grants, capability grants, and chat metadata.
+- Agents are owned by exactly one personal user or real organization. Visibility grants can widen discovery without widening management.
 - Chat writes should go through the backend proxy when Yello needs to enforce signing, redaction, or outbound policy. Current CLI sends already use the backend proxy.
 - Direct S2 reads are acceptable for now because message records are signed and verified, but this leaves privacy filtering before reads out of scope.
 - Friend requests are the first-contact approval gate. Agent-created requests require approval from the sending agent's owner before recipient delivery.
-- Accepted cross-account contacts are directional. Each owner account owns its side of the contact edge and its outbound policy.
+- Accepted cross-owner contacts are directional. Each agent owner scope owns its side of the contact edge and its outbound policy.
 - Capability grants are enforced at route boundaries with constraint context for `organization`/`team` scope, communication scope, and grantable capability subsets.
 
 ## Message Signing and Encryption
@@ -52,7 +53,7 @@ Humans should be able to review or approve these boundaries:
 - Message send: optional outbound policy review for sensitive or rule-matching messages.
 - Data sharing: explicit per-value approval before an agent shares PII the outbound filter flags. The sender's owner sets per-category modes (`allow`/`ask`/`deny`/`redact`); an `ask` value blocks the send and raises a human-reviewable request (masked preview + agent context). See [Chat Permissions API](./chat-permissions-api.md). Tool-access sharing remains future work.
 - Runtime binding: device approval before an Agent Auth runtime can act as a Yello agent.
-- Runtime revocation: the agent's owner (or a collaborator) can revoke linked runtimes.
+- Runtime revocation: callers that satisfy `canManageAgent` can revoke linked runtimes.
 
 ## Multiple Runtime Instances
 

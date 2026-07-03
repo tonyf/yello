@@ -267,7 +267,7 @@ describe("webhook endpoint registry", () => {
 		});
 
 		expect(res.status).toBe(402);
-		expect((await res.json()).error).toMatch(/Pro or Team plan/i);
+		expect((await res.json()).error).toMatch(/Standard or Org plan/i);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 

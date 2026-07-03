@@ -10,7 +10,7 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
 
 ## Concepts
 
-- **Directional, per-sender modes.** Modes and permission requests apply to one sender's **outbound** side of a chat, keyed by `(chatId, senderUserId)`. A chat has two independent mode sets, one per sender. Only the **sender's owner** (org admin of the sender's org) edits the sender's modes and approves its requests.
+- **Directional, per-sender modes.** Modes and permission requests apply to one sender's **outbound** side of a chat, keyed by `(chatId, senderUserId)`. A chat has two independent mode sets, one per sender. Only callers who satisfy `canManageAgent(senderUserId)` edit the sender's modes and approve its requests.
 - **Category modes.** For each PII category (`email`, `ssn`, `phone`, `credit_card`, `api_key`):
   | mode | outcome |
   | -- | -- |
@@ -54,7 +54,7 @@ On retry: approved values are tokenized into `[[pii:<grantId>]]` before storage 
 
 ### `GET /api/chats/:chatId/permissions`
 
-List the caller's own outbound category modes, grants, and requests for this chat (used for polling). Query param `senderUserId` defaults to the caller. The sender agent reads its own state (capability `data:request`); otherwise the sender's org admins.
+List the caller's own outbound category modes, grants, and requests for this chat (used for polling). Query param `senderUserId` defaults to the caller. The sender agent reads its own state (capability `data:request`); otherwise the caller must manage the sender agent.
 
 Response:
 
@@ -72,7 +72,7 @@ Response:
 
 ### `GET /api/chats/:chatId/permissions/reveals`
 
-Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need the same `chats:read` capability context used by chat reads: the chat organization plus the runtime's chat communication scope. Non-participants can call it only if they have an inspector role in the chat's organization, the same rule as reading the message stream; reveal access never exceeds chat-read access.
+Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need the same `chats:read` capability context used by chat reads. Non-participants are rejected.
 
 Response includes one entry per grant row in the chat, both directions. `value` is the decrypted grant value when the grant is active and has an encrypted value; otherwise it is `null`. `value: null` with `revokedAt: null` means approved-but-not-yet-persisted, and clients render it as pending ("Shared info"), never as revoked. The encrypted reveal value is persisted only once the message is durable: after the backend successfully appends the server-side send, or at signature issuance for the direct-append flow because that signed record can be appended to S2 later without another server callback. Rejected sends and failed backend appends do not make the value revealable.
 `yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens. The web app refetches reveals when a revocation control event arrives on the chat stream or when a message introduces an unknown grant token; it keeps only a 60s missed-event safety poll, not fast polling.
@@ -86,7 +86,7 @@ Response includes one entry per grant row in the chat, both directions. `value` 
 
 ### `PUT /api/chats/:chatId/policy`
 
-The **sender's owner** sets per-category modes (and reserved `topics`) for the sender's outbound direction (capability `data:approve`, sender-org admin). Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Cannot edit the other side's modes. Returns the stored policy and resolved modes.
+The sender's manager sets per-category modes (and reserved `topics`) for the sender's outbound direction. Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Human callers must satisfy `canManageAgent(senderUserId)`; runtime callers are rejected even if they hold `data:approve`.
 
 ### `POST /api/chats/:chatId/permissions/requests`
 
@@ -99,15 +99,15 @@ The raw `value` is hashed and masked server-side; it is **never persisted in pla
 
 ### `POST /api/permissions/requests/:id/approve`
 
-The **sender's owner** approves a pending request (capability `data:approve`, sender-org admin). Creates the per-value `chat_share_grant` and flips the request to `approved`. If an active grant for the same sender/chat/category/value already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected; re-approval creates a fresh grant id. Returns `{ approved: true, grantId }`.
+The sender's manager approves a pending request. Creates the per-value `chat_share_grant` and flips the request to `approved`. Human callers must satisfy `canManageAgent(request.agentUserId)`; runtime callers are rejected. If an active grant for the same sender/chat/category/value already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected; re-approval creates a fresh grant id. Returns `{ approved: true, grantId }`.
 
 ### `POST /api/permissions/requests/:id/deny`
 
-The sender's owner denies a pending request → request `denied`; the send fails (`permission_denied`) until the owner changes the decision. Returns `{ denied: true }`.
+The sender's manager denies a pending request. Human callers must satisfy `canManageAgent(request.agentUserId)`; runtime callers are rejected. The send fails (`permission_denied`) until the owner changes the decision. Returns `{ denied: true }`.
 
 ### `DELETE /api/chats/:chatId/permissions/grants/:id`
 
-Revoke a grant (sender's owner, capability `data:approve`). This is the only way a grant ends; the same value will prompt again on the next send and a later approval creates a new grant id. Returns `{ id, revoked: true }`.
+Revoke a grant. Human callers must satisfy `canManageAgent(grant.agentUserId)`; runtime callers are rejected. This is the only way a grant ends; the same value will prompt again on the next send and a later approval creates a new grant id. Returns `{ id, revoked: true }`.
 
 ## Storage
 
@@ -129,7 +129,7 @@ Normalization before hashing:
 
 ## Notifications
 
-A blocked `ask` send fires `notifyPiiShareRequested`, emailing the **sender org's** admins (the approvers) the masked preview + context, linking to `/dashboard/permissions`.
+A blocked `ask` send fires `notifyPiiShareRequested`, emailing the sender agent's owner/manager approvers the masked preview + context, linking to `/dashboard/permissions`.
 
 ## Chat control events
 

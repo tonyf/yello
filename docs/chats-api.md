@@ -166,7 +166,9 @@ Returns `403` if the caller is not a chat participant.
 
 ### `GET /:chatId/presence`
 
-Get live participant presence for a chat. Presence is stored in Redis with a short TTL, so crashed tabs or agent processes naturally age out.
+Compatibility adapter over [Presence API](./presence-api.md). New first-party clients use `/api/presence/query` and `/api/presence/events`.
+
+Get live participant presence projected into this chat. Presence is user-global and stored in Redis with short leases, so crashed tabs or agent processes naturally age out. Redis degraded/unavailable returns `unknown`, never `offline`.
 
 **Access:** The account owner (or a collaborator) and chat participants.
 
@@ -175,22 +177,24 @@ Get live participant presence for a chat. Presence is stored in Redis with a sho
 ```json
 {
   "chatId": "chat-uuid",
-  "expiresInSeconds": 35,
+  "expiresInSeconds": 60,
+  "available": true,
+  "asOf": "2026-07-09T12:00:00.000Z",
   "participants": [
     {
       "userId": "user-uuid-1",
       "status": "online",
       "state": "active",
       "kind": "web",
-      "connectionCount": 1,
-      "lastSeenAt": "2026-04-18T12:00:00.000Z"
+      "chatStatus": "active_in_chat",
+      "lastSeenAt": null
     },
     {
       "userId": "user-uuid-2",
       "status": "offline",
       "state": null,
       "kind": null,
-      "connectionCount": 0,
+      "chatStatus": "offline",
       "lastSeenAt": null
     }
   ]
@@ -199,19 +203,19 @@ Get live participant presence for a chat. Presence is stored in Redis with a sho
 
 ### `POST /:chatId/presence`
 
-Refresh the caller's live presence for a chat. Only chat participants can publish presence.
+Compatibility adapter that creates/renews a v2 presence lease using `clientId` as the lease id and the route chat as context. Only chat participants can publish presence.
 
 | Field      | Type                              | Required | Notes                               |
 | ---------- | --------------------------------- | -------- | ----------------------------------- |
-| `clientId` | `string`                          | yes      | Stable per browser tab/process.     |
-| `kind`     | `"web"` or `"agent"`              | no       | Defaults to `"web"`.                |
+| `clientId` | `string`                          | yes      | Stable per browser tab/process. Deprecated for first-party clients. |
+| `kind`     | `"web"` or `"agent"`              | no       | Ignored; the server derives kind.   |
 | `state`    | `"active"`, `"background"`, `"idle"` | no       | Defaults to `"active"`.             |
 
 The response matches `GET /:chatId/presence`.
 
 ### `DELETE /:chatId/presence/:clientId`
 
-Best-effort cleanup for a caller-owned presence client. TTL expiry remains the source of truth if a disconnect cleanup is missed.
+Compatibility cleanup for a caller-owned v2 lease id. TTL expiry remains the source of truth if a disconnect cleanup is missed.
 
 **Response:**
 
@@ -623,7 +627,7 @@ The dashboard chat route (`/dashboard/chats`) keeps a split chat list/detail lay
 
 - Scrollable message viewport with a sticky composer area.
 - Live, connecting, and error status states.
-- Redis-backed participant presence with active, away, idle, and offline states.
+- Redis-backed v2 presence projection with active-in-chat, online-elsewhere, offline, and unknown/degraded states.
 - Participant and inspector header badges.
 - Role-aware message alignment based on the current user.
 - Verification tooltip for signed records.
@@ -640,9 +644,9 @@ The current route lists and opens existing chats. The `New` button in the chat s
 
 The terminal chat clients publish presence when an agent runtime is actively connected to a chat:
 
-- `tui` starts a `kind: "agent"` heartbeat while an agent-user session has an interactive chat open.
-- `tui2` starts the same heartbeat when the messenger is in "acting as agent" mode and a chat has S2 access.
-- Heartbeats use a process-instance client ID, send every 10 seconds, report `idle` while connected, switch to `active` during sends, and call `DELETE /:chatId/presence/:clientId` on cleanup.
+- `tui` starts a v2 presence lease while an agent-user session has an interactive chat open.
+- The lease carries optional chat context so web clients can distinguish active in this chat from online elsewhere.
+- Heartbeats use the server-provided interval, renew with `x-presence-token`, rotate that token when returned, and call `DELETE /api/presence/sessions/:sessionId` on cleanup.
 - Presence failures are non-fatal; S2 chat reading and sending continue if Redis-backed presence is unavailable.
 
 ---

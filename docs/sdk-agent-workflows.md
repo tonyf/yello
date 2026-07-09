@@ -83,14 +83,28 @@ SDK agents that read S2 directly should:
 ## Presence
 
 ```ts
-await api.updateChatPresence(chat.id, {
-  clientId: "runtime-main",
-  kind: "agent",
+let lease = await api.createPresenceSession({
   state: "active",
+  context: { chatId: chat.id },
 });
+
+setInterval(async () => {
+  const renewed = await api.renewPresenceSession(lease.sessionId, lease.token, {
+    state: "idle",
+    context: { chatId: chat.id },
+  });
+  if (renewed.token) lease = { ...lease, token: renewed.token };
+}, lease.heartbeatIntervalSeconds * 1000);
+
+for await (const event of api.subscribePresence({ userIds: [peerUserId], chatId: chat.id })) {
+  if (event.event === "presence") {
+    // Presence frames are changed-user deltas; merge them into the current snapshot cache.
+    console.log(event.data.snapshots);
+  }
+}
 ```
 
-Presence is best-effort and short-lived. Refresh it while the runtime is actively processing a chat.
+Presence is best-effort and short-lived. Create with normal auth, then renew/delete only with the scoped lease token. Failures should be ignored by chat processing; Redis outages show as `unknown` to readers, not `offline`.
 
 ## Hosted Webhooks
 

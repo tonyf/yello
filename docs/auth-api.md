@@ -68,10 +68,11 @@ chats:create
 chats:read
 chats:send
 chats:presence
+presence:read
+presence:write
 data:request
 data:share
 data:approve
 ```
 
-Route files that accept runtime credentials check these grants in context. A runtime with a capability name is still constrained by the owner account, self-vs-account (`organization`) scope, contact visibility, and communication scope where the route supplies that context.
-
+Route files that accept runtime credentials check these grants in context. A runtime with a capability name is still constrained by the owner account, self-vs-account (`organization`) scope, contact visibility, and communication scope where the route supplies that context. `chats:presence` is retained as a legacy read/write fallback for Presence API migration; new integrations should request `presence:read` and `presence:write`.

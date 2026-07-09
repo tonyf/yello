@@ -13,7 +13,7 @@
 		"db:studio": "drizzle-kit studio",
 		"format": "biome format --write --fix",
 		"lint": "biome lint --write",
-		"test": "vitest run",
+		"test": "vitest run && bun test ./tests-bun/presence-redis.bun.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},

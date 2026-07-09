@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
+import { PresenceProvider } from "@/lib/presence";
 
 export const Route = createFileRoute("/dashboard")({
 	beforeLoad: async () => {
@@ -29,11 +30,13 @@ export const Route = createFileRoute("/dashboard")({
 
 function DashboardLayout() {
 	return (
-		<SidebarProvider>
-			<AppSidebar />
-			<SidebarInset>
-				<Outlet />
-			</SidebarInset>
-		</SidebarProvider>
+		<PresenceProvider>
+			<SidebarProvider>
+				<AppSidebar />
+				<SidebarInset>
+					<Outlet />
+				</SidebarInset>
+			</SidebarProvider>
+		</PresenceProvider>
 	);
 }

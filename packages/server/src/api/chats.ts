@@ -510,7 +510,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", ChatPresenceBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { clientId, kind, state } = c.req.valid("json");
+			const { clientId, state } = c.req.valid("json");
 			const caller = c.get("user");
 			const chat = await getChatDetail(chatId);
 
@@ -519,6 +519,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 			if (
+				!agentSessionHasCapability(c.get("agentSession"), "presence:write", {
+					organizationId: chat.organizationId,
+					scope: "organization",
+					communicationScope,
+				}) &&
 				!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
 					organizationId: chat.organizationId,
 					scope: "organization",
@@ -533,25 +538,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Only chat participants can publish presence" }, 403);
 			}
 
-			try {
-				await upsertChatPresence({
-					organizationId: chat.organizationId,
-					chatId: chat.id,
-					userId: caller.id,
-					role: callerMembership?.role ?? "contact",
-					clientId,
-					kind,
-					state,
-				});
-				const presence = await getChatPresence({
-					organizationId: chat.organizationId,
-					chatId: chat.id,
-					participantUserIds: [chat.userAId, chat.userBId],
-				});
-				return c.json(presence);
-			} catch (error) {
-				return c.json({ error: error instanceof Error ? error.message : "Failed to update chat presence" }, 503);
-			}
+			await upsertChatPresence({
+				organizationId: chat.organizationId,
+				chatId: chat.id,
+				userId: caller.id,
+				role: callerMembership?.role ?? "contact",
+				clientId,
+				kind: c.get("agentSession") || caller.role === "agent" ? "agent" : "web",
+				state,
+			}).catch(() => null);
+			const presence = await getChatPresence({
+				organizationId: chat.organizationId,
+				chatId: chat.id,
+				participantUserIds: [chat.userAId, chat.userBId],
+			});
+			return c.json(presence);
 		},
 	)
 
@@ -565,6 +566,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 		if (
+			!agentSessionHasCapability(c.get("agentSession"), "presence:read", {
+				organizationId: chat.organizationId,
+				scope: "organization",
+				communicationScope,
+			}) &&
 			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
 				organizationId: chat.organizationId,
 				scope: "organization",
@@ -580,16 +586,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
-		try {
-			const presence = await getChatPresence({
-				organizationId: chat.organizationId,
-				chatId: chat.id,
-				participantUserIds: [chat.userAId, chat.userBId],
-			});
-			return c.json(presence);
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to load chat presence" }, 503);
-		}
+		const presence = await getChatPresence({
+			organizationId: chat.organizationId,
+			chatId: chat.id,
+			participantUserIds: [chat.userAId, chat.userBId],
+		});
+		return c.json(presence);
 	})
 
 	.delete("/:chatId/presence/:clientId", sValidator("param", ChatPresenceParams, validationHook), async (c) => {
@@ -602,6 +604,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 		if (
+			!agentSessionHasCapability(c.get("agentSession"), "presence:write", {
+				organizationId: chat.organizationId,
+				scope: "organization",
+				communicationScope,
+			}) &&
 			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
 				organizationId: chat.organizationId,
 				scope: "organization",
@@ -615,19 +622,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Only chat participants can clear presence" }, 403);
 		}
 
-		try {
-			const cleared = await clearChatPresence({
-				chatId: chat.id,
-				clientId,
-				userId: caller.id,
-			});
-			if (!cleared) {
-				return c.json({ error: "Presence client does not belong to this user" }, 403);
-			}
-			return c.json({ chatId: chat.id, clientId, cleared: true });
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to clear chat presence" }, 503);
-		}
+		await clearChatPresence({
+			chatId: chat.id,
+			clientId,
+			userId: caller.id,
+		}).catch(() => null);
+		return c.json({ chatId: chat.id, clientId, cleared: true });
 	})
 
 	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {

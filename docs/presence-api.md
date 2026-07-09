@@ -1,0 +1,148 @@
+# Presence API
+
+Source file: `packages/server/src/api/presence.ts`
+
+Mounted path: `/api/presence`
+
+Presence v2 is user-global and lease based. A session may include an optional chat context, but the public API never exposes peer connection counts, raw active chat IDs, or durable last-seen history.
+
+## Semantics
+
+- Public status is `online`, `offline`, or `unknown`.
+- Redis unavailable or degraded returns `unknown`, never `offline`.
+- Presence failures are advisory and must not block chat reads or sends.
+- Server code derives the caller `userId` and `kind` (`web` for human/browser sessions, `agent` for agent runtime/API-key callers). Clients cannot claim `kind`.
+- `state` (`active`, `idle`, `background`) is advisory.
+- When a `chatId` is supplied, each snapshot includes `chatStatus`: `active_in_chat`, `online_elsewhere`, `offline`, or `unknown`.
+
+## Auth And Capabilities
+
+`POST /sessions`, `POST /query`, and `GET /events` use normal Yello auth through `setupAuth`. Agent callers need:
+
+- `presence:write` for session creation.
+- `presence:read` for query and SSE.
+- Legacy `chats:presence` is accepted during migration for both read and write.
+
+`PUT /sessions/:sessionId` and `DELETE /sessions/:sessionId` authenticate only with `x-presence-token`. They do not run Better Auth or Postgres session resolution.
+
+Visibility is authorized in batch: self, shared chat participants, accepted contacts, and owner/admin visibility within the owner account.
+
+## `POST /sessions`
+
+Create a presence lease. Body:
+
+```json
+{
+  "state": "active",
+  "context": { "chatId": "chat-uuid" }
+}
+```
+
+Response:
+
+```json
+{
+  "sessionId": "server-generated",
+  "token": "scoped-lease-token",
+  "expiresAt": "2026-07-09T12:01:00.000Z",
+  "ttlSeconds": 60,
+  "heartbeatIntervalSeconds": 20
+}
+```
+
+The lease token is HMAC-signed, short-lived, and bound to `sessionId`, `userId`, and `kind`.
+
+## `PUT /sessions/:sessionId`
+
+Renew or update a lease using only:
+
+```http
+x-presence-token: <lease token>
+```
+
+Body matches session creation. Returns `204`. If the token is near expiry, the server returns a rotated token in `x-presence-token` and the new lease expiry in `x-presence-expires-at`.
+
+## `DELETE /sessions/:sessionId`
+
+Best-effort cleanup using `x-presence-token`. Returns `204` when the authenticated lease is already absent; an expired token returns `401`.
+
+## `POST /query`
+
+Batch-read presence for up to 100 visible users.
+
+```json
+{
+  "userIds": ["user-1", "user-2"],
+  "chatId": "chat-uuid"
+}
+```
+
+Response:
+
+```json
+{
+  "available": true,
+  "asOf": "2026-07-09T12:00:00.000Z",
+  "chatId": "chat-uuid",
+  "snapshots": [
+    {
+      "userId": "user-1",
+      "status": "online",
+      "state": "active",
+      "kind": "web",
+      "chatStatus": "active_in_chat"
+    },
+    {
+      "userId": "user-2",
+      "status": "offline",
+      "state": null,
+      "kind": null,
+      "chatStatus": "offline"
+    }
+  ]
+}
+```
+
+When Redis is unavailable, `available` is `false` and every requested user is returned with `status: "unknown"`.
+
+## `GET /events`
+
+Server-sent events for up to 100 visible users:
+
+```txt
+/api/presence/events?userIds=user-1,user-2&chatId=chat-uuid
+```
+
+Events:
+
+- `presence-initial` — initial batch snapshot.
+- `presence` — a coalesced partial snapshot for users changed by Redis Pub/Sub invalidation hints.
+- `presence-reconcile` — periodic full snapshot so missed Pub/Sub events self-heal.
+- `presence-degraded` / `presence-recovered` — service availability changed.
+
+SSE uses Redis Pub/Sub fan-out with a dedicated subscriber connection per API process. Invalidations are deduplicated and batched briefly, and `presence` events contain only changed users; initial and reconciliation events remain full snapshots. Pub/Sub is a hint, and snapshots are always read from Redis as truth.
+
+Each authenticated user may hold at most 10 concurrent SSE connections per API process; additional connections receive `429`.
+
+## Operations
+
+Defaults:
+
+| Env var | Default | Notes |
+| --- | --- | --- |
+| `PRESENCE_LEASE_TTL_SECONDS` | `60` | Must be positive. |
+| `PRESENCE_HEARTBEAT_INTERVAL_SECONDS` | `20` | Clients add jitter. |
+| `PRESENCE_TOKEN_TTL_SECONDS` | `300` | Short-lived scoped lease token. |
+| `PRESENCE_TOKEN_ROTATE_BEFORE_SECONDS` | `90` | Renew returns a rotated token before expiry. |
+| `PRESENCE_MAX_SESSIONS_PER_USER` | `8` | Enforced atomically per user. |
+| `PRESENCE_KEY_TTL_SECONDS` | `300` | Redis key TTL; kept at least twice the lease TTL. |
+| `PRESENCE_TOKEN_SECRET` | `BETTER_AUTH_SECRET` fallback | Required in production. |
+
+The Redis store uses per-user hash-tagged keys:
+
+- `presence:v2:{userId}:sessions`
+- `presence:v2:{userId}:expiries`
+- `presence:v2:{userId}:revision`
+
+Writes, deletes, expiry pruning, cap enforcement, TTL refresh, revision increment, and invalidation publish are atomic Redis Lua operations.
+Batch queries issue the bounded per-user scripts concurrently; Bun auto-pipelines commands dispatched in the same tick, so a 100-user query does not incur 100 serial network round trips while retaining per-user hash-tag locality.

@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/index.ts`
 
 Mounted server API path: `/api`
 
-The server API is a Hono application. `index.ts` is the composition layer: it attaches authentication context to every request, mounts each route module under its public path, and exposes generated OpenAPI/Scalar documentation.
+The server API is a Hono application. `index.ts` is the composition layer: it attaches authentication context to requests, mounts each route module under its public path, and exposes generated OpenAPI/Scalar documentation. Presence lease renewal/deletion is the intentional exception: `PUT`/`DELETE /api/presence/sessions/:sessionId` are mounted before `setupAuth` and authenticate only with scoped presence lease tokens.
 
 ## Terminology: accounts, owners, and `organization` on the wire
 
@@ -27,6 +27,7 @@ The mounted route files are:
 | `organizations.ts` | `/api/organizations` | [Profiles API](./organizations-api.md) |
 | `friend-requests.ts` | `/api/friend-requests` | [Friend Requests API](./friend-requests-api.md) |
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
+| `presence.ts` | `/api/presence` | [Presence API](./presence-api.md) |
 | `permissions.ts` | `/api` (`/api/chats/:chatId/permissions`, `/api/permissions/requests/:id/*`) | [Chat Permissions API](./chat-permissions-api.md) |
 | `agent-runtimes.ts` | `/api/agent-runtimes` | [Agent Runtimes API](./agent-runtimes-api.md) |
 | `webhook-endpoints.ts` | `/api/webhook-endpoints` | [Webhook Endpoints API](./webhook-endpoints-api.md) |
@@ -53,4 +54,3 @@ Yello has several API caller types:
 - Enrollment clients use `x-api-key` with the `agent-enrollment` Better Auth API-key config.
 
 The route pages call out which surface each endpoint expects.
-

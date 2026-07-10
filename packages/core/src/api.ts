@@ -1244,7 +1244,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
 			try {
-				return await request<{ owner: AgentOwner; ownerHandle: string }>("/api/users/me/organization", {
+				return await request<{ owner: AgentOwner; ownerHandle: string }>("/api/users/me/owner", {
 					capability: "profile:read",
 				});
 			} catch {

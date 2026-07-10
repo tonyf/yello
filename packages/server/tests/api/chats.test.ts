@@ -198,7 +198,7 @@ const mockCanAccessChat = vi.fn(
 );
 const mockUsersShareOwnerScope = vi.fn(async () => true);
 const mockUsersAreContacts = vi.fn(async () => false);
-const mockGetChatCommunicationScope = vi.fn(async () => "organization");
+const mockGetChatCommunicationScope = vi.fn(async () => "internal");
 const mockGetAgentChatCommunicationScope = vi.fn(async () => undefined);
 const mockResolveAgentIdentifier = vi.fn(
 	async (input: { userId?: string; handle?: string; userIdField: string; handleField: string }) => {
@@ -438,7 +438,7 @@ beforeEach(() => {
 	);
 	mockUsersShareOwnerScope.mockResolvedValue(true);
 	mockUsersAreContacts.mockResolvedValue(false);
-	mockGetChatCommunicationScope.mockResolvedValue("organization");
+	mockGetChatCommunicationScope.mockResolvedValue("internal");
 	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
 });
 

@@ -99,7 +99,7 @@ export async function usersShareOwnerScope(userAId: string, userBId: string) {
 }
 
 export async function getChatCommunicationScope(chat: { userAId: string; userBId: string }) {
-	return (await usersShareOwnerScope(chat.userAId, chat.userBId)) ? "organization" : "contacts";
+	return (await usersShareOwnerScope(chat.userAId, chat.userBId)) ? "internal" : "contacts";
 }
 
 export async function getAgentChatCommunicationScope(

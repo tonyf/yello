@@ -32,7 +32,7 @@ The current rollout does not require an automatic backfill:
 - Existing grants with expired `expiresAt` values are denied.
 - Malformed constraint objects are denied and should be repaired manually rather than treated as broad access.
 
-If an environment wants to move existing agents from broad grants to constrained grants, do it as an explicit operator-reviewed migration: list current grants, choose the intended `scope`, `teamIds`, `communicationScope`, and `grantableCapabilities`, then update only the reviewed rows. Do not generate broad replacement grants automatically.
+If an environment wants to move existing agents from broad grants to constrained grants, do it as an explicit operator-reviewed migration: list current grants, choose the intended `scope`, `teamIds`, `communicationScope`, and `grantableCapabilities`, then update only the reviewed rows. Current grammar: `scope` is `self`/`owner`/`public`; `communicationScope` is `internal` (participants share an owner scope) or `contacts`. The pre-launch `organization` value was retired without a compat alias — grants still encoding it stop matching and must be re-authored. Do not generate broad replacement grants automatically.
 
 ## Presence v2 Grants
 

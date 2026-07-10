@@ -422,7 +422,7 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 	test("participant agent sessions use the chat read communication scope", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		currentAgentSession = { agent: {} };
-		mockGetAgentChatCommunicationScope.mockResolvedValue("organization");
+		mockGetAgentChatCommunicationScope.mockResolvedValue("internal");
 		pushDbResult([]);
 
 		const res = await req("GET", "/chats/chat-1/permissions/reveals");
@@ -430,8 +430,8 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 		expect(res.status).toBe(200);
 		expect(mockGetAgentChatCommunicationScope).toHaveBeenCalledWith(currentAgentSession, chatRow);
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
-			scope: "organization",
-			communicationScope: "organization",
+			scope: "owner",
+			communicationScope: "internal",
 		});
 	});
 
@@ -493,7 +493,7 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({ error: "Agent runtime requires chats:read" });
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:read", {
-			scope: "organization",
+			scope: "owner",
 			communicationScope: "contacts",
 		});
 		expect(dbOps.some((op) => op.method === "select")).toBe(false);

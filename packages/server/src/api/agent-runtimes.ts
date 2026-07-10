@@ -30,7 +30,7 @@ import {
 function profileCapabilityContext(callerUserId: string, targetAgentUserId: string, grantableCapabilities?: string[]) {
 	const isSelf = callerUserId === targetAgentUserId;
 	return {
-		scope: isSelf ? "self" : "organization",
+		scope: isSelf ? "self" : "owner",
 		agentUserId: callerUserId,
 		targetUserId: targetAgentUserId,
 		isSelf,

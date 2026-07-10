@@ -343,7 +343,7 @@ describe("GET /:chatId/rejections", () => {
 			],
 		});
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(null, "chats:read", {
-			scope: "organization",
+			scope: "owner",
 		});
 	});
 });

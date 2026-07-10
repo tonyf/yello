@@ -80,7 +80,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (caller.id === senderUserId) {
 				if (
 					!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-						scope: "organization",
+						scope: "owner",
 					})
 				) {
 					return c.json({ error: "Agent runtime requires data:request" }, 403);
@@ -157,7 +157,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 		if (
 			!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-				scope: "organization",
+				scope: "owner",
 				communicationScope,
 			})
 		) {
@@ -261,7 +261,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 			if (
 				!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-					scope: "organization",
+					scope: "owner",
 				})
 			) {
 				return c.json({ error: "Agent runtime requires data:request" }, 403);

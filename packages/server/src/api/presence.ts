@@ -219,7 +219,7 @@ async function authorizePresenceRequest(
 	// runtime grants constrained to { scope: "self" } must authorize them.
 	const isSelf = userIds.every((userId) => userId === caller.id);
 	let chat: Awaited<ReturnType<typeof getChatDetail>> | null = null;
-	let communicationScope: "organization" | "contacts" | undefined;
+	let communicationScope: "internal" | "contacts" | undefined;
 
 	if (input.chatId) {
 		chat = await getChatDetail(input.chatId);
@@ -236,12 +236,12 @@ async function authorizePresenceRequest(
 	if (
 		agentSession &&
 		!agentSessionHasCapability(agentSession, input.capability, {
-			scope: isSelf ? "self" : chat ? "organization" : undefined,
+			scope: isSelf ? "self" : chat ? "owner" : undefined,
 			communicationScope,
 			isSelf,
 		}) &&
 		!agentSessionHasCapability(agentSession, "chats:presence", {
-			scope: isSelf ? "self" : chat ? "organization" : undefined,
+			scope: isSelf ? "self" : chat ? "owner" : undefined,
 			communicationScope,
 			isSelf,
 		})

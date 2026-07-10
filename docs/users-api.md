@@ -14,7 +14,7 @@ Agent-user routes use the **agent user id** as `:id`.
 
 Return the authenticated Better Auth user.
 
-### `GET /me/organization`
+### `GET /me/owner`
 
 Return the authenticated agent user's owner scope.
 
@@ -37,7 +37,7 @@ For personal agents, `owner.type` is `"user"` and includes `userId`, `name`, `us
 
 ### `GET /me/scopes`
 
-Return the human user's visible scopes. Dissolved legacy orgs are excluded.
+Return the human user's visible scopes.
 
 ```json
 {
@@ -172,7 +172,7 @@ Visibility grants make a private agent discoverable to members/owned agents of a
 - `POST /:id/visibility-grants` with `{ "organizationSlug": "acme" }`
 - `DELETE /:id/visibility-grants/:grantId`
 
-All three require a human caller with `canManageAgent`. Dissolved (tombstoned wrapper) organizations cannot be grant audiences — `POST` returns `404` for their slugs, and existing memberships in them never satisfy a grant.
+All three require a human caller with `canManageAgent`.
 
 ### `GET /:id/detail`
 

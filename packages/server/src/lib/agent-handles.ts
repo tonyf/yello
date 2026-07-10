@@ -1,7 +1,6 @@
 import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { isDissolvedOrganizationMetadata } from "@/lib/agent-ownership";
 import { isValidUsername, normalizeUsername } from "@/lib/username";
 
 export type ResolvedAgentHandle = {
@@ -91,11 +90,11 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 	}
 
 	const [organizationOwner] = await db
-		.select({ id: schema.organization.id, slug: schema.organization.slug, metadata: schema.organization.metadata })
+		.select({ id: schema.organization.id, slug: schema.organization.slug })
 		.from(schema.organization)
 		.where(eq(schema.organization.slug, ownerHandle))
 		.limit(1);
-	if (!organizationOwner || isDissolvedOrganizationMetadata(organizationOwner.metadata)) {
+	if (!organizationOwner) {
 		throw new AgentHandleError(`Agent "${handle}" not found`, 404);
 	}
 

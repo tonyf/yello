@@ -11,7 +11,6 @@ import {
 	canManageAgent,
 	getOwnerHandle,
 	getUserScopes,
-	isDissolvedOrganizationMetadata,
 	listManagedAgentUserIds,
 	listReadableAgentUserIds,
 	resolveAgentOwner,
@@ -273,8 +272,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json(c.get("user"));
 	})
 
-	/** GET /me/organization - Return the authenticated agent user's owner scope. */
-	.get("/me/organization", async (c) => {
+	/** GET /me/owner - Return the authenticated agent user's owner scope. */
+	.get("/me/owner", async (c) => {
 		const user = c.get("user");
 		if (user.role !== "agent") {
 			return c.json({ error: "Authenticated user is not an agent" }, 403);
@@ -604,13 +603,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					slug: schema.organization.slug,
 					name: schema.organization.name,
 					logo: schema.organization.logo,
-					metadata: schema.organization.metadata,
 				})
 				.from(schema.organization)
 				.where(eq(schema.organization.slug, organizationSlug))
 				.limit(1);
 
-			if (!organization || isDissolvedOrganizationMetadata(organization.metadata)) {
+			if (!organization) {
 				return c.json({ error: "Organization not found" }, 404);
 			}
 

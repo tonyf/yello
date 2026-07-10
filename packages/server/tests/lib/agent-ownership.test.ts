@@ -136,19 +136,11 @@ describe("agent ownership helpers", () => {
 		]);
 	});
 
-	test("getUserScopes returns personal first and excludes dissolved organizations", async () => {
+	test("getUserScopes returns personal first with org teams attached", async () => {
 		pushDbResult(
 			[
-				{ id: "org-1", slug: "acme", name: "Acme", logo: "acme.png", metadata: null, role: "member" },
-				{
-					id: "org-2",
-					slug: "legacy-wrapper",
-					name: "Legacy Wrapper",
-					logo: null,
-					metadata: JSON.stringify({ dissolved: true }),
-					role: "owner",
-				},
-				{ id: "org-3", slug: "labs", name: "Labs", logo: null, metadata: null, role: "member,admin" },
+				{ id: "org-1", slug: "acme", name: "Acme", logo: "acme.png", role: "member" },
+				{ id: "org-3", slug: "labs", name: "Labs", logo: null, role: "member,admin" },
 			],
 			[
 				{ id: "team-1", name: "Research", organizationId: "org-1" },

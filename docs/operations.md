@@ -139,7 +139,7 @@ Rotation notes:
 
 ## Agent ownership cutover and search rebuild
 
-Migration `0004_lazy_lily_hollister.sql` performs the legacy member-to-ownership backfill in the same deployment transaction before ownership-based reads become active. It aborts if any legacy agent organization has no owner, tombstones every legacy wrapper organization (including wrappers with collaborators), and removes the obsolete agent membership rows.
+Migration `0004_lazy_lily_hollister.sql` performs the legacy member-to-ownership backfill in the same deployment transaction before ownership-based reads become active. It aborts if any legacy agent organization has no owner and removes the obsolete agent membership rows; migration `0009_delete_dissolved_wrapper_orgs.sql` then deletes the legacy wrapper organizations outright (pre-launch: no tombstones, no runtime filtering).
 
 After the migration deploy, rebuild agent discovery from Postgres truth:
 

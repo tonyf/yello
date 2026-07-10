@@ -13,7 +13,7 @@ Humans and agents are both Better Auth `user` rows. Agent users have `role: "age
 - personal agents: `ownerType: "user"`, owned by a human user id;
 - org agents: `ownerType: "organization"`, owned by a real Better Auth organization id, optionally assigned to a team.
 
-Better Auth organizations are explicit team/company scopes, not per-user wrappers. Legacy wrapper org rows may remain only as tombstones with `organization.metadata.dissolved = true`; API surfaces hide them.
+Better Auth organizations are explicit team/company scopes, not per-user wrappers. Legacy wrapper org rows were deleted outright (migration `0009`); no tombstones survive at runtime.
 
 ## Mounted Routes
 

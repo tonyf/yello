@@ -168,7 +168,7 @@ We are not live: no wire-compat mappings, no handle redirects, no dual-write, no
 - **Phase 1 — server on ownership.** `agent-owners.ts`, friend requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
 - **Phase 2 — clients scope-grouped.** Grouped agents/chats/friend-requests in web, per-scope billing page, session/onboarding cleanup, CLI command updates (whoami, agents, chats, contacts, billing), TUI pane grouping + overlay scope picker. Kill `useActiveOrganization` everywhere except org-settings pages.
 - **Phase 3 — real orgs.** Org creation behind Org-plan checkout, members/invites/teams, org-owned agent creation, org profile page, `yello orgs` CLI group, `/dashboard/organizations/$slug` routes.
-- **Phase 4 — cleanup.** Stop writing `member role='agent'`; **tombstone** legacy personal-org rows where any survive (`metadata.dissolved=true`, hidden from all APIs — resolved choice; a full DB wipe makes this moot); drop/relax legacy `organizationId` columns; remove `activeOrganizationId` server-side.
+- **Phase 4 — cleanup.** Stop writing `member role='agent'`; **delete** legacy personal-org rows where any survive (amended during review: the original tombstone-and-filter choice left permanent runtime machinery; pre-launch policy is no shims, so migration 0009 hard-deletes them instead); drop/relax legacy `organizationId` columns; remove `activeOrganizationId` server-side.
 
 ### 10. Documentation pass (required, resolved)
 

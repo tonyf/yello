@@ -31,24 +31,6 @@ type UserScope =
 			teams: Array<{ id: string; name: string }>;
 	  };
 
-export function isDissolvedOrganizationMetadata(metadata: string | null | undefined) {
-	if (!metadata) {
-		return false;
-	}
-
-	try {
-		const parsed = JSON.parse(metadata) as unknown;
-		return (
-			!!parsed &&
-			typeof parsed === "object" &&
-			!Array.isArray(parsed) &&
-			(parsed as { dissolved?: unknown }).dissolved === true
-		);
-	} catch {
-		return false;
-	}
-}
-
 function toUniqueIds(ids: Array<string | null>) {
 	return Array.from(new Set(ids.filter((id): id is string => !!id)));
 }
@@ -69,7 +51,6 @@ export async function resolveAgentOwner(agentUserId: string): Promise<AgentOwner
 			organizationName: schema.organization.name,
 			organizationSlug: schema.organization.slug,
 			organizationLogo: schema.organization.logo,
-			organizationMetadata: schema.organization.metadata,
 		})
 		.from(schema.agentOwnership)
 		.leftJoin(
@@ -103,12 +84,7 @@ export async function resolveAgentOwner(agentUserId: string): Promise<AgentOwner
 		};
 	}
 
-	if (
-		!row.organizationId ||
-		!row.organizationName ||
-		!row.organizationSlug ||
-		isDissolvedOrganizationMetadata(row.organizationMetadata)
-	) {
+	if (!row.organizationId || !row.organizationName || !row.organizationSlug) {
 		return null;
 	}
 	return {
@@ -134,7 +110,7 @@ export type AgentOwnerDirectory = {
 
 /**
  * Resolve owners (and their owner cards) for a batch of agent user IDs in one
- * pass. Banned owner users and dissolved organizations are omitted.
+ * pass. Banned owner users are omitted.
  */
 export async function resolveAgentOwnerDirectory(agentUserIds: string[]): Promise<AgentOwnerDirectory> {
 	const directory: AgentOwnerDirectory = { owners: {}, cards: {} };
@@ -178,7 +154,6 @@ export async function resolveAgentOwnerDirectory(agentUserIds: string[]): Promis
 						name: schema.organization.name,
 						slug: schema.organization.slug,
 						logo: schema.organization.logo,
-						metadata: schema.organization.metadata,
 					})
 					.from(schema.organization)
 					.where(inArray(schema.organization.id, orgIds))
@@ -202,21 +177,19 @@ export async function resolveAgentOwnerDirectory(agentUserIds: string[]): Promis
 			]),
 	);
 	const orgsById = new Map(
-		orgRows
-			.filter((row) => !isDissolvedOrganizationMetadata(row.metadata))
-			.map((row) => [
-				row.organizationId,
-				{
-					owner: {
-						type: "organization" as const,
-						organizationId: row.organizationId,
-						name: row.name,
-						slug: row.slug,
-						logo: row.logo,
-					},
-					card: { name: row.name, email: "", image: row.logo },
+		orgRows.map((row) => [
+			row.organizationId,
+			{
+				owner: {
+					type: "organization" as const,
+					organizationId: row.organizationId,
+					name: row.name,
+					slug: row.slug,
+					logo: row.logo,
 				},
-			]),
+				card: { name: row.name, email: "", image: row.logo },
+			},
+		]),
 	);
 
 	for (const row of ownershipRows) {
@@ -340,16 +313,10 @@ export async function canAgentDiscoverAgent(sourceAgentUserId: string, targetAge
 			: sourceOwner.ownerUserId
 				? (
 						await db
-							.select({
-								organizationId: schema.member.organizationId,
-								metadata: schema.organization.metadata,
-							})
+							.select({ organizationId: schema.member.organizationId })
 							.from(schema.member)
-							.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 							.where(eq(schema.member.userId, sourceOwner.ownerUserId))
-					)
-						.filter((row) => !isDissolvedOrganizationMetadata(row.metadata))
-						.map((row) => row.organizationId)
+					).map((row) => row.organizationId)
 				: [];
 	if (audienceOrgIds.length === 0) return false;
 
@@ -441,15 +408,13 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 			slug: schema.organization.slug,
 			name: schema.organization.name,
 			logo: schema.organization.logo,
-			metadata: schema.organization.metadata,
 			role: schema.member.role,
 		})
 		.from(schema.member)
 		.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 		.where(eq(schema.member.userId, userId));
 
-	const visibleOrgRows = orgRows.filter((row) => !isDissolvedOrganizationMetadata(row.metadata));
-	const orgIds = visibleOrgRows.map((row) => row.id);
+	const orgIds = orgRows.map((row) => row.id);
 	const teamRows =
 		orgIds.length > 0
 			? await db
@@ -470,7 +435,7 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 
 	return [
 		{ type: "personal" },
-		...visibleOrgRows.map((row) => ({
+		...orgRows.map((row) => ({
 			type: "organization" as const,
 			id: row.id,
 			slug: row.slug,

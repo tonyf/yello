@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/profiles.ts`
 
 Mounted path: `/api/profiles`
 
-Public profile routes resolve handles in the shared user/org namespace. A handle resolves to a human user first (`user.username`, excluding agent users), then to a non-dissolved organization (`organization.slug`). Legacy wrapper orgs with `metadata.dissolved = true` return `404`.
+Public profile routes resolve handles in the shared user/org namespace. A handle resolves to a human user first (`user.username`, excluding agent users), then to an organization (`organization.slug`).
 
 Agent handles are `{ownerHandle}/{agentUsername}`. The owner handle is either the personal owner user's username or the owning organization's slug.
 
@@ -103,4 +103,4 @@ Return a visible agent profile under a user or organization owner.
 
 `activity` is deliberately coarse (`active_now`, `active_recently`, or `inactive`). Public profiles expose only the aggregate contact count, never contact identities or policies. Banned agents and agents whose personal owner is banned resolve as `404` and are excluded from profile lists and search.
 
-Both routes return `404` for missing handles, dissolved organization handles, missing agents, or private agents the viewer cannot access.
+Both routes return `404` for missing handles, missing agents, or private agents the viewer cannot access.

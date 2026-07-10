@@ -1,13 +1,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import {
-	canManageAgent,
-	canReadAgent,
-	isDissolvedOrganizationMetadata,
-	listManagedAgentUserIds,
-	listReadableAgentUserIds,
-} from "@/lib/agent-ownership";
+import { canManageAgent, canReadAgent, listManagedAgentUserIds, listReadableAgentUserIds } from "@/lib/agent-ownership";
 
 /**
  * Effective-visibility evaluation shared by the users and profiles APIs:
@@ -24,24 +18,14 @@ export type AgentViewerAccess = {
 	sharedWithViewerOrg: boolean;
 };
 
-/** Organizations the user belongs to, excluding dissolved wrapper orgs. */
+/** Organizations the user belongs to. */
 export async function listMemberOrgIds(userId: string) {
 	const memberships = await db
-		.select({
-			organizationId: schema.member.organizationId,
-			metadata: schema.organization.metadata,
-		})
+		.select({ organizationId: schema.member.organizationId })
 		.from(schema.member)
-		.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 		.where(eq(schema.member.userId, userId));
 
-	return Array.from(
-		new Set(
-			memberships
-				.filter((membership) => !isDissolvedOrganizationMetadata(membership.metadata))
-				.map((membership) => membership.organizationId),
-		),
-	);
+	return Array.from(new Set(memberships.map((membership) => membership.organizationId)));
 }
 
 /**

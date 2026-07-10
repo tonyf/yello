@@ -5,7 +5,7 @@ import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
-import { type AgentOwner, getOwnerHandle, isDissolvedOrganizationMetadata } from "@/lib/agent-ownership";
+import { type AgentOwner, getOwnerHandle } from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
@@ -34,7 +34,6 @@ type ProfileOwner =
 			name: string;
 			slug: string;
 			logo: string | null;
-			metadata: string | null;
 			createdAt: Date;
 	  };
 
@@ -91,14 +90,13 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 			name: schema.organization.name,
 			slug: schema.organization.slug,
 			logo: schema.organization.logo,
-			metadata: schema.organization.metadata,
 			createdAt: schema.organization.createdAt,
 		})
 		.from(schema.organization)
 		.where(eq(schema.organization.slug, normalizedHandle))
 		.limit(1);
 
-	if (!organization || isDissolvedOrganizationMetadata(organization.metadata)) {
+	if (!organization) {
 		return null;
 	}
 
@@ -108,7 +106,6 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 		name: organization.name,
 		slug: organization.slug,
 		logo: organization.logo,
-		metadata: organization.metadata,
 		createdAt: organization.createdAt,
 	};
 }

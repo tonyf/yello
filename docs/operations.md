@@ -108,6 +108,8 @@ Presence tuning variables must be positive integers:
 
 Each API process opens one dedicated Redis Pub/Sub subscriber connection for presence invalidation hints. Snapshots are still read from Redis as truth, and SSE streams reconcile every 60 seconds to recover missed hints.
 
+Web, TUI, CLI `chats read --follow`, and CLI gateway publishers use the server-advertised heartbeat interval with jitter. The gateway owns one lease per process—not per watched chat—so chat discovery does not multiply steady-state heartbeat load.
+
 Use `bun run scripts/presence-load-model.ts` before changing heartbeat/polling behavior. The default model is 10k leases at 20s heartbeat, about 500 renewals/sec, and it refuses non-local production-looking targets.
 
 All production secrets live in Railway service variables — never in the repo (local `.env`

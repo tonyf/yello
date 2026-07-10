@@ -71,6 +71,7 @@ export type PresenceLeaseTokenPayload = {
 	sessionId: string;
 	userId: string;
 	kind: PresenceKind;
+	contextChatId: string | null;
 	exp: number;
 	iat: number;
 };
@@ -310,6 +311,7 @@ export async function upsertPresenceSession(input: {
 			sessionId: input.sessionId,
 			userId: input.userId,
 			kind: input.kind,
+			contextChatId,
 			nowMs,
 		}),
 		expiresAt: new Date(expiresAtMs).toISOString(),
@@ -462,6 +464,7 @@ export function signPresenceLeaseToken(input: {
 	sessionId: string;
 	userId: string;
 	kind: PresenceKind;
+	contextChatId?: string | null;
 	nowMs?: number;
 	ttlSeconds?: number;
 }) {
@@ -471,6 +474,7 @@ export function signPresenceLeaseToken(input: {
 		sessionId: input.sessionId,
 		userId: input.userId,
 		kind: input.kind,
+		contextChatId: input.contextChatId ?? null,
 		iat: nowSeconds,
 		exp: nowSeconds + (input.ttlSeconds ?? PRESENCE_TOKEN_TTL_SECONDS),
 	};
@@ -500,6 +504,7 @@ export function verifyPresenceLeaseToken(token: string, input: { sessionId: stri
 		payload.sessionId !== input.sessionId ||
 		typeof payload.userId !== "string" ||
 		(payload.kind !== "web" && payload.kind !== "agent") ||
+		(typeof payload.contextChatId !== "string" && payload.contextChatId !== null) ||
 		typeof payload.exp !== "number"
 	) {
 		return null;

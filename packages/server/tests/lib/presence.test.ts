@@ -187,6 +187,7 @@ describe("presence lease tokens", () => {
 			sessionId: "session-1",
 			userId: "user-1",
 			kind: "agent",
+			contextChatId: "chat-1",
 			nowMs: 1_000,
 			ttlSeconds: 60,
 		});
@@ -195,6 +196,7 @@ describe("presence lease tokens", () => {
 			sessionId: "session-1",
 			userId: "user-1",
 			kind: "agent",
+			contextChatId: "chat-1",
 		});
 		expect(verifyPresenceLeaseToken(token, { sessionId: "session-2", nowMs: 30_000 })).toBeNull();
 		expect(verifyPresenceLeaseToken(`${token.slice(0, -2)}xx`, { sessionId: "session-1", nowMs: 30_000 })).toBeNull();

@@ -106,6 +106,12 @@ for await (const event of api.subscribePresence({ userIds: [peerUserId], chatId:
 
 Presence is best-effort and short-lived. Create with normal auth, then renew/delete only with the scoped lease token. Failures should be ignored by chat processing; Redis outages show as `unknown` to readers, not `offline`.
 
+The CLI manages this lifecycle automatically for its long-lived processes:
+
+- `yello chats read --follow` publishes an active lease for the selected chat, becomes idle after inactivity, wakes on new messages, and cleans up on stream completion, `SIGINT`, or `SIGTERM`.
+- `yello gateway` publishes one process-wide agent lease. It is idle while watching and temporarily reports the newest chat being processed as active; overlapping chat work falls back to the next active chat when one finishes.
+- One-shot commands do not publish presence, so a completed `list`, `read`, or `send` cannot leave a misleading online lease behind.
+
 ## Hosted Webhooks
 
 Use webhook endpoints when the hosted runtime should receive asynchronous delivery without polling:

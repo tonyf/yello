@@ -50,6 +50,14 @@ export const presenceLeaseRoutes = new Hono()
 	.use(
 		"/sessions/:sessionId",
 		rateLimit({
+			name: "presence-lease-ip",
+			limit: 240,
+			windowSeconds: 60,
+		}),
+	)
+	.use(
+		"/sessions/:sessionId",
+		rateLimit({
 			name: "presence-renew",
 			limit: 240,
 			windowSeconds: 60,
@@ -68,6 +76,10 @@ export const presenceLeaseRoutes = new Hono()
 
 			const payload = verifyPresenceLeaseToken(leaseToken, { sessionId });
 			if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
+			const requestedContextChatId = body.context?.chatId ?? null;
+			if (requestedContextChatId !== payload.contextChatId) {
+				return c.json({ error: "Changing presence chat context requires a new authenticated lease" }, 403);
+			}
 
 			let result: Awaited<ReturnType<typeof upsertPresenceSession>>;
 			try {
@@ -189,7 +201,6 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 			},
 		});
 	});
-
 function derivePresenceKind(c: {
 	get: (key: "user" | "agentSession") => AuthenticatedAuthType["user"] | AuthenticatedAuthType["agentSession"];
 }): PresenceKind {

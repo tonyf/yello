@@ -18,6 +18,16 @@ const PresenceContext = createContext<PresenceContextValue | null>(null);
 const RECONCILE_MS = 60_000;
 const IDLE_AFTER_MS = 60_000;
 
+class PresenceQueryError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+	) {
+		super(message);
+		this.name = "PresenceQueryError";
+	}
+}
+
 export function PresenceProvider({ children }: { children: ReactNode }) {
 	const [contextChatId, setContextChatId] = useState<string | null>(null);
 	const contextChatIdRef = useRef<string | null>(null);
@@ -60,9 +70,18 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
 				},
 				body,
 			});
-			if (res.status === 401) {
+			if (res.status === 401 || res.status === 403) {
+				const staleLease = leaseRef.current;
+				const staleToken = tokenRef.current;
 				leaseRef.current = null;
 				tokenRef.current = null;
+				if (res.status === 403 && staleLease && staleToken) {
+					void fetch(`${SERVER}/api/presence/sessions/${encodeURIComponent(staleLease.sessionId)}`, {
+						method: "DELETE",
+						credentials: "include",
+						headers: { "x-presence-token": staleToken },
+					}).catch(() => {});
+				}
 				publishRequestedRef.current = true;
 				return;
 			}
@@ -194,17 +213,22 @@ export function usePresenceSnapshots(userIds: string[], chatId: string | null | 
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load presence");
+				throw new PresenceQueryError((err as { error?: string }).error ?? "Failed to load presence", res.status);
 			}
 			return res.json() as Promise<PresenceSnapshotResponse>;
 		},
 		enabled: enabled && sortedUserIds.length > 0,
+		retry: (failureCount, error) =>
+			!(error instanceof PresenceQueryError && error.status === 403) && failureCount < 3,
 		staleTime: RECONCILE_MS,
-		refetchInterval: RECONCILE_MS,
+		refetchInterval: (activeQuery) =>
+			activeQuery.state.error instanceof PresenceQueryError && activeQuery.state.error.status === 403
+				? false
+				: RECONCILE_MS,
 	});
 
 	useEffect(() => {
-		if (!enabled || sortedUserIds.length === 0 || typeof EventSource === "undefined") return;
+		if (!enabled || !query.isSuccess || sortedUserIds.length === 0 || typeof EventSource === "undefined") return;
 		const params = new URLSearchParams();
 		params.set("userIds", sortedUserIds.join(","));
 		if (chatId) params.set("chatId", chatId);
@@ -230,7 +254,7 @@ export function usePresenceSnapshots(userIds: string[], chatId: string | null | 
 		source.addEventListener("presence", handlePresenceDelta);
 		source.addEventListener("presence-reconcile", handleFullSnapshot);
 		return () => source.close();
-	}, [chatId, enabled, key, queryClient, sortedUserIds]);
+	}, [chatId, enabled, key, query.isSuccess, queryClient, sortedUserIds]);
 
 	return query;
 }

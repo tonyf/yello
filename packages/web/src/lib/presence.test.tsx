@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { mergePresenceDelta, PresenceProvider, usePresenceSnapshots } from "@/lib/presence";
+import { mergePresenceDelta, PresenceProvider, usePresenceContextChat, usePresenceSnapshots } from "@/lib/presence";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 vi.stubGlobal("fetch", fetchMock);
@@ -76,6 +76,52 @@ describe("PresenceProvider", () => {
 			expect((deleteCall?.[1]?.headers as Record<string, string>)["x-presence-token"]).toBe("token-1");
 		});
 	});
+
+	test("recreates through normal auth when the active chat context changes", async () => {
+		let created = 0;
+		fetchMock.mockImplementation(async (input, init) => {
+			const url = String(input);
+			if (url === "/api/presence/sessions" && init?.method === "POST") {
+				created++;
+				return jsonResponse({
+					sessionId: `session-${created}`,
+					token: `token-${created}`,
+					expiresAt: "2026-07-09T12:01:00.000Z",
+					ttlSeconds: 60,
+					heartbeatIntervalSeconds: 20,
+				});
+			}
+			if (init?.method === "PUT") {
+				return jsonResponse({ error: "Changing presence chat context requires a new authenticated lease" }, 403);
+			}
+			if (init?.method === "DELETE") return new Response(null, { status: 204 });
+			return jsonResponse({ error: `unexpected ${init?.method ?? "GET"} ${url}` }, 500);
+		});
+
+		const view = render(
+			<PresenceProvider>
+				<PresenceContextHarness chatId={null} />
+			</PresenceProvider>,
+		);
+		await waitFor(() => expect(created).toBe(1));
+
+		view.rerender(
+			<PresenceProvider>
+				<PresenceContextHarness chatId="chat-1" />
+			</PresenceProvider>,
+		);
+		await waitFor(() => expect(created).toBe(2));
+
+		const createCalls = fetchMock.mock.calls.filter(
+			([url, init]) => String(url).endsWith("/api/presence/sessions") && init?.method === "POST",
+		);
+		expect(JSON.parse(String(createCalls[1]?.[1]?.body))).toEqual({
+			state: "active",
+			context: { chatId: "chat-1" },
+		});
+		expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+		view.unmount();
+	});
 });
 
 describe("usePresenceSnapshots", () => {
@@ -107,6 +153,15 @@ describe("usePresenceSnapshots", () => {
 		expect(MockEventSource.instances).toHaveLength(1);
 	});
 
+	test("does not open an EventSource when the snapshot query is unauthorized", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ error: "You do not have permission to view presence" }, 403));
+
+		renderWithQuery(<PresenceStatus />);
+		expect(await screen.findByText("error")).toBeInTheDocument();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(MockEventSource.instances).toHaveLength(0);
+	});
+
 	test("merges partial invalidation snapshots without dropping unchanged users", () => {
 		const current = {
 			available: true,
@@ -131,8 +186,13 @@ describe("usePresenceSnapshots", () => {
 });
 
 function PresenceStatus() {
-	const { data } = usePresenceSnapshots(["user-1"], "chat-1", true);
-	return <div>{data?.snapshots[0]?.status ?? "loading"}</div>;
+	const { data, isError } = usePresenceSnapshots(["user-1"], "chat-1", true);
+	return <div>{isError ? "error" : (data?.snapshots[0]?.status ?? "loading")}</div>;
+}
+
+function PresenceContextHarness({ chatId }: { chatId: string | null }) {
+	usePresenceContextChat(chatId, true);
+	return null;
 }
 
 function jsonResponse(body: unknown, status = 200) {

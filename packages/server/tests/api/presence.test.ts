@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PresenceAdapter, PresenceSessionRecord } from "@/lib/presence";
+import { resetRateLimitMemory } from "@/lib/rate-limit";
 
 let currentUser: { id: string; role?: string } = { id: "human-1", role: "user" };
 let currentAgentSession: unknown = null;
@@ -91,6 +92,7 @@ const {
 		sessionId: string;
 		userId: string;
 		kind: "web" | "agent";
+		contextChatId?: string | null;
 		nowMs?: number;
 		ttlSeconds?: number;
 	}) => string;
@@ -144,6 +146,7 @@ beforeEach(() => {
 	getChatDetail.mockReset();
 	getOrgMembership.mockReset();
 	getOrgMembership.mockResolvedValue(null);
+	resetRateLimitMemory();
 	process.env.PRESENCE_TOKEN_SECRET = "test-secret";
 });
 
@@ -151,6 +154,8 @@ afterEach(() => {
 	setPresenceAdapterForTest(null);
 	delete process.env.PRESENCE_TOKEN_SECRET;
 	delete process.env.RATE_LIMIT_FORCE;
+	delete process.env.RATE_LIMIT_PRESENCE_LEASE_IP;
+	resetRateLimitMemory();
 });
 
 describe("presence routes", () => {
@@ -240,6 +245,7 @@ describe("presence routes", () => {
 			sessionId: "session-1",
 			userId: "agent-1",
 			kind: "agent",
+			contextChatId: "chat-1",
 			ttlSeconds: 120,
 		});
 
@@ -256,6 +262,46 @@ describe("presence routes", () => {
 			state: "background",
 			contextChatId: "chat-1",
 		});
+		expect(getChatDetail).not.toHaveBeenCalled();
+	});
+
+	test("rejects lease context changes that were not authorized when the token was issued", async () => {
+		const token = signPresenceLeaseToken({
+			sessionId: "session-1",
+			userId: "agent-1",
+			kind: "agent",
+			ttlSeconds: 120,
+		});
+
+		const res = await leaseApp.request("/sessions/session-1", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json", "x-presence-token": token },
+			body: JSON.stringify({ state: "active", context: { chatId: "chat-private" } }),
+		});
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({
+			error: "Changing presence chat context requires a new authenticated lease",
+		});
+		expect(adapter.records.has("session-1")).toBe(false);
+		expect(getChatDetail).not.toHaveBeenCalled();
+	});
+
+	test("rate limits unauthenticated lease attempts by IP across varying session ids", async () => {
+		process.env.RATE_LIMIT_FORCE = "1";
+		process.env.RATE_LIMIT_PRESENCE_LEASE_IP = "2";
+		const request = (sessionId: string, ip: string) =>
+			leaseApp.request(`/sessions/${sessionId}`, {
+				method: "DELETE",
+				headers: { "x-forwarded-for": ip },
+			});
+
+		expect((await request("session-1", "10.0.0.1")).status).toBe(401);
+		expect((await request("session-2", "10.0.0.1")).status).toBe(401);
+		const limited = await request("session-3", "10.0.0.1");
+		expect(limited.status).toBe(429);
+		expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+		expect((await request("session-4", "10.0.0.2")).status).toBe(401);
 	});
 
 	test("returns 503 when the presence store cannot accept writes", async () => {

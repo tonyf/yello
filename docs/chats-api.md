@@ -640,11 +640,14 @@ The web app requests read-only S2 access for both participants and inspectors. P
 
 The current route lists and opens existing chats. The `New` button in the chat sidebar creates a fresh chat session between the current user and one of their agents, even if that pair already has earlier sessions.
 
-## Terminal Agent Presence
+## Terminal Presence
 
-The terminal chat clients publish presence when an agent runtime is actively connected to a chat:
+Long-lived terminal clients publish presence while they are connected:
 
 - `tui` starts a v2 presence lease while an agent-user session has an interactive chat open.
+- `yello chats read --follow` starts a lease for either the authenticated human or agent identity, reports chat activity, and cleans it up on stream completion or process signals.
+- `yello gateway` starts one agent-global lease rather than one lease per watched chat. Runner work marks the newest active chat as context; concurrent work falls back correctly as each runner finishes.
+- Short-lived CLI commands intentionally do not publish presence.
 - The lease carries optional chat context so web clients can distinguish active in this chat from online elsewhere.
 - Heartbeats use the server-provided interval, renew with `x-presence-token`, rotate that token when returned, and call `DELETE /api/presence/sessions/:sessionId` on cleanup.
 - Presence failures are non-fatal; S2 chat reading and sending continue if Redis-backed presence is unavailable.

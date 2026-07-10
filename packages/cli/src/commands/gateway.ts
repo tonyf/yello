@@ -36,6 +36,7 @@ import {
 } from "../lib/gateway/state.js";
 import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
+import { type CliPresenceLease, startGatewayPresence } from "../lib/presence.js";
 import { SERVER_URL } from "../lib/runtime.js";
 
 type GatewayFlags = {
@@ -121,6 +122,7 @@ class ChatWorker {
 	readonly processRegistry: RunnerProcessRegistry;
 	readonly state: GatewayStateStore;
 	readonly output: GatewayOutput;
+	readonly presence: CliPresenceLease;
 	readonly abortController = new AbortController();
 
 	#chat: Chat | null = null;
@@ -146,6 +148,7 @@ class ChatWorker {
 		processRegistry: RunnerProcessRegistry;
 		state: GatewayStateStore;
 		output: GatewayOutput;
+		presence: CliPresenceLease;
 	}) {
 		this.chatId = input.chatId;
 		this.agent = input.agent;
@@ -158,6 +161,7 @@ class ChatWorker {
 		this.processRegistry = input.processRegistry;
 		this.state = input.state;
 		this.output = input.output;
+		this.presence = input.presence;
 	}
 
 	start() {
@@ -309,6 +313,15 @@ class ChatWorker {
 	}
 
 	private async processBatch(batch: VerifiedChatMessage[]) {
+		const endActivity = this.presence.beginActivity(this.chatId);
+		try {
+			await this.processActiveBatch(batch);
+		} finally {
+			endActivity();
+		}
+	}
+
+	private async processActiveBatch(batch: VerifiedChatMessage[]) {
 		const lastSeqNum = batch.reduce((max, message) => Math.max(max, message.seqNum), -1);
 		const entry = this.state.getChat(this.chatId);
 		const sessionId = entry?.sessionId ?? null;
@@ -564,6 +577,7 @@ async function runForeground(input: {
 	});
 	const semaphore = new Semaphore(input.flags.concurrency);
 	const processRegistry = new RunnerProcessRegistry();
+	const presence = startGatewayPresence(input.agent.api);
 	const workers = new Map<string, ChatWorker>();
 	let discoveryTimer: ReturnType<typeof setTimeout> | null = null;
 	let shuttingDown = false;
@@ -574,6 +588,7 @@ async function runForeground(input: {
 		shuttingDown = true;
 		if (discoveryTimer) clearTimeout(discoveryTimer);
 		for (const worker of workers.values()) worker.stop();
+		await presence.stop();
 		await processRegistry.waitForExitOrKill(10_000);
 		await Promise.race([Promise.all([...workers.values()].map((worker) => worker.wait())), sleep(1000)]);
 		state.flush();
@@ -606,6 +621,7 @@ async function runForeground(input: {
 					processRegistry,
 					state,
 					output: input.output,
+					presence,
 				});
 				workers.set(chat.id, worker);
 				worker.start();

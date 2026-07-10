@@ -23,7 +23,7 @@ Presence v2 is user-global and lease based. A session may include an optional ch
 - `presence:read` for query and SSE.
 - Legacy `chats:presence` is accepted during migration for both read and write.
 
-`PUT /sessions/:sessionId` and `DELETE /sessions/:sessionId` authenticate only with `x-presence-token`. They do not run Better Auth or Postgres session resolution.
+`PUT /sessions/:sessionId` and `DELETE /sessions/:sessionId` authenticate only with `x-presence-token`. They do not run Better Auth or Postgres session resolution. The signed lease token binds the authorized chat context, keeping ordinary heartbeats on the Redis-only hot path.
 
 Visibility is authorized in batch: self, shared chat participants, accepted contacts, and owner/admin visibility within the owner account.
 
@@ -50,7 +50,7 @@ Response:
 }
 ```
 
-The lease token is HMAC-signed, short-lived, and bound to `sessionId`, `userId`, and `kind`.
+The lease token is HMAC-signed, short-lived, and bound to `sessionId`, `userId`, `kind`, and the authorized chat context.
 
 ## `PUT /sessions/:sessionId`
 
@@ -60,7 +60,7 @@ Renew or update a lease using only:
 x-presence-token: <lease token>
 ```
 
-Body matches session creation. Returns `204`. If the token is near expiry, the server returns a rotated token in `x-presence-token` and the new lease expiry in `x-presence-expires-at`.
+Body matches session creation. Returns `204`. The context must match the context bound into the lease token; switching chats returns `403` and requires creating a new lease through the normally authenticated endpoint. If the token is near expiry, the server returns a rotated token in `x-presence-token` and the new lease expiry in `x-presence-expires-at`.
 
 ## `DELETE /sessions/:sessionId`
 
@@ -137,6 +137,8 @@ Defaults:
 | `PRESENCE_MAX_SESSIONS_PER_USER` | `8` | Enforced atomically per user. |
 | `PRESENCE_KEY_TTL_SECONDS` | `300` | Redis key TTL; kept at least twice the lease TTL. |
 | `PRESENCE_TOKEN_SECRET` | `BETTER_AUTH_SECRET` fallback | Required in production. |
+
+Unauthenticated lease renewal and cleanup are protected by both a stable client-IP limit and a per-session limit, each defaulting to 240 requests per minute. They can be tuned with `RATE_LIMIT_PRESENCE_LEASE_IP` and `RATE_LIMIT_PRESENCE_RENEW` respectively.
 
 The Redis store uses per-user hash-tagged keys:
 

@@ -1,0 +1,38 @@
+import * as v from "valibot";
+
+export const PresenceSessionContext = v.object({
+	chatId: v.optional(
+		v.nullable(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
+	),
+});
+
+export const PresenceState = v.optional(v.picklist(["active", "idle", "background"]), "active");
+
+export const CreatePresenceSessionBody = v.object({
+	state: PresenceState,
+	context: v.optional(v.nullable(PresenceSessionContext)),
+});
+
+export const UpdatePresenceSessionBody = v.object({
+	state: PresenceState,
+	context: v.optional(v.nullable(PresenceSessionContext)),
+});
+
+export const PresenceSessionParams = v.object({
+	sessionId: v.pipe(v.string(), v.nonEmpty("sessionId is required"), v.maxLength(128)),
+});
+
+export const QueryPresenceBody = v.object({
+	userIds: v.pipe(
+		v.array(
+			v.pipe(
+				v.string(),
+				v.nonEmpty("userIds cannot contain empty ids"),
+				v.maxLength(128, "userIds cannot contain ids longer than 128 characters"),
+			),
+		),
+		v.minLength(1, "At least one userId is required"),
+		v.maxLength(100, "Presence query supports at most 100 users"),
+	),
+	chatId: v.optional(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
+});

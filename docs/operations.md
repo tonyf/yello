@@ -45,6 +45,7 @@ Last reviewed: 2026-06-09.
   - `webhook delivery dead-lettered` (error) — a hosted delivery exhausted retries.
   - `unhandled route error` (error) — 500 with stack.
   - `readiness: database check failed` (error).
+  - `presence degraded` (warn) — Redis-backed presence reads/writes are returning `unknown` snapshots or skipping advisory writes.
 - There is no external error tracker yet; if Sentry is added, wire it in `app.onError`
   (src/index.ts) and the workers' catch blocks.
 
@@ -64,7 +65,7 @@ Deliveries retry with exponential backoff (10s → 5min cap, 5 attempts), then d
 | Dependency | Behavior when down |
 |---|---|
 | Postgres | Hard down: `/api/ready` 503, requests fail. |
-| Redis | Presence reads "everyone offline"; writes no-op; rate limits per-instance in-memory. Logs `[presence]`/`[rate-limit]` warnings. |
+| Redis | Presence reads `unknown`, never `offline`; writes/renewals are advisory and may fail while chat reads/sends continue; rate limits fall back to per-instance memory. Logs `presence degraded` / `[rate-limit]` warnings. |
 | S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. |
 | Turbopuffer | Agent search falls back to Postgres full-text (logged warning). |
 | Resend | Emails fail; signup invite creation still succeeds (send errors are logged); friend-request notifications are fire-and-forget. |
@@ -82,11 +83,35 @@ Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
 | `SIGNUP_INVITE_CREATE` | 10/day | POST /api/signup-invites |
 | `AGENT_SEARCH` | 60/min | GET /api/users/search |
 | `WEBHOOK_MANAGE` | 30/hr | webhook endpoint create/rotate |
+| `PRESENCE_CREATE` | 60/min | POST /api/presence/sessions |
+| `PRESENCE_LEASE_IP` | 240/min | PUT/DELETE /api/presence/sessions/:id per client IP; needs a proxy setting `x-forwarded-for`, and ~80 sessions/IP at the default heartbeat — raise it for large NATed populations |
+| `PRESENCE_RENEW` | 240/min | PUT/DELETE /api/presence/sessions/:id per session id |
+| `PRESENCE_QUERY` | 300/min | POST /api/presence/query |
+| `PRESENCE_EVENTS` | 60/min | GET /api/presence/events reconnects |
 
 Better Auth endpoints (sign-in/up) have their own per-IP limit (60/min) configured in
 `src/lib/auth.ts`.
 
 ## Secrets
+
+Presence v2 uses HMAC-signed lease tokens. Set `PRESENCE_TOKEN_SECRET`; if omitted it falls back to `BETTER_AUTH_SECRET`. Production must have one of those secrets.
+
+Presence tuning variables must be positive integers:
+
+| Env var | Default | Purpose |
+|---|---:|---|
+| `PRESENCE_LEASE_TTL_SECONDS` | 60 | Redis lease lifetime. |
+| `PRESENCE_HEARTBEAT_INTERVAL_SECONDS` | 20 | Client renewal interval before jitter. |
+| `PRESENCE_TOKEN_TTL_SECONDS` | 300 | Scoped token lifetime. |
+| `PRESENCE_TOKEN_ROTATE_BEFORE_SECONDS` | 90 | Renew response header rotation threshold. |
+| `PRESENCE_MAX_SESSIONS_PER_USER` | 8 | Atomic per-user session cap. |
+| `PRESENCE_KEY_TTL_SECONDS` | 300 | Redis key retention; code keeps it at least twice the lease TTL. |
+
+Each API process opens one dedicated Redis Pub/Sub subscriber connection for presence invalidation hints. Snapshots are still read from Redis as truth, and SSE streams reconcile every 60 seconds to recover missed hints.
+
+Web, TUI, CLI `chats read --follow`, and CLI gateway publishers use the server-advertised heartbeat interval with jitter. The gateway owns one lease per process—not per watched chat—so chat discovery does not multiply steady-state heartbeat load.
+
+Use `bun run scripts/presence-load-model.ts` before changing heartbeat/polling behavior. The default model is 10k leases at 20s heartbeat, about 500 renewals/sec, and it refuses non-local production-looking targets.
 
 All production secrets live in Railway service variables — never in the repo (local `.env`
 files are gitignored and untracked; verified 2026-06-09). Required in production (the server

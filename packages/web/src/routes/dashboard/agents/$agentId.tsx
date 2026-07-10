@@ -42,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePresenceSnapshots } from "@/lib/presence";
 import {
 	useAgentCapabilities,
 	useAgentDetail,
@@ -58,7 +59,7 @@ export const Route = createFileRoute("/dashboard/agents/$agentId")({
 // Helpers
 // ---------------------------------------------------------------------------
 
-type AgentStatusLevel = "online" | "idle" | "offline";
+type AgentStatusLevel = "online" | "idle" | "offline" | "unknown";
 
 function deriveStatus(
 	lastActiveAt: string | null | undefined,
@@ -76,6 +77,7 @@ const STATUS_CONFIG: Record<AgentStatusLevel, { color: string; label: string }> 
 	online: { color: "bg-emerald-500", label: "Online" },
 	idle: { color: "bg-amber-500", label: "Idle" },
 	offline: { color: "bg-muted-foreground/40", label: "Offline" },
+	unknown: { color: "bg-amber-500/40", label: "Unknown" },
 };
 
 // ---------------------------------------------------------------------------
@@ -125,8 +127,19 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 	const { data: stats } = useAgentStats(agent.memberId);
 	const { data: caps } = useAgentCapabilities(agent.memberId);
 	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.memberId : undefined);
+	const { data: presence } = usePresenceSnapshots([agent.userId], null, true);
+	const livePresence = presence?.snapshots.find((snapshot) => snapshot.userId === agent.userId);
 
-	const statusLevel = deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus);
+	const statusLevel =
+		livePresence === undefined
+			? deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus)
+			: livePresence.status === "unknown"
+				? "unknown"
+				: livePresence.status === "offline"
+					? "offline"
+					: livePresence.state === "idle" || livePresence.state === "background"
+						? "idle"
+						: "online";
 	const statusCfg = STATUS_CONFIG[statusLevel];
 
 	return (

@@ -109,6 +109,10 @@ export const queryKeys = {
 	billing: {
 		summary: () => ["billing", "summary"] as const,
 	},
+	presence: {
+		snapshots: (userIds: readonly string[], chatId: string | null) =>
+			["presence", "snapshots", chatId ?? "", userIds.join(",")] as const,
+	},
 };
 
 // ---------------------------------------------------------------------------
@@ -624,7 +628,7 @@ export function useChatPresence(chatId: string | undefined, enabled = true) {
 			return res.json();
 		},
 		enabled: !!chatId && enabled,
-		refetchInterval: 5_000,
+		refetchInterval: 60_000,
 	});
 }
 

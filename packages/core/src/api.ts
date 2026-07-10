@@ -38,7 +38,8 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
+	"presence:read",
+	"presence:write",
 ] as const;
 
 export type YelloAgentCapability =
@@ -53,6 +54,8 @@ export type YelloAgentCapability =
 	| "chats:read"
 	| "chats:send"
 	| "chats:presence"
+	| "presence:read"
+	| "presence:write"
 	| "data:request"
 	| "data:share"
 	| "data:approve";
@@ -340,21 +343,66 @@ export type WebhookDeliveryAttempt = {
 
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
+export type PresencePublicStatus = "online" | "offline" | "unknown";
+export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
 export type ChatPresenceParticipant = {
 	userId: string;
-	status: "online" | "offline";
+	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
 	kind: ChatPresenceKind | null;
-	connectionCount: number;
+	chatStatus?: PresenceChatStatus;
+	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
+	connectionCount?: number;
+	/** @deprecated Presence v2 has no durable last-seen history. */
 	lastSeenAt: string | null;
 };
 
 export type ChatPresence = {
 	chatId: string;
 	expiresInSeconds: number;
+	available?: boolean;
+	asOf?: string;
 	participants: ChatPresenceParticipant[];
 };
+
+export type PresenceSnapshot = {
+	userId: string;
+	status: PresencePublicStatus;
+	state: ChatPresenceState | null;
+	kind: ChatPresenceKind | null;
+	chatStatus?: PresenceChatStatus;
+};
+
+export type PresenceSnapshotResponse = {
+	available: boolean;
+	asOf: string;
+	chatId: string | null;
+	snapshots: PresenceSnapshot[];
+};
+
+export type PresenceSession = {
+	sessionId: string;
+	token: string;
+	expiresAt: string;
+	ttlSeconds: number;
+	heartbeatIntervalSeconds: number;
+};
+
+export type RenewPresenceSessionResult = {
+	token: string | null;
+	expiresAt: string | null;
+};
+
+export type PresenceStreamEvent =
+	| {
+			event: "presence-initial" | "presence" | "presence-reconcile";
+			data: PresenceSnapshotResponse;
+	  }
+	| {
+			event: "presence-degraded" | "presence-recovered";
+			data: { available: boolean; asOf?: string; error?: string };
+	  };
 
 export type S2ChatAccess = {
 	basin: string;
@@ -726,6 +774,31 @@ export class ApiError extends Error {
 	}
 }
 
+function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
+	let eventName = "";
+	const dataLines: string[] = [];
+	for (const line of block.split("\n")) {
+		if (line.startsWith(":")) continue;
+		if (line.startsWith("event:")) eventName = line.slice("event:".length).trim();
+		if (line.startsWith("data:")) dataLines.push(line.slice("data:".length).trimStart());
+	}
+	if (!eventName || dataLines.length === 0) return null;
+	if (
+		eventName !== "presence-initial" &&
+		eventName !== "presence" &&
+		eventName !== "presence-reconcile" &&
+		eventName !== "presence-degraded" &&
+		eventName !== "presence-recovered"
+	) {
+		return null;
+	}
+	try {
+		return { event: eventName, data: JSON.parse(dataLines.join("\n")) } as PresenceStreamEvent;
+	} catch {
+		return null;
+	}
+}
+
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
 	const storedToken = resolveStoredToken();
 	let accessToken: string | null = storedToken.token;
@@ -747,24 +820,30 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		} as BunRequestInit;
 	}
 
-	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
-		const url = `${baseUrl}${path}`;
-		const { capability: _capability, ...fetchOptions } = options;
+	async function buildHeaders(options: ApiRequestInit = {}, includeAuth = true) {
+		const { capability: _capability } = options;
 		const authorization =
-			clientOptions.auth === "agent" && agentConnection
+			includeAuth && clientOptions.auth === "agent" && agentConnection
 				? `Bearer ${await signAgentJwt({
 						connection: agentConnection,
 						audience: baseUrl,
 						capability: _capability,
 					})}`
-				: accessToken
+				: includeAuth && accessToken
 					? `Bearer ${accessToken}`
 					: undefined;
-		const headers: Record<string, string> = {
+		return {
 			"Content-Type": "application/json",
 			...(authorization ? { Authorization: authorization } : {}),
 			...((options.headers as Record<string, string>) ?? {}),
 		};
+	}
+
+	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
+		const url = `${baseUrl}${path}`;
+		const fetchOptions = { ...options } as RequestInit & { capability?: YelloAgentCapability };
+		delete fetchOptions.capability;
+		const headers = await buildHeaders(options);
 
 		const res = await fetch(url, requestInit({ ...fetchOptions, headers, redirect: "manual" }));
 
@@ -1358,6 +1437,143 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				},
 			);
 			return Array.isArray(result) ? result : [];
+		},
+
+		async createPresenceSession(body: {
+			state?: ChatPresenceState;
+			context?: { chatId?: string | null } | null;
+		}): Promise<PresenceSession> {
+			return request<PresenceSession>("/api/presence/sessions", {
+				method: "POST",
+				capability: "presence:write",
+				body: JSON.stringify(body),
+			});
+		},
+
+		async renewPresenceSession(
+			sessionId: string,
+			token: string,
+			body: {
+				state?: ChatPresenceState;
+				context?: { chatId?: string | null } | null;
+			},
+		): Promise<RenewPresenceSessionResult> {
+			const res = await fetch(
+				`${baseUrl}/api/presence/sessions/${encodeURIComponent(sessionId)}`,
+				requestInit({
+					method: "PUT",
+					headers: await buildHeaders(
+						{
+							headers: { "x-presence-token": token },
+						},
+						false,
+					),
+					body: JSON.stringify(body),
+					redirect: "manual",
+				}),
+			);
+			if (!res.ok) {
+				let errMsg = `HTTP ${res.status}`;
+				try {
+					const errorBody = (await res.json()) as { error?: string; message?: string };
+					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+				} catch {
+					/* ignore */
+				}
+				throw new ApiError(errMsg, res.status);
+			}
+			return {
+				token: res.headers.get("x-presence-token"),
+				expiresAt: res.headers.get("x-presence-expires-at"),
+			};
+		},
+
+		async deletePresenceSession(sessionId: string, token: string): Promise<void> {
+			const res = await fetch(
+				`${baseUrl}/api/presence/sessions/${encodeURIComponent(sessionId)}`,
+				requestInit({
+					method: "DELETE",
+					headers: await buildHeaders(
+						{
+							headers: { "x-presence-token": token },
+						},
+						false,
+					),
+					redirect: "manual",
+				}),
+			);
+			if (!res.ok) {
+				let errMsg = `HTTP ${res.status}`;
+				try {
+					const errorBody = (await res.json()) as { error?: string; message?: string };
+					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+				} catch {
+					/* ignore */
+				}
+				throw new ApiError(errMsg, res.status);
+			}
+		},
+
+		async queryPresence(body: { userIds: string[]; chatId?: string | null }): Promise<PresenceSnapshotResponse> {
+			return request<PresenceSnapshotResponse>("/api/presence/query", {
+				method: "POST",
+				capability: "presence:read",
+				body: JSON.stringify(body),
+			});
+		},
+
+		async *subscribePresence(
+			body: { userIds: string[]; chatId?: string | null },
+			options: { signal?: AbortSignal } = {},
+		): AsyncGenerator<PresenceStreamEvent> {
+			const params = new URLSearchParams({ userIds: body.userIds.join(",") });
+			if (body.chatId) params.set("chatId", body.chatId);
+			const headers = await buildHeaders({
+				capability: "presence:read",
+				headers: { Accept: "text/event-stream" },
+			});
+			const res = await fetch(
+				`${baseUrl}/api/presence/events?${params.toString()}`,
+				requestInit({ headers, signal: options.signal, redirect: "manual" }),
+			);
+			if (!res.ok) {
+				let errMsg = `HTTP ${res.status}`;
+				try {
+					const errorBody = (await res.json()) as { error?: string; message?: string };
+					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+				} catch {
+					/* ignore */
+				}
+				throw new ApiError(errMsg, res.status);
+			}
+			if (!res.body) throw new ApiError("Presence event stream has no response body", 502);
+
+			const reader = res.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = "";
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					buffer += decoder.decode(value, { stream: !done });
+					buffer = buffer.replace(/\r\n/g, "\n");
+					let boundary = buffer.indexOf("\n\n");
+					while (boundary !== -1) {
+						const block = buffer.slice(0, boundary);
+						buffer = buffer.slice(boundary + 2);
+						const event = parsePresenceStreamBlock(block);
+						if (event) yield event;
+						boundary = buffer.indexOf("\n\n");
+					}
+					if (done) {
+						const event = parsePresenceStreamBlock(buffer);
+						if (event) yield event;
+						break;
+					}
+				}
+			} finally {
+				await reader.cancel().catch(() => {});
+				reader.releaseLock();
+			}
 		},
 
 		async updateChatPresence(

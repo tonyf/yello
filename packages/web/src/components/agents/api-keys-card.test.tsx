@@ -14,7 +14,8 @@ const DEFAULT_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
+	"presence:read",
+	"presence:write",
 ];
 
 const ALL_CAPABILITIES = [
@@ -29,6 +30,8 @@ const ALL_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"presence:read",
+	"presence:write",
 	"data:request",
 	"data:share",
 	"data:approve",
@@ -90,8 +93,8 @@ describe("ApiKeysCard", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		renderCard();
 
-		// Narrow the grant: drop chats:presence, add data:request.
-		await user.click(screen.getByRole("checkbox", { name: "chats:presence" }));
+		// Narrow the grant: drop write presence, add data:request.
+		await user.click(screen.getByRole("checkbox", { name: "presence:write" }));
 		await user.click(screen.getByRole("checkbox", { name: "data:request" }));
 		await user.click(screen.getByRole("button", { name: /mint api key/i }));
 
@@ -109,6 +112,7 @@ describe("ApiKeysCard", () => {
 			"chats:create",
 			"chats:read",
 			"chats:send",
+			"presence:read",
 			"data:request",
 		];
 		expect(JSON.parse(String(mintInit?.body))).toEqual({ capabilities: expectedCapabilities });

@@ -54,13 +54,7 @@ vi.mock("autumn-js", () => ({
 	})),
 }));
 
-const { hasOrganizationPlan, isOrgBillingManager, resolveBillingCustomerId } = await import("@/lib/billing");
-
-describe("resolveBillingCustomerId", () => {
-	test("uses the human user id as the personal Autumn customer id", async () => {
-		await expect(resolveBillingCustomerId("user-1")).resolves.toBe("user-1");
-	});
-});
+const { hasOrganizationPlan, isOrgBillingManager } = await import("@/lib/billing");
 
 describe("hasOrganizationPlan", () => {
 	beforeEach(() => {

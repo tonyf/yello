@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { PendingInvitations } from "@/components/account/collaborators/pending-invitations";
+import { PendingInvitations } from "@/components/organizations/pending-invitations";
 
 // The real authClient routes requests through the sentinel plugin (proof-of-work,
 // identify pings), which makes stubbing global fetch unreliable. Mocking the

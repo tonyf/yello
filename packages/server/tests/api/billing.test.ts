@@ -16,7 +16,6 @@ let currentSession: { id: string; userId: string } = {
 };
 
 const mockGetBillingSummary = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockResolveBillingCustomerId = vi.fn<(...args: unknown[]) => Promise<string>>();
 const mockIsOrgMember = vi.fn<(...args: unknown[]) => Promise<boolean>>();
 
 vi.mock("dotenv/config", () => ({}));
@@ -32,7 +31,6 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/billing", () => ({
 	getBillingSummary: (...args: unknown[]) => mockGetBillingSummary(...args),
-	resolveBillingCustomerId: (...args: unknown[]) => mockResolveBillingCustomerId(...args),
 	isOrgMember: (...args: unknown[]) => mockIsOrgMember(...args),
 }));
 
@@ -52,7 +50,6 @@ beforeEach(() => {
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
 	currentSession = { id: "session-1", userId: "human-1" };
 	mockGetBillingSummary.mockResolvedValue(FREE_SUMMARY);
-	mockResolveBillingCustomerId.mockResolvedValue("human-1");
 	mockIsOrgMember.mockResolvedValue(true);
 });
 
@@ -62,7 +59,6 @@ describe("GET /summary", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ scope: { type: "personal" }, ...FREE_SUMMARY });
-		expect(mockResolveBillingCustomerId).toHaveBeenCalledWith("human-1");
 		expect(mockGetBillingSummary).toHaveBeenCalledWith("human-1");
 		expect(mockIsOrgMember).not.toHaveBeenCalled();
 	});
@@ -72,7 +68,6 @@ describe("GET /summary", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ scope: { type: "personal" }, ...FREE_SUMMARY });
-		expect(mockResolveBillingCustomerId).toHaveBeenCalledWith("human-1");
 		expect(mockGetBillingSummary).toHaveBeenCalledWith("human-1");
 	});
 
@@ -83,7 +78,6 @@ describe("GET /summary", () => {
 		expect(await res.json()).toEqual({ scope: { type: "organization", organizationId: "org-1" }, ...FREE_SUMMARY });
 		expect(mockIsOrgMember).toHaveBeenCalledWith("org-1", "human-1");
 		expect(mockGetBillingSummary).toHaveBeenCalledWith("org-1");
-		expect(mockResolveBillingCustomerId).not.toHaveBeenCalled();
 	});
 
 	test("rejects organization scope when the caller is not a member", async () => {

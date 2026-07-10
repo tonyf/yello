@@ -4,12 +4,6 @@ import { useCustomer } from "autumn-js/react";
 import { Building2Icon, LoaderIcon, PlusIcon, TrashIcon, UserMinusIcon, UserPlusIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import {
-	PendingInvitations,
-	ROLE_META,
-	ROLES,
-	type Role,
-} from "@/components/account/collaborators/pending-invitations";
 import type { Agent, OrganizationTeam, Scope } from "@/components/agents/types";
 import {
 	BillingScopeCard,
@@ -17,6 +11,7 @@ import {
 	ORG_PLAN_ID,
 	runWithAutumnBillingScope,
 } from "@/components/billing/billing-scope-card";
+import { PendingInvitations, ROLE_META, ROLES, type Role } from "@/components/organizations/pending-invitations";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,

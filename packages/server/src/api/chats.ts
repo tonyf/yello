@@ -50,6 +50,8 @@ import {
 
 const userB = aliasedTable(schema.user, "user_b");
 
+// `scope: "organization"` is legacy capability-grant grammar for "the agent's own
+// scope" (vs "self"/"public") — existing grants encode it, so the name outlives orgs.
 function chatCapabilityContext(communicationScope?: string) {
 	return { scope: "organization", ...(communicationScope ? { communicationScope } : {}) };
 }

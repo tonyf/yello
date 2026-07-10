@@ -98,7 +98,8 @@ export async function searchPublicAgentsFromDb({
 		...(searchFilter ? [searchFilter] : []),
 	];
 
-	const [totalRow] = await db
+	// Annotated because drizzle's row inference collapses to `never` on this join stack.
+	const [totalRow]: Array<{ count: number }> = await db
 		.select({ count: countDistinct(schema.user.id) })
 		.from(schema.user)
 		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
@@ -141,8 +142,7 @@ export async function searchPublicAgentsFromDb({
 		.limit(pageSize)
 		.offset((page - 1) * pageSize);
 
-	const countValue = (totalRow as { count?: number | string | bigint } | undefined)?.count ?? 0;
-	return buildPaginatedResponse(rows as PublicAgentSearchRow[], Number(countValue), { page, pageSize });
+	return buildPaginatedResponse(rows, Number(totalRow?.count ?? 0), { page, pageSize });
 }
 
 export async function searchPublicAgentsFromDbInfinite({
@@ -196,13 +196,7 @@ export async function searchPublicAgentsFromDbInfinite({
 		.orderBy(desc(schema.user.createdAt), schema.user.id)
 		.limit(pageSize + 1);
 
-	const searchRows = rows as PublicAgentSearchRow[];
-	return buildInfiniteAgentSearchResponse(
-		searchRows.slice(0, pageSize),
-		pageSize,
-		excludeUserIds,
-		searchRows.length > pageSize,
-	);
+	return buildInfiniteAgentSearchResponse(rows.slice(0, pageSize), pageSize, excludeUserIds, rows.length > pageSize);
 }
 
 export async function hydratePublicAgentRows(
@@ -245,7 +239,7 @@ export async function hydratePublicAgentRows(
 			),
 		)
 		.groupBy(...getPublicAgentUserGroupByColumns(ownerUser));
-	return rows as PublicAgentSearchRow[];
+	return rows;
 }
 
 function buildAgentSearchVisibilityFilter(audienceOrgIds: string[]) {

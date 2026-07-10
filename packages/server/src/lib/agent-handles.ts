@@ -6,9 +6,6 @@ import { isValidUsername, normalizeUsername } from "@/lib/username";
 
 export type ResolvedAgentHandle = {
 	userId: string;
-	memberId: string | null;
-	organizationId: string | null;
-	organizationSlug: string | null;
 	ownerHandle: string;
 	username: string;
 };
@@ -88,9 +85,6 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 
 		return {
 			userId: agent.userId,
-			memberId: null,
-			organizationId: null,
-			organizationSlug: null,
 			ownerHandle: userOwner.username,
 			username: agent.username,
 		};
@@ -129,9 +123,6 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 
 	return {
 		userId: agent.userId,
-		memberId: null,
-		organizationId: organizationOwner.id,
-		organizationSlug: organizationOwner.slug,
 		ownerHandle: organizationOwner.slug,
 		username: agent.username,
 	};

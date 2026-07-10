@@ -203,13 +203,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
 			}
 
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-					scope: "organization",
-				})
-			) {
-				return c.json({ error: "Agent runtime requires data:approve" }, 403);
-			}
+			// Policy edits are reserved for the sender's human managers; agent runtimes
+			// go through the request/approve flow instead.
 			if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "Only the sending agent's owner can edit chat permissions" }, 403);
 			}
@@ -361,13 +356,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.limit(1);
 		if (!request) return c.json({ error: "Permission request not found" }, 404);
 
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				scope: "organization",
-			})
-		) {
-			return c.json({ error: "Agent runtime requires data:approve" }, 403);
-		}
+		// Approval is a human decision: agent runtimes are rejected outright.
 		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can approve sharing requests" }, 403);
 		}
@@ -431,13 +420,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.limit(1);
 		if (!request) return c.json({ error: "Permission request not found" }, 404);
 
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				scope: "organization",
-			})
-		) {
-			return c.json({ error: "Agent runtime requires data:approve" }, 403);
-		}
+		// Denial is a human decision: agent runtimes are rejected outright.
 		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can deny sharing requests" }, 403);
 		}
@@ -466,13 +449,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.limit(1);
 		if (!grant || grant.revokedAt) return c.json({ error: "Grant not found" }, 404);
 
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "data:approve", {
-				scope: "organization",
-			})
-		) {
-			return c.json({ error: "Agent runtime requires data:approve" }, 403);
-		}
+		// Revocation is a human decision: agent runtimes are rejected outright.
 		if (c.get("agentSession") || !(await canManageAgent(caller.id, grant.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can revoke grants" }, 403);
 		}

@@ -77,13 +77,6 @@ export async function ensureBillingCustomer(customerId: string, name?: string): 
 }
 
 /**
- * Resolve the personal Autumn billing customer id for a human user.
- */
-export async function resolveBillingCustomerId(userId: string): Promise<string> {
-	return userId;
-}
-
-/**
  * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
  * admin of that org. Better Auth stores a member's role(s) as a comma-separated
  * string, so we split before matching. Used to gate the Autumn Better Auth

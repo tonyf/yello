@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
-import { getBillingSummary, isOrgMember, resolveBillingCustomerId } from "@/lib/billing";
+import { getBillingSummary, isOrgMember } from "@/lib/billing";
 
 /**
  * Read endpoints for the billing dashboard. Checkout (`attach`) and the Stripe
@@ -21,8 +21,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		if (!scope || scope === "personal") {
-			const customerId = await resolveBillingCustomerId(user.id);
-			const summary = await getBillingSummary(customerId);
+			// The personal Autumn customer id is the user id.
+			const summary = await getBillingSummary(user.id);
 			return c.json({ scope: { type: "personal" as const }, ...summary });
 		}
 

@@ -39,8 +39,8 @@ export function ResetPasswordEmail({ email, resetUrl, appName = "Yello" }: Reset
 						</Heading>
 						<Text className="text-[14px] leading-[24px] text-black">Hello,</Text>
 						<Text className="text-[14px] leading-[24px] text-black">
-							We received a request to reset the password for{" "}
-							<span className="font-semibold">{email}</span>. Use the button below to choose a new one.
+							We received a request to reset the password for <span className="font-semibold">{email}</span>. Use
+							the button below to choose a new one.
 						</Text>
 						<Section className="mb-[32px] mt-[32px] text-center">
 							<Button

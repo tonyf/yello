@@ -4,8 +4,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { activeCapabilityNames } from "@/lib/agent-runtime-helpers";
 import {
-	activeCapabilityNames,
 	callAuth,
 	getAdminOrganizationIds,
 	getPendingRuntime,

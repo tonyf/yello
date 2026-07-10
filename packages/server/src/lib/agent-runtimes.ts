@@ -1,10 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { activeCapabilityNames, buildAuthRequestHeaders } from "@/lib/agent-runtime-helpers";
+import { buildAuthRequestHeaders } from "@/lib/agent-runtime-helpers";
 import { auth, YELLO_AGENT_CAPABILITY_SET } from "@/lib/auth";
-
-export { activeCapabilityNames, buildAuthRequestHeaders };
 
 function authUrl(path: string, sourceHeaders?: Headers, sourceUrl?: string) {
 	const host = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");

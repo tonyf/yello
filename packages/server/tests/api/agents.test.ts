@@ -157,6 +157,14 @@ vi.mock("@/lib/agent-ownership", () => ({
 	canReadAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getOwnerHandle: (...args: [Record<string, unknown>]) => mockGetOwnerHandle(...args),
 	getUserScopes: (...args: unknown[]) => mockGetUserScopes(...args),
+	isDissolvedOrganizationMetadata: (metadata: string | null | undefined) => {
+		if (!metadata) return false;
+		try {
+			return (JSON.parse(metadata) as { dissolved?: unknown }).dissolved === true;
+		} catch {
+			return false;
+		}
+	},
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	listReadableAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
@@ -1432,6 +1440,19 @@ describe("agent visibility grants", () => {
 		});
 		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
 		randomUUID.mockRestore();
+	});
+
+	test("rejects visibility grants targeting a dissolved organization", async () => {
+		pushDbResult([agentRow]);
+		pushDbResult([
+			{ id: "org-1", slug: "acme", name: "Acme", logo: null, metadata: JSON.stringify({ dissolved: true }) },
+		]);
+
+		const res = await jsonPost("/agent-u-1/visibility-grants", { organizationSlug: "acme" });
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Organization not found" });
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("deletes a visibility grant and re-syncs search", async () => {

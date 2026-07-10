@@ -172,7 +172,7 @@ Visibility grants make a private agent discoverable to members/owned agents of a
 - `POST /:id/visibility-grants` with `{ "organizationSlug": "acme" }`
 - `DELETE /:id/visibility-grants/:grantId`
 
-All three require a human caller with `canManageAgent`.
+All three require a human caller with `canManageAgent`. Dissolved (tombstoned wrapper) organizations cannot be grant audiences — `POST` returns `404` for their slugs, and existing memberships in them never satisfy a grant.
 
 ### `GET /:id/detail`
 

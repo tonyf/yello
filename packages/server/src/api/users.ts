@@ -5,12 +5,13 @@ import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { getAgentViewerAccess, listViewerAudienceOrgIds } from "@/lib/agent-access";
 import {
 	type AgentOwner,
 	canManageAgent,
-	canReadAgent,
 	getOwnerHandle,
 	getUserScopes,
+	isDissolvedOrganizationMetadata,
 	listManagedAgentUserIds,
 	listReadableAgentUserIds,
 	resolveAgentOwner,
@@ -141,101 +142,6 @@ async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
 	}
 
 	return agentUser;
-}
-
-async function listMemberOrgIds(userId: string) {
-	const memberships = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(eq(schema.member.userId, userId));
-
-	return Array.from(new Set(memberships.map((membership) => membership.organizationId)));
-}
-
-async function listSearchAudienceOrgIds(user: AuthenticatedAuthType["user"]) {
-	if (user.role !== "agent") {
-		return listMemberOrgIds(user.id);
-	}
-
-	const ownership = await getAgentOwnership(user.id);
-	if (!ownership) {
-		return [];
-	}
-
-	if (ownership.ownerType === "organization") {
-		return ownership.ownerOrgId ? [ownership.ownerOrgId] : [];
-	}
-
-	return ownership.ownerUserId ? listMemberOrgIds(ownership.ownerUserId) : [];
-}
-
-async function hasContactVisibility(caller: AuthenticatedAuthType["user"], agentUserId: string) {
-	const callerAgentUserIds = caller.role === "agent" ? [caller.id] : await listManagedAgentUserIds(caller.id);
-
-	if (callerAgentUserIds.length === 0) {
-		return false;
-	}
-
-	const [contact] = await db
-		.select({ id: schema.agentContact.id })
-		.from(schema.agentContact)
-		.where(
-			or(
-				and(
-					eq(schema.agentContact.agentUserId, agentUserId),
-					inArray(schema.agentContact.contactUserId, callerAgentUserIds),
-				),
-				and(
-					inArray(schema.agentContact.agentUserId, callerAgentUserIds),
-					eq(schema.agentContact.contactUserId, agentUserId),
-				),
-			),
-		)
-		.limit(1);
-
-	return !!contact;
-}
-
-async function hasVisibilityGrantForCaller(caller: AuthenticatedAuthType["user"], agentUserId: string) {
-	const audienceOrgIds = await listSearchAudienceOrgIds(caller);
-	if (audienceOrgIds.length === 0) {
-		return false;
-	}
-
-	const [grant] = await db
-		.select({ id: schema.agentVisibilityGrant.id })
-		.from(schema.agentVisibilityGrant)
-		.where(
-			and(
-				eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
-				inArray(schema.agentVisibilityGrant.audienceOrgId, audienceOrgIds),
-			),
-		)
-		.limit(1);
-
-	return !!grant;
-}
-
-async function getAgentAccess(caller: AuthenticatedAuthType["user"], agentUserId: string, isPublic: boolean | null) {
-	const isSelf = caller.id === agentUserId;
-	const canManage = caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId));
-	const canReadThroughOwner = caller.role !== "agent" && (await canReadAgent(caller.id, agentUserId));
-	if (isSelf || canManage || canReadThroughOwner || isPublic === true) {
-		return {
-			canManage,
-			canView: true,
-			sharedWithViewerOrg: false,
-		};
-	}
-
-	const sharedWithViewerOrg = await hasVisibilityGrantForCaller(caller, agentUserId);
-	const contactVisible = isSelf ? false : await hasContactVisibility(caller, agentUserId);
-
-	return {
-		canManage,
-		canView: contactVisible || sharedWithViewerOrg,
-		sharedWithViewerOrg,
-	};
 }
 
 async function listAgentUserRows(agentUserIds: string[]) {
@@ -413,7 +319,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
 			}
 
-			const audienceOrgIds = await listSearchAudienceOrgIds(c.get("user"));
+			const audienceOrgIds = await listViewerAudienceOrgIds(c.get("user"));
 			return c.json(
 				await searchPublicAgents({
 					audienceOrgIds,
@@ -698,12 +604,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					slug: schema.organization.slug,
 					name: schema.organization.name,
 					logo: schema.organization.logo,
+					metadata: schema.organization.metadata,
 				})
 				.from(schema.organization)
 				.where(eq(schema.organization.slug, organizationSlug))
 				.limit(1);
 
-			if (!organization) {
+			if (!organization || isDissolvedOrganizationMetadata(organization.metadata)) {
 				return c.json({ error: "Organization not found" }, 404);
 			}
 
@@ -810,7 +717,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
-		const access = await getAgentAccess(caller, agentUserId, targetUser.isPublic);
+		const access = await getAgentViewerAccess(caller, agentUserId, targetUser.isPublic);
 		if (!access.canView) {
 			return c.json({ error: "You do not have permission to view this user" }, 403);
 		}
@@ -876,7 +783,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
-		const access = await getAgentAccess(caller, agentUserId, targetUser.isPublic);
+		const access = await getAgentViewerAccess(caller, agentUserId, targetUser.isPublic);
 		if (!access.canView) {
 			return c.json({ error: "You do not have permission to view this user's stats" }, 403);
 		}

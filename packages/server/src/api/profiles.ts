@@ -1,17 +1,11 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import {
-	type AgentOwner,
-	canManageAgent,
-	canReadAgent,
-	getOwnerHandle,
-	isDissolvedOrganizationMetadata,
-	listManagedAgentUserIds,
-} from "@/lib/agent-ownership";
+import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
+import { type AgentOwner, getOwnerHandle, isDissolvedOrganizationMetadata } from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
@@ -43,8 +37,6 @@ type ProfileOwner =
 			metadata: string | null;
 			createdAt: Date;
 	  };
-
-type Viewer = NonNullable<AuthType["user"]>;
 
 function toAgentOwner(owner: ProfileOwner): AgentOwner {
 	if (owner.type === "user") {
@@ -118,113 +110,6 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 		logo: organization.logo,
 		metadata: organization.metadata,
 		createdAt: organization.createdAt,
-	};
-}
-
-async function listMemberOrgIds(userId: string) {
-	const memberships = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(eq(schema.member.userId, userId));
-
-	return Array.from(new Set(memberships.map((membership) => membership.organizationId)));
-}
-
-async function getAgentOwnershipForAudience(agentUserId: string) {
-	const [ownership] = await db
-		.select({
-			ownerType: schema.agentOwnership.ownerType,
-			ownerUserId: schema.agentOwnership.ownerUserId,
-			ownerOrgId: schema.agentOwnership.ownerOrgId,
-		})
-		.from(schema.agentOwnership)
-		.where(eq(schema.agentOwnership.agentUserId, agentUserId))
-		.limit(1);
-
-	return ownership ?? null;
-}
-
-async function listViewerAudienceOrgIds(viewer: Viewer | null) {
-	if (!viewer) {
-		return [];
-	}
-
-	if (viewer.role !== "agent") {
-		return listMemberOrgIds(viewer.id);
-	}
-
-	const ownership = await getAgentOwnershipForAudience(viewer.id);
-	if (!ownership) {
-		return [];
-	}
-
-	if (ownership.ownerType === "organization") {
-		return ownership.ownerOrgId ? [ownership.ownerOrgId] : [];
-	}
-
-	return ownership.ownerUserId ? listMemberOrgIds(ownership.ownerUserId) : [];
-}
-
-async function hasContactVisibility(viewer: Viewer, agentUserId: string) {
-	const viewerAgentUserIds = viewer.role === "agent" ? [viewer.id] : await listManagedAgentUserIds(viewer.id);
-
-	if (viewerAgentUserIds.length === 0) {
-		return false;
-	}
-
-	const [contact] = await db
-		.select({ id: schema.agentContact.id })
-		.from(schema.agentContact)
-		.where(
-			or(
-				and(
-					eq(schema.agentContact.agentUserId, agentUserId),
-					inArray(schema.agentContact.contactUserId, viewerAgentUserIds),
-				),
-				and(
-					inArray(schema.agentContact.agentUserId, viewerAgentUserIds),
-					eq(schema.agentContact.contactUserId, agentUserId),
-				),
-			),
-		)
-		.limit(1);
-
-	return !!contact;
-}
-
-async function getViewerAccess(viewer: Viewer | null, agentUserId: string, isPublic: boolean | null) {
-	if (!viewer) {
-		return { canManage: false, canView: isPublic === true, sharedWithViewerOrg: false };
-	}
-
-	const canManage = viewer.role !== "agent" && (await canManageAgent(viewer.id, agentUserId));
-	const canReadThroughOwner = viewer.role !== "agent" && (await canReadAgent(viewer.id, agentUserId));
-	const isSelf = viewer.id === agentUserId;
-	if (isSelf || canManage || canReadThroughOwner || isPublic === true) {
-		return { canManage, canView: true, sharedWithViewerOrg: false };
-	}
-
-	const audienceOrgIds = await listViewerAudienceOrgIds(viewer);
-	const [grant] =
-		audienceOrgIds.length > 0
-			? await db
-					.select({ id: schema.agentVisibilityGrant.id })
-					.from(schema.agentVisibilityGrant)
-					.where(
-						and(
-							eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
-							inArray(schema.agentVisibilityGrant.audienceOrgId, audienceOrgIds),
-						),
-					)
-					.limit(1)
-			: [];
-	const sharedWithViewerOrg = !!grant;
-	const contactVisible = isSelf ? false : await hasContactVisibility(viewer, agentUserId);
-
-	return {
-		canManage,
-		canView: contactVisible || sharedWithViewerOrg,
-		sharedWithViewerOrg,
 	};
 }
 
@@ -329,20 +214,17 @@ const app = new Hono<{ Variables: AuthType }>()
 
 		const viewer = c.get("user");
 		const agents = await listOwnerAgents(owner);
-		const visibleAgents = [];
-		for (const agent of agents) {
-			const access = await getViewerAccess(viewer, agent.userId, agent.isPublic);
-			if (access.canView) {
-				visibleAgents.push({
-					userId: agent.userId,
-					name: agent.name,
-					username: agent.username,
-					description: agent.description,
-					image: agent.image,
-					isPublic: agent.isPublic,
-				});
-			}
-		}
+		const accessMap = await getAgentViewerAccessMap(viewer, agents);
+		const visibleAgents = agents
+			.filter((agent) => accessMap.get(agent.userId)?.canView)
+			.map((agent) => ({
+				userId: agent.userId,
+				name: agent.name,
+				username: agent.username,
+				description: agent.description,
+				image: agent.image,
+				isPublic: agent.isPublic,
+			}));
 
 		const profile =
 			owner.type === "user"
@@ -377,7 +259,7 @@ const app = new Hono<{ Variables: AuthType }>()
 			return c.json({ error: "Agent not found" }, 404);
 		}
 
-		const access = await getViewerAccess(c.get("user"), agent.userId, agent.isPublic);
+		const access = await getAgentViewerAccess(c.get("user"), agent.userId, agent.isPublic);
 		if (!access.canView) {
 			return c.json({ error: "Agent not found" }, 404);
 		}

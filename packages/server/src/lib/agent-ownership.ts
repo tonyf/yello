@@ -121,13 +121,26 @@ export async function resolveAgentOwner(agentUserId: string): Promise<AgentOwner
 }
 
 /**
- * Resolve owners for a batch of agent user IDs.
+ * Legacy "Owned by {name} ({email})" card shape rendered on friend requests.
+ * Kept separate from {@link AgentOwner} so owner emails never ride along in
+ * the responses that serialize the owner object itself.
  */
-export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Record<string, AgentOwner>> {
-	const ownerMap: Record<string, AgentOwner> = {};
+export type AgentOwnerCard = { name: string; email: string; image: string | null };
+
+export type AgentOwnerDirectory = {
+	owners: Record<string, AgentOwner>;
+	cards: Record<string, AgentOwnerCard>;
+};
+
+/**
+ * Resolve owners (and their owner cards) for a batch of agent user IDs in one
+ * pass. Banned owner users and dissolved organizations are omitted.
+ */
+export async function resolveAgentOwnerDirectory(agentUserIds: string[]): Promise<AgentOwnerDirectory> {
+	const directory: AgentOwnerDirectory = { owners: {}, cards: {} };
 	const uniqueAgentUserIds = Array.from(new Set(agentUserIds));
 	if (uniqueAgentUserIds.length === 0) {
-		return ownerMap;
+		return directory;
 	}
 
 	const ownershipRows = await db
@@ -150,6 +163,7 @@ export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Rec
 						userId: schema.user.id,
 						name: schema.user.name,
 						username: schema.user.username,
+						email: schema.user.email,
 						image: schema.user.image,
 						banned: schema.user.banned,
 					})
@@ -176,11 +190,14 @@ export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Rec
 			.map((row) => [
 				row.userId,
 				{
-					type: "user" as const,
-					userId: row.userId,
-					name: row.name,
-					username: row.username,
-					image: row.image,
+					owner: {
+						type: "user" as const,
+						userId: row.userId,
+						name: row.name,
+						username: row.username,
+						image: row.image,
+					},
+					card: { name: row.name, email: row.email, image: row.image },
 				},
 			]),
 	);
@@ -190,17 +207,20 @@ export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Rec
 			.map((row) => [
 				row.organizationId,
 				{
-					type: "organization" as const,
-					organizationId: row.organizationId,
-					name: row.name,
-					slug: row.slug,
-					logo: row.logo,
+					owner: {
+						type: "organization" as const,
+						organizationId: row.organizationId,
+						name: row.name,
+						slug: row.slug,
+						logo: row.logo,
+					},
+					card: { name: row.name, email: "", image: row.logo },
 				},
 			]),
 	);
 
 	for (const row of ownershipRows) {
-		const owner =
+		const entry =
 			row.ownerType === "user"
 				? row.ownerUserId
 					? usersById.get(row.ownerUserId)
@@ -208,12 +228,20 @@ export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Rec
 				: row.ownerOrgId
 					? orgsById.get(row.ownerOrgId)
 					: null;
-		if (owner) {
-			ownerMap[row.agentUserId] = owner;
+		if (entry) {
+			directory.owners[row.agentUserId] = entry.owner;
+			directory.cards[row.agentUserId] = entry.card;
 		}
 	}
 
-	return ownerMap;
+	return directory;
+}
+
+/**
+ * Resolve owners for a batch of agent user IDs.
+ */
+export async function resolveAgentOwnersMap(agentUserIds: string[]): Promise<Record<string, AgentOwner>> {
+	return (await resolveAgentOwnerDirectory(agentUserIds)).owners;
 }
 
 /**
@@ -312,10 +340,16 @@ export async function canAgentDiscoverAgent(sourceAgentUserId: string, targetAge
 			: sourceOwner.ownerUserId
 				? (
 						await db
-							.select({ organizationId: schema.member.organizationId })
+							.select({
+								organizationId: schema.member.organizationId,
+								metadata: schema.organization.metadata,
+							})
 							.from(schema.member)
+							.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
 							.where(eq(schema.member.userId, sourceOwner.ownerUserId))
-					).map((row) => row.organizationId)
+					)
+						.filter((row) => !isDissolvedOrganizationMetadata(row.metadata))
+						.map((row) => row.organizationId)
 				: [];
 	if (audienceOrgIds.length === 0) return false;
 

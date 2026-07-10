@@ -67,9 +67,9 @@ const {
 	listManagedAgentUserIds,
 	listReadableAgentUserIds,
 	resolveAgentOwner,
+	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
 } = await import("@/lib/agent-ownership");
-const { resolveAgentOwners } = await import("@/lib/agent-owners");
 
 describe("agent ownership helpers", () => {
 	beforeEach(() => {
@@ -241,19 +241,25 @@ describe("agent ownership helpers", () => {
 		});
 	});
 
-	test("resolveAgentOwners preserves the legacy owner card shape", async () => {
+	test("resolveAgentOwnerDirectory returns owners plus the legacy owner card shape", async () => {
 		pushDbResult(
 			[
 				{ agentUserId: "agent-1", ownerType: "user", ownerUserId: "user-1", ownerOrgId: null },
 				{ agentUserId: "agent-2", ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" },
 			],
-			[{ userId: "user-1", name: "Ada", email: "ada@example.test", image: "ada.png" }],
-			[{ orgId: "org-1", name: "Acme", logo: "acme.png" }],
+			[{ userId: "user-1", name: "Ada", username: "ada", email: "ada@example.test", image: "ada.png" }],
+			[{ organizationId: "org-1", name: "Acme", slug: "acme", logo: "acme.png" }],
 		);
 
-		await expect(resolveAgentOwners(["agent-1", "agent-2"])).resolves.toEqual({
-			"agent-1": { name: "Ada", email: "ada@example.test", image: "ada.png" },
-			"agent-2": { name: "Acme", email: "", image: "acme.png" },
+		await expect(resolveAgentOwnerDirectory(["agent-1", "agent-2"])).resolves.toEqual({
+			owners: {
+				"agent-1": { type: "user", userId: "user-1", name: "Ada", username: "ada", image: "ada.png" },
+				"agent-2": { type: "organization", organizationId: "org-1", name: "Acme", slug: "acme", logo: "acme.png" },
+			},
+			cards: {
+				"agent-1": { name: "Ada", email: "ada@example.test", image: "ada.png" },
+				"agent-2": { name: "Acme", email: "", image: "acme.png" },
+			},
 		});
 	});
 

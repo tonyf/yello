@@ -113,10 +113,6 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/lib/agent-owners", () => ({
-	resolveAgentOwners: vi.fn(async () => ({})),
-}));
-
 vi.mock("@/lib/agent-ownership", () => ({
 	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
 	canManageAgent: mockCanManageAgent,
@@ -124,6 +120,10 @@ vi.mock("@/lib/agent-ownership", () => ({
 		owner.type === "user" ? (owner.username ?? null) : owner.slug,
 	),
 	listManagedAgentUserIds: mockListManagedAgentUserIds,
+	resolveAgentOwnerDirectory: vi.fn(async (agentUserIds: string[]) => ({
+		owners: await mockResolveAgentOwnersMap(agentUserIds),
+		cards: {},
+	})),
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 

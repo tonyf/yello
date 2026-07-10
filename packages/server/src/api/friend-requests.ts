@@ -5,12 +5,12 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import { resolveAgentOwners } from "@/lib/agent-owners";
 import {
 	canAgentDiscoverAgent,
 	canManageAgent,
 	getOwnerHandle,
 	listManagedAgentUserIds,
+	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
@@ -109,18 +109,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.where(directionFilter)
 			.orderBy(desc(schema.friendRequest.createdAt));
 
-		const peerAgentIds =
-			direction === "outgoing"
-				? Array.from(new Set(requests.map((r) => r.toAgentUserId)))
-				: Array.from(new Set(requests.map((r) => r.fromAgentUserId)));
 		const requestAgentIds = Array.from(
 			new Set(requests.flatMap((request) => [request.fromAgentUserId, request.toAgentUserId])),
 		);
-
-		const [ownerCards, ownershipMap] = await Promise.all([
-			resolveAgentOwners(peerAgentIds),
-			resolveAgentOwnersMap(requestAgentIds),
-		]);
+		const { cards: ownerCards, owners: ownershipMap } = await resolveAgentOwnerDirectory(requestAgentIds);
 
 		return c.json(
 			requests.map((r) => ({

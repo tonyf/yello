@@ -183,6 +183,29 @@ describe("startCliPresence", () => {
 		]);
 	});
 
+	test("does not spin on persistent auth failures when creating a lease", async () => {
+		let creates = 0;
+		const api = {
+			async createPresenceSession(): Promise<never> {
+				creates++;
+				throw new ApiError("missing presence:write", 403);
+			},
+			async renewPresenceSession() {
+				return { token: null, expiresAt: "later" };
+			},
+			async deletePresenceSession() {},
+		};
+
+		const presence = startCliPresence(api, { heartbeatIntervalMs: 60_000, initialState: "idle" });
+		await presence.beat();
+		// Each explicit publish may try the create once; a rejected create must not requeue itself.
+		expect(creates).toBe(1);
+		await presence.beat();
+		expect(creates).toBe(2);
+		await presence.stop();
+		expect(creates).toBe(2);
+	});
+
 	test("keeps callers usable when presence is unavailable", async () => {
 		const api = {
 			async createPresenceSession() {

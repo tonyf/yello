@@ -215,6 +215,9 @@ async function authorizePresenceRequest(
 	const caller = c.get("user") as AuthenticatedAuthType["user"];
 	const agentSession = c.get("agentSession") as AuthenticatedAuthType["agentSession"];
 	const userIds = dedupeUserIds(input.userIds);
+	// Leases always target the caller, and self-only queries target no one else, so
+	// runtime grants constrained to { scope: "self" } must authorize them.
+	const isSelf = userIds.every((userId) => userId === caller.id);
 	let chat: Awaited<ReturnType<typeof getChatDetail>> | null = null;
 	let communicationScope: "organization" | "contacts" | undefined;
 
@@ -238,11 +241,13 @@ async function authorizePresenceRequest(
 			organizationId: chat?.organizationId,
 			scope: chat ? "organization" : undefined,
 			communicationScope,
+			isSelf,
 		}) &&
 		!agentSessionHasCapability(agentSession, "chats:presence", {
 			organizationId: chat?.organizationId,
 			scope: chat ? "organization" : undefined,
 			communicationScope,
+			isSelf,
 		})
 	) {
 		return { ok: false, status: 403, error: capabilityError(input.capability).error };

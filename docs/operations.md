@@ -84,7 +84,8 @@ Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
 | `AGENT_SEARCH` | 60/min | GET /api/users/search |
 | `WEBHOOK_MANAGE` | 30/hr | webhook endpoint create/rotate |
 | `PRESENCE_CREATE` | 60/min | POST /api/presence/sessions |
-| `PRESENCE_RENEW` | 240/min | PUT/DELETE /api/presence/sessions/:id |
+| `PRESENCE_LEASE_IP` | 240/min | PUT/DELETE /api/presence/sessions/:id per client IP; needs a proxy setting `x-forwarded-for`, and ~80 sessions/IP at the default heartbeat — raise it for large NATed populations |
+| `PRESENCE_RENEW` | 240/min | PUT/DELETE /api/presence/sessions/:id per session id |
 | `PRESENCE_QUERY` | 300/min | POST /api/presence/query |
 | `PRESENCE_EVENTS` | 60/min | GET /api/presence/events reconnects |
 

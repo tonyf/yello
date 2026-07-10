@@ -5,7 +5,7 @@ import { resetRateLimitMemory } from "@/lib/rate-limit";
 
 let currentUser: { id: string; role?: string } = { id: "human-1", role: "user" };
 let currentAgentSession: unknown = null;
-let capabilityAllowed = (_capability: string) => true;
+let capabilityAllowed = (_capability: string, _context?: unknown) => true;
 let dbResults: unknown[][] = [];
 let dbResultIndex = 0;
 const getChatDetail = vi.fn();
@@ -63,7 +63,8 @@ vi.mock("drizzle-orm", () => ({
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 }));
 vi.mock("@/lib/auth", () => ({
-	agentSessionHasCapability: (_agentSession: unknown, capability: string) => capabilityAllowed(capability),
+	agentSessionHasCapability: (_agentSession: unknown, capability: string, context?: unknown) =>
+		capabilityAllowed(capability, context),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
 		c.set("session", { id: "session-1", userId: currentUser.id });
@@ -238,6 +239,38 @@ describe("presence routes", () => {
 		expect(create.status).toBe(403);
 		expect(query.status).toBe(403);
 		expect(adapter.records.size).toBe(0);
+	});
+
+	test("authorizes self-scoped runtime grants for chatless leases and self-queries", async () => {
+		const { capabilityGrantMatchesContext } = await import("@/lib/agent-capability-constraints");
+		currentUser = { id: "agent-1", role: "agent" };
+		currentAgentSession = { agent: { capabilityGrants: [] } };
+		capabilityAllowed = (capability, context) =>
+			(capability === "presence:write" || capability === "presence:read") &&
+			capabilityGrantMatchesContext(
+				{ capability, status: "active", constraints: { scope: "self" } } as never,
+				context as never,
+			);
+
+		const create = await authApp.request("/sessions", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ state: "idle" }),
+		});
+		const selfQuery = await authApp.request("/query", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ userIds: ["agent-1"] }),
+		});
+		const otherQuery = await authApp.request("/query", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ userIds: ["agent-1", "other-1"] }),
+		});
+
+		expect(create.status).toBe(201);
+		expect(selfQuery.status).toBe(200);
+		expect(otherQuery.status).toBe(403);
 	});
 
 	test("renews sessions with only the scoped presence token", async () => {

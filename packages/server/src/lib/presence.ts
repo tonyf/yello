@@ -77,11 +77,15 @@ export type PresenceLeaseTokenPayload = {
 };
 
 export type PresenceAdapter = {
-	upsertSession(input: PresenceSessionRecord, options: PresenceStoreOptions): Promise<void>;
+	/** A void result is treated as `changed: true` so simple adapters stay simple. */
+	// biome-ignore lint/suspicious/noConfusingVoidType: `| undefined` would reject adapters whose async methods return nothing
+	upsertSession(input: PresenceSessionRecord, options: PresenceStoreOptions): Promise<{ changed: boolean } | void>;
+	/** A void result is treated as `removed: true`. */
 	deleteSession(
 		input: { userId: string; sessionId: string; nowMs: number },
 		options: PresenceStoreOptions,
-	): Promise<void>;
+		// biome-ignore lint/suspicious/noConfusingVoidType: `| undefined` would reject adapters whose async methods return nothing
+	): Promise<{ removed: boolean } | void>;
 	readUsersSessions(
 		input: { userIds: string[]; nowMs: number },
 		options: PresenceStoreOptions,
@@ -165,14 +169,27 @@ local maxSessions = tonumber(ARGV[6])
 local channel = ARGV[7]
 local userId = ARGV[8]
 
+local changed = false
 local expired = redis.call("ZRANGEBYSCORE", expiriesKey, "-inf", nowMs)
 if #expired > 0 then
 	redis.call("HDEL", sessionsKey, unpack(expired))
 	redis.call("ZREM", expiriesKey, unpack(expired))
+	changed = true
 end
 
-local exists = redis.call("HEXISTS", sessionsKey, sessionId)
-if exists == 0 then
+local existing = redis.call("HGET", sessionsKey, sessionId)
+if existing then
+	-- Steady-state renewals only refresh TTLs; publish invalidations only for
+	-- observable transitions so watchers are not fanned out on every heartbeat.
+	local old = cjson.decode(existing)
+	local entry = cjson.decode(entryJson)
+	entry.createdAtMs = old.createdAtMs
+	if old.state ~= entry.state or old.contextChatId ~= entry.contextChatId or old.kind ~= entry.kind then
+		changed = true
+	end
+	entryJson = cjson.encode(entry)
+else
+	changed = true
 	local count = redis.call("HLEN", sessionsKey)
 	if count >= maxSessions then
 		local toRemove = redis.call("ZRANGE", expiriesKey, 0, count - maxSessions)
@@ -187,10 +204,13 @@ redis.call("HSET", sessionsKey, sessionId, entryJson)
 redis.call("ZADD", expiriesKey, expiresAtMs, sessionId)
 redis.call("EXPIRE", sessionsKey, keyTtlSeconds)
 redis.call("EXPIRE", expiriesKey, keyTtlSeconds)
-local revision = redis.call("INCR", revisionKey)
-redis.call("EXPIRE", revisionKey, keyTtlSeconds)
-redis.call("PUBLISH", channel, cjson.encode({ userId = userId, revision = revision, atMs = nowMs }))
-return revision
+if changed then
+	local revision = redis.call("INCR", revisionKey)
+	redis.call("EXPIRE", revisionKey, keyTtlSeconds)
+	redis.call("PUBLISH", channel, cjson.encode({ userId = userId, revision = revision, atMs = nowMs }))
+	return revision
+end
+return 0
 `;
 
 const DELETE_SESSION_LUA = `
@@ -301,9 +321,11 @@ export async function upsertPresenceSession(input: {
 		expiresAtMs,
 	};
 
-	await getPresenceAdapter().upsertSession(record, storeOptions());
+	const upsertResult = await getPresenceAdapter().upsertSession(record, storeOptions());
 	metrics.writes++;
-	broadcastLocalPresenceInvalidation({ userId: input.userId, atMs: nowMs, source: "local" });
+	if (upsertResult?.changed !== false) {
+		broadcastLocalPresenceInvalidation({ userId: input.userId, atMs: nowMs, source: "local" });
+	}
 
 	return {
 		sessionId: input.sessionId,
@@ -322,12 +344,14 @@ export async function upsertPresenceSession(input: {
 
 export async function deletePresenceSession(input: { sessionId: string; userId: string; nowMs?: number }) {
 	const nowMs = input.nowMs ?? Date.now();
-	await getPresenceAdapter().deleteSession(
+	const deleteResult = await getPresenceAdapter().deleteSession(
 		{ sessionId: input.sessionId, userId: input.userId, nowMs },
 		storeOptions(),
 	);
 	metrics.writes++;
-	broadcastLocalPresenceInvalidation({ userId: input.userId, atMs: nowMs, source: "local" });
+	if (deleteResult?.removed !== false) {
+		broadcastLocalPresenceInvalidation({ userId: input.userId, atMs: nowMs, source: "local" });
+	}
 }
 
 export async function queryPresenceSnapshots(input: {
@@ -383,7 +407,7 @@ export async function upsertChatPresence(input: {
 	state: PresenceState;
 }) {
 	return upsertPresenceSession({
-		sessionId: input.clientId,
+		sessionId: legacyChatPresenceSessionId(input.clientId, input.chatId),
 		userId: input.userId,
 		kind: input.kind,
 		state: input.state,
@@ -392,8 +416,18 @@ export async function upsertChatPresence(input: {
 }
 
 export async function clearChatPresence(input: { chatId?: string; clientId: string; userId: string }) {
-	await deletePresenceSession({ sessionId: input.clientId, userId: input.userId });
+	await deletePresenceSession({
+		sessionId: legacyChatPresenceSessionId(input.clientId, input.chatId),
+		userId: input.userId,
+	});
 	return true;
+}
+
+// v1 presence was keyed per (chat, client); v2 sessions are user-global. Fold the chat id
+// into the compatibility session id so a legacy client reusing one clientId across chats
+// holds independent leases and a delete for chat A cannot drop the chat B lease.
+function legacyChatPresenceSessionId(clientId: string, chatId: string | undefined) {
+	return chatId ? `legacy:${chatId}:${clientId}` : clientId;
 }
 
 export function projectPresenceSnapshots(input: {
@@ -613,7 +647,7 @@ class RedisPresenceAdapter implements PresenceAdapter {
 	async upsertSession(input: PresenceSessionRecord, options: PresenceStoreOptions) {
 		const redis = requireRedis();
 		const keys = presenceKeys(input.userId);
-		await redisEval(
+		const revision = await redisEval(
 			redis,
 			UPSERT_SESSION_LUA,
 			[keys.sessions, keys.expiries, keys.revision],
@@ -628,17 +662,19 @@ class RedisPresenceAdapter implements PresenceAdapter {
 				input.userId,
 			],
 		);
+		return { changed: Number(revision) > 0 };
 	}
 
 	async deleteSession(input: { userId: string; sessionId: string; nowMs: number }, options: PresenceStoreOptions) {
 		const redis = requireRedis();
 		const keys = presenceKeys(input.userId);
-		await redisEval(
+		const revision = await redisEval(
 			redis,
 			DELETE_SESSION_LUA,
 			[keys.sessions, keys.expiries, keys.revision],
 			[String(input.nowMs), input.sessionId, String(options.keyTtlSeconds), PRESENCE_PUBSUB_CHANNEL, input.userId],
 		);
+		return { removed: Number(revision) > 0 };
 	}
 
 	async readUsersSessions(input: { userIds: string[]; nowMs: number }, options: PresenceStoreOptions) {

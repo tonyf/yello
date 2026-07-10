@@ -121,6 +121,13 @@ describe("PresenceProvider", () => {
 		});
 		expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
 		view.unmount();
+		// The unmount cleanup DELETE is fire-and-forget; wait for it so it cannot land
+		// inside a later test after the mock has been reset.
+		await waitFor(() =>
+			expect(
+				fetchMock.mock.calls.some(([url, init]) => init?.method === "DELETE" && String(url).includes("session-2")),
+			).toBe(true),
+		);
 	});
 });
 
@@ -158,7 +165,8 @@ describe("usePresenceSnapshots", () => {
 
 		renderWithQuery(<PresenceStatus />);
 		expect(await screen.findByText("error")).toBeInTheDocument();
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const queryCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/presence/query"));
+		expect(queryCalls).toHaveLength(1);
 		expect(MockEventSource.instances).toHaveLength(0);
 	});
 

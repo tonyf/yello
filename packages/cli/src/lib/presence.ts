@@ -91,7 +91,11 @@ export function startCliPresence(
 				if (error.status === 403 && staleLease && staleToken) {
 					await api.deletePresenceSession(staleLease.sessionId, staleToken).catch(() => {});
 				}
-				publishRequested = true;
+				// Recreate immediately only when recovering an existing lease (expired token,
+				// rejected context change). A failed create has nothing to recover: requeueing it
+				// would spin the drain loop against a persistent 401/403, so wait for the next
+				// heartbeat instead.
+				if (staleLease) publishRequested = true;
 			}
 			// Presence is advisory. CLI chat and gateway work must continue if it is unavailable.
 		}

@@ -120,9 +120,11 @@ Events:
 - `presence-reconcile` — periodic full snapshot so missed Pub/Sub events self-heal.
 - `presence-degraded` / `presence-recovered` — service availability changed.
 
-SSE uses Redis Pub/Sub fan-out with a dedicated subscriber connection per API process. Invalidations are deduplicated and batched briefly, and `presence` events contain only changed users; initial and reconciliation events remain full snapshots. Pub/Sub is a hint, and snapshots are always read from Redis as truth.
+SSE uses Redis Pub/Sub fan-out with a dedicated subscriber connection per API process. Invalidations publish only on observable transitions (new session, state or context change, deletion, expiry pruning) — steady-state heartbeat renewals refresh TTLs without fanning out. Invalidations are deduplicated and batched briefly, and `presence` events contain only changed users; initial and reconciliation events remain full snapshots. Pub/Sub is a hint, and snapshots are always read from Redis as truth.
 
-Each authenticated user may hold at most 10 concurrent SSE connections per API process; additional connections receive `429`.
+Each authenticated user may hold at most 10 concurrent SSE connections per API process; additional connections receive `429`. The cap is tracked in process memory, so a deployment with N API instances allows up to N×10 streams per user.
+
+Visibility is authorized when the stream is opened and is not re-checked for the lifetime of the connection; a watcher who loses the relationship (contact removed, membership revoked) keeps receiving events until the stream closes. Keep this in mind before extending stream lifetimes; re-authorizing on the reconciliation tick is the natural extension point.
 
 ## Operations
 
@@ -139,6 +141,11 @@ Defaults:
 | `PRESENCE_TOKEN_SECRET` | `BETTER_AUTH_SECRET` fallback | Required in production. |
 
 Unauthenticated lease renewal and cleanup are protected by both a stable client-IP limit and a per-session limit, each defaulting to 240 requests per minute. They can be tuned with `RATE_LIMIT_PRESENCE_LEASE_IP` and `RATE_LIMIT_PRESENCE_RENEW` respectively.
+
+Two deployment caveats for the IP-wide limit:
+
+- The client IP comes from `x-forwarded-for` / `x-real-ip`. Deploy the API behind a proxy that sets one of these; without it every unauthenticated renewal shares a single `anonymous` bucket, which throttles all heartbeats platform-wide at 240/minute.
+- 240/minute per IP is roughly 80 concurrent web sessions at the default 20-second heartbeat. Large NATed populations (offices, VPN egress) sharing one IP can exceed this and see leases flap; raise `RATE_LIMIT_PRESENCE_LEASE_IP` for those deployments.
 
 The Redis store uses per-user hash-tagged keys:
 

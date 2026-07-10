@@ -3,6 +3,7 @@ import { RedisMemoryServer } from "redis-memory-server";
 import {
 	createPresenceSession,
 	deletePresenceSession,
+	PRESENCE_LEASE_TTL_SECONDS,
 	queryPresenceSnapshots,
 	setPresenceAdapterForTest,
 	upsertPresenceSession,
@@ -153,6 +154,79 @@ describe("presence Redis integration", () => {
 		// Deleting a missing session is a no-op and must not bump the revision.
 		await deletePresenceSession({ sessionId: "missing", userId: "redis-renewal-user", nowMs: nowMs + 4_000 });
 		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision + 2);
+	});
+
+	test("publishes when a renewal changes the aggregate visible kind", async () => {
+		const nowMs = Date.now();
+		const redis = getRedisClient();
+		if (!redis) throw new Error("Expected the Bun Redis client");
+		const revisionKey = "presence:v2:{redis-kind-user}:revision";
+
+		const webLease = await createPresenceSession({
+			userId: "redis-kind-user",
+			kind: "web",
+			state: "idle",
+			nowMs,
+		});
+		await createPresenceSession({
+			userId: "redis-kind-user",
+			kind: "agent",
+			state: "idle",
+			nowMs: nowMs + 1,
+		});
+
+		const before = await queryPresenceSnapshots({ userIds: ["redis-kind-user"], nowMs: nowMs + 2 });
+		expect(before.snapshots[0]?.kind).toBe("agent");
+		const beforeRevision = Number(await redis.send("GET", [revisionKey]));
+
+		await upsertPresenceSession({
+			sessionId: webLease.sessionId,
+			userId: "redis-kind-user",
+			kind: "web",
+			state: "idle",
+			nowMs: nowMs + 3,
+		});
+
+		const after = await queryPresenceSnapshots({ userIds: ["redis-kind-user"], nowMs: nowMs + 4 });
+		expect(after.snapshots[0]?.kind).toBe("web");
+		const changedRevision = Number(await redis.send("GET", [revisionKey]));
+		expect(changedRevision).toBe(beforeRevision + 1);
+
+		// Once this session is already the aggregate winner, its next pure renewal
+		// is again unobservable and should not fan out.
+		await upsertPresenceSession({
+			sessionId: webLease.sessionId,
+			userId: "redis-kind-user",
+			kind: "web",
+			state: "idle",
+			nowMs: nowMs + 5,
+		});
+		expect(Number(await redis.send("GET", [revisionKey]))).toBe(changedRevision);
+	});
+
+	test("publishes when delete prunes expired sessions even if its target is absent", async () => {
+		const nowMs = Date.now();
+		const redis = getRedisClient();
+		if (!redis) throw new Error("Expected the Bun Redis client");
+		const revisionKey = "presence:v2:{redis-delete-prune-user}:revision";
+		const sessionsKey = "presence:v2:{redis-delete-prune-user}:sessions";
+
+		await createPresenceSession({
+			userId: "redis-delete-prune-user",
+			kind: "web",
+			state: "active",
+			nowMs,
+		});
+		const beforeRevision = Number(await redis.send("GET", [revisionKey]));
+
+		await deletePresenceSession({
+			sessionId: "missing",
+			userId: "redis-delete-prune-user",
+			nowMs: nowMs + PRESENCE_LEASE_TTL_SECONDS * 1_000 + 1,
+		});
+
+		expect(Number(await redis.send("HLEN", [sessionsKey]))).toBe(0);
+		expect(Number(await redis.send("GET", [revisionKey]))).toBe(beforeRevision + 1);
 	});
 
 	test("enforces the session cap and prunes expired leases in Redis", async () => {

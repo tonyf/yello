@@ -80,12 +80,12 @@ export type PresenceAdapter = {
 	/** A void result is treated as `changed: true` so simple adapters stay simple. */
 	// biome-ignore lint/suspicious/noConfusingVoidType: `| undefined` would reject adapters whose async methods return nothing
 	upsertSession(input: PresenceSessionRecord, options: PresenceStoreOptions): Promise<{ changed: boolean } | void>;
-	/** A void result is treated as `removed: true`. */
+	/** A void result is treated as `changed: true`. */
 	deleteSession(
 		input: { userId: string; sessionId: string; nowMs: number },
 		options: PresenceStoreOptions,
 		// biome-ignore lint/suspicious/noConfusingVoidType: `| undefined` would reject adapters whose async methods return nothing
-	): Promise<{ removed: boolean } | void>;
+	): Promise<{ changed: boolean } | void>;
 	readUsersSessions(
 		input: { userIds: string[]; nowMs: number },
 		options: PresenceStoreOptions,
@@ -169,6 +169,16 @@ local maxSessions = tonumber(ARGV[6])
 local channel = ARGV[7]
 local userId = ARGV[8]
 
+local function isNewer(candidate, current)
+	if not current then
+		return true
+	end
+	if candidate.updatedAtMs ~= current.updatedAtMs then
+		return candidate.updatedAtMs > current.updatedAtMs
+	end
+	return candidate.sessionId < current.sessionId
+end
+
 local changed = false
 local expired = redis.call("ZRANGEBYSCORE", expiriesKey, "-inf", nowMs)
 if #expired > 0 then
@@ -186,6 +196,29 @@ if existing then
 	entry.createdAtMs = old.createdAtMs
 	if old.state ~= entry.state or old.contextChatId ~= entry.contextChatId or old.kind ~= entry.kind then
 		changed = true
+	else
+		-- Snapshot kind comes from the most recently updated session. Even when a
+		-- session's own fields are unchanged, renewing it can change that aggregate
+		-- winner and must invalidate watchers.
+		local oldNewest = nil
+		local newNewest = nil
+		local sessions = redis.call("HVALS", sessionsKey)
+		for _, value in ipairs(sessions) do
+			local current = cjson.decode(value)
+			if isNewer(current, oldNewest) then
+				oldNewest = current
+			end
+			local candidate = current
+			if current.sessionId == sessionId then
+				candidate = entry
+			end
+			if isNewer(candidate, newNewest) then
+				newNewest = candidate
+			end
+		end
+		if oldNewest and newNewest and oldNewest.kind ~= newNewest.kind then
+			changed = true
+		end
 	end
 	entryJson = cjson.encode(entry)
 else
@@ -223,19 +256,24 @@ local keyTtlSeconds = tonumber(ARGV[3])
 local channel = ARGV[4]
 local userId = ARGV[5]
 
+local changed = false
 local expired = redis.call("ZRANGEBYSCORE", expiriesKey, "-inf", nowMs)
 if #expired > 0 then
 	redis.call("HDEL", sessionsKey, unpack(expired))
 	redis.call("ZREM", expiriesKey, unpack(expired))
+	changed = true
 end
 
 local removed = redis.call("HDEL", sessionsKey, sessionId)
 redis.call("ZREM", expiriesKey, sessionId)
+if removed > 0 then
+	changed = true
+end
 if redis.call("HLEN", sessionsKey) > 0 then
 	redis.call("EXPIRE", sessionsKey, keyTtlSeconds)
 	redis.call("EXPIRE", expiriesKey, keyTtlSeconds)
 end
-if removed > 0 then
+if changed then
 	local revision = redis.call("INCR", revisionKey)
 	redis.call("EXPIRE", revisionKey, keyTtlSeconds)
 	redis.call("PUBLISH", channel, cjson.encode({ userId = userId, revision = revision, atMs = nowMs }))
@@ -349,7 +387,7 @@ export async function deletePresenceSession(input: { sessionId: string; userId: 
 		storeOptions(),
 	);
 	metrics.writes++;
-	if (deleteResult?.removed !== false) {
+	if (deleteResult?.changed !== false) {
 		broadcastLocalPresenceInvalidation({ userId: input.userId, atMs: nowMs, source: "local" });
 	}
 }
@@ -458,7 +496,10 @@ export function projectPresenceSnapshots(input: {
 			};
 		}
 
-		const sorted = [...sessions].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+		const sorted = [...sessions].sort(
+			(a, b) =>
+				b.updatedAtMs - a.updatedAtMs || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0),
+		);
 		const visibleState = pickVisibleState(sorted);
 		const visibleKind = sorted[0]?.kind ?? null;
 		const activeInRequestedChat = input.chatId
@@ -674,7 +715,7 @@ class RedisPresenceAdapter implements PresenceAdapter {
 			[keys.sessions, keys.expiries, keys.revision],
 			[String(input.nowMs), input.sessionId, String(options.keyTtlSeconds), PRESENCE_PUBSUB_CHANNEL, input.userId],
 		);
-		return { removed: Number(revision) > 0 };
+		return { changed: Number(revision) > 0 };
 	}
 
 	async readUsersSessions(input: { userIds: string[]; nowMs: number }, options: PresenceStoreOptions) {

@@ -38,7 +38,7 @@ Return the active runtime link for authenticated runtime credentials.
 
 ### `GET /pending`
 
-Show a pending Better Auth runtime request and the agents the current human can manage.
+Show a pending Better Auth runtime request, the agents the current human can manage, and scopes where the human can create a new agent. A user with no existing agents can still approve their first runtime by creating a personal or managed-organization agent.
 
 Query: `authAgentId`.
 
@@ -52,6 +52,18 @@ Response includes `runtime`, `capabilities`, `requestedCapabilities`, and:
       "name": "Research Bot",
       "username": "research",
       "ownerHandle": "ada"
+    }
+  ],
+  "creatableScopes": [
+    { "type": "personal" },
+    {
+      "type": "organization",
+      "id": "org-id",
+      "name": "Acme",
+      "slug": "acme",
+      "logo": null,
+      "role": "member,admin",
+      "teams": []
     }
   ]
 }

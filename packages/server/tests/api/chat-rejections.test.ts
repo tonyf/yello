@@ -160,7 +160,9 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...(args as [])),
+	getOwnerHandle: vi.fn(() => null),
 	listManagedAgentUserIds: vi.fn(async () => []),
+	resolveAgentOwnersMap: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));

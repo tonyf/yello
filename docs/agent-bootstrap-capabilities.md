@@ -33,3 +33,7 @@ The current rollout does not require an automatic backfill:
 - Malformed constraint objects are denied and should be repaired manually rather than treated as broad access.
 
 If an environment wants to move existing agents from broad grants to constrained grants, do it as an explicit operator-reviewed migration: list current grants, choose the intended `scope`, `teamIds`, `communicationScope`, and `grantableCapabilities`, then update only the reviewed rows. Do not generate broad replacement grants automatically.
+
+## Presence v2 Grants
+
+New integrations should request `presence:read` and `presence:write` for live status. Existing `chats:presence` grants remain accepted as a migration fallback, but they should not be used for new API keys or runtime approvals.

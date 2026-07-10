@@ -22,6 +22,8 @@ const YELLO_AGENT_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"presence:read",
+	"presence:write",
 	"data:request",
 	"data:share",
 	"data:approve",
@@ -36,7 +38,8 @@ const DEFAULT_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
+	"presence:read",
+	"presence:write",
 ] as const;
 
 /** Shell commands that credential a headless agent and teach it the CLI. */

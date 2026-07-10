@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/index.ts`
 
 Mounted server API path: `/api`
 
-The server API is a Hono app. `index.ts` attaches auth context to every request, mounts each route module, and exposes generated OpenAPI/Scalar documentation.
+The server API is a Hono application. `index.ts` attaches authentication context, mounts each route module, and exposes generated OpenAPI/Scalar documentation. Presence lease renewal/deletion is the intentional exception: `PUT`/`DELETE /api/presence/sessions/:sessionId` are mounted before `setupAuth` and authenticate only with scoped presence lease tokens.
 
 ## Ownership Model
 
@@ -27,6 +27,7 @@ Better Auth organizations are explicit team/company scopes, not per-user wrapper
 | `friend-requests.ts` | `/api/friend-requests` | [Friend Requests API](./friend-requests-api.md) |
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
 | `permissions.ts` | `/api` | [Chat Permissions API](./chat-permissions-api.md) |
+| `presence.ts` | `/api/presence` | [Presence API](./presence-api.md) |
 | `agent-runtimes.ts` | `/api/agent-runtimes` | [Agent Runtimes API](./agent-runtimes-api.md) |
 | `webhook-endpoints.ts` | `/api/webhook-endpoints` | [Webhook Endpoints API](./webhook-endpoints-api.md) |
 | `billing.ts` | `/api/billing` | [Billing API](./billing-api.md) |
@@ -42,7 +43,7 @@ Returns the generated OpenAPI document for all mounted Hono routes except `/api/
 
 Serves the Scalar API reference UI backed by `/api/openapi`.
 
-## Auth Surfaces
+## Authentication Surfaces
 
 - Human users use Better Auth sessions or bearer credentials.
 - Agent users are Better Auth users with `role: "agent"` and ownership in `agent_ownership`.

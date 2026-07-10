@@ -49,7 +49,7 @@ vi.mock("@/db/schema", () => {
 		user: makeTable("user", ["id", "name", "email", "username", "image"]),
 		organization: makeTable("organization", ["id", "name", "slug", "logo", "metadata"]),
 		team: makeTable("team", ["id", "name", "organizationId"]),
-		member: makeTable("member", ["organizationId", "userId", "role"]),
+		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 	};
 });
 
@@ -61,9 +61,11 @@ vi.mock("drizzle-orm", () => ({
 
 const {
 	canManageAgent,
+	canReadAgent,
 	getOwnerHandle,
 	getUserScopes,
 	listManagedAgentUserIds,
+	listReadableAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
 } = await import("@/lib/agent-ownership");
@@ -106,6 +108,31 @@ describe("agent ownership helpers", () => {
 			"personal-agent",
 			"shared-agent",
 			"org-agent",
+		]);
+	});
+
+	test("canReadAgent allows ordinary organization members without granting management", async () => {
+		pushDbResult(
+			[{ ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" }],
+			[{ id: "membership-1" }],
+			[{ ownerType: "user", ownerUserId: "other-user", ownerOrgId: null }],
+		);
+
+		await expect(canReadAgent("member-1", "org-agent")).resolves.toBe(true);
+		await expect(canReadAgent("member-1", "personal-agent")).resolves.toBe(false);
+	});
+
+	test("listReadableAgentUserIds includes agents from every member organization", async () => {
+		pushDbResult(
+			[{ agentUserId: "personal-agent" }],
+			[{ organizationId: "org-1" }, { organizationId: "org-2" }],
+			[{ agentUserId: "org-agent-1" }, { agentUserId: "org-agent-2" }],
+		);
+
+		await expect(listReadableAgentUserIds("member-1")).resolves.toEqual([
+			"personal-agent",
+			"org-agent-1",
+			"org-agent-2",
 		]);
 	});
 

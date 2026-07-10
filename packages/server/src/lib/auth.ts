@@ -13,6 +13,7 @@ import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
+import { deleteOwnedAgents, syncOwnedAgentSearchDocuments } from "@/lib/agent-lifecycle";
 import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
@@ -214,7 +215,17 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "chats:presence",
-		description: "Read and update chat presence for the linked Yello agent.",
+		description: "Legacy grant for read/write presence during the presence v2 migration.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "presence:read",
+		description: "Read v2 user-global presence snapshots for visible users.",
+		input: { type: "object", properties: {} },
+	},
+	{
+		name: "presence:write",
+		description: "Create and maintain v2 user-global presence leases for the linked Yello agent.",
 		input: { type: "object", properties: {} },
 	},
 	{
@@ -298,7 +309,14 @@ export async function enrollAgentInOrg(
 ) {
 	const userId = crypto.randomUUID();
 	const now = new Date();
-	const username = opts.username || (await generateUniqueUsername());
+	const requestedUsername = opts.username?.trim();
+	const username = requestedUsername ? normalizeUsername(requestedUsername) : await generateUniqueUsername();
+	if (!isValidUsername(username)) {
+		throw new APIError("BAD_REQUEST", { message: USERNAME_FORMAT_MESSAGE });
+	}
+	if (requestedUsername && !(await isUsernameAvailable(username))) {
+		throw new APIError("BAD_REQUEST", { message: "Username is already taken" });
+	}
 
 	await database.insert(schema.user).values({
 		id: userId,
@@ -629,10 +647,17 @@ export const auth = betterAuth({
 
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(user.id));
+					} else {
+						await syncOwnedAgentSearchDocuments({ type: "user", userId: user.id });
 					}
 				},
 			},
 			delete: {
+				before: async (user) => {
+					if (user.role !== "agent") {
+						await deleteOwnedAgents({ type: "user", userId: user.id });
+					}
+				},
 				after: async (user) => {
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(user.id));
@@ -678,8 +703,24 @@ export const auth = betterAuth({
 				});
 			},
 			organizationHooks: {
+				beforeCreateOrganization: async ({ organization }) => {
+					const slug = normalizeUsername(String(organization.slug ?? ""));
+					if (!slug || !isValidUsername(slug)) {
+						throw new APIError("BAD_REQUEST", {
+							message:
+								"Organization slug must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
+						});
+					}
+					if (!(await isUsernameAvailable(slug))) {
+						throw new APIError("BAD_REQUEST", { message: "Organization slug is already taken" });
+					}
+					return { data: { ...organization, slug } };
+				},
 				afterCreateOrganization: async ({ organization }) => {
 					await ensureBillingCustomer(organization.id, organization.name);
+				},
+				beforeDeleteOrganization: async ({ organization }) => {
+					await deleteOwnedAgents({ type: "organization", organizationId: organization.id });
 				},
 				beforeCreateInvitation: async ({ organization }) => {
 					if (!(await hasOrganizationPlan(organization.id))) {

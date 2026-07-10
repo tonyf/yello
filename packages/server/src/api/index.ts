@@ -13,6 +13,7 @@ import enroll from "./enroll";
 import friendRequests from "./friend-requests";
 import permissions from "./permissions";
 import profiles from "./profiles";
+import { presenceAuthenticatedRoutes, presenceLeaseRoutes } from "./presence";
 import signupInvites from "./signup-invites";
 import users from "./users";
 import webhookEndpoints from "./webhook-endpoints";
@@ -20,6 +21,7 @@ import webhookEndpoints from "./webhook-endpoints";
 const app = new Hono<{ Variables: AuthType }>({
 	strict: false,
 })
+	.route("/presence", presenceLeaseRoutes)
 	.use("*", setupAuth)
 	.route("/auth", auth)
 	.route("/device-auth", deviceAuth)
@@ -28,6 +30,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/profiles", profiles)
 	.route("/friend-requests", friendRequests)
 	.route("/chats", chats)
+	.route("/presence", presenceAuthenticatedRoutes)
 	.route("/", permissions)
 	.route("/agent-runtimes", agentRuntimes)
 	.route("/webhook-endpoints", webhookEndpoints)

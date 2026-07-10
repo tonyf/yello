@@ -231,8 +231,11 @@ function requestKey(category: string, valueHash: string) {
 	return `${category}:${valueHash}`;
 }
 
-function preferredGrantForSender(grants: GrantRow[] | undefined, agentUserId: string) {
-	return grants?.find((row) => row.agentUserId === agentUserId) ?? grants?.[0] ?? null;
+// Only the sender's own grant authorizes its disclosure: grants are owned per disclosing side
+// (`agentUserId`) and revoked per side. Falling back to a counterpart's grant would let a sender keep
+// disclosing after its own grant is revoked, under a grant its owner cannot revoke — so we never do.
+function senderOwnedGrant(grants: GrantRow[] | undefined, agentUserId: string) {
+	return grants?.find((row) => row.agentUserId === agentUserId) ?? null;
 }
 
 async function resetRequestToPending(requestId: string, sendContext: SendContext) {
@@ -450,7 +453,7 @@ export async function resolvePiiShareDecision(input: {
 				continue;
 			}
 
-			const grant = preferredGrantForSender(grants.get(key), input.sendContext.agentUserId);
+			const grant = senderOwnedGrant(grants.get(key), input.sendContext.agentUserId);
 			if (grant) {
 				for (const occurrence of askSpansByKey.get(key) ?? [span]) {
 					grantedSpans.push({

@@ -20,6 +20,7 @@ import { Autumn } from "autumn-js";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { isOrgAdmin } from "@/lib/authorization";
 import { logger } from "@/lib/logger";
 
 export const BILLING_FEATURES = {
@@ -82,9 +83,6 @@ export async function resolveBillingCustomerId(userId: string): Promise<string> 
 	return userId;
 }
 
-/** Org roles allowed to manage billing (checkout, change plan, open portal). */
-const BILLING_MANAGER_ROLES = new Set(["owner", "admin"]);
-
 /**
  * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
  * admin of that org. Better Auth stores a member's role(s) as a comma-separated
@@ -101,7 +99,7 @@ export async function isOrgBillingManager(organizationId: string, userId: string
 	if (!membership) {
 		return false;
 	}
-	return membership.role.split(",").some((role) => BILLING_MANAGER_ROLES.has(role.trim()));
+	return isOrgAdmin(membership.role);
 }
 
 /**

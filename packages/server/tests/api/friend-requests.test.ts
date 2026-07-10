@@ -16,6 +16,7 @@ let dbResultIndex = 0;
 let dbOps: { method: string; args: unknown[] }[] = [];
 
 const mockCanManageAgent = vi.hoisted(() => vi.fn());
+const mockCanAgentDiscoverAgent = vi.hoisted(() => vi.fn());
 const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
 const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
@@ -117,6 +118,7 @@ vi.mock("@/lib/agent-owners", () => ({
 }));
 
 vi.mock("@/lib/agent-ownership", () => ({
+	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
 		owner.type === "user" ? (owner.username ?? null) : owner.slug,
@@ -185,6 +187,7 @@ beforeEach(() => {
 	resetDb();
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
 	mockCanManageAgent.mockResolvedValue(true);
+	mockCanAgentDiscoverAgent.mockResolvedValue(true);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
 	mockResolveAgentIdentifier.mockImplementation(async (input: { userId?: string; handle?: string }) => ({
 		userId: input.handle === "target-org/agent-two" ? "agent-2" : input.userId,
@@ -273,6 +276,19 @@ describe("friend request lifecycle", () => {
 		expect(body.status).toBe("pending");
 		expect(body.createdByUserId).toBe("human-1");
 		expect(body.sendApprovedByUserId).toBe("human-1");
+	});
+
+	test("does not allow a direct id to bypass target discoverability", async () => {
+		mockCanAgentDiscoverAgent.mockResolvedValue(false);
+		pushDbResult([
+			{ id: "agent-1", role: "agent" },
+			{ id: "agent-2", role: "agent" },
+		]);
+
+		const res = await jsonPost("/", { fromAgentUserId: "agent-1", toAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Agent not found" });
 	});
 
 	test("source admins approve sending agent-created requests", async () => {

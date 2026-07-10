@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import { canManageAgent } from "@/lib/agent-ownership";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
@@ -118,7 +118,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.where(and(...conditions))
 			.orderBy(schema.chat.createdAt);
 
-		return c.json(chats);
+		const ownerMap = await resolveAgentOwnersMap(
+			Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
+		);
+		return c.json(
+			chats.map((chat) => ({
+				...chat,
+				userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
+				userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
+			})),
+		);
 	})
 
 	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
@@ -444,7 +453,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", ChatPresenceBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { clientId, kind, state } = c.req.valid("json");
+			const { clientId, state } = c.req.valid("json");
 			const caller = c.get("user");
 			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
@@ -453,7 +462,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Chat not found" }, 404);
 			}
 			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			if (!agentSessionHasCapability(agentSession, "chats:presence", chatCapabilityContext(communicationScope))) {
+			const capabilityContext = chatCapabilityContext(communicationScope);
+			if (
+				!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
+				!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
+			) {
 				return c.json(capabilityError("chats:presence"), 403);
 			}
 			if (!isChatParticipant(chat, caller.id)) {
@@ -466,7 +479,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					userId: caller.id,
 					role: caller.role ?? "participant",
 					clientId,
-					kind,
+					kind: agentSession || caller.role === "agent" ? "agent" : "web",
 					state,
 				});
 				const presence = await getChatPresence({
@@ -490,7 +503,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Chat not found" }, 404);
 		}
 		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		if (!agentSessionHasCapability(agentSession, "chats:presence", chatCapabilityContext(communicationScope))) {
+		const capabilityContext = chatCapabilityContext(communicationScope);
+		if (
+			!agentSessionHasCapability(agentSession, "presence:read", capabilityContext) &&
+			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
+		) {
 			return c.json(capabilityError("chats:presence"), 403);
 		}
 		if (!(await canAccessChat(caller, chat, { agentSession }))) {
@@ -518,26 +535,23 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Chat not found" }, 404);
 		}
 		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		if (!agentSessionHasCapability(agentSession, "chats:presence", chatCapabilityContext(communicationScope))) {
+		const capabilityContext = chatCapabilityContext(communicationScope);
+		if (
+			!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
+			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
+		) {
 			return c.json(capabilityError("chats:presence"), 403);
 		}
 		if (!isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "Only chat participants can clear presence" }, 403);
 		}
 
-		try {
-			const cleared = await clearChatPresence({
-				chatId: chat.id,
-				clientId,
-				userId: caller.id,
-			});
-			if (!cleared) {
-				return c.json({ error: "Presence client does not belong to this user" }, 403);
-			}
-			return c.json({ chatId: chat.id, clientId, cleared: true });
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to clear chat presence" }, 503);
-		}
+		await clearChatPresence({
+			chatId: chat.id,
+			clientId,
+			userId: caller.id,
+		}).catch(() => null);
+		return c.json({ chatId: chat.id, clientId, cleared: true });
 	})
 
 	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {

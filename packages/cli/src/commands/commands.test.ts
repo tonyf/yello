@@ -4,6 +4,7 @@ import agentsCommand from "./agents/index";
 import billingCommand from "./billing";
 import chatsCommand from "./chats/index";
 import contactsCommand from "./contacts/index";
+import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
@@ -24,8 +25,8 @@ function subcommand(group: Command, name: string) {
 
 describe("command registry", () => {
 	test("top-level commands keep their names and are runnable", () => {
-		const commands = [loginCommand, logoutCommand, whoamiCommand, billingCommand];
-		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "billing"]);
+		const commands = [loginCommand, logoutCommand, whoamiCommand, billingCommand, gatewayCommand];
+		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "billing", "gateway"]);
 		for (const command of commands) {
 			expect(typeof command.handler).toBe("function");
 		}
@@ -124,10 +125,33 @@ describe("command registry", () => {
 			subcommand(webhooksCommand, "list"),
 			subcommand(webhooksCommand, "revoke"),
 			subcommand(webhooksCommand, "rotate-secret"),
+			gatewayCommand,
 		];
 		for (const command of jsonCommands) {
 			expect(command.options?.json).toBeDefined();
 		}
+	});
+
+	test("gateway normalizes runner args that look like flags", () => {
+		expect(
+			normalizeGatewayRunnerArgv([
+				"bun",
+				"src/index.ts",
+				"gateway",
+				"support",
+				"claude",
+				"--runner-arg",
+				"--danger",
+			]),
+		).toEqual(["bun", "src/index.ts", "gateway", "support", "claude", "--runner-arg=--danger"]);
+		expect(normalizeGatewayRunnerArgv(["bun", "src/index.ts", "chats", "read", "--runner-arg", "--danger"])).toEqual([
+			"bun",
+			"src/index.ts",
+			"chats",
+			"read",
+			"--runner-arg",
+			"--danger",
+		]);
 	});
 
 	test("agent login defaults to the standard runtime capability set", () => {

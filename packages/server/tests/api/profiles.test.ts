@@ -50,6 +50,7 @@ const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	canReadAgent: vi.fn(async () => false),
 	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
 		owner.type === "user" ? owner.username : owner.slug,
 	isDissolvedOrganizationMetadata: (metadata: string | null | undefined) => {
@@ -82,7 +83,17 @@ vi.mock("@/db/schema", () => {
 	};
 
 	return {
-		user: makeTable("user", ["id", "name", "username", "image", "role", "createdAt", "agentDescription", "isPublic"]),
+		user: makeTable("user", [
+			"id",
+			"name",
+			"username",
+			"image",
+			"role",
+			"banned",
+			"createdAt",
+			"agentDescription",
+			"isPublic",
+		]),
 		organization: makeTable("organization", ["id", "name", "slug", "logo", "metadata", "createdAt"]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
 		agentOwnership: makeTable("agentOwnership", [
@@ -111,6 +122,7 @@ vi.mock("@/db/schema", () => {
 			"policy",
 			"createdAt",
 		]),
+		agent: makeTable("agent", ["userId", "lastUsedAt"]),
 	};
 });
 
@@ -118,8 +130,10 @@ vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
 	count: () => ({ _op: "count" }),
+	desc: (...args: unknown[]) => ({ _op: "desc", args }),
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
 	not: (...args: unknown[]) => ({ _op: "not", args }),
 }));
 

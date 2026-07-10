@@ -20,7 +20,10 @@ export async function requireHumanUser(userId: string, organizationId: string) {
 
 /** Whether an org membership role can administer the org. */
 export function isOrgAdmin(role: string) {
-	return role === "owner" || role === "admin";
+	return role
+		.split(",")
+		.map((part) => part.trim())
+		.some((part) => part === "owner" || part === "admin");
 }
 
 /**

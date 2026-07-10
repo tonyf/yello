@@ -30,4 +30,51 @@ CREATE UNIQUE INDEX "agentOwnership_agentUserId_uidx" ON "agent_ownership" USING
 CREATE INDEX "agentOwnership_ownerUserId_idx" ON "agent_ownership" USING btree ("owner_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerOrgId_idx" ON "agent_ownership" USING btree ("owner_org_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentVisibilityGrant_agent_audience_uidx" ON "agent_visibility_grant" USING btree ("agent_user_id","audience_org_id");--> statement-breakpoint
-CREATE INDEX "agentVisibilityGrant_audienceOrgId_idx" ON "agent_visibility_grant" USING btree ("audience_org_id");
+CREATE INDEX "agentVisibilityGrant_audienceOrgId_idx" ON "agent_visibility_grant" USING btree ("audience_org_id");--> statement-breakpoint
+DO $$
+DECLARE
+	legacy_agent record;
+	legacy_owner_id text;
+BEGIN
+	FOR legacy_agent IN
+		SELECT m."user_id" AS agent_user_id, m."organization_id" AS organization_id
+		FROM "member" m
+		JOIN "user" u ON u."id" = m."user_id"
+		WHERE u."role" = 'agent'
+	LOOP
+		SELECT m."user_id"
+		INTO legacy_owner_id
+		FROM "member" m
+		WHERE m."organization_id" = legacy_agent.organization_id
+			AND 'owner' = ANY(string_to_array(replace(m."role", ' ', ''), ','))
+		ORDER BY m."created_at", m."id"
+		LIMIT 1;
+
+		IF legacy_owner_id IS NULL THEN
+			RAISE EXCEPTION 'Cannot backfill agent %: legacy organization % has no owner', legacy_agent.agent_user_id, legacy_agent.organization_id;
+		END IF;
+
+		INSERT INTO "agent_ownership" (
+			"id", "agent_user_id", "owner_type", "owner_user_id", "owner_org_id", "team_id",
+			"created_by_user_id", "created_at", "updated_at"
+		) VALUES (
+			'legacy-' || md5(legacy_agent.agent_user_id), legacy_agent.agent_user_id, 'user', legacy_owner_id,
+			NULL, NULL, legacy_owner_id, now(), now()
+		)
+		ON CONFLICT ("agent_user_id") DO NOTHING;
+	END LOOP;
+END $$;--> statement-breakpoint
+UPDATE "organization" o
+SET "metadata" = jsonb_set(
+	CASE WHEN o."metadata" IS NULL OR o."metadata" = '' THEN '{}'::jsonb ELSE o."metadata"::jsonb END,
+	'{dissolved}',
+	'true'::jsonb
+)::text
+WHERE EXISTS (
+	SELECT 1
+	FROM "member" m
+	JOIN "user" u ON u."id" = m."user_id"
+	WHERE m."organization_id" = o."id" AND u."role" = 'agent'
+);--> statement-breakpoint
+DELETE FROM "member"
+WHERE "user_id" IN (SELECT "id" FROM "user" WHERE "role" = 'agent');

@@ -21,6 +21,98 @@ type AgentPatch = {
 	isPublic?: boolean;
 };
 
+/** Owner-authored identity fields rendered on the profile itself. */
+export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
+	const updateAgent = useUpdateAgent();
+	const form = useForm({
+		defaultValues: {
+			name: agent.name,
+			description: agent.description ?? "",
+		},
+		onSubmit: async ({ value }) => {
+			const patch: AgentPatch = {};
+			const name = value.name.trim();
+			const description = value.description.trim();
+			if (name !== agent.name) patch.name = name;
+			if (description !== (agent.description ?? "")) patch.description = description;
+			if (Object.keys(patch).length === 0) {
+				toast.info("No profile changes to save");
+				return;
+			}
+			try {
+				await updateAgent.mutateAsync({ userId: agent.userId, patch });
+				toast.success("Profile updated");
+			} catch (error) {
+				toast.error(error instanceof Error ? error.message : "Failed to update profile");
+			}
+		},
+	});
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="text-base">Edit profile</CardTitle>
+				<CardDescription>These identity fields appear anywhere this agent is shown.</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						event.stopPropagation();
+						form.handleSubmit();
+					}}
+					className="grid gap-4"
+				>
+					<form.Field
+						name="name"
+						validators={{ onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined) }}
+					>
+						{(field) => (
+							<div className="grid gap-2">
+								<Label htmlFor="profile-name">Display name</Label>
+								<Input
+									id="profile-name"
+									value={field.state.value}
+									onBlur={field.handleBlur}
+									onChange={(event) => field.handleChange(event.target.value)}
+								/>
+								<FieldError errors={field.state.meta.errors.map((error) => ({ message: String(error) }))} />
+							</div>
+						)}
+					</form.Field>
+					<form.Field name="description">
+						{(field) => (
+							<div className="grid gap-2">
+								<Label htmlFor="profile-description">About</Label>
+								<Textarea
+									id="profile-description"
+									rows={4}
+									value={field.state.value}
+									onChange={(event) => field.handleChange(event.target.value)}
+								/>
+							</div>
+						)}
+					</form.Field>
+					<div className="flex justify-end">
+						<form.Subscribe selector={(state) => state.isSubmitting}>
+							{(isSubmitting) => (
+								<Button type="submit" disabled={isSubmitting}>
+									{isSubmitting ? (
+										<LoaderIcon className="size-4 animate-spin" />
+									) : (
+										<SaveIcon className="size-4" />
+									)}
+									Save profile
+								</Button>
+							)}
+						</form.Subscribe>
+					</div>
+				</form>
+			</CardContent>
+		</Card>
+	);
+}
+
 /**
  * Agent profile edit form (Settings tab on the agent detail page).
  *
@@ -44,12 +136,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 			setServerError(null);
 
 			const patch: AgentPatch = {};
-			const name = value.name.trim();
-			if (name !== agent.name) patch.name = name;
 			const username = value.username.trim();
 			if (!agent.username && username) patch.username = username;
-			const description = value.description.trim();
-			if (description !== (agent.description ?? "")) patch.description = description;
 			if (value.isPublic !== (agent.isPublic ?? false)) patch.isPublic = value.isPublic;
 
 			if (Object.keys(patch).length === 0) {
@@ -72,8 +160,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 		<div className="mx-auto max-w-2xl space-y-6">
 			<Card>
 				<CardHeader>
-					<CardTitle className="text-base">Agent Settings</CardTitle>
-					<CardDescription>Update this agent's profile information and visibility.</CardDescription>
+					<CardTitle className="text-base">Handle & visibility</CardTitle>
+					<CardDescription>Control the immutable handle and who can discover this agent.</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<form
@@ -93,44 +181,6 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 									onChange={field.handleChange}
 									disabled={!!agent.username}
 								/>
-							)}
-						</form.Field>
-
-						<form.Field
-							name="name"
-							validators={{
-								onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined),
-							}}
-						>
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-name">Display Name</Label>
-									<Input
-										id="detail-name"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										onBlur={field.handleBlur}
-									/>
-									<FieldError
-										errors={field.state.meta.errors.map((e) => ({
-											message: String(e),
-										}))}
-									/>
-								</div>
-							)}
-						</form.Field>
-
-						<form.Field name="description">
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-description">Description</Label>
-									<Textarea
-										id="detail-description"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										rows={3}
-									/>
-								</div>
 							)}
 						</form.Field>
 

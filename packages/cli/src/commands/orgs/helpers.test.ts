@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { OrganizationTeam, UserScopesResponse } from "@yellobook/core";
-import { resolveOrganizationScope, resolveOrganizationTeam } from "./helpers";
+import { hasManagingOrganizationRole, resolveOrganizationScope, resolveOrganizationTeam } from "./helpers";
 
 const teams: OrganizationTeam[] = [
 	{ id: "team-1", name: "Platform", organizationId: "org-1" },
@@ -29,6 +29,11 @@ describe("organization command helpers", () => {
 			slug: "acme",
 			role: "admin",
 		});
+	});
+
+	test("recognizes composite organization admin roles", () => {
+		expect(hasManagingOrganizationRole("member,admin")).toBe(true);
+		expect(hasManagingOrganizationRole("member")).toBe(false);
 	});
 
 	test("errors cleanly for non-member organization slugs", () => {

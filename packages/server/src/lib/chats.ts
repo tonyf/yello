@@ -12,10 +12,6 @@ import {
 
 const userB = aliasedTable(schema.user, "user_b");
 
-export function isOrgInspector(role: string) {
-	return role === "owner" || role === "admin";
-}
-
 export function isChatParticipant(chat: { userAId: string; userBId: string }, userId: string) {
 	return chat.userAId === userId || chat.userBId === userId;
 }

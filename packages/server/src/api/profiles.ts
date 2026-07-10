@@ -1,5 +1,5 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, count, eq, inArray, or } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -7,6 +7,7 @@ import * as schema from "@/db/schema";
 import {
 	type AgentOwner,
 	canManageAgent,
+	canReadAgent,
 	getOwnerHandle,
 	isDissolvedOrganizationMetadata,
 	listManagedAgentUserIds,
@@ -74,13 +75,14 @@ async function resolveProfileOwner(handle: string): Promise<ProfileOwner | null>
 			username: schema.user.username,
 			image: schema.user.image,
 			role: schema.user.role,
+			banned: schema.user.banned,
 			createdAt: schema.user.createdAt,
 		})
 		.from(schema.user)
 		.where(eq(schema.user.username, normalizedHandle))
 		.limit(1);
 
-	if (user?.username && user.role !== "agent") {
+	if (user?.username && user.role !== "agent" && user.banned !== true) {
 		return {
 			type: "user",
 			id: user.id,
@@ -196,8 +198,9 @@ async function getViewerAccess(viewer: Viewer | null, agentUserId: string, isPub
 	}
 
 	const canManage = viewer.role !== "agent" && (await canManageAgent(viewer.id, agentUserId));
+	const canReadThroughOwner = viewer.role !== "agent" && (await canReadAgent(viewer.id, agentUserId));
 	const isSelf = viewer.id === agentUserId;
-	if (isSelf || canManage || isPublic === true) {
+	if (isSelf || canManage || canReadThroughOwner || isPublic === true) {
 		return { canManage, canView: true, sharedWithViewerOrg: false };
 	}
 
@@ -244,7 +247,13 @@ async function listOwnerAgents(owner: ProfileOwner) {
 		})
 		.from(schema.agentOwnership)
 		.innerJoin(schema.user, eq(schema.user.id, schema.agentOwnership.agentUserId))
-		.where(and(ownerScopeCondition(owner), eq(schema.user.role, "agent")));
+		.where(
+			and(
+				ownerScopeCondition(owner),
+				eq(schema.user.role, "agent"),
+				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
+			),
+		);
 }
 
 async function getOrganizationHumanMemberCount(organizationId: string) {
@@ -270,10 +279,43 @@ async function findOwnerAgent(owner: ProfileOwner, username: string) {
 		})
 		.from(schema.agentOwnership)
 		.innerJoin(schema.user, eq(schema.user.id, schema.agentOwnership.agentUserId))
-		.where(and(ownerScopeCondition(owner), eq(schema.user.role, "agent"), eq(schema.user.username, username)))
+		.where(
+			and(
+				ownerScopeCondition(owner),
+				eq(schema.user.role, "agent"),
+				eq(schema.user.username, username),
+				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
+			),
+		)
 		.limit(1);
 
 	return agent ?? null;
+}
+
+function activityBucket(lastActiveAt: Date | null) {
+	if (!lastActiveAt) return "inactive" as const;
+	const elapsed = Date.now() - lastActiveAt.getTime();
+	if (elapsed < 5 * 60 * 1000) return "active_now" as const;
+	if (elapsed < 30 * 24 * 60 * 60 * 1000) return "active_recently" as const;
+	return "inactive" as const;
+}
+
+async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
+	const [[contactCount], [activity]] = await Promise.all([
+		db.select({ count: count() }).from(schema.agentContact).where(eq(schema.agentContact.agentUserId, agentUserId)),
+		db
+			.select({ lastUsedAt: schema.agent.lastUsedAt })
+			.from(schema.agent)
+			.where(eq(schema.agent.userId, agentUserId))
+			.orderBy(desc(schema.agent.lastUsedAt))
+			.limit(1),
+	]);
+
+	return {
+		activity: activityBucket(activity?.lastUsedAt ?? null),
+		contactCount: contactCount?.count ?? 0,
+		memberSince,
+	};
 }
 
 const app = new Hono<{ Variables: AuthType }>()
@@ -341,6 +383,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		}
 
 		const ownerPayload = toAgentOwner(owner);
+		const memberSince = agent.memberSince ?? agent.userCreatedAt;
 		return c.json({
 			agent: {
 				userId: agent.userId,
@@ -349,9 +392,10 @@ const app = new Hono<{ Variables: AuthType }>()
 				description: agent.description,
 				image: agent.image,
 				isPublic: agent.isPublic,
-				memberSince: agent.memberSince ?? agent.userCreatedAt,
+				memberSince,
 			},
 			owner: { ...ownerPayload, handle: getOwnerHandle(ownerPayload) },
+			stats: await getPublicAgentStats(agent.userId, memberSince),
 			viewer: {
 				canManage: access.canManage,
 				sharedWithViewerOrg: access.sharedWithViewerOrg,

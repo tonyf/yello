@@ -11,6 +11,13 @@ export function getOrganizationScopes(scopes: UserScopesResponse | UserScope[]):
 	return rows.filter(isOrganizationScope);
 }
 
+export function hasManagingOrganizationRole(role: string) {
+	return role
+		.split(",")
+		.map((part) => part.trim())
+		.some((part) => part === "owner" || part === "admin");
+}
+
 export function resolveOrganizationScope(scopes: UserScopesResponse | UserScope[], slug: string): OrganizationScope {
 	const normalizedSlug = slug.trim().toLowerCase();
 	const scope = getOrganizationScopes(scopes).find((candidate) => candidate.slug.toLowerCase() === normalizedSlug);

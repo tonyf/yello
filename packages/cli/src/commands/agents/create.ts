@@ -5,7 +5,7 @@ import { dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
-import { resolveOrganizationScope, resolveOrganizationTeam } from "../orgs/helpers.js";
+import { hasManagingOrganizationRole, resolveOrganizationScope, resolveOrganizationTeam } from "../orgs/helpers.js";
 
 const createCommand = defineCommand({
 	name: "create",
@@ -39,7 +39,7 @@ const createCommand = defineCommand({
 			const runtime = await requireHumanRuntime();
 			const scopes = await runtime.api.getMyScopes();
 			const orgScope = flags.org ? resolveOrganizationScope(scopes, flags.org) : null;
-			if (orgScope && !["owner", "admin"].includes(orgScope.role)) {
+			if (orgScope && !hasManagingOrganizationRole(orgScope.role)) {
 				throw new Error(`Only organization owners and admins can create agents in "${orgScope.slug}".`);
 			}
 			const team =

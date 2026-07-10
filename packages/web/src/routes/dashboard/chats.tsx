@@ -23,7 +23,6 @@ import type {
 	ChatMessageRejection,
 	ChatPermissionRequest,
 	ChatPresenceParticipant,
-	ChatPresenceState,
 } from "@/components/agents/types";
 import {
 	activeBlockedKeys,
@@ -81,20 +80,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import { chatPiiGuards } from "@/lib/pii-guard";
+import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapshots } from "@/lib/presence";
 import {
 	ChatSendError,
 	queryKeys,
 	useAgents,
 	useChatDetail,
-	useChatPresence,
 	useChatRejections,
 	useChatS2Access,
 	useChats,
-	useClearChatPresence,
 	useCreateChat,
 	useDeleteChat,
 	useSendChatMessage,
-	useUpdateChatPresence,
 	useUpdateChatReadCursor,
 } from "@/lib/queries";
 import {
@@ -118,7 +115,6 @@ export const Route = createFileRoute("/dashboard/chats")({
 	}),
 });
 
-const CHAT_PRESENCE_HEARTBEAT_MS = 10_000;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 function ChatsPage() {
@@ -463,8 +459,8 @@ function ChatItem({
 }) {
 	const createdAt = formatChatSessionTime(chat.createdAt);
 	const handles = [
-		formatAgentHandle(agentsById.get(chat.userAId)?.ownerHandle, chat.userAUsername),
-		formatAgentHandle(agentsById.get(chat.userBId)?.ownerHandle, chat.userBUsername),
+		formatAgentHandle(chat.userAOwnerHandle ?? agentsById.get(chat.userAId)?.ownerHandle, chat.userAUsername),
+		formatAgentHandle(chat.userBOwnerHandle ?? agentsById.get(chat.userBId)?.ownerHandle, chat.userBUsername),
 	].filter(Boolean);
 
 	return (
@@ -524,9 +520,14 @@ function ChatDetailPanel({
 	const { data: session } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
 	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
-	const { data: presence } = useChatPresence(chat?.id, !!chat);
+	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
+	const { data: presenceSnapshots } = usePresenceSnapshots(presenceUserIds, chat?.id, !!chat);
+	const presenceParticipants = useMemo(
+		() => snapshotsToChatParticipants(presenceSnapshots?.snapshots),
+		[presenceSnapshots?.snapshots],
+	);
 	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, "read");
-	useChatPresenceHeartbeat(chat?.id, canWrite);
+	usePresenceContextChat(chat?.id, canWrite);
 	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
 	const permissions = useChatPermissionsController({ chat, currentUserId });
 
@@ -554,7 +555,7 @@ function ChatDetailPanel({
 						chat={chat}
 						currentUserId={currentUserId}
 						agentsById={agentsById}
-						participants={presence?.participants}
+						participants={presenceParticipants}
 					/>
 				</div>
 				<div className="flex shrink-0 items-center gap-1">
@@ -1237,69 +1238,6 @@ function CopyMessageButton({ content }: { content: string }) {
 	);
 }
 
-function useChatPresenceHeartbeat(chatId: string | undefined, enabled: boolean) {
-	const clientIdRef = useRef<string | null>(null);
-	const updatePresence = useUpdateChatPresence(chatId);
-	const clearPresence = useClearChatPresence(chatId);
-	const updatePresenceRef = useRef(updatePresence.mutateAsync);
-	const clearPresenceRef = useRef(clearPresence.mutate);
-
-	useEffect(() => {
-		updatePresenceRef.current = updatePresence.mutateAsync;
-	}, [updatePresence.mutateAsync]);
-
-	useEffect(() => {
-		clearPresenceRef.current = clearPresence.mutate;
-	}, [clearPresence.mutate]);
-
-	if (clientIdRef.current === null) {
-		clientIdRef.current = createPresenceClientId();
-	}
-
-	useEffect(() => {
-		if (!chatId || !enabled || typeof document === "undefined") return;
-
-		let stopped = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const clientId = clientIdRef.current ?? createPresenceClientId();
-
-		async function sendHeartbeat() {
-			try {
-				await updatePresenceRef.current({
-					clientId,
-					kind: "web",
-					state: getDocumentPresenceState(),
-				});
-			} catch {
-				// Presence is advisory; message sending should keep working if Redis is unavailable.
-			}
-		}
-
-		function queueHeartbeat() {
-			if (stopped) return;
-			timer = setTimeout(() => {
-				void sendHeartbeat().finally(queueHeartbeat);
-			}, CHAT_PRESENCE_HEARTBEAT_MS);
-		}
-
-		function sendVisibilityHeartbeat() {
-			void sendHeartbeat();
-		}
-
-		void sendHeartbeat().finally(queueHeartbeat);
-		document.addEventListener("visibilitychange", sendVisibilityHeartbeat);
-		window.addEventListener("focus", sendVisibilityHeartbeat);
-
-		return () => {
-			stopped = true;
-			if (timer) clearTimeout(timer);
-			document.removeEventListener("visibilitychange", sendVisibilityHeartbeat);
-			window.removeEventListener("focus", sendVisibilityHeartbeat);
-			clearPresenceRef.current(clientId);
-		};
-	}, [chatId, enabled]);
-}
-
 function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string } | undefined) {
 	const queryClient = useQueryClient();
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
@@ -1632,6 +1570,7 @@ function ParticipantAvatar({
 
 function PresenceDot({ presence }: { presence: ChatPresenceParticipant | null | undefined }) {
 	const online = presence?.status === "online";
+	const unknown = presence?.status === "unknown";
 	const active = online && presence?.state === "active";
 
 	return (
@@ -1641,7 +1580,8 @@ function PresenceDot({ presence }: { presence: ChatPresenceParticipant | null | 
 				"inline-flex size-2 rounded-full border",
 				active && "border-primary bg-primary",
 				online && !active && "border-muted-foreground bg-muted-foreground",
-				!online && "border-muted-foreground/40 bg-background",
+				unknown && "border-amber-500 bg-amber-500/30",
+				!online && !unknown && "border-muted-foreground/40 bg-background",
 			)}
 		/>
 	);
@@ -1654,22 +1594,14 @@ function getPresenceForUser(participants: ChatPresenceParticipant[] | undefined,
 
 function getPresenceLabel(presence: ChatPresenceParticipant | null | undefined) {
 	if (presence === undefined) return "Checking";
+	if (presence?.status === "unknown") return "Unknown";
 	if (!presence || presence.status === "offline") return "Offline";
+	if (presence.chatStatus === "active_in_chat") return "Active here";
+	if (presence.chatStatus === "online_elsewhere") return "Online elsewhere";
 	if (presence.state === "active") return "Active now";
 	if (presence.state === "idle") return "Idle";
 	if (presence.state === "background") return "Away";
 	return "Online";
-}
-
-function createPresenceClientId() {
-	if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-		return crypto.randomUUID();
-	}
-	return `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function getDocumentPresenceState(): ChatPresenceState {
-	return document.visibilityState === "visible" ? "active" : "background";
 }
 
 function getParticipant(chat: Chat, userId: string) {

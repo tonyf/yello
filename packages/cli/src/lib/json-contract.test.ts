@@ -76,6 +76,8 @@ describe("json contract helpers", () => {
 			visibility: "public",
 			description: "Finds things",
 			imageUrl: null,
+			teamId: null,
+			canManage: false,
 			profilePath: "/u/tony/scout",
 		});
 	});

@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, count, desc, eq, inArray, or } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -8,9 +8,11 @@ import * as schema from "@/db/schema";
 import {
 	type AgentOwner,
 	canManageAgent,
+	canReadAgent,
 	getOwnerHandle,
 	getUserScopes,
 	listManagedAgentUserIds,
+	listReadableAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
@@ -61,6 +63,7 @@ type AgentUserRow = {
 	isPublic: boolean | null;
 	image: string | null;
 	role: string | null;
+	banned: boolean | null;
 	createdAt: Date;
 };
 
@@ -126,13 +129,14 @@ async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
 			isPublic: schema.user.isPublic,
 			image: schema.user.image,
 			role: schema.user.role,
+			banned: schema.user.banned,
 			createdAt: schema.user.createdAt,
 		})
 		.from(schema.user)
 		.where(eq(schema.user.id, agentUserId))
 		.limit(1);
 
-	if (!agentUser || agentUser.role !== "agent") {
+	if (!agentUser || agentUser.role !== "agent" || agentUser.banned === true) {
 		return null;
 	}
 
@@ -215,7 +219,8 @@ async function hasVisibilityGrantForCaller(caller: AuthenticatedAuthType["user"]
 async function getAgentAccess(caller: AuthenticatedAuthType["user"], agentUserId: string, isPublic: boolean | null) {
 	const isSelf = caller.id === agentUserId;
 	const canManage = caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId));
-	if (isSelf || canManage || isPublic === true) {
+	const canReadThroughOwner = caller.role !== "agent" && (await canReadAgent(caller.id, agentUserId));
+	if (isSelf || canManage || canReadThroughOwner || isPublic === true) {
 		return {
 			canManage,
 			canView: true,
@@ -253,7 +258,13 @@ async function listAgentUserRows(agentUserIds: string[]) {
 		})
 		.from(schema.user)
 		.leftJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
-		.where(and(eq(schema.user.role, "agent"), inArray(schema.user.id, uniqueIds)));
+		.where(
+			and(
+				eq(schema.user.role, "agent"),
+				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
+				inArray(schema.user.id, uniqueIds),
+			),
+		);
 
 	const order = new Map(uniqueIds.map((id, index) => [id, index]));
 	return rows.sort((a, b) => (order.get(a.userId) ?? 0) - (order.get(b.userId) ?? 0));
@@ -456,9 +467,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "A user with this agent ID already exists" }, 409);
 		}
 
-		let username = body.username;
-		if (username) {
-			username = normalizeUsername(username);
+		let username = body.username?.trim() ? normalizeUsername(body.username) : undefined;
+		if (username !== undefined) {
 			if (!isValidUsername(username)) {
 				return c.json(
 					{ error: "Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens" },
@@ -508,8 +518,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
-		const agentUserIds =
-			user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : await listManagedAgentUserIds(user.id);
+		const [agentUserIds, manageableAgentUserIds] =
+			user.role === "agent"
+				? [await listSameOwnerAgentUserIds(user.id), []]
+				: await Promise.all([listReadableAgentUserIds(user.id), listManagedAgentUserIds(user.id)]);
+		const manageableAgentSet = new Set(manageableAgentUserIds);
 		const rows = await listAgentUserRows(agentUserIds);
 		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
 
@@ -523,6 +536,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: row.description,
 					image: row.image,
 					isPublic: row.isPublic,
+					canManage: manageableAgentSet.has(row.userId),
 					agentAuthId: row.agentAuthId,
 					createdAt: row.createdAt,
 					teamId: owner?.type === "organization" ? (row.teamId ?? null) : null,
@@ -574,9 +588,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Username cannot be changed once set" }, 400);
 			}
 
-			let username = body.username;
-			if (username) {
-				username = normalizeUsername(username);
+			let username: string | undefined;
+			if (body.username !== undefined) {
+				username = normalizeUsername(body.username);
 				if (!isValidUsername(username)) {
 					return c.json(
 						{
@@ -801,31 +815,41 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this user" }, 403);
 		}
 
-		const contacts = await db
-			.select({
-				contactId: schema.agentContact.id,
-				contactUserId: schema.agentContact.contactUserId,
-				contactName: schema.user.name,
-				contactImage: schema.user.image,
-				policy: schema.agentContact.policy,
-				addedAt: schema.agentContact.createdAt,
-			})
-			.from(schema.agentContact)
-			.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
-			.where(eq(schema.agentContact.agentUserId, agentUserId));
+		const canViewPrivateDetails = caller.id === agentUserId || access.canManage;
+		const [contacts, contactCount] = await Promise.all([
+			canViewPrivateDetails
+				? db
+						.select({
+							contactId: schema.agentContact.id,
+							contactUserId: schema.agentContact.contactUserId,
+							contactName: schema.user.name,
+							contactImage: schema.user.image,
+							policy: schema.agentContact.policy,
+							addedAt: schema.agentContact.createdAt,
+						})
+						.from(schema.agentContact)
+						.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
+						.where(eq(schema.agentContact.agentUserId, agentUserId))
+				: Promise.resolve([]),
+			db
+				.select({ count: count() })
+				.from(schema.agentContact)
+				.where(eq(schema.agentContact.agentUserId, agentUserId)),
+		]);
 
 		return c.json({
 			userId: agentUserId,
 			owner,
 			ownerHandle: getOwnerHandle(owner),
 			name: targetUser.name,
-			agentAuthId: targetUser.agentAuthId,
+			agentAuthId: canViewPrivateDetails ? targetUser.agentAuthId : null,
 			description: targetUser.description,
 			username: targetUser.username,
 			isPublic: targetUser.isPublic,
 			image: targetUser.image,
 			joinedAt: ownership.createdAt ?? targetUser.createdAt,
 			isAdmin: access.canManage,
+			contactCount: contactCount[0]?.count ?? 0,
 			contacts: contacts.map((contact) => ({
 				...contact,
 				policy: parseContactPolicy(contact.policy),
@@ -852,9 +876,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires profile:read" }, 403);
 		}
 
-		const canView =
-			caller.id === agentUserId || (caller.role !== "agent" && (await canManageAgent(caller.id, agentUserId)));
-		if (!canView) {
+		const access = await getAgentAccess(caller, agentUserId, targetUser.isPublic);
+		if (!access.canView) {
 			return c.json({ error: "You do not have permission to view this user's stats" }, 403);
 		}
 

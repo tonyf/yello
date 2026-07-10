@@ -18,11 +18,13 @@ describe("agent skill", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z-]+)/g)].map((m) => m[1]).filter((g) => g !== "login" && g !== "whoami"),
+			[...markdown.matchAll(/yello ([a-z-]+)/g)]
+				.map((match) => match[1])
+				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
 		const known = new Set(["agents", "chats", "contacts", "webhooks", "runtimes", "logout", "skill"]);
 		for (const group of groups) {
-			expect(known.has(group!), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
+			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
 		}
 	});
 

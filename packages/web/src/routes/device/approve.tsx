@@ -59,7 +59,7 @@ function DeviceApprovePage() {
 	const [newAgentUsername, setNewAgentUsername] = useState("");
 	const [newAgentDescription, setNewAgentDescription] = useState("");
 	const [newAgentPublic, setNewAgentPublic] = useState(false);
-	const [newAgentOrganizationId, setNewAgentOrganizationId] = useState("");
+	const [newAgentScopeKey, setNewAgentScopeKey] = useState("personal");
 	const [state, setState] = useState<ApprovalState>("idle");
 	const [errorMsg, setErrorMsg] = useState("");
 
@@ -71,14 +71,12 @@ function DeviceApprovePage() {
 		);
 	}, [pendingRuntime.data?.requestedCapabilities, pendingRuntime.data?.capabilities]);
 
-	const manageableOrganizations = useMemo(() => {
-		return pendingRuntime.data?.manageableOrganizations ?? [];
-	}, [pendingRuntime.data?.manageableOrganizations]);
-
-	const newAgentOrgSlug = useMemo(() => {
-		const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
-		return manageableOrganizations.find((org) => org.id === organizationId)?.slug ?? null;
-	}, [manageableOrganizations, newAgentOrganizationId]);
+	const creatableScopes = pendingRuntime.data?.creatableScopes ?? [];
+	const selectedScope =
+		creatableScopes.find((scope) => (scope.type === "personal" ? "personal" : scope.id) === newAgentScopeKey) ??
+		creatableScopes[0];
+	const newAgentOwnerHandle =
+		selectedScope?.type === "organization" ? selectedScope.slug : (session.user.username ?? null);
 
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
@@ -90,8 +88,7 @@ function DeviceApprovePage() {
 		try {
 			let yelloAgentUserId = selectedAgentUserId;
 			if (approvalMode === "new") {
-				const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
-				if (!organizationId || !newAgentName.trim()) {
+				if (!selectedScope || !newAgentName.trim()) {
 					throw new Error("Choose an account and enter a display name.");
 				}
 				const res = await fetch(`${SERVER}/api/users`, {
@@ -99,8 +96,11 @@ function DeviceApprovePage() {
 					credentials: "include",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
-						organizationId,
 						agentName: newAgentName.trim(),
+						owner:
+							selectedScope.type === "personal"
+								? { type: "user" }
+								: { type: "organization", organizationId: selectedScope.id },
 						username: newAgentUsername.trim() || undefined,
 						description: newAgentDescription.trim() || undefined,
 						isPublic: newAgentPublic,
@@ -305,17 +305,28 @@ function DeviceApprovePage() {
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-org">Account</Label>
 													<Select
-														value={newAgentOrganizationId || manageableOrganizations[0]?.id || ""}
-														onValueChange={setNewAgentOrganizationId}
+														value={
+															selectedScope
+																? selectedScope.type === "personal"
+																	? "personal"
+																	: selectedScope.id
+																: ""
+														}
+														onValueChange={setNewAgentScopeKey}
 													>
 														<SelectTrigger id="new-agent-org">
 															<SelectValue placeholder="Choose account" />
 														</SelectTrigger>
 														<SelectContent>
 															<SelectGroup>
-																{manageableOrganizations.map((org) => (
-																	<SelectItem key={org.id} value={org.id}>
-																		{org.name}
+																{creatableScopes.map((scope) => (
+																	<SelectItem
+																		key={scope.type === "personal" ? "personal" : scope.id}
+																		value={scope.type === "personal" ? "personal" : scope.id}
+																	>
+																		{scope.type === "personal"
+																			? `${session.user.name} (personal)`
+																			: scope.name}
 																	</SelectItem>
 																))}
 															</SelectGroup>
@@ -333,9 +344,9 @@ function DeviceApprovePage() {
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-username">Username</Label>
 													<div className="flex h-9 items-center rounded-md border border-input bg-transparent px-3 text-base shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm">
-														{newAgentOrgSlug && (
+														{newAgentOwnerHandle && (
 															<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
-																{newAgentOrgSlug}/
+																{newAgentOwnerHandle}/
 															</span>
 														)}
 														<Input

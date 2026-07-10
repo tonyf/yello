@@ -154,9 +154,11 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	canReadAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getOwnerHandle: (...args: [Record<string, unknown>]) => mockGetOwnerHandle(...args),
 	getUserScopes: (...args: unknown[]) => mockGetUserScopes(...args),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
+	listReadableAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
 	resolveAgentOwnersMap: (...args: unknown[]) => mockResolveAgentOwnersMap(...args),
 }));
@@ -233,6 +235,7 @@ vi.mock("@/db/schema", () => {
 			"isPublic",
 			"image",
 			"role",
+			"banned",
 			"createdAt",
 			"updatedAt",
 		]),
@@ -304,6 +307,7 @@ vi.mock("drizzle-orm", () => ({
 	count: () => ({ _op: "count" }),
 	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
 	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),
 	aliasedTable: (table: unknown, alias: string) => {
 		const base = table && typeof table === "object" ? { ...table } : {};
@@ -816,6 +820,18 @@ describe("POST /", () => {
 		expect(body.error).toMatch(/username.*taken/i);
 	});
 
+	test("treats a blank username as absent and generates one", async () => {
+		pushDbResult([]);
+
+		const res = await jsonPost("/", {
+			agentName: "Bot",
+			username: "   ",
+		});
+
+		expect(res.status).toBe(200);
+		expect(mockGenerateUniqueUsername).toHaveBeenCalled();
+	});
+
 	test("returns 400 when required fields are missing", async () => {
 		const res = await jsonPost("/", {});
 
@@ -1250,6 +1266,26 @@ describe("PATCH /:id", () => {
 		const body = await res.json();
 		expect(body.error).toMatch(/taken/i);
 	});
+
+	test("rejects a blank username claim", async () => {
+		pushDbResult([
+			{
+				...agentUser,
+				id: "agent-u-1",
+				username: null,
+				agentAuthId: "auth-1",
+				isPublic: false,
+				image: null,
+				createdAt: new Date(),
+				role: "agent",
+			},
+		]);
+
+		const res = await jsonPatch("/agent-u-1", { username: "   " });
+
+		expect(res.status).toBe(400);
+		expect((await res.json()).error).toMatch(/username must be/i);
+	});
 });
 
 // ===========================================================================
@@ -1485,6 +1521,23 @@ describe("GET /:id/detail", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.isAdmin).toBe(false);
+	});
+
+	test("public viewers receive aggregate contact count but not private contacts or runtime identity", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
+		pushDbResult([{ ...agentUserRow, isPublic: true }]);
+		pushDbResult([ownershipRow]);
+		pushDbResult([{ count: 7 }]);
+
+		const res = await app.request("/agent-u-1/detail");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			agentAuthId: null,
+			contactCount: 7,
+			contacts: [],
+			isAdmin: false,
+		});
 	});
 
 	test("agent can view detail via contact relationship", async () => {

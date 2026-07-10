@@ -55,9 +55,18 @@ describe("authorization helpers", () => {
 	});
 
 	test("requireOrgAdmin returns owner and admin memberships only", async () => {
-		pushDbResult([{ id: "member-owner", role: "owner" }], [{ id: "member-user", role: "member" }], []);
+		pushDbResult(
+			[{ id: "member-owner", role: "owner" }],
+			[{ id: "member-composite", role: "member,admin" }],
+			[{ id: "member-user", role: "member" }],
+			[],
+		);
 
 		await expect(requireOrgAdmin("owner-1", "org-1")).resolves.toEqual({ id: "member-owner", role: "owner" });
+		await expect(requireOrgAdmin("admin-1", "org-1")).resolves.toEqual({
+			id: "member-composite",
+			role: "member,admin",
+		});
 		await expect(requireOrgAdmin("user-1", "org-1")).resolves.toBeNull();
 		await expect(requireOrgAdmin("missing", "org-1")).resolves.toBeNull();
 	});

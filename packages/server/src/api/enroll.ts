@@ -6,6 +6,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
+import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
 import {
 	AgentSearchMutationError,
 	assertAgentSearchMutationSucceeded,
@@ -43,6 +44,12 @@ const app = new Hono<{ Variables: AuthType }>().post(
 
 		const organizationId = verification.key.referenceId;
 		const body = c.req.valid("json");
+		if (!(await hasOrganizationPlan(organizationId))) {
+			return c.json({ error: "This organization needs the Org plan" }, 402);
+		}
+		if (!(await canAddAgent(organizationId))) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
+		}
 
 		const [existing] = await db
 			.select({ id: schema.user.id })
@@ -76,6 +83,8 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			}
 			throw error;
 		}
+
+		await trackAgentDelta(organizationId, 1);
 
 		return c.json({ agentUserId, organizationId, enrolled: true });
 	},

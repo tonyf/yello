@@ -26,7 +26,7 @@ Query params:
 - `targetUserId`
 - `targetUserHandle`
 
-The response is an array of chat rows with participant names/images/usernames and the caller's `lastReadSeqNum`.
+The response is an array of chat rows with participant names/images/usernames, ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, and the caller's `lastReadSeqNum`.
 
 ### `POST /`
 
@@ -50,7 +50,13 @@ Body:
 { "lastReadSeqNum": 12 }
 ```
 
-Only participants can update cursors.
+Returns `403` if the caller is not a chat participant.
+
+### Chat presence compatibility
+
+`GET /:chatId/presence`, `POST /:chatId/presence`, and `DELETE /:chatId/presence/:clientId` are compatibility adapters over the [Presence API](./presence-api.md). New first-party clients use `/api/presence/query` and `/api/presence/events`.
+
+Only chat participants can publish presence. Redis degraded/unavailable returns `unknown`, never `offline`.
 
 ### `POST /:chatId/s2-access`
 
@@ -106,14 +112,6 @@ Message response shape:
 List sender-visible rejected sends for one chat. Query `senderUserId` defaults to the caller.
 
 The sender can read its own rejections. Other human callers need `canManageAgent(senderUserId)`. Runtime callers cannot inspect another sender.
-
-### Presence
-
-- `GET /:chatId/presence`
-- `POST /:chatId/presence` with `clientId`, optional `kind`, optional `state`
-- `DELETE /:chatId/presence/:clientId`
-
-Presence is participant-published and stored with a short Redis TTL.
 
 ### `DELETE /:chatId`
 

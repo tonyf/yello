@@ -44,11 +44,13 @@ export function CreateAgentDialog({
 	onOpenChange,
 	scopes,
 	userHandle,
+	initialScope = "personal",
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	scopes: Scope[];
 	userHandle: string | null | undefined;
+	initialScope?: string;
 }) {
 	const router = useRouter();
 	const [tab, setTab] = useState<string>("manual");
@@ -123,11 +125,11 @@ export function CreateAgentDialog({
 		if (!open) return;
 		form.reset();
 		setTab("manual");
-		setSelectedScope("personal");
+		setSelectedScope(initialScope);
 		setSelectedTeamId("none");
 		setCreatedKeyValue(null);
 		setNewKeyName("");
-	}, [open, form]);
+	}, [open, form, initialScope]);
 
 	useEffect(() => {
 		if (open && generatedUsername) {

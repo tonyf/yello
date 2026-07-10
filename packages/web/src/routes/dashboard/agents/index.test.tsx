@@ -66,7 +66,15 @@ const scopes: Scope[] = [
 
 describe("AgentsGroupedSections", () => {
 	test("renders personal agents first, followed by organization sections", () => {
-		render(<AgentsGroupedSections agents={agents} scopes={scopes} onEdit={vi.fn()} onRemove={vi.fn()} />);
+		render(
+			<AgentsGroupedSections
+				agents={agents}
+				scopes={scopes}
+				onEdit={vi.fn()}
+				onRemove={vi.fn()}
+				onCreate={vi.fn()}
+			/>,
+		);
 
 		const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
 		expect(headings).toEqual(["Your agents", "Acme"]);

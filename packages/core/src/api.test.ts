@@ -34,6 +34,12 @@ function authHeader(req: CapturedRequest) {
 	return (req.init.headers as Record<string, string>)?.Authorization;
 }
 
+function capturedRequest(captured: CapturedRequest[], index: number) {
+	const request = captured[index];
+	if (!request) throw new Error(`Expected captured request at index ${index}`);
+	return request;
+}
+
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	if (tempDir) {
@@ -57,7 +63,7 @@ describe("createApiClient auth sources", () => {
 
 		await client.getMe();
 		expect(captured[0]?.url).toBe("http://server.test/api/users/me");
-		expect(authHeader(captured[0]!)).toBe("Bearer env-key-123");
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key-123");
 	});
 
 	test("falls back to the legacy env var name", () => {
@@ -86,7 +92,7 @@ describe("createApiClient auth sources", () => {
 		expect(client.authSource).toBe("file");
 
 		await client.getMe();
-		expect(authHeader(captured[0]!)).toBe("Bearer file-token");
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
 	test("is unauthenticated with no env token and no session file", () => {
@@ -170,13 +176,15 @@ describe("agent runtime auth", () => {
 		expect(client.hasStoredAgentConnection).toBe(true);
 
 		await client.getMe();
-		const header = authHeader(captured[0]!);
+		const header = authHeader(capturedRequest(captured, 0));
 		expect(header).toStartWith("Bearer ");
+		if (!header) throw new Error("Expected Authorization header");
 
-		const jwt = header!.slice("Bearer ".length);
+		const jwt = header.slice("Bearer ".length);
 		const [headerPart, payloadPart] = jwt.split(".");
-		const decodedHeader = JSON.parse(Buffer.from(headerPart!, "base64url").toString());
-		const payload = JSON.parse(Buffer.from(payloadPart!, "base64url").toString());
+		if (!headerPart || !payloadPart) throw new Error("Expected a signed JWT");
+		const decodedHeader = JSON.parse(Buffer.from(headerPart, "base64url").toString());
+		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
 
 		expect(decodedHeader.alg).toBe("EdDSA");
 		expect(decodedHeader.kid).toBe("kid-agent-1");
@@ -184,5 +192,106 @@ describe("agent runtime auth", () => {
 		expect(payload.sub).toBe("agent-1");
 		expect(payload.aud).toBe("http://server.test");
 		expect(payload.capabilities).toEqual(["profile:read"]);
+	});
+});
+
+describe("presence API methods", () => {
+	test("creates and queries presence with normal auth", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((url) => {
+			if (url.endsWith("/api/presence/sessions")) {
+				return jsonResponse({
+					sessionId: "presence-session-1",
+					token: "lease-token",
+					expiresAt: "2026-07-09T12:01:00.000Z",
+					ttlSeconds: 60,
+					heartbeatIntervalSeconds: 20,
+				});
+			}
+			return jsonResponse({
+				available: true,
+				asOf: "2026-07-09T12:00:00.000Z",
+				chatId: "chat-1",
+				snapshots: [],
+			});
+		});
+
+		const client = createApiClient("http://server.test");
+		await client.createPresenceSession({ state: "active", context: { chatId: "chat-1" } });
+		await client.queryPresence({ userIds: ["user-1"], chatId: "chat-1" });
+
+		expect(captured[0]?.url).toBe("http://server.test/api/presence/sessions");
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key");
+		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "active", context: { chatId: "chat-1" } }));
+		expect(captured[1]?.url).toBe("http://server.test/api/presence/query");
+		expect(authHeader(capturedRequest(captured, 1))).toBe("Bearer env-key");
+		expect(captured[1]?.init.body).toBe(JSON.stringify({ userIds: ["user-1"], chatId: "chat-1" }));
+	});
+
+	test("renews and deletes presence with only the scoped lease token", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((url, init) => {
+			if (init.method === "PUT") {
+				return new Response(null, {
+					status: 204,
+					headers: {
+						"x-presence-token": "rotated-token",
+						"x-presence-expires-at": "2026-07-09T12:01:00.000Z",
+					},
+				});
+			}
+			return url.includes("/api/presence/sessions/")
+				? new Response(null, { status: 204 })
+				: jsonResponse({ error: "unexpected" }, 500);
+		});
+
+		const client = createApiClient("http://server.test");
+		const renewed = await client.renewPresenceSession("presence-session-1", "lease-token", {
+			state: "idle",
+			context: { chatId: "chat-1" },
+		});
+		await client.deletePresenceSession("presence-session-1", "rotated-token");
+
+		expect(renewed).toEqual({
+			token: "rotated-token",
+			expiresAt: "2026-07-09T12:01:00.000Z",
+		});
+		expect(captured[0]?.url).toBe("http://server.test/api/presence/sessions/presence-session-1");
+		expect(authHeader(capturedRequest(captured, 0))).toBeUndefined();
+		expect((captured[0]?.init.headers as Record<string, string>)["x-presence-token"]).toBe("lease-token");
+		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "idle", context: { chatId: "chat-1" } }));
+		expect(captured[1]?.init.method).toBe("DELETE");
+		expect(authHeader(capturedRequest(captured, 1))).toBeUndefined();
+		expect((captured[1]?.init.headers as Record<string, string>)["x-presence-token"]).toBe("rotated-token");
+	});
+
+	test("streams typed presence SSE events with normal auth", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch(
+			() =>
+				new Response(
+					[
+						"event: presence-initial",
+						'data: {"available":true,"asOf":"now","chatId":null,"snapshots":[]}',
+						"",
+						"event: presence",
+						'data: {"available":true,"asOf":"later","chatId":null,"snapshots":[{"userId":"user-1","status":"online","state":"active","kind":"agent"}]}',
+						"",
+					].join("\n"),
+					{ headers: { "content-type": "text/event-stream" } },
+				),
+		);
+
+		const client = createApiClient("http://server.test");
+		const events = [];
+		for await (const event of client.subscribePresence({ userIds: ["user-1", "user-2"] })) events.push(event);
+
+		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence"]);
+		expect(captured[0]?.url).toBe("http://server.test/api/presence/events?userIds=user-1%2Cuser-2");
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key");
+		expect((captured[0]?.init.headers as Record<string, string>).Accept).toBe("text/event-stream");
 	});
 });

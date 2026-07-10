@@ -81,6 +81,7 @@ const listCommand = defineCommand({
 					const desc = agent.description ? dim(` - ${agent.description}`) : "";
 					console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);
 					console.log(`  ${dim(`id: ${agent.userId}`)}`);
+					if (agent.teamId) console.log(`  ${dim(`team: ${agent.teamId}`)}`);
 					const profilePath = getAgentProfilePath(agent.ownerHandle, agent.username);
 					if (profilePath) console.log(`  ${dim(`profile: ${profilePath}`)}`);
 				}

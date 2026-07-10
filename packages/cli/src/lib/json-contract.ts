@@ -77,6 +77,8 @@ export function projectAgent(agent: Agent) {
 		visibility: agent.isPublic ? "public" : "contact",
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
+		teamId: agent.teamId ?? null,
+		canManage: agent.canManage ?? false,
 		profilePath: profilePath(ownerHandle, agent.username),
 	};
 }

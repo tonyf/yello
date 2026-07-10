@@ -1,0 +1,104 @@
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+let dbResults: unknown[][] = [];
+let dbResultIndex = 0;
+
+function chain() {
+	let proxy: unknown;
+	const handler: ProxyHandler<() => unknown> = {
+		get(_target, prop) {
+			if (prop === "then") {
+				const result = dbResults[dbResultIndex++] ?? [];
+				return (resolve: (value: unknown) => void) => resolve(result);
+			}
+			return () => proxy;
+		},
+		apply() {
+			return proxy;
+		},
+	};
+	proxy = new Proxy(() => {}, handler);
+	return proxy as Record<string, (...args: unknown[]) => unknown>;
+}
+
+const mockDb = {
+	select: vi.fn(() => chain()),
+	insert: vi.fn(() => chain()),
+	transaction: vi.fn(async (callback: (tx: typeof mockDb) => unknown) => callback(mockDb)),
+};
+const mockVerifyApiKey = vi.hoisted(() => vi.fn());
+const mockEnrollAgentInOrg = vi.hoisted(() => vi.fn());
+const mockCanAddAgent = vi.hoisted(() => vi.fn());
+const mockHasOrganizationPlan = vi.hoisted(() => vi.fn());
+const mockTrackAgentDelta = vi.hoisted(() => vi.fn());
+
+vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@/db/schema", () => ({ user: { id: {}, agentAuthId: {} } }));
+vi.mock("drizzle-orm", () => ({ eq: (...args: unknown[]) => ({ args }) }));
+vi.mock("dotenv/config", () => ({}));
+vi.mock("@/lib/auth", () => ({
+	auth: { api: { verifyApiKey: mockVerifyApiKey } },
+	enrollAgentInOrg: mockEnrollAgentInOrg,
+}));
+vi.mock("@/lib/billing", () => ({
+	canAddAgent: mockCanAddAgent,
+	hasOrganizationPlan: mockHasOrganizationPlan,
+	trackAgentDelta: mockTrackAgentDelta,
+}));
+vi.mock("@/lib/search", () => ({
+	AgentSearchMutationError: class AgentSearchMutationError extends Error {},
+	assertAgentSearchMutationSucceeded: vi.fn(),
+	syncPublicAgentSearchDocumentByUserId: vi.fn(async () => ({ ok: true, action: "upsert" })),
+}));
+vi.mock("@/lib/validators", () => ({
+	validationHook: (
+		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
+		c: { json: (body: unknown, status: number) => Response },
+	) => (!result.success ? c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400) : undefined),
+}));
+
+const { default: enrollRouter } = await import("@/api/enroll");
+const app = new Hono().route("/", enrollRouter);
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	dbResults = [];
+	dbResultIndex = 0;
+	mockVerifyApiKey.mockResolvedValue({ valid: true, key: { referenceId: "org-1" } });
+	mockHasOrganizationPlan.mockResolvedValue(true);
+	mockCanAddAgent.mockResolvedValue(true);
+	mockEnrollAgentInOrg.mockResolvedValue("agent-1");
+});
+
+function enroll() {
+	return app.request("/", {
+		method: "POST",
+		headers: { "content-type": "application/json", "x-api-key": "yle_test" },
+		body: JSON.stringify({ agentAuthId: "runtime-1", agentName: "Runtime One" }),
+	});
+}
+
+describe("POST /enroll", () => {
+	test("enforces the organization plan", async () => {
+		mockHasOrganizationPlan.mockResolvedValue(false);
+		const response = await enroll();
+		expect(response.status).toBe(402);
+		expect(mockEnrollAgentInOrg).not.toHaveBeenCalled();
+	});
+
+	test("enforces the account agent limit", async () => {
+		mockCanAddAgent.mockResolvedValue(false);
+		const response = await enroll();
+		expect(response.status).toBe(402);
+		expect(mockEnrollAgentInOrg).not.toHaveBeenCalled();
+	});
+
+	test("tracks usage after a successful enrollment", async () => {
+		dbResults.push([]);
+		const response = await enroll();
+		expect(response.status).toBe(200);
+		expect(mockEnrollAgentInOrg).toHaveBeenCalled();
+		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+	});
+});

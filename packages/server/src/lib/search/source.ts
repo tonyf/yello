@@ -22,6 +22,10 @@ const PUBLIC_AGENT_SEARCH_SELECT = {
 	isPublic: schema.user.isPublic,
 };
 
+function activeAgentAndOwnerCondition(ownerUser: typeof schema.user) {
+	return sql<boolean>`coalesce(${schema.user.banned}, false) = false and coalesce(${ownerUser.banned}, false) = false`;
+}
+
 export async function loadPublicAgentSearchSourceByUserId(
 	userId: string,
 	database: PublicAgentSearchSourceDb = db,
@@ -47,7 +51,7 @@ export async function loadPublicAgentSearchSourceByUserId(
 				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
 			),
 		)
-		.where(eq(schema.user.id, userId))
+		.where(and(eq(schema.user.id, userId), activeAgentAndOwnerCondition(ownerUser)))
 		.limit(1);
 
 	const sourceRow = row as
@@ -87,7 +91,12 @@ export async function searchPublicAgentsFromDb({
 		: undefined;
 	const visibilityFilter = buildAgentSearchVisibilityFilter(audienceOrgIds);
 
-	const conditions = [eq(schema.user.role, "agent"), visibilityFilter, ...(searchFilter ? [searchFilter] : [])];
+	const conditions = [
+		eq(schema.user.role, "agent"),
+		activeAgentAndOwnerCondition(ownerUser),
+		visibilityFilter,
+		...(searchFilter ? [searchFilter] : []),
+	];
 
 	const [totalRow] = await db
 		.select({ count: countDistinct(schema.user.id) })
@@ -157,6 +166,7 @@ export async function searchPublicAgentsFromDbInfinite({
 
 	const conditions = [
 		eq(schema.user.role, "agent"),
+		activeAgentAndOwnerCondition(ownerUser),
 		visibilityFilter,
 		...(searchFilter ? [searchFilter] : []),
 		...(excludeUserIds.length > 0 ? [notInArray(schema.user.id, excludeUserIds)] : []),
@@ -226,7 +236,14 @@ export async function hydratePublicAgentRows(
 			),
 		)
 		.leftJoin(schema.agentVisibilityGrant, eq(schema.agentVisibilityGrant.agentUserId, schema.user.id))
-		.where(and(eq(schema.user.role, "agent"), visibilityFilter, inArray(schema.user.id, userIds)))
+		.where(
+			and(
+				eq(schema.user.role, "agent"),
+				activeAgentAndOwnerCondition(ownerUser),
+				visibilityFilter,
+				inArray(schema.user.id, userIds),
+			),
+		)
 		.groupBy(...getPublicAgentUserGroupByColumns(ownerUser));
 	return rows as PublicAgentSearchRow[];
 }

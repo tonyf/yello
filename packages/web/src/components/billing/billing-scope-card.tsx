@@ -7,7 +7,6 @@ import type { Scope } from "@/components/agents/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { authClient } from "@/lib/auth-client";
 import { queryKeys, useBillingSummary } from "@/lib/queries";
 
 export const ORG_PLAN_ID = "org";
@@ -60,23 +59,9 @@ function getScopeId(scope: Scope) {
 	return scope.type === "personal" ? "personal" : scope.id;
 }
 
-async function selectAutumnBillingScope(scope: Scope) {
-	const organizationId = scope.type === "organization" ? scope.id : null;
-	const { error } = await authClient.organization.setActive({ organizationId });
-	if (error) {
-		throw new Error(error.message ?? "Failed to select billing scope");
-	}
-}
-
 export async function runWithAutumnBillingScope<T>(scope: Scope, action: () => Promise<T>) {
-	await selectAutumnBillingScope(scope);
-	try {
-		return await action();
-	} finally {
-		if (scope.type === "organization") {
-			await authClient.organization.setActive({ organizationId: null }).catch(() => {});
-		}
-	}
+	void scope;
+	return action();
 }
 
 function autumnScopePayload(scope: Scope) {

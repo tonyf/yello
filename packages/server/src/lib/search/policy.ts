@@ -1,4 +1,4 @@
-const PUBLIC_AGENT_SEARCH_SYNC_FIELDS = new Set(["name", "username", "agentDescription", "isPublic"]);
+const PUBLIC_AGENT_SEARCH_SYNC_FIELDS = new Set(["name", "username", "agentDescription", "isPublic", "banned"]);
 
 const PUBLIC_AGENT_SEARCH_NON_SEARCH_FIELDS = new Set([
 	"id",
@@ -8,7 +8,6 @@ const PUBLIC_AGENT_SEARCH_NON_SEARCH_FIELDS = new Set([
 	"createdAt",
 	"updatedAt",
 	"role",
-	"banned",
 	"banReason",
 	"banExpires",
 	"agentAuthId",

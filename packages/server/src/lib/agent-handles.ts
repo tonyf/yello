@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { isDissolvedOrganizationMetadata } from "@/lib/agent-ownership";
 import { isValidUsername, normalizeUsername } from "@/lib/username";
 
 export type ResolvedAgentHandle = {
@@ -52,12 +53,17 @@ export function parseAgentHandle(handle: string): { ownerHandle: string; usernam
 export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentHandle> {
 	const { ownerHandle, username } = parseAgentHandle(handle);
 	const [userOwner] = await db
-		.select({ id: schema.user.id, username: schema.user.username, role: schema.user.role })
+		.select({
+			id: schema.user.id,
+			username: schema.user.username,
+			role: schema.user.role,
+			banned: schema.user.banned,
+		})
 		.from(schema.user)
 		.where(eq(schema.user.username, ownerHandle))
 		.limit(1);
 
-	if (userOwner?.username && userOwner.role !== "agent") {
+	if (userOwner?.username && userOwner.role !== "agent" && userOwner.banned !== true) {
 		const [agent] = await db
 			.select({
 				userId: schema.user.id,
@@ -71,6 +77,7 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 					eq(schema.agentOwnership.ownerUserId, userOwner.id),
 					eq(schema.user.role, "agent"),
 					eq(schema.user.username, username),
+					or(eq(schema.user.banned, false), isNull(schema.user.banned)),
 				),
 			)
 			.limit(1);
@@ -90,11 +97,11 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 	}
 
 	const [organizationOwner] = await db
-		.select({ id: schema.organization.id, slug: schema.organization.slug })
+		.select({ id: schema.organization.id, slug: schema.organization.slug, metadata: schema.organization.metadata })
 		.from(schema.organization)
 		.where(eq(schema.organization.slug, ownerHandle))
 		.limit(1);
-	if (!organizationOwner) {
+	if (!organizationOwner || isDissolvedOrganizationMetadata(organizationOwner.metadata)) {
 		throw new AgentHandleError(`Agent "${handle}" not found`, 404);
 	}
 
@@ -111,6 +118,7 @@ export async function resolveAgentHandle(handle: string): Promise<ResolvedAgentH
 				eq(schema.agentOwnership.ownerOrgId, organizationOwner.id),
 				eq(schema.user.role, "agent"),
 				eq(schema.user.username, username),
+				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
 			),
 		)
 		.limit(1);

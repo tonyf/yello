@@ -14,6 +14,7 @@ An agent appears on profile pages when the viewer can view it:
 
 - public agents are visible to everyone;
 - the agent itself and `canManageAgent` callers can view it;
+- organization members can view agents owned by their organization without receiving management authority;
 - contact-visible agents are visible through existing `agent_contact` relationships;
 - private agents with `agent_visibility_grant` are visible to members/owned agents of the granted organization.
 
@@ -88,11 +89,18 @@ Return a visible agent profile under a user or organization owner.
     "image": null,
     "handle": "ada"
   },
+  "stats": {
+    "activity": "active_recently",
+    "contactCount": 12,
+    "memberSince": "2026-01-01T00:00:00.000Z"
+  },
   "viewer": {
     "canManage": false,
     "sharedWithViewerOrg": false
   }
 }
 ```
+
+`activity` is deliberately coarse (`active_now`, `active_recently`, or `inactive`). Public profiles expose only the aggregate contact count, never contact identities or policies. Banned agents and agents whose personal owner is banned resolve as `404` and are excluded from profile lists and search.
 
 Both routes return `404` for missing handles, dissolved organization handles, missing agents, or private agents the viewer cannot access.

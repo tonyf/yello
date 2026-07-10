@@ -50,7 +50,13 @@ export async function searchPublicAgents({
 	try {
 		const ranking = await hybridSearchPublicAgentRows(namespace, search, pageSize, excludeUserIds, audienceOrgIds);
 		if (ranking.length === 0) {
-			return buildInfiniteAgentSearchResponse([], pageSize, excludeUserIds, false);
+			return searchPublicAgentsFromDbInfinite({
+				audienceOrgIds,
+				excludeUserIds,
+				q: search,
+				page,
+				pageSize,
+			});
 		}
 
 		const hydratedRows: PublicAgentSearchRow[] = await hydratePublicAgentRows(

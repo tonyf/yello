@@ -23,6 +23,7 @@ const mockValidateCapabilityList = vi.hoisted(() => vi.fn());
 const mockAgentSessionHasCapability = vi.hoisted(() => vi.fn());
 const mockCanManageAgent = vi.hoisted(() => vi.fn());
 const mockGetOwnerHandle = vi.hoisted(() => vi.fn());
+const mockGetUserScopes = vi.hoisted(() => vi.fn());
 const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwner = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
@@ -97,6 +98,7 @@ vi.mock("@/lib/agent-runtimes", () => ({
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: mockGetOwnerHandle,
+	getUserScopes: mockGetUserScopes,
 	listManagedAgentUserIds: mockListManagedAgentUserIds,
 	resolveAgentOwner: mockResolveAgentOwner,
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
@@ -210,6 +212,10 @@ beforeEach(() => {
 			owner.type === "user" ? (owner.username ?? null) : owner.slug,
 	);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1", "agent-2"]);
+	mockGetUserScopes.mockResolvedValue([
+		{ type: "personal" },
+		{ type: "organization", id: "org-1", name: "Acme", slug: "acme", logo: null, role: "owner", teams: [] },
+	]);
 	mockResolveAgentOwner.mockResolvedValue({
 		type: "organization",
 		organizationId: "org-1",
@@ -235,10 +241,25 @@ describe("agent runtimes API", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.manageableOrganizations).toBeUndefined();
+		expect(body.creatableScopes).toEqual([
+			{ type: "personal" },
+			{ type: "organization", id: "org-1", name: "Acme", slug: "acme", logo: null, role: "owner", teams: [] },
+		]);
 		expect(body.manageableAgents).toEqual([
 			{ userId: "agent-1", name: "Agent One", username: "one", ownerHandle: "org-one" },
 			{ userId: "agent-2", name: "Agent Two", username: "two", ownerHandle: "owner-two" },
 		]);
+	});
+
+	test("pending supports creating the first personal agent", async () => {
+		mockListManagedAgentUserIds.mockResolvedValue([]);
+		mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
+		pushDbResult([]);
+
+		const res = await app.request("/pending?authAgentId=auth-agent-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ manageableAgents: [], creatableScopes: [{ type: "personal" }] });
 	});
 
 	test("current returns owner shape instead of organization", async () => {

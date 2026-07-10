@@ -7,19 +7,16 @@ import * as schema from "@/db/schema";
 import {
 	canManageAgent,
 	getOwnerHandle,
+	getUserScopes,
 	listManagedAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
-import {
-	activeCapabilityNames,
-	callAuth,
-	getPendingRuntime,
-	readAuthJson,
-	validateCapabilityList,
-} from "@/lib/agent-runtimes";
+import { activeCapabilityNames } from "@/lib/agent-runtime-helpers";
+import { callAuth, getPendingRuntime, readAuthJson, validateCapabilityList } from "@/lib/agent-runtimes";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { isOrgAdmin } from "@/lib/authorization";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
@@ -151,11 +148,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!pending) {
 			return c.json({ error: "Pending runtime request not found" }, 404);
 		}
+		if (user.role === "agent") {
+			return c.json({ error: "Only humans can approve agent runtimes" }, 403);
+		}
 
 		const manageableAgentIds = await listManagedAgentUserIds(user.id);
-		if (manageableAgentIds.length === 0) {
-			return c.json({ error: "No manageable agents found" }, 403);
-		}
+		const creatableScopes = (await getUserScopes(user.id)).filter(
+			(scope) => scope.type === "personal" || isOrgAdmin(scope.role),
+		);
 
 		const [agents, owners] = await Promise.all([
 			db
@@ -173,6 +173,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			runtime: pending.runtime,
 			capabilities: pending.capabilities,
 			requestedCapabilities: [...pending.requestedCapabilities],
+			creatableScopes,
 			manageableAgents: agents.map((agent) => ({
 				userId: agent.userId,
 				name: agent.name,

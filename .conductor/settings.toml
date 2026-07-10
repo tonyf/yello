@@ -1,0 +1,33 @@
+#:schema https://conductor.build/schemas/settings.repo.schema.json
+
+# Yello is a Bun workspace monorepo whose local dev loop runs through Portless
+# (server + web + PGlite postgres + redis). See CLAUDE.md / docs/local-development.md.
+
+# Copy the local, gitignored, per-package env files into every new workspace so
+# the dev stack can boot. These files are untracked, so a fresh worktree would
+# otherwise start without configuration.
+file_include_globs = "packages/*/.env\npackages/*/.env.*\n"
+
+[scripts]
+# Install all workspace dependencies (Bun monorepo; lockfile is bun.lock).
+setup = "bun install"
+
+# Normal development loop: the full local stack via Portless.
+#
+# run_mode is concurrent: scripts/dev-stack.ts runs one single-app portless
+# process per package, which prefixes hostnames with the worktree branch
+# (e.g. `my-branch.api.yello.dev`), and each worktree gets its own PGlite
+# data dir (.db/) and redis — so workspaces can run the stack simultaneously.
+# Caveat: two worktrees on the SAME branch name still collide.
+#
+# CONDUCTOR_PORT is intentionally not used: Portless owns host/port allocation
+# and the web Vite config resolves the API target via `portless get`, so a
+# fixed-port override would break that resolution rather than help.
+run = "bun run dev"
+run_mode = "concurrent"
+
+# On archive, clean up this workspace's stale Portless proxy registrations.
+# Non-destructive: it only touches transient proxy state (recreated on next run),
+# never git history or workspace data.
+archive = "bun run dev:prune"
+

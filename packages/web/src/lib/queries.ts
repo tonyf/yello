@@ -84,6 +84,11 @@ export type PublicAgentProfile = {
 				logo: string | null;
 				handle: string | null;
 		  };
+	stats: {
+		activity: "active_now" | "active_recently" | "inactive";
+		contactCount: number;
+		memberSince: string;
+	};
 	viewer: {
 		canManage: boolean;
 		sharedWithViewerOrg: boolean;
@@ -176,6 +181,10 @@ export const queryKeys = {
 	},
 	billing: {
 		summary: (scope: string) => ["billing", "summary", scope] as const,
+	},
+	presence: {
+		snapshots: (userIds: readonly string[], chatId: string | null) =>
+			["presence", "snapshots", chatId ?? "", userIds.join(",")] as const,
 	},
 };
 
@@ -687,7 +696,7 @@ export function useChatPresence(chatId: string | undefined, enabled = true) {
 			return res.json();
 		},
 		enabled: !!chatId && enabled,
-		refetchInterval: 5_000,
+		refetchInterval: 60_000,
 	});
 }
 
@@ -1018,6 +1027,26 @@ export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming
 			const data = await res.json();
 			return Array.isArray(data) ? data : [];
 		},
+	});
+}
+
+export function useCreateFriendRequest() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { fromAgentUserId: string; toAgentUserId: string; reason?: string }) => {
+			const res = await fetch(`${SERVER}/api/friend-requests`, {
+				method: "POST",
+				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (!res.ok) {
+				const error = await res.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to send connection request");
+			}
+			return res.json();
+		},
+		onSuccess: () => invalidateFriendRequests(qc),
 	});
 }
 

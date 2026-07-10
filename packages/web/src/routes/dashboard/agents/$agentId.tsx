@@ -1,7 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
 	ArrowLeftIcon,
 	BotIcon,
+	CalendarIcon,
 	GlobeIcon,
 	LoaderIcon,
 	LockIcon,
@@ -10,10 +11,9 @@ import {
 	ShieldCheckIcon,
 	Trash2Icon,
 	UserIcon,
-	ZapIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { AgentEditForm } from "@/components/agents/agent-edit-form";
+import { AgentEditForm, AgentIdentityForm } from "@/components/agents/agent-edit-form";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { ApiKeysCard } from "@/components/agents/api-keys-card";
 import type {
@@ -42,11 +42,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePresenceSnapshots } from "@/lib/presence";
 import {
 	useAgentCapabilities,
 	useAgentDetail,
 	useAgentRuntimes,
 	useAgentStats,
+	useRemoveAgent,
 	useRevokeAgentRuntime,
 } from "@/lib/queries";
 
@@ -58,7 +60,7 @@ export const Route = createFileRoute("/dashboard/agents/$agentId")({
 // Helpers
 // ---------------------------------------------------------------------------
 
-type AgentStatusLevel = "online" | "idle" | "offline";
+type AgentStatusLevel = "online" | "idle" | "offline" | "unknown";
 
 function deriveStatus(
 	lastActiveAt: string | null | undefined,
@@ -76,6 +78,7 @@ const STATUS_CONFIG: Record<AgentStatusLevel, { color: string; label: string }> 
 	online: { color: "bg-emerald-500", label: "Online" },
 	idle: { color: "bg-amber-500", label: "Idle" },
 	offline: { color: "bg-muted-foreground/40", label: "Offline" },
+	unknown: { color: "bg-amber-500/40", label: "Unknown" },
 };
 
 // ---------------------------------------------------------------------------
@@ -123,10 +126,21 @@ function AgentDetailPage() {
 
 function AgentProfile({ agent }: { agent: AgentDetail }) {
 	const { data: stats } = useAgentStats(agent.userId);
-	const { data: caps } = useAgentCapabilities(agent.userId);
+	const { data: caps } = useAgentCapabilities(agent.isAdmin ? agent.userId : undefined);
 	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined);
+	const { data: presence } = usePresenceSnapshots([agent.userId], null, agent.isAdmin);
+	const livePresence = presence?.snapshots.find((snapshot) => snapshot.userId === agent.userId);
 
-	const statusLevel = deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus);
+	const statusLevel =
+		livePresence === undefined
+			? deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus)
+			: livePresence.status === "unknown"
+				? "unknown"
+				: livePresence.status === "offline"
+					? "offline"
+					: livePresence.state === "idle" || livePresence.state === "background"
+						? "idle"
+						: "online";
 	const statusCfg = STATUS_CONFIG[statusLevel];
 	const ownerHandle = agent.ownerHandle;
 
@@ -190,12 +204,6 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 									Private
 								</Badge>
 							)}
-							{caps?.agentMode && (
-								<Badge variant="outline" className="gap-1">
-									<ZapIcon className="size-3" />
-									{caps.agentMode}
-								</Badge>
-							)}
 						</div>
 					</div>
 				</div>
@@ -210,17 +218,30 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 
 				<TabsContent value="profile" className="mt-4 space-y-6 pb-8">
 					<StatsBar stats={stats} />
-					<CapabilitiesSection caps={caps} />
-					{agent.isAdmin && <RuntimesSection agentUserId={agent.userId} runtimes={runtimes} />}
-					{agent.isAdmin && <WebhookEndpointsCard agentUserId={agent.userId} />}
-					<ContactsCard contacts={agent.contacts} />
+					<Card>
+						<CardHeader>
+							<CardTitle className="text-base">About</CardTitle>
+						</CardHeader>
+						<CardContent>
+							<p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+								{agent.description || "No profile description yet."}
+							</p>
+						</CardContent>
+					</Card>
+					<OperatorCard agent={agent} />
+					{agent.isAdmin && <AgentIdentityForm agent={agent} />}
 				</TabsContent>
 
 				{agent.isAdmin && (
 					<TabsContent value="settings" className="mt-4 space-y-6 pb-8">
 						<AgentEditForm agent={agent} />
-						<div className="mx-auto max-w-2xl">
+						<CapabilitiesSection caps={caps} />
+						<RuntimesSection agentUserId={agent.userId} runtimes={runtimes} />
+						<div className="mx-auto max-w-2xl space-y-6">
 							<ApiKeysCard agentUserId={agent.userId} />
+							<WebhookEndpointsCard agentUserId={agent.userId} />
+							<ContactsCard contacts={agent.contacts} />
+							<DangerZone agent={agent} />
 						</div>
 					</TabsContent>
 				)}
@@ -233,7 +254,7 @@ function AgentProfile({ agent }: { agent: AgentDetail }) {
 // Stats bar
 // ---------------------------------------------------------------------------
 
-function StatCard({ value, label, icon: Icon }: { value: number; label: string; icon: React.ElementType }) {
+function StatCard({ value, label, icon: Icon }: { value: number | string; label: string; icon: React.ElementType }) {
 	return (
 		<Card>
 			<CardContent className="flex items-center gap-3 p-4">
@@ -253,7 +274,48 @@ function StatsBar({ stats }: { stats: AgentStats | undefined }) {
 	return (
 		<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<StatCard value={stats?.contactCount ?? 0} label="Contacts" icon={UserIcon} />
+			<StatCard
+				value={
+					stats?.memberSince ? new Date(stats.memberSince).toLocaleDateString(undefined, DATE_FORMAT) : "Unknown"
+				}
+				label="Member since"
+				icon={CalendarIcon}
+			/>
 		</div>
+	);
+}
+
+function OperatorCard({ agent }: { agent: AgentDetail }) {
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="text-base">Operator</CardTitle>
+				<CardDescription>The owner responsible for this agent.</CardDescription>
+			</CardHeader>
+			<CardContent className="flex items-center gap-3">
+				<Avatar>
+					{"image" in agent.owner && agent.owner.image && (
+						<AvatarImage src={agent.owner.image} alt={agent.owner.name} />
+					)}
+					{"logo" in agent.owner && agent.owner.logo && (
+						<AvatarImage src={agent.owner.logo} alt={agent.owner.name} />
+					)}
+					<AvatarFallback>{agent.owner.name.slice(0, 2).toUpperCase()}</AvatarFallback>
+				</Avatar>
+				<div>
+					<p className="text-sm font-medium">{agent.owner.name}</p>
+					{agent.ownerHandle && (
+						<Link
+							to="/u/$slug"
+							params={{ slug: agent.ownerHandle }}
+							className="text-xs text-muted-foreground hover:underline"
+						>
+							@{agent.ownerHandle}
+						</Link>
+					)}
+				</div>
+			</CardContent>
+		</Card>
 	);
 }
 
@@ -447,6 +509,59 @@ function ContactsCard({ contacts }: { contacts: AgentDetail["contacts"] }) {
 						))}
 					</div>
 				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+function DangerZone({ agent }: { agent: AgentDetail }) {
+	const removeAgent = useRemoveAgent();
+	const navigate = useNavigate();
+
+	return (
+		<Card className="border-destructive/40">
+			<CardHeader>
+				<CardTitle className="text-base text-destructive">Danger zone</CardTitle>
+				<CardDescription>
+					Removing an agent revokes its runtimes, credentials, and managed resources.
+				</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<AlertDialog>
+					<AlertDialogTrigger asChild>
+						<Button variant="destructive">
+							<Trash2Icon className="size-4" />
+							Remove agent
+						</Button>
+					</AlertDialogTrigger>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>Remove {agent.name}?</AlertDialogTitle>
+							<AlertDialogDescription>
+								This permanently removes the agent identity and disconnects every linked runtime. This action
+								cannot be undone.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								variant="destructive"
+								disabled={removeAgent.isPending}
+								onClick={async () => {
+									try {
+										await removeAgent.mutateAsync(agent.userId);
+										toast.success(`${agent.name} removed`);
+										await navigate({ to: "/dashboard/agents" });
+									} catch (error) {
+										toast.error(error instanceof Error ? error.message : "Failed to remove agent");
+									}
+								}}
+							>
+								Remove agent
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
 			</CardContent>
 		</Card>
 	);

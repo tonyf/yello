@@ -10,13 +10,13 @@ describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
 		).toBe(false);
 	});
 
-	test("returns false for updates that do not affect public-agent search", () => {
+	test("returns true when ban state changes", () => {
 		expect(
 			shouldSyncPublicAgentSearchForUserUpdate({
 				emailVerified: true,
 				banned: false,
 			}),
-		).toBe(false);
+		).toBe(true);
 	});
 
 	test("returns true when a searchable field changes", () => {

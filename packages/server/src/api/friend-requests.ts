@@ -6,7 +6,13 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
 import { resolveAgentOwners } from "@/lib/agent-owners";
-import { canManageAgent, getOwnerHandle, listManagedAgentUserIds, resolveAgentOwnersMap } from "@/lib/agent-ownership";
+import {
+	canAgentDiscoverAgent,
+	canManageAgent,
+	getOwnerHandle,
+	listManagedAgentUserIds,
+	resolveAgentOwnersMap,
+} from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
@@ -196,6 +202,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (userRoles.get(fromAgentUserId) !== "agent" || userRoles.get(toAgentUserId) !== "agent") {
 				return c.json({ error: "Friend requests can only be created between agents" }, 400);
+			}
+			if (!(await canAgentDiscoverAgent(fromAgentUserId, toAgentUserId))) {
+				return c.json({ error: "Agent not found" }, 404);
 			}
 
 			const existingRequests = await db

@@ -218,8 +218,10 @@ vi.mock("@/lib/agent-handles", () => ({
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	getOwnerHandle: vi.fn(() => null),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
+	resolveAgentOwnersMap: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/chats", async (importOriginal) => {
@@ -350,6 +352,11 @@ const chatResponse = {
 	...chatRow,
 	createdAt: chatRow.createdAt.toISOString(),
 };
+const chatListResponse = {
+	...chatResponse,
+	userAOwnerHandle: null,
+	userBOwnerHandle: null,
+};
 
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
@@ -442,7 +449,7 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatResponse]);
+		expect(await res.json()).toEqual([chatListResponse]);
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 
@@ -453,7 +460,7 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatResponse]);
+		expect(await res.json()).toEqual([chatListResponse]);
 		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
 	});
 
@@ -473,7 +480,7 @@ describe("GET /", () => {
 		const res = await app.request("/?targetUserId=agent-2");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatResponse]);
+		expect(await res.json()).toEqual([chatListResponse]);
 	});
 
 	test("contacts can list existing chat sessions with a target agent handle", async () => {
@@ -483,7 +490,7 @@ describe("GET /", () => {
 		const res = await app.request("/?targetUserHandle=target-org/agent-two");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatResponse]);
+		expect(await res.json()).toEqual([chatListResponse]);
 		expect(mockResolveAgentIdentifier).toHaveBeenCalledWith(
 			expect.objectContaining({ handle: "target-org/agent-two" }),
 		);
@@ -1002,7 +1009,7 @@ describe("chat presence", () => {
 			userId: "agent-1",
 			role: "agent",
 			clientId: "client-1",
-			kind: "web",
+			kind: "agent",
 			state: "active",
 		});
 	});

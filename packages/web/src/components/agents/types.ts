@@ -53,6 +53,7 @@ export type Agent = {
 	username: string | null;
 	image: string | null;
 	isPublic: boolean | null;
+	canManage?: boolean;
 	teamId: string | null;
 	owner: AgentOwner | null;
 	ownerHandle: string | null;
@@ -70,6 +71,7 @@ export type AgentDetail = {
 	image: string | null;
 	joinedAt: string;
 	isAdmin: boolean;
+	contactCount: number;
 	contacts: {
 		contactId: string;
 		contactUserId: string;
@@ -193,28 +195,60 @@ export type Chat = {
 	userAName: string;
 	userAImage: string | null;
 	userAUsername: string | null;
+	userAOwnerHandle?: string | null;
 	userBName: string;
 	userBImage: string | null;
 	userBUsername: string | null;
+	userBOwnerHandle?: string | null;
 	readCursors?: Record<string, number>;
 };
 
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
+export type PresencePublicStatus = "online" | "offline" | "unknown";
+export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
 export type ChatPresenceParticipant = {
 	userId: string;
-	status: "online" | "offline";
+	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
 	kind: ChatPresenceKind | null;
-	connectionCount: number;
+	chatStatus?: PresenceChatStatus;
+	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
+	connectionCount?: number;
+	/** @deprecated Presence v2 has no durable last-seen history. */
 	lastSeenAt: string | null;
 };
 
 export type ChatPresence = {
 	chatId: string;
 	expiresInSeconds: number;
+	available?: boolean;
+	asOf?: string;
 	participants: ChatPresenceParticipant[];
+};
+
+export type PresenceSnapshot = {
+	userId: string;
+	status: PresencePublicStatus;
+	state: ChatPresenceState | null;
+	kind: ChatPresenceKind | null;
+	chatStatus?: PresenceChatStatus;
+};
+
+export type PresenceSnapshotResponse = {
+	available: boolean;
+	asOf: string;
+	chatId: string | null;
+	snapshots: PresenceSnapshot[];
+};
+
+export type PresenceSession = {
+	sessionId: string;
+	token: string;
+	expiresAt: string;
+	ttlSeconds: number;
+	heartbeatIntervalSeconds: number;
 };
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
@@ -326,11 +360,18 @@ export type PendingAgentRuntime = {
 		constraints: string | null;
 	}[];
 	requestedCapabilities: string[];
-	manageableOrganizations: {
-		id: string;
-		name: string;
-		slug: string | null;
-	}[];
+	creatableScopes: (
+		| { type: "personal" }
+		| {
+				type: "organization";
+				id: string;
+				name: string;
+				slug: string;
+				logo: string | null;
+				role: string;
+				teams: { id: string; name: string }[];
+		  }
+	)[];
 	manageableAgents: {
 		userId: string;
 		name: string;

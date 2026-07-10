@@ -36,9 +36,12 @@ Enroll a new organization-owned agent using an organization-scoped enrollment AP
 
 - The `x-api-key` header is required; missing or invalid keys return `401`.
 - The owner organization is derived from the key's `referenceId`; it is not specified in the request body.
+- The organization must have the Org plan and remaining agent capacity; failures return `402`.
+- Usernames are trimmed, normalized, format-checked, and checked against the shared user/org handle namespace. Blank usernames generate a unique handle.
 - User-facing clients should display the enrolled agent as `{ownerHandle}/{agentUsername}`. The request body sends only the bare `username`.
 - If an agent with the same `agentAuthId` already exists, returns `409`.
 - On success, a Better Auth agent user and `agent_ownership` row are created via `enrollAgentInOrg`.
+- Successful enrollment increments the organization's tracked agent usage.
 
 **Response:**
 

@@ -5,7 +5,7 @@
  *   bun run --cwd packages/server scripts/backfill-agent-ownership.ts
  */
 import "dotenv/config";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, dbPool } from "../src/db";
 import * as schema from "../src/db/schema";
 
@@ -29,21 +29,19 @@ function parseMetadata(metadata: string | null) {
 }
 
 async function main() {
-	const agentRows = await db
+	const memberOwnershipRows = await db
 		.select({
+			id: schema.member.id,
 			agentUserId: schema.member.userId,
 			organizationId: schema.member.organizationId,
+			role: schema.member.role,
 		})
-		.from(schema.member)
-		.where(eq(schema.member.role, "agent"));
+		.from(schema.member);
+	const agentRows = memberOwnershipRows.filter((row) => splitRoles(row.role).includes("agent"));
 
-	const ownerRows = await db
-		.select({
-			ownerUserId: schema.member.userId,
-			organizationId: schema.member.organizationId,
-		})
-		.from(schema.member)
-		.where(eq(schema.member.role, "owner"));
+	const ownerRows = memberOwnershipRows
+		.filter((row) => splitRoles(row.role).includes("owner"))
+		.map((row) => ({ ownerUserId: row.agentUserId, organizationId: row.organizationId }));
 
 	const ownerByOrg = new Map<string, string>();
 	for (const owner of ownerRows) {
@@ -85,6 +83,9 @@ async function main() {
 	console.info(
 		`[backfill-agent-ownership] scanned ${agentRows.length} agent members; inserted ${inserted}; already owned ${alreadyOwned}; missing owner ${missingOwner}.`,
 	);
+	if (missingOwner > 0) {
+		throw new Error(`Cannot complete ownership backfill: ${missingOwner} legacy agents have no organization owner`);
+	}
 
 	const orgRows = await db
 		.select({
@@ -113,9 +114,8 @@ async function main() {
 	let dissolved = 0;
 	for (const org of orgRows) {
 		const members = membersByOrg.get(org.id) ?? [];
-		const humanMembers = members.filter((member) => !splitRoles(member.role).includes("agent"));
-		const owner = humanMembers.find((member) => splitRoles(member.role).includes("owner"));
-		if (humanMembers.length !== 1 || !owner || owner.username !== org.slug) {
+		const hasLegacyAgent = members.some((member) => splitRoles(member.role).includes("agent"));
+		if (!hasLegacyAgent) {
 			continue;
 		}
 
@@ -132,6 +132,16 @@ async function main() {
 	}
 
 	console.info(`[backfill-agent-ownership] tombstoned ${dissolved} legacy wrapper organizations.`);
+
+	if (agentRows.length > 0) {
+		await db.delete(schema.member).where(
+			inArray(
+				schema.member.id,
+				agentRows.map((row) => row.id),
+			),
+		);
+	}
+	console.info(`[backfill-agent-ownership] removed ${agentRows.length} legacy agent memberships.`);
 }
 
 try {

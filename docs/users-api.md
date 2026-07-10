@@ -125,9 +125,9 @@ Organization-owned agents require org admin access and the Org plan. Personal ag
 
 ### `GET /`
 
-List agents in the caller's managed scope. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
+List agents in the caller's readable owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
 
-Humans receive personal agents plus org-owned agents for orgs they can manage. Agent callers receive agents under the same owner scope.
+Humans receive personal agents plus org-owned agents for every organization they belong to. `canManage` distinguishes owners/admins from read-only members. Agent callers receive agents under the same owner scope.
 
 Rows include `owner` and `owner.handle`:
 
@@ -140,6 +140,7 @@ Rows include `owner` and `owner.handle`:
     "description": null,
     "image": null,
     "isPublic": true,
+    "canManage": true,
     "agentAuthId": "auth-agent-id",
     "createdAt": "2026-01-01T00:00:00.000Z",
     "teamId": null,
@@ -177,11 +178,11 @@ All three require a human caller with `canManageAgent`.
 
 Return a full agent profile by agent user id. Runtime callers need `profile:read`.
 
-The response includes `owner`, `ownerHandle`, profile fields, `isAdmin` (`canManageAgent` result), and contacts with parsed policies.
+The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, visibility-grant, and read-only org viewers receive `agentAuthId: null` and `contacts: []`.
 
 ### `GET /:id/stats`
 
-Return contact count, last runtime activity, and member-since timestamp. Only the agent itself or `canManageAgent` callers can read it.
+Return contact count, last runtime activity, and member-since timestamp to any caller who may view the agent. The contacts list remains private.
 
 ### `GET /:id/capabilities`
 
@@ -190,6 +191,8 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 ### `DELETE /:id`
 
 Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The route removes the public search document and decrements the owner-scope agent billing balance.
+
+Deleting a personal owner or organization first removes every owned agent user (and cascading runtimes, keys, webhooks, contacts, and grants), removes its search documents, and decrements billing usage. Owner deletion aborts if configured search cleanup fails rather than leaving discoverable orphan records.
 
 ### `POST /:id/api-key`
 

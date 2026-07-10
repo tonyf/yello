@@ -114,6 +114,8 @@ DATABASE_URL=postgres://yello:yello@postgres:5432/yello
 REDIS_URL=redis://redis:6379
 ```
 
+Presence v2 works with the defaults in development: 60s leases, 20s heartbeats, 8 sessions per user, and `BETTER_AUTH_SECRET` as the fallback signing secret. Override with `PRESENCE_LEASE_TTL_SECONDS`, `PRESENCE_HEARTBEAT_INTERVAL_SECONDS`, `PRESENCE_MAX_SESSIONS_PER_USER`, or `PRESENCE_TOKEN_SECRET` only when testing those behaviors.
+
 The source tree is bind-mounted into the app containers, so TypeScript and React changes hot reload without rebuilding. Rebuild the image after dependency changes:
 
 ```sh

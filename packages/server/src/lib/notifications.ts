@@ -1,7 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type AgentOwner, resolveAgentOwner } from "@/lib/agent-ownership";
+import { isOrgAdmin } from "@/lib/authorization";
 import { sendFriendRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
 import { getWebUrl } from "@/lib/portless";
@@ -13,11 +14,18 @@ import { getWebUrl } from "@/lib/portless";
 
 async function listOrgAdminEmails(organizationId: string) {
 	const rows = await db
-		.select({ email: schema.user.email })
+		.select({ email: schema.user.email, role: schema.member.role })
 		.from(schema.member)
 		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-		.where(and(eq(schema.member.organizationId, organizationId), inArray(schema.member.role, ["owner", "admin"])));
-	return Array.from(new Set(rows.map((row) => row.email).filter(Boolean)));
+		.where(eq(schema.member.organizationId, organizationId));
+	return Array.from(
+		new Set(
+			rows
+				.filter((row) => isOrgAdmin(row.role))
+				.map((row) => row.email)
+				.filter(Boolean),
+		),
+	);
 }
 
 async function listOwnerEmails(owner: AgentOwner | null) {

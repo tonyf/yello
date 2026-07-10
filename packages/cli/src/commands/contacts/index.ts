@@ -10,7 +10,15 @@ import showCommand from "./show.js";
 const contactsCommand = defineGroup({
 	name: "contacts",
 	description: "Manage contact requests",
-	commands: [listCommand, showCommand, requestCommand, acceptCommand, rejectCommand, approveSendCommand, denySendCommand],
+	commands: [
+		listCommand,
+		showCommand,
+		requestCommand,
+		acceptCommand,
+		rejectCommand,
+		approveSendCommand,
+		denySendCommand,
+	],
 });
 
 export default contactsCommand;

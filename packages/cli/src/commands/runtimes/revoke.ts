@@ -26,7 +26,11 @@ const revokeCommand = defineCommand({
 				if (!confirmed) {
 					if (flags.json) {
 						printJson(
-							jsonDocument("runtimes.revoke", { runtimeLinkId, revoked: false, cancelled: true }, runtimeMeta(runtime)),
+							jsonDocument(
+								"runtimes.revoke",
+								{ runtimeLinkId, revoked: false, cancelled: true },
+								runtimeMeta(runtime),
+							),
 						);
 						return;
 					}

@@ -27,7 +27,8 @@ const API_BODY_LIMIT_BYTES = 256 * 1024;
 // The web app talks to its own origin and reads chat streams from S2 directly.
 function cspConnectSources() {
 	const sources = ["'self'"];
-	const basinEndpoint = process.env.S2_BASIN_ENDPOINT ?? (process.env.S2_BASIN ? `https://${process.env.S2_BASIN}.b.s2.dev` : null);
+	const basinEndpoint =
+		process.env.S2_BASIN_ENDPOINT ?? (process.env.S2_BASIN ? `https://${process.env.S2_BASIN}.b.s2.dev` : null);
 	if (basinEndpoint) {
 		try {
 			sources.push(new URL(basinEndpoint).origin);

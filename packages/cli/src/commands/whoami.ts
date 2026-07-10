@@ -15,10 +15,7 @@ const whoamiCommand = defineCommand({
 			const runtime = await requireAuthenticatedRuntime();
 
 			if (flags.json) {
-				const organization =
-					runtime.agentOrganization ??
-					runtime.api.humanSession?.activeOrganization ??
-					null;
+				const organization = runtime.agentOrganization ?? runtime.api.humanSession?.activeOrganization ?? null;
 				printJson(
 					jsonDocument(
 						"whoami",

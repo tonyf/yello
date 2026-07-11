@@ -117,13 +117,13 @@ unsupervised. Taste covers UI/UX, code quality, API design, and copy.
 | **opus-4.8** | 4   | 7            | 8     |
 | **fable-5** | 2    | 9            | 9     |
 
-(sol's taste is unmeasured — calibrate after real use on user-facing work. gpt-5.5 is retired: luna at medium effort matches 5.5-xhigh output at a fraction of the wall time, so there is no task small enough to justify going below luna-medium.)
+(sol's taste is unmeasured — calibrate after real use on user-facing work. gpt-5.5 is retired: on GDPval-AA v2, luna's cheap effort points already beat 5.5's most expensive ones, so there is no task small enough to justify going below luna-medium. gpt-5.6-terra also exists but is dominated — same ~1595 Elo ceiling as luna at ~3x the cost; never pick it.)
 
 How to apply:
 - These are defaults, not limits. You have standing permission to override them: if a cheaper model's output doesn't meet the bar, rerun or redo the work with a smarter model without asking. Judge the output, not the price tag. Escalating costs less than shipping mediocre work. 
 - Cost is a tie-breaker only; when axes conflict for anything that ships, intelligence > taste › cost. 
 - Bulk/mechanical work (clear-spec implementation, data analysis, migrations): gpt-5.6-luna at medium - it's effectively free and fast.
-- Highly complex codex dispatches (gnarly cross-cutting refactors, deep root-cause hunts, algorithmic work): gpt-5.6-sol — sparingly; it's the next-gen model, not the workhorse. Ladder: luna-medium → luna-high/xhigh → sol.
+- Highly complex codex dispatches (gnarly cross-cutting refactors, deep root-cause hunts, algorithmic work): gpt-5.6-sol — sparingly; it's the next-gen model, not the workhorse. Ladder: luna-medium → luna-high → sol. Skip luna-xhigh for ceiling-bound problems: luna saturates ~1595 Elo (GDPval-AA v2) right where sol's curve keeps climbing (to ~1755 at ~$800/task) — if luna-high isn't cutting it, more luna effort buys a plateau; jump to sol. Treat sol as a strong collaborator, not an oracle: cross-vendor benchmark deltas are gamed, sol's output gets the same review/verify pass as anyone's, and the premium model keeps final judgment.
 - Anything user-facing (UI, copy, API design) needs taste ≥ 7. 
 - Reviews of plans/implementations: fable-5 or opus-4.8, optionally luna as an extra independent perspective.
 - Never use Haiku.

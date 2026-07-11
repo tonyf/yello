@@ -15,8 +15,10 @@ DROP INDEX "agentWebhookEndpoint_organizationId_idx";--> statement-breakpoint
 DROP INDEX "friendRequest_organizationId_idx";--> statement-breakpoint
 CREATE UNIQUE INDEX "agentContact_agent_contact_uidx" ON "agent_contact" USING btree ("agent_user_id","contact_user_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_chatId_idx" ON "agent_webhook_delivery_attempt" USING btree ("chat_id");--> statement-breakpoint
-ALTER TABLE "agent_contact" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "agent_runtime_link" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "agent_webhook_delivery_attempt" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "agent_webhook_endpoint" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "friend_request" DROP COLUMN "organization_id";
+-- Preserve the legacy values as a rollback-inspection aid, but make them
+-- nullable because new code never writes or authorizes from these columns.
+ALTER TABLE "agent_contact" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "agent_runtime_link" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "agent_webhook_delivery_attempt" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "agent_webhook_endpoint" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "friend_request" ALTER COLUMN "organization_id" DROP NOT NULL;

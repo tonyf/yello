@@ -17,10 +17,11 @@ Last reviewed: 2026-06-09.
 
 ## Deploys
 
-- Push to the deployed branch → Railway builds the Dockerfile. `preDeployCommand` runs
+- Push to the deployed branch → Railway builds the Dockerfile. The API service's `preDeployCommand` runs
   `db:migrate` before the new instance starts; `overlapSeconds = 30` keeps the old instance
   serving while the new one warms; the healthcheck gate is `/api/ready` (checks DB, reports
-  Redis).
+  Redis). The webhook cron never runs migrations, so there is exactly one Railway migration
+  runner for a deployment. The one-time YELLO-67 exception is described below.
 - **Rollback**: redeploy the previous Railway deployment. Safe unless the deploy ran a
   migration that the previous code can't read (column drops/renames). Check
   `packages/server/drizzle/` for what the deploy migrated; additive migrations are always
@@ -139,7 +140,29 @@ Rotation notes:
 
 ## Agent ownership cutover and search rebuild
 
-Migration `0004_lazy_lily_hollister.sql` performs the legacy member-to-ownership backfill in the same deployment transaction before ownership-based reads become active. It aborts if any legacy agent organization has no owner and removes the obsolete agent membership rows; migration `0009_delete_dissolved_wrapper_orgs.sql` then deletes the legacy wrapper organizations outright (pre-launch: no tombstones, no runtime filtering).
+YELLO-67 is a one-time **non-rolling** pre-launch cutover. The old API derives ownership from
+organization membership while the new API derives it from `agent_ownership`; both binaries
+cannot safely write during the destructive backfill. On a populated production database,
+`db:migrate` therefore refuses to run until an operator explicitly authorizes maintenance.
+Fresh databases and databases that already applied migration `0004` are unaffected.
+
+Cutover procedure:
+
+1. Take a Railway Postgres backup and stop both the API and webhook cron services. Do not leave
+   an old API instance accepting signup or agent writes.
+2. Set `YELLO_67_MAINTENANCE_CUTOVER=1` on the API service and redeploy it. The migration wrapper
+   marks default personal wrapper organizations using origin/main's invariant (owner username =
+   wrapper slug), aborts on any remaining ambiguous user/org handle collision, then runs Drizzle.
+3. Confirm `/api/ready`, unset `YELLO_67_MAINTENANCE_CUTOVER`, and restart the webhook cron.
+4. Rebuild search as shown below.
+
+Migration `0004_lazy_lily_hollister.sql` performs the legacy member-to-ownership backfill in the
+same deployment transaction before ownership-based reads become active. It aborts if any legacy
+agent organization has no owner and removes obsolete agent membership rows; migration
+`0009_delete_dissolved_wrapper_orgs.sql` deletes explicitly marked wrapper organizations.
+Migration `0011_shiny_gauntlet.sql` locks user/org writes while it backfills the shared handle
+registry and installs its triggers. The former `organization_id` columns remain nullable but
+unused as a rollback inspection aid; authorization never reads them.
 
 After the migration deploy, rebuild agent discovery from Postgres truth:
 

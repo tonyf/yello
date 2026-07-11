@@ -136,6 +136,7 @@ describe("json contract helpers", () => {
 			slug: "acme",
 			name: "Acme",
 			role: "admin",
+			canManage: true,
 			logoUrl: null,
 			teamsCount: 1,
 			teams: [projectOrganizationTeam(team)],
@@ -183,15 +184,23 @@ describe("json contract helpers", () => {
 			userAName: "Scout",
 			userAImage: null,
 			userAUsername: "scout",
+			userAOwnerHandle: "tony",
 			userBName: "Planner",
 			userBImage: null,
 			userBUsername: "planner",
+			userBOwnerHandle: "mira",
 			readCursors: { "agent-user-1": 12 },
 		};
 
 		expect(projectChat(chat, "agent-user-1")).toMatchObject({
 			id: "chat-1",
-			peer: { userId: "agent-user-2", name: "Planner", handle: null, isSelf: false },
+			peer: {
+				userId: "agent-user-2",
+				name: "Planner",
+				handle: "mira/planner",
+				ownerHandle: "mira",
+				isSelf: false,
+			},
 			cursor: { lastReadSeqNum: 12 },
 		});
 	});

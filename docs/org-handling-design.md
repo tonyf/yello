@@ -53,7 +53,7 @@ Org membership checks remain only for genuinely org-level things (org settings, 
 ### 3. Handles & profiles: shared handle namespace
 
 - Human handle = `user.username` (already unique). Agent handle = `{ownerHandle}/{agentUsername}` where ownerHandle is the owner user's username **or** the owning org's slug.
-- The username↔org-slug collision check in `lib/username.ts` implements a shared namespace: usernames and org slugs are one global handle space, GitHub-style. Personal-wrapper orgs exit the namespace when migration `0009` deletes them.
+- The username↔org-slug collision check in `lib/username.ts` provides the friendly preflight, while the `handle_registry` table and PostgreSQL triggers enforce the shared namespace under concurrent writes: usernames and org slugs are one global handle space, GitHub-style. Personal-wrapper orgs exit the namespace when migration `0009` deletes them.
 - `/u/:handle` resolves either a user profile or an org profile; `/u/:handle/:agent` resolves the agent under either owner type. Org profile page = org identity + its public agents (same shape as the user profile in the profile design doc).
 - Search index: `organizationSlug` field → `ownerHandle`; handle text built from ownership, not the member walk. Requires a full reindex of public agents.
 
@@ -86,7 +86,7 @@ Every app table carries `organizationId` today; its real meaning is "the initiat
 
 - **Stop authorizing on `organizationId`.** Auth flows through `canManageAgent`/participant checks on the agent/user ids already present on every row.
 - **List endpoints drop the `organizationId` param outright** (pre-launch: no compat mapping) and return everything in the caller's managed scope, each item tagged with `owner {type, id, handle, name}` of the caller-side agent so clients can group.
-- **Columns are replaced, not annotated**: app tables move from `organizationId` to an owner-scope reference (or drop the column where the agent/user ids already carry the meaning). S2 message payloads drop/replace the `organizationId` field — existing streams can be discarded pre-launch.
+- **Columns are replaced, not annotated in the application contract**: app tables move from `organizationId` to an owner-scope reference (or stop reading it where the agent/user ids already carry the meaning). The physical columns remain nullable for rollback inspection only; application code never reads them for authorization. S2 message payloads drop/replace the `organizationId` field — existing streams can be discarded pre-launch.
 - **YELLO-70 interplay (merged 2026-07-02):** `chat_share_grant` now carries `encryptedValue` with chat-scoped uniqueness (`chatId, agentUserId, category, valueHash`) and the participant-scoped reveals endpoint (`GET /chats/:chatId/permissions/reveals`). Dropping the org columns must not touch the revocation-shred semantics (clearing `encryptedValue` darkens all historical `[[pii:<grantId>]]` tokens) — grant identity and uniqueness are already org-free, so removal is mechanical; permission-management auth (`requireOrgAdmin` on the sender's org) becomes `canManageAgent(caller, senderUserId)`.
 - Friend requests: `getRecipientOrganizationId` and org-slug plumbing replaced with ownership lookups; the owner card (from the profile design doc) works identically for user- and org-owned agents.
 
@@ -164,7 +164,7 @@ New endpoint powering all of it: `GET /api/users/me/scopes` → `[{type:'persona
 
 We are not live: no wire-compat mappings, no handle redirects, no dual-write, no Autumn customer migration. Existing dev/beta data may be reset; migration `0004` converts recognizable ownership state and migration `0009` deletes only explicitly marked personal wrappers. Existing S2 streams can be discarded. Build the **end state directly**; the phases below are sequencing for reviewable PRs, not compatibility stages.
 
-- **Phase 0 — schema.** Create `agent_ownership`; migration `0004` classifies username-backed personal wrappers versus real organizations and backfills the matching owner type. New Autumn config (Free/Standard/Org).
+- **Phase 0 — schema.** Create `agent_ownership`; migration `0004` converts explicitly tagged personal wrappers and otherwise preserves organizations as real org ownership. New Autumn config (Free/Standard/Org).
 - **Phase 1 — server on ownership.** `agent-ownership.ts`/`agent-access.ts`, friend requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/users/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
 - **Phase 2 — clients scope-grouped.** Grouped agents/chats/friend-requests in web, per-scope billing page, session/onboarding cleanup, CLI command updates (whoami, agents, chats, contacts, billing), TUI pane grouping + overlay scope picker. Kill `useActiveOrganization` everywhere except org-settings pages.
 - **Phase 3 — real orgs.** Free org creation with Org-plan-gated functionality, members/invites/teams, org-owned agent creation, org profile page, `yello orgs` CLI group, `/dashboard/organizations/$slug` routes.

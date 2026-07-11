@@ -103,6 +103,8 @@ type AuthHookContext = {
 
 const USERNAME_FORMAT_MESSAGE =
 	"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
+const ORGANIZATION_SLUG_FORMAT_MESSAGE =
+	"Organization slug must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
 /**
@@ -122,6 +124,29 @@ async function validateNewUsername(rawUsername: unknown): Promise<string> {
 	}
 
 	return username;
+}
+
+async function validateOrganizationSlug(rawSlug: unknown, currentOrganizationId?: string): Promise<string> {
+	const slug = normalizeUsername(String(rawSlug ?? ""));
+	if (!slug || !isValidUsername(slug)) {
+		throw new APIError("BAD_REQUEST", { message: ORGANIZATION_SLUG_FORMAT_MESSAGE });
+	}
+
+	if (currentOrganizationId) {
+		const [currentOrganization] = await db
+			.select({ slug: schema.organization.slug })
+			.from(schema.organization)
+			.where(eq(schema.organization.id, currentOrganizationId))
+			.limit(1);
+		if (currentOrganization?.slug === slug) {
+			return slug;
+		}
+	}
+
+	if (!(await isUsernameAvailable(slug))) {
+		throw new APIError("BAD_REQUEST", { message: "Organization slug is already taken" });
+	}
+	return slug;
 }
 
 function getSignupInviteReservation(context: object | null | undefined) {
@@ -708,16 +733,12 @@ export const auth = betterAuth({
 			},
 			organizationHooks: {
 				beforeCreateOrganization: async ({ organization }) => {
-					const slug = normalizeUsername(String(organization.slug ?? ""));
-					if (!slug || !isValidUsername(slug)) {
-						throw new APIError("BAD_REQUEST", {
-							message:
-								"Organization slug must be 3-32 characters and contain only lowercase letters, numbers, and hyphens",
-						});
-					}
-					if (!(await isUsernameAvailable(slug))) {
-						throw new APIError("BAD_REQUEST", { message: "Organization slug is already taken" });
-					}
+					const slug = await validateOrganizationSlug(organization.slug);
+					return { data: { ...organization, slug } };
+				},
+				beforeUpdateOrganization: async ({ organization, member }) => {
+					if (organization.slug === undefined) return;
+					const slug = await validateOrganizationSlug(organization.slug, member.organizationId);
 					return { data: { ...organization, slug } };
 				},
 				afterCreateOrganization: async ({ organization }) => {

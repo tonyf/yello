@@ -168,15 +168,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Cannot create a chat with yourself" }, 400);
 		}
 
+		const callerIsParticipant = caller.id === userAId || caller.id === userBId;
 		const ownerAccess =
-			caller.role !== "agent"
+			!callerIsParticipant && caller.role !== "agent"
 				? await getAgentOwnerAccessForTargets(caller.id, [userAId, userBId])
 				: { manageable: new Set<string>() };
 		const callerOwnsParticipant =
-			caller.id === userAId ||
-			caller.id === userBId ||
-			ownerAccess.manageable.has(userAId) ||
-			ownerAccess.manageable.has(userBId);
+			callerIsParticipant || ownerAccess.manageable.has(userAId) || ownerAccess.manageable.has(userBId);
 		if (!callerOwnsParticipant) {
 			return c.json({ error: "You can only create chats for yourself or agents you manage" }, 403);
 		}

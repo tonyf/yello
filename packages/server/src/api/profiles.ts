@@ -1,10 +1,11 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, count, eq, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
+import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import { type AgentOwner, getOwnerHandle } from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
@@ -183,20 +184,13 @@ function activityBucket(lastActiveAt: Date | null) {
 }
 
 async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
-	const [[contactCount], [activity]] = await Promise.all([
+	const [[contactCount], lastUsedAt] = await Promise.all([
 		db.select({ count: count() }).from(schema.agentContact).where(eq(schema.agentContact.agentUserId, agentUserId)),
-		db
-			.select({ lastUsedAt: schema.agent.lastUsedAt })
-			.from(schema.agent)
-			// Exclude never-used runtime rows: NULL sorts first under DESC and
-			// would shadow the agent's real most-recent activity.
-			.where(and(eq(schema.agent.userId, agentUserId), isNotNull(schema.agent.lastUsedAt)))
-			.orderBy(desc(schema.agent.lastUsedAt))
-			.limit(1),
+		getLatestAgentLastUsedAt(agentUserId),
 	]);
 
 	return {
-		activity: activityBucket(activity?.lastUsedAt ?? null),
+		activity: activityBucket(lastUsedAt),
 		contactCount: contactCount?.count ?? 0,
 		memberSince,
 	};

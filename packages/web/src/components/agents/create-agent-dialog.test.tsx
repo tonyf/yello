@@ -49,7 +49,36 @@ const scopes: Scope[] = [
 	},
 ];
 
+const unmanagedOrganization: Scope = {
+	type: "organization",
+	id: "org-2",
+	slug: "other",
+	name: "Other",
+	logo: null,
+	role: "member",
+	canManage: false,
+	teams: [],
+};
+
 describe("CreateAgentDialog", () => {
+	test("does not offer organizations the user cannot manage", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(
+			<CreateAgentDialog
+				open
+				onOpenChange={vi.fn()}
+				scopes={[...scopes, unmanagedOrganization]}
+				userHandle="tony"
+			/>,
+		);
+
+		await user.click(screen.getByRole("combobox", { name: "Scope" }));
+
+		expect(screen.getByRole("option", { name: "Acme — @acme" })).toBeVisible();
+		expect(screen.queryByRole("option", { name: "Other — @other" })).not.toBeInTheDocument();
+	});
+
 	test("shows a billing toast with org settings navigation on org-owned 402", async () => {
 		const error = Object.assign(new Error("This organization needs the Org plan"), { status: 402 });
 		createAgentMock.mockRejectedValue(error);

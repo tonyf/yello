@@ -205,6 +205,23 @@ export async function isUsernameAvailable(username: string): Promise<boolean> {
 	return !existingOrganization;
 }
 
+/** Whether PostgreSQL rejected a user/org write at the shared handle registry boundary. */
+export function isHandleRegistryConflict(error: unknown): boolean {
+	let current = error;
+	for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
+		const candidate = current as { cause?: unknown; code?: unknown; constraint?: unknown; message?: unknown };
+		if (
+			candidate.code === "23505" &&
+			(candidate.constraint === "handle_registry_pkey" ||
+				(typeof candidate.message === "string" && candidate.message.includes("handle_registry_pkey")))
+		) {
+			return true;
+		}
+		current = candidate.cause;
+	}
+	return false;
+}
+
 /**
  * Decides what a user-update payload is allowed to do with `username`.
  * Pure: availability is checked separately by the caller (see auth.ts hooks).

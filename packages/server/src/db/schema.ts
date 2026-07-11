@@ -25,6 +25,23 @@ export {
 // ---------------------------------------------------------------------------
 
 /**
+ * Database-enforced shared namespace for personal usernames and organization slugs.
+ * PostgreSQL triggers keep this registry synchronized with the Better Auth tables.
+ */
+export const handleRegistry = pgTable(
+	"handle_registry",
+	{
+		handle: text("handle").primaryKey(),
+		ownerType: text("owner_type").$type<"user" | "organization">().notNull(),
+		ownerId: text("owner_id").notNull(),
+	},
+	(table) => [
+		uniqueIndex("handleRegistry_owner_uidx").on(table.ownerType, table.ownerId),
+		check("handleRegistry_owner_type_check", sql`${table.ownerType} IN ('user', 'organization')`),
+	],
+);
+
+/**
  * Single source of truth for which personal user or organization owns an agent user.
  */
 export const agentOwnership = pgTable(
@@ -80,6 +97,9 @@ export const agentContact = pgTable(
 	"agent_contact",
 	{
 		id: text("id").primaryKey(),
+		// Rollback-inspection aid. Application code must not read or write this
+		// legacy scope column; authorization comes exclusively from agent_ownership.
+		legacyOrganizationId: text("organization_id"),
 		agentUserId: text("agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -100,6 +120,7 @@ export const agentRuntimeLink = pgTable(
 	"agent_runtime_link",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		yelloAgentUserId: text("yello_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -152,6 +173,7 @@ export const friendRequest = pgTable(
 	"friend_request",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		fromAgentUserId: text("from_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -180,6 +202,7 @@ export const chat = pgTable(
 	"chat",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		userAId: text("user_a_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -222,6 +245,7 @@ export const chatPolicy = pgTable(
 	"chat_policy",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -245,6 +269,7 @@ export const chatShareGrant = pgTable(
 	"chat_share_grant",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -279,6 +304,7 @@ export const chatPermissionRequest = pgTable(
 	"chat_permission_request",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -317,6 +343,7 @@ export const chatMessageRejection = pgTable(
 	"chat_message_rejection",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		chatId: text("chat_id")
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -345,6 +372,7 @@ export const agentWebhookEndpoint = pgTable(
 	"agent_webhook_endpoint",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		yelloAgentUserId: text("yello_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -367,6 +395,7 @@ export const agentWebhookDeliveryAttempt = pgTable(
 	"agent_webhook_delivery_attempt",
 	{
 		id: text("id").primaryKey(),
+		legacyOrganizationId: text("organization_id"),
 		endpointId: text("endpoint_id")
 			.notNull()
 			.references(() => agentWebhookEndpoint.id, { onDelete: "cascade" }),

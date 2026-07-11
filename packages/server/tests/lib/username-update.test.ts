@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 // username.ts imports @/db for availability checks; decideUsernameUpdate itself is pure.
 vi.mock("@/db", () => ({ db: {} }));
 
-import { decideUsernameUpdate, isValidUsername, normalizeUsername } from "@/lib/username";
+import { decideUsernameUpdate, isHandleRegistryConflict, isValidUsername, normalizeUsername } from "@/lib/username";
 
 describe("decideUsernameUpdate", () => {
 	test("passes through when the update does not touch username", () => {
@@ -62,5 +62,11 @@ describe("username normalization and format (shared create/update rules)", () =>
 		expect(isValidUsername("abc-")).toBe(false);
 		expect(isValidUsername("a".repeat(33))).toBe(false);
 		expect(isValidUsername("UPPER")).toBe(false);
+	});
+
+	test("recognizes nested shared-handle unique violations", () => {
+		expect(isHandleRegistryConflict({ cause: { code: "23505", constraint: "handle_registry_pkey" } })).toBe(true);
+		expect(isHandleRegistryConflict({ code: "23505", constraint: "user_username_unique" })).toBe(false);
+		expect(isHandleRegistryConflict(new Error("unrelated"))).toBe(false);
 	});
 });

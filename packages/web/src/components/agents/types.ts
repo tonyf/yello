@@ -370,6 +370,7 @@ export type PendingAgentRuntime = {
 				slug: string;
 				logo: string | null;
 				role: string;
+				canManage: boolean;
 				teams: { id: string; name: string }[];
 		  }
 	)[];

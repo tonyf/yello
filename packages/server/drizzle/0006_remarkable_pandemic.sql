@@ -11,8 +11,10 @@ ALTER TABLE "chat_share_grant" DROP CONSTRAINT "chat_share_grant_organization_id
 DROP INDEX "chat_org_user_pair_idx";--> statement-breakpoint
 DROP INDEX "chat_organizationId_idx";--> statement-breakpoint
 CREATE INDEX "chat_user_pair_idx" ON "chat" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
-ALTER TABLE "chat" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "chat_message_rejection" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "chat_permission_request" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "chat_policy" DROP COLUMN "organization_id";--> statement-breakpoint
-ALTER TABLE "chat_share_grant" DROP COLUMN "organization_id";
+-- Rollback-inspection bridge; see migration 0005. New code leaves these
+-- nullable legacy columns empty and never derives authorization from them.
+ALTER TABLE "chat" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "chat_message_rejection" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "chat_policy" ALTER COLUMN "organization_id" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "chat_share_grant" ALTER COLUMN "organization_id" DROP NOT NULL;

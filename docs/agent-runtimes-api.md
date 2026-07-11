@@ -63,11 +63,14 @@ Response includes `runtime`, `capabilities`, `requestedCapabilities`, and:
       "slug": "acme",
       "logo": null,
       "role": "member,admin",
+      "canManage": true,
       "teams": []
     }
   ]
 }
 ```
+
+Organization entries in `creatableScopes` are limited to owner/admin memberships and include the server-computed `canManage: true` fact.
 
 ### `POST /approve`
 

@@ -12,6 +12,7 @@ import {
 	assertAgentSearchMutationSucceeded,
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
+import { isHandleRegistryConflict } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { EnrollAgentBody } from "@/schemas/users";
 
@@ -78,6 +79,9 @@ const app = new Hono<{ Variables: AuthType }>().post(
 				return newAgentUserId;
 			});
 		} catch (error) {
+			if (isHandleRegistryConflict(error)) {
+				return c.json({ error: "Username is already taken" }, 409);
+			}
 			if (error instanceof AgentSearchMutationError) {
 				return c.json({ error: error.message }, 502);
 			}

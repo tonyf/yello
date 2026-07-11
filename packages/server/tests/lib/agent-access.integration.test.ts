@@ -110,14 +110,14 @@ describe("getAgentViewerAccessMap", () => {
 		});
 	});
 
-	test("lets ordinary members read org agents without managing them", async () => {
+	test("does not expose private org agents to ordinary members", async () => {
 		const access = await getAgentViewerAccessMap({ id: fixture.member.id, role: "user" }, [
 			{ userId: fixture.orgAgent.user.id, isPublic: false },
 		]);
 
 		expect(access.get(fixture.orgAgent.user.id)).toEqual({
 			canManage: false,
-			canView: true,
+			canView: false,
 			sharedWithViewerOrg: false,
 		});
 	});

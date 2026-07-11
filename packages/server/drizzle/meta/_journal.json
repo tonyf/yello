@@ -78,6 +78,13 @@
       "when": 1783720000000,
       "tag": "0010_atomic_owner_agent_cascade",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1783748514696,
+      "tag": "0011_shiny_gauntlet",
+      "breakpoints": true
     }
   ]
 }

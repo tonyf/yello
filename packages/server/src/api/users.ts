@@ -1,18 +1,19 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, count, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { aliasedTable, and, count, eq, inArray, isNull, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentViewerAccess, listViewerAudienceOrgIds } from "@/lib/agent-access";
+import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import {
 	type AgentOwner,
+	type AgentOwnershipRow,
 	canManageAgent,
 	getOwnerHandle,
 	getUserScopes,
 	listManagedAgentUserIds,
-	listReadableAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
 	resolveAgentOwnersMap,
@@ -32,7 +33,13 @@ import {
 	searchPublicAgents,
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
-import { generateUniqueUsername, isUsernameAvailable, isValidUsername, normalizeUsername } from "@/lib/username";
+import {
+	generateUniqueUsername,
+	isHandleRegistryConflict,
+	isUsernameAvailable,
+	isValidUsername,
+	normalizeUsername,
+} from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import {
@@ -47,11 +54,7 @@ import {
 	VisibilityGrantParam,
 } from "@/schemas/users";
 
-type AgentOwnershipRow = {
-	agentUserId: string;
-	ownerType: "user" | "organization";
-	ownerUserId: string | null;
-	ownerOrgId: string | null;
+type AgentOwnershipDetailsRow = AgentOwnershipRow & {
 	teamId: string | null;
 	createdAt: Date;
 };
@@ -103,7 +106,7 @@ function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "owne
 	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
 }
 
-async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipRow | null> {
+async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipDetailsRow | null> {
 	const [ownership] = await db
 		.select({
 			agentUserId: schema.agentOwnership.agentUserId,
@@ -405,6 +408,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return newAgentUserId;
 			});
 		} catch (error) {
+			if (isHandleRegistryConflict(error)) {
+				return c.json({ error: "Username is already taken" }, 409);
+			}
 			return publicAgentSearchSyncErrorResponse(c, error);
 		}
 
@@ -425,10 +431,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
-		const [agentUserIds, manageableAgentUserIds] =
-			user.role === "agent"
-				? [await listSameOwnerAgentUserIds(user.id), []]
-				: await Promise.all([listReadableAgentUserIds(user.id), listManagedAgentUserIds(user.id)]);
+		const manageableAgentUserIds = user.role === "agent" ? [] : await listManagedAgentUserIds(user.id);
+		const agentUserIds = user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : manageableAgentUserIds;
 		const manageableAgentSet = new Set(manageableAgentUserIds);
 		const rows = await listAgentUserRows(agentUserIds);
 		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
@@ -545,6 +549,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						}
 					});
 				} catch (error) {
+					if (isHandleRegistryConflict(error)) {
+						return c.json({ error: "Username is already taken" }, 409);
+					}
 					return publicAgentSearchSyncErrorResponse(c, error);
 				}
 			}
@@ -797,16 +804,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		let lastActiveAt: string | null = null;
 		if (targetUser.agentAuthId) {
-			const [agentRow] = await db
-				.select({ lastUsedAt: schema.agent.lastUsedAt })
-				.from(schema.agent)
-				// Exclude never-used runtime rows: NULL sorts first under DESC and
-				// would shadow the agent's real most-recent activity.
-				.where(and(eq(schema.agent.userId, agentUserId), isNotNull(schema.agent.lastUsedAt)))
-				.orderBy(desc(schema.agent.lastUsedAt))
-				.limit(1);
-			if (agentRow?.lastUsedAt) {
-				lastActiveAt = agentRow.lastUsedAt.toISOString();
+			const lastUsedAt = await getLatestAgentLastUsedAt(agentUserId);
+			if (lastUsedAt) {
+				lastActiveAt = lastUsedAt.toISOString();
 			}
 		}
 

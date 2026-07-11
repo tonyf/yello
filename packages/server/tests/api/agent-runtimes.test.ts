@@ -280,6 +280,28 @@ describe("agent runtimes API", () => {
 		expect(await res.json()).toMatchObject({ manageableAgents: [], creatableScopes: [{ type: "personal" }] });
 	});
 
+	test("pending excludes organization scopes the user cannot manage", async () => {
+		mockGetUserScopes.mockResolvedValue([
+			{ type: "personal" },
+			{
+				type: "organization",
+				id: "org-1",
+				name: "Acme",
+				slug: "acme",
+				logo: null,
+				role: "member",
+				canManage: false,
+				teams: [],
+			},
+		]);
+		pushDbResult([]);
+
+		const res = await app.request("/pending?authAgentId=auth-agent-1");
+
+		expect(res.status).toBe(200);
+		expect((await res.json()).creatableScopes).toEqual([{ type: "personal" }]);
+	});
+
 	test("current returns owner shape instead of organization", async () => {
 		currentAgentSession = { agent: { id: "auth-agent-1" } };
 		pushDbResult(

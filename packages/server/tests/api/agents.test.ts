@@ -176,6 +176,7 @@ const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>
 
 vi.mock("@/lib/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
+	isHandleRegistryConflict: () => false,
 	normalizeUsername: (value: string) =>
 		value
 			.trim()
@@ -929,6 +930,43 @@ describe("GET /", () => {
 		expect(body[0].name).toBe("Bot A");
 		expect(body[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
+	});
+
+	test("includes top-level ownerHandle for personal, organization, and unresolved owners", async () => {
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-personal", "agent-org", "agent-missing"]);
+		mockResolveAgentOwnersMap.mockResolvedValue({
+			"agent-personal": {
+				type: "user",
+				userId: "human-1",
+				name: "Human Admin",
+				username: "human-admin",
+				image: null,
+			},
+			"agent-org": {
+				type: "organization",
+				organizationId: "org-1",
+				name: "Acme",
+				slug: "acme",
+				logo: null,
+			},
+		});
+		pushDbResult([
+			{ userId: "agent-personal", name: "Personal Bot", username: "personal", isPublic: true },
+			{ userId: "agent-org", name: "Org Bot", username: "org", isPublic: true },
+			{ userId: "agent-missing", name: "Missing Bot", username: "missing", isPublic: true },
+		]);
+
+		const res = await app.request("/");
+		const body = await res.json();
+
+		expect(res.status).toBe(200);
+		expect(
+			body.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
+		).toEqual([
+			["agent-personal", "human-admin"],
+			["agent-org", "acme"],
+			["agent-missing", null],
+		]);
 	});
 
 	test("includes teamId for organization-owned agents", async () => {

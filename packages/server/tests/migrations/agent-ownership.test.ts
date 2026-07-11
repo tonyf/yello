@@ -20,6 +20,10 @@ async function applyThrough(pglite: PGlite, lastMigration: number) {
 		"0005_safe_lady_vermin.sql",
 		"0006_remarkable_pandemic.sql",
 		"0007_square_toad.sql",
+		"0008_large_brood.sql",
+		"0009_delete_dissolved_wrapper_orgs.sql",
+		"0010_atomic_owner_agent_cascade.sql",
+		"0011_shiny_gauntlet.sql",
 	];
 	for (const file of files.slice(0, lastMigration + 1)) {
 		await applyMigration(pglite, file);
@@ -68,7 +72,12 @@ describe("YELLO-67 ownership migrations", () => {
 		await insertUser(pglite, "alice-agent", "alice-agent", "agent");
 		await insertUser(pglite, "acme-owner", "jane");
 		await insertUser(pglite, "acme-agent", "acme-agent", "agent");
-		await insertOrganization(pglite, "wrapper", "alice");
+		await insertOrganization(
+			pglite,
+			"wrapper",
+			"alice",
+			'{"dissolved":true,"yelloMigration":"YELLO-67-personal-wrapper-v1"}',
+		);
 		await insertOrganization(pglite, "acme", "acme", "not-json");
 		await insertMember(pglite, "wrapper-owner", "wrapper", "alice", "member,owner");
 		await insertMember(pglite, "wrapper-collaborator", "wrapper", "collaborator", "member");
@@ -119,6 +128,34 @@ describe("YELLO-67 ownership migrations", () => {
 		expect((await pglite.query<{ id: string }>(`SELECT "id" FROM "organization" ORDER BY "id"`)).rows).toEqual([
 			{ id: "acme" },
 		]);
+	});
+
+	test("does not silently delete an unprepared user/org handle collision", async () => {
+		await applyThrough(pglite, 3);
+		await insertUser(pglite, "coincident-owner", "coincident");
+		await insertUser(pglite, "coincident-agent", "coincident-agent", "agent");
+		await insertOrganization(pglite, "coincident-org", "coincident");
+		await insertMember(pglite, "coincident-owner-member", "coincident-org", "coincident-owner", "owner");
+		await insertMember(pglite, "coincident-agent-member", "coincident-org", "coincident-agent", "agent");
+
+		await applyMigration(pglite, "0004_lazy_lily_hollister.sql");
+		await applyMigration(pglite, "0009_delete_dissolved_wrapper_orgs.sql");
+
+		expect(
+			(
+				await pglite.query<{ owner_type: string; owner_org_id: string | null }>(
+					`SELECT "owner_type", "owner_org_id" FROM "agent_ownership" WHERE "agent_user_id" = 'coincident-agent'`,
+				)
+			).rows,
+		).toEqual([{ owner_type: "organization", owner_org_id: "coincident-org" }]);
+		expect(
+			(await pglite.query<{ id: string }>(`SELECT "id" FROM "organization" WHERE "id" = 'coincident-org'`)).rows,
+		).toEqual([{ id: "coincident-org" }]);
+
+		await applyMigration(pglite, "0010_atomic_owner_agent_cascade.sql");
+		await expect(applyMigration(pglite, "0011_shiny_gauntlet.sql")).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
 	});
 
 	test("aborts when one legacy agent belongs to multiple organizations", async () => {
@@ -217,5 +254,81 @@ describe("YELLO-67 ownership migrations", () => {
 				`INSERT INTO "device_code" ("id", "device_code", "user_code", "user_id", "expires_at", "status") VALUES ('future-orphan', 'device-future', 'FUTURE', 'missing-user', now() + interval '1 hour', 'pending')`,
 			),
 		).rejects.toThrow(/device_code_user_id_user_id_fk/);
+	});
+
+	test("enforces one shared handle namespace across users and organizations", async () => {
+		await applyThrough(pglite, 11);
+		await insertUser(pglite, "shared-user", "shared");
+
+		await expect(insertOrganization(pglite, "shared-org", "shared")).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
+
+		await insertOrganization(pglite, "acme-org", "acme");
+		await expect(insertUser(pglite, "acme-user", "acme")).rejects.toThrow(/handle_registry_pkey|duplicate key/);
+
+		await pglite.query(`UPDATE "organization" SET "slug" = 'acme-new' WHERE "id" = 'acme-org'`);
+		await insertUser(pglite, "released-user", "acme");
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'shared-user'`);
+		await insertOrganization(pglite, "released-org", "shared");
+	});
+
+	test("allows exactly one concurrent claimant and rolls back failed renames", async () => {
+		await applyThrough(pglite, 11);
+
+		const claims = await Promise.allSettled([
+			insertUser(pglite, "concurrent-user", "contended"),
+			insertOrganization(pglite, "concurrent-org", "contended"),
+		]);
+		expect(claims.filter((claim) => claim.status === "fulfilled")).toHaveLength(1);
+		expect(claims.filter((claim) => claim.status === "rejected")).toHaveLength(1);
+
+		await insertUser(pglite, "rename-user", "original-handle");
+		await insertOrganization(pglite, "rename-org", "occupied-handle");
+		await expect(
+			pglite.query(`UPDATE "user" SET "username" = 'occupied-handle' WHERE "id" = 'rename-user'`),
+		).rejects.toThrow(/handle_registry_pkey|duplicate key/);
+		expect(
+			(await pglite.query<{ username: string }>(`SELECT "username" FROM "user" WHERE "id" = 'rename-user'`)).rows,
+		).toEqual([{ username: "original-handle" }]);
+		await expect(insertOrganization(pglite, "old-handle-org", "original-handle")).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
+	});
+
+	test("aborts handle-registry backfill when legacy user and organization handles collide", async () => {
+		await applyThrough(pglite, 10);
+		await insertUser(pglite, "collision-user", "collision");
+		await insertOrganization(pglite, "collision-org", "collision");
+
+		await expect(applyMigration(pglite, "0011_shiny_gauntlet.sql")).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
+	});
+
+	test("keeps legacy organization columns nullable for rollback inspection", async () => {
+		await applyThrough(pglite, 11);
+		const expectedTables = [
+			"agent_contact",
+			"agent_runtime_link",
+			"agent_webhook_delivery_attempt",
+			"agent_webhook_endpoint",
+			"chat",
+			"chat_message_rejection",
+			"chat_permission_request",
+			"chat_policy",
+			"chat_share_grant",
+			"friend_request",
+		];
+		const columns = await pglite.query<{ is_nullable: string; table_name: string }>(
+			`SELECT table_name, is_nullable
+			 FROM information_schema.columns
+			 WHERE column_name = 'organization_id' AND table_name = ANY($1::text[])
+			 ORDER BY table_name`,
+			[expectedTables],
+		);
+		expect(columns.rows).toEqual(
+			expectedTables.sort().map((tableName) => ({ table_name: tableName, is_nullable: "YES" })),
+		);
 	});
 });

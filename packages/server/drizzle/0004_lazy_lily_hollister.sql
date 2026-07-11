@@ -59,6 +59,7 @@ BEGIN
 		JOIN "user" owner_user ON owner_user."id" = m."user_id"
 		JOIN "organization" o ON o."id" = m."organization_id"
 		WHERE m."organization_id" = legacy_agent.organization_id
+			AND o."metadata" = '{"dissolved":true,"yelloMigration":"YELLO-67-personal-wrapper-v1"}'
 			AND 'owner' = ANY(string_to_array(replace(m."role", ' ', ''), ','))
 			AND owner_user."role" IS DISTINCT FROM 'agent'
 			AND owner_user."username" = o."slug"
@@ -95,22 +96,5 @@ BEGIN
 		);
 	END LOOP;
 END $$;--> statement-breakpoint
-UPDATE "organization" o
-SET "metadata" = '{"dissolved":true,"yelloMigration":"YELLO-67-personal-wrapper-v1"}'
-WHERE EXISTS (
-	SELECT 1
-	FROM "member" m
-	JOIN "user" u ON u."id" = m."user_id"
-	WHERE m."organization_id" = o."id" AND u."role" = 'agent'
-	)
-	AND EXISTS (
-		SELECT 1
-		FROM "member" owner_member
-		JOIN "user" owner_user ON owner_user."id" = owner_member."user_id"
-		WHERE owner_member."organization_id" = o."id"
-			AND 'owner' = ANY(string_to_array(replace(owner_member."role", ' ', ''), ','))
-			AND owner_user."role" IS DISTINCT FROM 'agent'
-			AND owner_user."username" = o."slug"
-	);--> statement-breakpoint
 DELETE FROM "member"
 WHERE "user_id" IN (SELECT "id" FROM "user" WHERE "role" = 'agent');

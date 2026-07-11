@@ -26,10 +26,12 @@ export async function createTestDb() {
 
 	for (const file of migrationFiles) {
 		const sql = readFileSync(join(migrationsDir, file), "utf-8");
-		for (const statement of sql.split("--> statement-breakpoint")) {
-			const trimmed = statement.trim();
-			if (trimmed) await pglite.exec(trimmed);
-		}
+		await pglite.transaction(async (tx) => {
+			for (const statement of sql.split("--> statement-breakpoint")) {
+				const trimmed = statement.trim();
+				if (trimmed) await tx.exec(trimmed);
+			}
+		});
 	}
 
 	const db = drizzle(pglite);

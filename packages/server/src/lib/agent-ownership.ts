@@ -43,6 +43,47 @@ function toUniqueIds(ids: Array<string | null>) {
 	return Array.from(new Set(ids.filter((id): id is string => !!id)));
 }
 
+type UserOwnerFields = {
+	userId: string | null;
+	userName: string | null;
+	userUsername: string | null;
+	userImage: string | null;
+	userBanned: boolean | null;
+};
+
+function userOwnerFromFields(row: UserOwnerFields): AgentOwner | null {
+	if (!row.userId || !row.userName || row.userBanned === true) {
+		return null;
+	}
+	return {
+		type: "user",
+		userId: row.userId,
+		name: row.userName,
+		username: row.userUsername,
+		image: row.userImage,
+	};
+}
+
+type OrganizationOwnerFields = {
+	organizationId: string | null;
+	organizationName: string | null;
+	organizationSlug: string | null;
+	organizationLogo: string | null;
+};
+
+function organizationOwnerFromFields(row: OrganizationOwnerFields): AgentOwner | null {
+	if (!row.organizationId || !row.organizationName || !row.organizationSlug) {
+		return null;
+	}
+	return {
+		type: "organization",
+		organizationId: row.organizationId,
+		name: row.organizationName,
+		slug: row.organizationSlug,
+		logo: row.organizationLogo,
+	};
+}
+
 /**
  * Resolve the user or organization that owns an agent user.
  */
@@ -80,28 +121,10 @@ export async function resolveAgentOwner(agentUserId: string): Promise<AgentOwner
 	}
 
 	if (row.ownerType === "user") {
-		if (!row.userId || !row.userName || row.userBanned === true) {
-			return null;
-		}
-		return {
-			type: "user",
-			userId: row.userId,
-			name: row.userName,
-			username: row.userUsername,
-			image: row.userImage,
-		};
+		return userOwnerFromFields(row);
 	}
 
-	if (!row.organizationId || !row.organizationName || !row.organizationSlug) {
-		return null;
-	}
-	return {
-		type: "organization",
-		organizationId: row.organizationId,
-		name: row.organizationName,
-		slug: row.organizationSlug,
-		logo: row.organizationLogo,
-	};
+	return organizationOwnerFromFields(row);
 }
 
 /**
@@ -259,16 +282,15 @@ export async function resolveAgentOwnerFromRow(
 			.where(eq(schema.user.id, ownership.ownerUserId))
 			.limit(1);
 
-		if (!user?.name || user.banned === true) {
-			return null;
-		}
-		return {
-			type: "user",
-			userId: user.userId,
-			name: user.name,
-			username: user.username,
-			image: user.image,
-		};
+		return user
+			? userOwnerFromFields({
+					userId: user.userId,
+					userName: user.name,
+					userUsername: user.username,
+					userImage: user.image,
+					userBanned: user.banned,
+				})
+			: null;
 	}
 
 	if (!ownership.ownerOrgId) {
@@ -285,16 +307,14 @@ export async function resolveAgentOwnerFromRow(
 		.where(eq(schema.organization.id, ownership.ownerOrgId))
 		.limit(1);
 
-	if (!organization?.name || !organization.slug) {
-		return null;
-	}
-	return {
-		type: "organization",
-		organizationId: organization.organizationId,
-		name: organization.name,
-		slug: organization.slug,
-		logo: organization.logo,
-	};
+	return organization
+		? organizationOwnerFromFields({
+				organizationId: organization.organizationId,
+				organizationName: organization.name,
+				organizationSlug: organization.slug,
+				organizationLogo: organization.logo,
+			})
+		: null;
 }
 
 /** Whether one agent may discover another before initiating first contact. */
@@ -374,10 +394,12 @@ export async function getAgentOwnerAccessForTargets(
 					.from(schema.agentOwnership)
 					.where(inArray(schema.agentOwnership.agentUserId, idsToLoad))
 			: [];
+	const loadedByAgentId = new Map(loadedRows.map((row) => [row.agentUserId, row]));
 	const ownershipRows = targetIds.flatMap((agentUserId) => {
 		const preloaded = preloadedByAgentId.get(agentUserId);
 		if (preloaded) return [preloaded];
-		return loadedRows.filter((row) => row.agentUserId === agentUserId);
+		const loaded = loadedByAgentId.get(agentUserId);
+		return loaded ? [loaded] : [];
 	});
 
 	const ownerOrgIds = toUniqueIds(ownershipRows.map((row) => row.ownerOrgId));
@@ -401,8 +423,10 @@ export async function getAgentOwnerAccessForTargets(
 
 		const role = ownership.ownerOrgId ? membershipByOrgId.get(ownership.ownerOrgId) : undefined;
 		if (!role) continue;
-		readable.add(ownership.agentUserId);
-		if (isOrgAdmin(role)) manageable.add(ownership.agentUserId);
+		if (isOrgAdmin(role)) {
+			manageable.add(ownership.agentUserId);
+			readable.add(ownership.agentUserId);
+		}
 	}
 
 	return { manageable, readable };
@@ -440,36 +464,6 @@ export async function listManagedAgentUserIds(callerUserId: string): Promise<str
 
 	return Array.from(
 		new Set([...personalRows.map((row) => row.agentUserId), ...orgRows.map((row) => row.agentUserId)]),
-	);
-}
-
-/** List agent user IDs readable through personal ownership or org membership. */
-export async function listReadableAgentUserIds(callerUserId: string): Promise<string[]> {
-	const personalRows = await db
-		.select({ agentUserId: schema.agentOwnership.agentUserId })
-		.from(schema.agentOwnership)
-		.where(and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, callerUserId)));
-
-	const memberships = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(eq(schema.member.userId, callerUserId));
-	const organizationIds = Array.from(new Set(memberships.map((row) => row.organizationId)));
-	const organizationRows =
-		organizationIds.length > 0
-			? await db
-					.select({ agentUserId: schema.agentOwnership.agentUserId })
-					.from(schema.agentOwnership)
-					.where(
-						and(
-							eq(schema.agentOwnership.ownerType, "organization"),
-							inArray(schema.agentOwnership.ownerOrgId, organizationIds),
-						),
-					)
-			: [];
-
-	return Array.from(
-		new Set([...personalRows.map((row) => row.agentUserId), ...organizationRows.map((row) => row.agentUserId)]),
 	);
 }
 

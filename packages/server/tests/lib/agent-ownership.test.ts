@@ -64,7 +64,6 @@ const {
 	getOwnerHandle,
 	getUserScopes,
 	listManagedAgentUserIds,
-	listReadableAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
 	resolveAgentOwnerDirectory,
@@ -111,20 +110,6 @@ describe("agent ownership helpers", () => {
 			"personal-agent",
 			"shared-agent",
 			"org-agent",
-		]);
-	});
-
-	test("listReadableAgentUserIds includes agents from every member organization", async () => {
-		pushDbResult(
-			[{ agentUserId: "personal-agent" }],
-			[{ organizationId: "org-1" }, { organizationId: "org-2" }],
-			[{ agentUserId: "org-agent-1" }, { agentUserId: "org-agent-2" }],
-		);
-
-		await expect(listReadableAgentUserIds("member-1")).resolves.toEqual([
-			"personal-agent",
-			"org-agent-1",
-			"org-agent-2",
 		]);
 	});
 

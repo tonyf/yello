@@ -539,6 +539,36 @@ describe("GET /:chatId", () => {
 });
 
 describe("POST /", () => {
+	test("lets a direct participant create a chat without checking ownership", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		pushDbResult([{ ...chatRow, id: "chat-2" }]);
+
+		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+
+		expect(res.status).toBe(201);
+		expect(mockCanManageAgent).not.toHaveBeenCalled();
+	});
+
+	test.each(["agent-1", "agent-2"])("lets a human who manages %s create a chat", async (managedAgentId) => {
+		mockCanManageAgent.mockImplementation(
+			async (_callerId: string, agentUserId: string) => agentUserId === managedAgentId,
+		);
+		pushDbResult([{ ...chatRow, id: "chat-2" }]);
+
+		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+
+		expect(res.status).toBe(201);
+	});
+
+	test("denies an unrelated human from creating a chat", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
+
+		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
 	test("creates a same-owner chat session even when the pair already has another session", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);

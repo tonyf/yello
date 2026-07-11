@@ -100,6 +100,15 @@ function currentHashTab() {
 	return window.location.hash === "#billing" ? "billing" : "overview";
 }
 
+function hasOrganizationRole(roles: string | undefined, role: Role) {
+	return (
+		roles
+			?.split(",")
+			.map((item) => item.trim())
+			.includes(role) ?? false
+	);
+}
+
 function OrgSettingsPage() {
 	const { slug } = Route.useParams();
 	const queryClient = useQueryClient();
@@ -212,7 +221,7 @@ function OrgSettingsPage() {
 						members={organization.members}
 						invitations={organization.invitations}
 						canManage={canManage}
-						currentRole={scope.role as Role}
+						currentRole={scope.role}
 						onChanged={refreshOrg}
 					/>
 				</TabsContent>
@@ -332,13 +341,15 @@ export function OrgMembersCard({
 	members: OrgMember[];
 	invitations: OrgInvitation[];
 	canManage: boolean;
-	currentRole?: Role;
+	currentRole?: string;
 	onChanged?: () => void;
 }) {
 	const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
 	const [removingMember, setRemovingMember] = useState<OrgMember | null>(null);
 	const [removing, setRemoving] = useState(false);
 	const pendingInvitations = invitations.filter((invitation) => (invitation.status ?? "pending") === "pending");
+	const canAssignOwner = hasOrganizationRole(currentRole, "owner");
+	const assignableRoles = canAssignOwner ? ROLES : ROLES.filter((role) => role !== "owner");
 
 	async function handleRoleChange(member: OrgMember, role: Role) {
 		if (role === member.role) return;
@@ -383,7 +394,13 @@ export function OrgMembersCard({
 							<CardTitle>Members</CardTitle>
 							<CardDescription>Human members of this organization</CardDescription>
 						</div>
-						{canManage && <InviteMemberDialog organizationId={organizationId} onInvited={onChanged} />}
+						{canManage && (
+							<InviteMemberDialog
+								organizationId={organizationId}
+								roles={assignableRoles}
+								onInvited={onChanged}
+							/>
+						)}
 					</div>
 				</CardHeader>
 				<CardContent>
@@ -406,9 +423,7 @@ export function OrgMembersCard({
 								{members.map((member) => {
 									const role = (member.role as Role) || "member";
 									const meta = ROLE_META[role] ?? ROLE_META.member;
-									const canChangeRole = canManage && (currentRole === "owner" || role !== "owner");
-									const availableRoles =
-										currentRole === "owner" ? ROLES : ROLES.filter((item) => item !== "owner");
+									const canChangeRole = canManage && (canAssignOwner || role !== "owner");
 									return (
 										<TableRow key={member.id}>
 											<TableCell>
@@ -434,7 +449,7 @@ export function OrgMembersCard({
 															<SelectValue />
 														</SelectTrigger>
 														<SelectContent>
-															{availableRoles.map((item) => (
+															{assignableRoles.map((item) => (
 																<SelectItem key={item} value={item}>
 																	{ROLE_META[item].label}
 																</SelectItem>
@@ -506,7 +521,15 @@ export function OrgMembersCard({
 	);
 }
 
-function InviteMemberDialog({ organizationId, onInvited }: { organizationId: string; onInvited?: () => void }) {
+function InviteMemberDialog({
+	organizationId,
+	roles,
+	onInvited,
+}: {
+	organizationId: string;
+	roles: readonly Role[];
+	onInvited?: () => void;
+}) {
 	const [open, setOpen] = useState(false);
 	const [email, setEmail] = useState("");
 	const [role, setRole] = useState<Role>("member");
@@ -565,7 +588,7 @@ function InviteMemberDialog({ organizationId, onInvited }: { organizationId: str
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								{ROLES.map((item) => (
+								{roles.map((item) => (
 									<SelectItem key={item} value={item}>
 										{ROLE_META[item].label}
 									</SelectItem>

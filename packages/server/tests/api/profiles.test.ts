@@ -127,6 +127,7 @@ vi.mock("drizzle-orm", () => ({
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
+	isNotNull: (...args: unknown[]) => ({ _op: "isNotNull", args }),
 	not: (...args: unknown[]) => ({ _op: "not", args }),
 }));
 

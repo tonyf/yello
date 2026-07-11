@@ -27,13 +27,11 @@ type DeviceAuthOptions = {
 		email: string;
 	};
 	manageableAgents: Array<{
-		memberId: string;
 		userId: string;
 		name: string;
 		username: string | null;
-		organizationId: string;
-		organizationName: string;
-		organizationSlug: string | null;
+		owner: { type: "user" | "organization"; name: string } | null;
+		ownerHandle: string | null;
 	}>;
 };
 
@@ -296,9 +294,9 @@ function DeviceAuthorizePage() {
 														<Bot className="size-4" />
 														{agent.name}
 														{agent.username
-															? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
-															: ""}{" "}
-														· {agent.organizationName}
+															? ` (${agent.ownerHandle ? `${agent.ownerHandle}/` : ""}${agent.username})`
+															: ""}
+														{agent.owner ? ` · ${agent.owner.name}` : ""}
 													</SelectItem>
 												))}
 											</SelectGroup>

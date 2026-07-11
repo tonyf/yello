@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { aliasedTable, and, count, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -447,6 +447,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					createdAt: row.createdAt,
 					teamId: owner?.type === "organization" ? (row.teamId ?? null) : null,
 					owner: owner ? ownerWithHandle(owner) : null,
+					ownerHandle: owner ? getOwnerHandle(owner) : null,
 				};
 			}),
 		);
@@ -798,7 +799,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const [agentRow] = await db
 				.select({ lastUsedAt: schema.agent.lastUsedAt })
 				.from(schema.agent)
-				.where(eq(schema.agent.userId, agentUserId))
+				// Exclude never-used runtime rows: NULL sorts first under DESC and
+				// would shadow the agent's real most-recent activity.
+				.where(and(eq(schema.agent.userId, agentUserId), isNotNull(schema.agent.lastUsedAt)))
 				.orderBy(desc(schema.agent.lastUsedAt))
 				.limit(1);
 			if (agentRow?.lastUsedAt) {

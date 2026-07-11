@@ -1,5 +1,5 @@
 import { sValidator } from "@hono/standard-validator";
-import { and, count, desc, eq, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -188,7 +188,9 @@ async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
 		db
 			.select({ lastUsedAt: schema.agent.lastUsedAt })
 			.from(schema.agent)
-			.where(eq(schema.agent.userId, agentUserId))
+			// Exclude never-used runtime rows: NULL sorts first under DESC and
+			// would shadow the agent's real most-recent activity.
+			.where(and(eq(schema.agent.userId, agentUserId), isNotNull(schema.agent.lastUsedAt)))
 			.orderBy(desc(schema.agent.lastUsedAt))
 			.limit(1),
 	]);

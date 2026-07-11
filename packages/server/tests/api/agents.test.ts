@@ -157,7 +157,9 @@ vi.mock("@/lib/agent-ownership", () => ({
 	canReadAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
 		const allowed = await Promise.all(
-			agentUserIds.map(async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const),
+			agentUserIds.map(
+				async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const,
+			),
 		);
 		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
 		return { manageable: new Set(accessible), readable: new Set(accessible) };
@@ -315,6 +317,7 @@ vi.mock("drizzle-orm", () => ({
 	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
+	isNotNull: (...args: unknown[]) => ({ _op: "isNotNull", args }),
 	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),
 	aliasedTable: (table: unknown, alias: string) => {
 		const base = table && typeof table === "object" ? { ...table } : {};

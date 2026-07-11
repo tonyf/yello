@@ -129,7 +129,7 @@ List agents in the caller's readable owner scopes. Runtime callers need `contact
 
 Humans receive personal agents plus org-owned agents for every organization they belong to. `canManage` distinguishes owners/admins from read-only members. Agent callers receive agents under the same owner scope.
 
-Rows include `owner` and `owner.handle`:
+Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
 
 ```json
 [
@@ -151,7 +151,8 @@ Rows include `owner` and `owner.handle`:
       "username": "ada",
       "image": null,
       "handle": "ada"
-    }
+    },
+    "ownerHandle": "ada"
   }
 ]
 ```

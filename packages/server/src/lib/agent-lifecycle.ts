@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { trackAgentDelta } from "@/lib/billing";
@@ -27,8 +27,13 @@ export async function listOwnedAgentUserIds(owner: AgentOwnerRef): Promise<strin
 	return Array.from(new Set(rows.map((row) => row.agentUserId)));
 }
 
-/** Delete every agent resource before its owning user or organization disappears. */
-export async function deleteOwnedAgents(owner: AgentOwnerRef): Promise<number> {
+/**
+ * Prepare external state before an owner disappears. The database deletion is
+ * deliberately not performed here: migration 0010 installs owner-delete
+ * triggers so the owner and every owned agent are removed by one atomic SQL
+ * statement, including rollback when the parent deletion fails.
+ */
+export async function prepareOwnedAgentDeletion(owner: AgentOwnerRef): Promise<number> {
 	const agentUserIds = await listOwnedAgentUserIds(owner);
 	if (agentUserIds.length === 0) return 0;
 
@@ -38,13 +43,14 @@ export async function deleteOwnedAgents(owner: AgentOwnerRef): Promise<number> {
 		assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(agentUserId));
 	}
 
-	await db.transaction(async (tx) => {
-		await tx.delete(schema.user).where(inArray(schema.user.id, agentUserIds));
-	});
-
-	const customerId = owner.type === "user" ? owner.userId : owner.organizationId;
-	await trackAgentDelta(customerId, -agentUserIds.length);
 	return agentUserIds.length;
+}
+
+/** Reconcile best-effort billing only after the atomic owner delete commits. */
+export async function finalizeOwnedAgentDeletion(owner: AgentOwnerRef, deletedAgentCount: number): Promise<void> {
+	if (deletedAgentCount === 0) return;
+	const customerId = owner.type === "user" ? owner.userId : owner.organizationId;
+	await trackAgentDelta(customerId, -deletedAgentCount);
 }
 
 /** Re-evaluate every personal agent after its owner's ban state changes. */

@@ -66,6 +66,33 @@ describe("capabilityGrantMatchesContext", () => {
 		expect(capabilityGrantMatchesContext(contactsOnly)).toBe(false);
 	});
 
+	test("combines self and communication constraints for permission requests", () => {
+		const selfContacts = grant({ constraints: { scope: "self", communicationScope: "contacts" } });
+
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "self",
+				agentUserId: "agent-1",
+				targetUserId: "agent-1",
+				isSelf: true,
+				communicationScope: "contacts",
+			}),
+		).toBe(true);
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "self",
+				isSelf: true,
+				communicationScope: "internal",
+			}),
+		).toBe(false);
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "owner",
+				communicationScope: "contacts",
+			}),
+		).toBe(false);
+	});
+
 	test("enforces grantableCapabilities as a subset", () => {
 		const constrained = grant({
 			constraints: { grantableCapabilities: ["profile:read", "chats:read"] },

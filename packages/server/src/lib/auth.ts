@@ -13,7 +13,11 @@ import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { deleteOwnedAgents, syncOwnedAgentSearchDocuments } from "@/lib/agent-lifecycle";
+import {
+	finalizeOwnedAgentDeletion,
+	prepareOwnedAgentDeletion,
+	syncOwnedAgentSearchDocuments,
+} from "@/lib/agent-lifecycle";
 import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
@@ -48,6 +52,8 @@ import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabil
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
 const publicAgentSearchUserUpdateSyncDecisions = new WeakMap<object, Array<"sync" | "skip">>();
+const pendingUserOwnedAgentDeletionCounts = new WeakMap<object, number>();
+const pendingOrganizationOwnedAgentDeletionCounts = new WeakMap<object, number>();
 
 type AgentEnrollmentDb = Pick<typeof db, "insert">;
 
@@ -230,17 +236,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "data:request",
-		description: "Request scoped data from another Yello participant.",
-		input: { type: "object", properties: {} },
-	},
-	{
-		name: "data:share",
-		description: "Share approved scoped data with another Yello participant.",
-		input: { type: "object", properties: {} },
-	},
-	{
-		name: "data:approve",
-		description: "Approve an inbound data-sharing request when Yello policy allows it.",
+		description: "Request human approval to share the linked agent's scoped data with another participant.",
 		input: { type: "object", properties: {} },
 	},
 ];
@@ -655,13 +651,21 @@ export const auth = betterAuth({
 			delete: {
 				before: async (user) => {
 					if (user.role !== "agent") {
-						await deleteOwnedAgents({ type: "user", userId: user.id });
+						pendingUserOwnedAgentDeletionCounts.set(
+							user,
+							await prepareOwnedAgentDeletion({ type: "user", userId: user.id }),
+						);
 					}
 				},
 				after: async (user) => {
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(user.id));
+						return;
 					}
+
+					const deletedAgentCount = pendingUserOwnedAgentDeletionCounts.get(user) ?? 0;
+					pendingUserOwnedAgentDeletionCounts.delete(user);
+					await finalizeOwnedAgentDeletion({ type: "user", userId: user.id }, deletedAgentCount);
 				},
 			},
 		},
@@ -720,7 +724,18 @@ export const auth = betterAuth({
 					await ensureBillingCustomer(organization.id, organization.name);
 				},
 				beforeDeleteOrganization: async ({ organization }) => {
-					await deleteOwnedAgents({ type: "organization", organizationId: organization.id });
+					pendingOrganizationOwnedAgentDeletionCounts.set(
+						organization,
+						await prepareOwnedAgentDeletion({ type: "organization", organizationId: organization.id }),
+					);
+				},
+				afterDeleteOrganization: async ({ organization }) => {
+					const deletedAgentCount = pendingOrganizationOwnedAgentDeletionCounts.get(organization) ?? 0;
+					pendingOrganizationOwnedAgentDeletionCounts.delete(organization);
+					await finalizeOwnedAgentDeletion(
+						{ type: "organization", organizationId: organization.id },
+						deletedAgentCount,
+					);
 				},
 				beforeCreateInvitation: async ({ organization }) => {
 					if (!(await hasOrganizationPlan(organization.id))) {

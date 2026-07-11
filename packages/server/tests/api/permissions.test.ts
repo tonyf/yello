@@ -191,12 +191,24 @@ describe("PUT /chats/:chatId/policy", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
 	});
+
+	test("agent runtimes cannot edit policy even when their owner relationship would otherwise allow it", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+
+		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
+	});
 });
 
 describe("POST /chats/:chatId/permissions/requests", () => {
 	test("a participant agent can request permission with context", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		currentAgentSession = { agent: {} };
+		mockGetAgentChatCommunicationScope.mockResolvedValue("internal");
 		// upsert ... returning() reflects the persisted row (real id + status)
 		pushDbResult([{ id: "req-stored", status: "pending" }]);
 		const res = await req("POST", "/chats/chat-1/permissions/requests", {
@@ -208,6 +220,14 @@ describe("POST /chats/:chatId/permissions/requests", () => {
 		const body = (await res.json()) as { id: string; category: string; preview: string; status: string };
 		expect(body).toMatchObject({ id: "req-stored", category: "email", status: "pending" });
 		expect(body.preview).toBe("t***@example.com");
+		expect(mockGetAgentChatCommunicationScope).toHaveBeenCalledWith(currentAgentSession, chatRow);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "data:request", {
+			scope: "self",
+			agentUserId: "agent-1",
+			targetUserId: "agent-1",
+			isSelf: true,
+			communicationScope: "internal",
+		});
 		expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: "chat-1",
@@ -380,6 +400,17 @@ describe("approve / deny", () => {
 		expect(res.status).toBe(403);
 	});
 
+	test("agent runtimes cannot approve sharing requests", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([pendingRequest]);
+
+		const res = await req("POST", "/permissions/requests/req-1/approve");
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert" || op.method === "update")).toBe(false);
+	});
+
 	test("deny marks the request denied", async () => {
 		pushDbResult([pendingRequest], []);
 		const res = await req("POST", "/permissions/requests/req-1/deny");
@@ -390,6 +421,17 @@ describe("approve / deny", () => {
 				expect.objectContaining({ event: "permission.request.decided", senderUserId: "agent-1", refId: "req-1" }),
 			),
 		);
+	});
+
+	test("agent runtimes cannot deny sharing requests", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([pendingRequest]);
+
+		const res = await req("POST", "/permissions/requests/req-1/deny");
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "update")).toBe(false);
 	});
 });
 
@@ -415,6 +457,17 @@ describe("DELETE /chats/:chatId/permissions/grants/:id", () => {
 		pushDbResult([]);
 		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
 		expect(res.status).toBe(404);
+	});
+
+	test("agent runtimes cannot revoke sharing grants", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
+		currentAgentSession = { agent: {} };
+		pushDbResult([{ id: "grant-1", chatId: "chat-1", agentUserId: "agent-1", revokedAt: null }]);
+
+		const res = await req("DELETE", "/chats/chat-1/permissions/grants/grant-1");
+
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "update")).toBe(false);
 	});
 });
 
@@ -516,5 +569,13 @@ describe("GET /chats/:chatId/permissions", () => {
 		expect(body.modes.email).toBe("ask");
 		expect(body.grants).toHaveLength(1);
 		expect(body.requests).toHaveLength(1);
+		expect(mockGetAgentChatCommunicationScope).toHaveBeenCalledWith(currentAgentSession, chatRow);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "data:request", {
+			scope: "self",
+			agentUserId: "agent-1",
+			targetUserId: "agent-1",
+			isSelf: true,
+			communicationScope: "contacts",
+		});
 	});
 });

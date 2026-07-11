@@ -66,6 +66,21 @@ describe("createApiClient auth sources", () => {
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key-123");
 	});
 
+	test("requests the canonical current-agent owner endpoint", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key-123";
+		const owner = {
+			owner: { type: "user" as const, userId: "human-1", name: "Human", username: "human", image: null },
+			ownerHandle: "human",
+		};
+		const captured = stubFetch(() => jsonResponse(owner));
+
+		const client = createApiClient("http://server.test");
+		await expect(client.getMyAgentOwner()).resolves.toEqual(owner);
+		expect(captured[0]?.url).toBe("http://server.test/api/users/me/owner");
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key-123");
+	});
+
 	test("falls back to the legacy env var name", () => {
 		useTempConfigDir();
 		process.env.YELLO_AUTH_TOKEN = "legacy-token";

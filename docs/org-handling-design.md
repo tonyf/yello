@@ -1,6 +1,6 @@
 # Design: YELLO-67 — Organization handling (agent ownership, real orgs, no switcher)
 
-Status: approved direction (2026-07-02) — decisions resolved by Tony: pre-launch so no compat constraints (users can be nuked), tombstone legacy org rows where any exist, teams are org-only, new Free/$1 Standard/Org pricing, full docs pass required.
+Status: implemented in PR #24 — pre-launch so no compatibility layer, explicitly identified legacy wrapper organizations are hard-deleted, teams are org-only, and pricing is Free/$1 Standard/Org.
 Companion to [profile-settings-design.md](profile-settings-design.md).
 Linear: YELLO-67 · branch `tony/yello-67-organization-handling`.
 
@@ -9,7 +9,7 @@ Linear: YELLO-67 · branch `tony/yello-67-organization-handling`.
 Better Auth orgs are a 1:1 wrapper around each user + their agents (auto-created at signup, slug = username). This blocks real multi-user organizations and teams, and the wrapper leaks everywhere:
 
 - **Billing** is keyed on the wrapper org (`billing.ts:1-8`: Autumn `customerId` = org id, resolved via `member role='owner'`).
-- **Agent ownership** is derived by walking agent → member(role='agent') → org → member(role='owner') (`lib/agent-owners.ts`).
+- **Agent ownership** was derived by walking agent → member(role='agent') → org → member(role='owner') (the former `lib/agent-owners.ts`).
 - **Handles** are `orgSlug/agentUsername` with orgSlug == owner username assumed in web/cli/tui (`formatAgentHandle` in all three) and in the search index (`lib/search/turbopuffer.ts:6-13`).
 - **Signup hooks** auto-create the org and queue creation decisions across hook phases (`lib/auth.ts:156-198, 653-730`).
 - **Clients scope everything by the single active org** (`useActiveOrganization` on agents/chats/friend-requests/account pages; CLI `resolveAccountOrg` "every account has exactly one auto-created org").
@@ -39,7 +39,7 @@ agent_ownership
 - **Personal agents** → `ownerType='user'`. No org involved at all.
 - **Org agents** → `ownerType='organization'`, optionally assigned to a team.
 - `member(role='agent')` rows stop being created; existing ones are backfill input, then dropped.
-- All owner resolution (`agent-owners.ts`, friend-request owner cards, profile "Operated by") reads this table. For org-owned agents the "operator" shown is the org (name, slug, logo).
+- All owner resolution (`agent-ownership.ts`, friend-request owner cards, profile "Operated by") reads this table. `agent-access.ts` centralizes effective profile visibility. For org-owned agents the "operator" shown is the org (name, slug, logo).
 
 ### 2. Authorization: one predicate, not org membership
 
@@ -53,7 +53,7 @@ Org membership checks remain only for genuinely org-level things (org settings, 
 ### 3. Handles & profiles: shared handle namespace
 
 - Human handle = `user.username` (already unique). Agent handle = `{ownerHandle}/{agentUsername}` where ownerHandle is the owner user's username **or** the owning org's slug.
-- The username↔org-slug collision check in `lib/username.ts:191-206` already implements a shared namespace — formalize it (usernames and org slugs are one global handle space, GitHub-style). Personal-wrapper orgs exit the namespace when dissolved.
+- The username↔org-slug collision check in `lib/username.ts` implements a shared namespace: usernames and org slugs are one global handle space, GitHub-style. Personal-wrapper orgs exit the namespace when migration `0009` deletes them.
 - `/u/:handle` resolves either a user profile or an org profile; `/u/:handle/:agent` resolves the agent under either owner type. Org profile page = org identity + its public agents (same shape as the user profile in the profile design doc).
 - Search index: `organizationSlug` field → `ownerHandle`; handle text built from ownership, not the member walk. Requires a full reindex of public agents.
 
@@ -92,7 +92,7 @@ Every app table carries `organizationId` today; its real meaning is "the initiat
 
 ### 7. Real organizations & teams
 
-- Orgs are now only explicitly created (`authClient.organization.create`, gated by the Org plan checkout), with their own slug in the shared handle namespace, logo, members (owner/admin/member — human roles only), invitations, and **teams** (enable the Better Auth organization plugin's teams feature).
+- Orgs are now only explicitly created (`authClient.organization.create`). Creation is free; org-owned agents, invitations, and teams require the Org plan. Orgs have their own slug in the shared handle namespace, logo, human members (owner/admin/member), invitations, and **teams**.
 - **Teams are org-only (resolved).** Better Auth teams live inside organizations, and that matches the product: a team is a *people + agents* grouping, which only means something where multiple humans share a scope. We do NOT shadow personal accounts with hidden orgs to give them teams — that recreates the wrapper this design deletes. If personal accounts later want agent grouping, that's a display-level "agent groups" label (pure UI/metadata, no membership semantics), added only if asked for.
 - Org-owned agents: created by org admins, optionally assigned to a team; capability approval, runtimes, webhooks, API keys managed by org admins (same settings surfaces as the profile design doc, gated by `canManageAgent`).
 - Teams v1 = display grouping + assignment only; team-scoped management roles are v2.
@@ -122,7 +122,7 @@ agent_visibility_grant
 
 **Where it surfaces:**
 - **Search**: index every agent that is public *or* has ≥1 grant; add a filterable `audienceOrgIds` attribute to the Turbopuffer docs, query-filtered by the caller's org memberships (`isPublic OR audienceOrgIds ∩ callerOrgIds`). The DB fallback search applies the same predicate via joins. Grant changes trigger the same sync path as profile changes.
-- **Profile access checks** (`GET /organizations/:slug/:username`, owner-page agent grids): extend the public-or-contact predicate with grant lookup.
+- **Profile access checks** (`GET /api/profiles/:ownerHandle/:agentUsername`, owner-page agent grids): extend the public-or-contact predicate with grant lookup.
 - **Web**: agent Settings → "Handle & visibility" becomes the visibility manager — Public toggle; when private, a "Visible to organizations" list (add/remove orgs by handle). Optional (nice-to-have): the org dashboard page gets a read-only "Shared with {org}" list of externally-owned agents visible to it.
 - **CLI**: `yello agents share <handle> --org <slug>` / `unshare`; owner view of `agents show` lists current grants.
 - **TUI**: visibility line in the selected-agent detail; no management UI in v1.
@@ -133,7 +133,7 @@ Billing: ungated in v1 (Free's 1-agent cap already limits scale; revisit with th
 
 Principle: **the active-org concept dies.** A user sees the union of their personal scope and every org they belong to, grouped in display, never filtered by a global switch.
 
-New endpoint powering all of it: `GET /api/me/scopes` → `[{type:'personal'}, {type:'org', id, slug, name, logo, role, teams[]}]`.
+New endpoint powering all of it: `GET /api/users/me/scopes` → `[{type:'personal'}, {type:'organization', id, slug, name, logo, role, teams[]}]`.
 
 **Web**
 - Sidebar: user identity (no org header, no switcher). `app-sidebar.tsx` drops `useActiveOrganization`.
@@ -162,13 +162,13 @@ New endpoint powering all of it: `GET /api/me/scopes` → `[{type:'personal'}, {
 
 ### 9. Implementation sequencing (resolved: pre-launch, no compat constraints)
 
-We are not live: no wire-compat mappings, no handle redirects, no dual-write, no Autumn customer migration. Existing dev/beta users can be nuked or migrated with a one-shot script; existing S2 streams can be discarded. Build the **end state directly**; the phases below are sequencing for reviewable PRs, not compatibility stages.
+We are not live: no wire-compat mappings, no handle redirects, no dual-write, no Autumn customer migration. Existing dev/beta data may be reset; migration `0004` converts recognizable ownership state and migration `0009` deletes only explicitly marked personal wrappers. Existing S2 streams can be discarded. Build the **end state directly**; the phases below are sequencing for reviewable PRs, not compatibility stages.
 
-- **Phase 0 — schema.** Create `agent_ownership`; one-shot backfill script for any data we keep (agent's org → that org's owner user; mechanical since the wrapper is 1:1). New Autumn config (Free/Standard/Org).
-- **Phase 1 — server on ownership.** `agent-owners.ts`, friend requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
+- **Phase 0 — schema.** Create `agent_ownership`; migration `0004` classifies username-backed personal wrappers versus real organizations and backfills the matching owner type. New Autumn config (Free/Standard/Org).
+- **Phase 1 — server on ownership.** `agent-ownership.ts`/`agent-access.ts`, friend requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/users/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
 - **Phase 2 — clients scope-grouped.** Grouped agents/chats/friend-requests in web, per-scope billing page, session/onboarding cleanup, CLI command updates (whoami, agents, chats, contacts, billing), TUI pane grouping + overlay scope picker. Kill `useActiveOrganization` everywhere except org-settings pages.
-- **Phase 3 — real orgs.** Org creation behind Org-plan checkout, members/invites/teams, org-owned agent creation, org profile page, `yello orgs` CLI group, `/dashboard/organizations/$slug` routes.
-- **Phase 4 — cleanup.** Stop writing `member role='agent'`; **delete** legacy personal-org rows where any survive (amended during review: the original tombstone-and-filter choice left permanent runtime machinery; pre-launch policy is no shims, so migration 0009 hard-deletes them instead); drop/relax legacy `organizationId` columns; remove `activeOrganizationId` server-side.
+- **Phase 3 — real orgs.** Free org creation with Org-plan-gated functionality, members/invites/teams, org-owned agent creation, org profile page, `yello orgs` CLI group, `/dashboard/organizations/$slug` routes.
+- **Phase 4 — cleanup.** Stop writing `member role='agent'`; **delete** legacy personal-org rows where any survive (amended during review: the original tombstone-and-filter choice left permanent runtime machinery; pre-launch policy is no shims, so migration 0009 hard-deletes them instead); drop/relax legacy `organizationId` columns; remove `activeOrganizationId` server-side. Migration 0010 makes owner-to-agent deletion an atomic database cascade rather than relying on a pre-delete application hook.
 
 ### 10. Documentation pass (required, resolved)
 

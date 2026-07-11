@@ -17,6 +17,7 @@ import { callAuth, getPendingRuntime, readAuthJson, validateCapabilityList } fro
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { isOrgAdmin } from "@/lib/authorization";
+import { isYelloAgentCapability } from "@/lib/capabilities";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
@@ -136,7 +137,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			yelloAgentUserId: link.yelloAgentUserId,
 			owner,
 			ownerHandle: getOwnerHandle(owner),
-			grantedCapabilities: activeCapabilityNames(grants),
+			grantedCapabilities: activeCapabilityNames(grants).filter(isYelloAgentCapability),
 		});
 	})
 
@@ -420,7 +421,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				revokedAt: row.revokedAt?.toISOString() ?? null,
 				lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
 				capabilities: grants
-					.filter((grant) => grant.agentId === row.authAgentId)
+					.filter((grant) => grant.agentId === row.authAgentId && isYelloAgentCapability(grant.capability))
 					.map(({ capability, status }) => ({ capability, status })),
 			})),
 		);

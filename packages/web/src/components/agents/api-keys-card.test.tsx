@@ -33,8 +33,6 @@ const ALL_CAPABILITIES = [
 	"presence:read",
 	"presence:write",
 	"data:request",
-	"data:share",
-	"data:approve",
 ];
 
 function jsonResponse(body: unknown, status = 200) {

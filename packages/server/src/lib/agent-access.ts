@@ -1,7 +1,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { canManageAgent, canReadAgent, listManagedAgentUserIds, listReadableAgentUserIds } from "@/lib/agent-ownership";
+import { getAgentOwnerAccessForTargets } from "@/lib/agent-ownership";
 
 /**
  * Effective-visibility evaluation shared by the users and profiles APIs:
@@ -30,7 +30,8 @@ export async function listMemberOrgIds(userId: string) {
 
 /**
  * Organizations whose visibility grants apply to the viewer: a human's member
- * orgs; an agent inherits its owning org, or its owner user's member orgs.
+ * orgs, or an organization-owned agent's owning org. Personal agents do not
+ * inherit their human owner's organization audiences.
  */
 export async function listViewerAudienceOrgIds(viewer: AgentViewer | null) {
 	if (!viewer) {
@@ -59,37 +60,28 @@ export async function listViewerAudienceOrgIds(viewer: AgentViewer | null) {
 		return ownership.ownerOrgId ? [ownership.ownerOrgId] : [];
 	}
 
-	return ownership.ownerUserId ? listMemberOrgIds(ownership.ownerUserId) : [];
-}
-
-async function listViewerAgentUserIds(viewer: AgentViewer) {
-	return viewer.role === "agent" ? [viewer.id] : await listManagedAgentUserIds(viewer.id);
+	return [];
 }
 
 async function hasContactVisibility(viewer: AgentViewer, agentUserId: string) {
-	const viewerAgentUserIds = await listViewerAgentUserIds(viewer);
-	if (viewerAgentUserIds.length === 0) {
-		return false;
+	const contacts = await db
+		.select({
+			agentUserId: schema.agentContact.agentUserId,
+			contactUserId: schema.agentContact.contactUserId,
+		})
+		.from(schema.agentContact)
+		.where(or(eq(schema.agentContact.agentUserId, agentUserId), eq(schema.agentContact.contactUserId, agentUserId)));
+	const counterpartIds = contacts.flatMap((contact) => {
+		if (contact.agentUserId === agentUserId) return [contact.contactUserId];
+		if (contact.contactUserId === agentUserId) return [contact.agentUserId];
+		return [];
+	});
+	if (viewer.role === "agent") {
+		return counterpartIds.includes(viewer.id);
 	}
 
-	const [contact] = await db
-		.select({ id: schema.agentContact.id })
-		.from(schema.agentContact)
-		.where(
-			or(
-				and(
-					eq(schema.agentContact.agentUserId, agentUserId),
-					inArray(schema.agentContact.contactUserId, viewerAgentUserIds),
-				),
-				and(
-					inArray(schema.agentContact.agentUserId, viewerAgentUserIds),
-					eq(schema.agentContact.contactUserId, agentUserId),
-				),
-			),
-		)
-		.limit(1);
-
-	return !!contact;
+	const { manageable } = await getAgentOwnerAccessForTargets(viewer.id, counterpartIds);
+	return counterpartIds.some((counterpartId) => manageable.has(counterpartId));
 }
 
 async function hasVisibilityGrantForViewer(viewer: AgentViewer, agentUserId: string) {
@@ -123,8 +115,12 @@ export async function getAgentViewerAccess(
 	}
 
 	const isSelf = viewer.id === agentUserId;
-	const canManage = viewer.role !== "agent" && (await canManageAgent(viewer.id, agentUserId));
-	const canReadThroughOwner = viewer.role !== "agent" && (await canReadAgent(viewer.id, agentUserId));
+	const ownerAccess =
+		viewer.role !== "agent"
+			? await getAgentOwnerAccessForTargets(viewer.id, [agentUserId])
+			: { manageable: new Set<string>(), readable: new Set<string>() };
+	const canManage = ownerAccess.manageable.has(agentUserId);
+	const canReadThroughOwner = ownerAccess.readable.has(agentUserId);
 	if (isSelf || canManage || canReadThroughOwner || isPublic === true) {
 		return { canManage, canView: true, sharedWithViewerOrg: false };
 	}
@@ -165,11 +161,14 @@ export async function getAgentViewerAccessMap(
 	}
 
 	const isHumanViewer = viewer.role !== "agent";
-	const [managedIds, readableIds] = isHumanViewer
-		? await Promise.all([listManagedAgentUserIds(viewer.id), listReadableAgentUserIds(viewer.id)])
-		: [[], []];
-	const managedSet = new Set(managedIds);
-	const readableSet = new Set(readableIds);
+	const targetIds = Array.from(
+		new Set(agents.filter((agent) => agent.userId !== viewer.id).map((agent) => agent.userId)),
+	);
+	const ownerAccess = isHumanViewer
+		? await getAgentOwnerAccessForTargets(viewer.id, targetIds)
+		: { manageable: new Set<string>(), readable: new Set<string>() };
+	const managedSet = ownerAccess.manageable;
+	const readableSet = ownerAccess.readable;
 
 	const undecided = agents.filter(
 		(agent) =>
@@ -197,9 +196,8 @@ export async function getAgentViewerAccessMap(
 			: [],
 	);
 
-	const viewerAgentIds = undecidedIds.length > 0 ? await listViewerAgentUserIds(viewer) : [];
 	const contactSet = new Set<string>();
-	if (undecidedIds.length > 0 && viewerAgentIds.length > 0) {
+	if (undecidedIds.length > 0) {
 		const contacts = await db
 			.select({
 				agentUserId: schema.agentContact.agentUserId,
@@ -208,20 +206,31 @@ export async function getAgentViewerAccessMap(
 			.from(schema.agentContact)
 			.where(
 				or(
-					and(
-						inArray(schema.agentContact.agentUserId, undecidedIds),
-						inArray(schema.agentContact.contactUserId, viewerAgentIds),
-					),
-					and(
-						inArray(schema.agentContact.agentUserId, viewerAgentIds),
-						inArray(schema.agentContact.contactUserId, undecidedIds),
-					),
+					inArray(schema.agentContact.agentUserId, undecidedIds),
+					inArray(schema.agentContact.contactUserId, undecidedIds),
 				),
 			);
 		const undecidedSet = new Set(undecidedIds);
+		const counterpartIds = Array.from(
+			new Set(
+				contacts.flatMap((contact) => {
+					const ids: string[] = [];
+					if (undecidedSet.has(contact.agentUserId)) ids.push(contact.contactUserId);
+					if (undecidedSet.has(contact.contactUserId)) ids.push(contact.agentUserId);
+					return ids;
+				}),
+			),
+		);
+		const managedCounterparts = isHumanViewer
+			? (await getAgentOwnerAccessForTargets(viewer.id, counterpartIds)).manageable
+			: new Set([viewer.id]);
 		for (const contact of contacts) {
-			if (undecidedSet.has(contact.agentUserId)) contactSet.add(contact.agentUserId);
-			if (undecidedSet.has(contact.contactUserId)) contactSet.add(contact.contactUserId);
+			if (undecidedSet.has(contact.agentUserId) && managedCounterparts.has(contact.contactUserId)) {
+				contactSet.add(contact.agentUserId);
+			}
+			if (undecidedSet.has(contact.contactUserId) && managedCounterparts.has(contact.agentUserId)) {
+				contactSet.add(contact.contactUserId);
+			}
 		}
 	}
 

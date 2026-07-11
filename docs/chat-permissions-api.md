@@ -86,7 +86,7 @@ Response includes one entry per grant row in the chat, both directions. `value` 
 
 ### `PUT /api/chats/:chatId/policy`
 
-The sender's manager sets per-category modes (and reserved `topics`) for the sender's outbound direction. Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Human callers must satisfy `canManageAgent(senderUserId)`; runtime callers are rejected even if they hold `data:approve`.
+The sender's manager sets per-category modes (and reserved `topics`) for the sender's outbound direction. Body: `{ senderUserId?, pii?: { <category>: "allow"|"ask"|"deny"|"redact" }, topics?: string[] }`. `senderUserId` defaults to the caller. Human callers must satisfy `canManageAgent(senderUserId)`; runtime callers are rejected because sharing decisions are human-only.
 
 ### `POST /api/chats/:chatId/permissions/requests`
 

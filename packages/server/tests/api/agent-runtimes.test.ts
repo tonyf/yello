@@ -273,7 +273,10 @@ describe("agent runtimes API", () => {
 					yelloAgentUserId: "agent-1",
 				},
 			],
-			[{ capability: "profile:read", expiresAt: null }],
+			[
+				{ capability: "profile:read", expiresAt: null },
+				{ capability: "data:approve", expiresAt: null },
+			],
 		);
 
 		const res = await app.request("/current");

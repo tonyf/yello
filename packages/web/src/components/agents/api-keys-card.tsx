@@ -25,8 +25,6 @@ const YELLO_AGENT_CAPABILITIES = [
 	"presence:read",
 	"presence:write",
 	"data:request",
-	"data:share",
-	"data:approve",
 ] as const;
 
 /** Sensible default grant: chat plus contact read/request. */

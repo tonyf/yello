@@ -38,6 +38,21 @@ function otherParticipant(chat: Chat, userId: string) {
 	return chat.userAId === userId ? chat.userBId : chat.userAId;
 }
 
+async function permissionRequestCapabilityContext(
+	agentSession: AuthenticatedAuthType["agentSession"],
+	chat: Chat,
+	agentUserId: string,
+) {
+	const communicationScope = agentSession ? await getAgentChatCommunicationScope(agentSession, chat) : undefined;
+	return {
+		scope: "self",
+		agentUserId,
+		targetUserId: agentUserId,
+		isSelf: true,
+		...(communicationScope ? { communicationScope } : {}),
+	};
+}
+
 /**
  * Fire-and-forget chat.control emit for routes that only hold the request/grant row. The stream is
  * advisory only: failures are swallowed (clients fall back to their safety-net poll).
@@ -78,10 +93,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			// The sender agent reads its own state (polling); otherwise only the sender's managers.
 			if (caller.id === senderUserId) {
+				const agentSession = c.get("agentSession");
 				if (
-					!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-						scope: "owner",
-					})
+					!agentSessionHasCapability(
+						agentSession,
+						"data:request",
+						await permissionRequestCapabilityContext(agentSession, chat, senderUserId),
+					)
 				) {
 					return c.json({ error: "Agent runtime requires data:request" }, 403);
 				}
@@ -259,10 +277,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only the sending participant can request permission" }, 403);
 			}
+			const agentSession = c.get("agentSession");
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "data:request", {
-					scope: "owner",
-				})
+				!agentSessionHasCapability(
+					agentSession,
+					"data:request",
+					await permissionRequestCapabilityContext(agentSession, chat, caller.id),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires data:request" }, 403);
 			}

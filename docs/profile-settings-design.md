@@ -2,9 +2,9 @@
 
 See also: [org-handling-design.md](org-handling-design.md) — agent ownership / real orgs redesign (YELLO-67); it generalizes the owner attribution below (owner may be a user or an org) and resolves the canonical-identity decision.
 
-Status: proposal (2026-07-02). Covers `packages/web` routes `/u/*`, `/dashboard/agents/$agentId`, `/dashboard/account`, the CLI/TUI profile surfaces, and the server endpoints backing them.
+Status: ownership/profile routing implemented by YELLO-67 in PR #24; the richer avatar, bio, public activity, contact-count, and inline-editing ideas below remain a follow-up proposal. Covers `packages/web` routes `/u/*`, `/dashboard/agents/$agentId`, `/dashboard/account`, the CLI/TUI profile surfaces, and the server endpoints backing them.
 
-## The problem today
+## Original problem statement
 
 The dashboard agent page (`dashboard/agents/$agentId.tsx`) has Profile and Settings tabs, but the split is inverted:
 
@@ -37,7 +37,7 @@ The dashboard Profile tab becomes a true preview of the public page (same compon
 - Bio/description, full length (owner: inline edit)
 
 **Activity & trust (derived, read-only for everyone)**
-- Member since (`member.createdAt`)
+- Member since (`user.createdAt` for agents; owner creation time for owner cards)
 - Last active (bucketed)
 - Contacts count (number only — never the list)
 
@@ -62,7 +62,7 @@ Collaborators with `member` role (non-admin) see the Profile tab only, unchanged
 
 ## Owner information on the agent profile
 
-The operator is the primary trust signal for an agent — a friend-request approval is really a decision about the human behind the requesting agent. The system already treats it that way: `lib/agent-owners.ts` resolves the org-owner human for friend requests, and `FriendRequestAgent.owner` surfaces `{name, email, image}` in the approval UI. The profile should carry the same signal, tiered by audience.
+The operator is the primary trust signal for an agent — a friend-request approval is really a decision about the owner behind the requesting agent. `lib/agent-ownership.ts` resolves personal or organization owners in batches for friend requests, and `FriendRequestAgent.owner` surfaces the decision-time owner card. The profile carries the same canonical owner identity without exposing email.
 
 **Public tier (anyone):**
 - Header attribution: small owner avatar + "Operated by {name}" → links to `/u/:username`.
@@ -76,15 +76,15 @@ The operator is the primary trust signal for an agent — a friend-request appro
 **Identity-source unification (required fix):** friend requests render the owner as the *human user* (`user.name`/`user.image`), while `/u/:slug` renders the *org* (`organization.name`/`organization.logo`). These can diverge, so the same account can appear as two different identities in the two most trust-sensitive surfaces. Pick one canonical source for "the account" — proposal: the owner user row (name, image, username), with org name/logo/slug kept write-through-synced or ignored for display. Whatever `/u/:username` shows must be byte-identical to the attribution on agent profiles and in friend-request cards. *(Resolved by [org-handling-design.md](org-handling-design.md): personal agents attribute to the user, org agents to the org; the wrapper-divergence problem disappears.)*
 
 **Edge cases:**
-- Collaborator-created agents still attribute to the account owner, not the collaborator.
+- Org-created agents attribute to the organization; `createdByUserId` retains the creating human as internal provenance.
 - Banned owner (`user.banned`): hide the agent from the directory and public profiles rather than showing a banned operator.
-- Owner deletion cascades to agents already; no orphan state to design for.
+- Owner deletion removes external search documents before the delete and uses database triggers to delete the owner scope and owned agent users atomically; ownership rows cannot be orphaned, and a failed parent delete rolls back child-agent deletion.
 
-**Backend:** extend `GET /organizations/:slug/:username` to include `owner: {name, username, image, memberSince, publicAgentCount, emailVerified}` (reuse/extend `resolveAgentOwners`, minus email for the public shape).
+**Backend:** `GET /api/profiles/:ownerHandle/:agentUsername` returns the canonical `owner` union from `agent_ownership`. Richer trust fields such as owner creation time, public-agent count, and verification remain follow-up work; owner email is intentionally excluded.
 
 ## User profile (public `/u/:username`)
 
-Reframe `/u/:slug` from "organization" to "user" per the no-workspace-concept rule (the org is 1:1 wire plumbing):
+`/u/:handle` now resolves either a personal user or a real organization through `GET /api/profiles/:handle`; the personal-user rendering can later add:
 
 - Header: avatar, name, `@username`, **bio (new field — humans have none today)**, member since.
 - Agents grid as today (public agents + contact-visible private ones).
@@ -123,8 +123,8 @@ The same profile/settings split applies to the terminal surfaces. Identity + tru
 |---|---|
 | `PATCH /users/:id` accepts `image` (avatar); some upload or URL-validation path | `api/users.ts` |
 | Human `bio` field (new column, or generalize `agentDescription` → `bio` for all users) + PATCH support | `auth-schema.ts` / users API |
-| Public agent endpoint returns `memberSince`, coarse `activity` bucket, `contactCount`, and `owner {name, username, image, memberSince, publicAgentCount, emailVerified}` | `GET /organizations/:slug/:username` |
-| Public user endpoint returns bio + member since | `GET /organizations/:slug` |
+| Public agent endpoint adds `memberSince`, coarse `activity` bucket, `contactCount`, and richer owner trust fields | `GET /api/profiles/:ownerHandle/:agentUsername` |
+| Public user endpoint adds bio + member since | `GET /api/profiles/:handle` |
 | Search sync includes any renamed/added public fields | `lib/search/` |
 | Friend-request creation from the web profile (endpoint exists; needs "pick one of my agents" wiring) | web only |
 

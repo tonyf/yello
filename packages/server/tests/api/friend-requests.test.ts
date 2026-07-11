@@ -19,6 +19,7 @@ const mockCanManageAgent = vi.hoisted(() => vi.fn());
 const mockCanAgentDiscoverAgent = vi.hoisted(() => vi.fn());
 const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
+const mockResolveAgentOwnerDirectory = vi.hoisted(() => vi.fn());
 const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
 
 function pushDbResult(...results: DbResult[]) {
@@ -120,10 +121,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 		owner.type === "user" ? (owner.username ?? null) : owner.slug,
 	),
 	listManagedAgentUserIds: mockListManagedAgentUserIds,
-	resolveAgentOwnerDirectory: vi.fn(async (agentUserIds: string[]) => ({
-		owners: await mockResolveAgentOwnersMap(agentUserIds),
-		cards: {},
-	})),
+	resolveAgentOwnerDirectory: mockResolveAgentOwnerDirectory,
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
@@ -197,9 +195,103 @@ beforeEach(() => {
 		"agent-1": { type: "organization", organizationId: "org-source", name: "Source", slug: "source-org", logo: null },
 		"agent-2": { type: "organization", organizationId: "org-target", name: "Target", slug: "target-org", logo: null },
 	});
+	mockResolveAgentOwnerDirectory.mockImplementation(async (agentUserIds: string[]) => ({
+		owners: await mockResolveAgentOwnersMap(agentUserIds),
+		cards: {},
+	}));
 });
 
 describe("friend request lifecycle", () => {
+	test("incoming lists disclose only the requesting agent's owner card", async () => {
+		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
+		mockResolveAgentOwnerDirectory.mockResolvedValue({
+			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
+			cards: {
+				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
+				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
+			},
+		});
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				fromAgentName: "Agent One",
+				fromAgentUsername: "one",
+				fromAgentImage: null,
+				toAgentUserId: "agent-2",
+				toAgentName: "Agent Two",
+				toAgentUsername: "two",
+				toAgentImage: null,
+				reason: "Collaborate",
+				permissions: null,
+				status: "pending",
+				createdAt: new Date("2026-07-10T12:00:00.000Z"),
+				respondedAt: null,
+			},
+		]);
+
+		const res = await app.request("/?direction=incoming");
+		const [request] = (await res.json()) as Array<{
+			fromAgent: { owner: unknown; ownerHandle: string | null };
+			toAgent: { owner: unknown; ownerHandle: string | null };
+		}>;
+
+		expect(res.status).toBe(200);
+		expect(request?.fromAgent.owner).toEqual({
+			name: "Source Owner",
+			email: "source@example.com",
+			image: "source.png",
+		});
+		expect(request?.toAgent.owner).toBeNull();
+		expect(request?.fromAgent.ownerHandle).toBe("source-org");
+		expect(request?.toAgent.ownerHandle).toBe("target-org");
+	});
+
+	test("outgoing lists disclose only the recipient agent's owner card", async () => {
+		currentUser = { id: "human-1", name: "Source Owner", email: "source@example.com", role: "user" };
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
+		mockResolveAgentOwnerDirectory.mockResolvedValue({
+			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
+			cards: {
+				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
+				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
+			},
+		});
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				fromAgentName: "Agent One",
+				fromAgentUsername: "one",
+				fromAgentImage: null,
+				toAgentUserId: "agent-2",
+				toAgentName: "Agent Two",
+				toAgentUsername: "two",
+				toAgentImage: null,
+				reason: "Collaborate",
+				permissions: null,
+				status: "pending",
+				createdAt: new Date("2026-07-10T12:00:00.000Z"),
+				respondedAt: null,
+			},
+		]);
+
+		const res = await app.request("/?direction=outgoing");
+		const [request] = (await res.json()) as Array<{
+			fromAgent: { owner: unknown };
+			toAgent: { owner: unknown };
+		}>;
+
+		expect(res.status).toBe(200);
+		expect(request?.fromAgent.owner).toBeNull();
+		expect(request?.toAgent.owner).toEqual({
+			name: "Target Owner",
+			email: "target@example.com",
+			image: "target.png",
+		});
+	});
+
 	test("agent-created requests wait for source organization approval", async () => {
 		pushDbResult(
 			[

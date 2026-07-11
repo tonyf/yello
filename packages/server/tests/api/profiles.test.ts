@@ -51,6 +51,7 @@ const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	canReadAgent: vi.fn(async () => false),
+	getAgentOwnerAccessForTargets: vi.fn(async () => ({ manageable: new Set<string>(), readable: new Set<string>() })),
 	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
 		owner.type === "user" ? owner.username : owner.slug,
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),

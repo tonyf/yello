@@ -56,9 +56,7 @@ export type YelloAgentCapability =
 	| "chats:presence"
 	| "presence:read"
 	| "presence:write"
-	| "data:request"
-	| "data:share"
-	| "data:approve";
+	| "data:request";
 
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;

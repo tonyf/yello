@@ -20,6 +20,7 @@ import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
 import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
+import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
@@ -871,13 +872,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.leftJoin(grantedByUser, eq(grantedByUser.id, schema.agentCapabilityGrant.grantedBy))
 				.where(inArray(schema.agentCapabilityGrant.agentId, agentIds));
 
-			capabilities = grants.map((g) => ({
-				id: g.id,
-				capability: g.capability,
-				status: g.status,
-				grantedByName: g.grantedByName,
-				expiresAt: g.expiresAt?.toISOString() ?? null,
-			}));
+			capabilities = grants
+				.filter((grant) => isYelloAgentCapability(grant.capability))
+				.map((g) => ({
+					id: g.id,
+					capability: g.capability,
+					status: g.status,
+					grantedByName: g.grantedByName,
+					expiresAt: g.expiresAt?.toISOString() ?? null,
+				}));
 		}
 
 		const primaryAgent = agentRows[0] ?? null;

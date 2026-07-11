@@ -71,6 +71,13 @@
       "when": 1783702198000,
       "tag": "0009_delete_dissolved_wrapper_orgs",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1783720000000,
+      "tag": "0010_atomic_owner_agent_cascade",
+      "breakpoints": true
     }
   ]
 }

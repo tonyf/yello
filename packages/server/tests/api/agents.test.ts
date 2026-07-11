@@ -155,6 +155,13 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	canReadAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
+		const allowed = await Promise.all(
+			agentUserIds.map(async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const),
+		);
+		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
+		return { manageable: new Set(accessible), readable: new Set(accessible) };
+	},
 	getOwnerHandle: (...args: [Record<string, unknown>]) => mockGetOwnerHandle(...args),
 	getUserScopes: (...args: unknown[]) => mockGetUserScopes(...args),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
@@ -429,6 +436,47 @@ describe("GET /me", () => {
 			name: "Human Admin",
 			email: "admin@example.com",
 		});
+	});
+});
+
+// ===========================================================================
+// GET /me/owner
+// ===========================================================================
+
+describe("GET /me/owner", () => {
+	test("returns the authenticated agent's owner and canonical handle", async () => {
+		setCurrentUser(agentUser);
+
+		const res = await app.request("/me/owner");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			owner: {
+				type: "user",
+				userId: "human-1",
+				name: "Human Admin",
+				username: "human-admin",
+				image: null,
+			},
+			ownerHandle: "human-admin",
+		});
+		expect(mockResolveAgentOwner).toHaveBeenCalledWith("agent-1");
+	});
+
+	test("rejects human callers", async () => {
+		const res = await app.request("/me/owner");
+
+		expect(res.status).toBe(403);
+		expect(mockResolveAgentOwner).not.toHaveBeenCalled();
+	});
+
+	test("returns 404 when an agent has no ownership row", async () => {
+		setCurrentUser(agentUser);
+		mockResolveAgentOwner.mockResolvedValue(null);
+
+		const res = await app.request("/me/owner");
+
+		expect(res.status).toBe(404);
 	});
 });
 
@@ -1545,7 +1593,7 @@ describe("GET /:id/detail", () => {
 		pushDbResult([{ ...agentUserRow, isPublic: false }]);
 		pushDbResult([ownershipRow]);
 		pushDbResult([]);
-		pushDbResult([{ id: "contact-1" }]);
+		pushDbResult([{ agentUserId: "agent-u-1", contactUserId: "agent-1" }]);
 		pushDbResult([]);
 
 		const res = await app.request("/agent-u-1/detail");
@@ -1711,7 +1759,14 @@ describe("GET /:id/capabilities", () => {
 		pushDbResult([
 			{
 				id: "grant-1",
-				capability: "send-message",
+				capability: "chats:send",
+				status: "active",
+				grantedByName: "Admin",
+				expiresAt: null,
+			},
+			{
+				id: "grant-retired",
+				capability: "data:approve",
 				status: "active",
 				grantedByName: "Admin",
 				expiresAt: null,
@@ -1723,7 +1778,7 @@ describe("GET /:id/capabilities", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.capabilities).toHaveLength(1);
-		expect(body.capabilities[0].capability).toBe("send-message");
+		expect(body.capabilities[0].capability).toBe("chats:send");
 		expect(body.agentStatus).toBe("active");
 		expect(body.agentMode).toBe("delegated");
 	});

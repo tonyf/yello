@@ -98,12 +98,18 @@ export async function getPendingRuntime(authAgentId: string) {
 		.from(schema.agentCapabilityGrant)
 		.where(eq(schema.agentCapabilityGrant.agentId, authAgentId));
 
-	const requested = new Set([...parseCapabilities(approval.capabilities), ...grants.map((grant) => grant.capability)]);
+	const requested = new Set(
+		[...parseCapabilities(approval.capabilities), ...grants.map((grant) => grant.capability)].filter((capability) =>
+			YELLO_AGENT_CAPABILITY_SET.has(capability),
+		),
+	);
 
 	return {
 		runtime,
 		approvalId: approval.id,
-		capabilities: grants.filter((grant) => requested.has(grant.capability)),
+		capabilities: grants.filter(
+			(grant) => YELLO_AGENT_CAPABILITY_SET.has(grant.capability) && requested.has(grant.capability),
+		),
 		requestedCapabilities: requested,
 	};
 }

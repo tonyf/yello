@@ -308,16 +308,7 @@ export async function canAgentDiscoverAgent(sourceAgentUserId: string, targetAge
 	if (sameOwner || target.isPublic === true) return true;
 
 	const audienceOrgIds =
-		sourceOwner.ownerType === "organization" && sourceOwner.ownerOrgId
-			? [sourceOwner.ownerOrgId]
-			: sourceOwner.ownerUserId
-				? (
-						await db
-							.select({ organizationId: schema.member.organizationId })
-							.from(schema.member)
-							.where(eq(schema.member.userId, sourceOwner.ownerUserId))
-					).map((row) => row.organizationId)
-				: [];
+		sourceOwner.ownerType === "organization" && sourceOwner.ownerOrgId ? [sourceOwner.ownerOrgId] : [];
 	if (audienceOrgIds.length === 0) return false;
 
 	const [grant] = await db
@@ -331,6 +322,57 @@ export async function canAgentDiscoverAgent(sourceAgentUserId: string, targetAge
 		)
 		.limit(1);
 	return !!grant;
+}
+
+/**
+ * Resolve owner-scope read and management access for a bounded set of agents.
+ * Unlike the list helpers below, this never enumerates every agent reachable by
+ * the caller, which keeps profile-grid checks proportional to the requested IDs.
+ */
+export async function getAgentOwnerAccessForTargets(callerUserId: string, agentUserIds: string[]) {
+	const targetIds = Array.from(new Set(agentUserIds));
+	const manageable = new Set<string>();
+	const readable = new Set<string>();
+	if (targetIds.length === 0) {
+		return { manageable, readable };
+	}
+
+	const ownershipRows = await db
+		.select({
+			agentUserId: schema.agentOwnership.agentUserId,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+		})
+		.from(schema.agentOwnership)
+		.where(inArray(schema.agentOwnership.agentUserId, targetIds));
+
+	const ownerOrgIds = toUniqueIds(ownershipRows.map((row) => row.ownerOrgId));
+	const membershipRows =
+		ownerOrgIds.length > 0
+			? await db
+					.select({ organizationId: schema.member.organizationId, role: schema.member.role })
+					.from(schema.member)
+					.where(and(eq(schema.member.userId, callerUserId), inArray(schema.member.organizationId, ownerOrgIds)))
+			: [];
+	const membershipByOrgId = new Map(membershipRows.map((row) => [row.organizationId, row.role]));
+
+	for (const ownership of ownershipRows) {
+		if (ownership.ownerType === "user") {
+			if (ownership.ownerUserId === callerUserId) {
+				manageable.add(ownership.agentUserId);
+				readable.add(ownership.agentUserId);
+			}
+			continue;
+		}
+
+		const role = ownership.ownerOrgId ? membershipByOrgId.get(ownership.ownerOrgId) : undefined;
+		if (!role) continue;
+		readable.add(ownership.agentUserId);
+		if (isOrgAdmin(role)) manageable.add(ownership.agentUserId);
+	}
+
+	return { manageable, readable };
 }
 
 /**

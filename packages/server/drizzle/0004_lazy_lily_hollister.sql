@@ -34,47 +34,83 @@ CREATE INDEX "agentVisibilityGrant_audienceOrgId_idx" ON "agent_visibility_grant
 DO $$
 DECLARE
 	legacy_agent record;
-	legacy_owner_id text;
+	legacy_wrapper_owner_id text;
 BEGIN
+	IF EXISTS (
+		SELECT m."user_id"
+		FROM "member" m
+		JOIN "user" u ON u."id" = m."user_id"
+		WHERE u."role" = 'agent'
+		GROUP BY m."user_id"
+		HAVING count(DISTINCT m."organization_id") > 1
+	) THEN
+		RAISE EXCEPTION 'Cannot backfill an agent that belongs to multiple organizations';
+	END IF;
+
 	FOR legacy_agent IN
-		SELECT m."user_id" AS agent_user_id, m."organization_id" AS organization_id
+		SELECT DISTINCT m."user_id" AS agent_user_id, m."organization_id" AS organization_id
 		FROM "member" m
 		JOIN "user" u ON u."id" = m."user_id"
 		WHERE u."role" = 'agent'
 	LOOP
 		SELECT m."user_id"
-		INTO legacy_owner_id
+		INTO legacy_wrapper_owner_id
 		FROM "member" m
+		JOIN "user" owner_user ON owner_user."id" = m."user_id"
+		JOIN "organization" o ON o."id" = m."organization_id"
 		WHERE m."organization_id" = legacy_agent.organization_id
 			AND 'owner' = ANY(string_to_array(replace(m."role", ' ', ''), ','))
+			AND owner_user."role" IS DISTINCT FROM 'agent'
+			AND owner_user."username" = o."slug"
 		ORDER BY m."created_at", m."id"
 		LIMIT 1;
 
-		IF legacy_owner_id IS NULL THEN
-			RAISE EXCEPTION 'Cannot backfill agent %: legacy organization % has no owner', legacy_agent.agent_user_id, legacy_agent.organization_id;
+		IF legacy_wrapper_owner_id IS NULL AND NOT EXISTS (
+			SELECT 1
+			FROM "member" manager_member
+			JOIN "user" manager_user ON manager_user."id" = manager_member."user_id"
+			WHERE manager_member."organization_id" = legacy_agent.organization_id
+				AND manager_user."role" IS DISTINCT FROM 'agent'
+				AND (
+					'owner' = ANY(string_to_array(replace(manager_member."role", ' ', ''), ','))
+					OR 'admin' = ANY(string_to_array(replace(manager_member."role", ' ', ''), ','))
+				)
+		) THEN
+			RAISE EXCEPTION 'Cannot preserve organization % for agent %: no human owner or admin', legacy_agent.organization_id, legacy_agent.agent_user_id;
 		END IF;
 
 		INSERT INTO "agent_ownership" (
 			"id", "agent_user_id", "owner_type", "owner_user_id", "owner_org_id", "team_id",
 			"created_by_user_id", "created_at", "updated_at"
 		) VALUES (
-			'legacy-' || md5(legacy_agent.agent_user_id), legacy_agent.agent_user_id, 'user', legacy_owner_id,
-			NULL, NULL, legacy_owner_id, now(), now()
-		)
-		ON CONFLICT ("agent_user_id") DO NOTHING;
+			'legacy-' || md5(legacy_agent.agent_user_id),
+			legacy_agent.agent_user_id,
+			CASE WHEN legacy_wrapper_owner_id IS NULL THEN 'organization' ELSE 'user' END,
+			legacy_wrapper_owner_id,
+			CASE WHEN legacy_wrapper_owner_id IS NULL THEN legacy_agent.organization_id ELSE NULL END,
+			NULL,
+			legacy_wrapper_owner_id,
+			now(),
+			now()
+		);
 	END LOOP;
 END $$;--> statement-breakpoint
 UPDATE "organization" o
-SET "metadata" = jsonb_set(
-	CASE WHEN o."metadata" IS NULL OR o."metadata" = '' THEN '{}'::jsonb ELSE o."metadata"::jsonb END,
-	'{dissolved}',
-	'true'::jsonb
-)::text
+SET "metadata" = '{"dissolved":true,"yelloMigration":"YELLO-67-personal-wrapper-v1"}'
 WHERE EXISTS (
 	SELECT 1
 	FROM "member" m
 	JOIN "user" u ON u."id" = m."user_id"
 	WHERE m."organization_id" = o."id" AND u."role" = 'agent'
-);--> statement-breakpoint
+	)
+	AND EXISTS (
+		SELECT 1
+		FROM "member" owner_member
+		JOIN "user" owner_user ON owner_user."id" = owner_member."user_id"
+		WHERE owner_member."organization_id" = o."id"
+			AND 'owner' = ANY(string_to_array(replace(owner_member."role", ' ', ''), ','))
+			AND owner_user."role" IS DISTINCT FROM 'agent'
+			AND owner_user."username" = o."slug"
+	);--> statement-breakpoint
 DELETE FROM "member"
 WHERE "user_id" IN (SELECT "id" FROM "user" WHERE "role" = 'agent');

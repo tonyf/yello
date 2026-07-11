@@ -192,7 +192,7 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The route removes the public search document and decrements the owner-scope agent billing balance.
 
-Deleting a personal owner or organization first removes every owned agent user (and cascading runtimes, keys, webhooks, contacts, and grants), removes its search documents, and decrements billing usage. Owner deletion aborts if configured search cleanup fails rather than leaving discoverable orphan records.
+Deleting a personal owner or organization removes every owned agent user (and cascading runtimes, keys, webhooks, contacts, and grants), removes its search documents, and decrements billing usage. Database triggers make the owner/agent deletion atomic, so a failed parent delete rolls back its child-agent deletes. Owner deletion aborts if configured search cleanup fails rather than leaving discoverable orphan records.
 
 ### `POST /:id/api-key`
 

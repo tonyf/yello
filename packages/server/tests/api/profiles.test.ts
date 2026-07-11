@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 type DbResult = unknown[];
 
 let currentUser: { id: string; role?: string | null } | null = null;
+let currentAgentSession: unknown = null;
 let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
 
@@ -45,10 +46,24 @@ const mockDb = {
 
 vi.mock("@/db", () => ({ db: mockDb }));
 
+const mockAgentSessionHasCapability = vi.fn<(...args: unknown[]) => boolean>(() => true);
+
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
+}));
+
 const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
 const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
 
 vi.mock("@/lib/agent-ownership", () => ({
+	agentOwnershipRowsShareOwner: (
+		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
+		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
+	) =>
+		left.ownerType === right.ownerType &&
+		(left.ownerType === "user"
+			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
+			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getAgentOwnerAccessForTargets: vi.fn(async () => ({ manageable: new Set<string>(), readable: new Set<string>() })),
 	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
@@ -137,7 +152,7 @@ const app = new Hono()
 	.use("*", async (c, next) => {
 		c.set("user", currentUser);
 		c.set("session", currentUser ? { id: "session-1", userId: currentUser.id } : null);
-		c.set("agentSession", null);
+		c.set("agentSession", currentAgentSession);
 		await next();
 	})
 	.route("/", profilesRouter);
@@ -146,6 +161,8 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	resetDbResults();
 	currentUser = null;
+	currentAgentSession = null;
+	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCanManageAgent.mockResolvedValue(false);
 	mockListManagedAgentUserIds.mockResolvedValue([]);
 });
@@ -254,5 +271,52 @@ describe("GET /:handle/:username", () => {
 		const res = await app.request("/owner/private-bot");
 
 		expect(res.status).toBe(404);
+	});
+
+	test("requires profile:read before a runtime identity unlocks a private profile", async () => {
+		currentUser = { id: "viewer-agent", role: "agent" };
+		currentAgentSession = { agent: { id: "runtime-1", capabilityGrants: [] } };
+		mockAgentSessionHasCapability.mockReturnValue(false);
+		pushDbResult([]);
+		pushDbResult([orgOwner]);
+		pushDbResult([privateAgent]);
+		pushDbResult([
+			{
+				agentUserId: "viewer-agent",
+				ownerType: "organization",
+				ownerUserId: null,
+				ownerOrgId: "owner-org",
+			},
+			{
+				agentUserId: "agent-private",
+				ownerType: "organization",
+				ownerUserId: null,
+				ownerOrgId: "owner-org",
+			},
+		]);
+
+		const res = await app.request("/owner/private-bot");
+
+		expect(res.status).toBe(404);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:read", {
+			targetUserId: "agent-private",
+			agentUserId: "viewer-agent",
+			isSelf: false,
+			scope: "owner",
+		});
+	});
+
+	test("keeps public profiles readable when a runtime lacks profile:read", async () => {
+		currentUser = { id: "viewer-agent", role: "agent" };
+		currentAgentSession = { agent: { id: "runtime-1", capabilityGrants: [] } };
+		mockAgentSessionHasCapability.mockReturnValue(false);
+		pushDbResult([]);
+		pushDbResult([orgOwner]);
+		pushDbResult([{ ...privateAgent, isPublic: true }]);
+
+		const res = await app.request("/owner/private-bot");
+
+		expect(res.status).toBe(200);
+		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
 	});
 });

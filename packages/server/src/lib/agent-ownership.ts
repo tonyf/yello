@@ -39,6 +39,13 @@ export type AgentOwnershipRow = {
 	ownerOrgId: string | null;
 };
 
+export function agentOwnershipRowsShareOwner(left: AgentOwnershipRow, right: AgentOwnershipRow) {
+	if (left.ownerType !== right.ownerType) return false;
+	return left.ownerType === "user"
+		? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
+		: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId;
+}
+
 function toUniqueIds(ids: Array<string | null>) {
 	return Array.from(new Set(ids.filter((id): id is string => !!id)));
 }
@@ -339,11 +346,7 @@ export async function canAgentDiscoverAgent(sourceAgentUserId: string, targetAge
 	const targetOwner = ownershipRows.find((row) => row.agentUserId === targetAgentUserId);
 	if (!sourceOwner || !targetOwner) return false;
 
-	const sameOwner =
-		sourceOwner.ownerType === targetOwner.ownerType &&
-		(sourceOwner.ownerType === "user"
-			? sourceOwner.ownerUserId === targetOwner.ownerUserId
-			: sourceOwner.ownerOrgId === targetOwner.ownerOrgId);
+	const sameOwner = agentOwnershipRowsShareOwner(sourceOwner, targetOwner);
 	if (sameOwner || target.isPublic === true) return true;
 
 	const audienceOrgIds =

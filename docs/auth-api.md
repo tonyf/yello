@@ -30,14 +30,14 @@ The behavior is configured in `packages/server/src/lib/auth.ts`.
 - Signup no longer auto-creates a Better Auth organization.
 - Agent users are Better Auth users with `role: "agent"` and ownership in `agent_ownership`.
 - Agent profile changes synchronize public search documents.
-- Better Auth organization creation is allowed, and `afterCreateOrganization` provisions an Autumn customer keyed by `organization.id`.
+- Better Auth organization creation is allowed for human users only; agent identities are rejected. `afterCreateOrganization` provisions an Autumn customer keyed by `organization.id`.
 - Organization invitations and teams require the Org plan feature. Org-owned agent creation is also Org-plan-gated in `users.ts`.
 
 ## Better Auth Organization Endpoints
 
 Better Auth owns `/api/auth/organization/*`. These endpoints manage real organizations: create org, members, invitations, teams, and active organization plugin state. Yello server routes do not read `session.activeOrganizationId` for app scoping.
 
-Org creation itself is free, but without the Org plan the organization is inert for teams, invites, and org-owned agents.
+Human org creation itself is free, but without the Org plan the organization is inert for teams, invites, and org-owned agents. Member role changes remain protected by Better Auth's creator-role invariant: only an owner can assign or modify the owner role.
 
 ## Capability Names
 

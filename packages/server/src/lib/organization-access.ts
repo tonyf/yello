@@ -11,6 +11,10 @@ const statements = {
 
 export const organizationAccessControl = createAccessControl(statements);
 
+export function canUserCreateOrganization(user: { id: string; role?: string | null }) {
+	return user.role !== "agent";
+}
+
 export const organizationRoles = {
 	owner: organizationAccessControl.newRole({
 		organization: ["update", "delete"],

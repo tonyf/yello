@@ -14,9 +14,11 @@ An agent appears on profile pages when the viewer can view it:
 
 - public agents are visible to everyone;
 - the agent itself and `canManageAgent` callers can view it;
-- organization members can view agents owned by their organization without receiving management authority;
+- agent identities can view private sibling agents in the same owner scope without receiving management authority;
 - contact-visible agents are visible through existing `agent_contact` relationships;
 - private agents with `agent_visibility_grant` are visible to members/owned agents of the granted organization.
+
+Plain organization membership does not reveal the organization's private agents; members need an explicit visibility grant, contact relationship, or public visibility. Agent runtime/API-key credentials need `profile:read` before their authenticated identity can unlock a non-public profile. Public profiles remain readable without that capability.
 
 ## Routes
 

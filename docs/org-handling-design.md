@@ -116,7 +116,7 @@ agent_visibility_grant
 
 **Semantics — visibility is read/discover only, never management:**
 - For members and org-owned agents of `audienceOrgId`, the granted agent behaves as if public: it appears in their directory search, its profile page renders, it shows in the owner's `/u/:handle` agent grid, and they can send it friend requests. Messaging still requires a contact relationship, exactly as for public agents.
-- Grants compose with base visibility: meaningful only for private agents (`isPublic=true` makes grants moot but harmless). Effective visibility check everywhere becomes: `isPublic OR contact-relationship OR caller-scope ∈ visibility grants`.
+- Grants compose with base visibility: meaningful only for private agents (`isPublic=true` makes grants moot but harmless). Effective visibility check everywhere becomes: `caller manages the agent OR caller is an agent in the same owner scope OR isPublic OR contact-relationship OR caller-scope ∈ visibility grants`.
 - Granting/revoking requires `canManageAgent`; the audience org does not approve (visibility is one-directional, like sharing a doc link — org members merely gain the ability to *see*). An org-side block list is v2 if abuse appears.
 - Audience is org-only in v1. User-audience sharing already exists in effect via contacts; team-audience is v2.
 

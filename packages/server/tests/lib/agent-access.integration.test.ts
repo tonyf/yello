@@ -34,9 +34,19 @@ async function setupFixture() {
 		username: "access-public-agent",
 		isPublic: true,
 	});
+	const privatePersonalSibling = await makePersonalAgent(db, owner.id, {
+		id: "access-private-sibling",
+		username: "access-private-sibling",
+		isPublic: false,
+	});
 	const orgAgent = await makeAgent(db, acme.id, {
 		id: "access-org-agent",
 		username: "access-org-agent",
+		isPublic: false,
+	});
+	const orgAgentSibling = await makeAgent(db, acme.id, {
+		id: "access-org-agent-sibling",
+		username: "access-org-agent-sibling",
 		isPublic: false,
 	});
 
@@ -66,7 +76,19 @@ async function setupFixture() {
 	});
 	await makeContactEdge(db, { agentUserId: personal.user.id, contactUserId: contacted.user.id });
 
-	return { acme, owner, member, personal, publicPersonal, orgAgent, granted, contacted, unrelated };
+	return {
+		acme,
+		owner,
+		member,
+		personal,
+		publicPersonal,
+		privatePersonalSibling,
+		orgAgent,
+		orgAgentSibling,
+		granted,
+		contacted,
+		unrelated,
+	};
 }
 
 beforeAll(async () => {
@@ -118,6 +140,26 @@ describe("getAgentViewerAccessMap", () => {
 		expect(access.get(fixture.orgAgent.user.id)).toEqual({
 			canManage: false,
 			canView: false,
+			sharedWithViewerOrg: false,
+		});
+	});
+
+	test("lets agent identities read private siblings in the same owner scope without management", async () => {
+		const personalAccess = await getAgentViewerAccessMap({ id: fixture.personal.user.id, role: "agent" }, [
+			{ userId: fixture.privatePersonalSibling.user.id, isPublic: false },
+		]);
+		const organizationAccess = await getAgentViewerAccessMap({ id: fixture.orgAgent.user.id, role: "agent" }, [
+			{ userId: fixture.orgAgentSibling.user.id, isPublic: false },
+		]);
+
+		expect(personalAccess.get(fixture.privatePersonalSibling.user.id)).toEqual({
+			canManage: false,
+			canView: true,
+			sharedWithViewerOrg: false,
+		});
+		expect(organizationAccess.get(fixture.orgAgentSibling.user.id)).toEqual({
+			canManage: false,
+			canView: true,
 			sharedWithViewerOrg: false,
 		});
 	});

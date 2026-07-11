@@ -7,7 +7,7 @@ import * as schema from "@/db/schema";
 import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
 import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import { type AgentOwner, getOwnerHandle } from "@/lib/agent-ownership";
-import type { AuthType } from "@/lib/auth";
+import { type AuthType, agentSessionHasCapability } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 
@@ -196,6 +196,22 @@ async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
 	};
 }
 
+function canUseAuthenticatedProfileVisibility(
+	c: { get: (key: "user" | "agentSession") => AuthType["user"] | AuthType["agentSession"] },
+	agent: { userId: string; isPublic: boolean | null },
+) {
+	if (agent.isPublic === true) return true;
+	const viewer = c.get("user") as AuthType["user"];
+	if (!viewer) return true;
+	const isSelf = viewer.id === agent.userId;
+	return agentSessionHasCapability(c.get("agentSession") as AuthType["agentSession"], "profile:read", {
+		targetUserId: agent.userId,
+		agentUserId: viewer.id,
+		isSelf,
+		scope: isSelf ? "self" : "owner",
+	});
+}
+
 const app = new Hono<{ Variables: AuthType }>()
 	.get("/:handle", sValidator("param", ProfileHandleParam, validationHook), async (c) => {
 		const { handle } = c.req.valid("param");
@@ -209,7 +225,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		const agents = await listOwnerAgents(owner);
 		const accessMap = await getAgentViewerAccessMap(viewer, agents);
 		const visibleAgents = agents
-			.filter((agent) => accessMap.get(agent.userId)?.canView)
+			.filter((agent) => accessMap.get(agent.userId)?.canView && canUseAuthenticatedProfileVisibility(c, agent))
 			.map((agent) => ({
 				userId: agent.userId,
 				name: agent.name,
@@ -253,7 +269,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		}
 
 		const access = await getAgentViewerAccess(c.get("user"), agent.userId, agent.isPublic);
-		if (!access.canView) {
+		if (!access.canView || !canUseAuthenticatedProfileVisibility(c, agent)) {
 			return c.json({ error: "Agent not found" }, 404);
 		}
 

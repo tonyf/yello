@@ -212,6 +212,7 @@ function OrgSettingsPage() {
 						members={organization.members}
 						invitations={organization.invitations}
 						canManage={canManage}
+						currentRole={scope.role as Role}
 						onChanged={refreshOrg}
 					/>
 				</TabsContent>
@@ -324,12 +325,14 @@ export function OrgMembersCard({
 	members,
 	invitations,
 	canManage,
+	currentRole,
 	onChanged,
 }: {
 	organizationId: string;
 	members: OrgMember[];
 	invitations: OrgInvitation[];
 	canManage: boolean;
+	currentRole?: Role;
 	onChanged?: () => void;
 }) {
 	const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
@@ -403,6 +406,9 @@ export function OrgMembersCard({
 								{members.map((member) => {
 									const role = (member.role as Role) || "member";
 									const meta = ROLE_META[role] ?? ROLE_META.member;
+									const canChangeRole = canManage && (currentRole === "owner" || role !== "owner");
+									const availableRoles =
+										currentRole === "owner" ? ROLES : ROLES.filter((item) => item !== "owner");
 									return (
 										<TableRow key={member.id}>
 											<TableCell>
@@ -418,7 +424,7 @@ export function OrgMembersCard({
 											</TableCell>
 											<TableCell className="text-muted-foreground">{member.user.email}</TableCell>
 											<TableCell>
-												{canManage ? (
+												{canChangeRole ? (
 													<Select
 														value={role}
 														onValueChange={(value) => handleRoleChange(member, value as Role)}
@@ -428,7 +434,7 @@ export function OrgMembersCard({
 															<SelectValue />
 														</SelectTrigger>
 														<SelectContent>
-															{ROLES.map((item) => (
+															{availableRoles.map((item) => (
 																<SelectItem key={item} value={item}>
 																	{ROLE_META[item].label}
 																</SelectItem>

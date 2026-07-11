@@ -108,6 +108,19 @@ describe("Org settings", () => {
 		expect(screen.getByText("Member")).toBeInTheDocument();
 	});
 
+	test("keeps owner role transitions out of the admin member controls", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		renderWithQueryClient(
+			<OrgMembersCard organizationId="org-1" members={members} invitations={[]} canManage currentRole="admin" />,
+		);
+
+		expect(screen.getByText("Alice Owner")).toBeInTheDocument();
+		expect(screen.queryByRole("combobox", { name: "Role for Alice Owner" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Role for Bob Member" }));
+		expect(await screen.findByRole("option", { name: "Admin" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Owner" })).not.toBeInTheDocument();
+	});
+
 	test("renders teams and wires agent assignment PATCH mutation", async () => {
 		updateAgentMock.mockResolvedValue(undefined);
 		const user = userEvent.setup({ pointerEventsCheck: 0 });

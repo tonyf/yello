@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { organizationRoles } from "@/lib/organization-access";
+import { canUserCreateOrganization, organizationRoles } from "@/lib/organization-access";
+
+describe("organization creation", () => {
+	test("allows human users and rejects agent identities", () => {
+		expect(canUserCreateOrganization({ id: "human-1", role: "user" })).toBe(true);
+		expect(canUserCreateOrganization({ id: "human-2", role: null })).toBe(true);
+		expect(canUserCreateOrganization({ id: "agent-1", role: "agent" })).toBe(false);
+	});
+});
 
 describe("organization API key access", () => {
 	test("owners and admins can manage enrollment keys", () => {

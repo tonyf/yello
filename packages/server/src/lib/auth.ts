@@ -22,7 +22,7 @@ import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
-import { organizationAccessControl, organizationRoles } from "@/lib/organization-access";
+import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -725,7 +725,7 @@ export const auth = betterAuth({
 		organization({
 			ac: organizationAccessControl,
 			roles: organizationRoles,
-			allowUserToCreateOrganization: true,
+			allowUserToCreateOrganization: canUserCreateOrganization,
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			// Organization invitations. The link must be browser-reachable, so it is
 			// built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).

@@ -1,7 +1,11 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { type AgentOwnershipRow, getAgentOwnerAccessForTargets } from "@/lib/agent-ownership";
+import {
+	type AgentOwnershipRow,
+	agentOwnershipRowsShareOwner,
+	getAgentOwnerAccessForTargets,
+} from "@/lib/agent-ownership";
 
 /**
  * Effective-visibility evaluation shared by the users and profiles APIs:
@@ -17,6 +21,41 @@ export type AgentViewerAccess = {
 	canView: boolean;
 	sharedWithViewerOrg: boolean;
 };
+
+async function getAgentSameOwnerAccessForTargets(
+	viewerAgentUserId: string,
+	targetAgentUserIds: string[],
+	preloadedOwnershipRows: AgentOwnershipRow[],
+) {
+	const requestedIds = Array.from(new Set([viewerAgentUserId, ...targetAgentUserIds]));
+	const ownershipByAgentId = new Map(preloadedOwnershipRows.map((row) => [row.agentUserId, row]));
+	const idsToLoad = requestedIds.filter((agentUserId) => !ownershipByAgentId.has(agentUserId));
+	if (idsToLoad.length > 0) {
+		const loadedRows = await db
+			.select({
+				agentUserId: schema.agentOwnership.agentUserId,
+				ownerType: schema.agentOwnership.ownerType,
+				ownerUserId: schema.agentOwnership.ownerUserId,
+				ownerOrgId: schema.agentOwnership.ownerOrgId,
+			})
+			.from(schema.agentOwnership)
+			.where(inArray(schema.agentOwnership.agentUserId, idsToLoad));
+		for (const row of loadedRows) ownershipByAgentId.set(row.agentUserId, row);
+	}
+
+	const viewerOwnership = ownershipByAgentId.get(viewerAgentUserId) ?? null;
+	const readable = new Set<string>();
+	if (viewerOwnership) {
+		for (const targetAgentUserId of targetAgentUserIds) {
+			const targetOwnership = ownershipByAgentId.get(targetAgentUserId);
+			if (targetOwnership && agentOwnershipRowsShareOwner(viewerOwnership, targetOwnership)) {
+				readable.add(targetAgentUserId);
+			}
+		}
+	}
+
+	return { readable, viewerOwnership };
+}
 
 /** Organizations the user belongs to. */
 export async function listMemberOrgIds(userId: string) {
@@ -119,9 +158,12 @@ export async function getAgentViewerAccessMap(
 	const targetIds = Array.from(
 		new Set(agents.filter((agent) => agent.userId !== viewer.id).map((agent) => agent.userId)),
 	);
+	const agentOwnerAccess = isHumanViewer
+		? null
+		: await getAgentSameOwnerAccessForTargets(viewer.id, targetIds, preloadedOwnershipRows);
 	const ownerAccess = isHumanViewer
 		? await getAgentOwnerAccessForTargets(viewer.id, targetIds, preloadedOwnershipRows)
-		: { manageable: new Set<string>(), readable: new Set<string>() };
+		: { manageable: new Set<string>(), readable: agentOwnerAccess?.readable ?? new Set<string>() };
 	const managedSet = ownerAccess.manageable;
 	const readableSet = ownerAccess.readable;
 
@@ -134,7 +176,8 @@ export async function getAgentViewerAccessMap(
 	);
 	const undecidedIds = Array.from(new Set(undecided.map((agent) => agent.userId)));
 
-	const viewerOwnership = preloadedOwnershipRows.find((row) => row.agentUserId === viewer.id);
+	const viewerOwnership =
+		agentOwnerAccess?.viewerOwnership ?? preloadedOwnershipRows.find((row) => row.agentUserId === viewer.id);
 	const audienceOrgIds = undecidedIds.length > 0 ? await listViewerAudienceOrgIds(viewer, viewerOwnership) : [];
 	const grantedSet = new Set(
 		undecidedIds.length > 0 && audienceOrgIds.length > 0

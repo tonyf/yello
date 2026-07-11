@@ -153,6 +153,14 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 });
 
 vi.mock("@/lib/agent-ownership", () => ({
+	agentOwnershipRowsShareOwner: (
+		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
+		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
+	) =>
+		left.ownerType === right.ownerType &&
+		(left.ownerType === "user"
+			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
+			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
 		const allowed = await Promise.all(
@@ -1636,7 +1644,14 @@ describe("GET /:id/detail", () => {
 		setCurrentUser(agentUser);
 		pushDbResult([{ ...agentUserRow, isPublic: false }]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([]);
+		pushDbResult([
+			{
+				agentUserId: "agent-1",
+				ownerType: "user",
+				ownerUserId: "human-2",
+				ownerOrgId: null,
+			},
+		]);
 		pushDbResult([{ agentUserId: "agent-u-1", contactUserId: "agent-1" }]);
 		pushDbResult([]);
 
@@ -1649,7 +1664,14 @@ describe("GET /:id/detail", () => {
 		setCurrentUser(agentUser);
 		pushDbResult([{ ...agentUserRow, isPublic: false }]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([]);
+		pushDbResult([
+			{
+				agentUserId: "agent-1",
+				ownerType: "user",
+				ownerUserId: "human-2",
+				ownerOrgId: null,
+			},
+		]);
 		pushDbResult([]);
 
 		const res = await app.request("/agent-u-1/detail");

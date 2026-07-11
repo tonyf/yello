@@ -218,6 +218,15 @@ vi.mock("@/lib/agent-handles", () => ({
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
+	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
+		const allowed = await Promise.all(
+			agentUserIds.map(
+				async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const,
+			),
+		);
+		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
+		return { manageable: new Set(accessible), readable: new Set(accessible) };
+	},
 	getOwnerHandle: vi.fn(() => null),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),

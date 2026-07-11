@@ -60,6 +60,7 @@ const scopes: Scope[] = [
 		name: "Acme",
 		logo: null,
 		role: "admin",
+		canManage: true,
 		teams: [{ id: "team-1", name: "Platform" }],
 	},
 ];

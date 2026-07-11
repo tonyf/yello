@@ -14,6 +14,7 @@ import {
 	listManagedAgentUserIds,
 	listReadableAgentUserIds,
 	resolveAgentOwner,
+	resolveAgentOwnerFromRow,
 	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
@@ -712,12 +713,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const ownership = await getAgentOwnership(agentUserId);
-		const owner = await resolveAgentOwner(agentUserId);
+		const owner = await resolveAgentOwnerFromRow(ownership);
 		if (!ownership || !owner) {
 			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
-		const access = await getAgentViewerAccess(caller, agentUserId, targetUser.isPublic);
+		const access = await getAgentViewerAccess(caller, agentUserId, targetUser.isPublic, ownership);
 		if (!access.canView) {
 			return c.json({ error: "You do not have permission to view this user" }, 403);
 		}

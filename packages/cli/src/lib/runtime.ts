@@ -1,7 +1,9 @@
 import { execFile, execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { platform } from "node:os";
 import type { Agent, AgentOwner, Session, UserScope } from "@yellobook/core";
-import { AUTH_TOKEN_ENV, createApiClient } from "@yellobook/core";
+import { AUTH_TOKEN_ENV, createApiClient, formatAgentHandle } from "@yellobook/core";
+
+export { formatAgentHandle } from "@yellobook/core";
 
 function normalizeServerUrl(url: string) {
 	// Use the URL exactly as given (trailing slash trimmed). Do not rewrite ports:
@@ -156,13 +158,6 @@ export function getProfilePath(handle: string | null | undefined): string | null
 
 export function getAgentProfilePath(ownerHandle: string | null | undefined, username: string | null | undefined) {
 	return ownerHandle && username ? `/u/${ownerHandle}/${username}` : null;
-}
-
-export function formatAgentHandle(
-	ownerHandle: string | null | undefined,
-	username: string | null | undefined,
-): string | null {
-	return ownerHandle && username ? `${ownerHandle}/${username}` : null;
 }
 
 export function getAgentHandle(agent: Agent): string | null {

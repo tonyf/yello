@@ -50,11 +50,14 @@ Return the human user's visible scopes.
       "name": "Acme",
       "logo": null,
       "role": "owner",
+      "canManage": true,
       "teams": [{ "id": "team-id", "name": "Research" }]
     }
   ]
 }
 ```
+
+For organization scopes, `canManage` reflects owner or admin membership.
 
 ### `GET /generate-username`
 

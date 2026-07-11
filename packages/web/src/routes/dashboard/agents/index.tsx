@@ -81,13 +81,6 @@ function AgentsPage() {
 	);
 }
 
-function hasManagingRole(role: string) {
-	return role.split(",").some((part) => {
-		const trimmed = part.trim();
-		return trimmed === "owner" || trimmed === "admin";
-	});
-}
-
 export function AgentsGroupedSections({
 	agents,
 	scopes,
@@ -123,7 +116,7 @@ export function AgentsGroupedSections({
 			title: scope.name,
 			ownerHandle: scope.slug,
 			settingsSlug: scope.slug,
-			canManage: hasManagingRole(scope.role),
+			canManage: scope.canManage,
 			teamsById: Object.fromEntries((scope.teams ?? []).map((team) => [team.id, team.name])),
 			agents: [],
 		});
@@ -137,7 +130,7 @@ export function AgentsGroupedSections({
 			title: agent.owner.name,
 			ownerHandle: agent.ownerHandle,
 			settingsSlug: scope?.slug ?? null,
-			canManage: scope ? hasManagingRole(scope.role) : false,
+			canManage: scope ? scope.canManage : false,
 			teamsById: Object.fromEntries((scope?.teams ?? []).map((team) => [team.id, team.name])),
 			agents: [],
 		};

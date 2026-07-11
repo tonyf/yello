@@ -30,6 +30,7 @@ export type Scope =
 			name: string;
 			logo: string | null;
 			role: string;
+			canManage: boolean;
 			teams: OrganizationTeam[];
 	  };
 

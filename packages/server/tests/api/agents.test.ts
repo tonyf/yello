@@ -154,7 +154,6 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
-	canReadAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
 		const allowed = await Promise.all(
 			agentUserIds.map(
@@ -169,6 +168,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	listReadableAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
+	resolveAgentOwnerFromRow: (...args: unknown[]) => mockResolveAgentOwner(...args),
 	resolveAgentOwnersMap: (...args: unknown[]) => mockResolveAgentOwnersMap(...args),
 }));
 
@@ -498,6 +498,7 @@ describe("GET /me/scopes", () => {
 				name: "Acme",
 				logo: null,
 				role: "admin",
+				canManage: true,
 				teams: [{ id: "team-1", name: "Research" }],
 			},
 		]);
@@ -515,6 +516,7 @@ describe("GET /me/scopes", () => {
 					name: "Acme",
 					logo: null,
 					role: "admin",
+					canManage: true,
 					teams: [{ id: "team-1", name: "Research" }],
 				},
 			],

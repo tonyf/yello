@@ -3,6 +3,7 @@ import {
 	type AgentAuthConnection,
 	type AgentOwner,
 	createApiClient,
+	formatAgentHandle,
 	listAgentConnections,
 	type Session,
 } from "@yellobook/core";
@@ -66,11 +67,6 @@ function matchesAgentUser(query: string, user: AgentUser) {
 	);
 }
 
-function formatAgentHandle(user: AgentUser, ownerHandle: string, fallbackName: string) {
-	if (ownerHandle && user.username) return `${ownerHandle}/${user.username}`;
-	return fallbackName;
-}
-
 async function requireAgentUser(api: ReturnType<typeof createApiClient>, description: string) {
 	const user = (await api.getMe()) as AgentUser | null;
 	if (!user) throw new Error(`Could not verify ${description}.`);
@@ -97,7 +93,7 @@ export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewa
 			api,
 			agentUserId: user.id,
 			agentName: user.name,
-			agentHandle: formatAgentHandle(user, ownerHandle, user.name),
+			agentHandle: formatAgentHandle(ownerHandle, user.username) ?? user.name,
 			owner,
 			ownerHandle,
 		};
@@ -124,7 +120,7 @@ export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewa
 		api,
 		agentUserId: user.id,
 		agentName: user.name || connection.name,
-		agentHandle: formatAgentHandle(user, ownerHandle, user.name || connection.name),
+		agentHandle: formatAgentHandle(ownerHandle, user.username) ?? (user.name || connection.name),
 		owner,
 		ownerHandle,
 	};

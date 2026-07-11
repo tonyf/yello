@@ -50,7 +50,6 @@ const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string
 
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
-	canReadAgent: vi.fn(async () => false),
 	getAgentOwnerAccessForTargets: vi.fn(async () => ({ manageable: new Set<string>(), readable: new Set<string>() })),
 	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
 		owner.type === "user" ? owner.username : owner.slug,
@@ -231,7 +230,7 @@ describe("GET /:handle/:username", () => {
 		pushDbResult([orgOwner]);
 		pushDbResult([privateAgent]);
 		pushDbResult([{ organizationId: "audience-org" }]);
-		pushDbResult([{ id: "grant-1" }]);
+		pushDbResult([{ agentUserId: "agent-private" }]);
 		pushDbResult([]);
 
 		const res = await app.request("/owner/private-bot");

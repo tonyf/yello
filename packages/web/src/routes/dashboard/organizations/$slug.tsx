@@ -5,12 +5,7 @@ import { Building2Icon, LoaderIcon, PlusIcon, TrashIcon, UserMinusIcon, UserPlus
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Agent, OrganizationTeam, Scope } from "@/components/agents/types";
-import {
-	BillingScopeCard,
-	hasManagingRole,
-	ORG_PLAN_ID,
-	runWithAutumnBillingScope,
-} from "@/components/billing/billing-scope-card";
+import { BillingScopeCard, ORG_PLAN_ID, runWithAutumnBillingScope } from "@/components/billing/billing-scope-card";
 import { PendingInvitations, ROLE_META, ROLES, type Role } from "@/components/organizations/pending-invitations";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -182,7 +177,7 @@ function OrgSettingsPage() {
 		);
 	}
 
-	const canManage = hasManagingRole(scope.role);
+	const canManage = scope.canManage;
 	const teams = organization.teams ?? scope.teams;
 
 	return (

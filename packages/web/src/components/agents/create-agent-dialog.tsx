@@ -32,13 +32,6 @@ import {
 import type { Scope } from "./types";
 import { UsernameField } from "./username-field";
 
-function hasManagingRole(role: string) {
-	return role.split(",").some((part) => {
-		const trimmed = part.trim();
-		return trimmed === "owner" || trimmed === "admin";
-	});
-}
-
 export function CreateAgentDialog({
 	open,
 	onOpenChange,
@@ -62,8 +55,7 @@ export function CreateAgentDialog({
 
 	const { data: generatedUsername } = useGeneratedUsername(open);
 	const orgScopes = scopes.filter(
-		(scope): scope is Extract<Scope, { type: "organization" }> =>
-			scope.type === "organization" && hasManagingRole(scope.role),
+		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization" && scope.canManage,
 	);
 	const selectedOrgScope = orgScopes.find((scope) => scope.id === selectedScope);
 	const ownerHandle = selectedOrgScope?.slug ?? userHandle ?? null;

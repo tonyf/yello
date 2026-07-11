@@ -19,6 +19,13 @@ export class AgentHandleError extends Error {
 	}
 }
 
+export function formatAgentHandle(
+	ownerHandle: string | null | undefined,
+	username: string | null | undefined,
+): string | null {
+	return ownerHandle && username ? `${ownerHandle}/${username}` : null;
+}
+
 export function parseAgentHandle(handle: string): { ownerHandle: string; username: string } {
 	const parts = handle.trim().split("/");
 	if (parts.length !== 2) {

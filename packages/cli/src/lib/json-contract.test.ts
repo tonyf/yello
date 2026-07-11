@@ -120,6 +120,7 @@ describe("json contract helpers", () => {
 			name: "Acme",
 			logo: null,
 			role: "admin",
+			canManage: true,
 			teams: [team],
 		};
 

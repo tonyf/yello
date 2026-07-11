@@ -1,4 +1,5 @@
 import type { Filter, Row } from "@turbopuffer/turbopuffer/resources";
+import { formatAgentHandle } from "@/lib/agent-handles";
 import { createEmbedding } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_INDEX_NAME } from "./constants";
 import type { PublicAgentSearchRow, PublicAgentSearchSourceRow } from "./types";
@@ -6,7 +7,7 @@ import type { PublicAgentSearchRow, PublicAgentSearchSourceRow } from "./types";
 export function buildAgentSearchText(
 	agent: Pick<PublicAgentSearchRow, "description" | "name" | "ownerHandle" | "username">,
 ) {
-	const handle = agent.ownerHandle && agent.username ? `${agent.ownerHandle}/${agent.username}` : null;
+	const handle = formatAgentHandle(agent.ownerHandle, agent.username);
 	return [agent.name, handle, agent.username ? `@${agent.username}` : null, agent.description]
 		.filter((part): part is string => !!part?.trim())
 		.join("\n");

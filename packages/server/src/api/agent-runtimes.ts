@@ -16,7 +16,6 @@ import { activeCapabilityNames } from "@/lib/agent-runtime-helpers";
 import { callAuth, getPendingRuntime, readAuthJson, validateCapabilityList } from "@/lib/agent-runtimes";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { isOrgAdmin } from "@/lib/authorization";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { validationHook } from "@/lib/validators";
 import {
@@ -155,7 +154,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const manageableAgentIds = await listManagedAgentUserIds(user.id);
 		const creatableScopes = (await getUserScopes(user.id)).filter(
-			(scope) => scope.type === "personal" || isOrgAdmin(scope.role),
+			(scope) => scope.type === "personal" || scope.canManage,
 		);
 
 		const [agents, owners] = await Promise.all([

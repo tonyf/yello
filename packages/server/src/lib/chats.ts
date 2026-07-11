@@ -1,7 +1,7 @@
 import { aliasedTable, and, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { canManageAgent, listManagedAgentUserIds } from "@/lib/agent-ownership";
+import { getAgentOwnerAccessForTargets, listManagedAgentUserIds } from "@/lib/agent-ownership";
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
@@ -27,7 +27,8 @@ export async function canAccessChat(
 	if (opts.agentSession || caller.role === "agent") {
 		return false;
 	}
-	return (await canManageAgent(caller.id, chat.userAId)) || (await canManageAgent(caller.id, chat.userBId));
+	const { manageable } = await getAgentOwnerAccessForTargets(caller.id, [chat.userAId, chat.userBId]);
+	return manageable.has(chat.userAId) || manageable.has(chat.userBId);
 }
 
 export function capabilityError(capability: string) {

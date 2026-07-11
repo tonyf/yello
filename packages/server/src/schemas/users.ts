@@ -75,6 +75,7 @@ export const UserScopesResponse = v.object({
 				name: v.string(),
 				logo: v.nullable(v.string()),
 				role: v.string(),
+				canManage: v.boolean(),
 				teams: v.array(
 					v.object({
 						id: v.string(),

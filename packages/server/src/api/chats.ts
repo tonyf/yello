@@ -4,7 +4,12 @@ import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
+import {
+	canManageAgent,
+	getAgentOwnerAccessForTargets,
+	getOwnerHandle,
+	resolveAgentOwnersMap,
+} from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
@@ -163,11 +168,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Cannot create a chat with yourself" }, 400);
 		}
 
+		const ownerAccess =
+			caller.role !== "agent"
+				? await getAgentOwnerAccessForTargets(caller.id, [userAId, userBId])
+				: { manageable: new Set<string>() };
 		const callerOwnsParticipant =
 			caller.id === userAId ||
 			caller.id === userBId ||
-			(caller.role !== "agent" &&
-				((await canManageAgent(caller.id, userAId)) || (await canManageAgent(caller.id, userBId))));
+			ownerAccess.manageable.has(userAId) ||
+			ownerAccess.manageable.has(userBId);
 		if (!callerOwnsParticipant) {
 			return c.json({ error: "You can only create chats for yourself or agents you manage" }, 403);
 		}

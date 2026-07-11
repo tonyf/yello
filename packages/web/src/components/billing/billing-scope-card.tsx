@@ -43,16 +43,9 @@ const ORG_PLANS = [
 	},
 ] as const;
 
-export function hasManagingRole(role: string) {
-	return role.split(",").some((part) => {
-		const trimmed = part.trim();
-		return trimmed === "owner" || trimmed === "admin";
-	});
-}
-
 export function hasBillingRole(scope: Scope) {
 	if (scope.type === "personal") return true;
-	return hasManagingRole(scope.role);
+	return scope.canManage;
 }
 
 function getScopeId(scope: Scope) {

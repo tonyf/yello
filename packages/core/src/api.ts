@@ -150,6 +150,13 @@ export type AgentOwner =
 			handle?: string;
 	  };
 
+export function formatAgentHandle(
+	ownerHandle: string | null | undefined,
+	username: string | null | undefined,
+): string | null {
+	return ownerHandle && username ? `${ownerHandle}/${username}` : null;
+}
+
 export type UserScope =
 	| { type: "personal" }
 	| {
@@ -159,6 +166,7 @@ export type UserScope =
 			name: string;
 			logo: string | null;
 			role: string;
+			canManage: boolean;
 			teams?: OrganizationTeam[];
 	  };
 

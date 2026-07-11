@@ -38,10 +38,7 @@ export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => vo
 				setScopes(
 					result.scopes.filter((scope) => {
 						if (scope.type === "personal") return true;
-						return scope.role
-							.split(",")
-							.map((part) => part.trim())
-							.some((role) => role === "owner" || role === "admin");
+						return scope.canManage;
 					}),
 				);
 			})

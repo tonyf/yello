@@ -61,12 +61,12 @@ vi.mock("drizzle-orm", () => ({
 
 const {
 	canManageAgent,
-	canReadAgent,
 	getOwnerHandle,
 	getUserScopes,
 	listManagedAgentUserIds,
 	listReadableAgentUserIds,
 	resolveAgentOwner,
+	resolveAgentOwnerFromRow,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
 } = await import("@/lib/agent-ownership");
@@ -79,18 +79,21 @@ describe("agent ownership helpers", () => {
 
 	test("canManageAgent allows personal owners and org admins only", async () => {
 		pushDbResult(
-			[{ ownerType: "user", ownerUserId: "caller-1", ownerOrgId: null }],
-			[{ ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" }],
-			[{ role: "member,admin" }],
-			[{ ownerType: "user", ownerUserId: "other-user", ownerOrgId: null }],
-			[{ ownerType: "organization", ownerUserId: null, ownerOrgId: "org-2" }],
-			[{ role: "member" }],
+			[{ agentUserId: "personal-agent", ownerType: "user", ownerUserId: "caller-1", ownerOrgId: null }],
+			[{ agentUserId: "org-agent", ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" }],
+			[{ organizationId: "org-1", role: "member,admin" }],
+			[{ agentUserId: "member-agent", ownerType: "organization", ownerUserId: null, ownerOrgId: "org-2" }],
+			[{ organizationId: "org-2", role: "member" }],
+			[{ agentUserId: "non-member-agent", ownerType: "organization", ownerUserId: null, ownerOrgId: "org-3" }],
+			[],
+			[],
 		);
 
 		await expect(canManageAgent("caller-1", "personal-agent")).resolves.toBe(true);
 		await expect(canManageAgent("caller-1", "org-agent")).resolves.toBe(true);
-		await expect(canManageAgent("caller-1", "other-agent")).resolves.toBe(false);
 		await expect(canManageAgent("caller-1", "member-agent")).resolves.toBe(false);
+		await expect(canManageAgent("caller-1", "non-member-agent")).resolves.toBe(false);
+		await expect(canManageAgent("caller-1", "missing-agent")).resolves.toBe(false);
 	});
 
 	test("listManagedAgentUserIds merges personal and org-managed agents", async () => {
@@ -109,17 +112,6 @@ describe("agent ownership helpers", () => {
 			"shared-agent",
 			"org-agent",
 		]);
-	});
-
-	test("canReadAgent allows ordinary organization members without granting management", async () => {
-		pushDbResult(
-			[{ ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" }],
-			[{ id: "membership-1" }],
-			[{ ownerType: "user", ownerUserId: "other-user", ownerOrgId: null }],
-		);
-
-		await expect(canReadAgent("member-1", "org-agent")).resolves.toBe(true);
-		await expect(canReadAgent("member-1", "personal-agent")).resolves.toBe(false);
 	});
 
 	test("listReadableAgentUserIds includes agents from every member organization", async () => {
@@ -157,6 +149,7 @@ describe("agent ownership helpers", () => {
 				name: "Acme",
 				logo: "acme.png",
 				role: "member",
+				canManage: false,
 				teams: [{ id: "team-1", name: "Research" }],
 			},
 			{
@@ -166,6 +159,7 @@ describe("agent ownership helpers", () => {
 				name: "Labs",
 				logo: null,
 				role: "member,admin",
+				canManage: true,
 				teams: [{ id: "team-2", name: "Ops" }],
 			},
 		]);
@@ -209,6 +203,36 @@ describe("agent ownership helpers", () => {
 			slug: "acme",
 			logo: "acme.png",
 		});
+	});
+
+	test("resolveAgentOwnerFromRow resolves owners and filters banned users", async () => {
+		pushDbResult(
+			[{ userId: "user-1", name: "Ada", username: "ada", image: "ada.png", banned: false }],
+			[{ organizationId: "org-1", name: "Acme", slug: "acme", logo: "acme.png" }],
+			[{ userId: "banned-1", name: "Banned", username: "banned", image: null, banned: true }],
+		);
+
+		await expect(
+			resolveAgentOwnerFromRow({ ownerType: "user", ownerUserId: "user-1", ownerOrgId: null }),
+		).resolves.toEqual({
+			type: "user",
+			userId: "user-1",
+			name: "Ada",
+			username: "ada",
+			image: "ada.png",
+		});
+		await expect(
+			resolveAgentOwnerFromRow({ ownerType: "organization", ownerUserId: null, ownerOrgId: "org-1" }),
+		).resolves.toEqual({
+			type: "organization",
+			organizationId: "org-1",
+			name: "Acme",
+			slug: "acme",
+			logo: "acme.png",
+		});
+		await expect(
+			resolveAgentOwnerFromRow({ ownerType: "user", ownerUserId: "banned-1", ownerOrgId: null }),
+		).resolves.toBeNull();
 	});
 
 	test("resolveAgentOwnersMap batches owner detail lookups", async () => {

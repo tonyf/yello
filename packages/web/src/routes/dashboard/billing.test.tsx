@@ -64,6 +64,7 @@ vi.mock("@/lib/queries", () => ({
 					name: "Acme",
 					logo: null,
 					role: "admin",
+					canManage: true,
 					teams: [],
 				},
 				{
@@ -73,6 +74,7 @@ vi.mock("@/lib/queries", () => ({
 					name: "Readonly Org",
 					logo: null,
 					role: "member",
+					canManage: false,
 					teams: [],
 				},
 			],

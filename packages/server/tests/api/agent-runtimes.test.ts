@@ -214,7 +214,16 @@ beforeEach(() => {
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1", "agent-2"]);
 	mockGetUserScopes.mockResolvedValue([
 		{ type: "personal" },
-		{ type: "organization", id: "org-1", name: "Acme", slug: "acme", logo: null, role: "owner", teams: [] },
+		{
+			type: "organization",
+			id: "org-1",
+			name: "Acme",
+			slug: "acme",
+			logo: null,
+			role: "owner",
+			canManage: true,
+			teams: [],
+		},
 	]);
 	mockResolveAgentOwner.mockResolvedValue({
 		type: "organization",
@@ -243,7 +252,16 @@ describe("agent runtimes API", () => {
 		expect(body.manageableOrganizations).toBeUndefined();
 		expect(body.creatableScopes).toEqual([
 			{ type: "personal" },
-			{ type: "organization", id: "org-1", name: "Acme", slug: "acme", logo: null, role: "owner", teams: [] },
+			{
+				type: "organization",
+				id: "org-1",
+				name: "Acme",
+				slug: "acme",
+				logo: null,
+				role: "owner",
+				canManage: true,
+				teams: [],
+			},
 		]);
 		expect(body.manageableAgents).toEqual([
 			{ userId: "agent-1", name: "Agent One", username: "one", ownerHandle: "org-one" },

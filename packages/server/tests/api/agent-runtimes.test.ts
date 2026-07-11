@@ -367,6 +367,27 @@ describe("agent runtimes API", () => {
 		expect(linkInsert?.args[0]).not.toHaveProperty("organizationId");
 	});
 
+	test("approve marks pre-approval failures as safe for new-agent rollback", async () => {
+		mockGetPendingRuntime.mockResolvedValue(null);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "expired-runtime",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "new-agent",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({
+			error: "Pending runtime request not found",
+			canRollbackNewAgent: true,
+		});
+	});
+
 	test("deny uses canManageAgent on the target agent", async () => {
 		pushDbResult([{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }]);
 
@@ -383,6 +404,43 @@ describe("agent runtimes API", () => {
 
 		expect(res.status).toBe(200);
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+	});
+
+	test("first-time users can deny a pending runtime without creating an agent", async () => {
+		mockListManagedAgentUserIds.mockResolvedValue([]);
+		mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
+
+		const res = await app.request("/deny", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				reason: "no",
+			}),
+		});
+
+		expect(res.status).toBe(200);
+		expect(mockCallAuth).toHaveBeenCalled();
+	});
+
+	test("agent identities cannot use the first-agent denial path", async () => {
+		currentUser = { id: "agent-user", name: "Agent", email: "agent@example.com", role: "agent" };
+		mockListManagedAgentUserIds.mockResolvedValue([]);
+		mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
+
+		const res = await app.request("/deny", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				reason: "no",
+			}),
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockCallAuth).not.toHaveBeenCalled();
 	});
 
 	test("by-agent path is keyed by agent user id", async () => {

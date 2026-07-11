@@ -114,7 +114,8 @@ vi.mock("@/db/schema", () => {
 			"policy",
 			"createdAt",
 		]),
-		agent: makeTable("agent", ["userId", "lastUsedAt"]),
+		agent: makeTable("agent", ["id", "userId", "lastUsedAt"]),
+		agentRuntimeLink: makeTable("agentRuntimeLink", ["yelloAgentUserId", "authAgentId", "status"]),
 	};
 });
 

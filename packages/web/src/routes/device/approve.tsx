@@ -14,7 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { authClient } from "@/lib/auth-client";
-import { useApproveAgentRuntime, useDenyAgentRuntime, usePendingAgentRuntime } from "@/lib/queries";
+import {
+	RuntimeApprovalError,
+	useApproveAgentRuntime,
+	useDenyAgentRuntime,
+	usePendingAgentRuntime,
+} from "@/lib/queries";
 
 type ApproveSearch = {
 	agent_id?: string;
@@ -84,6 +89,7 @@ function DeviceApprovePage() {
 
 		setState("approving");
 		setErrorMsg("");
+		let createdAgentUserId: string | null = null;
 
 		try {
 			let yelloAgentUserId = selectedAgentUserId;
@@ -112,6 +118,7 @@ function DeviceApprovePage() {
 				}
 				const created = (await res.json()) as { agentUserId: string };
 				yelloAgentUserId = created.agentUserId;
+				createdAgentUserId = created.agentUserId;
 			}
 
 			await approveRuntime.mutateAsync({
@@ -123,8 +130,17 @@ function DeviceApprovePage() {
 			setState("approved");
 			toast.success("Agent runtime connected");
 		} catch (err) {
+			let rollbackFailed = false;
+			if (createdAgentUserId && err instanceof RuntimeApprovalError && err.canRollbackNewAgent) {
+				const rollback = await fetch(`${SERVER}/api/users/${createdAgentUserId}`, {
+					method: "DELETE",
+					credentials: "include",
+				}).catch(() => null);
+				rollbackFailed = !rollback?.ok;
+			}
 			setState("error");
-			const msg = err instanceof Error ? err.message : "Something went wrong";
+			const baseMessage = err instanceof Error ? err.message : "Something went wrong";
+			const msg = rollbackFailed ? `${baseMessage}. The new agent could not be removed automatically.` : baseMessage;
 			setErrorMsg(msg);
 			toast.error(msg);
 		}

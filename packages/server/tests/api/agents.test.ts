@@ -279,6 +279,7 @@ vi.mock("@/db/schema", () => {
 			"createdAt",
 		]),
 		agent: makeTable("agent", ["id", "userId", "status", "mode", "lastUsedAt", "hostId", "publicKey"]),
+		agentRuntimeLink: makeTable("agentRuntimeLink", ["id", "yelloAgentUserId", "authAgentId", "status"]),
 		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
 			"id",
 			"agentId",

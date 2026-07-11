@@ -848,8 +848,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				mode: schema.agent.mode,
 				lastUsedAt: schema.agent.lastUsedAt,
 			})
-			.from(schema.agent)
-			.where(eq(schema.agent.userId, agentUserId));
+			.from(schema.agentRuntimeLink)
+			.innerJoin(schema.agent, eq(schema.agent.id, schema.agentRuntimeLink.authAgentId))
+			.where(
+				and(
+					eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId),
+					eq(schema.agentRuntimeLink.status, "active"),
+				),
+			);
 
 		const agentIds = agentRows.map((a) => a.agentId);
 

@@ -327,6 +327,16 @@ export function useAgentRuntimes(userId: string | undefined) {
 	});
 }
 
+export class RuntimeApprovalError extends Error {
+	constructor(
+		message: string,
+		readonly canRollbackNewAgent: boolean,
+	) {
+		super(message);
+		this.name = "RuntimeApprovalError";
+	}
+}
+
 export function useApproveAgentRuntime() {
 	const qc = useQueryClient();
 	return useMutation({
@@ -344,10 +354,11 @@ export function useApproveAgentRuntime() {
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
-				throw new Error(
+				throw new RuntimeApprovalError(
 					(err as { error?: string; message?: string }).error ??
 						(err as { message?: string }).message ??
 						"Failed to approve runtime",
+					(err as { canRollbackNewAgent?: boolean }).canRollbackNewAgent === true,
 				);
 			}
 			return res.json();

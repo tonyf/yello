@@ -175,6 +175,34 @@ describe("YELLO-67 ownership migrations", () => {
 		);
 	});
 
+	test("merges legacy cross-organization contact duplicates before adding the global key", async () => {
+		await applyThrough(pglite, 4);
+		await insertUser(pglite, "contact-agent", "contact-agent", "agent");
+		await insertUser(pglite, "contact-user", "contact-user", "agent");
+		await insertOrganization(pglite, "contact-org-a", "contact-org-a");
+		await insertOrganization(pglite, "contact-org-b", "contact-org-b");
+		await pglite.query(
+			`INSERT INTO "agent_contact" ("id", "organization_id", "agent_user_id", "contact_user_id", "policy", "created_at") VALUES
+				('older-contact', 'contact-org-a', 'contact-agent', 'contact-user', '{"pii":"older"}', '2026-01-01T00:00:00Z'),
+				('newer-contact', 'contact-org-b', 'contact-agent', 'contact-user', '{"pii":"newer"}', '2026-02-01T00:00:00Z')`,
+		);
+
+		await applyMigration(pglite, "0005_safe_lady_vermin.sql");
+
+		expect(
+			(
+				await pglite.query<{ id: string; policy: string | null }>(
+					`SELECT "id", "policy" FROM "agent_contact" WHERE "agent_user_id" = 'contact-agent'`,
+				)
+			).rows,
+		).toEqual([{ id: "newer-contact", policy: '{"pii":"newer"}' }]);
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id") VALUES ('duplicate-contact', 'contact-agent', 'contact-user')`,
+			),
+		).rejects.toThrow(/agentContact_agent_contact_uidx|duplicate key/);
+	});
+
 	test("refuses to delete a marked wrapper referenced by organization-owned agents", async () => {
 		await applyThrough(pglite, 4);
 		await insertUser(pglite, "marked-agent", "marked-agent", "agent");

@@ -188,25 +188,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const body = c.req.valid("json");
 		const unknown = validateCapabilityList(body.capabilities);
 		if (unknown) {
-			return c.json({ error: "Unknown capabilities requested", invalidCapabilities: unknown }, 400);
+			return c.json(
+				{ error: "Unknown capabilities requested", invalidCapabilities: unknown, canRollbackNewAgent: true },
+				400,
+			);
 		}
 
 		const pending = await getPendingRuntime(body.authAgentId);
 		if (!pending) {
-			return c.json({ error: "Pending runtime request not found" }, 404);
+			return c.json({ error: "Pending runtime request not found", canRollbackNewAgent: true }, 404);
 		}
 
 		const approvedSet = new Set(body.capabilities);
 		if (body.capabilities.some((capability) => !pending.requestedCapabilities.has(capability))) {
-			return c.json({ error: "Approved capabilities must be a subset of requested capabilities" }, 400);
+			return c.json(
+				{ error: "Approved capabilities must be a subset of requested capabilities", canRollbackNewAgent: true },
+				400,
+			);
 		}
 
 		const agent = await readAgentUser(body.yelloAgentUserId);
 		if (!agent) {
-			return c.json({ error: "Selected Yello identity is not an agent" }, 400);
+			return c.json({ error: "Selected Yello identity is not an agent", canRollbackNewAgent: true }, 400);
 		}
 		if (!(await canManageAgent(user.id, body.yelloAgentUserId))) {
-			return c.json({ error: "Only the agent's owner can approve this runtime" }, 403);
+			return c.json({ error: "Only the agent's owner can approve this runtime", canRollbackNewAgent: true }, 403);
 		}
 		if (
 			c.get("agentSession") &&
@@ -216,7 +222,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				profileCapabilityContext(user.id, body.yelloAgentUserId, body.capabilities),
 			)
 		) {
-			return c.json({ error: "Agent runtime grant cannot approve the requested capabilities" }, 403);
+			return c.json(
+				{ error: "Agent runtime grant cannot approve the requested capabilities", canRollbackNewAgent: true },
+				403,
+			);
 		}
 
 		const [existingLink] = await db
@@ -231,7 +240,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.limit(1);
 
 		if (existingLink) {
-			return c.json({ error: "Runtime is already linked to a Yello agent" }, 409);
+			return c.json({ error: "Runtime is already linked to a Yello agent", canRollbackNewAgent: true }, 409);
 		}
 
 		const approvalRes = await callAuth(
@@ -251,10 +260,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		);
 		const approvalJson = await readAuthJson(approvalRes);
 		if (!approvalRes.ok) {
-			return c.json(approvalJson, approvalRes.status as 400);
+			return c.json({ ...approvalJson, canRollbackNewAgent: true }, approvalRes.status as 400);
 		}
 		if (typeof approvalJson.error === "string") {
-			return c.json(approvalJson, 400);
+			return c.json({ ...approvalJson, canRollbackNewAgent: true }, 400);
 		}
 
 		const now = new Date();
@@ -324,7 +333,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 		}
 		const canDeny = await Promise.all(targetAgentIds.map((agentUserId) => canManageAgent(user.id, agentUserId)));
-		if (targetAgentIds.length === 0 || !canDeny.some(Boolean)) {
+		const canCreateFirstAgent =
+			user.role !== "agent" &&
+			targetAgentIds.length === 0 &&
+			(await getUserScopes(user.id)).some((scope) => scope.type === "personal" || scope.canManage);
+		if (!canCreateFirstAgent && !canDeny.some(Boolean)) {
 			return c.json({ error: "Only the agent's owner can deny this runtime" }, 403);
 		}
 		if (

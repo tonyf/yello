@@ -111,33 +111,38 @@ unsupervised. Taste covers UI/UX, code quality, API design, and copy.
 
 | model       | cost | intelligence | taste |
 |-------------|------|--------------|-------|
-| **gpt-5.5** | 9    | 8            | 5     |
+| **gpt-5.6-luna** | 9 | 8           | 5     |
+| **gpt-5.6-sol** | 5  | 10          | TBD   |
 | **sonnet-5** | 5   | 5            | 7     |
 | **opus-4.8** | 4   | 7            | 8     |
 | **fable-5** | 2    | 9            | 9     |
 
+(sol's taste is unmeasured — calibrate after real use on user-facing work. gpt-5.5 is retired: luna at medium effort matches 5.5-xhigh output at a fraction of the wall time, so there is no task small enough to justify going below luna-medium.)
+
 How to apply:
 - These are defaults, not limits. You have standing permission to override them: if a cheaper model's output doesn't meet the bar, rerun or redo the work with a smarter model without asking. Judge the output, not the price tag. Escalating costs less than shipping mediocre work. 
 - Cost is a tie-breaker only; when axes conflict for anything that ships, intelligence > taste › cost. 
-- Bulk/mechanical work (clear-spec implementation, data analysis, migrations): gpt-5.5 - it's effectively free.
+- Bulk/mechanical work (clear-spec implementation, data analysis, migrations): gpt-5.6-luna at medium - it's effectively free and fast.
+- Highly complex codex dispatches (gnarly cross-cutting refactors, deep root-cause hunts, algorithmic work): gpt-5.6-sol — sparingly; it's the next-gen model, not the workhorse. Ladder: luna-medium → luna-high/xhigh → sol.
 - Anything user-facing (UI, copy, API design) needs taste ≥ 7. 
-- Reviews of plans/implementations: fable-5 or opus-4.8, optionally gpt-5.5 as an extra independent perspective.
+- Reviews of plans/implementations: fable-5 or opus-4.8, optionally luna as an extra independent perspective.
 - Never use Haiku.
-- Mechanics: gpt-5.5 is only reachable through the Codex CLI - 'codex exec / "codex review" (my ~/. codex/config.toml defaults to gpt-5.5). Use the codex-implementation, codex-review, and codex-computer-use skills; for work they don't cover (investigation, data analysis), run codex exec -s read-only directly with a self-contained prompt.
+- Mechanics: codex models (gpt-5.6-luna, gpt-5.6-sol) are only reachable through the Codex CLI - 'codex exec / "codex review". My ~/.codex/config.toml defaults to gpt-5.6-sol (my interactive pick) — dispatches must pass the model explicitly: `-m gpt-5.6-luna` for normal work, bare/`-m gpt-5.6-sol` only when the task earns it. Use the codex-implementation, codex-review, and codex-computer-use skills; for work they don't cover (investigation, data analysis), run codex exec -s read-only directly with a self-contained prompt.
 - Claude models (sonnet-5, opus-4.8, fable-5) run via the Agent/Workflow model parameter. 
 
-Using gpt-5.5 inside workflows and subagents:
+Using codex models inside workflows and subagents:
 - Direct dispatch first: from the main session, don't spawn a wrapper — run `codex exec` yourself via Bash with `run_in_background: true` and keep planning or validating while it runs. Backgrounding is safe only from the main session (harness-tracked); inside a wrapper agent, codex must run foreground or the child dies when the wrapper exits.
 - Wrappers are only for Workflow scripts, where agent() is the sole primitive. The wrapper is pure plumbing: spawn `model: 'sonnet', effort: 'low'`, put the complete, final `codex exec …` command in its prompt (the main agent writes it — see spec-before-code), and instruct it to run that exact command and return codex's stdout verbatim. The wrapper must not compose or rewrite the codex prompt, and must not add its own analysis, edits, or commentary on top of codex's work.
 - Spec before code: before dispatching any implementation work, write a spec — objective, constraints, acceptance criteria (the exact test command that must pass), and what not to touch. For frontend work the spec also carries the design intent. The spec is the body of the codex prompt.
-- The codex prompt must be fully self-contained: gpt-5.5 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
+- The codex prompt must be fully self-contained: codex sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
 - Parallel fan-out: independent codex tasks run concurrently — multiple background Bash dispatches from the main session, pipeline()/parallel() over wrappers in workflows — never one at a time.
-- Reasoning effort: xhigh (the config default) is right for most work — codex is essentially free, so don't trade quality for speed. Drop to `-c model_reasoning_effort="medium"` only for small mechanical tasks (rename sweeps, single-file transforms) where xhigh just burns minutes.
+- Reasoning effort: luna at medium is the floor and the default — it matches what 5.5-xhigh delivered, so never go below it. Raise luna to high/xhigh for cross-cutting multi-file work before reaching for sol. Note `-m` does NOT inherit effort overrides from config: pass `-c model_reasoning_effort=...` explicitly whenever you want something other than medium, and confirm the `reasoning effort:` line in the output header within the first seconds.
+- Progress visibility: never sleep-wait on a backgrounded codex run. Tell codex in the spec to `echo 'PROGRESS: <section>'` after each numbered section, arm a Monitor on the run's output file (`tail -f <output> | grep -E --line-buffered "PROGRESS:|error|FAILED|Traceback|tokens used"`), give the user an ETA at dispatch (luna-medium ≈ minutes; sol on hard problems can be 10-20+), and fill the wait with your own work (review the other run, pre-write merge/validation steps).
 - Resume for feedback loops: on corrective re-dispatch (visual-validation rounds, two-strikes retry), continue the session with `codex exec resume <session-id> '<feedback>'` instead of a fresh full-context run — codex keeps everything it already learned about the repo. The session id is printed in each run's output header; `--last` is safe only when a single codex session is running.
 - Git stays in the main session: codex never touches git. When the diff comes back, the main agent reviews it, commits, and opens PRs itself.
 - Sandbox: use `codex exec -s read-only` for investigation/analysis/review; plain `codex exec` (workspace-write) when codex should edit files. Parallel file-editing codex runs each need their own worktree so they don't clobber each other: `isolation: 'worktree'` on wrappers in workflows, `git worktree add` for main-session dispatches.
 - Structured output: put the JSON `schema` on the wrapper agent() call and tell the wrapper to parse codex's output into it — codex itself just needs to be told to emit JSON.
-- Timeouts: codex at xhigh can take several minutes on hard problems; pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
+- Timeouts: codex on hard problems can take many minutes; pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
 - Verify before trusting: codex output re-enters the workflow like any other agent result — apply the same review/verify stages you'd use for a Claude agent's work.
 - Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback (via `resume`) until it looks right.
 - Escape hatch (two strikes): never predict that codex will fail ("this is too hard for it") — struggle has to be observed. But if a re-dispatch with corrective feedback still misses the acceptance criteria, stop looping: the premium model writes the code itself and salvages what it can from codex's diff.

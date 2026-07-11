@@ -36,8 +36,8 @@ export const organizationRoles = {
 		ac: ["read"],
 		apiKey: [],
 	}),
-	// Agent identities remain organization members only for legacy inspection.
-	// Application authorization comes from agent_ownership, never this role.
+	// Agent identities receive no organization permissions. Application
+	// authorization comes from agent_ownership, never this role.
 	agent: organizationAccessControl.newRole({
 		organization: [],
 		member: [],

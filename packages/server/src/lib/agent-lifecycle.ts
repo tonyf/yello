@@ -29,8 +29,8 @@ export async function listOwnedAgentUserIds(owner: AgentOwnerRef): Promise<strin
 
 /**
  * Prepare external state before an owner disappears. The database deletion is
- * deliberately not performed here: migration 0010 installs owner-delete
- * triggers so the owner and every owned agent are removed by one atomic SQL
+ * deliberately not performed here: the baseline installs owner-delete triggers
+ * so the owner and every owned agent are removed by one atomic SQL
  * statement, including rollback when the parent deletion fails.
  */
 export async function prepareOwnedAgentDeletion(owner: AgentOwnerRef): Promise<number> {

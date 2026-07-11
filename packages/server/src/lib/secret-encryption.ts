@@ -3,12 +3,8 @@
  *
  * AES-256-GCM under SECRETS_ENCRYPTION_KEY (base64url-encoded 32 bytes).
  * Stored format: `enc:v1:<iv base64url>:<ciphertext+tag base64url>`.
- * Values without the prefix are treated as legacy plaintext, so rollout is
- * incremental: new writes encrypt, reads handle both, and the backfill script
- * (scripts/encrypt-webhook-secrets.ts) migrates old rows.
- *
- * When SECRETS_ENCRYPTION_KEY is unset, values pass through as plaintext
- * (dev/test); production should always set it.
+ * When SECRETS_ENCRYPTION_KEY is unset, values pass through as plaintext for
+ * development and tests; production must set the key before creating secrets.
  */
 
 const ENCRYPTED_PREFIX = "enc:v1:";

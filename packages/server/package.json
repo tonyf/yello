@@ -9,7 +9,7 @@
 		"worker:webhooks": "bun run src/workers/webhook-delivery.ts",
 		"db:auth": "bunx @better-auth/cli@latest generate --output ./src/db/auth-schema.ts",
 		"db:generate": "drizzle-kit generate",
-		"db:migrate": "bun run scripts/migrate.ts",
+		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
 		"format": "biome format --write --fix",

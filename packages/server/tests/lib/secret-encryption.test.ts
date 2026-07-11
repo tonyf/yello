@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { decryptSecret, encryptSecret, isEncryptedSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
+import {
+	decryptSecret,
+	encryptSecret,
+	isEncryptedSecret,
+	resetSecretEncryptionKeyCache,
+} from "@/lib/secret-encryption";
 
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");
 
@@ -30,7 +35,7 @@ describe("secret encryption", () => {
 		expect(await decryptSecret(b)).toBe("same-value");
 	});
 
-	it("passes legacy plaintext through decrypt unchanged", async () => {
+	it("passes unencrypted development values through decrypt unchanged", async () => {
 		process.env.SECRETS_ENCRYPTION_KEY = TEST_KEY;
 		resetSecretEncryptionKeyCache();
 		expect(await decryptSecret("legacy-plaintext-secret")).toBe("legacy-plaintext-secret");

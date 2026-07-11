@@ -21,18 +21,16 @@ This keeps newly created agents inert until a human explicitly grants access thr
 
 ## Follow-up Grant Flow
 
-Use the Agent Auth approval flow for normal runtime grants. For operational recovery or migration, add explicit grant rows only after choosing the target agent, capability list, constraints, expiry, and approver.
+Use the Agent Auth approval flow for normal runtime grants. For operational recovery, add explicit grant rows only after choosing the target agent, capability list, constraints, expiry, and approver.
 
-## Rollout And Backfill
+## Stored Grant Rules
 
-The current rollout does not require an automatic backfill:
-
-- Existing active grants without constraints remain valid.
-- Existing revoked/inactive grants remain denied.
-- Existing grants with expired `expiresAt` values are denied.
+- Active grants without constraints are valid.
+- Revoked/inactive grants remain denied.
+- Grants with expired `expiresAt` values are denied.
 - Malformed constraint objects are denied and should be repaired manually rather than treated as broad access.
 
-If an environment wants to move existing agents from broad grants to constrained grants, do it as an explicit operator-reviewed migration: list current grants, choose the intended `scope`, `teamIds`, `communicationScope`, and `grantableCapabilities`, then update only the reviewed rows. Current grammar: `scope` is `self`/`owner`/`public`; `communicationScope` is `internal` (participants share an owner scope) or `contacts`. The pre-launch `organization` value was retired without a compat alias — grants still encoding it stop matching and must be re-authored. Do not generate broad replacement grants automatically.
+Current constraint grammar: `scope` is `self`/`owner`/`public`; `communicationScope` is `internal` (participants share an owner scope) or `contacts`. New grants must use this grammar; do not generate broad replacement grants automatically.
 
 ## Presence v2 Grants
 

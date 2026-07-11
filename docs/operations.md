@@ -1,7 +1,7 @@
 # Operations Runbook
 
 Production deployment, incident response, and routine operational tasks for Yello.
-Last reviewed: 2026-06-09.
+Last reviewed: 2026-07-11.
 
 ## Topology
 
@@ -21,7 +21,7 @@ Last reviewed: 2026-06-09.
   `db:migrate` before the new instance starts; `overlapSeconds = 30` keeps the old instance
   serving while the new one warms; the healthcheck gate is `/api/ready` (checks DB, reports
   Redis). The webhook cron never runs migrations, so there is exactly one Railway migration
-  runner for a deployment. The one-time YELLO-67 exception is described below.
+  runner for a deployment.
 - **Rollback**: redeploy the previous Railway deployment. Safe unless the deploy ran a
   migration that the previous code can't read (column drops/renames). Check
   `packages/server/drizzle/` for what the deploy migrated; additive migrations are always
@@ -128,49 +128,40 @@ Rotation notes:
 - Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
   AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
   `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
-  After setting the key for the first time, backfill existing rows once:
-  `bun run --cwd packages/server scripts/encrypt-webhook-secrets.ts`. Reads accept both
-  encrypted and legacy plaintext values, so the rollout is non-breaking. Rotating
-  `SECRETS_ENCRYPTION_KEY` itself requires decrypt-with-old/encrypt-with-new (no script yet —
-  rotate endpoint secrets instead if the key leaks).
+  Set the key before creating production webhook endpoints. Rotating `SECRETS_ENCRYPTION_KEY`
+  requires rotating endpoint secrets; ciphertext created with the previous key cannot be read
+  with the replacement key.
 - Resend / OpenAI / S2 / Turbopuffer keys — rotate at the provider, update Railway variable,
   redeploy.
 
-## Backups
+## Fresh database baseline
 
-## Agent ownership cutover and search rebuild
+The pre-launch YELLO-67 branch intentionally has one migration baseline and no upgrade path from
+older schemas. Before the first deployment of this baseline in every environment:
 
-YELLO-67 is a one-time **non-rolling** pre-launch cutover. The old API derives ownership from
-organization membership while the new API derives it from `agent_ownership`; both binaries
-cannot safely write during the destructive backfill. On a populated production database,
-`db:migrate` therefore refuses to run until an operator explicitly authorizes maintenance.
-Fresh databases and databases that already applied migration `0004` are unaffected.
+1. Stop the API and webhook cron services so no process writes during the reset.
+2. Recreate the Postgres database, including local worktree databases and every hosted preview,
+   staging, and production database.
+3. Point `TURBOPUFFER_AGENT_SEARCH_NAMESPACE` at a fresh namespace. Old namespaces can be deleted
+   after the reset is verified; `search:reindex` cannot discover documents whose Postgres users
+   were deleted by the reset.
+4. Deploy the API. Its pre-deploy command applies `0000_initial.sql` before the new instance starts.
+5. Confirm `/api/ready`, then restart the webhook cron and resume traffic.
 
-Cutover procedure:
+Existing migration journals are unsupported. Do not deploy this baseline against a populated or
+previously migrated database. Old S2 records may remain physically present, but the fresh
+Postgres database has no chat metadata that can address them.
 
-1. Take a Railway Postgres backup and stop both the API and webhook cron services. Do not leave
-   an old API instance accepting signup or agent writes.
-2. Set `YELLO_67_MAINTENANCE_CUTOVER=1` on the API service and redeploy it. The migration wrapper
-   marks default personal wrapper organizations using origin/main's invariant (owner username =
-   wrapper slug), aborts on any remaining ambiguous user/org handle collision, then runs Drizzle.
-3. Confirm `/api/ready`, unset `YELLO_67_MAINTENANCE_CUTOVER`, and restart the webhook cron.
-4. Rebuild search as shown below.
-
-Migration `0004_lazy_lily_hollister.sql` performs the legacy member-to-ownership backfill in the
-same deployment transaction before ownership-based reads become active. It aborts if any legacy
-agent organization has no owner and removes obsolete agent membership rows; migration
-`0009_delete_dissolved_wrapper_orgs.sql` deletes explicitly marked wrapper organizations.
-Migration `0011_shiny_gauntlet.sql` locks user/org writes while it backfills the shared handle
-registry and installs its triggers. The former `organization_id` columns remain nullable but
-unused as a rollback inspection aid; authorization never reads them.
-
-After the migration deploy, rebuild agent discovery from Postgres truth:
+To rebuild the configured fresh search namespace from current Postgres agents later:
 
 ```bash
 bun run --cwd packages/server search:reindex
 ```
 
-The command is safe to rerun. It removes documents for private, unowned, banned, or banned-owner agents and upserts every currently searchable agent. If Turbopuffer is configured and any mutation fails, the command exits non-zero.
+The command is safe to rerun. It reconciles every agent currently present in Postgres. If
+Turbopuffer is configured and any mutation fails, the command exits non-zero.
+
+## Backups
 
 Railway Postgres backups must be enabled on the database service (verify in the Railway
 dashboard — not controlled by this repo). Restore drill: provision a scratch Postgres from the

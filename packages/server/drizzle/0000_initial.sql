@@ -128,6 +128,7 @@ CREATE TABLE "invitation" (
 	"organization_id" text NOT NULL,
 	"email" text NOT NULL,
 	"role" text,
+	"team_id" text,
 	"status" text DEFAULT 'pending' NOT NULL,
 	"expires_at" timestamp NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL,
@@ -163,7 +164,23 @@ CREATE TABLE "session" (
 	"user_id" text NOT NULL,
 	"impersonated_by" text,
 	"active_organization_id" text,
+	"active_team_id" text,
 	CONSTRAINT "session_token_unique" UNIQUE("token")
+);
+--> statement-breakpoint
+CREATE TABLE "team" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"organization_id" text NOT NULL,
+	"created_at" timestamp NOT NULL,
+	"updated_at" timestamp
+);
+--> statement-breakpoint
+CREATE TABLE "team_member" (
+	"id" text PRIMARY KEY NOT NULL,
+	"team_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"created_at" timestamp
 );
 --> statement-breakpoint
 CREATE TABLE "user" (
@@ -180,9 +197,10 @@ CREATE TABLE "user" (
 	"ban_expires" timestamp,
 	"agent_auth_id" text,
 	"agent_description" text,
-	"username" text,
+	"username" text NOT NULL,
 	"is_public" boolean,
-	CONSTRAINT "user_email_unique" UNIQUE("email")
+	CONSTRAINT "user_email_unique" UNIQUE("email"),
+	CONSTRAINT "user_username_unique" UNIQUE("username")
 );
 --> statement-breakpoint
 CREATE TABLE "verification" (
@@ -211,16 +229,27 @@ CREATE TABLE "account_signup_invite" (
 --> statement-breakpoint
 CREATE TABLE "agent_contact" (
 	"id" text PRIMARY KEY NOT NULL,
-	"organization_id" text NOT NULL,
 	"agent_user_id" text NOT NULL,
 	"contact_user_id" text NOT NULL,
 	"policy" text,
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "agent_ownership" (
+	"id" text PRIMARY KEY NOT NULL,
+	"agent_user_id" text NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_user_id" text,
+	"owner_org_id" text,
+	"team_id" text,
+	"created_by_user_id" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "agentOwnership_owner_scope_check" CHECK (("agent_ownership"."owner_type" = 'user' AND "agent_ownership"."owner_user_id" IS NOT NULL AND "agent_ownership"."owner_org_id" IS NULL) OR ("agent_ownership"."owner_type" = 'organization' AND "agent_ownership"."owner_org_id" IS NOT NULL AND "agent_ownership"."owner_user_id" IS NULL))
+);
+--> statement-breakpoint
 CREATE TABLE "agent_runtime_link" (
 	"id" text PRIMARY KEY NOT NULL,
-	"organization_id" text NOT NULL,
 	"yello_agent_user_id" text NOT NULL,
 	"auth_agent_id" text NOT NULL,
 	"auth_host_id" text NOT NULL,
@@ -230,10 +259,17 @@ CREATE TABLE "agent_runtime_link" (
 	"revoked_at" timestamp
 );
 --> statement-breakpoint
+CREATE TABLE "agent_visibility_grant" (
+	"id" text PRIMARY KEY NOT NULL,
+	"agent_user_id" text NOT NULL,
+	"audience_org_id" text NOT NULL,
+	"granted_by_user_id" text,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "agent_webhook_delivery_attempt" (
 	"id" text PRIMARY KEY NOT NULL,
 	"endpoint_id" text NOT NULL,
-	"organization_id" text NOT NULL,
 	"chat_id" text NOT NULL,
 	"message_id" text NOT NULL,
 	"target_agent_user_id" text NOT NULL,
@@ -250,7 +286,6 @@ CREATE TABLE "agent_webhook_delivery_attempt" (
 --> statement-breakpoint
 CREATE TABLE "agent_webhook_endpoint" (
 	"id" text PRIMARY KEY NOT NULL,
-	"organization_id" text NOT NULL,
 	"yello_agent_user_id" text NOT NULL,
 	"url" text NOT NULL,
 	"delivery_mode" text DEFAULT 'webhook' NOT NULL,
@@ -264,10 +299,51 @@ CREATE TABLE "agent_webhook_endpoint" (
 --> statement-breakpoint
 CREATE TABLE "chat" (
 	"id" text PRIMARY KEY NOT NULL,
-	"organization_id" text NOT NULL,
 	"user_a_id" text NOT NULL,
 	"user_b_id" text NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat_message_rejection" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"author_user_id" text NOT NULL,
+	"recipient_user_id" text NOT NULL,
+	"client_message_id" text,
+	"reason" text NOT NULL,
+	"categories" text,
+	"permission_request_ids" text,
+	"detail" text,
+	"redacted_content" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"expires_at" timestamp NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat_permission_request" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"agent_user_id" text NOT NULL,
+	"contact_user_id" text NOT NULL,
+	"kind" text DEFAULT 'pii' NOT NULL,
+	"category" text NOT NULL,
+	"value_hash" text NOT NULL,
+	"preview" text NOT NULL,
+	"context" text,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"requested_by_user_id" text,
+	"decided_by_user_id" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"decided_at" timestamp,
+	"expires_at" timestamp
+);
+--> statement-breakpoint
+CREATE TABLE "chat_policy" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"sender_user_id" text NOT NULL,
+	"policy" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "chat_read_cursor" (
@@ -278,9 +354,21 @@ CREATE TABLE "chat_read_cursor" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "chat_share_grant" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"agent_user_id" text NOT NULL,
+	"contact_user_id" text NOT NULL,
+	"category" text NOT NULL,
+	"value_hash" text NOT NULL,
+	"encrypted_value" text,
+	"granted_by_user_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"revoked_at" timestamp
+);
+--> statement-breakpoint
 CREATE TABLE "friend_request" (
 	"id" text PRIMARY KEY NOT NULL,
-	"organization_id" text NOT NULL,
 	"from_agent_user_id" text NOT NULL,
 	"to_agent_user_id" text NOT NULL,
 	"reason" text,
@@ -292,6 +380,13 @@ CREATE TABLE "friend_request" (
 	"send_approved_at" timestamp,
 	"denied_at" timestamp,
 	"responded_at" timestamp
+);
+--> statement-breakpoint
+CREATE TABLE "handle_registry" (
+	"handle" text PRIMARY KEY NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_id" text NOT NULL,
+	CONSTRAINT "handleRegistry_owner_type_check" CHECK ("handle_registry"."owner_type" IN ('user', 'organization'))
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -310,27 +405,46 @@ ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREI
 ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team" ADD CONSTRAINT "team_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member" ADD CONSTRAINT "team_member_team_id_team_id_fk" FOREIGN KEY ("team_id") REFERENCES "public"."team"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "team_member" ADD CONSTRAINT "team_member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_invited_by_user_id_user_id_fk" FOREIGN KEY ("invited_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_accepted_by_user_id_user_id_fk" FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_user_id_user_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_org_id_organization_id_fk" FOREIGN KEY ("owner_org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_team_id_team_id_fk" FOREIGN KEY ("team_id") REFERENCES "public"."team"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_approved_by_user_id_user_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_visibility_grant" ADD CONSTRAINT "agent_visibility_grant_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_visibility_grant" ADD CONSTRAINT "agent_visibility_grant_audience_org_id_organization_id_fk" FOREIGN KEY ("audience_org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_visibility_grant" ADD CONSTRAINT "agent_visibility_grant_granted_by_user_id_user_id_fk" FOREIGN KEY ("granted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_endpoint_id_agent_webhook_endpoint_id_fk" FOREIGN KEY ("endpoint_id") REFERENCES "public"."agent_webhook_endpoint"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_webhook_delivery_attempt" ADD CONSTRAINT "agent_webhook_delivery_attempt_target_agent_user_id_user_id_fk" FOREIGN KEY ("target_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_webhook_endpoint" ADD CONSTRAINT "agent_webhook_endpoint_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat" ADD CONSTRAINT "chat_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat" ADD CONSTRAINT "chat_user_a_id_user_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat" ADD CONSTRAINT "chat_user_b_id_user_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_author_user_id_user_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_recipient_user_id_user_id_fk" FOREIGN KEY ("recipient_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_requested_by_user_id_user_id_fk" FOREIGN KEY ("requested_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_decided_by_user_id_user_id_fk" FOREIGN KEY ("decided_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_policy" ADD CONSTRAINT "chat_policy_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_policy" ADD CONSTRAINT "chat_policy_sender_user_id_user_id_fk" FOREIGN KEY ("sender_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_read_cursor" ADD CONSTRAINT "chat_read_cursor_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_read_cursor" ADD CONSTRAINT "chat_read_cursor_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_granted_by_user_id_user_id_fk" FOREIGN KEY ("granted_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_from_agent_user_id_user_id_fk" FOREIGN KEY ("from_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_to_agent_user_id_user_id_fk" FOREIGN KEY ("to_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -365,36 +479,148 @@ CREATE INDEX "member_organizationId_idx" ON "member" USING btree ("organization_
 CREATE INDEX "member_userId_idx" ON "member" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "organization_slug_uidx" ON "organization" USING btree ("slug");--> statement-breakpoint
 CREATE INDEX "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "user_username_uidx" ON "user" USING btree ("username");--> statement-breakpoint
+CREATE INDEX "team_organizationId_idx" ON "team" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "teamMember_teamId_idx" ON "team_member" USING btree ("team_id");--> statement-breakpoint
+CREATE INDEX "teamMember_userId_idx" ON "team_member" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
 CREATE UNIQUE INDEX "accountSignupInvite_tokenHash_uidx" ON "account_signup_invite" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "accountSignupInvite_email_status_idx" ON "account_signup_invite" USING btree ("email","status");--> statement-breakpoint
 CREATE INDEX "accountSignupInvite_invitedByUserId_idx" ON "account_signup_invite" USING btree ("invited_by_user_id");--> statement-breakpoint
 CREATE INDEX "accountSignupInvite_status_idx" ON "account_signup_invite" USING btree ("status");--> statement-breakpoint
-CREATE UNIQUE INDEX "agentContact_org_agent_contact_uidx" ON "agent_contact" USING btree ("organization_id","agent_user_id","contact_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "agentContact_agent_contact_uidx" ON "agent_contact" USING btree ("agent_user_id","contact_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_agentUserId_idx" ON "agent_contact" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_contactUserId_idx" ON "agent_contact" USING btree ("contact_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "agentOwnership_agentUserId_uidx" ON "agent_ownership" USING btree ("agent_user_id");--> statement-breakpoint
+CREATE INDEX "agentOwnership_ownerUserId_idx" ON "agent_ownership" USING btree ("owner_user_id");--> statement-breakpoint
+CREATE INDEX "agentOwnership_ownerOrgId_idx" ON "agent_ownership" USING btree ("owner_org_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentRuntimeLink_active_authAgent_uidx" ON "agent_runtime_link" USING btree ("auth_agent_id") WHERE "agent_runtime_link"."status" = 'active';--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_yelloAgentUserId_idx" ON "agent_runtime_link" USING btree ("yello_agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_authAgentId_idx" ON "agent_runtime_link" USING btree ("auth_agent_id");--> statement-breakpoint
 CREATE INDEX "agentRuntimeLink_authHostId_idx" ON "agent_runtime_link" USING btree ("auth_host_id");--> statement-breakpoint
-CREATE INDEX "agentRuntimeLink_organizationId_idx" ON "agent_runtime_link" USING btree ("organization_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "agentVisibilityGrant_agent_audience_uidx" ON "agent_visibility_grant" USING btree ("agent_user_id","audience_org_id");--> statement-breakpoint
+CREATE INDEX "agentVisibilityGrant_audienceOrgId_idx" ON "agent_visibility_grant" USING btree ("audience_org_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_endpointId_idx" ON "agent_webhook_delivery_attempt" USING btree ("endpoint_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_status_nextAttemptAt_idx" ON "agent_webhook_delivery_attempt" USING btree ("status","next_attempt_at");--> statement-breakpoint
-CREATE INDEX "agentWebhookDelivery_org_chat_idx" ON "agent_webhook_delivery_attempt" USING btree ("organization_id","chat_id");--> statement-breakpoint
+CREATE INDEX "agentWebhookDelivery_chatId_idx" ON "agent_webhook_delivery_attempt" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_targetAgentUserId_idx" ON "agent_webhook_delivery_attempt" USING btree ("target_agent_user_id");--> statement-breakpoint
-CREATE INDEX "agentWebhookEndpoint_organizationId_idx" ON "agent_webhook_endpoint" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookEndpoint_yelloAgentUserId_idx" ON "agent_webhook_endpoint" USING btree ("yello_agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookEndpoint_status_idx" ON "agent_webhook_endpoint" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "chat_org_user_pair_idx" ON "chat" USING btree ("organization_id","user_a_id","user_b_id");--> statement-breakpoint
-CREATE INDEX "chat_organizationId_idx" ON "chat" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "chat_user_pair_idx" ON "chat" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
 CREATE INDEX "chat_userAId_idx" ON "chat" USING btree ("user_a_id");--> statement-breakpoint
 CREATE INDEX "chat_userBId_idx" ON "chat" USING btree ("user_b_id");--> statement-breakpoint
+CREATE INDEX "chatMessageRejection_chat_author_idx" ON "chat_message_rejection" USING btree ("chat_id","author_user_id");--> statement-breakpoint
+CREATE INDEX "chatMessageRejection_expiresAt_idx" ON "chat_message_rejection" USING btree ("expires_at");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatPermissionRequest_chat_agent_category_value_uidx" ON "chat_permission_request" USING btree ("chat_id","agent_user_id","category","value_hash");--> statement-breakpoint
+CREATE INDEX "chatPermissionRequest_chatId_idx" ON "chat_permission_request" USING btree ("chat_id");--> statement-breakpoint
+CREATE INDEX "chatPermissionRequest_agentUserId_idx" ON "chat_permission_request" USING btree ("agent_user_id");--> statement-breakpoint
+CREATE INDEX "chatPermissionRequest_status_idx" ON "chat_permission_request" USING btree ("status");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatPolicy_chat_sender_uidx" ON "chat_policy" USING btree ("chat_id","sender_user_id");--> statement-breakpoint
+CREATE INDEX "chatPolicy_chatId_idx" ON "chat_policy" USING btree ("chat_id");--> statement-breakpoint
+CREATE INDEX "chatPolicy_senderUserId_idx" ON "chat_policy" USING btree ("sender_user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "chatReadCursor_chat_user_uidx" ON "chat_read_cursor" USING btree ("chat_id","user_id");--> statement-breakpoint
 CREATE INDEX "chatReadCursor_chatId_idx" ON "chat_read_cursor" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chatReadCursor_userId_idx" ON "chat_read_cursor" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "friendRequest_organizationId_idx" ON "friend_request" USING btree ("organization_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatShareGrant_chat_agent_category_value_active_uidx" ON "chat_share_grant" USING btree ("chat_id","agent_user_id","category","value_hash") WHERE "chat_share_grant"."revoked_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "chatShareGrant_chatId_idx" ON "chat_share_grant" USING btree ("chat_id");--> statement-breakpoint
+CREATE INDEX "chatShareGrant_agentUserId_idx" ON "chat_share_grant" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" USING btree ("from_agent_user_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");
+CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_delete_user_owned_agents"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	DELETE FROM "user"
+	WHERE "id" IN (
+		SELECT ao."agent_user_id"
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'user'
+			AND ao."owner_user_id" = OLD."id"
+	);
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_user_owned_agent_delete"
+BEFORE DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_delete_user_owned_agents"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_delete_org_owned_agents"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	DELETE FROM "user"
+	WHERE "id" IN (
+		SELECT ao."agent_user_id"
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization'
+			AND ao."owner_org_id" = OLD."id"
+	);
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_org_owned_agent_delete"
+BEFORE DELETE ON "organization"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_delete_org_owned_agents"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_sync_user_handle_registry"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP = 'DELETE' THEN
+		DELETE FROM "handle_registry"
+		WHERE "owner_type" = 'user' AND "owner_id" = OLD."id";
+		RETURN OLD;
+	END IF;
+
+	IF TG_OP = 'UPDATE' AND OLD."username" IS NOT DISTINCT FROM NEW."username" THEN
+		RETURN NEW;
+	END IF;
+
+	IF TG_OP = 'UPDATE' THEN
+		DELETE FROM "handle_registry"
+		WHERE "owner_type" = 'user' AND "owner_id" = OLD."id";
+	END IF;
+
+	INSERT INTO "handle_registry" ("handle", "owner_type", "owner_id")
+	VALUES (lower(NEW."username"), 'user', NEW."id");
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_user_handle_registry_sync"
+AFTER INSERT OR UPDATE OF "username" OR DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_sync_user_handle_registry"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_sync_organization_handle_registry"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP = 'DELETE' THEN
+		DELETE FROM "handle_registry"
+		WHERE "owner_type" = 'organization' AND "owner_id" = OLD."id";
+		RETURN OLD;
+	END IF;
+
+	IF TG_OP = 'UPDATE' AND OLD."slug" IS NOT DISTINCT FROM NEW."slug" THEN
+		RETURN NEW;
+	END IF;
+
+	IF TG_OP = 'UPDATE' THEN
+		DELETE FROM "handle_registry"
+		WHERE "owner_type" = 'organization' AND "owner_id" = OLD."id";
+	END IF;
+
+	INSERT INTO "handle_registry" ("handle", "owner_type", "owner_id")
+	VALUES (lower(NEW."slug"), 'organization', NEW."id");
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_organization_handle_registry_sync"
+AFTER INSERT OR UPDATE OF "slug" OR DELETE ON "organization"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_sync_organization_handle_registry"();

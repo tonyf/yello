@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
+import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
@@ -81,6 +82,9 @@ const app = new Hono<{ Variables: AuthType }>().post(
 		} catch (error) {
 			if (isHandleRegistryConflict(error)) {
 				return c.json({ error: "Username is already taken" }, 409);
+			}
+			if (error instanceof APIError) {
+				return c.json({ error: error.body?.message ?? error.message }, error.statusCode as 400);
 			}
 			if (error instanceof AgentSearchMutationError) {
 				return c.json({ error: error.message }, 502);

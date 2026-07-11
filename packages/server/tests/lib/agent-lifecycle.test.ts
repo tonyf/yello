@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 let selectResult: unknown[] = [];
 const mockRemoveSearchDocument = vi.hoisted(() => vi.fn());
+const mockSyncSearchDocument = vi.hoisted(() => vi.fn());
 const mockTrackAgentDelta = vi.hoisted(() => vi.fn());
 
 const selectChain = {
@@ -26,17 +27,27 @@ vi.mock("@/lib/search", () => ({
 		if (!result.ok) throw new Error(result.reason ?? "search failed");
 	},
 	removePublicAgentSearchDocument: mockRemoveSearchDocument,
-	syncPublicAgentSearchDocumentByUserId: vi.fn(),
+	syncPublicAgentSearchDocumentByUserId: mockSyncSearchDocument,
 }));
 
-const { finalizeOwnedAgentDeletion, prepareOwnedAgentDeletion } = await import("@/lib/agent-lifecycle");
+const { finalizeOwnedAgentDeletion, prepareOwnedAgentDeletion, syncOwnedAgentSearchDocuments } = await import(
+	"@/lib/agent-lifecycle"
+);
 
 describe("prepareOwnedAgentDeletion", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		selectResult = [{ agentUserId: "agent-1" }, { agentUserId: "agent-2" }];
 		mockRemoveSearchDocument.mockResolvedValue({ ok: true, action: "delete" });
+		mockSyncSearchDocument.mockResolvedValue({ ok: true, action: "upsert" });
 		mockTrackAgentDelta.mockResolvedValue(undefined);
+	});
+
+	test("reindexes every agent after its owner profile changes", async () => {
+		await syncOwnedAgentSearchDocuments({ type: "organization", organizationId: "org-1" });
+		expect(mockSyncSearchDocument).toHaveBeenCalledTimes(2);
+		expect(mockSyncSearchDocument).toHaveBeenNthCalledWith(1, "agent-1");
+		expect(mockSyncSearchDocument).toHaveBeenNthCalledWith(2, "agent-2");
 	});
 
 	test("prepares search cleanup without committing database or billing mutations", async () => {

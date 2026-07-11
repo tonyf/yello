@@ -15,6 +15,7 @@ import {
 } from "@/lib/chat-permissions";
 import { maskPiiValue } from "@/lib/chat-sanitization";
 import {
+	canAccessChat,
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	getDirectionalContactPolicy,
@@ -169,7 +170,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const chat = await getChatDetail(chatId);
 		if (!chat) return c.json({ error: "Chat not found" }, 404);
 
-		if (!isChatParticipant(chat, caller.id)) {
+		if (!(await canAccessChat(caller, chat, { agentSession: c.get("agentSession") }))) {
 			return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
 		}
 		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);

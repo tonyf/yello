@@ -1,3 +1,4 @@
+import { APIError } from "better-auth";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -100,5 +101,27 @@ describe("POST /enroll", () => {
 		expect(response.status).toBe(200);
 		expect(mockEnrollAgentInOrg).toHaveBeenCalled();
 		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+	});
+
+	test("returns invalid enrollment usernames as client errors", async () => {
+		dbResults.push([]);
+		mockEnrollAgentInOrg.mockRejectedValue(new APIError("BAD_REQUEST", { message: "Invalid username" }));
+
+		const response = await enroll();
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "Invalid username" });
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
+	});
+
+	test("returns enrollment username conflicts as conflicts", async () => {
+		dbResults.push([]);
+		mockEnrollAgentInOrg.mockRejectedValue(new APIError("CONFLICT", { message: "Username is already taken" }));
+
+		const response = await enroll();
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ error: "Username is already taken" });
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 });

@@ -337,7 +337,7 @@ export async function enrollAgentInOrg(
 		throw new APIError("BAD_REQUEST", { message: USERNAME_FORMAT_MESSAGE });
 	}
 	if (requestedUsername && !(await isUsernameAvailable(username))) {
-		throw new APIError("BAD_REQUEST", { message: "Username is already taken" });
+		throw new APIError("CONFLICT", { message: "Username is already taken" });
 	}
 
 	await database.insert(schema.user).values({
@@ -745,6 +745,13 @@ export const auth = betterAuth({
 					if (organization.slug === undefined) return;
 					const slug = await validateOrganizationSlug(organization.slug, member.organizationId);
 					return { data: { ...organization, slug } };
+				},
+				afterUpdateOrganization: async ({ organization }) => {
+					if (!organization) return;
+					await syncOwnedAgentSearchDocuments({
+						type: "organization",
+						organizationId: organization.id,
+					});
 				},
 				afterCreateOrganization: async ({ organization }) => {
 					await ensureBillingCustomer(organization.id, organization.name);

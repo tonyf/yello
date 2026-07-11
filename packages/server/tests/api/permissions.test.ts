@@ -119,6 +119,15 @@ const chatRow = { id: "chat-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
 vi.mock("@/lib/chats", () => ({
+	canAccessChat: async (
+		caller: { id: string; role?: string | null },
+		chat: { userAId: string; userBId: string },
+		opts: { agentSession?: unknown },
+	) => {
+		if (chat.userAId === caller.id || chat.userBId === caller.id) return true;
+		if (opts.agentSession || caller.role === "agent") return false;
+		return (await mockCanManageAgent(caller.id, chat.userAId)) || (await mockCanManageAgent(caller.id, chat.userBId));
+	},
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
 	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getDirectionalContactPolicy: vi.fn(async () => null),
@@ -519,6 +528,7 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 	});
 
 	test("a non-participant cannot reveal grants", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
 		const res = await req("GET", "/chats/chat-1/permissions/reveals");
 
 		expect(res.status).toBe(403);
@@ -526,14 +536,15 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 		expect(dbOps.some((op) => op.method === "select")).toBe(false);
 	});
 
-	test("a non-participant manager still cannot reveal grants", async () => {
+	test("a non-participant manager can reveal grants", async () => {
 		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([]);
 
 		const res = await req("GET", "/chats/chat-1/permissions/reveals");
 
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "You do not have permission to reveal chat permissions" });
-		expect(dbOps.some((op) => op.method === "select")).toBe(false);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ chatId: "chat-1", reveals: [] });
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
 	test("a participant agent runtime without chats:read cannot reveal grants", async () => {

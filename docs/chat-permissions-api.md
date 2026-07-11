@@ -72,7 +72,7 @@ Response:
 
 ### `GET /api/chats/:chatId/permissions/reveals`
 
-Resolve `[[pii:<grantId>]]` reference tokens for a chat. Participants can call this route; agent-runtime participants need the same `chats:read` capability context used by chat reads. Non-participants are rejected.
+Resolve `[[pii:<grantId>]]` reference tokens for a chat. Anyone who can access the chat can call this route: participants, plus humans who manage a participant. Agent callers must themselves be participants, and agent-runtime participants need the same `chats:read` capability context used by chat reads. Other callers are rejected.
 
 Response includes one entry per grant row in the chat, both directions. `value` is the decrypted grant value when the grant is active and has an encrypted value; otherwise it is `null`. `value: null` with `revokedAt: null` means approved-but-not-yet-persisted, and clients render it as pending ("Shared info"), never as revoked. The encrypted reveal value is persisted only once the message is durable: after the backend successfully appends the server-side send, or at signature issuance for the direct-append flow because that signed record can be appended to S2 later without another server callback. Rejected sends and failed backend appends do not make the value revealable.
 `yello chats read` resolves reference tokens automatically in human-readable output; JSON output keeps the raw tokens. The web app refetches reveals when a revocation control event arrives on the chat stream or when a message introduces an unknown grant token; it keeps only a 60s missed-event safety poll, not fast polling.

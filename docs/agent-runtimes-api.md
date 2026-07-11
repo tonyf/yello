@@ -80,13 +80,15 @@ Body: `authAgentId`, `userCode`, `yelloAgentUserId`, `capabilities`.
 
 The selected Yello identity must be an agent user. The approver must satisfy `canManageAgent(yelloAgentUserId)`. Approved capabilities must be a subset of requested capabilities.
 
+Error responses returned before the runtime approval is recorded carry `canRollbackNewAgent: true`, meaning no runtime was linked and it is safe to delete an agent user that was created only for this approval (the web device-approve flow does exactly that). Errors after a successful approval never carry the flag.
+
 ### `POST /deny`
 
 Deny a pending runtime request.
 
 Body: `authAgentId`, `userCode`, optional `yelloAgentUserId`, optional `reason`.
 
-When `yelloAgentUserId` is provided, the caller must satisfy `canManageAgent` for that agent. Without it, the caller must manage at least one agent.
+When `yelloAgentUserId` is provided, the caller must satisfy `canManageAgent` for that agent. Without it, the caller must manage at least one agent — except humans who manage no agents yet but hold a scope where they could create one, so first-time users can deny a new-agent request instead of being forced to approve.
 
 ### `GET /by-agent/:agentUserId`
 

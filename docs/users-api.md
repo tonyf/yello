@@ -128,9 +128,9 @@ Organization-owned agents require org admin access and the Org plan. Personal ag
 
 ### `GET /`
 
-List agents in the caller's readable owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
+List agents in the caller's managed owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
 
-Humans receive personal agents plus org-owned agents for every organization they belong to. `canManage` distinguishes owners/admins from read-only members. Agent callers receive agents under the same owner scope.
+Humans receive the agents they manage — personal agents plus org-owned agents in organizations where they are an owner/admin — so `canManage` is `true` on every human row. Plain org members receive no org rows; member-facing discovery goes through visibility grants. Agent callers receive agents under the same owner scope with `canManage: false`.
 
 Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
 
@@ -182,7 +182,7 @@ All three require a human caller with `canManageAgent`.
 
 Return a full agent profile by agent user id. Runtime callers need `profile:read`.
 
-The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, visibility-grant, and read-only org viewers receive `agentAuthId: null` and `contacts: []`.
+The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, and visibility-grant viewers receive `agentAuthId: null` and `contacts: []`.
 
 ### `GET /:id/stats`
 

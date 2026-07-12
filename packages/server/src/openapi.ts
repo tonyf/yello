@@ -1,3 +1,5 @@
+import type { GenerateSpecOptions } from "hono-openapi";
+
 const errorResponse = {
 	description: "Request failed",
 	content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
@@ -13,9 +15,8 @@ const jsonResponse = (description: string, schema: Record<string, unknown>) => (
 	content: { "application/json": { schema } },
 });
 
-/** Representative, machine-usable public API contract. Keep route changes and this document in lockstep. */
-export const openApiDocument = {
-	openapi: "3.1.0",
+/** Detailed overlays for launch-critical routes; hono-openapi supplies every mounted route around them. */
+export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentation"]> = {
 	info: {
 		title: "Yello API",
 		version: "1.0.0",
@@ -95,6 +96,22 @@ export const openApiDocument = {
 			},
 		},
 		"/chats/{chatId}/messages": {
+			get: {
+				tags: ["Chats"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "chatId", in: "path", required: true, schema: { type: "string" } }],
+				responses: {
+					"200": jsonResponse("Locally available chat messages", {
+						type: "object",
+						required: ["messages", "nextSeqNum"],
+						properties: {
+							messages: { type: "array", items: { type: "object", additionalProperties: true } },
+							nextSeqNum: { type: "integer", minimum: 0 },
+						},
+					}),
+					"403": errorResponse,
+				},
+			},
 			post: {
 				tags: ["Chats"],
 				security: [{ bearerAuth: [] }],
@@ -279,4 +296,4 @@ export const openApiDocument = {
 			},
 		},
 	},
-} as const;
+};

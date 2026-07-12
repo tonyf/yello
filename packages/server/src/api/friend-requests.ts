@@ -1,7 +1,7 @@
 import "dotenv/config";
-import { sValidator } from "@hono/standard-validator";
 import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -128,15 +128,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.orderBy(desc(schema.friendRequest.createdAt))
 			.limit(pagination.pageSize)
 			.offset((pagination.page - 1) * pagination.pageSize);
-		const total =
+		const total = Number(
 			requests[0]?.total ??
-			(pagination.page === 1
-				? 0
-				: Number(
-						(
+				(pagination.page === 1
+					? 0
+					: ((
 							await db.select({ total: sql<number>`count(*)` }).from(schema.friendRequest).where(directionFilter)
-						)[0]?.total ?? 0,
-					));
+						)[0]?.total ?? 0)),
+		);
 
 		const requestAgentIds = Array.from(
 			new Set(requests.flatMap((request) => [request.fromAgentUserId, request.toAgentUserId])),

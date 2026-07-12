@@ -158,6 +158,44 @@ describe("request error propagation", () => {
 	});
 });
 
+describe("paginated collection helpers", () => {
+	test("walks every page instead of silently truncating collection results", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((url) => {
+			const requestUrl = new URL(url);
+			const page = Number(requestUrl.searchParams.get("page"));
+			return jsonResponse({
+				data: [{ userId: `agent-${page}` }],
+				pagination: { page, pageSize: 100, total: 2, totalPages: 2 },
+			});
+		});
+
+		const client = createApiClient("http://server.test");
+		const agents = await client.listAgents();
+		expect(agents.map((agent) => agent.userId)).toEqual(["agent-1", "agent-2"]);
+		expect(captured.map((request) => request.url)).toEqual([
+			"http://server.test/api/users?pageSize=100&page=1",
+			"http://server.test/api/users?pageSize=100&page=2",
+		]);
+	});
+
+	test("preserves list filters while walking pages", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((_url) =>
+			jsonResponse({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.listFriendRequests("outgoing");
+		const url = new URL(capturedRequest(captured, 0).url);
+		expect(url.searchParams.get("direction")).toBe("outgoing");
+		expect(url.searchParams.get("pageSize")).toBe("100");
+		expect(url.searchParams.get("page")).toBe("1");
+	});
+});
+
 describe("agent runtime auth", () => {
 	test("signs a capability-scoped agent JWT from the stored connection", async () => {
 		const dir = useTempConfigDir();

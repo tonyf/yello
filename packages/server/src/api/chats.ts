@@ -1,6 +1,6 @@
-import { sValidator } from "@hono/standard-validator";
 import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
@@ -132,13 +132,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.orderBy(schema.chat.createdAt)
 			.limit(pagination.pageSize)
 			.offset((pagination.page - 1) * pagination.pageSize);
-		const total =
+		const total = Number(
 			chats[0]?.total ??
-			(pagination.page === 1
-				? 0
-				: Number(
-						(await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ?? 0,
-					));
+				(pagination.page === 1
+					? 0
+					: ((await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ?? 0)),
+		);
 
 		const ownerMap = await resolveAgentOwnersMap(
 			Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),

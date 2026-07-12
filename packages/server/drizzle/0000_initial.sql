@@ -286,7 +286,6 @@ CREATE TABLE "agent_webhook_delivery_attempt" (
 	"claim_token" text,
 	"claim_expires_at" timestamp,
 	"last_error" text,
-	"completed_at" timestamp,
 	"response_status" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,

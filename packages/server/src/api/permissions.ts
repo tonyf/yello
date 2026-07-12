@@ -1,6 +1,6 @@
-import { sValidator } from "@hono/standard-validator";
 import { and, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { canManageAgent } from "@/lib/agent-ownership";

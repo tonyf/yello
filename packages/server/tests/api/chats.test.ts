@@ -499,7 +499,7 @@ beforeEach(() => {
 
 describe("GET /", () => {
 	test("humans can list chats for themselves and managed agents", async () => {
-		pushDbResult([{ ...chatRow, total: 1 }]);
+		pushDbResult([{ ...chatRow, total: "1" }]);
 
 		const res = await app.request("/");
 

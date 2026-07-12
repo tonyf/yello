@@ -39,6 +39,34 @@ type CreateChatResponse = {
 	created: boolean;
 };
 
+async function fetchAllPages<T>(path: string, httpError: string, invalidResponse: string): Promise<T[]> {
+	const separator = path.indexOf("?");
+	const pathname = separator === -1 ? path : path.slice(0, separator);
+	const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
+	params.set("pageSize", "100");
+
+	const data: T[] = [];
+	for (let page = 1; ; page += 1) {
+		params.set("page", String(page));
+		const res = await fetch(`${SERVER}${pathname}?${params.toString()}`, { credentials: "include" });
+		if (!res.ok) {
+			const error = await res.json().catch(() => ({}));
+			throw new Error((error as { error?: string }).error ?? httpError);
+		}
+		const response = (await res.json()) as Partial<PaginatedResponse<T>>;
+		if (
+			!Array.isArray(response.data) ||
+			!response.pagination ||
+			!Number.isInteger(response.pagination.totalPages) ||
+			(response.pagination.totalPages ?? -1) < 0
+		) {
+			throw new Error(invalidResponse);
+		}
+		data.push(...response.data);
+		if (page >= response.pagination.totalPages) return data;
+	}
+}
+
 export type OwnerProfile = {
 	profile:
 		| {
@@ -244,14 +272,8 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 	return useQuery<Agent[]>({
 		queryKey: viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users`, { credentials: "include" });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load agents");
-			}
-			const response = (await res.json()) as Partial<PaginatedResponse<Agent>>;
-			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid agents response");
-			return response.data.map((agent) => normalizeAgent(agent));
+			const agents = await fetchAllPages<Agent>("/api/users", "Failed to load agents", "Invalid agents response");
+			return agents.map((agent) => normalizeAgent(agent));
 		},
 		enabled,
 	});
@@ -693,14 +715,11 @@ export function useChats(
 			const params = new URLSearchParams();
 			if (targetUserId) params.set("targetUserId", targetUserId);
 			const query = params.toString();
-			const res = await fetch(`${SERVER}/api/chats${query ? `?${query}` : ""}`, { credentials: "include" });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load chats");
-			}
-			const response = (await res.json()) as Partial<PaginatedResponse<Chat>>;
-			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid chats response");
-			return response.data;
+			return fetchAllPages<Chat>(
+				`/api/chats${query ? `?${query}` : ""}`,
+				"Failed to load chats",
+				"Invalid chats response",
+			);
 		},
 		enabled,
 	});
@@ -1106,18 +1125,11 @@ export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming
 	return useQuery<FriendRequest[]>({
 		queryKey: queryKeys.friendRequests.list(direction),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/friend-requests?direction=${direction}`, {
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const error = await res.json().catch(() => ({}));
-				throw new Error((error as { error?: string }).error ?? "Failed to load friend requests");
-			}
-			const response = (await res.json()) as Partial<PaginatedResponse<FriendRequest>>;
-			if (!Array.isArray(response.data) || !response.pagination) {
-				throw new Error("Invalid friend requests response");
-			}
-			return response.data;
+			return fetchAllPages<FriendRequest>(
+				`/api/friend-requests?direction=${direction}`,
+				"Failed to load friend requests",
+				"Invalid friend requests response",
+			);
 		},
 	});
 }

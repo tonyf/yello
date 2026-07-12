@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	acquireGatewayStartLock,
 	type GatewayProcessIdentity,
 	GatewayStateStore,
 	gatewayPidPath,
 	gatewayProcessIdentityMatches,
+	gatewayStartLockPath,
 	gatewayStatePath,
 	loadGatewayState,
 	readGatewayProcessIdentity,
@@ -163,5 +165,29 @@ describe("gateway state", () => {
 		expect(readGatewayProcessIdentity(path)).toEqual(identity);
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(statSync(join(dir, ".yello", "gateway")).mode & 0o777).toBe(0o700);
+	});
+
+	test("serializes gateway starts and releases the reservation", () => {
+		const dir = tempDir();
+		const path = gatewayStartLockPath(dir, "agent-user-1");
+		const release = acquireGatewayStartLock(path);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(() => acquireGatewayStartLock(path)).toThrow("Gateway startup is already in progress");
+		release();
+		const releaseAgain = acquireGatewayStartLock(path);
+		releaseAgain();
+	});
+
+	test("reclaims an expired startup reservation even if its pid was reused", () => {
+		const dir = tempDir();
+		const path = gatewayStartLockPath(dir, "agent-user-1");
+		acquireGatewayStartLock(path)();
+		writeFileSync(
+			path,
+			JSON.stringify({ version: 1, token: "stale", pid: process.pid, createdAt: "2020-01-01T00:00:00.000Z" }),
+			{ flag: "wx", mode: 0o600 },
+		);
+		const release = acquireGatewayStartLock(path);
+		release();
 	});
 });

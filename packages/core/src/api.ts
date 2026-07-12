@@ -961,6 +961,29 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		return JSON.parse(text) as T;
 	}
 
+	async function requestAllPages<T>(path: string, options: ApiRequestInit = {}): Promise<T[]> {
+		const separator = path.indexOf("?");
+		const pathname = separator === -1 ? path : path.slice(0, separator);
+		const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
+		params.set("pageSize", "100");
+
+		const data: T[] = [];
+		for (let page = 1; ; page += 1) {
+			params.set("page", String(page));
+			const response = await request<PaginatedResponse<T>>(`${pathname}?${params.toString()}`, options);
+			if (
+				!Array.isArray(response.data) ||
+				!response.pagination ||
+				!Number.isInteger(response.pagination.totalPages) ||
+				response.pagination.totalPages < 0
+			) {
+				throw new Error(`Invalid paginated response from ${pathname}`);
+			}
+			data.push(...response.data);
+			if (page >= response.pagination.totalPages) return data;
+		}
+	}
+
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
 		if (!agentConnection) return null;
 		let current: CurrentAgentRuntimeResponse | null = null;
@@ -1350,10 +1373,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgents(): Promise<Agent[]> {
-			const result = await request<PaginatedResponse<Agent>>("/api/users", {
+			return requestAllPages<Agent>("/api/users", {
 				capability: "contacts:list",
 			});
-			return result.data;
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
@@ -1370,10 +1392,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {
 			const params = new URLSearchParams({ direction });
-			const result = await request<PaginatedResponse<FriendRequest>>(`/api/friend-requests?${params.toString()}`, {
+			return requestAllPages<FriendRequest>(`/api/friend-requests?${params.toString()}`, {
 				capability: "contacts:list",
 			});
-			return result.data;
 		},
 
 		async createFriendRequest(body: CreateFriendRequestOptions): Promise<CreatedFriendRequest> {
@@ -1463,10 +1484,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listChats(): Promise<Chat[]> {
-			const result = await request<PaginatedResponse<Chat>>("/api/chats", {
+			return requestAllPages<Chat>("/api/chats", {
 				capability: "chats:list",
 			});
-			return result.data;
 		},
 
 		async getChatDetail(chatId: string): Promise<Chat> {

@@ -122,8 +122,10 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		renderPage();
 
 		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/users", { credentials: "include" });
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/chats?targetUserId=target-1", { credentials: "include" });
+		expect(mocks.fetch).toHaveBeenCalledWith("/api/users?pageSize=100&page=1", { credentials: "include" });
+		expect(mocks.fetch).toHaveBeenCalledWith("/api/chats?targetUserId=target-1&pageSize=100&page=1", {
+			credentials: "include",
+		});
 		expect(mocks.fetch).not.toHaveBeenCalledWith("/api/chats", expect.anything());
 	});
 
@@ -133,7 +135,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		renderPage();
 
 		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/users", { credentials: "include" });
+		expect(mocks.fetch).toHaveBeenCalledWith("/api/users?pageSize=100&page=1", { credentials: "include" });
 	});
 
 	test("does not reuse a prior session's warm auxiliary cache after logout", async () => {
@@ -149,7 +151,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		};
 		mocks.fetch.mockImplementation(async (input) => {
 			const url = String(input);
-			if (url === "/api/users") {
+			if (url === "/api/users?pageSize=100&page=1") {
 				return jsonResponse(
 					page([
 						{
@@ -161,7 +163,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 					]),
 				);
 			}
-			if (url === "/api/chats?targetUserId=target-1") {
+			if (url === "/api/chats?targetUserId=target-1&pageSize=100&page=1") {
 				return jsonResponse(page([{ id: "chat-1", userAId: "viewer-agent-1", userBId: "target-1" }]));
 			}
 			return jsonResponse(page());

@@ -72,6 +72,10 @@ export function gatewayPidPath(dir: string, agentUserId: string) {
 	return join(gatewayDir(dir), `gateway-${agentUserId}.pid`);
 }
 
+export function gatewayStartLockPath(dir: string, agentUserId: string) {
+	return join(gatewayDir(dir), `gateway-${agentUserId}.starting`);
+}
+
 export function gatewayLogPath(dir: string, agentUserId: string) {
 	return join(gatewayDir(dir), `gateway-${agentUserId}.log`);
 }
@@ -284,6 +288,63 @@ export function removePidFile(path: string) {
 	} catch {
 		/* ignore */
 	}
+}
+
+/** Serialize detached starts. The short-lived marker is reclaimed if its owning process died. */
+export function acquireGatewayStartLock(path: string): () => void {
+	ensureGatewayDir(path);
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		const token = crypto.randomUUID();
+		try {
+			writeFileSync(
+				path,
+				`${JSON.stringify({ version: 1, token, pid: process.pid, createdAt: new Date().toISOString() })}\n`,
+				{
+					encoding: "utf-8",
+					mode: 0o600,
+					flag: "wx",
+				},
+			);
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				try {
+					const reservation = JSON.parse(readFileSync(path, "utf-8")) as { token?: unknown };
+					if (reservation.token === token) unlinkSync(path);
+				} catch {
+					/* ignore */
+				}
+			};
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			let ownerPid: number | null = null;
+			let createdAtMs = Number.NaN;
+			try {
+				const reservation = JSON.parse(readFileSync(path, "utf-8")) as {
+					version?: unknown;
+					pid?: unknown;
+					createdAt?: unknown;
+				};
+				if (reservation.version === 1 && Number.isInteger(reservation.pid) && Number(reservation.pid) > 0) {
+					ownerPid = Number(reservation.pid);
+				}
+				if (typeof reservation.createdAt === "string") createdAtMs = Date.parse(reservation.createdAt);
+			} catch {
+				/* malformed reservations are stale */
+			}
+			const ageMs = Date.now() - createdAtMs;
+			if (ownerPid !== null && ageMs >= -5_000 && ageMs <= 30_000 && isPidAlive(ownerPid)) {
+				throw new Error(`Gateway startup is already in progress (pid ${ownerPid}).`);
+			}
+			try {
+				unlinkSync(path);
+			} catch {
+				/* another contender may already have reclaimed it */
+			}
+		}
+	}
+	throw new Error("Could not reserve gateway startup.");
 }
 
 function processEvidence(pid: number): GatewayProcessEvidence | null {

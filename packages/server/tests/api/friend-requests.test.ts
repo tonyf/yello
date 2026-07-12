@@ -227,6 +227,7 @@ describe("friend request lifecycle", () => {
 		});
 		pushDbResult([
 			{
+				total: "1",
 				id: "request-1",
 				fromAgentUserId: "agent-1",
 				fromAgentName: "Agent One",
@@ -245,11 +246,12 @@ describe("friend request lifecycle", () => {
 		]);
 
 		const res = await app.request("/?direction=incoming");
-		const { data } = (await res.json()) as {
+		const { data, pagination } = (await res.json()) as {
 			data: Array<{
 				fromAgent: { owner: unknown; ownerHandle: string | null };
 				toAgent: { owner: unknown; ownerHandle: string | null };
 			}>;
+			pagination: { total: number };
 		};
 		const [request] = data;
 
@@ -262,6 +264,7 @@ describe("friend request lifecycle", () => {
 		expect(request?.toAgent.owner).toBeNull();
 		expect(request?.fromAgent.ownerHandle).toBe("source-org");
 		expect(request?.toAgent.ownerHandle).toBe("target-org");
+		expect(pagination.total).toBe(1);
 	});
 
 	test("outgoing lists disclose only the recipient agent's owner card", async () => {

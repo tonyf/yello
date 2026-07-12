@@ -37,10 +37,12 @@ import {
 } from "../lib/gateway/runners.js";
 import { decideGatewayStartSeq } from "../lib/gateway/start-seq.js";
 import {
+	acquireGatewayStartLock,
 	captureGatewayProcessIdentity,
 	GatewayStateStore,
 	gatewayLogPath,
 	gatewayPidPath,
+	gatewayStartLockPath,
 	isGatewayProcess,
 	isPidAlive,
 	loadGatewayState,
@@ -589,40 +591,82 @@ function assertNoOtherGateway(pidFile: string, agentUserId: string, dir: string)
 	removePidFile(pidFile);
 }
 
-function startDetached(input: {
+async function startDetached(input: {
 	agent: ResolvedGatewayAgent;
 	dir: string;
 	pidFile: string;
 	logFile: string;
 	json: boolean;
 }) {
-	assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
-	mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
-	const logFd = openSync(input.logFile, "a", 0o600);
-	const childArgs = process.argv
-		.slice(1)
-		.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
-	const child = nodeSpawn(process.execPath, childArgs, {
-		cwd: process.cwd(),
-		detached: true,
-		env: process.env,
-		stdio: ["ignore", logFd, logFd],
-	});
-	child.unref();
-	if (!child.pid) throw new Error("Failed to start detached gateway.");
-	closeSync(logFd);
+	const releaseStartLock = acquireGatewayStartLock(gatewayStartLockPath(input.dir, input.agent.agentUserId));
+	let childPid: number | null = null;
+	try {
+		assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
+		mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
+		const logFd = openSync(input.logFile, "a", 0o600);
+		try {
+			const childArgs = process.argv
+				.slice(1)
+				.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
+			const child = nodeSpawn(process.execPath, childArgs, {
+				cwd: process.cwd(),
+				detached: true,
+				env: process.env,
+				stdio: ["ignore", logFd, logFd],
+			});
+			child.unref();
+			if (!child.pid) throw new Error("Failed to start detached gateway.");
+			childPid = child.pid;
+		} finally {
+			closeSync(logFd);
+		}
+
+		const ready = await waitForGatewayStart(input.pidFile, childPid, input.agent.agentUserId, input.dir, 10_000);
+		if (!ready) {
+			if (isPidAlive(childPid)) {
+				try {
+					process.kill(childPid, "SIGTERM");
+				} catch {
+					/* the child exited between the liveness check and signal */
+				}
+			}
+			await waitForPidExit(childPid, 2_000);
+			removePidFile(input.pidFile);
+			throw new Error(`Detached gateway failed to become ready. Check ${input.logFile}.`);
+		}
+	} finally {
+		releaseStartLock();
+	}
+	if (childPid === null) throw new Error("Failed to start detached gateway.");
 
 	if (input.json) {
 		printJson(
 			jsonDocument(
 				"gateway.start",
-				{ detached: true, pid: child.pid, logFile: input.logFile },
+				{ detached: true, pid: childPid, logFile: input.logFile },
 				{ serverUrl: SERVER_URL, agentUserId: input.agent.agentUserId },
 			),
 		);
 		return;
 	}
-	console.log(`Gateway started (pid ${child.pid}). Logs: ${input.logFile}`);
+	console.log(`Gateway started (pid ${childPid}). Logs: ${input.logFile}`);
+}
+
+async function waitForGatewayStart(
+	pidFile: string,
+	childPid: number,
+	agentUserId: string,
+	dir: string,
+	timeoutMs: number,
+) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const identity = readGatewayProcessIdentity(pidFile);
+		if (identity?.pid === childPid && isGatewayProcess(identity, agentUserId, dir)) return true;
+		if (!isPidAlive(childPid)) return false;
+		await sleep(50);
+	}
+	return false;
 }
 
 /**
@@ -840,7 +884,7 @@ const gatewayCommand = defineCommand({
 			assertRunnerAvailable(runtime);
 
 			if (typedFlags.detach) {
-				startDetached({ agent, dir, pidFile, logFile, json: typedFlags.json });
+				await startDetached({ agent, dir, pidFile, logFile, json: typedFlags.json });
 				return;
 			}
 

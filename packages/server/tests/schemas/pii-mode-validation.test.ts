@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
 import { CreateFriendRequestBody, FriendRequestPolicyBody } from "@/schemas/friend-requests";
-import { SetChatPolicyBody } from "@/schemas/permissions";
+import { CreatePermissionRequestBody, SetChatPolicyBody } from "@/schemas/permissions";
 
 const tier2Message = "person, address, and date PII categories only support allow or redact modes";
 
@@ -63,5 +63,17 @@ describe("PII mode schema validation", () => {
 				},
 			}).success,
 		).toBe(false);
+	});
+
+	test("permission requests accept only deterministic (ask-capable) categories", () => {
+		expect(v.safeParse(CreatePermissionRequestBody, { category: "email", value: "j@x.com" }).success).toBe(true);
+
+		for (const category of ["person", "address", "date"]) {
+			const result = v.safeParse(CreatePermissionRequestBody, { category, value: "anything" });
+			expect(result.success).toBe(false);
+			expect(result.issues?.[0]?.message).toBe(
+				"person, address, and date PII categories cannot be requested: they only support allow or redact modes",
+			);
+		}
 	});
 });

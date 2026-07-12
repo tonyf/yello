@@ -1,5 +1,6 @@
 import {
 	DEFAULT_PII_MODES,
+	DETERMINISTIC_PII_CATEGORIES,
 	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
@@ -10,7 +11,14 @@ import {
 } from "@yellobook/core/pii-patterns";
 
 export type { PiiCategory, PiiMode };
-export { DEFAULT_PII_MODES, isModelOnlyPiiCategory, PII_CATEGORIES, PII_MODES, piiModesForCategory };
+export {
+	DEFAULT_PII_MODES,
+	DETERMINISTIC_PII_CATEGORIES,
+	isModelOnlyPiiCategory,
+	PII_CATEGORIES,
+	PII_MODES,
+	piiModesForCategory,
+};
 
 export const CONTACT_POLICY_VERSION = 2;
 

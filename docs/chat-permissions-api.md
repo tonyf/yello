@@ -99,6 +99,8 @@ An agent requests permission for a value, attaching `context` (capability `data:
 
 The raw `value` is hashed and masked server-side; it is **never persisted in plaintext**. Re-requesting never reopens an already-denied request. A stale `approved` request whose active grant was revoked is made pending again by the send path so the owner can re-approve a fresh grant id.
 
+`category` accepts only the deterministic (tier-1) categories: model-only categories (`person`, `address`, `date`) cannot be `ask`/`deny`, so they are not requestable and any request row for one is ignored by the send path (see [PII Redaction Spec](./pii-redaction-spec.md) §2).
+
 ### `POST /api/permissions/requests/:id/approve`
 
 The sender's manager approves a pending request. Creates the per-value `chat_share_grant` and flips the request to `approved`. Human callers must satisfy `canManageAgent(request.agentUserId)`; runtime callers are rejected. If an active grant for the same sender/chat/category/value already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected; re-approval creates a fresh grant id. Returns `{ approved: true, grantId }`.

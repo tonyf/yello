@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+	DETERMINISTIC_PII_CATEGORIES,
 	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
@@ -8,6 +9,13 @@ import {
 
 const PiiCategory = v.picklist(PII_CATEGORIES);
 const PiiMode = v.picklist(PII_MODES);
+
+/** Permission requests exist to serve the ask flow, so model-only (tier-2)
+ * categories — which cannot be ask/deny — are not requestable (spec §2). */
+const AskCapablePiiCategory = v.picklist(
+	DETERMINISTIC_PII_CATEGORIES,
+	"person, address, and date PII categories cannot be requested: they only support allow or redact modes",
+);
 
 const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
 
@@ -41,7 +49,7 @@ export const SetChatPolicyBody = v.object({
 
 export const CreatePermissionRequestBody = v.object({
 	requestId: v.optional(v.string()),
-	category: v.optional(PiiCategory),
+	category: v.optional(AskCapablePiiCategory),
 	value: v.optional(v.pipe(v.string(), v.maxLength(4000))),
 	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
 });

@@ -6,6 +6,7 @@ import {
 	type ContactPolicy,
 	DEFAULT_PII_MODES,
 	getContactPiiCategoryMode,
+	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory,
@@ -417,8 +418,13 @@ export async function resolvePiiShareDecision(input: {
 						),
 					)
 			: [];
+	// Model-only (tier-2) categories cannot be ask/deny, so a request row for one
+	// (e.g. created before the schema rejected them) must never gate a send: a
+	// denied `date` request would otherwise block allow-mode values forever.
 	const existing = new Map<string, RequestRow>(
-		requestRows.map((row) => [requestKey(row.category, row.valueHash), row]),
+		requestRows
+			.filter((row) => isPiiCategory(row.category) && !isModelOnlyPiiCategory(row.category))
+			.map((row) => [requestKey(row.category, row.valueHash), row]),
 	);
 
 	for (const span of allowSpanChecks) {

@@ -499,6 +499,32 @@ describe("resolvePiiShareDecision", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
+	test("a denied request row for a model-only category never blocks an allow-mode send", async () => {
+		// Model-only (tier-2) categories cannot be ask/deny, so a stray denied
+		// `date` request (e.g. created before the schema rejected them) must not
+		// gate future sends of matching values.
+		mockDetectPiiSpans.mockReturnValue([{ category: "date", value: "2026-07-02", maskedPreview: "2***2" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: {} });
+		pushDbResult([
+			{
+				id: "req-1",
+				category: "date",
+				valueHash: await hashShareValueForCategory("date", "2026-07-02"),
+				status: "denied",
+			},
+		]);
+
+		const result = await resolvePiiShareDecision({
+			content: "due 2026-07-02",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([]);
+		expect(result.tokenActions).toEqual([]);
+	});
+
 	test("allow-mode value with no denial passes without raising a request", async () => {
 		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "allow" } });

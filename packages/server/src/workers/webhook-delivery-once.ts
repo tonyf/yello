@@ -8,6 +8,8 @@ if (process.env.SENTRY_DSN) {
 }
 
 const batchSize = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_BATCH_SIZE, 25);
+const concurrency = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_CONCURRENCY, 4);
+const leaseMs = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_LEASE_MS, 60_000);
 
 function parsePositiveInt(value: string | undefined, fallback: number) {
 	if (!value) return fallback;
@@ -16,7 +18,7 @@ function parsePositiveInt(value: string | undefined, fallback: number) {
 }
 
 try {
-	const result = await deliverDueWebhookAttempts({ limit: batchSize });
+	const result = await deliverDueWebhookAttempts({ limit: batchSize, concurrency, leaseMs });
 	console.info("[webhook-delivery-cron] processed delivery attempts", result);
 } catch (error) {
 	console.error("[webhook-delivery-cron] failed to process delivery attempts", serializeError(error));

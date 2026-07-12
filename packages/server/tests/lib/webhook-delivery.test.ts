@@ -51,6 +51,7 @@ function createChainableMock() {
 }
 
 const mockDb = vi.hoisted(() => ({
+	transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback(mockDb)),
 	select: vi.fn((...args: unknown[]) => {
 		dbState.ops.push({ method: "select", args });
 		return createChainableMock();
@@ -90,6 +91,9 @@ vi.mock("@/db/schema", () => {
 			"attemptCount",
 			"status",
 			"nextAttemptAt",
+			"claimToken",
+			"claimExpiresAt",
+			"createdAt",
 			"responseStatus",
 			"lastError",
 			"updatedAt",
@@ -99,7 +103,10 @@ vi.mock("@/db/schema", () => {
 });
 
 vi.mock("drizzle-orm", () => ({
+	asc: (...args: unknown[]) => ({ _op: "asc", args }),
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
+	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
 	lte: (...args: unknown[]) => ({ _op: "lte", args }),
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
@@ -240,19 +247,24 @@ describe("deliverDueWebhookAttempts", () => {
 					targetAgentUserId: "agent-2",
 					payload: JSON.stringify(payload),
 					attemptCount: 0,
+					endpointUrl: "https://agent.example.com/yello",
+					endpointSigningSecret: "secret-1",
+					endpointStatus: "active",
+					endpointDeliveryMode: "webhook",
+					endpointAgentUserId: "agent-2",
 				},
 			],
+			[],
 			[
 				{
-					id: "endpoint-1",
-					yelloAgentUserId: "agent-2",
 					url: "https://agent.example.com/yello",
 					signingSecret: "secret-1",
 					status: "active",
 					deliveryMode: "webhook",
+					yelloAgentUserId: "agent-2",
 				},
 			],
-			[],
+			[{ id: "delivery-1" }],
 		);
 		const fetchFn = vi.fn(
 			(_url: string | URL | Request, init?: RequestInit) =>
@@ -272,7 +284,9 @@ describe("deliverDueWebhookAttempts", () => {
 			"https://agent.example.com/yello",
 			expect.objectContaining({ redirect: "manual", signal: expect.any(AbortSignal) }),
 		);
-		const failureUpdate = dbState.ops.find((op) => op.method === "set");
+		const failureUpdate = dbState.ops.find(
+			(op) => op.method === "set" && (op.args[0] as { status?: string }).status === "failed",
+		);
 		expect(failureUpdate?.args[0]).toMatchObject({
 			status: "failed",
 			attemptCount: 1,

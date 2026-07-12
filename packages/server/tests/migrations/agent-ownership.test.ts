@@ -109,6 +109,39 @@ describe("fresh database baseline", () => {
 		]);
 	});
 
+	test("enforces recoverable webhook claim state in the fresh baseline", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "webhook-sender", "webhook-sender", "agent");
+		await insertUser(pglite, "webhook-recipient", "webhook-recipient", "agent");
+		await pglite.query(
+			`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('webhook-chat', 'webhook-sender', 'webhook-recipient')`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_webhook_endpoint" ("id", "yello_agent_user_id", "url", "signing_secret")
+			 VALUES ('webhook-endpoint', 'webhook-recipient', 'https://example.test/hook', 'secret')`,
+		);
+		const insertAttempt = (id: string, status: string, claimToken: string | null, claimExpiresAt: Date | null) =>
+			pglite.query(
+				`INSERT INTO "agent_webhook_delivery_attempt"
+				 ("id", "endpoint_id", "chat_id", "message_id", "target_agent_user_id", "payload", "status", "claim_token", "claim_expires_at")
+				 VALUES ($1, 'webhook-endpoint', 'webhook-chat', 'message-1', 'webhook-recipient', '{}', $2, $3, $4)`,
+				[id, status, claimToken, claimExpiresAt],
+			);
+
+		await expect(insertAttempt("unclaimed", "pending", null, null)).resolves.toBeDefined();
+		await expect(insertAttempt("claimed", "failed", "claim-1", new Date(Date.now() + 60_000))).resolves.toBeDefined();
+		for (const [id, status, token, expires] of [
+			["token-only", "pending", "claim-2", null],
+			["expiry-only", "pending", null, new Date()],
+			["delivered-claim", "delivered", "claim-3", new Date()],
+			["dead-letter-claim", "dead_letter", "claim-4", new Date()],
+		] as const) {
+			await expect(insertAttempt(id, status, token, expires)).rejects.toThrow(
+				/agentWebhookDelivery_claim_check|check constraint/,
+			);
+		}
+	});
+
 	test("boots the complete final schema without upgrade or backfill SQL", async () => {
 		const sql = readFileSync(join(migrationsDir, baselineFilename), "utf8");
 		expect(sql).not.toContain("YELLO_67");

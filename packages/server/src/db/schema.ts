@@ -409,6 +409,8 @@ export const agentWebhookDeliveryAttempt = pgTable(
 		status: text("status").default("pending").notNull(),
 		attemptCount: integer("attempt_count").default(0).notNull(),
 		nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
+		claimToken: text("claim_token"),
+		claimExpiresAt: timestamp("claim_expires_at"),
 		lastError: text("last_error"),
 		responseStatus: integer("response_status"),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -416,6 +418,10 @@ export const agentWebhookDeliveryAttempt = pgTable(
 		deliveredAt: timestamp("delivered_at"),
 	},
 	(table) => [
+		check(
+			"agentWebhookDelivery_claim_check",
+			sql`(${table.claimToken} is null and ${table.claimExpiresAt} is null) or (${table.claimToken} is not null and ${table.claimExpiresAt} is not null and ${table.status} in ('pending', 'failed'))`,
+		),
 		index("agentWebhookDelivery_endpointId_idx").on(table.endpointId),
 		index("agentWebhookDelivery_status_nextAttemptAt_idx").on(table.status, table.nextAttemptAt),
 		index("agentWebhookDelivery_chatId_idx").on(table.chatId),

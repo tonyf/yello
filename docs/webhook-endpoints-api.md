@@ -90,6 +90,10 @@ List the 50 most recent attempts for a manageable endpoint. Response omits raw p
 
 Requeue a `dead_letter` attempt for an active endpoint.
 
+Delivery attempts are leased atomically by workers. Active leases cannot be manually retried, and completion is accepted
+only from the worker that owns the current lease. Expired leases are recoverable; the stable `Yello-Delivery-Id` remains
+unchanged across retries so receivers can deduplicate deliveries.
+
 ### `DELETE /:endpointId`
 
 Soft-revoke an endpoint.

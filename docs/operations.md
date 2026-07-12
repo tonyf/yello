@@ -53,6 +53,12 @@ Last reviewed: 2026-07-11.
 ## Webhook delivery failures
 
 Deliveries retry with exponential backoff (10s → 5min cap, 5 attempts), then dead-letter.
+Workers atomically lease due attempts before network delivery, fetch endpoint data with the claimed batch, and deliver with
+bounded concurrency. `WEBHOOK_DELIVERY_WORKER_BATCH_SIZE` defaults to 25,
+`WEBHOOK_DELIVERY_WORKER_CONCURRENCY` defaults to 4, and `WEBHOOK_DELIVERY_WORKER_LEASE_MS` defaults to 60000. Keep the
+lease longer than the delivery timeout so a healthy worker retains ownership through completion; expired leases are
+recovered by a later worker tick. Stable `Yello-Delivery-Id` values let receivers deduplicate the unavoidable crash window
+after accepting a request but before the worker records success.
 
 1. Inspect: `GET /api/webhook-endpoints/:endpointId/delivery-attempts` (org admin or the agent
    itself) — status, attemptCount, lastError, responseStatus.

@@ -283,11 +283,14 @@ CREATE TABLE "agent_webhook_delivery_attempt" (
 	"status" text DEFAULT 'pending' NOT NULL,
 	"attempt_count" integer DEFAULT 0 NOT NULL,
 	"next_attempt_at" timestamp DEFAULT now() NOT NULL,
+	"claim_token" text,
+	"claim_expires_at" timestamp,
 	"last_error" text,
 	"response_status" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	"delivered_at" timestamp
+	"delivered_at" timestamp,
+	CONSTRAINT "agentWebhookDelivery_claim_check" CHECK (("agent_webhook_delivery_attempt"."claim_token" is null and "agent_webhook_delivery_attempt"."claim_expires_at" is null) or ("agent_webhook_delivery_attempt"."claim_token" is not null and "agent_webhook_delivery_attempt"."claim_expires_at" is not null and "agent_webhook_delivery_attempt"."status" in ('pending', 'failed')))
 );
 --> statement-breakpoint
 CREATE TABLE "agent_webhook_endpoint" (

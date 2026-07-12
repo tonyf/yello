@@ -2907,6 +2907,18 @@
           "notNull": true,
           "default": "now()"
         },
+		"claim_token": {
+		  "name": "claim_token",
+		  "type": "text",
+		  "primaryKey": false,
+		  "notNull": false
+		},
+		"claim_expires_at": {
+		  "name": "claim_expires_at",
+		  "type": "timestamp",
+		  "primaryKey": false,
+		  "notNull": false
+		},
         "last_error": {
           "name": "last_error",
           "type": "text",
@@ -3052,7 +3064,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+	  "checkConstraints": {
+		"agentWebhookDelivery_claim_check": {
+		  "name": "agentWebhookDelivery_claim_check",
+		  "value": "(\"agent_webhook_delivery_attempt\".\"claim_token\" is null and \"agent_webhook_delivery_attempt\".\"claim_expires_at\" is null) or (\"agent_webhook_delivery_attempt\".\"claim_token\" is not null and \"agent_webhook_delivery_attempt\".\"claim_expires_at\" is not null and \"agent_webhook_delivery_attempt\".\"status\" in ('pending', 'failed'))"
+		}
+	  },
       "isRLSEnabled": false
     },
     "public.agent_webhook_endpoint": {

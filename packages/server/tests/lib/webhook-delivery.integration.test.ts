@@ -234,4 +234,122 @@ describe("webhook delivery worker (integration)", () => {
 		const healthy = makeReceiver([200]);
 		expect(await deliverDueWebhookAttempts({ fetchFn: healthy.fetchFn })).toMatchObject({ delivered: 1 });
 	});
+
+	it("claims disjoint batches, skips active leases, and recovers expired leases", async () => {
+		const { claimDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const first = await seedEndpointWithMessage();
+		const second = await seedEndpointWithMessage();
+		const now = new Date();
+
+		const [workerA, workerB] = await Promise.all([
+			claimDueWebhookAttempts({ limit: 1, now, leaseMs: 1_000 }),
+			claimDueWebhookAttempts({ limit: 1, now, leaseMs: 1_000 }),
+		]);
+		expect(workerA).toHaveLength(1);
+		expect(workerB).toHaveLength(1);
+		expect(workerA[0]?.id).not.toBe(workerB[0]?.id);
+		expect(new Set([workerA[0]?.id, workerB[0]?.id])).toEqual(new Set([first.attempt.id, second.attempt.id]));
+
+		expect(await claimDueWebhookAttempts({ limit: 2, now, leaseMs: 1_000 })).toEqual([]);
+		const reclaimed = await claimDueWebhookAttempts({
+			limit: 2,
+			now: new Date(now.getTime() + 1_001),
+			leaseMs: 1_000,
+		});
+		expect(new Set(reclaimed.map((attempt) => attempt.id))).toEqual(new Set([first.attempt.id, second.attempt.id]));
+	});
+
+	it("prevents a stale lease owner from overwriting a newer completion", async () => {
+		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { attempt } = await seedEndpointWithMessage();
+		const now = new Date();
+		let releaseFirst: ((response: Response) => void) | undefined;
+		let firstStarted: (() => void) | undefined;
+		const started = new Promise<void>((resolve) => {
+			firstStarted = resolve;
+		});
+		const slowFetch = vi.fn(
+			() =>
+				new Promise<Response>((resolve) => {
+					releaseFirst = resolve;
+					firstStarted?.();
+				}),
+		) as unknown as typeof fetch;
+
+		const staleRun = deliverDueWebhookAttempts({ now, leaseMs: 1, fetchFn: slowFetch });
+		await started;
+		const currentRun = await deliverDueWebhookAttempts({
+			now: new Date(now.getTime() + 2),
+			leaseMs: 1_000,
+			fetchFn: makeReceiver([200]).fetchFn,
+		});
+		expect(currentRun).toMatchObject({ delivered: 1 });
+		releaseFirst?.(new Response("ok", { status: 200 }));
+		expect(await staleRun).toEqual({ processed: 1, delivered: 0, retried: 0, deadLettered: 0 });
+
+		const [row] = await db
+			.select()
+			.from(schema.agentWebhookDeliveryAttempt)
+			.where(eq(schema.agentWebhookDeliveryAttempt.id, attempt.id));
+		expect(row).toMatchObject({ status: "delivered", attemptCount: 1, claimToken: null, claimExpiresAt: null });
+	});
+
+	it("delivers a mixed batch with bounded concurrency and independent failures", async () => {
+		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		await Promise.all(Array.from({ length: 5 }, () => seedEndpointWithMessage()));
+		let active = 0;
+		let maxActive = 0;
+		let call = 0;
+		let release: (() => void) | undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let concurrencyReached: (() => void) | undefined;
+		const reached = new Promise<void>((resolve) => {
+			concurrencyReached = resolve;
+		});
+		const fetchFn = vi.fn(async () => {
+			const currentCall = call++;
+			active += 1;
+			maxActive = Math.max(maxActive, active);
+			if (active === 2) concurrencyReached?.();
+			await gate;
+			active -= 1;
+			return new Response(currentCall % 2 === 0 ? "ok" : "err", { status: currentCall % 2 === 0 ? 200 : 503 });
+		}) as unknown as typeof fetch;
+
+		const run = deliverDueWebhookAttempts({ fetchFn, concurrency: 2 });
+		await reached;
+		expect(maxActive).toBe(2);
+		release?.();
+		expect(await run).toEqual({ processed: 5, delivered: 3, retried: 2, deadLettered: 0 });
+		expect(maxActive).toBe(2);
+	});
+
+	it("rechecks endpoint state after a claim waits for a delivery slot", async () => {
+		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const first = await seedEndpointWithMessage();
+		const second = await seedEndpointWithMessage();
+		let disabled = false;
+		const fetchFn = vi.fn(async (url: string | URL | Request) => {
+			if (!disabled) {
+				const deliveredUrl = String(url);
+				const waitingEndpoint = deliveredUrl === first.endpoint.url ? second.endpoint : first.endpoint;
+				await db
+					.update(schema.agentWebhookEndpoint)
+					.set({ status: "disabled", updatedAt: new Date() })
+					.where(eq(schema.agentWebhookEndpoint.id, waitingEndpoint.id));
+				disabled = true;
+			}
+			return new Response("ok", { status: 200 });
+		}) as unknown as typeof fetch;
+
+		expect(await deliverDueWebhookAttempts({ fetchFn, concurrency: 1, limit: 2 })).toEqual({
+			processed: 2,
+			delivered: 1,
+			retried: 0,
+			deadLettered: 1,
+		});
+		expect(fetchFn).toHaveBeenCalledTimes(1);
+	});
 });

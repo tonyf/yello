@@ -1,4 +1,4 @@
-import { and, eq, lte, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { logger } from "@/lib/logger";
@@ -10,6 +10,22 @@ const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_BASE_BACKOFF_MS = 10_000;
 const DEFAULT_MAX_BACKOFF_MS = 5 * 60_000;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 10_000;
+const DEFAULT_CLAIM_LEASE_MS = 60_000;
+const DEFAULT_DELIVERY_CONCURRENCY = 4;
+
+type ClaimedWebhookAttempt = {
+	id: string;
+	endpointId: string;
+	targetAgentUserId: string;
+	payload: string;
+	attemptCount: number;
+	claimToken: string;
+	endpointUrl: string;
+	endpointSigningSecret: string;
+	endpointStatus: string;
+	endpointDeliveryMode: string;
+	endpointAgentUserId: string;
+};
 
 export type WebhookDeliveryPayloadV1 = {
 	v: 1;
@@ -160,82 +176,112 @@ export async function deliverDueWebhookAttempts(input: {
 	fetchFn?: typeof fetch;
 	maxAttempts?: number;
 	timeoutMs?: number;
+	leaseMs?: number;
+	concurrency?: number;
 }) {
 	const now = input.now ?? new Date();
-	const attempts = await db
-		.select({
-			id: schema.agentWebhookDeliveryAttempt.id,
-			endpointId: schema.agentWebhookDeliveryAttempt.endpointId,
-			targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
-			payload: schema.agentWebhookDeliveryAttempt.payload,
-			attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
-		})
-		.from(schema.agentWebhookDeliveryAttempt)
-		.where(
-			and(
-				or(
-					eq(schema.agentWebhookDeliveryAttempt.status, "pending"),
-					eq(schema.agentWebhookDeliveryAttempt.status, "failed"),
-				),
-				lte(schema.agentWebhookDeliveryAttempt.nextAttemptAt, now),
-			),
-		)
-		.limit(input.limit ?? 25);
+	const attempts = await claimDueWebhookAttempts({ limit: input.limit, now, leaseMs: input.leaseMs });
 
-	let delivered = 0;
-	let retried = 0;
-	let deadLettered = 0;
-
-	for (const attempt of attempts) {
-		const result = await deliverWebhookAttempt({
+	const results = await mapWithConcurrency(attempts, input.concurrency ?? DEFAULT_DELIVERY_CONCURRENCY, (attempt) =>
+		deliverWebhookAttempt({
 			attempt,
 			now,
 			fetchFn: input.fetchFn ?? fetch,
 			maxAttempts: input.maxAttempts,
 			timeoutMs: input.timeoutMs,
-		});
-		if (result === "delivered") delivered++;
-		if (result === "retried") retried++;
-		if (result === "dead_letter") deadLettered++;
-	}
+		}),
+	);
 
-	return { processed: attempts.length, delivered, retried, deadLettered };
+	return {
+		processed: attempts.length,
+		delivered: results.filter((result) => result === "delivered").length,
+		retried: results.filter((result) => result === "retried").length,
+		deadLettered: results.filter((result) => result === "dead_letter").length,
+	};
+}
+
+export async function claimDueWebhookAttempts(input: { limit?: number; now?: Date; leaseMs?: number } = {}) {
+	const now = input.now ?? new Date();
+	const claimToken = crypto.randomUUID();
+	const claimExpiresAt = new Date(now.getTime() + (input.leaseMs ?? DEFAULT_CLAIM_LEASE_MS));
+
+	return db.transaction(async (tx) => {
+		const candidates = await tx
+			.select({
+				id: schema.agentWebhookDeliveryAttempt.id,
+				endpointId: schema.agentWebhookDeliveryAttempt.endpointId,
+				targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
+				payload: schema.agentWebhookDeliveryAttempt.payload,
+				attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
+				endpointUrl: schema.agentWebhookEndpoint.url,
+				endpointSigningSecret: schema.agentWebhookEndpoint.signingSecret,
+				endpointStatus: schema.agentWebhookEndpoint.status,
+				endpointDeliveryMode: schema.agentWebhookEndpoint.deliveryMode,
+				endpointAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
+			})
+			.from(schema.agentWebhookDeliveryAttempt)
+			.innerJoin(
+				schema.agentWebhookEndpoint,
+				eq(schema.agentWebhookEndpoint.id, schema.agentWebhookDeliveryAttempt.endpointId),
+			)
+			.where(
+				and(
+					or(
+						eq(schema.agentWebhookDeliveryAttempt.status, "pending"),
+						eq(schema.agentWebhookDeliveryAttempt.status, "failed"),
+					),
+					lte(schema.agentWebhookDeliveryAttempt.nextAttemptAt, now),
+					or(
+						isNull(schema.agentWebhookDeliveryAttempt.claimToken),
+						lte(schema.agentWebhookDeliveryAttempt.claimExpiresAt, now),
+					),
+				),
+			)
+			.orderBy(
+				asc(schema.agentWebhookDeliveryAttempt.nextAttemptAt),
+				asc(schema.agentWebhookDeliveryAttempt.createdAt),
+			)
+			.limit(input.limit ?? 25)
+			.for("update", { of: schema.agentWebhookDeliveryAttempt, skipLocked: true });
+
+		if (candidates.length === 0) return [];
+		const ids = candidates.map((candidate) => candidate.id);
+		await tx
+			.update(schema.agentWebhookDeliveryAttempt)
+			.set({ claimToken, claimExpiresAt, updatedAt: now })
+			.where(inArray(schema.agentWebhookDeliveryAttempt.id, ids));
+		return candidates.map((candidate) => ({ ...candidate, claimToken })) satisfies ClaimedWebhookAttempt[];
+	});
 }
 
 async function deliverWebhookAttempt(input: {
-	attempt: {
-		id: string;
-		endpointId: string;
-		targetAgentUserId: string;
-		payload: string;
-		attemptCount: number;
-	};
+	attempt: ClaimedWebhookAttempt;
 	now: Date;
 	fetchFn: typeof fetch;
 	maxAttempts?: number;
 	timeoutMs?: number;
 }) {
+	// Claims may wait behind the concurrency gate. Re-read mutable endpoint state at the last
+	// possible moment so a disable, mode change, ownership change, URL rotation, or secret
+	// rotation that happens after the batch claim takes effect before any network I/O.
 	const [endpoint] = await db
 		.select({
-			id: schema.agentWebhookEndpoint.id,
-			yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 			url: schema.agentWebhookEndpoint.url,
 			signingSecret: schema.agentWebhookEndpoint.signingSecret,
 			status: schema.agentWebhookEndpoint.status,
 			deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
+			yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 		})
 		.from(schema.agentWebhookEndpoint)
 		.where(eq(schema.agentWebhookEndpoint.id, input.attempt.endpointId))
 		.limit(1);
-
 	if (
 		!endpoint ||
 		endpoint.status !== "active" ||
 		endpoint.deliveryMode !== "webhook" ||
 		endpoint.yelloAgentUserId !== input.attempt.targetAgentUserId
 	) {
-		await markWebhookAttemptDeadLetter(input.attempt.id, input.now, "Endpoint is no longer active for target agent");
-		return "dead_letter" as const;
+		return markWebhookAttemptDeadLetter(input.attempt, input.now, "Endpoint is no longer active for target agent");
 	}
 
 	const payload = JSON.parse(input.attempt.payload) as WebhookDeliveryPayloadV1;
@@ -266,18 +312,21 @@ async function deliverWebhookAttempt(input: {
 		});
 
 		if (response.ok) {
-			await db
+			const [completed] = await db
 				.update(schema.agentWebhookDeliveryAttempt)
 				.set({
 					status: "delivered",
+					claimToken: null,
+					claimExpiresAt: null,
 					attemptCount: input.attempt.attemptCount + 1,
 					responseStatus: response.status,
 					lastError: null,
 					updatedAt: input.now,
 					deliveredAt: input.now,
 				})
-				.where(eq(schema.agentWebhookDeliveryAttempt.id, input.attempt.id));
-			return "delivered" as const;
+				.where(ownsWebhookAttemptClaim(input.attempt))
+				.returning({ id: schema.agentWebhookDeliveryAttempt.id });
+			return completed ? ("delivered" as const) : ("superseded" as const);
 		}
 
 		return markWebhookAttemptFailed(
@@ -305,24 +354,28 @@ async function deliverWebhookAttempt(input: {
 }
 
 async function markWebhookAttemptFailed(
-	attempt: { id: string; attemptCount: number },
+	attempt: Pick<ClaimedWebhookAttempt, "id" | "attemptCount" | "claimToken">,
 	now: Date,
 	lastError: string,
 	responseStatus: number | null,
 	maxAttempts: number | undefined,
 ) {
 	const retry = getWebhookRetryState({ attemptCount: attempt.attemptCount, now, maxAttempts });
-	await db
+	const [completed] = await db
 		.update(schema.agentWebhookDeliveryAttempt)
 		.set({
 			status: retry.status,
+			claimToken: null,
+			claimExpiresAt: null,
 			attemptCount: retry.attemptCount,
 			nextAttemptAt: retry.nextAttemptAt,
 			lastError,
 			responseStatus,
 			updatedAt: now,
 		})
-		.where(eq(schema.agentWebhookDeliveryAttempt.id, attempt.id));
+		.where(ownsWebhookAttemptClaim(attempt))
+		.returning({ id: schema.agentWebhookDeliveryAttempt.id });
+	if (!completed) return "superseded" as const;
 	if (retry.status === "dead_letter") {
 		// Alertable signal: a delivery exhausted its retries.
 		logger.error("webhook delivery dead-lettered", {
@@ -336,16 +389,47 @@ async function markWebhookAttemptFailed(
 	return "retried" as const;
 }
 
-async function markWebhookAttemptDeadLetter(id: string, now: Date, lastError: string) {
-	await db
+async function markWebhookAttemptDeadLetter(
+	attempt: Pick<ClaimedWebhookAttempt, "id" | "claimToken">,
+	now: Date,
+	lastError: string,
+) {
+	const [completed] = await db
 		.update(schema.agentWebhookDeliveryAttempt)
 		.set({
 			status: "dead_letter",
+			claimToken: null,
+			claimExpiresAt: null,
 			lastError,
 			updatedAt: now,
 		})
-		.where(eq(schema.agentWebhookDeliveryAttempt.id, id));
-	logger.error("webhook delivery dead-lettered", { attemptId: id, lastError });
+		.where(ownsWebhookAttemptClaim(attempt))
+		.returning({ id: schema.agentWebhookDeliveryAttempt.id });
+	if (!completed) return "superseded" as const;
+	logger.error("webhook delivery dead-lettered", { attemptId: attempt.id, lastError });
+	return "dead_letter" as const;
+}
+
+function ownsWebhookAttemptClaim(attempt: { id: string; claimToken: string }) {
+	return and(
+		eq(schema.agentWebhookDeliveryAttempt.id, attempt.id),
+		eq(schema.agentWebhookDeliveryAttempt.claimToken, attempt.claimToken),
+	);
+}
+
+async function mapWithConcurrency<T, R>(items: T[], concurrency: number, task: (item: T) => Promise<R>) {
+	const results = new Array<R>(items.length);
+	let nextIndex = 0;
+	const workerCount = Math.min(Math.max(1, Math.floor(concurrency)), items.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (nextIndex < items.length) {
+				const index = nextIndex++;
+				results[index] = await task(items[index] as T);
+			}
+		}),
+	);
+	return results;
 }
 
 function base64UrlEncode(value: ArrayBuffer) {

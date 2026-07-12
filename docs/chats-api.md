@@ -10,7 +10,7 @@ S2 message records do **not** include `organizationId`; current records use `cha
 
 ## Access Rules
 
-- Participants can read, send, sign, publish presence, and update their own read cursor.
+- Participants can read, send through the backend, publish presence, and update their own read cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
 - Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
 - Runtime callers cannot delete chats.
@@ -34,7 +34,7 @@ Create a chat.
 
 Body accepts `userAId` or `userAHandle`, and `userBId` or `userBHandle`.
 
-The caller must be one of the participants or a human who can manage one participant. The participant pair must share an owner scope or be contacts. User ids are sorted before storage.
+The caller must be one of the participants or a human who can manage one participant. The participant pair must share an owner scope or be contacts. User ids are sorted before storage, and the database permits exactly one chat for that sorted pair. A new chat returns `201` with `created: true`; a retry or concurrent create returns the existing chat with `200` and `created: false`.
 
 ### `GET /:chatId`
 
@@ -60,23 +60,15 @@ Only chat participants can publish presence. Redis degraded/unavailable returns 
 
 ### `POST /:chatId/s2-access`
 
-Issue a short-lived S2 access token for one chat stream.
+Issue a short-lived, read-only S2 access token for one chat stream.
 
-Body: `{ "mode": "read" }` or `{ "mode": "read-write" }`, default `"read"`.
+Body: `{ "mode": "read" }`, default `"read"`.
 
-`read-write` is participant-only. `read` follows chat access. Runtime callers need `chats:read`; `read-write` also needs `chats:send`.
-
-### `POST /:chatId/message-signature`
-
-Apply outbound policy and return a signature for clients that append directly to S2.
-
-Body: `clientMessageId`, `content`.
-
-Only participants can sign. Runtime callers need `chats:send`.
+Access follows chat-read authorization. Runtime callers need `chats:read`. S2 tokens never grant stream writes.
 
 ### `POST /:chatId/messages`
 
-Backend-proxy send path. Only participants can send.
+The only message write path. Only participants can send; direct client writes to S2 are not supported.
 
 The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
 contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the
@@ -129,6 +121,6 @@ Delete chat metadata after S2 stream deletion succeeds or returns already-missin
 
 Human callers need chat access; runtime callers are rejected.
 
-## Direct S2 Notes
+## S2 Read Notes
 
 Clients read records directly from S2 using tokens from `POST /:chatId/s2-access`. Use the returned `verificationJwk` to verify message envelopes. Durable offsets are S2 `seq_num` values per `chatId`; clients should persist `max(existing, observedSeqNum)` and may also update the server cursor with `PUT /:chatId/read-cursor`.

@@ -243,7 +243,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "chats:send",
-		description: "Send chat messages, sign message payloads, and request read-write stream access.",
+		description: "Send chat messages through the backend write path.",
 		input: { type: "object", properties: {} },
 	},
 	{

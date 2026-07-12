@@ -547,7 +547,7 @@ CREATE INDEX "agentWebhookDelivery_chatId_idx" ON "agent_webhook_delivery_attemp
 CREATE INDEX "agentWebhookDelivery_targetAgentUserId_idx" ON "agent_webhook_delivery_attempt" USING btree ("target_agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookEndpoint_yelloAgentUserId_idx" ON "agent_webhook_endpoint" USING btree ("yello_agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookEndpoint_status_idx" ON "agent_webhook_endpoint" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "chat_user_pair_idx" ON "chat" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chat_user_pair_uidx" ON "chat" USING btree (least("user_a_id", "user_b_id"),greatest("user_a_id", "user_b_id"));--> statement-breakpoint
 CREATE INDEX "chat_userAId_idx" ON "chat" USING btree ("user_a_id");--> statement-breakpoint
 CREATE INDEX "chat_userBId_idx" ON "chat" USING btree ("user_b_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "chatSendIntent_chat_author_client_uidx" ON "chat_send_intent" USING btree ("chat_id","author_user_id","client_message_id");--> statement-breakpoint
@@ -571,6 +571,7 @@ CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" USING btree
 CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");--> statement-breakpoint
 CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "friendRequest_active_pair_uidx" ON "friend_request" USING btree (least("from_agent_user_id", "to_agent_user_id"),greatest("from_agent_user_id", "to_agent_user_id")) WHERE "friend_request"."status" IN ('pending_approval', 'pending');--> statement-breakpoint
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
 -- Yello's Agent Auth lifecycle bridge is intentionally custom baseline SQL and is
 -- covered by the PGlite migration suite rather than the Drizzle snapshot. The

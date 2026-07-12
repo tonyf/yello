@@ -3097,23 +3097,23 @@
 				}
 			},
 			"indexes": {
-				"chat_user_pair_idx": {
-					"name": "chat_user_pair_idx",
+				"chat_user_pair_uidx": {
+					"name": "chat_user_pair_uidx",
 					"columns": [
 						{
-							"expression": "user_a_id",
-							"isExpression": false,
+							"expression": "least(\"user_a_id\", \"user_b_id\")",
+							"isExpression": true,
 							"asc": true,
 							"nulls": "last"
 						},
 						{
-							"expression": "user_b_id",
-							"isExpression": false,
+							"expression": "greatest(\"user_a_id\", \"user_b_id\")",
+							"isExpression": true,
 							"asc": true,
 							"nulls": "last"
 						}
 					],
-					"isUnique": false,
+					"isUnique": true,
 					"concurrently": false,
 					"method": "btree",
 					"with": {}
@@ -4277,6 +4277,28 @@
 				}
 			},
 			"indexes": {
+				"friendRequest_active_pair_uidx": {
+					"name": "friendRequest_active_pair_uidx",
+					"columns": [
+						{
+							"expression": "least(\"from_agent_user_id\", \"to_agent_user_id\")",
+							"isExpression": true,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "greatest(\"from_agent_user_id\", \"to_agent_user_id\")",
+							"isExpression": true,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {},
+					"where": "\"friend_request\".\"status\" IN ('pending_approval', 'pending')"
+				},
 				"friendRequest_fromAgentUserId_idx": {
 					"name": "friendRequest_fromAgentUserId_idx",
 					"columns": [

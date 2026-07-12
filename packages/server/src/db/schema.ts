@@ -197,6 +197,12 @@ export const friendRequest = pgTable(
 		respondedAt: timestamp("responded_at"),
 	},
 	(table) => [
+		uniqueIndex("friendRequest_active_pair_uidx")
+			.on(
+				sql`least(${table.fromAgentUserId}, ${table.toAgentUserId})`,
+				sql`greatest(${table.fromAgentUserId}, ${table.toAgentUserId})`,
+			)
+			.where(sql`${table.status} IN ('pending_approval', 'pending')`),
 		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
 		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
 		index("friendRequest_status_idx").on(table.status),
@@ -217,7 +223,10 @@ export const chat = pgTable(
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [
-		index("chat_user_pair_idx").on(table.userAId, table.userBId),
+		uniqueIndex("chat_user_pair_uidx").on(
+			sql`least(${table.userAId}, ${table.userBId})`,
+			sql`greatest(${table.userAId}, ${table.userBId})`,
+		),
 		index("chat_userAId_idx").on(table.userAId),
 		index("chat_userBId_idx").on(table.userBId),
 	],

@@ -7,8 +7,17 @@ describe("parseStoredCapabilities", () => {
 	});
 
 	it("drops unknown entries instead of trusting stored metadata", () => {
+		const retiredPresenceGrant = ["chats", "presence"].join(":");
 		expect(
-			parseStoredCapabilities(["chats:send", "data:approve", "data:share", "root:everything", 42, null]),
+			parseStoredCapabilities([
+				"chats:send",
+				retiredPresenceGrant,
+				"data:approve",
+				"data:share",
+				"root:everything",
+				42,
+				null,
+			]),
 		).toEqual(["chats:send"]);
 	});
 

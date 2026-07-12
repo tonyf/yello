@@ -34,4 +34,4 @@ Current constraint grammar: `scope` is `self`/`owner`/`public`; `communicationSc
 
 ## Presence v2 Grants
 
-New integrations should request `presence:read` and `presence:write` for live status. Existing `chats:presence` grants remain accepted as a migration fallback, but they should not be used for new API keys or runtime approvals.
+Integrations must request `presence:read` to read live status and `presence:write` to create, update, or clear presence.

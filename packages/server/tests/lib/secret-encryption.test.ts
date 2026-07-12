@@ -35,15 +35,16 @@ describe("secret encryption", () => {
 		expect(await decryptSecret(b)).toBe("same-value");
 	});
 
-	it("passes unencrypted development values through decrypt unchanged", async () => {
+	it("rejects plaintext and unsupported encrypted formats", async () => {
 		process.env.SECRETS_ENCRYPTION_KEY = TEST_KEY;
 		resetSecretEncryptionKeyCache();
-		expect(await decryptSecret("legacy-plaintext-secret")).toBe("legacy-plaintext-secret");
+		await expect(decryptSecret("plaintext-secret")).rejects.toThrow("Malformed encrypted secret");
+		await expect(decryptSecret("enc:v2:abc:def")).rejects.toThrow("Malformed encrypted secret");
 	});
 
-	it("stores plaintext when no key is configured", async () => {
+	it("fails closed when no key is configured", async () => {
 		resetSecretEncryptionKeyCache();
-		expect(await encryptSecret("value")).toBe("value");
+		await expect(encryptSecret("value")).rejects.toThrow("SECRETS_ENCRYPTION_KEY is required");
 	});
 
 	it("refuses to decrypt ciphertext without the key", async () => {
@@ -60,5 +61,18 @@ describe("secret encryption", () => {
 		process.env.SECRETS_ENCRYPTION_KEY = "too-short";
 		resetSecretEncryptionKeyCache();
 		await expect(encryptSecret("value")).rejects.toThrow("32 bytes");
+	});
+
+	it("rejects malformed, extra-field, and tampered ciphertext with a clear error", async () => {
+		process.env.SECRETS_ENCRYPTION_KEY = TEST_KEY;
+		resetSecretEncryptionKeyCache();
+
+		await expect(decryptSecret("enc:v1:missing-ciphertext")).rejects.toThrow("Malformed encrypted secret");
+		await expect(decryptSecret("enc:v1:abc:def:extra")).rejects.toThrow("Malformed encrypted secret");
+		await expect(decryptSecret("enc:v1:not+base64url:still+invalid")).rejects.toThrow("Malformed encrypted secret");
+
+		const stored = await encryptSecret("value");
+		const tampered = `${stored.slice(0, -1)}${stored.endsWith("A") ? "B" : "A"}`;
+		await expect(decryptSecret(tampered)).rejects.toThrow("Malformed encrypted secret");
 	});
 });

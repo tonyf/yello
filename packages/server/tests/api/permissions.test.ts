@@ -1,5 +1,8 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
+
+const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
 let currentUser: { id: string; name: string; email: string } = {
 	id: "human-1",
@@ -164,6 +167,8 @@ function req(method: string, path: string, body?: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
+	resetSecretEncryptionKeyCache();
 	resetDb();
 	vi.clearAllMocks();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
@@ -500,11 +505,12 @@ describe("GET /chats/:chatId/permissions/reveals", () => {
 	test("a participant can reveal active grants and sees revoked grants as dark", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "a@x.com" };
 		const revokedAt = new Date("2026-04-18T12:00:00.000Z");
+		const encryptedValue = await encryptSecret("tony@example.com");
 		pushDbResult([
 			{
 				id: "grant-active",
 				category: "email",
-				encryptedValue: "tony@example.com",
+				encryptedValue,
 				revokedAt: null,
 			},
 			{

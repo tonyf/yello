@@ -470,11 +470,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
 			const capabilityContext = chatCapabilityContext(communicationScope);
-			if (
-				!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
-				!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
-			) {
-				return c.json(capabilityError("chats:presence"), 403);
+			if (!agentSessionHasCapability(agentSession, "presence:write", capabilityContext)) {
+				return c.json(capabilityError("presence:write"), 403);
 			}
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can publish presence" }, 403);
@@ -511,11 +508,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
 		const capabilityContext = chatCapabilityContext(communicationScope);
-		if (
-			!agentSessionHasCapability(agentSession, "presence:read", capabilityContext) &&
-			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
-		) {
-			return c.json(capabilityError("chats:presence"), 403);
+		if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
+			return c.json(capabilityError("presence:read"), 403);
 		}
 		if (!(await canAccessChat(caller, chat, { agentSession }))) {
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
@@ -543,11 +537,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
 		const capabilityContext = chatCapabilityContext(communicationScope);
-		if (
-			!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
-			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
-		) {
-			return c.json(capabilityError("chats:presence"), 403);
+		if (!agentSessionHasCapability(agentSession, "presence:write", capabilityContext)) {
+			return c.json(capabilityError("presence:write"), 403);
 		}
 		if (!isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "Only chat participants can clear presence" }, 403);

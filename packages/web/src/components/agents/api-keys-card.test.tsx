@@ -30,7 +30,6 @@ const ALL_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
 	"presence:read",
 	"presence:write",
 	"data:request",
@@ -120,7 +119,7 @@ describe("ApiKeysCard", () => {
 		for (const capability of expectedCapabilities) {
 			expect(screen.getByText(capability, { selector: "span" })).toBeInTheDocument();
 		}
-		expect(screen.queryByText("chats:presence", { selector: "span" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("checkbox", { name: ["chats", "presence"].join(":") })).not.toBeInTheDocument();
 
 		// Agent setup snippet: credential the environment, then teach the assistant the CLI.
 		const snippet = screen.getByText(new RegExp(`export YELLO_API_KEY='${key}'`)).closest("pre");

@@ -7,6 +7,8 @@ let currentUser: { id: string; name: string; email: string; role?: string | null
 	email: "human@example.com",
 };
 const currentSession = { id: "session-1", userId: "human-1" };
+let currentAgentSession: unknown = null;
+let capabilityAllowed = true;
 
 type DbResult = unknown[];
 
@@ -91,7 +93,7 @@ vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
 vi.mock("@/lib/auth", () => ({
-	agentSessionHasCapability: vi.fn(() => true),
+	agentSessionHasCapability: vi.fn(() => capabilityAllowed),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
 		async (
@@ -103,6 +105,7 @@ vi.mock("@/lib/auth", () => ({
 		) => {
 			c.set("user", { role: currentUser.id.startsWith("agent") ? "agent" : "user", ...currentUser });
 			c.set("session", currentSession);
+			c.set("agentSession", currentAgentSession);
 			await next();
 		},
 	),
@@ -353,9 +356,8 @@ vi.mock("drizzle-orm", () => ({
 
 const { default: chatsRouter } = await import("@/api/chats");
 const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
-const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
+const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
 const app = new Hono().route("/", chatsRouter);
-const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
 // A contact policy that redacts only phone; every other category is explicitly allowed.
 const PHONE_ONLY_POLICY_JSON =
@@ -393,6 +395,8 @@ function jsonPost(path: string, body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+	currentAgentSession = null;
+	capabilityAllowed = true;
 	resetDb();
 	vi.clearAllMocks();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
@@ -897,6 +901,8 @@ describe("POST /:chatId/messages", () => {
 	});
 
 	test("continues when reveal persistence fails after the S2 append", async () => {
+		process.env.SECRETS_ENCRYPTION_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");
+		resetSecretEncryptionKeyCache();
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
@@ -942,6 +948,8 @@ describe("POST /:chatId/messages", () => {
 			});
 		} finally {
 			consoleError.mockRestore();
+			delete process.env.SECRETS_ENCRYPTION_KEY;
+			resetSecretEncryptionKeyCache();
 		}
 	});
 
@@ -1041,6 +1049,28 @@ describe("POST /:chatId/messages", () => {
 });
 
 describe("chat presence", () => {
+	test("agent runtimes receive the exact missing presence capability", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [] } };
+		capabilityAllowed = false;
+		pushDbResult([chatRow], [chatRow], [chatRow]);
+
+		const publish = await jsonPost("/chat-1/presence", {
+			clientId: "client-1",
+			kind: "agent",
+			state: "active",
+		});
+		const read = await app.request("/chat-1/presence");
+		const clear = await app.request("/chat-1/presence/client-1", { method: "DELETE" });
+
+		expect(publish.status).toBe(403);
+		expect(await publish.json()).toEqual({ error: "Agent runtime requires presence:write" });
+		expect(read.status).toBe(403);
+		expect(await read.json()).toEqual({ error: "Agent runtime requires presence:read" });
+		expect(clear.status).toBe(403);
+		expect(await clear.json()).toEqual({ error: "Agent runtime requires presence:write" });
+	});
+
 	test("participants can publish chat presence", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		pushDbResult([chatRow]);

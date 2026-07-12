@@ -12,7 +12,7 @@ S2 message records do **not** include `organizationId`; current records use `cha
 
 - Participants can read, send, sign, publish presence, and update their own read cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
-- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
+- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
 - Runtime callers cannot delete chats.
 
 ## Routes

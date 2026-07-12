@@ -27,7 +27,6 @@ function agentsDir() {
 	return join(agentAuthDir(), "agents");
 }
 export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
-export const LEGACY_AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
 export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
 
 export const DEFAULT_AGENT_CAPABILITIES = [
@@ -55,7 +54,6 @@ export type YelloAgentCapability =
 	| "chats:create"
 	| "chats:read"
 	| "chats:send"
-	| "chats:presence"
 	| "presence:read"
 	| "presence:write"
 	| "data:request";
@@ -710,7 +708,7 @@ function clearHumanSession() {
 }
 
 function resolveStoredToken() {
-	const envToken = process.env[AGENT_API_KEY_ENV]?.trim() || process.env[LEGACY_AUTH_TOKEN_ENV]?.trim();
+	const envToken = process.env[AGENT_API_KEY_ENV]?.trim();
 	if (envToken) {
 		return {
 			token: envToken,
@@ -1839,7 +1837,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		): Promise<ChatPresence> {
 			return request<ChatPresence>(`/api/chats/${encodeURIComponent(chatId)}/presence`, {
 				method: "POST",
-				capability: "chats:presence",
+				capability: "presence:write",
 				body: JSON.stringify(body),
 			});
 		},
@@ -1850,7 +1848,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		): Promise<{ chatId: string; clientId: string; cleared: boolean }> {
 			return request<{ chatId: string; clientId: string; cleared: boolean }>(
 				`/api/chats/${encodeURIComponent(chatId)}/presence/${encodeURIComponent(clientId)}`,
-				{ method: "DELETE", capability: "chats:presence" },
+				{ method: "DELETE", capability: "presence:write" },
 			);
 		},
 

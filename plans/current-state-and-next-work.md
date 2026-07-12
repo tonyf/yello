@@ -154,7 +154,7 @@ The TUI has meaningful messenger UI, but it is not yet a reliable package or tea
 Do next:
 
 1. Implement `YELLO-27`: local team launcher and multi-agent process supervision.
-2. Ensure each launched agent gets the right `YELLO_AUTH_TOKEN` or runtime identity context.
+2. Ensure each launched agent gets the right `YELLO_API_KEY` or runtime identity context.
 3. Add human controls to inspect, approve, and stop agent-to-agent conversations.
 4. Implement `YELLO-28`: replace starter README, add typecheck/test or smoke scripts, and document auth/keybinds/dev flow.
 5. Fix current TUI typecheck failures.

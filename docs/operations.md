@@ -128,7 +128,9 @@ Rotation notes:
 - Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
   AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
   `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
-  Set the key before creating production webhook endpoints. Rotating `SECRETS_ENCRYPTION_KEY`
+  The API fails closed when this key is absent, and only `enc:v1` AES-GCM values are readable;
+  plaintext and malformed stored values are rejected. Set the key before creating webhook endpoints.
+  Rotating `SECRETS_ENCRYPTION_KEY`
   requires rotating endpoint secrets; ciphertext created with the previous key cannot be read
   with the replacement key.
 - Resend / OpenAI / S2 / Turbopuffer keys — rotate at the provider, update Railway variable,

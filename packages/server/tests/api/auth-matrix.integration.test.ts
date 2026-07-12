@@ -213,7 +213,9 @@ describe("authorization boundary matrix", () => {
 	});
 
 	it("friend request accept", async () => {
-		const { db, agentA, agentB, ownerA, memberB, ownerB, ownerElsewhere } = world;
+		const { db, orgA, orgB, ownerA, memberB, ownerB, ownerElsewhere } = world;
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
 		const request = await makeFriendRequest(db, {
 			fromAgentUserId: agentA.user.id,
 			toAgentUserId: agentB.user.id,

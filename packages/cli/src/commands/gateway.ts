@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { defineCommand, option } from "@bunli/core";
 import {
 	type Chat,
@@ -13,10 +13,19 @@ import {
 } from "@yellobook/core";
 import { z } from "zod";
 import { cyan, dim, green, red } from "../lib/format.js";
-import { composeGatewayPrompt, getChatPeerName } from "../lib/gateway/prompt.js";
+import {
+	composeGatewayMonitorAgent,
+	composeGatewayPrompt,
+	composeGatewaySystemPrompt,
+	GATEWAY_MONITOR_AGENT_NAME,
+	type GatewayIdentity,
+	type GatewayPeer,
+	getChatPeer,
+} from "../lib/gateway/prompt.js";
 import { type ResolvedGatewayAgent, resolveGatewayAgent } from "../lib/gateway/resolve-agent.js";
 import {
 	assertRunnerAvailable,
+	type ClaudeAgentDefinition,
 	type RunnerKind,
 	RunnerProcessRegistry,
 	type RunnerResult,
@@ -38,6 +47,7 @@ import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
 import { type CliPresenceLease, startGatewayPresence } from "../lib/presence.js";
 import { SERVER_URL } from "../lib/runtime.js";
+import { installSkill, SKILL_NAME } from "../lib/skill.js";
 
 type GatewayFlags = {
 	dir?: string;
@@ -46,6 +56,7 @@ type GatewayFlags = {
 	concurrency: number;
 	"run-timeout": number;
 	"runner-arg": string[];
+	"no-skill": boolean;
 	detach: boolean;
 	stop: boolean;
 	status: boolean;
@@ -113,6 +124,9 @@ class GatewayOutput {
 class ChatWorker {
 	readonly chatId: string;
 	readonly agent: ResolvedGatewayAgent;
+	readonly identity: GatewayIdentity;
+	readonly systemPrompt: string;
+	readonly claudeAgents: Record<string, ClaudeAgentDefinition> | null;
 	readonly runtime: RunnerKind;
 	readonly cwd: string;
 	readonly fromStart: boolean;
@@ -126,7 +140,7 @@ class ChatWorker {
 	readonly abortController = new AbortController();
 
 	#chat: Chat | null = null;
-	#peerName = "Peer";
+	#peer: GatewayPeer = { name: "Peer", username: null, ownerHandle: null };
 	#pending: VerifiedChatMessage[] = [];
 	#processing: Promise<void> | null = null;
 	#done: Promise<void> | null = null;
@@ -139,6 +153,9 @@ class ChatWorker {
 	constructor(input: {
 		chatId: string;
 		agent: ResolvedGatewayAgent;
+		identity: GatewayIdentity;
+		systemPrompt: string;
+		claudeAgents: Record<string, ClaudeAgentDefinition> | null;
 		runtime: RunnerKind;
 		cwd: string;
 		fromStart: boolean;
@@ -152,6 +169,9 @@ class ChatWorker {
 	}) {
 		this.chatId = input.chatId;
 		this.agent = input.agent;
+		this.identity = input.identity;
+		this.systemPrompt = input.systemPrompt;
+		this.claudeAgents = input.claudeAgents;
 		this.runtime = input.runtime;
 		this.cwd = input.cwd;
 		this.fromStart = input.fromStart;
@@ -187,17 +207,17 @@ class ChatWorker {
 	private async run() {
 		const detail = await this.agent.api.getChatDetail(this.chatId);
 		this.#chat = detail;
-		this.#peerName = getChatPeerName(detail, this.agent.agentUserId);
+		this.#peer = getChatPeer(detail, this.agent.agentUserId);
 		const entry = this.state.getChat(this.chatId);
 		const readCursor = detail.readCursors?.[this.agent.agentUserId] ?? null;
 		const start = decideGatewayStartSeq(entry, readCursor, this.fromStart);
 		let nextSeq = start === "tail" ? Number.MAX_SAFE_INTEGER : start;
 		let failures = 0;
 
-		this.output.info(`[chat ${shortId(this.chatId)}] watching ${cyan(this.#peerName)} from ${start}`);
+		this.output.info(`[chat ${shortId(this.chatId)}] watching ${cyan(this.#peer.name)} from ${start}`);
 		this.output.event("gateway.chat.watch", {
 			chatId: this.chatId,
-			peerName: this.#peerName,
+			peerName: this.#peer.name,
 			startSeq: start,
 		});
 
@@ -286,7 +306,7 @@ class ChatWorker {
 
 			this.#lastEnqueuedSeq = message.seqNum;
 			this.#pending.push(message);
-			this.output.info(`[chat ${shortId(this.chatId)}] <- ${this.#peerName}: ${oneLine(message.content)}`);
+			this.output.info(`[chat ${shortId(this.chatId)}] <- ${this.#peer.name}: ${oneLine(message.content)}`);
 			this.output.event("gateway.message.received", {
 				chatId: this.chatId,
 				seqNum: message.seqNum,
@@ -326,8 +346,8 @@ class ChatWorker {
 		const entry = this.state.getChat(this.chatId);
 		const sessionId = entry?.sessionId ?? null;
 		const prompt = composeGatewayPrompt({
-			agentName: this.agent.agentName,
-			peerName: this.#peerName,
+			identity: this.identity,
+			peer: this.#peer,
 			messages: batch,
 			isNewSession: !sessionId,
 		});
@@ -341,6 +361,8 @@ class ChatWorker {
 						this.runtime,
 						{
 							prompt,
+							systemPrompt: this.systemPrompt,
+							claudeAgents: this.claudeAgents,
 							sessionId,
 							cwd: this.cwd,
 							extraArgs: this.extraArgs,
@@ -559,6 +581,24 @@ function startDetached(input: {
 	console.log(`Gateway started (pid ${child.pid}). Logs: ${input.logFile}`);
 }
 
+/**
+ * Copy the bundled yello-agent skill into the runtime's skill discovery directory
+ * under the gateway workdir, so runner sessions can drive the yello CLI.
+ */
+function installGatewaySkill(input: { dir: string; runtime: RunnerKind; output: GatewayOutput }) {
+	const skillsRoot =
+		input.runtime === "claude" ? join(input.dir, ".claude", "skills") : join(input.dir, ".agents", "skills");
+	try {
+		const installed = installSkill({ kind: "dir", dir: skillsRoot });
+		input.output.info(dim(`Installed ${SKILL_NAME} skill -> ${installed}`));
+		input.output.event("gateway.skill.installed", { path: installed, runtime: input.runtime });
+		return installed;
+	} catch (error) {
+		input.output.error("gateway.error", `Could not install the ${SKILL_NAME} skill: ${errorMessage(error)}`);
+		return null;
+	}
+}
+
 async function runForeground(input: {
 	agent: ResolvedGatewayAgent;
 	runtime: RunnerKind;
@@ -569,6 +609,19 @@ async function runForeground(input: {
 }) {
 	assertNoOtherGateway(input.pidFile);
 	writePidFile(input.pidFile, process.pid);
+
+	const identity: GatewayIdentity = {
+		agentName: input.agent.agentName,
+		agentHandle: input.agent.agentHandle,
+		ownerName: input.agent.owner.name,
+		ownerHandle: input.agent.ownerHandle,
+	};
+	const skillDir = input.flags["no-skill"]
+		? null
+		: installGatewaySkill({ dir: input.dir, runtime: input.runtime, output: input.output });
+	const systemPrompt = composeGatewaySystemPrompt({ identity, runtime: input.runtime, skillDir });
+	const claudeAgents =
+		input.runtime === "claude" ? { [GATEWAY_MONITOR_AGENT_NAME]: composeGatewayMonitorAgent() } : null;
 
 	const state = new GatewayStateStore({
 		dir: input.dir,
@@ -612,6 +665,9 @@ async function runForeground(input: {
 				const worker = new ChatWorker({
 					chatId: chat.id,
 					agent: input.agent,
+					identity,
+					systemPrompt,
+					claudeAgents,
 					runtime: input.runtime,
 					cwd: input.dir,
 					fromStart: input.flags["from-start"],
@@ -664,6 +720,10 @@ const gatewayCommand = defineCommand({
 		"runner-arg": option(z.array(z.string()).default([]), {
 			description: "Extra argument appended to every runner invocation",
 			repeatable: true,
+		}),
+		"no-skill": option(z.boolean().default(false), {
+			description: "Skip installing the yello-agent skill into the working directory",
+			argumentKind: "flag",
 		}),
 		detach: option(z.boolean().default(false), {
 			short: "d",

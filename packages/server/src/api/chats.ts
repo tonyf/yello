@@ -608,17 +608,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
-		const cursors = await db
-			.select({
-				userId: schema.chatReadCursor.userId,
-				lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-			})
-			.from(schema.chatReadCursor)
-			.where(eq(schema.chatReadCursor.chatId, chatId));
+		const [cursors, ownerMap] = await Promise.all([
+			db
+				.select({
+					userId: schema.chatReadCursor.userId,
+					lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+				})
+				.from(schema.chatReadCursor)
+				.where(eq(schema.chatReadCursor.chatId, chatId)),
+			resolveAgentOwnersMap([row.userAId, row.userBId]),
+		]);
 
 		const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
 
-		return c.json({ ...row, readCursors });
+		return c.json({
+			...row,
+			userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
+			userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
+			readCursors,
+		});
 	})
 
 	.put(

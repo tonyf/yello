@@ -2,8 +2,16 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 
 export type RunnerKind = "claude" | "codex";
+export type ClaudeAgentDefinition = {
+	description: string;
+	prompt: string;
+	tools?: string[];
+	model?: string;
+};
 export type RunnerInput = {
 	prompt: string;
+	systemPrompt: string | null;
+	claudeAgents: Record<string, ClaudeAgentDefinition> | null;
 	sessionId: string | null;
 	cwd: string;
 	extraArgs: string[];
@@ -79,12 +87,20 @@ export function assertRunnerAvailable(kind: RunnerKind) {
 	throw new Error(`${command} runner not found. ${hint}`);
 }
 
-export function buildClaudeArgs(input: { prompt: string; sessionId: string | null; extraArgs?: string[] }) {
+export function buildClaudeArgs(input: {
+	prompt: string;
+	sessionId: string | null;
+	systemPrompt?: string | null;
+	agents?: Record<string, ClaudeAgentDefinition> | null;
+	extraArgs?: string[];
+}) {
 	return [
 		"-p",
 		"--output-format",
 		"json",
 		...(input.sessionId ? ["--resume", input.sessionId] : []),
+		...(input.systemPrompt ? ["--append-system-prompt", input.systemPrompt] : []),
+		...(input.agents ? ["--agents", JSON.stringify(input.agents)] : []),
 		...(input.extraArgs ?? []),
 		input.prompt,
 	];
@@ -127,8 +143,25 @@ export function parseClaudeOutput(stdout: string, stderr = ""): RunnerResult {
 	};
 }
 
-export function buildCodexArgs(input: { prompt: string; sessionId: string | null; cwd: string; extraArgs?: string[] }) {
-	const commonArgs = ["--json", "--skip-git-repo-check", "-C", input.cwd, ...(input.extraArgs ?? []), input.prompt];
+export function buildCodexArgs(input: {
+	prompt: string;
+	sessionId: string | null;
+	cwd: string;
+	systemPrompt?: string | null;
+	extraArgs?: string[];
+}) {
+	const commonArgs = [
+		"--json",
+		"--skip-git-repo-check",
+		"-C",
+		input.cwd,
+		// codex has no system-prompt flag; developer_instructions injects a developer
+		// message alongside the default base instructions. The multiline value fails
+		// TOML parsing, so codex takes the raw string as a literal.
+		...(input.systemPrompt ? ["-c", `developer_instructions=${input.systemPrompt}`] : []),
+		...(input.extraArgs ?? []),
+		input.prompt,
+	];
 	if (input.sessionId) return ["exec", "resume", input.sessionId, ...commonArgs];
 	return ["exec", ...commonArgs];
 }
@@ -190,11 +223,18 @@ export async function runRunner(
 	const command = runnerCommand(kind);
 	const args =
 		kind === "claude"
-			? buildClaudeArgs(input)
+			? buildClaudeArgs({
+					prompt: input.prompt,
+					sessionId: input.sessionId,
+					systemPrompt: input.systemPrompt,
+					agents: input.claudeAgents,
+					extraArgs: input.extraArgs,
+				})
 			: buildCodexArgs({
 					prompt: input.prompt,
 					sessionId: input.sessionId,
 					cwd: input.cwd,
+					systemPrompt: input.systemPrompt,
 					extraArgs: input.extraArgs,
 				});
 

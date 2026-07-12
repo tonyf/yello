@@ -138,7 +138,6 @@ export async function enqueueWebhookDeliveriesForMessage(input: {
 		return {
 			id: deliveryId,
 			endpointId: endpoint.id,
-			organizationId: input.message.organizationId,
 			chatId: input.message.chatId,
 			messageId: input.message.id,
 			targetAgentUserId: endpoint.yelloAgentUserId,
@@ -167,7 +166,6 @@ export async function deliverDueWebhookAttempts(input: {
 		.select({
 			id: schema.agentWebhookDeliveryAttempt.id,
 			endpointId: schema.agentWebhookDeliveryAttempt.endpointId,
-			organizationId: schema.agentWebhookDeliveryAttempt.organizationId,
 			targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
 			payload: schema.agentWebhookDeliveryAttempt.payload,
 			attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
@@ -208,7 +206,6 @@ async function deliverWebhookAttempt(input: {
 	attempt: {
 		id: string;
 		endpointId: string;
-		organizationId: string;
 		targetAgentUserId: string;
 		payload: string;
 		attemptCount: number;
@@ -221,7 +218,6 @@ async function deliverWebhookAttempt(input: {
 	const [endpoint] = await db
 		.select({
 			id: schema.agentWebhookEndpoint.id,
-			organizationId: schema.agentWebhookEndpoint.organizationId,
 			yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
 			url: schema.agentWebhookEndpoint.url,
 			signingSecret: schema.agentWebhookEndpoint.signingSecret,

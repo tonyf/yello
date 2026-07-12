@@ -23,7 +23,6 @@ import type {
 	ChatMessageRejection,
 	ChatPermissionRequest,
 	ChatPresenceParticipant,
-	ChatPresenceState,
 } from "@/components/agents/types";
 import {
 	activeBlockedKeys,
@@ -81,20 +80,18 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import { chatPiiGuards } from "@/lib/pii-guard";
+import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapshots } from "@/lib/presence";
 import {
 	ChatSendError,
 	queryKeys,
 	useAgents,
 	useChatDetail,
-	useChatPresence,
 	useChatRejections,
 	useChatS2Access,
 	useChats,
-	useClearChatPresence,
 	useCreateChat,
 	useDeleteChat,
 	useSendChatMessage,
-	useUpdateChatPresence,
 	useUpdateChatReadCursor,
 } from "@/lib/queries";
 import {
@@ -118,17 +115,21 @@ export const Route = createFileRoute("/dashboard/chats")({
 	}),
 });
 
-const CHAT_PRESENCE_HEARTBEAT_MS = 10_000;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 function ChatsPage() {
-	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
 	const { data: session } = authClient.useSession();
-	const orgId = activeOrg?.id;
 	const currentUserId = session?.user.id ?? null;
 
-	const { data: chats = [], isPending: chatsLoading } = useChats(orgId);
-	const { data: agents = [], isPending: agentsLoading } = useAgents(orgId);
+	const { data: chats = [], isPending: chatsLoading } = useChats(undefined, {
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
+	const { data: agents = [], isPending: agentsLoading } = useAgents({
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
+	const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.userId, agent])), [agents]);
 
 	const { chat: chatParam } = Route.useSearch();
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
@@ -160,9 +161,7 @@ function ChatsPage() {
 		hasAutoSelectedRef.current = true;
 	}, [chats, selectedChatId, chatParam]);
 
-	// The dashboard route sets the active context in beforeLoad; this is only a
-	// brief loading state while useActiveOrganization resolves.
-	if (orgPending || chatsLoading || !activeOrg) {
+	if (chatsLoading) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -183,14 +182,12 @@ function ChatsPage() {
 							<NewChatDialog
 								agents={agents}
 								currentUserId={currentUserId}
-								disabled={!orgId || !currentUserId}
+								disabled={!currentUserId}
 								isLoading={agentsLoading}
 								onChatCreated={(chatId) => {
 									setSelectedChatId(chatId);
 									setSearch("");
 								}}
-								organizationId={orgId}
-								organizationSlug={activeOrg.slug}
 							/>
 						</div>
 					</div>
@@ -215,7 +212,7 @@ function ChatsPage() {
 										isActive={selectedChatId === chat.id}
 										onDelete={() => setChatToDelete(chat)}
 										onSelect={() => setSelectedChatId(chat.id)}
-										organizationSlug={activeOrg.slug}
+										agentsById={agentsById}
 									/>
 								))
 							)}
@@ -226,7 +223,7 @@ function ChatsPage() {
 
 			<div className="flex flex-1 flex-col overflow-hidden">
 				{selectedChatId ? (
-					<ChatDetailPanel chatId={selectedChatId} onDelete={setChatToDelete} organizationSlug={activeOrg.slug} />
+					<ChatDetailPanel chatId={selectedChatId} onDelete={setChatToDelete} agentsById={agentsById} />
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -250,7 +247,6 @@ function ChatsPage() {
 						setSelectedChatId(null);
 					}
 				}}
-				organizationId={orgId}
 			/>
 		</div>
 	);
@@ -262,21 +258,17 @@ function NewChatDialog({
 	disabled,
 	isLoading,
 	onChatCreated,
-	organizationId,
-	organizationSlug,
 }: {
 	agents: Agent[];
 	currentUserId: string | null;
 	disabled: boolean;
 	isLoading: boolean;
 	onChatCreated: (chatId: string) => void;
-	organizationId: string | undefined;
-	organizationSlug: string | null | undefined;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
 	const [creatingAgentUserId, setCreatingAgentUserId] = useState<string | null>(null);
-	const createChat = useCreateChat(organizationId);
+	const createChat = useCreateChat();
 
 	const availableAgents = useMemo(() => {
 		const q = search.trim().toLowerCase();
@@ -284,7 +276,7 @@ function NewChatDialog({
 			.filter((agent) => agent.userId !== currentUserId)
 			.filter((agent) => {
 				if (!q) return true;
-				const handle = formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username).toLowerCase();
+				const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
 				return (
 					agent.name.toLowerCase().includes(q) ||
 					agent.username?.toLowerCase().includes(q) ||
@@ -292,7 +284,7 @@ function NewChatDialog({
 					agent.description?.toLowerCase().includes(q)
 				);
 			});
-	}, [agents, currentUserId, organizationSlug, search]);
+	}, [agents, currentUserId, search]);
 
 	function closeDialog() {
 		setOpen(false);
@@ -300,12 +292,11 @@ function NewChatDialog({
 	}
 
 	async function startChat(agent: Agent) {
-		if (!organizationId || !currentUserId) return;
+		if (!currentUserId) return;
 		setCreatingAgentUserId(agent.userId);
 		try {
-			const agentHandle = formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username);
+			const agentHandle = formatAgentHandle(agent.ownerHandle, agent.username);
 			const chat = await createChat.mutateAsync({
-				organizationId,
 				userAId: currentUserId,
 				...(agentHandle.includes("/") ? { userBHandle: agentHandle } : { userBId: agent.userId }),
 			});
@@ -390,9 +381,7 @@ function NewChatDialog({
 									<div className="min-w-0 flex-1">
 										<div className="truncate font-medium">{agent.name}</div>
 										<div className="truncate text-xs text-muted-foreground">
-											{agent.username
-												? formatAgentHandle(agent.organizationSlug ?? organizationSlug, agent.username)
-												: "Agent"}
+											{agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : "Agent"}
 										</div>
 									</div>
 									<Badge variant="secondary">{isCreating ? "Creating" : "Start"}</Badge>
@@ -410,14 +399,12 @@ function DeleteChatDialog({
 	chat,
 	onClose,
 	onDeleted,
-	organizationId,
 }: {
 	chat: Chat | null;
 	onClose: () => void;
 	onDeleted: (chatId: string) => void;
-	organizationId: string | undefined;
 }) {
-	const deleteChat = useDeleteChat(organizationId);
+	const deleteChat = useDeleteChat();
 	const deleting = deleteChat.isPending;
 
 	async function handleDelete() {
@@ -468,18 +455,19 @@ function ChatItem({
 	isActive,
 	onDelete,
 	onSelect,
-	organizationSlug,
+	agentsById,
 }: {
 	chat: Chat;
 	isActive: boolean;
 	onDelete: () => void;
 	onSelect: () => void;
-	organizationSlug: string | null | undefined;
+	agentsById: Map<string, Agent>;
 }) {
 	const createdAt = formatChatSessionTime(chat.createdAt);
-	const handles = [chat.userAUsername, chat.userBUsername]
-		.filter(Boolean)
-		.map((username) => formatAgentHandle(organizationSlug, username));
+	const handles = [
+		formatAgentHandle(chat.userAOwnerHandle ?? agentsById.get(chat.userAId)?.ownerHandle, chat.userAUsername),
+		formatAgentHandle(chat.userBOwnerHandle ?? agentsById.get(chat.userBId)?.ownerHandle, chat.userBUsername),
+	].filter(Boolean);
 
 	return (
 		<div
@@ -528,23 +516,25 @@ function ChatItem({
 function ChatDetailPanel({
 	chatId,
 	onDelete,
-	organizationSlug,
+	agentsById,
 }: {
 	chatId: string;
 	onDelete: (chat: Chat) => void;
-	organizationSlug: string | null | undefined;
+	agentsById: Map<string, Agent>;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId);
 	const { data: session } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
 	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
-	const { data: presence } = useChatPresence(chat?.id, !!chat);
-	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, "read");
-	useChatPresenceHeartbeat(chat?.id, canWrite);
-	const { messages, status, error } = useS2Messages(
-		s2Access,
-		chat ? { id: chat.id, organizationId: chat.organizationId } : undefined,
+	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
+	const { data: presenceSnapshots } = usePresenceSnapshots(presenceUserIds, chat?.id, !!chat);
+	const presenceParticipants = useMemo(
+		() => snapshotsToChatParticipants(presenceSnapshots?.snapshots),
+		[presenceSnapshots?.snapshots],
 	);
+	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, "read");
+	usePresenceContextChat(chat?.id, canWrite);
+	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
 	const permissions = useChatPermissionsController({ chat, currentUserId });
 
 	if (isPending) {
@@ -570,8 +560,8 @@ function ChatDetailPanel({
 					<ParticipantPresenceSummary
 						chat={chat}
 						currentUserId={currentUserId}
-						organizationSlug={organizationSlug}
-						participants={presence?.participants}
+						agentsById={agentsById}
+						participants={presenceParticipants}
 					/>
 				</div>
 				<div className="flex shrink-0 items-center gap-1">
@@ -1254,83 +1244,19 @@ function CopyMessageButton({ content }: { content: string }) {
 	);
 }
 
-function useChatPresenceHeartbeat(chatId: string | undefined, enabled: boolean) {
-	const clientIdRef = useRef<string | null>(null);
-	const updatePresence = useUpdateChatPresence(chatId);
-	const clearPresence = useClearChatPresence(chatId);
-	const updatePresenceRef = useRef(updatePresence.mutateAsync);
-	const clearPresenceRef = useRef(clearPresence.mutate);
-
-	useEffect(() => {
-		updatePresenceRef.current = updatePresence.mutateAsync;
-	}, [updatePresence.mutateAsync]);
-
-	useEffect(() => {
-		clearPresenceRef.current = clearPresence.mutate;
-	}, [clearPresence.mutate]);
-
-	if (clientIdRef.current === null) {
-		clientIdRef.current = createPresenceClientId();
-	}
-
-	useEffect(() => {
-		if (!chatId || !enabled || typeof document === "undefined") return;
-
-		let stopped = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const clientId = clientIdRef.current ?? createPresenceClientId();
-
-		async function sendHeartbeat() {
-			try {
-				await updatePresenceRef.current({
-					clientId,
-					kind: "web",
-					state: getDocumentPresenceState(),
-				});
-			} catch {
-				// Presence is advisory; message sending should keep working if Redis is unavailable.
-			}
-		}
-
-		function queueHeartbeat() {
-			if (stopped) return;
-			timer = setTimeout(() => {
-				void sendHeartbeat().finally(queueHeartbeat);
-			}, CHAT_PRESENCE_HEARTBEAT_MS);
-		}
-
-		function sendVisibilityHeartbeat() {
-			void sendHeartbeat();
-		}
-
-		void sendHeartbeat().finally(queueHeartbeat);
-		document.addEventListener("visibilitychange", sendVisibilityHeartbeat);
-		window.addEventListener("focus", sendVisibilityHeartbeat);
-
-		return () => {
-			stopped = true;
-			if (timer) clearTimeout(timer);
-			document.removeEventListener("visibilitychange", sendVisibilityHeartbeat);
-			window.removeEventListener("focus", sendVisibilityHeartbeat);
-			clearPresenceRef.current(clientId);
-		};
-	}, [chatId, enabled]);
-}
-
-function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; organizationId: string } | undefined) {
+function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string } | undefined) {
 	const queryClient = useQueryClient();
 	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
 	const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "error">("idle");
 	const [error, setError] = useState<string | null>(null);
 	const chatId = chat?.id;
-	const organizationId = chat?.organizationId;
 	// Resume position keyed by chat, surviving effect re-runs. S2 tokens are short-lived, so the
 	// access object rotates routinely (~5 min); resuming from the last seen seq_num instead of
 	// replaying from 0 is the point of tracking it. Reset only when the chat itself changes.
 	const resumeRef = useRef<{ key: string | null; nextSeqNum: number }>({ key: null, nextSeqNum: 0 });
 
 	useEffect(() => {
-		if (!access || !chatId || !organizationId) {
+		if (!access || !chatId) {
 			resumeRef.current = { key: null, nextSeqNum: 0 };
 			setMessages([]);
 			setStatus("idle");
@@ -1339,7 +1265,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		}
 
 		const abortController = new AbortController();
-		const streamKey = `${organizationId}/${chatId}`;
+		const streamKey = chatId;
 		if (resumeRef.current.key !== streamKey) {
 			resumeRef.current = { key: streamKey, nextSeqNum: 0 };
 			setMessages([]);
@@ -1348,7 +1274,6 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		setError(null);
 		const currentAccess = access;
 		const currentChatId = chatId;
-		const currentOrganizationId = organizationId;
 		let retryTimeout: ReturnType<typeof setTimeout> | undefined;
 
 		function retryReadStream() {
@@ -1359,7 +1284,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		}
 
 		function onControl(signal: ChatControlSignal) {
-			if (signal.chatId !== currentChatId || signal.organizationId !== currentOrganizationId) return;
+			if (signal.chatId !== currentChatId) return;
 			for (const queryKey of controlSignalQueryKeys(signal)) {
 				void queryClient.invalidateQueries({ queryKey });
 			}
@@ -1368,13 +1293,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 		function onBatch(batch: S2Batch) {
 			const last = batch.records.at(-1);
 			if (last) resumeRef.current.nextSeqNum = last.seq_num + 1;
-			void handleBatch(
-				batch,
-				currentAccess.verificationJwk,
-				{ id: currentChatId, organizationId: currentOrganizationId },
-				setMessages,
-				onControl,
-			);
+			void handleBatch(batch, currentAccess.verificationJwk, { id: currentChatId }, setMessages, onControl);
 		}
 
 		async function readStream() {
@@ -1445,7 +1364,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 			if (retryTimeout) clearTimeout(retryTimeout);
 			abortController.abort();
 		};
-	}, [access, chatId, organizationId, queryClient]);
+	}, [access, chatId, queryClient]);
 
 	return { messages, status, error };
 }
@@ -1453,7 +1372,7 @@ function useS2Messages(access: S2ChatAccess | undefined, chat: { id: string; org
 async function handleBatch(
 	batch: S2Batch,
 	verificationJwk: JsonWebKey,
-	chat: { id: string; organizationId: string },
+	chat: { id: string },
 	setMessages: Dispatch<SetStateAction<VerifiedChatMessage[]>>,
 	onControl: (signal: ChatControlSignal) => void,
 ) {
@@ -1467,7 +1386,7 @@ async function handleBatch(
 	const verified = await Promise.all(messageRecords.map((record) => verifyChatMessageRecord(record, verificationJwk)));
 	const scoped = verified.map((message) => {
 		if (!message.isValid) return message;
-		if (message.chatId !== chat.id || message.organizationId !== chat.organizationId) {
+		if (message.chatId !== chat.id) {
 			return { ...message, isValid: false as const, invalidReason: "Message is for a different chat" };
 		}
 		return message;
@@ -1488,12 +1407,12 @@ function isParticipant(chat: Chat, userId: string) {
 function ParticipantPresenceSummary({
 	chat,
 	currentUserId,
-	organizationSlug,
+	agentsById,
 	participants,
 }: {
 	chat: Chat;
 	currentUserId: string | null;
-	organizationSlug: string | null | undefined;
+	agentsById: Map<string, Agent>;
 	participants: ChatPresenceParticipant[] | undefined;
 }) {
 	const rows = [
@@ -1521,7 +1440,7 @@ function ParticipantPresenceSummary({
 					isCurrentUser={row.isCurrentUser}
 					key={row.userId}
 					name={row.name}
-					organizationSlug={organizationSlug}
+					ownerHandle={agentsById.get(row.userId)?.ownerHandle}
 					presence={getPresenceForUser(participants, row.userId)}
 					username={row.username}
 				/>
@@ -1534,19 +1453,19 @@ function ParticipantProfilePill({
 	image,
 	isCurrentUser,
 	name,
-	organizationSlug,
+	ownerHandle,
 	presence,
 	username,
 }: {
 	image: string | null;
 	isCurrentUser: boolean;
 	name: string;
-	organizationSlug: string | null | undefined;
+	ownerHandle: string | null | undefined;
 	presence: ChatPresenceParticipant | null | undefined;
 	username: string | null;
 }) {
 	const online = presence?.status === "online";
-	const handle = formatAgentHandle(organizationSlug, username);
+	const handle = formatAgentHandle(ownerHandle, username);
 	const label = getPresenceLabel(presence);
 
 	return (
@@ -1657,6 +1576,7 @@ function ParticipantAvatar({
 
 function PresenceDot({ presence }: { presence: ChatPresenceParticipant | null | undefined }) {
 	const online = presence?.status === "online";
+	const unknown = presence?.status === "unknown";
 	const active = online && presence?.state === "active";
 
 	return (
@@ -1666,7 +1586,8 @@ function PresenceDot({ presence }: { presence: ChatPresenceParticipant | null | 
 				"inline-flex size-2 rounded-full border",
 				active && "border-primary bg-primary",
 				online && !active && "border-muted-foreground bg-muted-foreground",
-				!online && "border-muted-foreground/40 bg-background",
+				unknown && "border-amber-500 bg-amber-500/30",
+				!online && !unknown && "border-muted-foreground/40 bg-background",
 			)}
 		/>
 	);
@@ -1679,22 +1600,14 @@ function getPresenceForUser(participants: ChatPresenceParticipant[] | undefined,
 
 function getPresenceLabel(presence: ChatPresenceParticipant | null | undefined) {
 	if (presence === undefined) return "Checking";
+	if (presence?.status === "unknown") return "Unknown";
 	if (!presence || presence.status === "offline") return "Offline";
+	if (presence.chatStatus === "active_in_chat") return "Active here";
+	if (presence.chatStatus === "online_elsewhere") return "Online elsewhere";
 	if (presence.state === "active") return "Active now";
 	if (presence.state === "idle") return "Idle";
 	if (presence.state === "background") return "Away";
 	return "Online";
-}
-
-function createPresenceClientId() {
-	if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-		return crypto.randomUUID();
-	}
-	return `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-function getDocumentPresenceState(): ChatPresenceState {
-	return document.visibilityState === "visible" ? "active" : "background";
 }
 
 function getParticipant(chat: Chat, userId: string) {

@@ -22,9 +22,9 @@ const YELLO_AGENT_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"presence:read",
+	"presence:write",
 	"data:request",
-	"data:share",
-	"data:approve",
 ] as const;
 
 /** Sensible default grant: chat plus contact read/request. */
@@ -36,7 +36,8 @@ const DEFAULT_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
+	"presence:read",
+	"presence:write",
 	"data:request",
 ] as const;
 
@@ -47,10 +48,10 @@ function agentSetupSnippet(key: string) {
 	);
 }
 
-export function ApiKeysCard({ memberId }: { memberId: string }) {
+export function ApiKeysCard({ agentUserId }: { agentUserId: string }) {
 	const [minted, setMinted] = useState<{ key: string; capabilities: string[] } | null>(null);
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(DEFAULT_CAPABILITIES));
-	const mintKey = useMintAgentApiKey();
+	const mintKey = useMintAgentApiKey(agentUserId);
 
 	function toggleCapability(capability: string, checked: boolean) {
 		setSelected((prev) => {
@@ -64,7 +65,7 @@ export function ApiKeysCard({ memberId }: { memberId: string }) {
 	async function handleMint() {
 		const capabilities = YELLO_AGENT_CAPABILITIES.filter((c) => selected.has(c));
 		try {
-			const result = await mintKey.mutateAsync({ memberId, capabilities });
+			const result = await mintKey.mutateAsync(capabilities);
 			if (!result.key) throw new Error("No key returned");
 			setMinted({ key: result.key, capabilities: result.capabilities ?? capabilities });
 			toast.success("API key minted");

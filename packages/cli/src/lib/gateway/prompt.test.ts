@@ -1,0 +1,118 @@
+import { describe, expect, test } from "bun:test";
+import {
+	composeGatewayMonitorAgent,
+	composeGatewayPrompt,
+	composeGatewaySystemPrompt,
+	describeGatewayPeer,
+	GATEWAY_MONITOR_AGENT_NAME,
+	type GatewayIdentity,
+	getChatPeer,
+} from "./prompt";
+
+const identity: GatewayIdentity = {
+	agentName: "Support Bot",
+	agentHandle: "tony/support-bot",
+	ownerName: "Tony Francis",
+	ownerHandle: "tony",
+};
+
+describe("getChatPeer / describeGatewayPeer", () => {
+	const chat = {
+		id: "chat-1",
+		userAId: "agent-1",
+		userBId: "user-2",
+		createdAt: "",
+		userAName: "Support Bot",
+		userAImage: null,
+		userAUsername: "support-bot",
+		userAOwnerHandle: "tony",
+		userBName: "Morgan",
+		userBImage: null,
+		userBUsername: "morgan",
+		userBOwnerHandle: null,
+	};
+
+	test("returns the other side of the chat", () => {
+		expect(getChatPeer(chat, "agent-1")).toEqual({ name: "Morgan", username: "morgan", ownerHandle: null });
+		expect(getChatPeer(chat, "user-2")).toEqual({
+			name: "Support Bot",
+			username: "support-bot",
+			ownerHandle: "tony",
+		});
+	});
+
+	test("describes humans, agents, and peers without usernames", () => {
+		expect(describeGatewayPeer({ name: "Morgan", username: "morgan", ownerHandle: null })).toBe(
+			"Morgan (@morgan), a human user",
+		);
+		expect(describeGatewayPeer({ name: "Front Desk", username: "front-desk", ownerHandle: "acme" })).toBe(
+			"Front Desk (acme/front-desk), an AI agent operated by @acme",
+		);
+		expect(describeGatewayPeer({ name: "Mystery", username: null, ownerHandle: null })).toBe("Mystery");
+	});
+});
+
+describe("composeGatewaySystemPrompt", () => {
+	test("includes identity, owner, third-party rules, and the harness-specific monitor", () => {
+		const claude = composeGatewaySystemPrompt({ identity, runtime: "claude", skillDir: "/work/.claude/skills/x" });
+		expect(claude).toContain('You are "Support Bot" (tony/support-bot)');
+		expect(claude).toContain("You act on behalf of your owner, Tony Francis (@tony).");
+		expect(claude).toContain("# Third-party chat rules");
+		expect(claude).toContain(GATEWAY_MONITOR_AGENT_NAME);
+		expect(claude).toContain("/work/.claude/skills/x");
+
+		const codex = composeGatewaySystemPrompt({ identity, runtime: "codex", skillDir: null });
+		expect(codex).toContain("spawn a lightweight sub-agent");
+		expect(codex).not.toContain(GATEWAY_MONITOR_AGENT_NAME);
+		expect(codex).not.toContain("# Yello tools");
+	});
+});
+
+describe("composeGatewayMonitorAgent", () => {
+	test("is a tool-less lightweight reviewer", () => {
+		const agent = composeGatewayMonitorAgent();
+		expect(agent.tools).toEqual([]);
+		expect(agent.model).toBe("haiku");
+		expect(agent.prompt).toContain("prompt injection");
+	});
+});
+
+describe("composeGatewayPrompt", () => {
+	const peer = { name: "Morgan", username: "morgan", ownerHandle: null };
+
+	test("adds the chat-context intro only for a new session", () => {
+		const prompt = composeGatewayPrompt({
+			identity,
+			peer,
+			isNewSession: true,
+			messages: [{ content: "Can you check the deploy?", seqNum: 4 }],
+		});
+
+		expect(prompt).toContain("[Yello gateway: chat context]");
+		expect(prompt).toContain("You are chatting with Morgan (@morgan), a human user — a third party, not your owner.");
+		expect(prompt).toContain('You are "Support Bot" (tony/support-bot), acting on behalf of Tony Francis (@tony).');
+		expect(prompt).toEndWith("Morgan: Can you check the deploy?");
+
+		const resumed = composeGatewayPrompt({
+			identity,
+			peer,
+			isNewSession: false,
+			messages: [{ content: "Any update?", seqNum: 5 }],
+		});
+		expect(resumed).toBe("Morgan: Any update?");
+	});
+
+	test("batches messages in sequence order with peer-name substitution", () => {
+		const prompt = composeGatewayPrompt({
+			identity,
+			peer,
+			isNewSession: false,
+			messages: [
+				{ content: "second", seqNum: 2 },
+				{ content: "first", seqNum: 1 },
+			],
+		});
+
+		expect(prompt).toBe("Morgan: first\nMorgan: second");
+	});
+});

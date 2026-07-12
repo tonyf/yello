@@ -10,6 +10,8 @@ export const HYBRID_SEARCH_MAX_CANDIDATES = 200;
 export const RECIPROCAL_RANK_FUSION_K = 60;
 
 export const AGENT_SEARCH_SCHEMA = {
+	audienceOrgIds: { type: "[]string", filterable: true },
+	isPublic: { type: "bool", filterable: true },
 	indexName: { type: "string", filterable: true },
 	searchText: { type: "string", full_text_search: true, filterable: false },
 	vector: { type: AGENT_SEARCH_VECTOR_SCHEMA_TYPE, ann: true },

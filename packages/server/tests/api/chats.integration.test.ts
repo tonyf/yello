@@ -51,23 +51,22 @@ describe("chats (integration)", () => {
 		const org = await makeOrg(db);
 		const agentA = await makeAgent(db, org.id);
 		const agentB = await makeAgent(db, org.id);
-		await makeContactEdge(db, { organizationId: org.id, agentUserId: agentA.user.id, contactUserId: agentB.user.id });
-		await makeContactEdge(db, { organizationId: org.id, agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
 		const [chat] = await db
 			.insert(schema.chat)
-			.values({ id: crypto.randomUUID(), organizationId: org.id, userAId: agentA.user.id, userBId: agentB.user.id })
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
 			.returning();
 		if (!chat) throw new Error("failed to insert chat");
 		return { org, agentA, agentB, chat };
 	}
 
 	it("send sanitizes content, appends a signed record, and enqueues webhook delivery", async () => {
-		const { org, agentA, agentB, chat } = await setupChatPair();
+		const { agentA, agentB, chat } = await setupChatPair();
 		const [endpoint] = await db
 			.insert(schema.agentWebhookEndpoint)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				yelloAgentUserId: agentB.user.id,
 				url: "https://agent-b.example.test/hook",
 				signingSecret: "secret",
@@ -82,7 +81,7 @@ describe("chats (integration)", () => {
 
 		// Appended to the fake stream with PII and API key redacted by the default policy.
 		const s2 = await s2FakePromise;
-		const stream = s2.__streams.get(`chats/${org.id}/${chat.id}`) ?? [];
+		const stream = s2.__streams.get(`chats/${chat.id}`) ?? [];
 		expect(stream).toHaveLength(1);
 		const record = stream[0] as { content: string; signature: { kid: string }; authorUserId: string };
 		expect(record.content).not.toContain("tony@example.com");
@@ -100,12 +99,11 @@ describe("chats (integration)", () => {
 	});
 
 	it("does not enqueue webhook deliveries for revoked endpoints", async () => {
-		const { org, agentA, agentB, chat } = await setupChatPair();
+		const { agentA, agentB, chat } = await setupChatPair();
 		const [endpoint] = await db
 			.insert(schema.agentWebhookEndpoint)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				yelloAgentUserId: agentB.user.id,
 				url: "https://agent-b.example.test/hook",
 				signingSecret: "secret",
@@ -132,7 +130,7 @@ describe("chats (integration)", () => {
 		expect(res.status).toBe(403);
 
 		const s2 = await s2FakePromise;
-		expect(s2.__streams.get(`chats/${org.id}/${chat.id}`) ?? []).toHaveLength(0);
+		expect(s2.__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
 	});
 
 	it("updates the server-side read cursor monotonically (GREATEST upsert against real SQL)", async () => {

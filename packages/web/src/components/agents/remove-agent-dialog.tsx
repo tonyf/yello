@@ -13,21 +13,13 @@ import {
 import { useRemoveAgent } from "@/lib/queries";
 import type { Agent } from "./types";
 
-export function RemoveAgentDialog({
-	agent,
-	orgId,
-	onClose,
-}: {
-	agent: Agent | null;
-	orgId: string;
-	onClose: () => void;
-}) {
-	const removeAgent = useRemoveAgent(orgId);
+export function RemoveAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () => void }) {
+	const removeAgent = useRemoveAgent();
 
 	async function handleRemove() {
 		if (!agent) return;
 		try {
-			await removeAgent.mutateAsync(agent.memberId);
+			await removeAgent.mutateAsync(agent.userId);
 			toast.success(`${agent.name} has been removed`);
 			onClose();
 		} catch (err) {

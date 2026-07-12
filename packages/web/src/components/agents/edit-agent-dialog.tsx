@@ -21,18 +21,8 @@ import { useUpdateAgent } from "@/lib/queries";
 import type { Agent } from "./types";
 import { UsernameField } from "./username-field";
 
-export function EditAgentDialog({
-	agent,
-	onClose,
-	orgId,
-	orgSlug,
-}: {
-	agent: Agent | null;
-	onClose: () => void;
-	orgId: string;
-	orgSlug?: string | null;
-}) {
-	const updateAgent = useUpdateAgent(orgId);
+export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClose: () => void }) {
+	const updateAgent = useUpdateAgent();
 
 	const form = useForm({
 		defaultValues: {
@@ -45,7 +35,7 @@ export function EditAgentDialog({
 			if (!agent) return;
 			try {
 				await updateAgent.mutateAsync({
-					memberId: agent.memberId,
+					userId: agent.userId,
 					patch: {
 						name: value.name.trim(),
 						...(!agent.username ? { username: value.username.trim() || undefined } : {}),
@@ -89,7 +79,7 @@ export function EditAgentDialog({
 							{(field) => (
 								<UsernameField
 									id="edit-username"
-									orgSlug={orgSlug}
+									ownerHandle={agent?.ownerHandle}
 									value={field.state.value}
 									onChange={field.handleChange}
 									disabled={!!agent?.username}

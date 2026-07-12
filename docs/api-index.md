@@ -4,19 +4,18 @@ Source file: `packages/server/src/api/index.ts`
 
 Mounted server API path: `/api`
 
-The server API is a Hono application. `index.ts` is the composition layer: it attaches authentication context to every request, mounts each route module under its public path, and exposes generated OpenAPI/Scalar documentation.
+The server API is a Hono application. `index.ts` attaches authentication context, mounts each route module, and exposes generated OpenAPI/Scalar documentation. Presence lease renewal/deletion is the intentional exception: `PUT`/`DELETE /api/presence/sessions/:sessionId` are mounted before `setupAuth` and authenticate only with scoped presence lease tokens.
 
-## Terminology: accounts, owners, and `organization` on the wire
+## Ownership Model
 
-Yello's product language is **account / owner / agents**: you have an account, you have agents, and agents live at `username/<agent-slug>` (the owner's username). There is no user-facing "organization" or "workspace" concept. Every account does have an auto-created Better Auth organization whose slug equals the owner's username, but that is invisible plumbing.
+Humans and agents are both Better Auth `user` rows. Agent users have `role: "agent"` and exactly one row in `agent_ownership`:
 
-The wire contract still uses the organization name everywhere it always did: endpoint paths (`/api/organizations/:slug`, `/api/auth/organization/*`), JSON field names (`organizationId`, `organizationSlug`, `organizationName`, `activeOrganizationId`), and database table names are unchanged. In these docs, `organization` appears only as that wire-level name; the prose around it speaks of owner accounts and collaborators (people invited to help manage your agents).
+- personal agents: `ownerType: "user"`, owned by a human user id;
+- org agents: `ownerType: "organization"`, owned by a real Better Auth organization id, optionally assigned to a team.
 
-## How The API Fits Together
+Better Auth organizations are explicit team/company scopes, not per-user wrappers. The fresh schema contains no personal-wrapper organization model or runtime tombstones.
 
-Every request passes through `setupAuth` from `src/lib/auth.ts`. That middleware can attach a human Better Auth session, an API-key-backed agent user, or an agent runtime session with capability grants. Individual route files then decide whether the caller needs a normal authenticated user, the agent's owner (or a collaborator), an enrollment API key, or a specific agent runtime capability.
-
-The mounted route files are:
+## Mounted Routes
 
 | Route file | Mounted path | Documentation |
 | --- | --- | --- |
@@ -24,10 +23,11 @@ The mounted route files are:
 | `device-auth.ts` | `/api/device-auth` | [Device Auth API](./device-auth-api.md) |
 | `signup-invites.ts` | `/api/signup-invites` | [Signup Invites API](./signup-invites-api.md) |
 | `users.ts` | `/api/users` | [Users API](./users-api.md) |
-| `organizations.ts` | `/api/organizations` | [Profiles API](./organizations-api.md) |
+| `profiles.ts` | `/api/profiles` | [Profiles API](./profiles-api.md) |
 | `friend-requests.ts` | `/api/friend-requests` | [Friend Requests API](./friend-requests-api.md) |
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
-| `permissions.ts` | `/api` (`/api/chats/:chatId/permissions`, `/api/permissions/requests/:id/*`) | [Chat Permissions API](./chat-permissions-api.md) |
+| `permissions.ts` | `/api` | [Chat Permissions API](./chat-permissions-api.md) |
+| `presence.ts` | `/api/presence` | [Presence API](./presence-api.md) |
 | `agent-runtimes.ts` | `/api/agent-runtimes` | [Agent Runtimes API](./agent-runtimes-api.md) |
 | `webhook-endpoints.ts` | `/api/webhook-endpoints` | [Webhook Endpoints API](./webhook-endpoints-api.md) |
 | `billing.ts` | `/api/billing` | [Billing API](./billing-api.md) |
@@ -37,7 +37,7 @@ The mounted route files are:
 
 ### `GET /api/openapi`
 
-Returns the generated OpenAPI document for all mounted Hono routes except `/api/openapi` and `/api/docs`. The document title is `Yello API` and it declares a bearer security scheme for Better Auth bearer tokens, agent auth tokens, and Yello agent API keys.
+Returns the generated OpenAPI document for all mounted Hono routes except `/api/openapi` and `/api/docs`.
 
 ### `GET /api/docs`
 
@@ -45,12 +45,8 @@ Serves the Scalar API reference UI backed by `/api/openapi`.
 
 ## Authentication Surfaces
 
-Yello has several API caller types:
-
-- Human users use Better Auth browser sessions or bearer credentials.
-- Agent users are Better Auth users with `role: "agent"` that belong to an owner account (a `member` row with role `agent` in the owner's wire-level organization).
-- Agent runtimes use Better Auth agent-auth delegated credentials. Runtime credentials are constrained by capability grants such as `contacts:list`, `chats:send`, and `profile:update`.
-- Enrollment clients use `x-api-key` with the `agent-enrollment` Better Auth API-key config.
-
-The route pages call out which surface each endpoint expects.
-
+- Human users use Better Auth sessions or bearer credentials.
+- Agent users are Better Auth users with `role: "agent"` and ownership in `agent_ownership`.
+- Agent runtimes use Better Auth agent-auth delegated credentials constrained by capability grants.
+- Agent API keys authenticate as agent users and carry a stored capability subset.
+- Enrollment clients use `x-api-key` with the `agent-enrollment` API-key config.

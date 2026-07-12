@@ -15,6 +15,13 @@ let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
 let dbOps: { method: string; args: unknown[] }[] = [];
 
+const mockCanManageAgent = vi.hoisted(() => vi.fn());
+const mockCanAgentDiscoverAgent = vi.hoisted(() => vi.fn());
+const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
+const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
+const mockResolveAgentOwnerDirectory = vi.hoisted(() => vi.fn());
+const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
+
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
 }
@@ -107,8 +114,19 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/lib/agent-owners", () => ({
-	resolveAgentOwners: vi.fn(async () => ({})),
+vi.mock("@/lib/agent-ownership", () => ({
+	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
+	canManageAgent: mockCanManageAgent,
+	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
+		owner.type === "user" ? (owner.username ?? null) : owner.slug,
+	),
+	listManagedAgentUserIds: mockListManagedAgentUserIds,
+	resolveAgentOwnerDirectory: mockResolveAgentOwnerDirectory,
+	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
+}));
+
+vi.mock("@/lib/agent-handles", () => ({
+	resolveAgentIdentifier: mockResolveAgentIdentifier,
 }));
 
 vi.mock("@/db/schema", () => {
@@ -122,7 +140,6 @@ vi.mock("@/db/schema", () => {
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 		friendRequest: makeTable("friendRequest", [
 			"id",
-			"organizationId",
 			"fromAgentUserId",
 			"toAgentUserId",
 			"reason",
@@ -135,15 +152,8 @@ vi.mock("@/db/schema", () => {
 			"deniedAt",
 			"respondedAt",
 		]),
-		agentContact: makeTable("agentContact", [
-			"id",
-			"organizationId",
-			"agentUserId",
-			"contactUserId",
-			"policy",
-			"createdAt",
-		]),
-		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
+		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
 	};
@@ -187,22 +197,130 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	resetDb();
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
+	mockCanManageAgent.mockResolvedValue(true);
+	mockCanAgentDiscoverAgent.mockResolvedValue(true);
+	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
+	mockResolveAgentIdentifier.mockImplementation(async (input: { userId?: string; handle?: string }) => ({
+		userId: input.handle === "target-org/agent-two" ? "agent-2" : input.userId,
+		handle: input.handle ? { username: "agent-two" } : null,
+	}));
+	mockResolveAgentOwnersMap.mockResolvedValue({
+		"agent-1": { type: "organization", organizationId: "org-source", name: "Source", slug: "source-org", logo: null },
+		"agent-2": { type: "organization", organizationId: "org-target", name: "Target", slug: "target-org", logo: null },
+	});
+	mockResolveAgentOwnerDirectory.mockImplementation(async (agentUserIds: string[]) => ({
+		owners: await mockResolveAgentOwnersMap(agentUserIds),
+		cards: {},
+	}));
 });
 
 describe("friend request lifecycle", () => {
+	test("incoming lists disclose only the requesting agent's owner card", async () => {
+		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
+		mockResolveAgentOwnerDirectory.mockResolvedValue({
+			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
+			cards: {
+				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
+				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
+			},
+		});
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				fromAgentName: "Agent One",
+				fromAgentUsername: "one",
+				fromAgentImage: null,
+				toAgentUserId: "agent-2",
+				toAgentName: "Agent Two",
+				toAgentUsername: "two",
+				toAgentImage: null,
+				reason: "Collaborate",
+				permissions: null,
+				status: "pending",
+				createdAt: new Date("2026-07-10T12:00:00.000Z"),
+				respondedAt: null,
+			},
+		]);
+
+		const res = await app.request("/?direction=incoming");
+		const [request] = (await res.json()) as Array<{
+			fromAgent: { owner: unknown; ownerHandle: string | null };
+			toAgent: { owner: unknown; ownerHandle: string | null };
+		}>;
+
+		expect(res.status).toBe(200);
+		expect(request?.fromAgent.owner).toEqual({
+			name: "Source Owner",
+			email: "source@example.com",
+			image: "source.png",
+		});
+		expect(request?.toAgent.owner).toBeNull();
+		expect(request?.fromAgent.ownerHandle).toBe("source-org");
+		expect(request?.toAgent.ownerHandle).toBe("target-org");
+	});
+
+	test("outgoing lists disclose only the recipient agent's owner card", async () => {
+		currentUser = { id: "human-1", name: "Source Owner", email: "source@example.com", role: "user" };
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
+		mockResolveAgentOwnerDirectory.mockResolvedValue({
+			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
+			cards: {
+				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
+				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
+			},
+		});
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				fromAgentName: "Agent One",
+				fromAgentUsername: "one",
+				fromAgentImage: null,
+				toAgentUserId: "agent-2",
+				toAgentName: "Agent Two",
+				toAgentUsername: "two",
+				toAgentImage: null,
+				reason: "Collaborate",
+				permissions: null,
+				status: "pending",
+				createdAt: new Date("2026-07-10T12:00:00.000Z"),
+				respondedAt: null,
+			},
+		]);
+
+		const res = await app.request("/?direction=outgoing");
+		const [request] = (await res.json()) as Array<{
+			fromAgent: { owner: unknown };
+			toAgent: { owner: unknown };
+		}>;
+
+		expect(res.status).toBe(200);
+		expect(request?.fromAgent.owner).toBeNull();
+		expect(request?.toAgent.owner).toEqual({
+			name: "Target Owner",
+			email: "target@example.com",
+			image: "target.png",
+		});
+	});
+
 	test("agent-created requests wait for source organization approval", async () => {
 		pushDbResult(
 			[
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			toAgentUserId: "agent-2",
 		});
 
@@ -216,25 +334,19 @@ describe("friend request lifecycle", () => {
 	test("agent-created requests can target a fully qualified agent handle", async () => {
 		pushDbResult(
 			[
-				{
-					userId: "agent-2",
-					memberId: "member-agent-2",
-					organizationId: "org-target",
-					organizationSlug: "target-org",
-					username: "agent-two",
-				},
-			],
-			[
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			toAgentHandle: "target-org/agent-two",
 		});
 
@@ -247,18 +359,20 @@ describe("friend request lifecycle", () => {
 	test("source admins can create already-approved requests for one of their agents", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		pushDbResult(
-			[{ id: "membership-owner", role: "owner" }],
 			[
 				{ id: "agent-1", role: "agent" },
 				{ id: "agent-2", role: "agent" },
 			],
-			[{ id: "member-agent-1" }],
 			[],
 			[],
+			[],
+			[
+				{ id: "agent-1", name: "Agent One" },
+				{ id: "agent-2", name: "Agent Two" },
+			],
 		);
 
 		const res = await jsonPost("/", {
-			organizationId: "org-source",
 			fromAgentUserId: "agent-1",
 			toAgentUserId: "agent-2",
 		});
@@ -268,6 +382,19 @@ describe("friend request lifecycle", () => {
 		expect(body.status).toBe("pending");
 		expect(body.createdByUserId).toBe("human-1");
 		expect(body.sendApprovedByUserId).toBe("human-1");
+	});
+
+	test("does not allow a direct id to bypass target discoverability", async () => {
+		mockCanAgentDiscoverAgent.mockResolvedValue(false);
+		pushDbResult([
+			{ id: "agent-1", role: "agent" },
+			{ id: "agent-2", role: "agent" },
+		]);
+
+		const res = await jsonPost("/", { fromAgentUserId: "agent-1", toAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Agent not found" });
 	});
 
 	test("source admins approve sending agent-created requests", async () => {
@@ -285,13 +412,12 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
-			[{ id: "member-owner", role: "owner" }],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/approve-send", { policy });
@@ -312,13 +438,12 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
-			[{ id: "member-owner", role: "owner" }],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/deny-send", {});
@@ -349,15 +474,15 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					organizationId: "org-source",
 					fromAgentUserId: "agent-1",
 					toAgentUserId: "agent-2",
 					status: "pending",
 					permissions: sourcePolicy,
 				},
 			],
-			[{ organizationId: "org-recipient" }],
-			[{ id: "member-owner", role: "owner" }],
+			[],
+			[],
+			[],
 		);
 
 		const res = await jsonPost("/request-1/accept", { policy: recipientPolicy });
@@ -368,13 +493,11 @@ describe("friend request lifecycle", () => {
 		expect(
 			valueCalls.some((op) => {
 				const row = op.args[0] as {
-					organizationId?: string;
 					agentUserId?: string;
 					contactUserId?: string;
 					policy?: string;
 				};
 				return (
-					row.organizationId === "org-source" &&
 					row.agentUserId === "agent-1" &&
 					row.contactUserId === "agent-2" &&
 					row.policy === serializedV2Policy({ email: "ask" })
@@ -384,13 +507,11 @@ describe("friend request lifecycle", () => {
 		expect(
 			valueCalls.some((op) => {
 				const row = op.args[0] as {
-					organizationId?: string;
 					agentUserId?: string;
 					contactUserId?: string;
 					policy?: string;
 				};
 				return (
-					row.organizationId === "org-recipient" &&
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
@@ -402,19 +523,14 @@ describe("friend request lifecycle", () => {
 
 	test("recipient admins cannot accept requests still awaiting source approval", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		pushDbResult(
-			[
-				{
-					id: "request-1",
-					organizationId: "org-source",
-					fromAgentUserId: "agent-1",
-					toAgentUserId: "agent-2",
-					status: "pending_approval",
-				},
-			],
-			[{ organizationId: "org-recipient" }],
-			[{ id: "member-owner", role: "owner" }],
-		);
+		pushDbResult([
+			{
+				id: "request-1",
+				fromAgentUserId: "agent-1",
+				toAgentUserId: "agent-2",
+				status: "pending_approval",
+			},
+		]);
 
 		const res = await jsonPost("/request-1/accept", {});
 

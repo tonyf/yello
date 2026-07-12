@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
-import { getBillingSummary, isOrgMember, resolveBillingCustomerId } from "@/lib/billing";
+import { getBillingSummary, isOrgMember } from "@/lib/billing";
 
 /**
  * Read endpoints for the billing dashboard. Checkout (`attach`) and the Stripe
@@ -14,30 +14,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	/** GET /summary — Current plan, agent allowance, and webhook entitlement for the caller's account. */
 	.get("/summary", async (c) => {
 		const user = c.get("user");
+		const scope = c.req.query("scope");
 		// Agents don't own a billing account; only their human owner does.
 		if (user.role === "agent") {
 			return c.json({ error: "Billing is managed by the account owner" }, 403);
 		}
 
-		// Bill the active org (matches the Autumn plugin's org-scoped identity),
-		// falling back to the user's owner org when no org is active on the session.
-		const session = c.get("session") as AuthenticatedAuthType["session"] & {
-			activeOrganizationId?: string | null;
-		};
-		// Only trust the session's active org if the caller is still a member — a
-		// removed collaborator keeps the stale org id on their session and would
-		// otherwise read that org's billing. Fall back to their owner org.
-		const activeOrgId = session.activeOrganizationId ?? null;
-		const organizationId =
-			activeOrgId && (await isOrgMember(activeOrgId, user.id))
-				? activeOrgId
-				: await resolveBillingCustomerId(user.id);
-		if (!organizationId) {
-			return c.json({ error: "No billing account found for this user" }, 404);
+		if (!scope || scope === "personal") {
+			// The personal Autumn customer id is the user id.
+			const summary = await getBillingSummary(user.id);
+			return c.json({ scope: { type: "personal" as const }, ...summary });
 		}
 
-		const summary = await getBillingSummary(organizationId);
-		return c.json({ organizationId, ...summary });
+		if (!(await isOrgMember(scope, user.id))) {
+			return c.json({ error: "You do not have access to this billing scope" }, 403);
+		}
+
+		const summary = await getBillingSummary(scope);
+		return c.json({ scope: { type: "organization" as const, organizationId: scope }, ...summary });
 	});
 
 export default app;

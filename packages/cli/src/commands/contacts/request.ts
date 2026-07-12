@@ -1,9 +1,9 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAgentRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { requireAgentRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim();
@@ -12,7 +12,7 @@ function parseAgentHandle(value: string) {
 		throw new Error("Specify the target agent as <username>/<agent-username>.");
 	}
 	return {
-		orgSlug: parts[0].trim(),
+		ownerHandle: parts[0].trim(),
 		username: parts[1].trim(),
 	};
 }
@@ -33,18 +33,16 @@ const requestCommand = defineCommand({
 
 			const runtime = await requireAgentRuntime();
 			const targetHandle = parseAgentHandle(target);
-			const targetLabel = `${targetHandle.orgSlug}/${targetHandle.username}`;
+			const targetLabel = `${targetHandle.ownerHandle}/${targetHandle.username}`;
 
-			const org = await resolveRuntimeOrg(runtime);
 			const request = await runtime.api.createFriendRequest({
-				organizationId: org.id,
 				toAgentHandle: targetLabel,
 				reason: flags.reason,
 			});
 
 			if (flags.json) {
 				const fullRequest = await runtime.api
-					.listFriendRequests(org.id, "outgoing")
+					.listFriendRequests("outgoing")
 					.then((requests) => requests.find((candidate) => candidate.id === request.id) ?? null)
 					.catch(() => null);
 				const requestData = fullRequest
@@ -70,7 +68,6 @@ const requestCommand = defineCommand({
 					jsonDocument(
 						"contacts.request",
 						{
-							organization: projectOrganization(org),
 							request: requestData,
 							actionRequired: requestData.actionRequired,
 						},

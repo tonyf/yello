@@ -109,19 +109,16 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, []);
 
 	const refreshData = useCallback(() => {
-		if (!auth.org) return;
-		const orgId = auth.org.id;
-
-		api.listChats(orgId)
+		api.listChats()
 			.then(setChats)
 			.catch(() => {});
 
 		if (isAgentMode && auth.actingAsAgent) {
-			api.listAgents(orgId)
+			api.listAgents()
 				.then(setAgents)
 				.catch(() => {});
 		} else {
-			api.listAgents(orgId)
+			api.listAgents()
 				.then((result) => {
 					setAgents(result);
 					if (result.length > 0 && !selectedAgent) {
@@ -130,7 +127,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				})
 				.catch(() => {});
 		}
-	}, [auth.org, auth.actingAsAgent, api, selectedAgent, isAgentMode]);
+	}, [auth.actingAsAgent, api, selectedAgent, isAgentMode]);
 
 	useEffect(() => {
 		refreshData();
@@ -178,7 +175,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			} else {
 				api.signOut().then(() => {
 					auth.setSession(null);
-					auth.setOrg(null);
 					onSignOut();
 				});
 			}
@@ -196,18 +192,16 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			return;
 		}
 
-		if (key.name === "n" && focusedPane !== "messages" && auth.session && auth.org) {
-			const orgId = auth.org.id;
+		if (key.name === "n" && focusedPane !== "messages" && auth.session) {
 			if (isAgentMode) {
 				// In agent mode, can't auto-create -- need a peer selected in chats
 			} else if (selectedAgent) {
 				api.createChat({
-					organizationId: orgId,
 					userAId: auth.session.user.id,
 					userBId: selectedAgent.userId,
 				})
 					.then((result) => {
-						api.listChats(orgId)
+						api.listChats()
 							.then(setChats)
 							.catch(() => {});
 						api.getChatDetail(result.id)
@@ -252,16 +246,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay({ name: "review-requests" });
 				break;
 			case "new-chat":
-				if (!isAgentMode && selectedAgent && auth.session && auth.org) {
+				if (!isAgentMode && selectedAgent && auth.session) {
 					setOverlay(null);
-					const orgId = auth.org.id;
 					api.createChat({
-						organizationId: orgId,
 						userAId: auth.session.user.id,
 						userBId: selectedAgent.userId,
 					})
 						.then((result) => {
-							api.listChats(orgId)
+							api.listChats()
 								.then(setChats)
 								.catch(() => {});
 							api.getChatDetail(result.id)
@@ -318,7 +310,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
-					auth.setOrg(null);
 					onSignOut();
 				});
 				break;
@@ -326,7 +317,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	function launchAgentRuntime(agent: Agent) {
-		if (!auth.org) return;
 		const command = process.env.YELLO_TUI_AGENT_COMMAND;
 		if (!command) {
 			setRuntimeStates((current) => ({
@@ -371,8 +361,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				YELLO_AGENT_USERNAME: agent.username ?? "",
 				YELLO_AGENT_USER_ID: agent.userId,
 				YELLO_RUNTIME_INSTANCE_ID: instanceId,
-				YELLO_ORG_ID: auth.org?.id ?? "",
-				YELLO_ORG_NAME: auth.org?.name ?? "",
+				YELLO_OWNER_HANDLE: agent.ownerHandle ?? "",
+				YELLO_OWNER_TYPE: agent.owner?.type ?? "",
+				YELLO_OWNER_NAME: agent.owner?.name ?? "",
 				YELLO_SERVER_URL: api.baseUrl,
 			},
 		});
@@ -493,7 +484,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					selectedAgent={selectedAgent}
 					onSelect={handleAgentSelect}
 					focused={!overlay && focusedPane === "agents"}
-					orgSlug={auth.org?.slug}
 					runtimeStatuses={runtimeStatuses}
 				/>
 				<ChatsPane
@@ -504,7 +494,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					myUserId={myUserId}
 					title={chatsPaneTitle}
 					emptyMessage={chatsEmptyMessage}
-					orgSlug={auth.org?.slug}
 					unreadByChatId={unreadByChatId}
 				/>
 				<MessagesPane
@@ -512,7 +501,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					focused={!overlay && focusedPane === "messages"}
 					publishAgentPresence={isAgentMode}
 					myUserId={myUserId}
-					orgSlug={auth.org?.slug}
 					onRead={handleChatRead}
 				/>
 			</box>

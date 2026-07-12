@@ -3,13 +3,14 @@
  *
  * Autumn owns the Stripe customer/subscription/webhook lifecycle on its hosted
  * side; we only call the SDK (`check`/`track`) to gate countable resources and
- * read a summary for the dashboard. The billing customer is the **organization**
- * — in Yello every human account auto-creates exactly one org (slug = username),
- * so the account's org id is its Autumn `customerId`.
+ * read a summary for the dashboard. Autumn `customerId` is the personal
+ * `user.id` for personal scope and `organization.id` for real organization
+ * scope.
  *
- * Two features are defined in `src/autumn.config.ts`:
- *   - `agents`   — metered balance, +1 on agent create / -1 on delete.
- *   - `webhooks` — boolean entitlement (off on Free).
+ * Three features are defined in `src/autumn.config.ts`:
+ *   - `agents`       — metered balance, +1 on agent create / -1 on delete.
+ *   - `webhooks`     — boolean entitlement (off on Free).
+ *   - `organization` — boolean entitlement for real org functionality.
  *
  * Gates **fail open**: if billing is unconfigured (no AUTUMN_SECRET_KEY, e.g. in
  * dev/self-host) or Autumn is unreachable, we log and allow the action rather
@@ -19,10 +20,12 @@ import { Autumn } from "autumn-js";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { isOrgAdmin } from "@/lib/authorization";
 import { logger } from "@/lib/logger";
 
 export const BILLING_FEATURES = {
 	agents: "agents",
+	organization: "organization",
 	webhooks: "webhooks",
 } as const;
 
@@ -55,40 +58,23 @@ export function isBillingEnabled(): boolean {
 }
 
 /**
- * Eagerly provision the Autumn customer for an account's org at signup, so the
- * Free plan and entitlements exist before the first billing call. Idempotent
+ * Eagerly provision an Autumn customer, so the Free plan and entitlements exist
+ * before the first billing call. Idempotent
  * (`getOrCreate`) and best-effort: a no-op when billing is disabled, and a
  * logged warning — never a throw — when Autumn errors, so account creation is
  * never blocked on billing.
  */
-export async function ensureBillingCustomer(organizationId: string, name?: string): Promise<void> {
+export async function ensureBillingCustomer(customerId: string, name?: string): Promise<void> {
 	const autumn = getAutumn();
 	if (!autumn) {
 		return;
 	}
 	try {
-		await autumn.customers.getOrCreate({ customerId: organizationId, name: name ?? null });
+		await autumn.customers.getOrCreate({ customerId, name: name ?? null });
 	} catch (error) {
-		logger.warn("billing: ensure customer failed", { organizationId, error: errorMessage(error) });
+		logger.warn("billing: ensure customer failed", { customerId, error: errorMessage(error) });
 	}
 }
-
-/**
- * Resolve the Autumn billing customer id for a human user: the org where they
- * are the `owner` (their account org). Mirrors the member→organization join used
- * by `users.ts:/me/organization`, but for the owning human rather than an agent.
- */
-export async function resolveBillingCustomerId(userId: string): Promise<string | null> {
-	const [membership] = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, userId), eq(schema.member.role, "owner")))
-		.limit(1);
-	return membership?.organizationId ?? null;
-}
-
-/** Org roles allowed to manage billing (checkout, change plan, open portal). */
-const BILLING_MANAGER_ROLES = new Set(["owner", "admin"]);
 
 /**
  * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
@@ -106,14 +92,12 @@ export async function isOrgBillingManager(organizationId: string, userId: string
 	if (!membership) {
 		return false;
 	}
-	return membership.role.split(",").some((role) => BILLING_MANAGER_ROLES.has(role.trim()));
+	return isOrgAdmin(membership.role);
 }
 
 /**
  * Whether `userId` is still a member of `organizationId`. Used by the read-only
- * summary route to confirm a session's `activeOrganizationId` before trusting it:
- * a collaborator removed mid-session keeps the stale org id on their session, and
- * without this check they'd read that org's billing plan/usage.
+ * summary route before returning an explicit organization billing scope.
  */
 export async function isOrgMember(organizationId: string, userId: string): Promise<boolean> {
 	const [membership] = await db
@@ -201,6 +185,33 @@ export async function hasWebhooks(organizationId: string): Promise<boolean> {
 	}
 }
 
+/**
+ * Whether an organization has the Org plan feature enabled.
+ * Fails open (returns true) when billing is disabled or Autumn errors.
+ */
+export async function hasOrganizationPlan(organizationId: string): Promise<boolean> {
+	const autumn = getAutumn();
+	if (!autumn) {
+		return true;
+	}
+	try {
+		// Ensure checkout-created or pre-billing organizations have a customer
+		// before checking the boolean org entitlement.
+		await autumn.customers.getOrCreate({ customerId: organizationId });
+		const result = await autumn.check({
+			customerId: organizationId,
+			featureId: BILLING_FEATURES.organization,
+		});
+		return result.allowed ?? true;
+	} catch (error) {
+		logger.warn("billing: organization check failed, allowing (fail-open)", {
+			organizationId,
+			error: errorMessage(error),
+		});
+		return true;
+	}
+}
+
 export type BillingSummary = {
 	/** Whether billing is configured at all (false ⇒ everything is unlimited). */
 	enabled: boolean;
@@ -221,17 +232,18 @@ export type BillingSummary = {
 
 /**
  * Read a billing summary (plan + agent allowance + webhook entitlement) for the
- * dashboard. Uses `getOrCreate` so a brand-new account is provisioned with its
- * free plan on first view. Returns a disabled summary when billing is off.
+ * dashboard customer. Uses `getOrCreate` so a brand-new personal or org account
+ * is provisioned with its free plan on first view. Returns a disabled summary
+ * when billing is off.
  */
-export async function getBillingSummary(organizationId: string): Promise<BillingSummary> {
+export async function getBillingSummary(customerId: string): Promise<BillingSummary> {
 	const autumn = getAutumn();
 	if (!autumn) {
 		return { enabled: false, available: true, plan: null, agents: null, webhooks: true };
 	}
 
 	try {
-		const customer = await autumn.customers.getOrCreate({ customerId: organizationId });
+		const customer = await autumn.customers.getOrCreate({ customerId });
 		const subscription = customer.subscriptions.find((sub) => !sub.addOn) ?? customer.subscriptions[0] ?? null;
 		const agentBalance = customer.balances?.[BILLING_FEATURES.agents];
 
@@ -250,7 +262,7 @@ export async function getBillingSummary(organizationId: string): Promise<Billing
 			webhooks: !!customer.flags?.[BILLING_FEATURES.webhooks],
 		};
 	} catch (error) {
-		logger.warn("billing: summary fetch failed", { organizationId, error: errorMessage(error) });
+		logger.warn("billing: summary fetch failed", { customerId, error: errorMessage(error) });
 		// Configured but couldn't read live state — flag as unavailable rather than
 		// reporting a misleading Free/webhooks-off summary.
 		return { enabled: true, available: false, plan: null, agents: null, webhooks: false };

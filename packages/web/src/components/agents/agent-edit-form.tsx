@@ -1,5 +1,5 @@
 import { useForm } from "@tanstack/react-form";
-import { LoaderIcon, SaveIcon } from "lucide-react";
+import { LoaderIcon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import type { AgentDetail } from "@/components/agents/types";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { useUpdateAgent } from "@/lib/queries";
+import { useCreateVisibilityGrant, useDeleteVisibilityGrant, useUpdateAgent, useVisibilityGrants } from "@/lib/queries";
 
 type AgentPatch = {
 	name?: string;
@@ -20,6 +20,98 @@ type AgentPatch = {
 	description?: string;
 	isPublic?: boolean;
 };
+
+/** Owner-authored identity fields rendered on the profile itself. */
+export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
+	const updateAgent = useUpdateAgent();
+	const form = useForm({
+		defaultValues: {
+			name: agent.name,
+			description: agent.description ?? "",
+		},
+		onSubmit: async ({ value }) => {
+			const patch: AgentPatch = {};
+			const name = value.name.trim();
+			const description = value.description.trim();
+			if (name !== agent.name) patch.name = name;
+			if (description !== (agent.description ?? "")) patch.description = description;
+			if (Object.keys(patch).length === 0) {
+				toast.info("No profile changes to save");
+				return;
+			}
+			try {
+				await updateAgent.mutateAsync({ userId: agent.userId, patch });
+				toast.success("Profile updated");
+			} catch (error) {
+				toast.error(error instanceof Error ? error.message : "Failed to update profile");
+			}
+		},
+	});
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="text-base">Edit profile</CardTitle>
+				<CardDescription>These identity fields appear anywhere this agent is shown.</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form
+					onSubmit={(event) => {
+						event.preventDefault();
+						event.stopPropagation();
+						form.handleSubmit();
+					}}
+					className="grid gap-4"
+				>
+					<form.Field
+						name="name"
+						validators={{ onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined) }}
+					>
+						{(field) => (
+							<div className="grid gap-2">
+								<Label htmlFor="profile-name">Display name</Label>
+								<Input
+									id="profile-name"
+									value={field.state.value}
+									onBlur={field.handleBlur}
+									onChange={(event) => field.handleChange(event.target.value)}
+								/>
+								<FieldError errors={field.state.meta.errors.map((error) => ({ message: String(error) }))} />
+							</div>
+						)}
+					</form.Field>
+					<form.Field name="description">
+						{(field) => (
+							<div className="grid gap-2">
+								<Label htmlFor="profile-description">About</Label>
+								<Textarea
+									id="profile-description"
+									rows={4}
+									value={field.state.value}
+									onChange={(event) => field.handleChange(event.target.value)}
+								/>
+							</div>
+						)}
+					</form.Field>
+					<div className="flex justify-end">
+						<form.Subscribe selector={(state) => state.isSubmitting}>
+							{(isSubmitting) => (
+								<Button type="submit" disabled={isSubmitting}>
+									{isSubmitting ? (
+										<LoaderIcon className="size-4 animate-spin" />
+									) : (
+										<SaveIcon className="size-4" />
+									)}
+									Save profile
+								</Button>
+							)}
+						</form.Subscribe>
+					</div>
+				</form>
+			</CardContent>
+		</Card>
+	);
+}
 
 /**
  * Agent profile edit form (Settings tab on the agent detail page).
@@ -30,7 +122,7 @@ type AgentPatch = {
  * usernames) are surfaced inline next to the save button.
  */
 export function AgentEditForm({ agent }: { agent: AgentDetail }) {
-	const updateAgent = useUpdateAgent(agent.organizationId);
+	const updateAgent = useUpdateAgent();
 	const [serverError, setServerError] = useState<string | null>(null);
 
 	const form = useForm({
@@ -44,12 +136,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 			setServerError(null);
 
 			const patch: AgentPatch = {};
-			const name = value.name.trim();
-			if (name !== agent.name) patch.name = name;
 			const username = value.username.trim();
 			if (!agent.username && username) patch.username = username;
-			const description = value.description.trim();
-			if (description !== (agent.description ?? "")) patch.description = description;
 			if (value.isPublic !== (agent.isPublic ?? false)) patch.isPublic = value.isPublic;
 
 			if (Object.keys(patch).length === 0) {
@@ -58,7 +146,7 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 			}
 
 			try {
-				await updateAgent.mutateAsync({ memberId: agent.memberId, patch });
+				await updateAgent.mutateAsync({ userId: agent.userId, patch });
 				toast.success("Agent updated");
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Failed to update agent";
@@ -72,8 +160,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 		<div className="mx-auto max-w-2xl space-y-6">
 			<Card>
 				<CardHeader>
-					<CardTitle className="text-base">Agent Settings</CardTitle>
-					<CardDescription>Update this agent's profile information and visibility.</CardDescription>
+					<CardTitle className="text-base">Handle & visibility</CardTitle>
+					<CardDescription>Control the immutable handle and who can discover this agent.</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<form
@@ -88,49 +176,11 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 							{(field) => (
 								<UsernameField
 									id="detail-username"
-									orgSlug={agent.organizationSlug}
+									ownerHandle={agent.ownerHandle}
 									value={field.state.value}
 									onChange={field.handleChange}
 									disabled={!!agent.username}
 								/>
-							)}
-						</form.Field>
-
-						<form.Field
-							name="name"
-							validators={{
-								onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined),
-							}}
-						>
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-name">Display Name</Label>
-									<Input
-										id="detail-name"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										onBlur={field.handleBlur}
-									/>
-									<FieldError
-										errors={field.state.meta.errors.map((e) => ({
-											message: String(e),
-										}))}
-									/>
-								</div>
-							)}
-						</form.Field>
-
-						<form.Field name="description">
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="detail-description">Description</Label>
-									<Textarea
-										id="detail-description"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										rows={3}
-									/>
-								</div>
 							)}
 						</form.Field>
 
@@ -176,6 +226,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 				</CardContent>
 			</Card>
 
+			{!(agent.isPublic ?? false) && <VisibilityGrantsCard agentUserId={agent.userId} />}
+
 			{/* Meta info */}
 			<Card>
 				<CardHeader className="pb-3">
@@ -195,5 +247,100 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 				</CardContent>
 			</Card>
 		</div>
+	);
+}
+
+function VisibilityGrantsCard({ agentUserId }: { agentUserId: string }) {
+	const { data, isPending, error } = useVisibilityGrants(agentUserId);
+	const createGrant = useCreateVisibilityGrant(agentUserId);
+	const deleteGrant = useDeleteVisibilityGrant(agentUserId);
+	const [organizationSlug, setOrganizationSlug] = useState("");
+
+	async function handleAdd(e: React.FormEvent) {
+		e.preventDefault();
+		const slug = organizationSlug.trim().toLowerCase();
+		if (!slug) return;
+		try {
+			await createGrant.mutateAsync(slug);
+			setOrganizationSlug("");
+			toast.success("Visibility grant added");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Failed to add visibility grant");
+		}
+	}
+
+	async function handleRemove(grantId: string) {
+		try {
+			await deleteGrant.mutateAsync(grantId);
+			toast.success("Visibility grant removed");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Failed to remove visibility grant");
+		}
+	}
+
+	const grants = data?.grants ?? [];
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle className="text-base">Visible to organizations</CardTitle>
+				<CardDescription>Private agents can be discoverable to specific organizations.</CardDescription>
+			</CardHeader>
+			<CardContent className="grid gap-4">
+				{isPending ? (
+					<div className="flex items-center gap-2 text-sm text-muted-foreground">
+						<LoaderIcon className="size-4 animate-spin" />
+						Loading organizations...
+					</div>
+				) : error ? (
+					<p className="text-sm text-destructive">{error.message}</p>
+				) : grants.length === 0 ? (
+					<p className="text-sm text-muted-foreground">No organization visibility grants yet.</p>
+				) : (
+					<div className="grid gap-2">
+						{grants.map((grant) => (
+							<div key={grant.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
+								<div className="min-w-0">
+									<p className="truncate text-sm font-medium">{grant.audienceOrg.name}</p>
+									<p className="truncate font-mono text-xs text-muted-foreground">@{grant.audienceOrg.slug}</p>
+								</div>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									disabled={deleteGrant.isPending}
+									onClick={() => void handleRemove(grant.id)}
+								>
+									<Trash2Icon className="size-4 text-destructive" />
+									<span className="sr-only">Remove visibility grant</span>
+								</Button>
+							</div>
+						))}
+					</div>
+				)}
+
+				<form onSubmit={handleAdd} className="flex gap-2">
+					<div className="min-w-0 flex-1">
+						<Label htmlFor="visibility-org-slug" className="sr-only">
+							Organization slug
+						</Label>
+						<Input
+							id="visibility-org-slug"
+							placeholder="organization-slug"
+							value={organizationSlug}
+							onChange={(event) => setOrganizationSlug(event.target.value)}
+						/>
+					</div>
+					<Button type="submit" disabled={createGrant.isPending || !organizationSlug.trim()}>
+						{createGrant.isPending ? (
+							<LoaderIcon className="size-4 animate-spin" />
+						) : (
+							<PlusIcon className="size-4" />
+						)}
+						Add
+					</Button>
+				</form>
+			</CardContent>
+		</Card>
 	);
 }

@@ -1,9 +1,9 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectAgent, projectRuntimeLink, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectRuntimeLink, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { formatAgentHandle, getAgentProfilePath, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function formatDate(value: string | null) {
 	return value ? new Date(value).toLocaleDateString() : "";
@@ -33,16 +33,22 @@ const listCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const handle = parseAgentHandle(flags.agent);
-			const profile = await runtime.api.getOrganizationAgentProfile(handle.owner, handle.username);
+			const profile = await runtime.api.getAgentProfile(handle.owner, handle.username);
 
-			const links = await runtime.api.listAgentRuntimes(profile.agent.memberId);
+			const links = await runtime.api.listAgentRuntimes(profile.agent.userId);
+			const agent = {
+				...profile.agent,
+				handle: formatAgentHandle(profile.owner.handle, profile.agent.username),
+				profilePath: getAgentProfilePath(profile.owner.handle, profile.agent.username),
+			};
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"runtimes.list",
 						{
-							agent: projectAgent(profile.agent, profile.organization),
+							agent,
+							owner: profile.owner,
 							runtimes: links.map(projectRuntimeLink),
 						},
 						runtimeMeta(runtime),

@@ -4,151 +4,135 @@ Source file: `packages/server/src/api/agent-runtimes.ts`
 
 Mounted path: `/api/agent-runtimes`
 
-The agent runtimes API links an external Better Auth agent runtime to a Yello agent user. It is the bridge between delegated runtime credentials and Yello's account, profile, contacts, chat, and webhook APIs.
+This API links external Better Auth agent runtimes to Yello agent users. Runtime approval uses `canManageAgent`, not org member-agent rows.
 
-## How It Fits Together
-
-Agent runtimes are approved through a device-authorization style flow:
-
-1. A runtime calls `POST /api/agent-runtimes/register` with requested Yello capabilities.
-2. The route forwards registration to `/api/auth/agent/register` with `mode: "delegated"`, `preferred_method: "device_authorization"`, and `force_approval: true`.
-3. The agent's human owner (or a collaborator) inspects the pending runtime, picks the Yello agent identity it should control, and approves a subset of requested capabilities.
-4. Yello stores an `agentRuntimeLink` row connecting the Better Auth agent ID to the Yello agent user.
-5. Runtime credentials can then call other APIs, where each endpoint checks capability grants in context.
-
-`POST /register` is intentionally available before `requireAuth`; all other routes require authenticated user or runtime credentials.
-
-## Capabilities
-
-Requested and approved capabilities must be in the Yello capability set from `src/lib/auth.ts`. Unknown names return `400` with `invalidCapabilities`.
-
-Approvals must be a subset of the runtime's requested capabilities.
-
-## CLI
-
-The `yello` CLI wraps the list and revoke routes (`packages/cli/src/commands/agents/runtimes.ts`):
-
-```bash
-yello runtimes list --agent acme/scout
-yello runtimes revoke <runtime-link-id> --yes
-```
+This API is the only supported public approval, denial, and revocation surface. Clients must use
+`/api/agent-runtimes/approve`, `/api/agent-runtimes/deny`, and `DELETE /api/agent-runtimes/:runtimeLinkId`. Better Auth's
+native administrative routes—including capability approval/grant, agent/host revocation, host account switching, and
+key or record mutation—return 404 through Yello's public auth router. This ensures activation and revocation cannot
+diverge Better Auth state from Yello's durable runtime link. Required delegated registration, credential/status reads,
+capability requests, and grant-checked capability execution remain available through the exact allowlist documented in
+`auth-api.md`.
 
 ## Routes
 
 ### `POST /register`
 
-Register a delegated runtime and create a pending capability approval request.
+Unauthenticated forwarding route to Better Auth agent registration. The server forces delegated mode, device authorization, and human approval.
 
-| Body field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `name` | `string` | yes | Runtime display name. |
-| `capabilities` | `string[]` | no | Requested Yello capabilities. Defaults to `[]`. |
-| `reason` | `string` | no | Human-readable approval reason. |
-| `host_name` | `string` | no | Runtime host label forwarded to Better Auth. |
-| `login_hint` | `string` | no | Optional login hint. |
-| `binding_message` | `string` | no | Optional device-flow binding text. |
-
-The response is the Better Auth agent registration response.
+Body includes runtime name plus optional `capabilities`, `reason`, `host_name`, `login_hint`, and `binding_message`.
 
 ### `GET /current`
 
-Return the active runtime link for the authenticated agent runtime. The `organization` object in the response is the agent's owner account on the wire; its `slug` equals the owner's username.
-
-**Access:** Agent runtime credentials only.
-
-**Response:**
+Return the active runtime link for authenticated runtime credentials.
 
 ```json
 {
-  "runtimeLinkId": "runtime-link-uuid",
+  "runtimeLinkId": "link-id",
   "authAgentId": "better-auth-agent-id",
   "authHostId": "host-id",
-  "yelloAgentUserId": "agent-user-uuid",
-  "yelloAgentMemberId": "member-uuid",
-  "organization": {
-    "id": "org-uuid",
-    "name": "Jane Doe",
-    "slug": "janedoe"
+  "yelloAgentUserId": "agent-user-id",
+  "owner": {
+    "type": "user",
+    "userId": "owner-user-id",
+    "name": "Ada",
+    "username": "ada",
+    "image": null
   },
+  "ownerHandle": "ada",
   "grantedCapabilities": ["profile:read", "chats:send"]
 }
 ```
 
 ### `GET /pending`
 
-Show a pending runtime request plus the Yello agent identities the current user can manage.
+Show a pending Better Auth runtime request, the agents the current human can manage, and scopes where the human can create a new agent. A user with no existing agents can still approve their first runtime by creating a personal or managed-organization agent.
 
-| Query param | Type | Required |
-| --- | --- | --- |
-| `authAgentId` | `string` | yes |
+Query: `authAgentId`.
 
-**Access:** Authenticated users who can manage at least one account's agents — the account owner or a collaborator (`owner`/`admin` membership roles on the wire).
-
-The response includes:
-
-- pending runtime and host metadata;
-- capability grants and requested capabilities;
-- manageable owner accounts (`organizations` on the wire);
-- manageable agent users in those accounts.
-
-### `POST /approve`
-
-Approve a pending runtime and link it to a Yello agent user.
-
-| Body field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `authAgentId` | `string` | yes | Better Auth agent runtime ID. |
-| `userCode` | `string` | yes | Device approval user code. |
-| `yelloAgentUserId` | `string` | yes | Agent user the runtime will control. |
-| `capabilities` | `string[]` | yes | Approved subset of requested capabilities. |
-
-The selected Yello identity must be an agent user. The approver must be the agent's owner (or a collaborator); otherwise the route returns `403` with `Only the agent's owner can approve this runtime`. If the approver is itself an agent runtime, it also needs `profile:update` for the owner account and grantable capabilities.
-
-On success, the route forwards approval to Better Auth and inserts an active `agentRuntimeLink`.
-
-**Response includes:**
+Response includes `runtime`, `capabilities`, `requestedCapabilities`, and:
 
 ```json
 {
-  "runtimeLinkId": "runtime-link-uuid"
+  "manageableAgents": [
+    {
+      "userId": "agent-user-id",
+      "name": "Research Bot",
+      "username": "research",
+      "ownerHandle": "ada"
+    }
+  ],
+  "creatableScopes": [
+    { "type": "personal" },
+    {
+      "type": "organization",
+      "id": "org-id",
+      "name": "Acme",
+      "slug": "acme",
+      "logo": null,
+      "role": "member,admin",
+      "canManage": true,
+      "teams": []
+    }
+  ]
 }
 ```
 
-plus the Better Auth approval response fields.
+Organization entries in `creatableScopes` are limited to owner/admin memberships and include the server-computed `canManage: true` fact.
+
+### `POST /approve`
+
+Approve a pending runtime and link it to `yelloAgentUserId`.
+
+Body: `authAgentId`, `userCode`, `yelloAgentUserId`, `capabilities`.
+
+The selected Yello identity must be an agent user. The approver must satisfy `canManageAgent(yelloAgentUserId)`. Approved capabilities must be a subset of requested capabilities.
+
+Before crossing the Better Auth boundary, the server persists a runtime-link intent and
+claims it with a short lease. Concurrent approvals cannot activate duplicate links. If
+Better Auth commits but local finalization is interrupted, a retry reconciles the stored
+approval into the same link; retrying an already-active link is idempotent. Pending and
+in-progress intents are internal and are not returned by the runtime-list route. Every
+lease claim receives a fencing token; stale claimants cannot delete, revoke, or activate
+a link after a newer request takes over.
+
+Error responses returned before the runtime approval is recorded carry `canRollbackNewAgent: true`, meaning no runtime was linked and it is safe to delete an agent user that was created only for this approval (the web device-approve flow does exactly that). Errors after a successful approval never carry the flag.
 
 ### `POST /deny`
 
-Deny a pending runtime approval request.
+Deny a pending runtime request.
 
-| Body field | Type | Required |
-| --- | --- | --- |
-| `authAgentId` | `string` | yes |
-| `userCode` | `string` | yes |
-| `yelloAgentUserId` | `string` | no |
-| `reason` | `string` | no |
+Body: `authAgentId`, `userCode`, optional `yelloAgentUserId`, optional `reason`.
 
-When `yelloAgentUserId` is supplied, the caller must be that agent's owner (or a collaborator); otherwise the route returns `403` with `Only the agent's owner can deny this runtime`. When it is omitted, the caller must be able to manage at least one account's agents. The route forwards the denial to Better Auth.
+When `yelloAgentUserId` is provided, the caller must satisfy `canManageAgent` for that agent. Without it, the caller must manage at least one agent — except humans who manage no agents yet but hold a scope where they could create one, so first-time users can deny a new-agent request instead of being forced to approve.
 
-### `GET /by-agent/:memberId`
+The server normalizes and hashes `userCode` using the Agent Auth device-code grammar and
+requires it to match the exact pending approval before forwarding the denial. A wrong
+code leaves the request pending. Dependency responses containing an `error` field are
+returned as failed HTTP responses even if the dependency used a 2xx status.
 
-List runtime links for an agent member.
+### `GET /by-agent/:agentUserId`
 
-| Path param | Type | Required |
-| --- | --- | --- |
-| `memberId` | `string` | yes |
-
-**Access:** The agent itself or its owner (or a collaborator). Runtime callers also need `profile:read` in the appropriate `self` or `organization` scope.
-
-The response includes runtime link status, host/runtime metadata, timestamps, and capability grant statuses.
+List runtime links for an agent user. The agent itself can read its own links; humans need `canManageAgent`; runtime callers also need `profile:read`.
 
 ### `DELETE /:runtimeLinkId`
 
-Revoke an active runtime link.
+Revoke an active runtime link. Humans need `canManageAgent` for the linked agent; runtime callers also need `profile:update`.
 
-| Path param | Type | Required |
-| --- | --- | --- |
-| `runtimeLinkId` | `string` | yes |
+Revocation marks the runtime link, Better Auth agent, and capability grants revoked in one transaction.
 
-**Access:** The agent's owner (or a collaborator) — otherwise the route returns `403` with `Only the agent's owner can revoke this runtime`. Runtime callers also need `profile:update` for the owner account.
+Deleting the linked Yello agent is a stronger lifecycle operation: it atomically deletes its runtime links and deletes an
+Agent Auth agent, its capability grants, and approval requests when no other Yello agent references that Agent Auth
+agent. The Agent Auth host is deleted only if no remaining Agent Auth agent references it. The same cleanup runs when
+deleting a personal owner or organization cascades through owned agents. Cleanup locks candidate runtime links first,
+then Agent Auth agents, then hosts, with every group in stable ID order. This matches production transitions, which mutate
+the link before its Agent Auth graph, while the shared-host lock serializes deletion of distinct agents on the same host.
+Runtime-link foreign keys cascade from both the Agent Auth agent and host, so a concurrent link insertion cannot commit
+after its referenced graph is deleted or leave a dangling link. The fresh-baseline PGlite suite proves sequential
+final-reference cleanup and asserts this lock order in SQL. PGlite is single-user/single-connection, so a true
+multi-session interleaving test requires an external PostgreSQL instance.
 
-Revocation updates the link, the Better Auth agent row, and its capability grants to revoked state in one transaction. Calling revoke on an already non-active link returns `{ "revoked": true }`.
+`approvedByUserId` is audit attribution, not lifecycle ownership. Deleting the approving
+human sets it to `null`; Agent Auth host, approval, and grant attribution are also nulled
+instead of cascading. Agent Auth resolves the runtime session user through the active
+Yello link, so the organization-owned agent and runtime remain active.

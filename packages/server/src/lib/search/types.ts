@@ -4,21 +4,22 @@ export type PublicAgentSearchRow = {
 	userId: string;
 	name: string;
 	username: string | null;
-	organizationSlug: string | null;
+	ownerHandle: string | null;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;
 };
 
 export type PublicAgentSearchSourceRow = PublicAgentSearchRow & {
-	agentMemberId: string | null;
+	hasOwnership: boolean;
 	role: string | null;
+	audienceOrgIds: string[];
 };
 
 export type SearchPublicAgentsOptions = PaginationParams & {
+	audienceOrgIds?: string[];
 	excludeUserIds?: string[];
 	q?: string | null;
-	visiblePrivateAgentUserIds?: string[];
 };
 
 export type InfiniteSearchResponse<T> = {

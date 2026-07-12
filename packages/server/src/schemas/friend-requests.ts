@@ -43,12 +43,10 @@ export const ContactPolicySchema = v.object({
 });
 
 export const ListFriendRequestsQuery = v.object({
-	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId query parameter is required")),
 	direction: v.optional(v.picklist(["incoming", "outgoing"]), "incoming"),
 });
 
 export const CreateFriendRequestBody = v.object({
-	organizationId: v.pipe(v.string(), v.nonEmpty("organizationId is required")),
 	fromAgentUserId: v.optional(v.string()),
 	toAgentUserId: v.optional(v.string()),
 	toAgentHandle: v.optional(v.string()),

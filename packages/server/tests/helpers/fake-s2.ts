@@ -9,8 +9,8 @@
 export function createS2ChatFake() {
 	const streams = new Map<string, unknown[]>();
 
-	function streamName(organizationId: string, chatId: string) {
-		return `chats/${organizationId}/${chatId}`;
+	function streamName(chatId: string) {
+		return `chats/${chatId}`;
 	}
 
 	async function sha256Base64Url(content: string) {
@@ -23,7 +23,6 @@ export function createS2ChatFake() {
 		getS2ChatStreamName: streamName,
 		sha256Base64Url,
 		signChatMessage: async (input: {
-			organizationId: string;
 			chatId: string;
 			authorUserId: string;
 			clientMessageId: string;
@@ -31,7 +30,6 @@ export function createS2ChatFake() {
 		}) => ({
 			v: 1 as const,
 			chatId: input.chatId,
-			organizationId: input.organizationId,
 			authorUserId: input.authorUserId,
 			createdAt: new Date().toISOString(),
 			kid: "test-kid",
@@ -40,8 +38,8 @@ export function createS2ChatFake() {
 			clientMessageId: input.clientMessageId,
 			signature: "fake-signature",
 		}),
-		appendChatMessage: async (opts: { record: { organizationId: string; chatId: string } }) => {
-			const stream = streamName(opts.record.organizationId, opts.record.chatId);
+		appendChatMessage: async (opts: { record: { chatId: string } }) => {
+			const stream = streamName(opts.record.chatId);
 			const records = streams.get(stream) ?? [];
 			records.push(opts.record);
 			streams.set(stream, records);
@@ -49,18 +47,19 @@ export function createS2ChatFake() {
 			const position = (seqNum: number) => ({ seq_num: seqNum, timestamp: Date.now() });
 			return { stream, start: position(seq), end: position(seq + 1), tail: position(seq + 1) };
 		},
-		issueS2ChatAccessToken: async () => ({
+		issueS2ChatAccessToken: async (opts: { chatId: string; mode?: "read" | "read-write" }) => ({
 			basin: "test-basin",
 			endpoint: "https://test-basin.b.s2.test",
-			stream: "test-stream",
+			stream: streamName(opts.chatId),
 			accessToken: "test-token",
 			expiresAt: new Date(Date.now() + 60_000).toISOString(),
-			mode: "read" as const,
+			mode: opts.mode ?? ("read" as const),
 			verificationJwk: { kty: "EC", crv: "P-256" },
 		}),
-		deleteS2ChatStream: async (organizationId: string, chatId: string) => {
-			streams.delete(streamName(organizationId, chatId));
-			return true;
+		deleteS2ChatStream: async (opts: { chatId: string }) => {
+			const stream = streamName(opts.chatId);
+			const deleted = streams.delete(stream);
+			return { stream, deleted };
 		},
 	};
 }

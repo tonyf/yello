@@ -1,6 +1,7 @@
 import { aliasedTable, and, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { getAgentOwnerAccessForTargets, listManagedAgentUserIds } from "@/lib/agent-ownership";
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
@@ -11,12 +12,23 @@ import {
 
 const userB = aliasedTable(schema.user, "user_b");
 
-export function isOrgInspector(role: string) {
-	return role === "owner" || role === "admin";
-}
-
 export function isChatParticipant(chat: { userAId: string; userBId: string }, userId: string) {
 	return chat.userAId === userId || chat.userBId === userId;
+}
+
+export async function canAccessChat(
+	caller: { id: string; role?: string | null },
+	chat: { userAId: string; userBId: string },
+	opts: { agentSession?: unknown } = {},
+) {
+	if (isChatParticipant(chat, caller.id)) {
+		return true;
+	}
+	if (opts.agentSession || caller.role === "agent") {
+		return false;
+	}
+	const { manageable } = await getAgentOwnerAccessForTargets(caller.id, [chat.userAId, chat.userBId]);
+	return manageable.has(chat.userAId) || manageable.has(chat.userBId);
 }
 
 export function capabilityError(capability: string) {
@@ -35,38 +47,77 @@ export async function getOrgMembership(userId: string, organizationId: string) {
 	return membership ?? null;
 }
 
-export async function getChatCommunicationScope(chat: { organizationId: string; userAId: string; userBId: string }) {
-	const memberships = await db
-		.select({ userId: schema.member.userId })
-		.from(schema.member)
-		.where(
-			and(
-				eq(schema.member.organizationId, chat.organizationId),
-				or(eq(schema.member.userId, chat.userAId), eq(schema.member.userId, chat.userBId)),
-			),
-		);
+async function getParticipantScopeKeys(userId: string) {
+	const scopes = new Set<string>();
+	const [user] = await db
+		.select({ role: schema.user.role })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId))
+		.limit(1);
 
-	return memberships.length === 2 ? "organization" : "contacts";
+	if (user?.role !== "agent") {
+		scopes.add(`user:${userId}`);
+		const memberships = await db
+			.select({ organizationId: schema.member.organizationId, role: schema.member.role })
+			.from(schema.member)
+			.where(eq(schema.member.userId, userId));
+		for (const membership of memberships) {
+			scopes.add(`org:${membership.organizationId}`);
+		}
+	}
+
+	const [ownership] = await db
+		.select({
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+		})
+		.from(schema.agentOwnership)
+		.where(eq(schema.agentOwnership.agentUserId, userId))
+		.limit(1);
+
+	if (ownership?.ownerType === "user" && ownership.ownerUserId) {
+		scopes.add(`user:${ownership.ownerUserId}`);
+	}
+	if (ownership?.ownerType === "organization" && ownership.ownerOrgId) {
+		scopes.add(`org:${ownership.ownerOrgId}`);
+	}
+
+	return scopes;
+}
+
+export async function usersShareOwnerScope(userAId: string, userBId: string) {
+	const [userAScopes, userBScopes] = await Promise.all([
+		getParticipantScopeKeys(userAId),
+		getParticipantScopeKeys(userBId),
+	]);
+	for (const scope of userAScopes) {
+		if (userBScopes.has(scope)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+export async function getChatCommunicationScope(chat: { userAId: string; userBId: string }) {
+	return (await usersShareOwnerScope(chat.userAId, chat.userBId)) ? "internal" : "contacts";
 }
 
 export async function getAgentChatCommunicationScope(
 	agentSession: unknown,
-	chat: { organizationId: string; userAId: string; userBId: string },
+	chat: { userAId: string; userBId: string },
 ) {
 	return agentSession ? getChatCommunicationScope(chat) : undefined;
 }
 
-export async function usersAreContacts(organizationId: string, userAId: string, userBId: string) {
+export async function usersAreContacts(userAId: string, userBId: string) {
 	const [contact] = await db
 		.select({ id: schema.agentContact.id })
 		.from(schema.agentContact)
 		.where(
-			and(
-				eq(schema.agentContact.organizationId, organizationId),
-				or(
-					and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
-					and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
-				),
+			or(
+				and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
+				and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
 			),
 		)
 		.limit(1);
@@ -74,45 +125,25 @@ export async function usersAreContacts(organizationId: string, userAId: string, 
 	return !!contact;
 }
 
-export async function getDirectionalContactPolicy(organizationId: string, agentUserId: string, contactUserId: string) {
+export async function getDirectionalContactPolicy(agentUserId: string, contactUserId: string) {
 	const [contact] = await db
 		.select({ policy: schema.agentContact.policy })
 		.from(schema.agentContact)
 		.where(
-			and(
-				eq(schema.agentContact.organizationId, organizationId),
-				eq(schema.agentContact.agentUserId, agentUserId),
-				eq(schema.agentContact.contactUserId, contactUserId),
-			),
+			and(eq(schema.agentContact.agentUserId, agentUserId), eq(schema.agentContact.contactUserId, contactUserId)),
 		)
 		.limit(1);
 
 	return contact ? parseContactPolicy(contact.policy) : null;
 }
 
-export async function getAgentOrganizationId(agentUserId: string) {
-	const [membership] = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, agentUserId), eq(schema.member.role, "agent")))
-		.limit(1);
-
-	return membership?.organizationId ?? null;
-}
-
 export async function prepareOutboundMessage(input: {
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	recipientUserId: string;
 	content: string;
 }) {
-	const senderOrganizationId = (await getAgentOrganizationId(input.authorUserId)) ?? input.organizationId;
-	const contactPolicy = await getDirectionalContactPolicy(
-		senderOrganizationId,
-		input.authorUserId,
-		input.recipientUserId,
-	);
+	const contactPolicy = await getDirectionalContactPolicy(input.authorUserId, input.recipientUserId);
 	const chatPolicy = await getChatPolicy(input.chatId, input.authorUserId);
 
 	const { sanitizedContent, pendingReveals } = await applyOutboundConversationPolicy(input.content, {
@@ -120,7 +151,6 @@ export async function prepareOutboundMessage(input: {
 		chatPolicy,
 		sendContext: {
 			chatId: input.chatId,
-			organizationId: senderOrganizationId,
 			agentUserId: input.authorUserId,
 			contactUserId: input.recipientUserId,
 			requestedByUserId: input.authorUserId,
@@ -166,7 +196,6 @@ export async function getChatDetail(chatId: string) {
 	const [row] = await db
 		.select({
 			id: schema.chat.id,
-			organizationId: schema.chat.organizationId,
 			userAId: schema.chat.userAId,
 			userBId: schema.chat.userBId,
 			createdAt: schema.chat.createdAt,
@@ -184,4 +213,11 @@ export async function getChatDetail(chatId: string) {
 		.limit(1);
 
 	return row ?? null;
+}
+
+export async function getAccessibleChatParticipantIds(caller: { id: string; role?: string | null }) {
+	if (caller.role === "agent") {
+		return [caller.id];
+	}
+	return Array.from(new Set([caller.id, ...(await listManagedAgentUserIds(caller.id))]));
 }

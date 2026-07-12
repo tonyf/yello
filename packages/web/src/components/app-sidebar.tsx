@@ -24,9 +24,16 @@ const navItems = [
 	{ title: "Billing", to: "/dashboard/billing" as const, icon: CreditCardIcon },
 ];
 
-function AccountHeader() {
-	const { data: activeOrg } = authClient.useActiveOrganization();
-
+function AccountHeader({
+	user,
+}: {
+	user:
+		| {
+				name?: string | null;
+				username?: string | null;
+		  }
+		| undefined;
+}) {
 	return (
 		<SidebarMenu>
 			<SidebarMenuItem>
@@ -36,9 +43,9 @@ function AccountHeader() {
 							Y
 						</div>
 						<div className="grid flex-1 text-left text-sm leading-tight">
-							<span className="truncate font-medium">Yello</span>
+							<span className="truncate font-medium">{user?.name || "Yello"}</span>
 							<span className="truncate text-xs text-muted-foreground">
-								{activeOrg?.slug ? `@${activeOrg.slug}` : ""}
+								{user?.username ? `@${user.username}` : ""}
 							</span>
 						</div>
 					</div>
@@ -57,7 +64,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	return (
 		<Sidebar collapsible="icon" {...props}>
 			<SidebarHeader>
-				<AccountHeader />
+				<AccountHeader user={user as { name?: string | null; username?: string | null } | undefined} />
 			</SidebarHeader>
 
 			<SidebarContent>

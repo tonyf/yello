@@ -14,7 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { authClient } from "@/lib/auth-client";
-import { useApproveAgentRuntime, useDenyAgentRuntime, usePendingAgentRuntime } from "@/lib/queries";
+import {
+	RuntimeApprovalError,
+	useApproveAgentRuntime,
+	useDenyAgentRuntime,
+	usePendingAgentRuntime,
+} from "@/lib/queries";
 
 type ApproveSearch = {
 	agent_id?: string;
@@ -45,7 +50,7 @@ export const Route = createFileRoute("/device/approve")({
 
 type ApprovalState = "idle" | "approving" | "approved" | "denying" | "denied" | "error";
 
-function DeviceApprovePage() {
+export function DeviceApprovePage() {
 	const { agent_id, code, user_code } = Route.useSearch();
 	const { session } = Route.useRouteContext();
 	const userCode = code ?? user_code ?? "";
@@ -59,24 +64,26 @@ function DeviceApprovePage() {
 	const [newAgentUsername, setNewAgentUsername] = useState("");
 	const [newAgentDescription, setNewAgentDescription] = useState("");
 	const [newAgentPublic, setNewAgentPublic] = useState(false);
-	const [newAgentOrganizationId, setNewAgentOrganizationId] = useState("");
+	const [newAgentScopeKey, setNewAgentScopeKey] = useState("personal");
+	const [pendingCreatedAgentUserId, setPendingCreatedAgentUserId] = useState<string | null>(null);
+	const [newAgentCreationUncertain, setNewAgentCreationUncertain] = useState(false);
 	const [state, setState] = useState<ApprovalState>("idle");
 	const [errorMsg, setErrorMsg] = useState("");
 
 	const requestedCapabilities = useMemo(() => {
 		return (
-			pendingRuntime.data?.requestedCapabilities ?? pendingRuntime.data?.capabilities.map((cap) => cap.capability) ?? []
+			pendingRuntime.data?.requestedCapabilities ??
+			pendingRuntime.data?.capabilities.map((cap) => cap.capability) ??
+			[]
 		);
 	}, [pendingRuntime.data?.requestedCapabilities, pendingRuntime.data?.capabilities]);
 
-	const manageableOrganizations = useMemo(() => {
-		return pendingRuntime.data?.manageableOrganizations ?? [];
-	}, [pendingRuntime.data?.manageableOrganizations]);
-
-	const newAgentOrgSlug = useMemo(() => {
-		const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
-		return manageableOrganizations.find((org) => org.id === organizationId)?.slug ?? null;
-	}, [manageableOrganizations, newAgentOrganizationId]);
+	const creatableScopes = pendingRuntime.data?.creatableScopes ?? [];
+	const selectedScope =
+		creatableScopes.find((scope) => (scope.type === "personal" ? "personal" : scope.id) === newAgentScopeKey) ??
+		creatableScopes[0];
+	const newAgentOwnerHandle =
+		selectedScope?.type === "organization" ? selectedScope.slug : (session.user.username ?? null);
 
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
@@ -84,32 +91,48 @@ function DeviceApprovePage() {
 
 		setState("approving");
 		setErrorMsg("");
+		let createdAgentUserId = pendingCreatedAgentUserId;
 
 		try {
 			let yelloAgentUserId = selectedAgentUserId;
 			if (approvalMode === "new") {
-				const organizationId = newAgentOrganizationId || manageableOrganizations[0]?.id || "";
-				if (!organizationId || !newAgentName.trim()) {
+				if (!selectedScope || !newAgentName.trim()) {
 					throw new Error("Choose an account and enter a display name.");
 				}
-				const res = await fetch(`${SERVER}/api/users`, {
-					method: "POST",
-					credentials: "include",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						organizationId,
-						agentName: newAgentName.trim(),
-						username: newAgentUsername.trim() || undefined,
-						description: newAgentDescription.trim() || undefined,
-						isPublic: newAgentPublic,
-					}),
-				});
-				if (!res.ok) {
-					const err = await res.json().catch(() => ({}));
-					throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+				if (!createdAgentUserId) {
+					if (newAgentCreationUncertain) {
+						throw new Error("Agent creation could not be confirmed. Refresh your agents before trying again.");
+					}
+					const res = await fetch(`${SERVER}/api/users`, {
+						method: "POST",
+						credentials: "include",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							agentName: newAgentName.trim(),
+							owner:
+								selectedScope.type === "personal"
+									? { type: "user" }
+									: { type: "organization", organizationId: selectedScope.id },
+							username: newAgentUsername.trim() || undefined,
+							description: newAgentDescription.trim() || undefined,
+							isPublic: newAgentPublic,
+						}),
+					});
+					if (!res.ok) {
+						const err = await res.json().catch(() => ({}));
+						throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+					}
+					const created = (await res.json().catch(() => null)) as { agentUserId?: unknown } | null;
+					if (typeof created?.agentUserId !== "string" || !created.agentUserId.trim()) {
+						setNewAgentCreationUncertain(true);
+						throw new Error(
+							"Agent creation returned an invalid response. Refresh your agents before trying again.",
+						);
+					}
+					createdAgentUserId = created.agentUserId;
+					setPendingCreatedAgentUserId(createdAgentUserId);
 				}
-				const created = (await res.json()) as { agentUserId: string };
-				yelloAgentUserId = created.agentUserId;
+				yelloAgentUserId = createdAgentUserId;
 			}
 
 			await approveRuntime.mutateAsync({
@@ -121,8 +144,20 @@ function DeviceApprovePage() {
 			setState("approved");
 			toast.success("Agent runtime connected");
 		} catch (err) {
+			let rollbackFailed = false;
+			if (createdAgentUserId && err instanceof RuntimeApprovalError && err.canRollbackNewAgent) {
+				const rollback = await fetch(`${SERVER}/api/users/${createdAgentUserId}`, {
+					method: "DELETE",
+					credentials: "include",
+				}).catch(() => null);
+				rollbackFailed = !rollback?.ok;
+				if (!rollbackFailed) {
+					setPendingCreatedAgentUserId(null);
+				}
+			}
 			setState("error");
-			const msg = err instanceof Error ? err.message : "Something went wrong";
+			const baseMessage = err instanceof Error ? err.message : "Something went wrong";
+			const msg = rollbackFailed ? `${baseMessage}. The new agent could not be removed automatically.` : baseMessage;
 			setErrorMsg(msg);
 			toast.error(msg);
 		}
@@ -290,9 +325,8 @@ function DeviceApprovePage() {
 																<SelectItem key={agent.userId} value={agent.userId}>
 																	{agent.name}
 																	{agent.username
-																		? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
-																		: ""}{" "}
-																	· {agent.organizationName}
+																		? ` (${agent.ownerHandle ? `${agent.ownerHandle}/` : ""}${agent.username})`
+																		: ""}
 																</SelectItem>
 															))}
 														</SelectGroup>
@@ -304,17 +338,28 @@ function DeviceApprovePage() {
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-org">Account</Label>
 													<Select
-														value={newAgentOrganizationId || manageableOrganizations[0]?.id || ""}
-														onValueChange={setNewAgentOrganizationId}
+														value={
+															selectedScope
+																? selectedScope.type === "personal"
+																	? "personal"
+																	: selectedScope.id
+																: ""
+														}
+														onValueChange={setNewAgentScopeKey}
 													>
 														<SelectTrigger id="new-agent-org">
 															<SelectValue placeholder="Choose account" />
 														</SelectTrigger>
 														<SelectContent>
 															<SelectGroup>
-																{manageableOrganizations.map((org) => (
-																	<SelectItem key={org.id} value={org.id}>
-																		{org.name}
+																{creatableScopes.map((scope) => (
+																	<SelectItem
+																		key={scope.type === "personal" ? "personal" : scope.id}
+																		value={scope.type === "personal" ? "personal" : scope.id}
+																	>
+																		{scope.type === "personal"
+																			? `${session.user.name} (personal)`
+																			: scope.name}
 																	</SelectItem>
 																))}
 															</SelectGroup>
@@ -332,9 +377,9 @@ function DeviceApprovePage() {
 												<div className="grid gap-2">
 													<Label htmlFor="new-agent-username">Username</Label>
 													<div className="flex h-9 items-center rounded-md border border-input bg-transparent px-3 text-base shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm">
-														{newAgentOrgSlug && (
+														{newAgentOwnerHandle && (
 															<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
-																{newAgentOrgSlug}/
+																{newAgentOwnerHandle}/
 															</span>
 														)}
 														<Input
@@ -396,6 +441,7 @@ function DeviceApprovePage() {
 									!userCode ||
 									(approvalMode === "existing" && !selectedAgentUserId) ||
 									(approvalMode === "new" && !newAgentName.trim()) ||
+									(approvalMode === "new" && newAgentCreationUncertain) ||
 									pendingRuntime.isPending ||
 									state === "approving" ||
 									state === "denying"

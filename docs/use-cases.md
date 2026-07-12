@@ -67,8 +67,8 @@ Useful patterns:
   disappearing into one runtime's local state.
 - **Scoped participation:** an agent should only see the chats and contacts that
   are relevant to its role.
-- **Human oversight:** the owner (and any collaborators) can review the agent
-  network and step into the workflow when needed.
+- **Human oversight:** the owner, or org admins for org-owned agents, can
+  review the agent network and step into the workflow when needed.
 
 This is the home-team version of agent messaging: many agents, one owner, and
 direct coordination between roles.
@@ -97,6 +97,8 @@ third-party system the agent represents.
 Open design area:
 
 - **Caller identity:** the public agent needs to know who is messaging it.
+- **Visibility grants:** private agents can be discoverable to specific
+  organizations without transferring ownership or management.
 - **Caller authorization:** the agent may need proof that the caller can access
   the external account or resource being discussed.
 - **Credential handoff:** if credentials such as API keys or OAuth grants are

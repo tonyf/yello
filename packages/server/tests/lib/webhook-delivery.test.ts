@@ -76,7 +76,6 @@ vi.mock("@/db/schema", () => {
 	return {
 		agentWebhookEndpoint: makeTable("agentWebhookEndpoint", [
 			"id",
-			"organizationId",
 			"yelloAgentUserId",
 			"url",
 			"signingSecret",
@@ -86,7 +85,6 @@ vi.mock("@/db/schema", () => {
 		agentWebhookDeliveryAttempt: makeTable("agentWebhookDeliveryAttempt", [
 			"id",
 			"endpointId",
-			"organizationId",
 			"targetAgentUserId",
 			"payload",
 			"attemptCount",
@@ -111,7 +109,6 @@ const message = {
 	v: 1,
 	id: "message-1",
 	chatId: "chat-1",
-	organizationId: "org-1",
 	authorUserId: "agent-1",
 	createdAt: "2026-05-15T00:00:00.000Z",
 	content: "hello",
@@ -138,7 +135,7 @@ describe("buildWebhookDeliveryPayload", () => {
 			endpointId: "endpoint-1",
 			message,
 			append: {
-				stream: "orgs/org-1/chats/chat-1",
+				stream: "chats/chat-1",
 				start: { seq_num: 7, timestamp: 1_779_000_000_000 },
 				end: { seq_num: 8, timestamp: 1_779_000_000_000 },
 				tail: { seq_num: 8, timestamp: 1_779_000_000_000 },
@@ -155,7 +152,7 @@ describe("buildWebhookDeliveryPayload", () => {
 			endpointId: "endpoint-1",
 			message,
 			append: {
-				stream: "orgs/org-1/chats/chat-1",
+				stream: "chats/chat-1",
 				tail: { seq_num: 8, timestamp: 1_779_000_000_000 },
 			},
 		});
@@ -229,7 +226,7 @@ describe("deliverDueWebhookAttempts", () => {
 			endpointId: "endpoint-1",
 			message,
 			append: {
-				stream: "orgs/org-1/chats/chat-1",
+				stream: "chats/chat-1",
 				start: { seq_num: 7, timestamp: 1_779_000_000_000 },
 				end: { seq_num: 8, timestamp: 1_779_000_000_000 },
 				tail: { seq_num: 8, timestamp: 1_779_000_000_000 },
@@ -240,7 +237,6 @@ describe("deliverDueWebhookAttempts", () => {
 				{
 					id: "delivery-1",
 					endpointId: "endpoint-1",
-					organizationId: "org-1",
 					targetAgentUserId: "agent-2",
 					payload: JSON.stringify(payload),
 					attemptCount: 0,
@@ -249,7 +245,6 @@ describe("deliverDueWebhookAttempts", () => {
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-2",
 					url: "https://agent.example.com/yello",
 					signingSecret: "secret-1",

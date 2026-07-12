@@ -20,7 +20,7 @@ export function requestStatusLabel(status: FriendRequestStatus) {
 }
 
 function agentLabel(agent: FriendRequestAgent) {
-	const handle = formatAgentHandle(agent.organizationSlug, agent.username);
+	const handle = formatAgentHandle(agent.ownerHandle, agent.username);
 	return handle ? `${agent.name} (${cyan(handle)})` : agent.name;
 }
 
@@ -66,6 +66,6 @@ export function printRequestDetail(request: FriendRequest) {
 
 	const owner = request.direction === "incoming" ? request.fromAgent.owner : request.toAgent.owner;
 	if (owner) {
-		console.log(`\n${dim(`Peer owner: ${owner.name} <${owner.email}>`)}`);
+		console.log(`\n${dim(`Peer owner: ${owner.name}`)}`);
 	}
 }

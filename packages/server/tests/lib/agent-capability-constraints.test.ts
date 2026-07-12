@@ -43,14 +43,14 @@ describe("capabilityGrantMatchesContext", () => {
 
 	test("enforces self and named scopes", () => {
 		const selfOnly = grant({ constraints: { scope: "self" } });
-		const orgOnly = grant({ constraints: { scope: "organization" } });
-		const scoped = grant({ constraints: { scope: ["organization", "contacts"] } });
+		const ownerOnly = grant({ constraints: { scope: "owner" } });
+		const scoped = grant({ constraints: { scope: ["owner", "contacts"] } });
 
 		expect(capabilityGrantMatchesContext(selfOnly, { agentUserId: "agent-1", targetUserId: "agent-1" })).toBe(true);
 		expect(capabilityGrantMatchesContext(selfOnly, { isSelf: true })).toBe(true);
 		expect(capabilityGrantMatchesContext(selfOnly, { agentUserId: "agent-1", targetUserId: "agent-2" })).toBe(false);
-		expect(capabilityGrantMatchesContext(orgOnly, { scope: "organization" })).toBe(true);
-		expect(capabilityGrantMatchesContext(orgOnly, { scope: "contacts" })).toBe(false);
+		expect(capabilityGrantMatchesContext(ownerOnly, { scope: "owner" })).toBe(true);
+		expect(capabilityGrantMatchesContext(ownerOnly, { scope: "contacts" })).toBe(false);
 		expect(capabilityGrantMatchesContext(scoped, { scope: "contacts" })).toBe(true);
 		expect(capabilityGrantMatchesContext(scoped, { scope: "self" })).toBe(false);
 		expect(capabilityGrantMatchesContext(scoped)).toBe(false);
@@ -58,12 +58,39 @@ describe("capabilityGrantMatchesContext", () => {
 
 	test("enforces communicationScope", () => {
 		const contactsOnly = grant({ constraints: { communicationScope: "contacts" } });
-		const constrained = grant({ constraints: { communicationScope: ["organization", "contacts"] } });
+		const constrained = grant({ constraints: { communicationScope: ["internal", "contacts"] } });
 
 		expect(capabilityGrantMatchesContext(contactsOnly, { communicationScope: "contacts" })).toBe(true);
-		expect(capabilityGrantMatchesContext(contactsOnly, { communicationScope: "organization" })).toBe(false);
-		expect(capabilityGrantMatchesContext(constrained, { communicationScope: "organization" })).toBe(true);
+		expect(capabilityGrantMatchesContext(contactsOnly, { communicationScope: "internal" })).toBe(false);
+		expect(capabilityGrantMatchesContext(constrained, { communicationScope: "internal" })).toBe(true);
 		expect(capabilityGrantMatchesContext(contactsOnly)).toBe(false);
+	});
+
+	test("combines self and communication constraints for permission requests", () => {
+		const selfContacts = grant({ constraints: { scope: "self", communicationScope: "contacts" } });
+
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "self",
+				agentUserId: "agent-1",
+				targetUserId: "agent-1",
+				isSelf: true,
+				communicationScope: "contacts",
+			}),
+		).toBe(true);
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "self",
+				isSelf: true,
+				communicationScope: "internal",
+			}),
+		).toBe(false);
+		expect(
+			capabilityGrantMatchesContext(selfContacts, {
+				scope: "owner",
+				communicationScope: "contacts",
+			}),
+		).toBe(false);
 	});
 
 	test("enforces grantableCapabilities as a subset", () => {

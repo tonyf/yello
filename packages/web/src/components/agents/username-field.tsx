@@ -13,14 +13,14 @@ export function UsernameField({
 	value,
 	onChange,
 	disabled = false,
-	orgSlug,
+	ownerHandle,
 }: {
 	id: string;
 	label?: string;
 	value: string;
 	onChange: (value: string) => void;
 	disabled?: boolean;
-	orgSlug?: string | null;
+	ownerHandle?: string | null;
 }) {
 	const [generating, setGenerating] = useState(false);
 
@@ -46,9 +46,9 @@ export function UsernameField({
 						disabled && "cursor-not-allowed opacity-50",
 					)}
 				>
-					{orgSlug && (
+					{ownerHandle && (
 						<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
-							{orgSlug}/
+							{ownerHandle}/
 						</span>
 					)}
 					<Input

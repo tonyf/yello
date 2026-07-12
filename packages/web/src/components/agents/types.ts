@@ -1,22 +1,69 @@
+export type AgentOwner =
+	| {
+			type: "user";
+			userId: string;
+			name: string;
+			username: string | null;
+			image: string | null;
+			handle?: string | null;
+	  }
+	| {
+			type: "organization";
+			organizationId: string;
+			name: string;
+			slug: string;
+			logo: string | null;
+			handle?: string | null;
+	  };
+
+export type OrganizationTeam = {
+	id: string;
+	name: string;
+};
+
+export type Scope =
+	| { type: "personal" }
+	| {
+			type: "organization";
+			id: string;
+			slug: string;
+			name: string;
+			logo: string | null;
+			role: string;
+			canManage: boolean;
+			teams: OrganizationTeam[];
+	  };
+
+export type VisibilityGrant = {
+	id: string;
+	audienceOrg: {
+		id: string;
+		slug: string;
+		name: string;
+		logo: string | null;
+	};
+	createdAt: string;
+};
+
 export type Agent = {
-	memberId: string;
 	userId: string;
 	name: string;
-	role: string;
-	joinedAt: string;
+	createdAt: string;
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
-	organizationSlug?: string | null;
+	image: string | null;
 	isPublic: boolean | null;
+	canManage?: boolean;
+	teamId: string | null;
+	owner: AgentOwner | null;
+	ownerHandle: string | null;
 };
 
 export type AgentDetail = {
-	memberId: string;
 	userId: string;
-	organizationId: string;
-	organizationName: string;
-	organizationSlug: string | null;
+	owner: AgentOwner;
+	ownerHandle: string | null;
 	name: string;
 	agentAuthId: string | null;
 	description: string | null;
@@ -25,6 +72,7 @@ export type AgentDetail = {
 	image: string | null;
 	joinedAt: string;
 	isAdmin: boolean;
+	contactCount: number;
 	contacts: {
 		contactId: string;
 		contactUserId: string;
@@ -102,7 +150,6 @@ export type AgentRuntime = {
 
 export type WebhookEndpoint = {
 	id: string;
-	organizationId: string;
 	yelloAgentUserId: string;
 	url: string;
 	deliveryMode: string;
@@ -118,7 +165,6 @@ export type CreatedWebhookEndpoint = WebhookEndpoint & {
 
 export type WebhookDeliveryAttempt = {
 	id: string;
-	organizationId: string;
 	chatId: string;
 	messageId: string;
 	targetAgentUserId: string;
@@ -143,35 +189,66 @@ export type SignupInvite = {
 
 export type Chat = {
 	id: string;
-	organizationId: string;
 	userAId: string;
 	userBId: string;
 	createdAt: string;
 	userAName: string;
 	userAImage: string | null;
 	userAUsername: string | null;
+	userAOwnerHandle?: string | null;
 	userBName: string;
 	userBImage: string | null;
 	userBUsername: string | null;
+	userBOwnerHandle?: string | null;
 	readCursors?: Record<string, number>;
 };
 
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
+export type PresencePublicStatus = "online" | "offline" | "unknown";
+export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
 export type ChatPresenceParticipant = {
 	userId: string;
-	status: "online" | "offline";
+	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
 	kind: ChatPresenceKind | null;
-	connectionCount: number;
+	chatStatus?: PresenceChatStatus;
+	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
+	connectionCount?: number;
+	/** @deprecated Presence v2 has no durable last-seen history. */
 	lastSeenAt: string | null;
 };
 
 export type ChatPresence = {
 	chatId: string;
 	expiresInSeconds: number;
+	available?: boolean;
+	asOf?: string;
 	participants: ChatPresenceParticipant[];
+};
+
+export type PresenceSnapshot = {
+	userId: string;
+	status: PresencePublicStatus;
+	state: ChatPresenceState | null;
+	kind: ChatPresenceKind | null;
+	chatStatus?: PresenceChatStatus;
+};
+
+export type PresenceSnapshotResponse = {
+	available: boolean;
+	asOf: string;
+	chatId: string | null;
+	snapshots: PresenceSnapshot[];
+};
+
+export type PresenceSession = {
+	sessionId: string;
+	token: string;
+	expiresAt: string;
+	ttlSeconds: number;
+	heartbeatIntervalSeconds: number;
 };
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
@@ -322,19 +399,24 @@ export type PendingAgentRuntime = {
 		constraints: string | null;
 	}[];
 	requestedCapabilities: string[];
-	manageableOrganizations: {
-		id: string;
-		name: string;
-		slug: string | null;
-	}[];
+	creatableScopes: (
+		| { type: "personal" }
+		| {
+				type: "organization";
+				id: string;
+				name: string;
+				slug: string;
+				logo: string | null;
+				role: string;
+				canManage: boolean;
+				teams: { id: string; name: string }[];
+		  }
+	)[];
 	manageableAgents: {
-		memberId: string;
 		userId: string;
 		name: string;
 		username: string | null;
-		organizationId: string;
-		organizationName: string;
-		organizationSlug: string | null;
+		ownerHandle: string | null;
 	}[];
 };
 
@@ -342,7 +424,7 @@ export type FriendRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
-	organizationSlug: string | null;
+	ownerHandle: string | null;
 	image: string | null;
 	owner: { name: string; email: string; image: string | null } | null;
 };
@@ -371,7 +453,7 @@ export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
  *  `BillingSummary` and is readable by any authenticated human (including
  *  collaborators), unlike the owner/admin-gated Autumn customer endpoints. */
 export type BillingSummary = {
-	organizationId: string;
+	scope: { type: "personal" } | { type: "organization"; organizationId: string };
 	/** Whether billing is configured; false ⇒ all limits are unlimited. */
 	enabled: boolean;
 	/** False when configured but the live Autumn read failed ⇒ show "unavailable". */

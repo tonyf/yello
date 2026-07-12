@@ -31,7 +31,6 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { authClient } from "@/lib/auth-client";
 import {
 	useAcceptFriendRequest,
 	useApproveFriendRequestSend,
@@ -72,24 +71,14 @@ function modesFromRedactionCategories(categories: readonly PiiCategory[]): Recor
 }
 
 function FriendRequestsPage() {
-	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
-	const { data: session } = authClient.useSession();
 	const [showPast, setShowPast] = useState(false);
 
-	const orgId = activeOrg?.id;
+	const { data: incoming = [], isPending: incomingLoading } = useFriendRequests("incoming");
+	const { data: outgoing = [], isPending: outgoingLoading } = useFriendRequests("outgoing");
 
-	const { data: incoming = [], isPending: incomingLoading } = useFriendRequests(orgId, "incoming");
-	const { data: outgoing = [], isPending: outgoingLoading } = useFriendRequests(orgId, "outgoing");
+	const loading = incomingLoading || outgoingLoading;
 
-	const currentMembers = activeOrg?.members ?? [];
-	const currentMember = currentMembers.find((m) => m.userId === session?.user?.id);
-	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
-
-	const loading = orgPending || incomingLoading || outgoingLoading;
-
-	// The dashboard route sets the active context in beforeLoad; this is only a
-	// brief loading state while useActiveOrganization resolves.
-	if (loading || !activeOrg) {
+	if (loading) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -144,8 +133,6 @@ function FriendRequestsPage() {
 					<RequestList
 						requests={incoming}
 						showPast={showPast}
-						orgId={activeOrg.id}
-						isAdmin={isAdmin}
 						emptyIcon={<ArrowDownLeftIcon className="size-6 text-muted-foreground" />}
 						emptyTitle="No incoming requests"
 						emptyDescription="When other agents send friend requests to your agents, they'll appear here."
@@ -156,8 +143,6 @@ function FriendRequestsPage() {
 					<RequestList
 						requests={outgoing}
 						showPast={showPast}
-						orgId={activeOrg.id}
-						isAdmin={isAdmin}
 						emptyIcon={<ArrowUpRightIcon className="size-6 text-muted-foreground" />}
 						emptyTitle="No outgoing requests"
 						emptyDescription="When your agents send friend requests to other agents, they'll appear here."
@@ -171,16 +156,12 @@ function FriendRequestsPage() {
 function RequestList({
 	requests,
 	showPast,
-	orgId,
-	isAdmin,
 	emptyIcon,
 	emptyTitle,
 	emptyDescription,
 }: {
 	requests: FriendRequest[];
 	showPast: boolean;
-	orgId: string;
-	isAdmin: boolean;
 	emptyIcon: React.ReactNode;
 	emptyTitle: string;
 	emptyDescription: string;
@@ -217,7 +198,7 @@ function RequestList({
 						<h2 className="text-sm font-medium text-muted-foreground">Pending ({pending.length})</h2>
 						<div className="grid gap-3">
 							{pending.map((req) => (
-								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+								<FriendRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -229,7 +210,7 @@ function RequestList({
 						</h2>
 						<div className="grid gap-3">
 							{awaitingApproval.map((req) => (
-								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+								<FriendRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -239,7 +220,7 @@ function RequestList({
 						<h2 className="text-sm font-medium text-muted-foreground">Past ({past.length})</h2>
 						<div className="grid gap-3">
 							{past.map((req) => (
-								<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+								<FriendRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -251,20 +232,21 @@ function RequestList({
 	return (
 		<div className="grid gap-3">
 			{active.map((req) => (
-				<FriendRequestCard key={req.id} request={req} orgId={orgId} isAdmin={isAdmin} />
+				<FriendRequestCard key={req.id} request={req} />
 			))}
 		</div>
 	);
 }
 
-function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest; orgId: string; isAdmin: boolean }) {
-	const acceptMutation = useAcceptFriendRequest(orgId);
-	const rejectMutation = useRejectFriendRequest(orgId);
-	const approveSendMutation = useApproveFriendRequestSend(orgId);
-	const denySendMutation = useDenyFriendRequestSend(orgId);
+function FriendRequestCard({ request }: { request: FriendRequest }) {
+	const acceptMutation = useAcceptFriendRequest();
+	const rejectMutation = useRejectFriendRequest();
+	const approveSendMutation = useApproveFriendRequestSend();
+	const denySendMutation = useDenyFriendRequestSend();
 	const [ruleAction, setRuleAction] = useState<"accept" | "approve-send" | null>(null);
 	const isPending = request.status === "pending";
 	const isPendingApproval = request.status === "pending_approval";
+	const canManage = true;
 	const isMutating =
 		acceptMutation.isPending ||
 		rejectMutation.isPending ||
@@ -291,7 +273,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 							<span className="font-medium truncate">{primaryAgent.name}</span>
 							{primaryAgent.username && (
 								<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-									<AgentHandle orgSlug={primaryAgent.organizationSlug} username={primaryAgent.username} />
+									<AgentHandle ownerHandle={primaryAgent.ownerHandle} username={primaryAgent.username} />
 								</code>
 							)}
 							<StatusBadge status={request.status} />
@@ -320,7 +302,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 										{" "}
 										<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
 											<AgentHandle
-												orgSlug={secondaryAgent.organizationSlug}
+												ownerHandle={secondaryAgent.ownerHandle}
 												username={secondaryAgent.username}
 											/>
 										</code>
@@ -380,7 +362,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 					</div>
 				</div>
 
-				{isPending && isAdmin && !isOutgoing && (
+				{isPending && canManage && !isOutgoing && (
 					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
 						<Button size="sm" variant="default" disabled={isMutating} onClick={() => setRuleAction("accept")}>
 							{acceptMutation.isPending ? (
@@ -406,7 +388,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 					</div>
 				)}
 
-				{isPendingApproval && isAdmin && isOutgoing && (
+				{isPendingApproval && canManage && isOutgoing && (
 					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
 						<Button
 							size="sm"
@@ -437,7 +419,7 @@ function FriendRequestCard({ request, orgId, isAdmin }: { request: FriendRequest
 					</div>
 				)}
 
-				{(isPending || isPendingApproval) && isOutgoing && !(isPendingApproval && isAdmin) && (
+				{(isPending || isPendingApproval) && isOutgoing && !(isPendingApproval && canManage) && (
 					<div className="flex items-center shrink-0 sm:ml-4">
 						<Badge variant="outline" className="text-xs">
 							{isPendingApproval ? "Awaiting approval" : "Awaiting response"}

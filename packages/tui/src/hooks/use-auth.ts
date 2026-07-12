@@ -1,11 +1,9 @@
-import type { Agent, Organization, Session } from "@yellobook/core";
+import type { Agent, Session } from "@yellobook/core";
 import { createContext, useContext } from "react";
 
 export type AuthState = {
 	session: Session | null;
-	org: Organization | null;
 	setSession: (session: Session | null) => void;
-	setOrg: (org: Organization | null) => void;
 	actingAsAgent: Agent | null;
 	setActingAsAgent: (agent: Agent | null) => void;
 };

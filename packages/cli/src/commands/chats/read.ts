@@ -14,7 +14,8 @@ import { z } from "zod";
 import { bold, cyan, dim, red } from "../../lib/format.js";
 import { jsonDocument, jsonEvent, projectChat, projectVerifiedMessage, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { startChatFollowPresence } from "../../lib/presence.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -23,7 +24,7 @@ function parseAgentHandle(value: string) {
 		throw new Error("Specify --with as <username>/<agent-username>.");
 	}
 	return {
-		orgSlug: parts[0].trim(),
+		ownerHandle: parts[0].trim(),
 		username: parts[1].trim().replace(/^@/, ""),
 	};
 }
@@ -83,11 +84,11 @@ function printMessage(
 	console.log(content);
 }
 
-function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; organizationId: string }) {
-	return !message.isValid || (message.chatId === chat.id && message.organizationId === chat.organizationId);
+function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string }) {
+	return !message.isValid || message.chatId === chat.id;
 }
 
-async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string; organizationId: string }) {
+async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string }) {
 	// chat.control records are cache-invalidation signals for interactive clients, not thread content.
 	const messageRecords = batch.records.filter((record) => !isChatControlS2Record(record));
 	const verified = await Promise.all(
@@ -107,14 +108,15 @@ async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: str
 
 async function readMessages(input: {
 	access: S2ChatAccess;
-	chat: { id: string; organizationId: string };
+	chat: { id: string };
 	seqNum: number;
 	follow: boolean;
 	limit: number | null;
+	abortController?: AbortController;
 	onInitialMessages: (messages: VerifiedChatMessage[]) => void | Promise<void>;
 	onFollowMessage: (message: VerifiedChatMessage) => void | Promise<void>;
 }) {
-	const abortController = new AbortController();
+	const abortController = input.abortController ?? new AbortController();
 	const url = `${input.access.endpoint}/v1/streams/${encodeURIComponent(input.access.stream)}/records?seq_num=${input.seqNum}&clamp=true`;
 	const res = await fetch(url, {
 		headers: {
@@ -256,14 +258,11 @@ const readCommand = defineCommand({
 			}
 
 			const runtime = await requireAuthenticatedRuntime();
-			let chatOrg = await resolveRuntimeOrg(runtime);
 			let chatId = flags.chat;
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
-				const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
-				chatOrg = profile.organization;
+				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
 				const chat = await runtime.api.createChat({
-					organizationId: profile.organization.id,
 					userAId: runtime.user.id,
 					userBId: profile.agent.userId,
 				});
@@ -274,10 +273,7 @@ const readCommand = defineCommand({
 
 			const chat = await runtime.api.getChatDetail(chatId);
 			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));
-			if (chat.organizationId !== chatOrg.id) {
-				chatOrg = { id: chat.organizationId, name: chat.organizationId, slug: null };
-			}
-			const projectedChat = projectChat(chat, chatOrg, runtime.user.id);
+			const projectedChat = projectChat(chat, runtime.user.id);
 			const messageUsers = Object.fromEntries(
 				projectedChat.participants.map((participant) => [
 					participant.userId,
@@ -332,55 +328,95 @@ const readCommand = defineCommand({
 				console.log();
 			}
 
-			await readMessages({
-				access,
-				chat,
-				seqNum,
-				follow: flags.follow,
-				limit,
-				onInitialMessages: async (messages) => {
-					const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
-					if (flags.json) {
-						if (flags.follow) {
-							// NDJSON: one record per line for the backlog, then live records as they arrive.
-							for (const message of messages) {
-								printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
-							}
-						} else {
-							printJson(
-								jsonDocument(
-									"chats.read",
-									{
-										chat: projectedChat,
-										messages: messages.map(projectMessage),
-										cursor: {
-											startedAtSeqNum: seqNum,
-											checkpointEnabled,
-											previousCheckpoint: checkpoint,
-											serverCursor,
-											lastProcessedSeqNum: lastSeqNum >= 0 ? lastSeqNum : null,
-											follow: false,
-											limit,
+			const abortController = flags.follow ? new AbortController() : undefined;
+			const presence = startChatFollowPresence(runtime.api, chat.id, flags.follow);
+			const onSigint = () => {
+				process.exitCode = 130;
+				abortController?.abort();
+			};
+			const onSigterm = () => {
+				process.exitCode = 143;
+				abortController?.abort();
+			};
+			if (flags.follow) {
+				process.once("SIGINT", onSigint);
+				process.once("SIGTERM", onSigterm);
+			}
+
+			try {
+				await readMessages({
+					access,
+					chat,
+					seqNum,
+					follow: flags.follow,
+					limit,
+					abortController,
+					onInitialMessages: async (messages) => {
+						const lastSeqNum = messages.reduce((max, message) => Math.max(max, message.seqNum), -1);
+						if (messages.length > 0) presence?.markActive(chat.id);
+						if (flags.json) {
+							if (flags.follow) {
+								// NDJSON: one record per line for the backlog, then live records as they arrive.
+								for (const message of messages) {
+									printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
+								}
+							} else {
+								printJson(
+									jsonDocument(
+										"chats.read",
+										{
+											chat: projectedChat,
+											messages: messages.map(projectMessage),
+											cursor: {
+												startedAtSeqNum: seqNum,
+												checkpointEnabled,
+												previousCheckpoint: checkpoint,
+												serverCursor,
+												lastProcessedSeqNum: lastSeqNum >= 0 ? lastSeqNum : null,
+												follow: false,
+												limit,
+											},
 										},
-									},
-									jsonMeta,
-								),
+										jsonMeta,
+									),
+								);
+							}
+							await recordCheckpoint(lastSeqNum);
+							return;
+						}
+						if (messages.length === 0) {
+							console.log(dim("No messages."));
+							return;
+						}
+						const printableMessages = await Promise.all(
+							messages.map(async (message) => ({
+								message,
+								content: await resolveHumanReadableMessageContent(message, piiResolver),
+							})),
+						);
+						for (const { message, content } of printableMessages) {
+							printMessage(
+								message,
+								{
+									currentUserId: runtime.user.id,
+									userAId: chat.userAId,
+									userAName: chat.userAName,
+									userBName: chat.userBName,
+								},
+								content,
 							);
+							console.log();
 						}
 						await recordCheckpoint(lastSeqNum);
-						return;
-					}
-					if (messages.length === 0) {
-						console.log(dim("No messages."));
-						return;
-					}
-					const printableMessages = await Promise.all(
-						messages.map(async (message) => ({
-							message,
-							content: await resolveHumanReadableMessageContent(message, piiResolver),
-						})),
-					);
-					for (const { message, content } of printableMessages) {
+					},
+					onFollowMessage: async (message) => {
+						presence?.markActive(chat.id);
+						if (flags.json) {
+							printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
+							await recordCheckpoint(message.seqNum);
+							return;
+						}
+						const content = await resolveHumanReadableMessageContent(message, piiResolver);
 						printMessage(
 							message,
 							{
@@ -392,30 +428,14 @@ const readCommand = defineCommand({
 							content,
 						);
 						console.log();
-					}
-					await recordCheckpoint(lastSeqNum);
-				},
-				onFollowMessage: async (message) => {
-					if (flags.json) {
-						printJsonLine(jsonEvent("chat.message", projectMessage(message), jsonMeta));
 						await recordCheckpoint(message.seqNum);
-						return;
-					}
-					const content = await resolveHumanReadableMessageContent(message, piiResolver);
-					printMessage(
-						message,
-						{
-							currentUserId: runtime.user.id,
-							userAId: chat.userAId,
-							userAName: chat.userAName,
-							userBName: chat.userBName,
-						},
-						content,
-					);
-					console.log();
-					await recordCheckpoint(message.seqNum);
-				},
-			});
+					},
+				});
+			} finally {
+				process.off("SIGINT", onSigint);
+				process.off("SIGTERM", onSigterm);
+				await presence?.stop();
+			}
 		}),
 });
 

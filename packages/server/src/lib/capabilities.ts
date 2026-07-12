@@ -14,9 +14,9 @@ export const YELLO_AGENT_CAPABILITIES = [
 	"chats:read",
 	"chats:send",
 	"chats:presence",
+	"presence:read",
+	"presence:write",
 	"data:request",
-	"data:share",
-	"data:approve",
 ] as const;
 
 export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];

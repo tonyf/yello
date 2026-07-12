@@ -44,7 +44,6 @@ const RECIPIENT_ID = "user-recipient";
 
 const CHAT: Chat = {
 	id: "chat-1",
-	organizationId: "org-1",
 	userAId: SENDER_ID,
 	userBId: RECIPIENT_ID,
 	createdAt: "2026-06-01T00:00:00.000Z",

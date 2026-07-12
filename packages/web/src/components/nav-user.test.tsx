@@ -1,0 +1,78 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { NavUser } from "@/components/nav-user";
+
+const mocks = vi.hoisted(() => ({
+	clear: vi.fn(),
+	navigate: vi.fn(),
+	signOut: vi.fn(),
+	toastError: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ clear: mocks.clear }) }));
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
+	useRouter: () => ({ navigate: mocks.navigate }),
+}));
+
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
+
+vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: mocks.signOut } }));
+
+vi.mock("@/components/ui/sidebar", () => ({
+	SidebarMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	SidebarMenuButton: ({ children }: { children: React.ReactNode }) => <button type="button">{children}</button>,
+	SidebarMenuItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	useSidebar: () => ({ isMobile: false }),
+}));
+
+vi.mock("@/components/ui/dropdown-menu", () => ({
+	DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	DropdownMenuGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	DropdownMenuItem: ({
+		children,
+		disabled,
+		onSelect,
+	}: React.PropsWithChildren<{ disabled?: boolean; onSelect?: () => void }>) => (
+		<button type="button" disabled={disabled} onClick={onSelect}>
+			{children}
+		</button>
+	),
+	DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	DropdownMenuSeparator: () => <hr />,
+	DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.navigate.mockResolvedValue(undefined);
+});
+
+describe("NavUser logout", () => {
+	test("keeps authenticated cache and navigation intact when sign out fails", async () => {
+		mocks.signOut.mockResolvedValue({ data: null, error: { message: "Session service unavailable" } });
+		const user = userEvent.setup();
+		render(<NavUser user={{ name: "Alice", email: "alice@example.com", avatar: "" }} />);
+
+		await user.click(screen.getByRole("button", { name: "Log out" }));
+
+		await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Session service unavailable"));
+		expect(mocks.clear).not.toHaveBeenCalled();
+		expect(mocks.navigate).not.toHaveBeenCalled();
+	});
+
+	test("clears viewer data and navigates only after sign out succeeds", async () => {
+		mocks.signOut.mockResolvedValue({ data: { success: true }, error: null });
+		const user = userEvent.setup();
+		render(<NavUser user={{ name: "Alice", email: "alice@example.com", avatar: "" }} />);
+
+		await user.click(screen.getByRole("button", { name: "Log out" }));
+
+		await waitFor(() => expect(mocks.clear).toHaveBeenCalledTimes(1));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sign-in" });
+		expect(mocks.toastError).not.toHaveBeenCalled();
+	});
+});

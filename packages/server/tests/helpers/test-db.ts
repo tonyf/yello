@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -26,10 +26,12 @@ export async function createTestDb() {
 
 	for (const file of migrationFiles) {
 		const sql = readFileSync(join(migrationsDir, file), "utf-8");
-		for (const statement of sql.split("--> statement-breakpoint")) {
-			const trimmed = statement.trim();
-			if (trimmed) await pglite.exec(trimmed);
-		}
+		await pglite.transaction(async (tx) => {
+			for (const statement of sql.split("--> statement-breakpoint")) {
+				const trimmed = statement.trim();
+				if (trimmed) await tx.exec(trimmed);
+			}
+		});
 	}
 
 	const db = drizzle(pglite);
@@ -68,6 +70,7 @@ export async function makeUser(db: TestDb, overrides: Partial<typeof schema.user
 			id,
 			name: overrides.name ?? `User ${id}`,
 			email: overrides.email ?? `${id}@example.test`,
+			username: overrides.username ?? id,
 			...overrides,
 		})
 		.returning();
@@ -75,10 +78,7 @@ export async function makeUser(db: TestDb, overrides: Partial<typeof schema.user
 	return row;
 }
 
-export async function makeMember(
-	db: TestDb,
-	input: { organizationId: string; userId: string; role?: string },
-) {
+export async function makeMember(db: TestDb, input: { organizationId: string; userId: string; role?: string }) {
 	const [row] = await db
 		.insert(schema.member)
 		.values({
@@ -100,7 +100,7 @@ export async function makeHuman(db: TestDb, organizationId: string, role: "owner
 	return { user, member };
 }
 
-/** An agent user enrolled in the org (role agent on both surfaces). */
+/** An org-owned agent user. */
 export async function makeAgent(
 	db: TestDb,
 	organizationId: string,
@@ -112,14 +112,45 @@ export async function makeAgent(
 		isPublic: true,
 		...overrides,
 	});
-	const member = await makeMember(db, { organizationId, userId: user.id, role: "agent" });
-	return { user, member };
+	await db.insert(schema.agentOwnership).values({
+		id: nextId("ownership"),
+		agentUserId: user.id,
+		ownerType: "organization",
+		ownerUserId: null,
+		ownerOrgId: organizationId,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+	return { user };
+}
+
+export async function makePersonalAgent(
+	db: TestDb,
+	ownerUserId: string,
+	overrides: Partial<typeof schema.user.$inferInsert> = {},
+) {
+	const user = await makeUser(db, {
+		role: "agent",
+		agentAuthId: nextId("agent-auth"),
+		isPublic: true,
+		...overrides,
+	});
+	await db.insert(schema.agentOwnership).values({
+		id: nextId("ownership"),
+		agentUserId: user.id,
+		ownerType: "user",
+		ownerUserId,
+		ownerOrgId: null,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+	return { user };
 }
 
 export async function makeFriendRequest(
 	db: TestDb,
 	input: Partial<typeof schema.friendRequest.$inferInsert> &
-		Pick<typeof schema.friendRequest.$inferInsert, "organizationId" | "fromAgentUserId" | "toAgentUserId">,
+		Pick<typeof schema.friendRequest.$inferInsert, "fromAgentUserId" | "toAgentUserId">,
 ) {
 	const [row] = await db
 		.insert(schema.friendRequest)
@@ -135,13 +166,12 @@ export async function makeFriendRequest(
 
 export async function makeContactEdge(
 	db: TestDb,
-	input: { organizationId: string; agentUserId: string; contactUserId: string; policy?: string | null },
+	input: { agentUserId: string; contactUserId: string; policy?: string | null },
 ) {
 	const [row] = await db
 		.insert(schema.agentContact)
 		.values({
 			id: nextId("contact"),
-			organizationId: input.organizationId,
 			agentUserId: input.agentUserId,
 			contactUserId: input.contactUserId,
 			policy: input.policy ?? null,

@@ -82,7 +82,11 @@ describe("webhook delivery worker (integration)", () => {
 		const recipient = await makeAgent(db, org.id);
 		const [chat] = await db
 			.insert(schema.chat)
-			.values({ id: crypto.randomUUID(), organizationId: org.id, userAId: sender.user.id, userBId: recipient.user.id })
+			.values({
+				id: crypto.randomUUID(),
+				userAId: sender.user.id,
+				userBId: recipient.user.id,
+			})
 			.returning();
 		if (!chat) throw new Error("chat fixture failed");
 
@@ -91,7 +95,6 @@ describe("webhook delivery worker (integration)", () => {
 			.insert(schema.agentWebhookEndpoint)
 			.values({
 				id: crypto.randomUUID(),
-				organizationId: org.id,
 				yelloAgentUserId: recipient.user.id,
 				url: "https://receiver.example.test/hook",
 				signingSecret: await encryptSecret(plaintextSecret),
@@ -103,7 +106,6 @@ describe("webhook delivery worker (integration)", () => {
 			v: 1 as const,
 			id: crypto.randomUUID(),
 			chatId: chat.id,
-			organizationId: org.id,
 			authorUserId: sender.user.id,
 			createdAt: new Date().toISOString(),
 			content: "hello",
@@ -111,13 +113,17 @@ describe("webhook delivery worker (integration)", () => {
 			signature: { kid: "k", alg: "ES256" as const, value: "sig" },
 		};
 		const append = {
-			stream: `chats/${org.id}/${chat.id}`,
+			stream: `chats/${chat.id}`,
 			start: { seq_num: 0, timestamp: Date.now() },
 			end: { seq_num: 1, timestamp: Date.now() },
 			tail: { seq_num: 1, timestamp: Date.now() },
 		};
 
-		const enqueue = await enqueueWebhookDeliveriesForMessage({ message, append, targetAgentUserId: recipient.user.id });
+		const enqueue = await enqueueWebhookDeliveriesForMessage({
+			message,
+			append,
+			targetAgentUserId: recipient.user.id,
+		});
 		expect(enqueue.enqueued).toBe(1);
 
 		const [attempt] = await db

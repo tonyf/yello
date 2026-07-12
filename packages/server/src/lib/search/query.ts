@@ -5,29 +5,19 @@ import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";
 import { buildInfiniteAgentSearchResponse } from "./response";
 import { hydratePublicAgentRows, searchPublicAgentsFromDb, searchPublicAgentsFromDbInfinite } from "./source";
 import { getPublicAgentIndexFilter } from "./turbopuffer";
-import type { PublicAgentSearchResponse, SearchPublicAgentsOptions } from "./types";
+import type { PublicAgentSearchResponse, PublicAgentSearchRow, SearchPublicAgentsOptions } from "./types";
 
 export async function searchPublicAgents({
+	audienceOrgIds = [],
 	excludeUserIds = [],
 	q,
 	page,
 	pageSize,
-	visiblePrivateAgentUserIds = [],
 }: SearchPublicAgentsOptions): Promise<PublicAgentSearchResponse> {
 	const search = q?.trim();
 
 	if (!search) {
-		return searchPublicAgentsFromDb({ page, pageSize, visiblePrivateAgentUserIds });
-	}
-
-	if (visiblePrivateAgentUserIds.length > 0) {
-		return searchPublicAgentsFromDbInfinite({
-			excludeUserIds,
-			q: search,
-			page,
-			pageSize,
-			visiblePrivateAgentUserIds,
-		});
+		return searchPublicAgentsFromDb({ audienceOrgIds, page, pageSize });
 	}
 
 	const namespaceName = getAgentSearchNamespaceName();
@@ -38,34 +28,40 @@ export async function searchPublicAgents({
 
 	if (missing.length > 0) {
 		return searchPublicAgentsFromDbInfinite({
+			audienceOrgIds,
 			excludeUserIds,
 			q: search,
 			page,
 			pageSize,
-			visiblePrivateAgentUserIds,
 		});
 	}
 
 	const namespace = getTurbopufferNamespace(namespaceName);
 	if (!namespace) {
 		return searchPublicAgentsFromDbInfinite({
+			audienceOrgIds,
 			excludeUserIds,
 			q: search,
 			page,
 			pageSize,
-			visiblePrivateAgentUserIds,
 		});
 	}
 
 	try {
-		const ranking = await hybridSearchPublicAgentRows(namespace, search, pageSize, excludeUserIds);
+		const ranking = await hybridSearchPublicAgentRows(namespace, search, pageSize, excludeUserIds, audienceOrgIds);
 		if (ranking.length === 0) {
-			return buildInfiniteAgentSearchResponse([], pageSize, excludeUserIds, false);
+			return searchPublicAgentsFromDbInfinite({
+				audienceOrgIds,
+				excludeUserIds,
+				q: search,
+				page,
+				pageSize,
+			});
 		}
 
-		const hydratedRows = await hydratePublicAgentRows(
+		const hydratedRows: PublicAgentSearchRow[] = await hydratePublicAgentRows(
 			ranking.map((row) => row.id),
-			visiblePrivateAgentUserIds,
+			audienceOrgIds,
 		);
 		const hydratedRowsById = new Map(hydratedRows.map((row) => [row.userId, row]));
 		const orderedRows = ranking.map((row) => hydratedRowsById.get(row.id)).filter((row) => row !== undefined);
@@ -78,11 +74,11 @@ export async function searchPublicAgents({
 			namespace: namespaceName,
 		});
 		return searchPublicAgentsFromDbInfinite({
+			audienceOrgIds,
 			excludeUserIds,
 			q: search,
 			page,
 			pageSize,
-			visiblePrivateAgentUserIds,
 		});
 	}
 }
@@ -92,9 +88,10 @@ async function hybridSearchPublicAgentRows(
 	search: string,
 	pageSize: number,
 	excludeUserIds: string[],
+	audienceOrgIds: string[],
 ) {
 	const candidateLimit = getHybridCandidateLimit(pageSize + 1);
-	const filter = getPublicAgentIndexFilter(excludeUserIds);
+	const filter = getPublicAgentIndexFilter(excludeUserIds, audienceOrgIds);
 	const queryVector = await createEmbedding(search);
 
 	const response = await namespace.multiQuery({

@@ -35,7 +35,11 @@ export async function syncPublicAgentSearchDocumentByUserId(
 		return removePublicAgentSearchDocument(userId);
 	}
 
-	if (source.role !== "agent" || source.isPublic !== true || !source.agentMemberId) {
+	if (
+		source.role !== "agent" ||
+		!source.hasOwnership ||
+		(source.isPublic !== true && source.audienceOrgIds.length === 0)
+	) {
 		return removePublicAgentSearchDocument(userId);
 	}
 
@@ -55,8 +59,7 @@ export async function syncPublicAgentSearchDocumentByUserId(
 	}
 
 	try {
-		const { agentMemberId: _agentMemberId, role: _role, ...agent } = source;
-		const row = await buildTurbopufferRow(agent);
+		const row = await buildTurbopufferRow(source);
 		await namespace.write({
 			upsert_rows: [row],
 			distance_metric: "cosine_distance",

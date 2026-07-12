@@ -1,0 +1,586 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
+const baselineFilename = "0000_initial.sql";
+
+async function applyBaseline(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
+}
+
+async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
+	await pglite.query(`INSERT INTO "user" ("id", "name", "email", "username", "role") VALUES ($1, $2, $3, $4, $5)`, [
+		id,
+		id,
+		`${id}@example.test`,
+		username,
+		role,
+	]);
+}
+
+async function insertOrganization(pglite: PGlite, id: string, slug: string) {
+	await pglite.query(`INSERT INTO "organization" ("id", "name", "slug", "created_at") VALUES ($1, $2, $3, now())`, [
+		id,
+		id,
+		slug,
+	]);
+}
+
+async function insertAuthRuntime(
+	pglite: PGlite,
+	{ authAgentId, authHostId }: { authAgentId: string; authHostId: string },
+) {
+	await pglite.query(
+		`INSERT INTO "agent_host" ("id", "name", "status", "created_at", "updated_at")
+		 VALUES ($1, $1, 'active', now(), now())
+		 ON CONFLICT ("id") DO NOTHING`,
+		[authHostId],
+	);
+	await pglite.query(
+		`INSERT INTO "agent" ("id", "name", "host_id", "status", "public_key", "created_at", "updated_at")
+		 VALUES ($1, $1, $2, 'active', '{}', now(), now())
+		 ON CONFLICT ("id") DO NOTHING`,
+		[authAgentId, authHostId],
+	);
+}
+
+async function insertRuntimeGraph(
+	pglite: PGlite,
+	{ yelloAgentUserId, authAgentId, authHostId }: { yelloAgentUserId: string; authAgentId: string; authHostId: string },
+) {
+	await insertAuthRuntime(pglite, { authAgentId, authHostId });
+	await pglite.query(
+		`INSERT INTO "approval_request"
+			("id", "method", "agent_id", "host_id", "status", "interval", "expires_at", "created_at", "updated_at")
+		 VALUES ($1, 'device_authorization', $2, $3, 'approved', 5, now() + interval '1 hour', now(), now())`,
+		[`approval-${authAgentId}`, authAgentId, authHostId],
+	);
+	await pglite.query(
+		`INSERT INTO "agent_capability_grant"
+			("id", "agent_id", "capability", "status", "created_at", "updated_at")
+		 VALUES ($1, $2, 'profile:read', 'active', now(), now())`,
+		[`grant-${authAgentId}`, authAgentId],
+	);
+	await pglite.query(
+		`INSERT INTO "agent_runtime_link"
+			("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "status")
+		 VALUES ($1, $2, $3, $4, $5, 'active')`,
+		[`link-${authAgentId}`, yelloAgentUserId, authAgentId, authHostId, `approval-${authAgentId}`],
+	);
+}
+
+async function expectRuntimeGraphDeleted(pglite: PGlite, authAgentId: string, authHostId: string) {
+	for (const [table, predicate, value] of [
+		["agent_runtime_link", "auth_agent_id", authAgentId],
+		["agent", "id", authAgentId],
+		["agent_capability_grant", "agent_id", authAgentId],
+		["approval_request", "agent_id", authAgentId],
+		["agent_host", "id", authHostId],
+	] as const) {
+		expect((await pglite.query(`SELECT 1 FROM "${table}" WHERE "${predicate}" = $1`, [value])).rows).toHaveLength(0);
+	}
+}
+
+describe("fresh database baseline", () => {
+	let pglite: PGlite;
+
+	beforeEach(async () => {
+		pglite = await PGlite.create();
+	});
+
+	afterEach(async () => {
+		await pglite.close();
+	});
+
+	test("contains one migration and one matching schema snapshot", () => {
+		const sqlFiles = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql"));
+		const snapshotFiles = readdirSync(join(migrationsDir, "meta")).filter((file) => file.endsWith("_snapshot.json"));
+		const journal = JSON.parse(readFileSync(join(migrationsDir, "meta/_journal.json"), "utf8")) as {
+			entries: Array<{ idx: number; tag: string }>;
+		};
+
+		expect(sqlFiles).toEqual([baselineFilename]);
+		expect(snapshotFiles).toEqual(["0000_snapshot.json"]);
+		expect(journal.entries).toEqual([
+			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
+		]);
+	});
+
+	test("boots the complete final schema without upgrade or backfill SQL", async () => {
+		const sql = readFileSync(join(migrationsDir, baselineFilename), "utf8");
+		expect(sql).not.toContain("YELLO_67");
+		expect(sql).not.toContain("LOCK TABLE");
+		expect(sql).not.toMatch(/INSERT INTO "handle_registry"[\s\S]+SELECT/);
+		// PGlite is single-user/single-connection, so it cannot reproduce the
+		// multi-session row-lock interleaving. Keep the sequential last-reference
+		// regression below and assert the lock protocol structurally here.
+		const linkLock = sql.indexOf('FROM "agent_runtime_link" arl\n\tWHERE arl."yello_agent_user_id" = OLD."id"');
+		const agentLock = sql.indexOf('FROM "agent" a\n\tWHERE a."id" = ANY(candidate_auth_agent_ids)');
+		const hostLock = sql.indexOf('FROM "agent_host" ah\n\tWHERE ah."id" = ANY(candidate_auth_host_ids)');
+		const agentDelete = sql.indexOf('DELETE FROM "agent" a');
+		expect(linkLock).toBeGreaterThan(-1);
+		expect(agentLock).toBeGreaterThan(linkLock);
+		expect(hostLock).toBeGreaterThan(agentLock);
+		expect(agentDelete).toBeGreaterThan(hostLock);
+		expect(sql.slice(linkLock, agentLock)).toContain('ORDER BY arl."id"\n\tFOR UPDATE');
+		expect(sql.slice(agentLock, hostLock)).toContain('ORDER BY a."id"\n\tFOR UPDATE');
+		expect(sql.slice(hostLock, agentDelete)).toContain('ORDER BY ah."id"\n\tFOR UPDATE');
+
+		await applyBaseline(pglite);
+
+		const tables = await pglite.query<{ table_name: string }>(
+			`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
+		);
+		expect(tables.rows.map((row) => row.table_name)).toEqual(
+			expect.arrayContaining(["agent_ownership", "agent_visibility_grant", "handle_registry", "team", "user"]),
+		);
+	});
+
+	test("omits owner-model compatibility columns", async () => {
+		await applyBaseline(pglite);
+		const removedFromTables = [
+			"agent_contact",
+			"agent_runtime_link",
+			"agent_webhook_delivery_attempt",
+			"agent_webhook_endpoint",
+			"chat",
+			"chat_message_rejection",
+			"chat_permission_request",
+			"chat_policy",
+			"chat_share_grant",
+			"friend_request",
+		];
+		const columns = await pglite.query<{ table_name: string }>(
+			`SELECT table_name
+			 FROM information_schema.columns
+			 WHERE column_name = 'organization_id' AND table_name = ANY($1::text[])
+			 ORDER BY table_name`,
+			[removedFromTables],
+		);
+		expect(columns.rows).toEqual([]);
+	});
+
+	test("enforces one shared handle namespace across inserts, renames, and deletes", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "shared-user", "shared");
+		await expect(insertOrganization(pglite, "shared-org", "shared")).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
+
+		await insertOrganization(pglite, "acme-org", "acme");
+		await expect(insertUser(pglite, "acme-user", "acme")).rejects.toThrow(/handle_registry_pkey|duplicate key/);
+		await expect(pglite.query(`UPDATE "user" SET "username" = 'acme' WHERE "id" = 'shared-user'`)).rejects.toThrow(
+			/handle_registry_pkey|duplicate key/,
+		);
+		expect(
+			(await pglite.query<{ username: string }>(`SELECT "username" FROM "user" WHERE "id" = 'shared-user'`)).rows,
+		).toEqual([{ username: "shared" }]);
+
+		await pglite.query(`UPDATE "organization" SET "slug" = 'acme-new' WHERE "id" = 'acme-org'`);
+		await insertUser(pglite, "released-user", "acme");
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'shared-user'`);
+		await insertOrganization(pglite, "released-org", "shared");
+	});
+
+	test("allows exactly one concurrent claimant for a shared handle", async () => {
+		await applyBaseline(pglite);
+		const claims = await Promise.allSettled([
+			insertUser(pglite, "concurrent-user", "contended"),
+			insertOrganization(pglite, "concurrent-org", "contended"),
+		]);
+		expect(claims.filter((claim) => claim.status === "fulfilled")).toHaveLength(1);
+		expect(claims.filter((claim) => claim.status === "rejected")).toHaveLength(1);
+	});
+
+	test("atomically deletes personal and organization-owned agents with their owner", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "personal-owner", "personal-owner");
+		await insertUser(pglite, "personal-agent", "personal-agent", "agent");
+		await insertUser(pglite, "org-agent", "org-agent", "agent");
+		await insertOrganization(pglite, "owned-org", "owned-org");
+		await pglite.query(
+			`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES ('personal-ownership', 'personal-agent', 'user', 'personal-owner')`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id") VALUES ('org-ownership', 'org-agent', 'organization', 'owned-org')`,
+		);
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "personal-agent",
+			authAgentId: "personal-auth-agent",
+			authHostId: "personal-auth-host",
+		});
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "org-agent",
+			authAgentId: "org-auth-agent",
+			authHostId: "org-auth-host",
+		});
+
+		await pglite.exec(
+			`CREATE TABLE "owner_delete_guard" ("owner_id" text PRIMARY KEY REFERENCES "user"("id") ON DELETE NO ACTION)`,
+		);
+		await pglite.query(`INSERT INTO "owner_delete_guard" ("owner_id") VALUES ('personal-owner')`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'personal-owner'`)).rejects.toThrow();
+		expect(
+			(
+				await pglite.query<{ id: string }>(
+					`SELECT "id" FROM "user" WHERE "id" IN ('personal-owner', 'personal-agent') ORDER BY "id"`,
+				)
+			).rows,
+		).toEqual([{ id: "personal-agent" }, { id: "personal-owner" }]);
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'personal-auth-agent'`)).rows).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'personal-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'personal-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "auth_agent_id" = 'personal-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'personal-auth-host'`)).rows).toHaveLength(1);
+
+		await pglite.exec(`DROP TABLE "owner_delete_guard"`);
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'personal-owner'`);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "user" WHERE "id" IN ('personal-owner', 'personal-agent')`)).rows,
+		).toHaveLength(0);
+		await expectRuntimeGraphDeleted(pglite, "personal-auth-agent", "personal-auth-host");
+
+		await pglite.query(`DELETE FROM "organization" WHERE "id" = 'owned-org'`);
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'org-agent'`)).rows).toHaveLength(0);
+		await expectRuntimeGraphDeleted(pglite, "org-auth-agent", "org-auth-host");
+	});
+
+	test("preserves a shared host after the first distinct-agent deletion and removes it after the final deletion", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "deleted-agent", "deleted-agent", "agent");
+		await insertUser(pglite, "surviving-agent", "surviving-agent", "agent");
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "deleted-agent",
+			authAgentId: "deleted-auth-agent",
+			authHostId: "shared-auth-host",
+		});
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "surviving-agent",
+			authAgentId: "surviving-auth-agent",
+			authHostId: "shared-auth-host",
+		});
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'deleted-agent'`);
+
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'deleted-auth-agent'`)).rows).toHaveLength(0);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'deleted-auth-agent'`)).rows,
+		).toHaveLength(0);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'deleted-auth-agent'`)).rows,
+		).toHaveLength(0);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "auth_agent_id" = 'deleted-auth-agent'`)).rows,
+		).toHaveLength(0);
+		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'shared-auth-host'`)).rows).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'surviving-auth-agent'`)).rows).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'surviving-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'surviving-auth-agent'`)).rows,
+		).toHaveLength(1);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'surviving-agent'`);
+		await expectRuntimeGraphDeleted(pglite, "surviving-auth-agent", "shared-auth-host");
+	});
+
+	test("preserves an Agent Auth graph referenced by another Yello agent's live link", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "historical-agent", "historical-agent", "agent");
+		await insertUser(pglite, "live-agent", "live-agent", "agent");
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "live-agent",
+			authAgentId: "shared-auth-agent",
+			authHostId: "shared-link-host",
+		});
+		await pglite.query(
+			`INSERT INTO "agent_runtime_link"
+				("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "status", "revoked_at")
+			 VALUES
+				('historical-link', 'historical-agent', 'shared-auth-agent', 'shared-link-host', 'historical-approval', 'revoked', now())`,
+		);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'historical-agent'`);
+
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "id" = 'historical-link'`)).rows,
+		).toHaveLength(0);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "id" = 'link-shared-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'shared-auth-agent'`)).rows).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'shared-link-host'`)).rows).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'shared-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'shared-auth-agent'`)).rows,
+		).toHaveLength(1);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'live-agent'`);
+		await expectRuntimeGraphDeleted(pglite, "shared-auth-agent", "shared-link-host");
+	});
+
+	test("does not delete an Agent Auth graph for a non-agent Yello user", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "ordinary-user", "ordinary-user");
+		await insertRuntimeGraph(pglite, {
+			yelloAgentUserId: "ordinary-user",
+			authAgentId: "ordinary-auth-agent",
+			authHostId: "ordinary-auth-host",
+		});
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'ordinary-user'`);
+
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'ordinary-auth-agent'`)).rows).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'ordinary-auth-host'`)).rows).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
+		).toHaveLength(1);
+		expect(
+			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
+		).toHaveLength(1);
+	});
+
+	test("enforces ownership scope, foreign keys, and expected indexes", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "owner", "owner");
+		await insertUser(pglite, "owned-agent", "owned-agent", "agent");
+		await insertOrganization(pglite, "owner-org", "owner-org");
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id", "owner_org_id") VALUES ('invalid-both', 'owned-agent', 'user', 'owner', 'owner-org')`,
+			),
+		).rejects.toThrow(/agentOwnership_owner_scope_check|check constraint/);
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES ('missing-agent', 'not-an-agent', 'user', 'owner')`,
+			),
+		).rejects.toThrow(/agent_ownership_agent_user_id_user_id_fk|foreign key/);
+
+		const indexes = await pglite.query<{ indexname: string }>(
+			`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'agent_ownership' ORDER BY indexname`,
+		);
+		expect(indexes.rows.map((row) => row.indexname)).toEqual(
+			expect.arrayContaining([
+				"agentOwnership_agentUserId_uidx",
+				"agentOwnership_ownerOrgId_idx",
+				"agentOwnership_ownerUserId_idx",
+			]),
+		);
+	});
+
+	test("binds runtime links to existing Agent Auth agents and hosts with cascading cleanup", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "runtime-fk-agent", "runtime-fk-agent", "agent");
+		await insertAuthRuntime(pglite, { authAgentId: "existing-auth-agent", authHostId: "existing-auth-host" });
+
+		const insertLink = (id: string, authAgentId: string, authHostId: string) =>
+			pglite.query(
+				`INSERT INTO "agent_runtime_link"
+					("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "status")
+				 VALUES ($1, 'runtime-fk-agent', $2, $3, $4, 'active')`,
+				[id, authAgentId, authHostId, `approval-${id}`],
+			);
+
+		await expect(insertLink("missing-agent-link", "missing-auth-agent", "existing-auth-host")).rejects.toThrow(
+			/agent_runtime_link_auth_agent_id_agent_id_fk|foreign key/,
+		);
+		await expect(insertLink("missing-host-link", "existing-auth-agent", "missing-auth-host")).rejects.toThrow(
+			/agent_runtime_link_auth_host_id_agent_host_id_fk|foreign key/,
+		);
+
+		const foreignKeys = await pglite.query<{ constraint_name: string; delete_rule: string }>(
+			`SELECT constraint_name, delete_rule
+			 FROM information_schema.referential_constraints
+			 WHERE constraint_name IN (
+				'agent_runtime_link_auth_agent_id_agent_id_fk',
+				'agent_runtime_link_auth_host_id_agent_host_id_fk'
+			 )
+			 ORDER BY constraint_name`,
+		);
+		expect(foreignKeys.rows).toEqual([
+			{ constraint_name: "agent_runtime_link_auth_agent_id_agent_id_fk", delete_rule: "CASCADE" },
+			{ constraint_name: "agent_runtime_link_auth_host_id_agent_host_id_fk", delete_rule: "CASCADE" },
+		]);
+
+		await insertLink("agent-cascade-link", "existing-auth-agent", "existing-auth-host");
+		await pglite.query(`DELETE FROM "agent" WHERE "id" = 'existing-auth-agent'`);
+		expect((await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "id" = 'agent-cascade-link'`)).rows).toEqual(
+			[],
+		);
+
+		await insertAuthRuntime(pglite, { authAgentId: "host-cascade-agent", authHostId: "host-cascade-host" });
+		await insertLink("host-cascade-link", "host-cascade-agent", "host-cascade-host");
+		await pglite.query(`DELETE FROM "agent_host" WHERE "id" = 'host-cascade-host'`);
+		expect((await pglite.query(`SELECT 1 FROM "agent_runtime_link" WHERE "id" = 'host-cascade-link'`)).rows).toEqual(
+			[],
+		);
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'host-cascade-agent'`)).rows).toEqual([]);
+	});
+
+	test("keeps runtime links when their historical approver is deleted", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "runtime-agent", "runtime-agent", "agent");
+		await insertUser(pglite, "runtime-approver", "runtime-approver");
+		await insertOrganization(pglite, "runtime-org", "runtime-org");
+		await pglite.query(
+			`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+			 VALUES ('runtime-ownership', 'runtime-agent', 'organization', 'runtime-org')`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_host" ("id", "name", "user_id", "status", "created_at", "updated_at")
+			 VALUES ('auth-host', 'Runtime host', 'runtime-approver', 'active', now(), now())`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent" ("id", "name", "user_id", "host_id", "status", "public_key", "created_at", "updated_at")
+			 VALUES ('auth-runtime', 'Runtime', NULL, 'auth-host', 'active', '{}', now(), now())`,
+		);
+		await pglite.query(
+			`INSERT INTO "approval_request"
+				("id", "method", "agent_id", "host_id", "user_id", "status", "interval", "expires_at", "created_at", "updated_at")
+			 VALUES
+				('approval-request', 'device_authorization', 'auth-runtime', 'auth-host', 'runtime-approver', 'approved', 5, now() + interval '1 hour', now(), now())`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_capability_grant"
+				("id", "agent_id", "capability", "granted_by", "denied_by", "status", "created_at", "updated_at")
+			 VALUES
+				('active-grant', 'auth-runtime', 'profile:read', 'runtime-approver', NULL, 'active', now(), now()),
+				('denied-grant', 'auth-runtime', 'profile:update', NULL, 'runtime-approver', 'denied', now(), now())`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_runtime_link"
+				("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "approved_by_user_id", "status")
+			 VALUES
+				('runtime-link', 'runtime-agent', 'auth-runtime', 'auth-host', 'approval-request', 'runtime-approver', 'active')`,
+		);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'runtime-approver'`);
+
+		expect(
+			(
+				await pglite.query<{ id: string; approved_by_user_id: string | null }>(
+					`SELECT "id", "approved_by_user_id" FROM "agent_runtime_link" WHERE "id" = 'runtime-link'`,
+				)
+			).rows,
+		).toEqual([{ id: "runtime-link", approved_by_user_id: null }]);
+		expect(
+			(await pglite.query<{ user_id: string | null }>(`SELECT "user_id" FROM "agent_host" WHERE "id" = 'auth-host'`))
+				.rows,
+		).toEqual([{ user_id: null }]);
+		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'auth-runtime'`)).rows).toHaveLength(1);
+		expect(
+			(await pglite.query<{ user_id: string | null }>(`SELECT "user_id" FROM "agent" WHERE "id" = 'auth-runtime'`))
+				.rows,
+		).toEqual([{ user_id: null }]);
+		expect(
+			(
+				await pglite.query<{ user_id: string | null }>(
+					`SELECT "user_id" FROM "approval_request" WHERE "id" = 'approval-request'`,
+				)
+			).rows,
+		).toEqual([{ user_id: null }]);
+		expect(
+			(
+				await pglite.query<{ denied_by: string | null; granted_by: string | null }>(
+					`SELECT "denied_by", "granted_by" FROM "agent_capability_grant" WHERE "agent_id" = 'auth-runtime' ORDER BY "id"`,
+				)
+			).rows,
+		).toEqual([
+			{ denied_by: null, granted_by: null },
+			{ denied_by: null, granted_by: null },
+		]);
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'runtime-agent'`)).rows).toHaveLength(1);
+		expect((await pglite.query(`SELECT 1 FROM "organization" WHERE "id" = 'runtime-org'`)).rows).toHaveLength(1);
+	});
+
+	test("allows only one live runtime-link intent per Agent Auth runtime", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "runtime-agent", "runtime-agent", "agent");
+		await insertUser(pglite, "runtime-approver", "runtime-approver");
+		await insertAuthRuntime(pglite, { authAgentId: "auth-runtime", authHostId: "auth-host" });
+		const insertLink = (id: string, status: string) =>
+			pglite.query(
+				`INSERT INTO "agent_runtime_link"
+					("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "approved_by_user_id", "status")
+				 VALUES ($1, 'runtime-agent', 'auth-runtime', 'auth-host', $2, 'runtime-approver', $3)`,
+				[id, `approval-${id}`, status],
+			);
+
+		await insertLink("pending-link", "pending");
+		await expect(insertLink("active-link", "active")).rejects.toThrow(
+			/agentRuntimeLink_live_authAgent_uidx|duplicate key/,
+		);
+		await pglite.query(
+			`UPDATE "agent_runtime_link" SET "status" = 'revoked', "revoked_at" = now() WHERE "id" = 'pending-link'`,
+		);
+		await insertLink("active-link", "active");
+	});
+
+	test("enforces the runtime-link state machine atomically", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "state-agent", "state-agent", "agent");
+
+		const insertLink = async (id: string, status: string, claimToken: string | null, revokedAt: Date | null) => {
+			await insertAuthRuntime(pglite, { authAgentId: `auth-${id}`, authHostId: `host-${id}` });
+			return pglite.query(
+				`INSERT INTO "agent_runtime_link"
+					("id", "yello_agent_user_id", "auth_agent_id", "auth_host_id", "approval_request_id", "status", "claim_token", "revoked_at")
+				 VALUES ($1, 'state-agent', $2, $3, $4, $5, $6, $7)`,
+				[id, `auth-${id}`, `host-${id}`, `approval-${id}`, status, claimToken, revokedAt],
+			);
+		};
+
+		for (const [id, status, claimToken, revokedAt] of [
+			["valid-pending", "pending", null, null],
+			["valid-approving", "approving", "claim-valid", null],
+			["valid-active", "active", null, null],
+			["valid-revoked", "revoked", null, new Date("2026-01-01T00:00:00Z")],
+		] as const) {
+			await expect(insertLink(id, status, claimToken, revokedAt)).resolves.toBeDefined();
+		}
+
+		for (const [id, status, claimToken, revokedAt, constraint] of [
+			["invalid-status", "unknown", null, null, "agentRuntimeLink_status_check"],
+			["pending-token", "pending", "claim", null, "agentRuntimeLink_claimToken_check"],
+			["active-token", "active", "claim", null, "agentRuntimeLink_claimToken_check"],
+			["revoked-token", "revoked", "claim", new Date(), "agentRuntimeLink_claimToken_check"],
+			["approving-no-token", "approving", null, null, "agentRuntimeLink_claimToken_check"],
+			["pending-revoked-at", "pending", null, new Date(), "agentRuntimeLink_revokedAt_check"],
+			["approving-revoked-at", "approving", "claim", new Date(), "agentRuntimeLink_revokedAt_check"],
+			["active-revoked-at", "active", null, new Date(), "agentRuntimeLink_revokedAt_check"],
+			["revoked-no-time", "revoked", null, null, "agentRuntimeLink_revokedAt_check"],
+		] as const) {
+			await expect(insertLink(id, status, claimToken, revokedAt)).rejects.toThrow(
+				new RegExp(`${constraint}|check constraint`),
+			);
+		}
+
+		await expect(
+			pglite.query(
+				`UPDATE "agent_runtime_link"
+				 SET "status" = 'active', "claim_token" = 'leftover-claim'
+				 WHERE "id" = 'valid-pending'`,
+			),
+		).rejects.toThrow(/agentRuntimeLink_claimToken_check|check constraint/);
+		expect(
+			(
+				await pglite.query<{ status: string; claim_token: string | null; revoked_at: Date | null }>(
+					`SELECT "status", "claim_token", "revoked_at" FROM "agent_runtime_link" WHERE "id" = 'valid-pending'`,
+				)
+			).rows,
+		).toEqual([{ status: "pending", claim_token: null, revoked_at: null }]);
+	});
+});

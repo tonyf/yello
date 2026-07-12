@@ -142,7 +142,6 @@ const DEFAULT_ALLOW_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII
 
 const sendContext = {
 	chatId: "chat-1",
-	organizationId: "org-1",
 	agentUserId: "agent-1",
 	contactUserId: "agent-2",
 	requestedByUserId: "agent-1",

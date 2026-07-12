@@ -1,13 +1,9 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { LoaderIcon, MailPlusIcon, MonitorIcon, MoonIcon, MoreHorizontalIcon, SunIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { CheckCircleIcon, LoaderIcon, MonitorIcon, MoonIcon, PlusIcon, SunIcon, XCircleIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import {
-	PendingInvitations,
-	ROLE_META,
-	ROLES,
-	type Role,
-} from "@/components/account/collaborators/pending-invitations";
+import type { Scope } from "@/components/agents/types";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -30,21 +26,14 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTheme } from "@/components/ui/theme-provider";
 import { authClient } from "@/lib/auth-client";
+import { queryKeys, useMeScopes } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/account")({
 	component: AccountPage,
@@ -59,11 +48,18 @@ function initials(name: string) {
 		.slice(0, 2);
 }
 
-const dateFormat: Intl.DateTimeFormatOptions = {
-	month: "short",
-	day: "numeric",
-	year: "numeric",
-};
+export function normalizeOrganizationSlug(value: string) {
+	return value
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9-]+/g, "-")
+		.replace(/-+/g, "-")
+		.replace(/^-|-$/g, "");
+}
+
+function isValidOrganizationSlug(value: string) {
+	return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
+}
 
 function AccountPage() {
 	const { session } = Route.useRouteContext();
@@ -157,7 +153,7 @@ function AccountPage() {
 					</CardFooter>
 				</Card>
 
-				<CollaboratorsCard currentUserId={user.id} />
+				<OrganizationsCard viewerId={user.id} />
 
 				<ThemeCard />
 
@@ -199,289 +195,251 @@ function AccountPage() {
 	);
 }
 
-function CollaboratorsCard({ currentUserId }: { currentUserId: string }) {
-	const { data: activeOrg, isPending, refetch } = authClient.useActiveOrganization();
-
-	const [showInvite, setShowInvite] = useState(false);
-	const [inviteEmail, setInviteEmail] = useState("");
-	const [inviteRole, setInviteRole] = useState<Role>("member");
-	const [inviting, setInviting] = useState(false);
-
-	const [removingMember, setRemovingMember] = useState<{
-		id: string;
-		name: string;
-	} | null>(null);
-	const [removing, setRemoving] = useState(false);
-
-	const [updatingRole, setUpdatingRole] = useState<string | null>(null);
-
-	const currentMember = activeOrg?.members?.find((m) => m.userId === currentUserId);
-	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
-
-	// Human collaborators only — agent memberships are managed on the Agents page.
-	const members = (activeOrg?.members ?? []).filter((m) => String(m.role) !== "agent");
-	const invitations = activeOrg?.invitations?.filter((inv) => inv.status === "pending") ?? [];
-
-	async function handleInvite(e: React.FormEvent) {
-		e.preventDefault();
-		if (!inviteEmail.trim() || !activeOrg) return;
-
-		setInviting(true);
-		const { error } = await authClient.organization.inviteMember({
-			email: inviteEmail.trim(),
-			role: inviteRole,
-			organizationId: activeOrg.id,
-		});
-		setInviting(false);
-
-		if (error) {
-			toast.error(error.message ?? "Failed to send invitation");
-			return;
-		}
-
-		toast.success(`Invitation sent to ${inviteEmail.trim()}`);
-		setShowInvite(false);
-		setInviteEmail("");
-		setInviteRole("member");
-		refetch();
-	}
-
-	async function handleRemoveMember() {
-		if (!removingMember || !activeOrg) return;
-
-		setRemoving(true);
-		const { error } = await authClient.organization.removeMember({
-			memberIdOrEmail: removingMember.id,
-			organizationId: activeOrg.id,
-		});
-		setRemoving(false);
-
-		if (error) {
-			toast.error(error.message ?? "Failed to remove collaborator");
-			return;
-		}
-
-		toast.success("Collaborator removed");
-		setRemovingMember(null);
-		refetch();
-	}
-
-	async function handleUpdateRole(memberId: string, role: Role) {
-		if (!activeOrg) return;
-
-		setUpdatingRole(memberId);
-		const { error } = await authClient.organization.updateMemberRole({
-			memberId,
-			role,
-			organizationId: activeOrg.id,
-		});
-		setUpdatingRole(null);
-
-		if (error) {
-			toast.error(error.message ?? "Failed to update role");
-			return;
-		}
-
-		toast.success("Role updated");
-		refetch();
-	}
+function OrganizationsCard({ viewerId }: { viewerId: string }) {
+	const { data, isPending, error } = useMeScopes(viewerId);
+	const [createOpen, setCreateOpen] = useState(false);
+	const orgScopes = (data?.scopes ?? []).filter(
+		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",
+	);
 
 	return (
 		<Card>
 			<CardHeader>
-				<div className="flex items-center justify-between gap-4">
+				<div className="flex items-start justify-between gap-4">
 					<div className="space-y-1.5">
-						<CardTitle>Collaborators</CardTitle>
-						<CardDescription>People who can manage your agents</CardDescription>
+						<CardTitle>Organizations</CardTitle>
+						<CardDescription>Organizations you belong to</CardDescription>
 					</div>
-					{isAdmin && (
-						<Button size="sm" onClick={() => setShowInvite(true)}>
-							<MailPlusIcon />
-							Invite
+					<CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen}>
+						<Button size="sm">
+							<PlusIcon className="size-4" />
+							Create organization
 						</Button>
-					)}
+					</CreateOrganizationDialog>
 				</div>
 			</CardHeader>
-			<CardContent className="space-y-6">
-				{isPending || !activeOrg ? (
+			<CardContent>
+				{isPending ? (
 					<div className="flex items-center justify-center py-8">
 						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 					</div>
+				) : error ? (
+					<p className="text-sm text-destructive">{error.message}</p>
+				) : orgScopes.length === 0 ? (
+					<p className="text-sm text-muted-foreground">You do not belong to any organizations yet.</p>
 				) : (
-					<>
-						<div className="rounded-lg border">
-							<Table>
-								<TableHeader>
-									<TableRow>
-										<TableHead>Collaborator</TableHead>
-										<TableHead>Role</TableHead>
-										<TableHead className="hidden sm:table-cell">Joined</TableHead>
-										{isAdmin && (
-											<TableHead className="w-12">
-												<span className="sr-only">Actions</span>
-											</TableHead>
-										)}
-									</TableRow>
-								</TableHeader>
-								<TableBody>
-									{members.map((m) => {
-										const role = (m.role as Role) || "member";
-										const meta = ROLE_META[role] ?? ROLE_META.member;
-										const isCurrentUser = m.userId === currentUserId;
-										const canManage = isAdmin && !isCurrentUser && m.role !== "owner";
-
-										return (
-											<TableRow key={m.id}>
-												<TableCell>
-													<div className="flex items-center gap-3">
-														<Avatar size="default">
-															{m.user.image && <AvatarImage src={m.user.image} alt={m.user.name} />}
-															<AvatarFallback>{initials(m.user.name)}</AvatarFallback>
-														</Avatar>
-														<div className="min-w-0">
-															<div className="truncate font-medium leading-tight">
-																{m.user.name}
-																{isCurrentUser && (
-																	<span className="ml-1.5 text-xs text-muted-foreground">(you)</span>
-																)}
-															</div>
-															<div className="truncate text-sm text-muted-foreground">
-																{m.user.email}
-															</div>
-														</div>
-													</div>
-												</TableCell>
-												<TableCell>
-													<Badge variant={meta.variant} className="gap-1 capitalize">
-														{meta.icon}
-														{meta.label}
-													</Badge>
-												</TableCell>
-												<TableCell className="hidden text-muted-foreground sm:table-cell">
-													{new Date(m.createdAt).toLocaleDateString(undefined, dateFormat)}
-												</TableCell>
-												{isAdmin && (
-													<TableCell>
-														{canManage && (
-															<DropdownMenu>
-																<DropdownMenuTrigger asChild>
-																	<Button
-																		variant="ghost"
-																		size="icon-sm"
-																		disabled={updatingRole === m.id}
-																	>
-																		{updatingRole === m.id ? (
-																			<LoaderIcon className="size-4 animate-spin" />
-																		) : (
-																			<MoreHorizontalIcon className="size-4" />
-																		)}
-																		<span className="sr-only">Actions</span>
-																	</Button>
-																</DropdownMenuTrigger>
-																<DropdownMenuContent align="end">
-																	{ROLES.filter((r) => r !== role && r !== "owner").map((r) => (
-																		<DropdownMenuItem
-																			key={r}
-																			onClick={() => handleUpdateRole(m.id, r)}
-																		>
-																			{ROLE_META[r].icon}
-																			<span className="ml-1">Make {ROLE_META[r].label}</span>
-																		</DropdownMenuItem>
-																	))}
-																	<DropdownMenuSeparator />
-																	<DropdownMenuItem
-																		variant="destructive"
-																		onClick={() =>
-																			setRemovingMember({
-																				id: m.id,
-																				name: m.user.name,
-																			})
-																		}
-																	>
-																		<XIcon className="size-4" />
-																		Remove
-																	</DropdownMenuItem>
-																</DropdownMenuContent>
-															</DropdownMenu>
-														)}
-													</TableCell>
-												)}
-											</TableRow>
-										);
-									})}
-								</TableBody>
-							</Table>
-						</div>
-
-						{isAdmin && invitations.length > 0 && (
-							<PendingInvitations organizationId={activeOrg.id} invitations={invitations} onChanged={refetch} />
-						)}
-					</>
+					<div className="grid gap-3">
+						{orgScopes.map((scope) => (
+							<Link
+								key={scope.id}
+								to="/dashboard/organizations/$slug"
+								params={{ slug: scope.slug }}
+								className="flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors hover:bg-muted/50"
+							>
+								<div className="min-w-0">
+									<p className="truncate text-sm font-medium">{scope.name}</p>
+									<p className="truncate font-mono text-xs text-muted-foreground">@{scope.slug}</p>
+								</div>
+								<Badge variant="secondary" className="capitalize">
+									{scope.role}
+								</Badge>
+							</Link>
+						))}
+					</div>
 				)}
-
-				{/* Invite Dialog */}
-				<Dialog open={showInvite} onOpenChange={setShowInvite}>
-					<DialogContent className="sm:max-w-md">
-						<DialogHeader>
-							<DialogTitle>Invite a collaborator</DialogTitle>
-							<DialogDescription>Send an email invitation to help manage your agents.</DialogDescription>
-						</DialogHeader>
-						<form id="invite-form" onSubmit={handleInvite} className="grid gap-4">
-							<div className="grid gap-2">
-								<Label htmlFor="invite-email">Email address</Label>
-								<Input
-									id="invite-email"
-									type="email"
-									placeholder="colleague@example.com"
-									value={inviteEmail}
-									onChange={(e) => setInviteEmail(e.target.value)}
-									autoFocus
-									required
-								/>
-							</div>
-							<div className="grid gap-2">
-								<Label htmlFor="invite-role">Role</Label>
-								<Select value={inviteRole} onValueChange={(v) => setInviteRole(v as Role)}>
-									<SelectTrigger className="w-full">
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="member">Member &mdash; can view and edit</SelectItem>
-										<SelectItem value="admin">Admin &mdash; can manage collaborators</SelectItem>
-									</SelectContent>
-								</Select>
-							</div>
-						</form>
-						<DialogFooter>
-							<Button type="submit" form="invite-form" disabled={inviting || !inviteEmail.trim()}>
-								{inviting && <LoaderIcon className="animate-spin" />}
-								Send Invitation
-							</Button>
-						</DialogFooter>
-					</DialogContent>
-				</Dialog>
-
-				{/* Remove Collaborator Confirmation */}
-				<AlertDialog open={!!removingMember} onOpenChange={(open) => !open && setRemovingMember(null)}>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Remove collaborator</AlertDialogTitle>
-							<AlertDialogDescription>
-								Are you sure you want to remove <strong>{removingMember?.name}</strong>? They will no longer be
-								able to manage your agents.
-							</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-							<AlertDialogAction variant="destructive" onClick={handleRemoveMember} disabled={removing}>
-								{removing && <LoaderIcon className="animate-spin" />}
-								Remove
-							</AlertDialogAction>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
 			</CardContent>
 		</Card>
+	);
+}
+
+export function CreateOrganizationDialog({
+	open,
+	onOpenChange,
+	children,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	children: React.ReactNode;
+}) {
+	const router = useRouter();
+	const queryClient = useQueryClient();
+	const [name, setName] = useState("");
+	const [slug, setSlug] = useState("");
+	const [slugTouched, setSlugTouched] = useState(false);
+	const [checkingSlug, setCheckingSlug] = useState(false);
+	const [slugAvailable, setSlugAvailable] = useState<boolean | null>(null);
+	const [slugError, setSlugError] = useState<string | null>(null);
+	const [creating, setCreating] = useState(false);
+
+	const normalizedSlug = normalizeOrganizationSlug(slug);
+	const validSlug = normalizedSlug.length > 0 && isValidOrganizationSlug(normalizedSlug);
+
+	useEffect(() => {
+		if (!open) return;
+		if (!normalizedSlug) {
+			setCheckingSlug(false);
+			setSlugAvailable(null);
+			setSlugError(null);
+			return;
+		}
+		if (!validSlug) {
+			setCheckingSlug(false);
+			setSlugAvailable(false);
+			setSlugError("Use lowercase letters, numbers, and hyphens.");
+			return;
+		}
+
+		let cancelled = false;
+		setCheckingSlug(true);
+		setSlugAvailable(null);
+		setSlugError(null);
+		const timeout = window.setTimeout(async () => {
+			const { data, error } = await authClient.organization.checkSlug({ slug: normalizedSlug });
+			if (cancelled) return;
+			setCheckingSlug(false);
+			if (error) {
+				setSlugAvailable(false);
+				setSlugError(error.message ?? "That slug is not available.");
+				return;
+			}
+			setSlugAvailable(!!data?.status);
+			setSlugError(data?.status ? null : "That slug is not available.");
+		}, 250);
+
+		return () => {
+			cancelled = true;
+			window.clearTimeout(timeout);
+		};
+	}, [open, normalizedSlug, validSlug]);
+
+	function reset() {
+		setName("");
+		setSlug("");
+		setSlugTouched(false);
+		setCheckingSlug(false);
+		setSlugAvailable(null);
+		setSlugError(null);
+		setCreating(false);
+	}
+
+	function handleNameChange(value: string) {
+		setName(value);
+		if (!slugTouched) {
+			setSlug(normalizeOrganizationSlug(value));
+		}
+	}
+
+	function handleSlugChange(value: string) {
+		setSlugTouched(true);
+		setSlug(
+			value
+				.toLowerCase()
+				.replace(/[^a-z0-9-]+/g, "-")
+				.replace(/-+/g, "-"),
+		);
+	}
+
+	async function handleCreate(e: React.FormEvent) {
+		e.preventDefault();
+		const organizationName = name.trim();
+		if (!organizationName || !validSlug || slugAvailable !== true) return;
+
+		setCreating(true);
+		const { data, error } = await authClient.organization.create({
+			name: organizationName,
+			slug: normalizedSlug,
+			keepCurrentActiveOrganization: true,
+		});
+		setCreating(false);
+
+		if (error) {
+			toast.error(error.message ?? "Failed to create organization");
+			return;
+		}
+
+		const targetSlug = data?.slug ?? normalizedSlug;
+		await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
+		toast.success("Organization created");
+		onOpenChange(false);
+		reset();
+		router.navigate({ to: "/dashboard/organizations/$slug", params: { slug: targetSlug }, hash: "billing" });
+	}
+
+	const disabled = creating || checkingSlug || !name.trim() || !validSlug || slugAvailable !== true;
+
+	return (
+		<Dialog
+			open={open}
+			onOpenChange={(nextOpen) => {
+				onOpenChange(nextOpen);
+				if (!nextOpen) reset();
+			}}
+		>
+			<DialogTrigger asChild>{children}</DialogTrigger>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>Create organization</DialogTitle>
+					<DialogDescription>
+						Create a shared scope for organization-owned agents, members, and teams.
+					</DialogDescription>
+				</DialogHeader>
+				<form onSubmit={handleCreate} className="grid gap-4">
+					<div className="grid gap-2">
+						<Label htmlFor="organization-name">Name</Label>
+						<Input
+							id="organization-name"
+							value={name}
+							onChange={(event) => handleNameChange(event.target.value)}
+							placeholder="Acme Labs"
+							autoFocus
+						/>
+					</div>
+					<div className="grid gap-2">
+						<Label htmlFor="organization-slug">Slug</Label>
+						<div className="flex h-9 items-center rounded-md border border-input bg-transparent px-3 text-base shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 md:text-sm">
+							<span className="pointer-events-none shrink-0 font-mono text-sm text-muted-foreground/60">
+								/u/
+							</span>
+							<Input
+								id="organization-slug"
+								className="h-auto flex-1 border-0 bg-transparent p-0 font-mono text-sm shadow-none outline-none focus-visible:border-0 focus-visible:ring-0"
+								value={slug}
+								onChange={(event) => handleSlugChange(event.target.value)}
+								placeholder="acme"
+							/>
+						</div>
+						<div role="status" className="min-h-4 text-xs">
+							{checkingSlug ? (
+								<span className="inline-flex items-center gap-1 text-muted-foreground">
+									<LoaderIcon className="size-3 animate-spin" />
+									Checking availability...
+								</span>
+							) : slugAvailable === true ? (
+								<span className="inline-flex items-center gap-1 text-emerald-600">
+									<CheckCircleIcon className="size-3" />@{normalizedSlug} is available.
+								</span>
+							) : slugError ? (
+								<span className="inline-flex items-center gap-1 text-destructive">
+									<XCircleIcon className="size-3" />
+									{slugError}
+								</span>
+							) : (
+								<span className="text-muted-foreground">Only lowercase letters, numbers, and hyphens.</span>
+							)}
+						</div>
+					</div>
+					<DialogFooter>
+						<Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={creating}>
+							Cancel
+						</Button>
+						<Button type="submit" disabled={disabled}>
+							{creating && <LoaderIcon className="animate-spin" />}
+							Create organization
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
 	);
 }
 

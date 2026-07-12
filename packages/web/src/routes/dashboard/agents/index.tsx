@@ -1,45 +1,42 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { LoaderIcon, PlusIcon } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { LoaderIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { useState } from "react";
 import { AgentsTable } from "@/components/agents/agents-table";
 import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
 import { EditAgentDialog } from "@/components/agents/edit-agent-dialog";
 import { RemoveAgentDialog } from "@/components/agents/remove-agent-dialog";
-import type { Agent } from "@/components/agents/types";
+import type { Agent, Scope } from "@/components/agents/types";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
-import { useAgents, useEnrollmentKeys } from "@/lib/queries";
+import { useAgents, useMeScopes } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/agents/")({
 	component: AgentsPage,
 });
 
 function AgentsPage() {
-	const { data: activeOrg, isPending: orgPending } = authClient.useActiveOrganization();
 	const { data: session } = authClient.useSession();
-
-	const orgId = activeOrg?.id;
-
-	const { data: agents = [], isPending: agentsLoading } = useAgents(orgId);
-	const { data: enrollmentKeys = [] } = useEnrollmentKeys(orgId);
+	const { data: agents = [], isPending: agentsLoading } = useAgents({
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
+	const { data: scopesData, isPending: scopesLoading } = useMeScopes(session?.user.id);
 
 	const [showCreateDialog, setShowCreateDialog] = useState(false);
+	const [createScope, setCreateScope] = useState("personal");
 	const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
 	const [removingAgent, setRemovingAgent] = useState<Agent | null>(null);
 
-	const currentMembers = activeOrg?.members ?? [];
-	const currentMember = currentMembers.find((m) => m.userId === session?.user?.id);
-	const isAdmin = currentMember?.role === "owner" || currentMember?.role === "admin";
-
-	// The dashboard route sets the active context in beforeLoad; this is only a
-	// brief loading state while useActiveOrganization resolves.
-	if (orgPending || agentsLoading || !activeOrg) {
+	if (agentsLoading || scopesLoading || !session) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
 			</div>
 		);
 	}
+
+	const scopes = scopesData?.scopes ?? [];
+	const userHandle = (session.user as { username?: string | null }).username;
 
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
@@ -50,38 +47,149 @@ function AgentsPage() {
 						{agents.length} agent{agents.length !== 1 ? "s" : ""}
 					</p>
 				</div>
-				{isAdmin && (
-					<Button onClick={() => setShowCreateDialog(true)}>
-						<PlusIcon className="size-4" />
-						Create Agent
-					</Button>
-				)}
+				<Button
+					onClick={() => {
+						setCreateScope("personal");
+						setShowCreateDialog(true);
+					}}
+				>
+					<PlusIcon className="size-4" />
+					Create Agent
+				</Button>
 			</div>
 
-			<AgentsTable
+			<AgentsGroupedSections
 				agents={agents}
-				isAdmin={isAdmin}
+				scopes={scopes}
 				onEdit={setEditingAgent}
 				onRemove={setRemovingAgent}
-				orgSlug={activeOrg.slug}
+				onCreate={(scope) => {
+					setCreateScope(scope);
+					setShowCreateDialog(true);
+				}}
 			/>
 
 			<CreateAgentDialog
 				open={showCreateDialog}
 				onOpenChange={setShowCreateDialog}
-				orgId={activeOrg.id}
-				orgSlug={activeOrg.slug}
-				enrollmentKeys={enrollmentKeys}
+				scopes={scopes}
+				userHandle={userHandle}
+				initialScope={createScope}
 			/>
 
-			<EditAgentDialog
-				agent={editingAgent}
-				onClose={() => setEditingAgent(null)}
-				orgId={activeOrg.id}
-				orgSlug={activeOrg.slug}
-			/>
+			<EditAgentDialog agent={editingAgent} onClose={() => setEditingAgent(null)} />
 
-			<RemoveAgentDialog agent={removingAgent} orgId={activeOrg.id} onClose={() => setRemovingAgent(null)} />
+			<RemoveAgentDialog agent={removingAgent} onClose={() => setRemovingAgent(null)} />
+		</div>
+	);
+}
+
+export function AgentsGroupedSections({
+	agents,
+	scopes,
+	onEdit,
+	onRemove,
+	onCreate,
+}: {
+	agents: Agent[];
+	scopes: Scope[];
+	onEdit: (agent: Agent) => void;
+	onRemove: (agent: Agent) => void;
+	onCreate: (scope: string) => void;
+}) {
+	const orgScopesById = new Map(
+		scopes
+			.filter((scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization")
+			.map((scope) => [scope.id, scope]),
+	);
+	const personalAgents = agents.filter((agent) => agent.owner?.type === "user");
+	const orgGroups = new Map<
+		string,
+		{
+			title: string;
+			ownerHandle: string | null;
+			settingsSlug: string | null;
+			canManage: boolean;
+			teamsById: Record<string, string>;
+			agents: Agent[];
+		}
+	>();
+	for (const scope of orgScopesById.values()) {
+		orgGroups.set(scope.id, {
+			title: scope.name,
+			ownerHandle: scope.slug,
+			settingsSlug: scope.slug,
+			canManage: scope.canManage,
+			teamsById: Object.fromEntries((scope.teams ?? []).map((team) => [team.id, team.name])),
+			agents: [],
+		});
+	}
+
+	for (const agent of agents) {
+		if (agent.owner?.type !== "organization") continue;
+		const key = agent.owner.organizationId;
+		const scope = orgScopesById.get(agent.owner.organizationId);
+		const group = orgGroups.get(key) ?? {
+			title: agent.owner.name,
+			ownerHandle: agent.ownerHandle,
+			settingsSlug: scope?.slug ?? null,
+			canManage: scope ? scope.canManage : false,
+			teamsById: Object.fromEntries((scope?.teams ?? []).map((team) => [team.id, team.name])),
+			agents: [],
+		};
+		group.agents.push(agent);
+		orgGroups.set(key, group);
+	}
+
+	const sections = [
+		{
+			key: "personal",
+			title: "Your agents",
+			ownerHandle: personalAgents[0]?.ownerHandle ?? null,
+			canManage: true,
+			agents: personalAgents,
+		},
+		...Array.from(orgGroups.entries()).map(([key, group]) => ({ key, ...group })),
+	];
+
+	return (
+		<div className="grid gap-8">
+			{sections.map((section) => (
+				<section key={section.key} className="grid gap-3">
+					<div className="flex items-center justify-between gap-3">
+						<div>
+							<h2 className="text-base font-semibold">{section.title}</h2>
+							<p className="text-sm text-muted-foreground">
+								{section.agents.length} agent{section.agents.length !== 1 ? "s" : ""}
+							</p>
+						</div>
+						<div className="flex items-center gap-2">
+							{"settingsSlug" in section && section.settingsSlug && (
+								<Button asChild variant="outline" size="sm">
+									<Link to="/dashboard/organizations/$slug" params={{ slug: section.settingsSlug }}>
+										<SettingsIcon className="size-4" />
+										Settings
+									</Link>
+								</Button>
+							)}
+							{section.canManage && (
+								<Button variant="outline" size="sm" onClick={() => onCreate(section.key)}>
+									<PlusIcon className="size-4" />
+									Create agent
+								</Button>
+							)}
+						</div>
+					</div>
+					<AgentsTable
+						agents={section.agents}
+						isAdmin={section.canManage}
+						onEdit={onEdit}
+						onRemove={onRemove}
+						ownerHandle={section.ownerHandle}
+						teamsById={"teamsById" in section ? section.teamsById : undefined}
+					/>
+				</section>
+			))}
 		</div>
 	);
 }

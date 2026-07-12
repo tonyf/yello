@@ -1,26 +1,31 @@
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, eq, or, sql } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
+import {
+	canManageAgent,
+	getAgentOwnerAccessForTargets,
+	getOwnerHandle,
+	resolveAgentOwnersMap,
+} from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
 import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
 import {
+	canAccessChat,
 	capabilityError,
 	conversationPolicyErrorResponse,
+	getAccessibleChatParticipantIds,
 	getAgentChatCommunicationScope,
-	getAgentOrganizationId,
+	getChatCommunicationScope,
 	getChatDetail,
-	getDirectionalContactPolicy,
-	getOrgMembership,
 	isChatParticipant,
-	isOrgInspector,
 	prepareOutboundMessage,
 	usersAreContacts,
+	usersShareOwnerScope,
 } from "@/lib/chats";
 import { persistGrantReveals } from "@/lib/conversation-policy";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
@@ -50,19 +55,24 @@ import {
 
 const userB = aliasedTable(schema.user, "user_b");
 
+function chatCapabilityContext(communicationScope?: string) {
+	return { scope: "owner", ...(communicationScope ? { communicationScope } : {}) };
+}
+
+function otherParticipant(chat: { userAId: string; userBId: string }, userId: string) {
+	return chat.userAId === userId ? chat.userBId : chat.userAId;
+}
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
-		const { organizationId: orgId, targetUserHandle } = c.req.valid("query");
+		const { targetUserHandle } = c.req.valid("query");
 		let { targetUserId } = c.req.valid("query");
 		const caller = c.get("user");
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:list", {
-				organizationId: orgId,
-				scope: "organization",
-			})
-		) {
+		const agentSession = c.get("agentSession");
+
+		if (!agentSessionHasCapability(agentSession, "chats:list", chatCapabilityContext())) {
 			return c.json(capabilityError("chats:list"), 403);
 		}
 		if (targetUserHandle) {
@@ -80,32 +90,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				throw error;
 			}
 		}
-		const callerMembership = await getOrgMembership(caller.id, orgId);
-		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-		const conditions = [eq(schema.chat.organizationId, orgId)];
+
+		const accessibleUserIds = await getAccessibleChatParticipantIds(caller);
+		const conditions = [
+			or(inArray(schema.chat.userAId, accessibleUserIds), inArray(schema.chat.userBId, accessibleUserIds)),
+		];
 		if (targetUserId) {
-			const targetCondition = or(
-				and(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, targetUserId)),
-				and(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, caller.id)),
-			);
-			if (targetCondition) {
-				conditions.push(targetCondition);
-			}
-		}
-		if (!canInspectOrg) {
-			if (targetUserId && !(await getDirectionalContactPolicy(orgId, targetUserId, caller.id))) {
-				return c.json({ error: "Users must be contacts to list shared contact chats" }, 403);
-			}
-			const participantCondition = or(eq(schema.chat.userAId, caller.id), eq(schema.chat.userBId, caller.id));
-			if (participantCondition) {
-				conditions.push(participantCondition);
-			}
+			conditions.push(or(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, targetUserId)));
 		}
 
 		const chats = await db
 			.select({
 				id: schema.chat.id,
-				organizationId: schema.chat.organizationId,
 				userAId: schema.chat.userAId,
 				userBId: schema.chat.userBId,
 				createdAt: schema.chat.createdAt,
@@ -127,11 +123,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.where(and(...conditions))
 			.orderBy(schema.chat.createdAt);
 
-		return c.json(chats);
+		const ownerMap = await resolveAgentOwnersMap(
+			Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
+		);
+		return c.json(
+			chats.map((chat) => ({
+				...chat,
+				userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
+				userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
+			})),
+		);
 	})
 
 	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
-		const { organizationId: orgId, userAHandle, userBHandle } = c.req.valid("json");
+		const { userAHandle, userBHandle } = c.req.valid("json");
 		let { userAId, userBId } = c.req.valid("json");
 		const caller = c.get("user");
 		try {
@@ -159,50 +164,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!userAId || !userBId) {
 			return c.json({ error: "userAId or userAHandle, and userBId or userBHandle, are required" }, 400);
 		}
-		const callerMembership = await getOrgMembership(caller.id, orgId);
-
 		if (userAId === userBId) {
 			return c.json({ error: "Cannot create a chat with yourself" }, 400);
 		}
 
-		const [userAMembership, userBMembership] = await Promise.all([
-			getOrgMembership(userAId, orgId),
-			getOrgMembership(userBId, orgId),
+		const callerIsParticipant = caller.id === userAId || caller.id === userBId;
+		const ownerAccess =
+			!callerIsParticipant && caller.role !== "agent"
+				? await getAgentOwnerAccessForTargets(caller.id, [userAId, userBId])
+				: { manageable: new Set<string>() };
+		const callerOwnsParticipant =
+			callerIsParticipant || ownerAccess.manageable.has(userAId) || ownerAccess.manageable.has(userBId);
+		if (!callerOwnsParticipant) {
+			return c.json({ error: "You can only create chats for yourself or agents you manage" }, 403);
+		}
+
+		const [sameOwnerScope, contactExists] = await Promise.all([
+			usersShareOwnerScope(userAId, userBId),
+			usersAreContacts(userAId, userBId),
 		]);
-		const communicationScope = userAMembership && userBMembership ? "organization" : "contacts";
+		if (!sameOwnerScope && !contactExists) {
+			return c.json({ error: "Participants must share an owner scope or be contacts" }, 403);
+		}
+
+		const communicationScope = await getChatCommunicationScope({ userAId, userBId });
 		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:create", {
-				organizationId: orgId,
-				scope: "organization",
-				communicationScope,
-			})
+			!agentSessionHasCapability(c.get("agentSession"), "chats:create", chatCapabilityContext(communicationScope))
 		) {
 			return c.json(capabilityError("chats:create"), 403);
 		}
 
-		if (!userAMembership || !userBMembership) {
-			const otherUserId = caller.id === userAId ? userBId : caller.id === userBId ? userAId : null;
-			if (otherUserId) {
-				if (!(await getDirectionalContactPolicy(orgId, otherUserId, caller.id))) {
-					return c.json({ error: "You can only chat with your own agents or approved contacts" }, 400);
-				}
-			} else if (!(await usersAreContacts(orgId, userAId, userBId))) {
-				return c.json({ error: "You can only chat with your own agents or approved contacts" }, 400);
-			}
-		}
-
-		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-		if (!canInspectOrg && caller.id !== userAId && caller.id !== userBId) {
-			return c.json({ error: "You can only create chats you participate in" }, 403);
-		}
-
 		const [sortedA, sortedB] = [userAId, userBId].sort();
-
 		const id = crypto.randomUUID();
-		const [created] = await db
-			.insert(schema.chat)
-			.values({ id, organizationId: orgId, userAId: sortedA, userBId: sortedB })
-			.returning();
+		const [created] = await db.insert(schema.chat).values({ id, userAId: sortedA, userBId: sortedB }).returning();
 
 		return c.json({ ...created, created: true }, 201);
 	})
@@ -215,52 +209,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { mode } = c.req.valid("json");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
+			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
 				return c.json(capabilityError("chats:read"), 403);
 			}
-			if (mode === "read-write") {
-				const agentSession = c.get("agentSession");
-				if (
-					agentSession &&
-					!agentSessionHasCapability(agentSession, "chats:send", {
-						organizationId: chat.organizationId,
-						scope: "organization",
-						communicationScope,
-					})
-				) {
-					return c.json(capabilityError("chats:send"), 403);
-				}
+			if (
+				mode === "read-write" &&
+				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
+			) {
+				return c.json(capabilityError("chats:send"), 403);
 			}
-
-			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-			const isParticipant = isChatParticipant(chat, caller.id);
-			const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-			if (!isParticipant && !canInspectOrg) {
+			if (!(await canAccessChat(caller, chat, { agentSession }))) {
 				return c.json({ error: "You do not have permission to view this chat" }, 403);
 			}
-
-			if (mode === "read-write" && !isParticipant) {
+			if (mode === "read-write" && !isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can write to this chat" }, 403);
 			}
 
 			try {
-				const access = await issueS2ChatAccessToken({
-					organizationId: chat.organizationId,
-					chatId: chat.id,
-					mode,
-				});
+				const access = await issueS2ChatAccessToken({ chatId: chat.id, mode });
 				return c.json(access);
 			} catch (error) {
 				return c.json({ error: error instanceof Error ? error.message : "Failed to issue S2 chat access" }, 503);
@@ -276,52 +249,43 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { clientMessageId, content } = c.req.valid("json");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			const agentSession = c.get("agentSession");
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
 			if (
 				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
+				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
 			) {
 				return c.json(capabilityError("chats:send"), 403);
 			}
-
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
 			}
 
 			const trimmedContent = content.trim();
 			try {
-				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const recipientUserId = otherParticipant(chat, caller.id);
 				const { storedContent, pendingReveals } = await prepareOutboundMessage({
 					chatId: chat.id,
-					organizationId: chat.organizationId,
 					authorUserId: caller.id,
 					recipientUserId,
 					content: trimmedContent,
 				});
 				const contentSha256 = await sha256Base64Url(storedContent);
 				const signature = await signChatMessage({
-					organizationId: chat.organizationId,
 					chatId: chat.id,
 					authorUserId: caller.id,
 					clientMessageId,
 					contentSha256,
 				});
-				// The signed record is the durability unit for direct append: the caller may append it to S2
-				// later, so reveal tokens must resolve as soon as a signature over tokenized content exists.
 				await persistGrantReveals(pendingReveals);
 				return c.json({ ...signature, contentSha256, sanitizedContent: storedContent });
 			} catch (error) {
-				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const recipientUserId = otherParticipant(chat, caller.id);
 				await recordChatMessageRejection({
 					chat,
 					authorUserId: caller.id,
@@ -347,24 +311,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { content, clientMessageId } = c.req.valid("json");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			const agentSession = c.get("agentSession");
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
 			if (
 				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
+				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
 			) {
 				return c.json(capabilityError("chats:send"), 403);
 			}
-
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can send messages for this chat" }, 403);
 			}
@@ -375,10 +334,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			try {
-				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const recipientUserId = otherParticipant(chat, caller.id);
 				const { storedContent, pendingReveals } = await prepareOutboundMessage({
 					chatId: chat.id,
-					organizationId: chat.organizationId,
 					authorUserId: caller.id,
 					recipientUserId,
 					content: trimmedContent,
@@ -387,7 +345,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				const id = clientMessageId ?? crypto.randomUUID();
 				const contentSha256 = await sha256Base64Url(storedContent);
 				const signature = await signChatMessage({
-					organizationId: chat.organizationId,
 					chatId: chat.id,
 					authorUserId: caller.id,
 					clientMessageId: id,
@@ -397,7 +354,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					v: 1,
 					id,
 					chatId: chat.id,
-					organizationId: chat.organizationId,
 					authorUserId: signature.authorUserId,
 					createdAt: signature.createdAt,
 					content: storedContent,
@@ -412,7 +368,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				try {
 					await persistGrantReveals(pendingReveals);
 				} catch (error) {
-					// The message is already durable; unpersisted reveals render pending and can be backfilled by a later send.
 					console.error("[chat-reveals] Failed to persist chat grant reveals", {
 						chatId: chat.id,
 						messageId: message.id,
@@ -451,7 +406,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					201,
 				);
 			} catch (error) {
-				const recipientUserId = chat.userAId === caller.id ? chat.userBId : chat.userAId;
+				const recipientUserId = otherParticipant(chat, caller.id);
 				await recordChatMessageRejection({
 					chat,
 					authorUserId: caller.id,
@@ -475,6 +430,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { senderUserId: requestedSender } = c.req.valid("query");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
@@ -484,18 +440,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, senderUserId)) {
 				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
 			}
-			const senderOrg = (await getAgentOrganizationId(senderUserId)) ?? chat.organizationId;
 
 			if (caller.id === senderUserId) {
-				if (
-					!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-						organizationId: senderOrg,
-						scope: "organization",
-					})
-				) {
+				if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext())) {
 					return c.json(capabilityError("chats:read"), 403);
 				}
-			} else if (!(await requireOrgAdmin(caller.id, senderOrg))) {
+			} else if (agentSession || !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "You do not have permission to view these message rejections" }, 403);
 			}
 
@@ -510,41 +460,36 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", ChatPresenceBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { clientId, kind, state } = c.req.valid("json");
+			const { clientId, state } = c.req.valid("json");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
+			const capabilityContext = chatCapabilityContext(communicationScope);
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
+				!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
+				!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
 			) {
 				return c.json(capabilityError("chats:presence"), 403);
 			}
-
-			const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can publish presence" }, 403);
 			}
 
 			try {
 				await upsertChatPresence({
-					organizationId: chat.organizationId,
 					chatId: chat.id,
 					userId: caller.id,
-					role: callerMembership?.role ?? "contact",
+					role: caller.role ?? "participant",
 					clientId,
-					kind,
+					kind: agentSession || caller.role === "agent" ? "agent" : "web",
 					state,
 				});
 				const presence = await getChatPresence({
-					organizationId: chat.organizationId,
 					chatId: chat.id,
 					participantUserIds: [chat.userAId, chat.userBId],
 				});
@@ -558,31 +503,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:chatId/presence", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
+		const agentSession = c.get("agentSession");
 		const chat = await getChatDetail(chatId);
 
 		if (!chat) {
 			return c.json({ error: "Chat not found" }, 404);
 		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
+		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
+		const capabilityContext = chatCapabilityContext(communicationScope);
 		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-				organizationId: chat.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
+			!agentSessionHasCapability(agentSession, "presence:read", capabilityContext) &&
+			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
 		) {
 			return c.json(capabilityError("chats:presence"), 403);
 		}
-
-		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
+		if (!(await canAccessChat(caller, chat, { agentSession }))) {
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
 		try {
 			const presence = await getChatPresence({
-				organizationId: chat.organizationId,
 				chatId: chat.id,
 				participantUserIds: [chat.userAId, chat.userBId],
 			});
@@ -595,45 +535,37 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.delete("/:chatId/presence/:clientId", sValidator("param", ChatPresenceParams, validationHook), async (c) => {
 		const { chatId, clientId } = c.req.valid("param");
 		const caller = c.get("user");
+		const agentSession = c.get("agentSession");
 		const chat = await getChatDetail(chatId);
 
 		if (!chat) {
 			return c.json({ error: "Chat not found" }, 404);
 		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
+		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
+		const capabilityContext = chatCapabilityContext(communicationScope);
 		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:presence", {
-				organizationId: chat.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
+			!agentSessionHasCapability(agentSession, "presence:write", capabilityContext) &&
+			!agentSessionHasCapability(agentSession, "chats:presence", capabilityContext)
 		) {
 			return c.json(capabilityError("chats:presence"), 403);
 		}
-
 		if (!isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "Only chat participants can clear presence" }, 403);
 		}
 
-		try {
-			const cleared = await clearChatPresence({
-				chatId: chat.id,
-				clientId,
-				userId: caller.id,
-			});
-			if (!cleared) {
-				return c.json({ error: "Presence client does not belong to this user" }, 403);
-			}
-			return c.json({ chatId: chat.id, clientId, cleared: true });
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to clear chat presence" }, 503);
-		}
+		await clearChatPresence({
+			chatId: chat.id,
+			clientId,
+			userId: caller.id,
+		}).catch(() => null);
+		return c.json({ chatId: chat.id, clientId, cleared: true });
 	})
 
 	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
-		if (c.get("agentSession")) {
+		const agentSession = c.get("agentSession");
+		if (agentSession) {
 			return c.json({ error: "Agent runtimes cannot delete chats" }, 403);
 		}
 		const chat = await getChatDetail(chatId);
@@ -641,18 +573,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!chat) {
 			return c.json({ error: "Chat not found" }, 404);
 		}
-
-		const callerMembership = await getOrgMembership(caller.id, chat.organizationId);
-		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
+		if (!(await canAccessChat(caller, chat))) {
 			return c.json({ error: "You do not have permission to delete this chat" }, 403);
 		}
 
 		try {
-			const s2Delete = await deleteS2ChatStream({
-				organizationId: chat.organizationId,
-				chatId: chat.id,
-			});
+			const s2Delete = await deleteS2ChatStream({ chatId: chat.id });
 			await db.delete(schema.chat).where(eq(schema.chat.id, chat.id));
 			return c.json({
 				id: chat.id,
@@ -668,39 +594,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
+		const agentSession = c.get("agentSession");
 		const row = await getChatDetail(chatId);
 
 		if (!row) {
 			return c.json({ error: "Chat not found" }, 404);
 		}
-		const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), row);
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-				organizationId: row.organizationId,
-				scope: "organization",
-				communicationScope,
-			})
-		) {
+		const communicationScope = await getAgentChatCommunicationScope(agentSession, row);
+		if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
 			return c.json(capabilityError("chats:read"), 403);
 		}
-
-		const callerMembership = await getOrgMembership(caller.id, row.organizationId);
-		const canInspectOrg = callerMembership ? isOrgInspector(callerMembership.role) : false;
-		if (!canInspectOrg && !isChatParticipant(row, caller.id)) {
+		if (!(await canAccessChat(caller, row, { agentSession }))) {
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
-		const cursors = await db
-			.select({
-				userId: schema.chatReadCursor.userId,
-				lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-			})
-			.from(schema.chatReadCursor)
-			.where(eq(schema.chatReadCursor.chatId, chatId));
+		const [cursors, ownerMap] = await Promise.all([
+			db
+				.select({
+					userId: schema.chatReadCursor.userId,
+					lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+				})
+				.from(schema.chatReadCursor)
+				.where(eq(schema.chatReadCursor.chatId, chatId)),
+			resolveAgentOwnersMap([row.userAId, row.userBId]),
+		]);
 
-		const readCursors = Object.fromEntries(cursors.map((c) => [c.userId, c.lastReadSeqNum]));
+		const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
 
-		return c.json({ ...row, readCursors });
+		return c.json({
+			...row,
+			userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
+			userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
+			readCursors,
+		});
 	})
 
 	.put(
@@ -711,22 +637,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const { chatId } = c.req.valid("param");
 			const { lastReadSeqNum } = c.req.valid("json");
 			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
 
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					organizationId: chat.organizationId,
-					scope: "organization",
-					communicationScope,
-				})
-			) {
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
+			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
 				return c.json(capabilityError("chats:read"), 403);
 			}
-
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can update read cursors" }, 403);
 			}

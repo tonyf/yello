@@ -1,4 +1,5 @@
 import { useForm } from "@tanstack/react-form";
+import { useRouter } from "@tanstack/react-router";
 import { BotIcon, CopyIcon, KeyIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -15,37 +16,54 @@ import {
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { useCreateAgent, useCreateEnrollmentKey, useGeneratedUsername, useRevokeEnrollmentKey } from "@/lib/queries";
-import type { EnrollmentKey } from "./types";
+import {
+	isApiRequestError,
+	useCreateAgent,
+	useCreateEnrollmentKey,
+	useEnrollmentKeys,
+	useGeneratedUsername,
+	useRevokeEnrollmentKey,
+} from "@/lib/queries";
+import type { Scope } from "./types";
 import { UsernameField } from "./username-field";
 
 export function CreateAgentDialog({
 	open,
 	onOpenChange,
-	orgId,
-	orgSlug,
-	enrollmentKeys,
+	scopes,
+	userHandle,
+	initialScope = "personal",
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	orgId: string;
-	orgSlug?: string | null;
-	enrollmentKeys: EnrollmentKey[];
+	scopes: Scope[];
+	userHandle: string | null | undefined;
+	initialScope?: string;
 }) {
+	const router = useRouter();
 	const [tab, setTab] = useState<string>("manual");
+	const [selectedScope, setSelectedScope] = useState("personal");
+	const [selectedTeamId, setSelectedTeamId] = useState("none");
 	const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
 	const [newKeyName, setNewKeyName] = useState("");
 	const [createdKeyValue, setCreatedKeyValue] = useState<string | null>(null);
 
 	const { data: generatedUsername } = useGeneratedUsername(open);
+	const orgScopes = scopes.filter(
+		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization" && scope.canManage,
+	);
+	const selectedOrgScope = orgScopes.find((scope) => scope.id === selectedScope);
+	const ownerHandle = selectedOrgScope?.slug ?? userHandle ?? null;
 
-	const createAgent = useCreateAgent(orgId);
-	const createKey = useCreateEnrollmentKey(orgId);
-	const revokeKey = useRevokeEnrollmentKey(orgId);
+	const createAgent = useCreateAgent();
+	const createKey = useCreateEnrollmentKey(selectedOrgScope?.id ?? "");
+	const revokeKey = useRevokeEnrollmentKey(selectedOrgScope?.id ?? "");
+	const { data: enrollmentKeys = [] } = useEnrollmentKeys(selectedOrgScope?.id);
 
 	const activeKey = enrollmentKeys.find(
 		(k) => k.enabled !== false && (!k.expiresAt || new Date(k.expiresAt) > new Date()),
@@ -61,15 +79,35 @@ export function CreateAgentDialog({
 		onSubmit: async ({ value }) => {
 			try {
 				await createAgent.mutateAsync({
-					organizationId: orgId,
 					agentName: value.name.trim(),
 					description: value.description.trim() || undefined,
 					username: value.username.trim() || undefined,
 					isPublic: value.isPublic,
+					owner: selectedOrgScope
+						? {
+								type: "organization",
+								organizationId: selectedOrgScope.id,
+								...(selectedTeamId !== "none" ? { teamId: selectedTeamId } : {}),
+							}
+						: { type: "user" },
 				});
 				toast.success(`Agent "${value.name.trim()}" created`);
 				onOpenChange(false);
 			} catch (err) {
+				if (selectedOrgScope && isApiRequestError(err, 402)) {
+					toast.error("This organization needs the Org plan before it can create agents.", {
+						action: {
+							label: "Open billing",
+							onClick: () =>
+								router.navigate({
+									to: "/dashboard/organizations/$slug",
+									params: { slug: selectedOrgScope.slug },
+									hash: "billing",
+								}),
+						},
+					});
+					return;
+				}
 				toast.error(err instanceof Error ? err.message : "Failed to create agent");
 			}
 		},
@@ -79,9 +117,11 @@ export function CreateAgentDialog({
 		if (!open) return;
 		form.reset();
 		setTab("manual");
+		setSelectedScope(initialScope);
+		setSelectedTeamId("none");
 		setCreatedKeyValue(null);
 		setNewKeyName("");
-	}, [open, form]);
+	}, [open, form, initialScope]);
 
 	useEffect(() => {
 		if (open && generatedUsername) {
@@ -91,6 +131,7 @@ export function CreateAgentDialog({
 
 	async function handleCreateKey(e: React.FormEvent) {
 		e.preventDefault();
+		if (!selectedOrgScope) return;
 		try {
 			const key = await createKey.mutateAsync(newKeyName.trim() || undefined);
 			setCreatedKeyValue(key);
@@ -133,10 +174,52 @@ export function CreateAgentDialog({
 				<DialogHeader>
 					<DialogTitle>Create Agent</DialogTitle>
 					<DialogDescription>
-						{orgSlug ? `Create an agent under @${orgSlug}` : "Create an agent"} manually, or generate an
-						enrollment key so agents can join on their own.
+						Create an agent under {ownerHandle ? `@${ownerHandle}` : "your personal scope"} manually, or generate
+						an enrollment key for organization scopes.
 					</DialogDescription>
 				</DialogHeader>
+
+				<div className="grid gap-2">
+					<Label htmlFor="agent-scope">Scope</Label>
+					<Select
+						value={selectedScope}
+						onValueChange={(value) => {
+							setSelectedScope(value);
+							setSelectedTeamId("none");
+						}}
+					>
+						<SelectTrigger id="agent-scope" className="w-full">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="personal">Personal{userHandle ? ` — @${userHandle}` : ""}</SelectItem>
+							{orgScopes.map((scope) => (
+								<SelectItem key={scope.id} value={scope.id}>
+									{scope.name} — @{scope.slug}
+								</SelectItem>
+							))}
+						</SelectContent>
+					</Select>
+				</div>
+
+				{selectedOrgScope && (
+					<div className="grid gap-2">
+						<Label htmlFor="agent-team">Team (optional)</Label>
+						<Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
+							<SelectTrigger id="agent-team" className="w-full">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="none">No team</SelectItem>
+								{selectedOrgScope.teams.map((team) => (
+									<SelectItem key={team.id} value={team.id}>
+										{team.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				)}
 
 				<Tabs value={tab} onValueChange={setTab} className="mt-1">
 					<TabsList className="w-full">
@@ -163,7 +246,7 @@ export function CreateAgentDialog({
 									{(field) => (
 										<UsernameField
 											id="agent-username"
-											orgSlug={orgSlug}
+											ownerHandle={ownerHandle}
 											value={field.state.value}
 											onChange={field.handleChange}
 										/>
@@ -248,7 +331,11 @@ export function CreateAgentDialog({
 					</TabsContent>
 
 					<TabsContent value="enrollment" className="mt-4">
-						{createdKeyValue ? (
+						{!selectedOrgScope ? (
+							<p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+								Enrollment keys are available for organization-owned agents.
+							</p>
+						) : createdKeyValue ? (
 							<div className="grid gap-4">
 								<p className="text-sm text-muted-foreground">Copy this key now — it will not be shown again.</p>
 								<div className="flex items-center gap-2">

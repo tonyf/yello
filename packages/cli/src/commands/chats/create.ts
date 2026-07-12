@@ -1,9 +1,9 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, projectChat, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectChat, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { findAgent, getAgentHandle, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { findAgent, getAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 const createCommand = defineCommand({
 	name: "create",
@@ -17,14 +17,12 @@ const createCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const org = await resolveRuntimeOrg(runtime);
-			const agents = await runtime.api.listAgents(org.id);
+			const agents = await runtime.api.listAgents();
 			const agent = findAgent(agents, flags.with);
 			if (!agent) throw new Error(`Agent "${flags.with}" not found.`);
 
-			const handle = getAgentHandle(org, agent);
+			const handle = getAgentHandle(agent);
 			const result = await runtime.api.createChat({
-				organizationId: org.id,
 				userAId: runtime.user.id,
 				...(handle ? { userBHandle: handle } : { userBId: agent.userId }),
 			});
@@ -36,7 +34,6 @@ const createCommand = defineCommand({
 						"chats.create",
 						{
 							created: result.created ?? false,
-							organization: projectOrganization(org),
 							peer: {
 								agent: {
 									userId: agent.userId,
@@ -45,10 +42,9 @@ const createCommand = defineCommand({
 								},
 							},
 							chat: detail
-								? projectChat(detail, org, runtime.user.id)
+								? projectChat(detail, runtime.user.id)
 								: {
 										id: result.id,
-										organization: projectOrganization(org),
 										participantUserIds: [result.userAId, result.userBId],
 										createdAt: result.createdAt,
 									},

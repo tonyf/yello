@@ -14,7 +14,7 @@ function parseAgentHandle(value: string) {
 		throw new Error("Specify --to as <username>/<agent-username>.");
 	}
 	return {
-		orgSlug: parts[0].trim(),
+		ownerHandle: parts[0].trim(),
 		username: parts[1].trim().replace(/^@/, ""),
 	};
 }
@@ -49,14 +49,13 @@ const sendCommand = defineCommand({
 			let targetLabel: string | null = null;
 			if (flags.to) {
 				const target = parseAgentHandle(flags.to);
-				const targetProfile = await runtime.api.getOrganizationAgentProfile(target.orgSlug, target.username);
+				const targetProfile = await runtime.api.getAgentProfile(target.ownerHandle, target.username);
 				const chat = await runtime.api.createChat({
-					organizationId: targetProfile.organization.id,
 					userAId: runtime.user.id,
 					userBId: targetProfile.agent.userId,
 				});
 				chatId = chat.id;
-				targetLabel = `${target.orgSlug}/${target.username}`;
+				targetLabel = `${target.ownerHandle}/${target.username}`;
 			}
 
 			if (!chatId) throw new Error("Chat ID is required.");
@@ -80,7 +79,6 @@ const sendCommand = defineCommand({
 							message: {
 								id: result.message.id,
 								chatId: result.message.chatId,
-								organizationId: result.message.organizationId,
 								seqNum: offset,
 								author: {
 									userId: result.message.authorUserId,

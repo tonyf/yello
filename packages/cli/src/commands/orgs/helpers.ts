@@ -1,4 +1,4 @@
-import type { OrganizationTeam, UserScope, UserScopesResponse } from "@yellobook/core";
+import type { OrganizationInvitationRole, OrganizationTeam, UserScope, UserScopesResponse } from "@yellobook/core";
 
 export type OrganizationScope = Extract<UserScope, { type: "organization" }>;
 
@@ -16,6 +16,19 @@ export function resolveOrganizationScope(scopes: UserScopesResponse | UserScope[
 	const scope = getOrganizationScopes(scopes).find((candidate) => candidate.slug.toLowerCase() === normalizedSlug);
 	if (!scope) throw new Error(`Organization "${slug}" is not in your scopes.`);
 	return scope;
+}
+
+export function organizationScopeHasOwnerRole(scope: OrganizationScope): boolean {
+	return scope.role
+		.split(",")
+		.map((role) => role.trim())
+		.includes("owner");
+}
+
+export function assertCanInviteOrganizationRole(scope: OrganizationScope, role: OrganizationInvitationRole): void {
+	if (role === "owner" && !organizationScopeHasOwnerRole(scope)) {
+		throw new Error("Only organization owners can invite another owner.");
+	}
 }
 
 export function resolveOrganizationTeam(teams: OrganizationTeam[], query: string): OrganizationTeam {

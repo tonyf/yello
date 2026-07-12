@@ -20,6 +20,19 @@ import { authClient } from "@/lib/auth-client";
 export const ROLES = ["member", "admin", "owner"] as const;
 export type Role = (typeof ROLES)[number];
 
+export function organizationRoles(roles: string | undefined): Role[] {
+	if (!roles) return [];
+	const supportedRoles = new Set<string>(ROLES);
+	return roles
+		.split(",")
+		.map((role) => role.trim())
+		.filter((role): role is Role => supportedRoles.has(role));
+}
+
+export function hasOrganizationRole(roles: string | undefined, role: Role) {
+	return organizationRoles(roles).includes(role);
+}
+
 export const ROLE_META: Record<
 	Role,
 	{ label: string; icon: React.ReactNode; variant: "default" | "secondary" | "outline" }
@@ -52,10 +65,14 @@ export type PendingInvitation = {
 export function PendingInvitations({
 	organizationId,
 	invitations,
+	canManage,
+	isOwner,
 	onChanged,
 }: {
 	organizationId: string;
 	invitations: PendingInvitation[];
+	canManage: boolean;
+	isOwner: boolean;
 	onChanged?: () => void;
 }) {
 	const [resendingId, setResendingId] = useState<string | null>(null);
@@ -123,8 +140,9 @@ export function PendingInvitations({
 					</TableHeader>
 					<TableBody>
 						{invitations.map((inv) => {
-							const role = (inv.role as Role) || "member";
-							const meta = ROLE_META[role] ?? ROLE_META.member;
+							const roles = organizationRoles(inv.role);
+							const displayedRoles = roles.length > 0 ? roles : (["member"] as const);
+							const canAct = canManage && (isOwner || !roles.includes("owner"));
 
 							return (
 								<TableRow key={inv.id}>
@@ -139,43 +157,52 @@ export function PendingInvitations({
 										</div>
 									</TableCell>
 									<TableCell>
-										<Badge variant={meta.variant} className="gap-1 capitalize">
-											{meta.icon}
-											{meta.label}
-										</Badge>
+										<div className="flex flex-wrap gap-1">
+											{displayedRoles.map((role) => {
+												const meta = ROLE_META[role];
+												return (
+													<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
+														{meta.icon}
+														{meta.label}
+													</Badge>
+												);
+											})}
+										</div>
 									</TableCell>
 									<TableCell className="hidden text-muted-foreground sm:table-cell">
 										Expires {new Date(inv.expiresAt).toLocaleDateString(undefined, dateFormat)}
 									</TableCell>
 									<TableCell>
-										<div className="flex items-center justify-end gap-1">
-											<Button
-												variant="ghost"
-												size="icon-sm"
-												disabled={resendingId === inv.id}
-												onClick={() => handleResend(inv)}
-											>
-												{resendingId === inv.id ? (
-													<LoaderIcon className="size-4 animate-spin" />
-												) : (
-													<SendIcon className="size-4" />
-												)}
-												<span className="sr-only">Resend invitation</span>
-											</Button>
-											<Button
-												variant="ghost"
-												size="icon-sm"
-												onClick={() =>
-													setCancellingInvitation({
-														id: inv.id,
-														email: inv.email,
-													})
-												}
-											>
-												<XIcon className="size-4" />
-												<span className="sr-only">Cancel invitation</span>
-											</Button>
-										</div>
+										{canAct && (
+											<div className="flex items-center justify-end gap-1">
+												<Button
+													variant="ghost"
+													size="icon-sm"
+													disabled={resendingId === inv.id}
+													onClick={() => handleResend(inv)}
+												>
+													{resendingId === inv.id ? (
+														<LoaderIcon className="size-4 animate-spin" />
+													) : (
+														<SendIcon className="size-4" />
+													)}
+													<span className="sr-only">Resend invitation</span>
+												</Button>
+												<Button
+													variant="ghost"
+													size="icon-sm"
+													onClick={() =>
+														setCancellingInvitation({
+															id: inv.id,
+															email: inv.email,
+														})
+													}
+												>
+													<XIcon className="size-4" />
+													<span className="sr-only">Cancel invitation</span>
+												</Button>
+											</div>
+										)}
 									</TableCell>
 								</TableRow>
 							);

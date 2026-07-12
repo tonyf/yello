@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useCustomer } from "autumn-js/react";
 import { Building2Icon, LoaderIcon, PlusIcon, TrashIcon, UserMinusIcon, UserPlusIcon, UsersIcon } from "lucide-react";
@@ -6,7 +6,14 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Agent, OrganizationTeam, Scope } from "@/components/agents/types";
 import { BillingScopeCard, ORG_PLAN_ID, runWithAutumnBillingScope } from "@/components/billing/billing-scope-card";
-import { PendingInvitations, ROLE_META, ROLES, type Role } from "@/components/organizations/pending-invitations";
+import {
+	hasOrganizationRole,
+	organizationRoles,
+	PendingInvitations,
+	ROLE_META,
+	ROLES,
+	type Role,
+} from "@/components/organizations/pending-invitations";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
@@ -39,7 +46,15 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
-import { queryKeys, useAgents, useBillingSummary, useMeScopes, useUpdateAgent } from "@/lib/queries";
+import {
+	type OrganizationDetails,
+	queryKeys,
+	useAgents,
+	useBillingSummary,
+	useMeScopes,
+	useOrganizationDetails,
+	useUpdateAgent,
+} from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/organizations/$slug")({
 	component: OrgSettingsPage,
@@ -47,44 +62,11 @@ export const Route = createFileRoute("/dashboard/organizations/$slug")({
 
 type OrganizationScope = Extract<Scope, { type: "organization" }>;
 
-type OrgMember = {
-	id: string;
-	userId: string;
-	role: string;
-	createdAt: Date | string;
-	user: {
-		id: string;
-		name: string;
-		email: string;
-		image?: string | null;
-	};
-};
-
-type OrgInvitation = {
-	id: string;
-	email: string;
-	role: string;
-	status?: string | null;
-	expiresAt: Date | string;
-	createdAt?: Date | string;
-};
-
-type OrgDetails = {
-	id: string;
-	name: string;
-	slug: string;
-	logo?: string | null;
-	createdAt: Date | string;
-	members: OrgMember[];
-	invitations: OrgInvitation[];
-	teams?: OrganizationTeam[];
-};
+type OrgMember = OrganizationDetails["members"][number];
+type OrgInvitation = OrganizationDetails["invitations"][number];
+type OrgDetails = OrganizationDetails;
 
 const NO_TEAM = "none";
-
-function orgDetailsKey(slug: string) {
-	return ["organization", "detail", slug] as const;
-}
 
 function initials(name: string) {
 	return name
@@ -100,20 +82,18 @@ function currentHashTab() {
 	return window.location.hash === "#billing" ? "billing" : "overview";
 }
 
-function hasOrganizationRole(roles: string | undefined, role: Role) {
-	return (
-		roles
-			?.split(",")
-			.map((item) => item.trim())
-			.includes(role) ?? false
-	);
-}
+export { hasOrganizationRole };
 
 function OrgSettingsPage() {
 	const { slug } = Route.useParams();
 	const queryClient = useQueryClient();
-	const { data: scopesData, isPending: scopesPending } = useMeScopes();
-	const { data: agents = [], isPending: agentsPending } = useAgents();
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const viewerId = session?.user.id;
+	const { data: scopesData, isPending: scopesPending } = useMeScopes(viewerId);
+	const { data: agents = [], isPending: agentsPending } = useAgents({
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
 	const scope = scopesData?.scopes.find(
 		(item): item is OrganizationScope => item.type === "organization" && item.slug === slug,
 	);
@@ -127,27 +107,14 @@ function OrgSettingsPage() {
 		data: organization,
 		isPending: organizationPending,
 		error: organizationError,
-	} = useQuery({
-		queryKey: orgDetailsKey(slug),
-		queryFn: async () => {
-			const { data, error } = await authClient.organization.getFullOrganization({
-				query: { organizationSlug: slug, membersLimit: 100 },
-			});
-			if (error || !data) {
-				throw new Error(error?.message ?? "Failed to load organization");
-			}
-			return data as OrgDetails;
-		},
-		enabled: !!scope,
-		retry: false,
-	});
+	} = useOrganizationDetails(slug, viewerId, !!scope);
 
 	function refreshOrg() {
-		queryClient.invalidateQueries({ queryKey: orgDetailsKey(slug) });
+		queryClient.invalidateQueries({ queryKey: queryKeys.organizations.detail(slug) });
 		queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
 	}
 
-	if (scopesPending || agentsPending || (scope && organizationPending)) {
+	if (sessionPending || scopesPending || agentsPending || (scope && organizationPending)) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -187,6 +154,7 @@ function OrgSettingsPage() {
 	}
 
 	const canManage = scope.canManage;
+	const isOwner = hasOrganizationRole(scope.role, "owner");
 	const teams = organization.teams ?? scope.teams;
 
 	return (
@@ -221,7 +189,7 @@ function OrgSettingsPage() {
 						members={organization.members}
 						invitations={organization.invitations}
 						canManage={canManage}
-						currentRole={scope.role}
+						isOwner={isOwner}
 						onChanged={refreshOrg}
 					/>
 				</TabsContent>
@@ -238,7 +206,7 @@ function OrgSettingsPage() {
 					<BillingScopeCard scope={scope} canManage={canManage} />
 				</TabsContent>
 				<TabsContent value="danger">
-					<OrgDangerZone organization={organization} canManage={canManage} />
+					<OrgDangerZone organization={organization} isOwner={isOwner} />
 				</TabsContent>
 			</Tabs>
 		</div>
@@ -334,22 +302,21 @@ export function OrgMembersCard({
 	members,
 	invitations,
 	canManage,
-	currentRole,
+	isOwner,
 	onChanged,
 }: {
 	organizationId: string;
 	members: OrgMember[];
 	invitations: OrgInvitation[];
 	canManage: boolean;
-	currentRole?: string;
+	isOwner: boolean;
 	onChanged?: () => void;
 }) {
 	const [updatingMemberId, setUpdatingMemberId] = useState<string | null>(null);
 	const [removingMember, setRemovingMember] = useState<OrgMember | null>(null);
 	const [removing, setRemoving] = useState(false);
 	const pendingInvitations = invitations.filter((invitation) => (invitation.status ?? "pending") === "pending");
-	const canAssignOwner = hasOrganizationRole(currentRole, "owner");
-	const assignableRoles = canAssignOwner ? ROLES : ROLES.filter((role) => role !== "owner");
+	const assignableRoles = isOwner ? ROLES : ROLES.filter((role) => role !== "owner");
 
 	async function handleRoleChange(member: OrgMember, role: Role) {
 		if (role === member.role) return;
@@ -421,9 +388,11 @@ export function OrgMembersCard({
 							</TableHeader>
 							<TableBody>
 								{members.map((member) => {
-									const role = (member.role as Role) || "member";
-									const meta = ROLE_META[role] ?? ROLE_META.member;
-									const canChangeRole = canManage && (canAssignOwner || role !== "owner");
+									const roles = organizationRoles(member.role);
+									const displayedRoles = roles.length > 0 ? roles : (["member"] as const);
+									const targetIsOwner = roles.includes("owner");
+									const canChangeRole = canManage && (isOwner || !targetIsOwner);
+									const canRemoveMember = canManage && (isOwner || !targetIsOwner);
 									return (
 										<TableRow key={member.id}>
 											<TableCell>
@@ -440,40 +409,67 @@ export function OrgMembersCard({
 											<TableCell className="text-muted-foreground">{member.user.email}</TableCell>
 											<TableCell>
 												{canChangeRole ? (
-													<Select
-														value={role}
-														onValueChange={(value) => handleRoleChange(member, value as Role)}
-														disabled={updatingMemberId === member.id}
-													>
-														<SelectTrigger aria-label={`Role for ${member.user.name}`} size="sm">
-															<SelectValue />
-														</SelectTrigger>
-														<SelectContent>
-															{assignableRoles.map((item) => (
-																<SelectItem key={item} value={item}>
-																	{ROLE_META[item].label}
-																</SelectItem>
-															))}
-														</SelectContent>
-													</Select>
+													<div className="grid gap-2">
+														{roles.length > 1 && (
+															<div className="flex flex-wrap gap-1">
+																{displayedRoles.map((role) => {
+																	const meta = ROLE_META[role];
+																	return (
+																		<Badge
+																			key={role}
+																			variant={meta.variant}
+																			className="gap-1 capitalize"
+																		>
+																			{meta.icon}
+																			{meta.label}
+																		</Badge>
+																	);
+																})}
+															</div>
+														)}
+														<Select
+															value={roles.length === 1 ? roles[0] : undefined}
+															onValueChange={(value) => handleRoleChange(member, value as Role)}
+															disabled={updatingMemberId === member.id}
+														>
+															<SelectTrigger aria-label={`Role for ${member.user.name}`} size="sm">
+																<SelectValue placeholder="Change role" />
+															</SelectTrigger>
+															<SelectContent>
+																{assignableRoles.map((item) => (
+																	<SelectItem key={item} value={item}>
+																		{ROLE_META[item].label}
+																	</SelectItem>
+																))}
+															</SelectContent>
+														</Select>
+													</div>
 												) : (
-													<Badge variant={meta.variant} className="gap-1 capitalize">
-														{meta.icon}
-														{meta.label}
-													</Badge>
+													<div className="flex flex-wrap gap-1">
+														{displayedRoles.map((role) => {
+															const meta = ROLE_META[role];
+															return (
+																<Badge key={role} variant={meta.variant} className="gap-1 capitalize">
+																	{meta.icon}
+																	{meta.label}
+																</Badge>
+															);
+														})}
+													</div>
 												)}
 											</TableCell>
 											<TableCell className="hidden text-muted-foreground sm:table-cell">
 												{new Date(member.createdAt).toLocaleDateString()}
 											</TableCell>
-											{canManage && (
+											{canRemoveMember && (
 												<TableCell>
 													<Button variant="ghost" size="icon-sm" onClick={() => setRemovingMember(member)}>
 														<UserMinusIcon className="size-4 text-destructive" />
-														<span className="sr-only">Remove member</span>
+														<span className="sr-only">Remove {member.user.name}</span>
 													</Button>
 												</TableCell>
 											)}
+											{canManage && !canRemoveMember && <TableCell />}
 										</TableRow>
 									);
 								})}
@@ -488,12 +484,14 @@ export function OrgMembersCard({
 				)}
 			</Card>
 
-			{pendingInvitations.length > 0 && (
+			{canManage && pendingInvitations.length > 0 && (
 				<Card>
 					<CardContent className="grid gap-4 pt-6">
 						<PendingInvitations
 							organizationId={organizationId}
 							invitations={pendingInvitations}
+							canManage={canManage}
+							isOwner={isOwner}
 							onChanged={onChanged}
 						/>
 					</CardContent>
@@ -863,7 +861,7 @@ function CreateTeamDialog({ organizationId, onCreated }: { organizationId: strin
 	);
 }
 
-function OrgDangerZone({ organization, canManage }: { organization: OrgDetails; canManage: boolean }) {
+export function OrgDangerZone({ organization, isOwner }: { organization: OrgDetails; isOwner: boolean }) {
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
@@ -890,7 +888,7 @@ function OrgDangerZone({ organization, canManage }: { organization: OrgDetails; 
 				<CardDescription>Delete this organization and its organization-owned resources.</CardDescription>
 			</CardHeader>
 			<CardFooter className="border-t border-destructive/20 px-6 py-4">
-				{canManage ? (
+				{isOwner ? (
 					<AlertDialog>
 						<AlertDialogTrigger asChild>
 							<Button variant="destructive" disabled={deleting}>
@@ -914,7 +912,7 @@ function OrgDangerZone({ organization, canManage }: { organization: OrgDetails; 
 						</AlertDialogContent>
 					</AlertDialog>
 				) : (
-					<p className="text-sm text-muted-foreground">Only owners and admins can delete this organization.</p>
+					<p className="text-sm text-muted-foreground">Only organization owners can delete this organization.</p>
 				)}
 			</CardFooter>
 		</Card>

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
-import { organization, team, user } from "./auth-schema";
+import { agent, agentHost, organization, team, user } from "./auth-schema";
 
 export {
 	account,
@@ -120,8 +120,12 @@ export const agentRuntimeLink = pgTable(
 		yelloAgentUserId: text("yello_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		authAgentId: text("auth_agent_id").notNull(),
-		authHostId: text("auth_host_id").notNull(),
+		authAgentId: text("auth_agent_id")
+			.notNull()
+			.references(() => agent.id, { onDelete: "cascade" }),
+		authHostId: text("auth_host_id")
+			.notNull()
+			.references(() => agentHost.id, { onDelete: "cascade" }),
 		approvalRequestId: text("approval_request_id").notNull(),
 		approvedByUserId: text("approved_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		status: text("status").default("active").notNull(),
@@ -131,6 +135,12 @@ export const agentRuntimeLink = pgTable(
 		revokedAt: timestamp("revoked_at"),
 	},
 	(table) => [
+		check("agentRuntimeLink_status_check", sql`${table.status} in ('pending', 'approving', 'active', 'revoked')`),
+		check(
+			"agentRuntimeLink_claimToken_check",
+			sql`(${table.status} = 'approving') = (${table.claimToken} is not null)`,
+		),
+		check("agentRuntimeLink_revokedAt_check", sql`(${table.status} = 'revoked') = (${table.revokedAt} is not null)`),
 		uniqueIndex("agentRuntimeLink_live_authAgent_uidx")
 			.on(table.authAgentId)
 			.where(sql`${table.status} in ('pending', 'approving', 'active')`),

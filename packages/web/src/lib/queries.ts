@@ -16,6 +16,7 @@ import {
 	type CreatedWebhookEndpoint,
 	type EnrollmentKey,
 	type FriendRequest,
+	type OrganizationTeam,
 	type PendingAgentRuntime,
 	type PiiCategory,
 	type PiiMode,
@@ -95,6 +96,35 @@ export type PublicAgentProfile = {
 	};
 };
 
+export type OrganizationDetails = {
+	id: string;
+	name: string;
+	slug: string;
+	logo?: string | null;
+	createdAt: Date | string;
+	members: Array<{
+		id: string;
+		userId: string;
+		role: string;
+		createdAt: Date | string;
+		user: {
+			id: string;
+			name: string;
+			email: string;
+			image?: string | null;
+		};
+	}>;
+	invitations: Array<{
+		id: string;
+		email: string;
+		role: string;
+		status?: string | null;
+		expiresAt: Date | string;
+		createdAt?: Date | string;
+	}>;
+	teams?: OrganizationTeam[];
+};
+
 export type CreateAgentOwner = { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 
 export class ApiRequestError extends Error {
@@ -140,15 +170,32 @@ function normalizeAgent(agent: Agent): Agent {
 export const queryKeys = {
 	agents: {
 		list: () => ["agents", "list"] as const,
-		detail: (userId: string) => ["agents", "detail", userId] as const,
-		stats: (userId: string) => ["agents", "stats", userId] as const,
-		capabilities: (userId: string) => ["agents", "capabilities", userId] as const,
-		runtimes: (userId: string) => ["agents", "runtimes", userId] as const,
+		detail: (userId: string, viewerId?: string) =>
+			viewerId
+				? (["agents", "detail", userId, "viewer", viewerId] as const)
+				: (["agents", "detail", userId] as const),
+		stats: (userId: string, viewerId?: string) =>
+			viewerId ? (["agents", "stats", userId, "viewer", viewerId] as const) : (["agents", "stats", userId] as const),
+		capabilities: (userId: string, viewerId?: string) =>
+			viewerId
+				? (["agents", "capabilities", userId, "viewer", viewerId] as const)
+				: (["agents", "capabilities", userId] as const),
+		runtimes: (userId: string, viewerId?: string) =>
+			viewerId
+				? (["agents", "runtimes", userId, "viewer", viewerId] as const)
+				: (["agents", "runtimes", userId] as const),
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
 		visibilityGrants: (userId: string) => ["agents", "visibilityGrants", userId] as const,
 	},
 	scopes: {
-		me: () => ["scopes", "me"] as const,
+		me: (viewerId?: string) =>
+			viewerId ? (["scopes", "me", "viewer", viewerId] as const) : (["scopes", "me"] as const),
+	},
+	organizations: {
+		detail: (slug: string, viewerId?: string) =>
+			viewerId
+				? (["organization", "detail", slug, "viewer", viewerId] as const)
+				: (["organization", "detail", slug] as const),
 	},
 	profiles: {
 		detail: (handle: string) => ["profiles", "detail", handle] as const,
@@ -192,20 +239,26 @@ export const queryKeys = {
 // Query Hooks
 // ---------------------------------------------------------------------------
 
-export function useAgents() {
+export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {}) {
 	return useQuery<Agent[]>({
-		queryKey: queryKeys.agents.list(),
+		queryKey: viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list(),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/users`, { credentials: "include" });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load agents");
+			}
 			const data = await res.json();
-			return Array.isArray(data) ? data.map((agent) => normalizeAgent(agent as Agent)) : [];
+			if (!Array.isArray(data)) throw new Error("Invalid agents response");
+			return data.map((agent) => normalizeAgent(agent as Agent));
 		},
+		enabled,
 	});
 }
 
-export function useMeScopes() {
+export function useMeScopes(viewerId: string | undefined) {
 	return useQuery<{ scopes: Scope[] }>({
-		queryKey: queryKeys.scopes.me(),
+		queryKey: queryKeys.scopes.me(viewerId),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/users/me/scopes`, { credentials: "include" });
 			if (!res.ok) {
@@ -219,6 +272,24 @@ export function useMeScopes() {
 				),
 			};
 		},
+		enabled: !!viewerId,
+	});
+}
+
+export function useOrganizationDetails(slug: string, viewerId: string | undefined, enabled = true) {
+	return useQuery<OrganizationDetails>({
+		queryKey: queryKeys.organizations.detail(slug, viewerId),
+		queryFn: async () => {
+			const { data, error } = await authClient.organization.getFullOrganization({
+				query: { organizationSlug: slug, membersLimit: 100 },
+			});
+			if (error || !data) {
+				throw new Error(error?.message ?? "Failed to load organization");
+			}
+			return data as OrganizationDetails;
+		},
+		enabled: enabled && !!slug && !!viewerId,
+		retry: false,
 	});
 }
 
@@ -238,9 +309,9 @@ export function useBillingSummary(scope = "personal") {
 	});
 }
 
-export function useAgentDetail(userId: string | undefined) {
+export function useAgentDetail(userId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentDetail>({
-		queryKey: queryKeys.agents.detail(userId ?? ""),
+		queryKey: queryKeys.agents.detail(userId ?? "", viewerId),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/users/${userId}/detail`, { credentials: "include" });
 			if (!res.ok) {
@@ -249,7 +320,7 @@ export function useAgentDetail(userId: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!userId,
+		enabled: !!userId && !!viewerId,
 	});
 }
 
@@ -269,27 +340,27 @@ export function useEnrollmentKeys(orgId: string | undefined) {
 	});
 }
 
-export function useAgentStats(userId: string | undefined) {
+export function useAgentStats(userId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentStats>({
-		queryKey: queryKeys.agents.stats(userId ?? ""),
+		queryKey: queryKeys.agents.stats(userId ?? "", viewerId),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/users/${userId}/stats`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent stats");
 			return res.json();
 		},
-		enabled: !!userId,
+		enabled: !!userId && !!viewerId,
 	});
 }
 
-export function useAgentCapabilities(userId: string | undefined) {
+export function useAgentCapabilities(userId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentCapabilitiesResponse>({
-		queryKey: queryKeys.agents.capabilities(userId ?? ""),
+		queryKey: queryKeys.agents.capabilities(userId ?? "", viewerId),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/users/${userId}/capabilities`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load agent capabilities");
 			return res.json();
 		},
-		enabled: !!userId,
+		enabled: !!userId && !!viewerId,
 	});
 }
 
@@ -310,9 +381,9 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 	});
 }
 
-export function useAgentRuntimes(userId: string | undefined) {
+export function useAgentRuntimes(userId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentRuntime[]>({
-		queryKey: queryKeys.agents.runtimes(userId ?? ""),
+		queryKey: queryKeys.agents.runtimes(userId ?? "", viewerId),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/agent-runtimes/by-agent/${userId}`, {
 				credentials: "include",
@@ -323,7 +394,7 @@ export function useAgentRuntimes(userId: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!userId,
+		enabled: !!userId && !!viewerId,
 	});
 }
 
@@ -432,9 +503,12 @@ export function useGeneratedUsername(enabled: boolean) {
 	});
 }
 
-export function useProfile(handle: string | undefined) {
+export function useProfile(
+	handle: string | undefined,
+	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
+) {
 	return useQuery<OwnerProfile>({
-		queryKey: queryKeys.profiles.detail(handle ?? ""),
+		queryKey: [...queryKeys.profiles.detail(handle ?? ""), "viewer", viewerId ?? "anonymous"],
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/profiles/${handle}`, {
 				credentials: "include",
@@ -445,13 +519,17 @@ export function useProfile(handle: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!handle,
+		enabled: enabled && !!handle,
 	});
 }
 
-export function useAgentProfile(handle: string | undefined, username: string | undefined) {
+export function useAgentProfile(
+	handle: string | undefined,
+	username: string | undefined,
+	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
+) {
 	return useQuery<PublicAgentProfile>({
-		queryKey: queryKeys.profiles.agent(handle ?? "", username ?? ""),
+		queryKey: [...queryKeys.profiles.agent(handle ?? "", username ?? ""), "viewer", viewerId ?? "anonymous"],
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/profiles/${handle}/${username}`, {
 				credentials: "include",
@@ -462,7 +540,7 @@ export function useAgentProfile(handle: string | undefined, username: string | u
 			}
 			return res.json();
 		},
-		enabled: !!handle && !!username,
+		enabled: enabled && !!handle && !!username,
 	});
 }
 
@@ -600,17 +678,30 @@ export function useRevokeEnrollmentKey(orgId: string) {
 // Chat Hooks
 // ---------------------------------------------------------------------------
 
-export function useChats(targetUserId?: string) {
+export function useChats(
+	targetUserId?: string,
+	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
+) {
 	return useQuery<Chat[]>({
-		queryKey: targetUserId ? [...queryKeys.chats.list(), targetUserId] : queryKeys.chats.list(),
+		queryKey: [
+			...queryKeys.chats.list(),
+			...(targetUserId ? [targetUserId] : []),
+			...(viewerId ? ["viewer", viewerId] : []),
+		],
 		queryFn: async () => {
 			const params = new URLSearchParams();
 			if (targetUserId) params.set("targetUserId", targetUserId);
 			const query = params.toString();
 			const res = await fetch(`${SERVER}/api/chats${query ? `?${query}` : ""}`, { credentials: "include" });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to load chats");
+			}
 			const data = await res.json();
-			return Array.isArray(data) ? data : [];
+			if (!Array.isArray(data)) throw new Error("Invalid chats response");
+			return data;
 		},
+		enabled,
 	});
 }
 

@@ -50,7 +50,7 @@ export const Route = createFileRoute("/device/approve")({
 
 type ApprovalState = "idle" | "approving" | "approved" | "denying" | "denied" | "error";
 
-function DeviceApprovePage() {
+export function DeviceApprovePage() {
 	const { agent_id, code, user_code } = Route.useSearch();
 	const { session } = Route.useRouteContext();
 	const userCode = code ?? user_code ?? "";
@@ -65,6 +65,8 @@ function DeviceApprovePage() {
 	const [newAgentDescription, setNewAgentDescription] = useState("");
 	const [newAgentPublic, setNewAgentPublic] = useState(false);
 	const [newAgentScopeKey, setNewAgentScopeKey] = useState("personal");
+	const [pendingCreatedAgentUserId, setPendingCreatedAgentUserId] = useState<string | null>(null);
+	const [newAgentCreationUncertain, setNewAgentCreationUncertain] = useState(false);
 	const [state, setState] = useState<ApprovalState>("idle");
 	const [errorMsg, setErrorMsg] = useState("");
 
@@ -89,7 +91,7 @@ function DeviceApprovePage() {
 
 		setState("approving");
 		setErrorMsg("");
-		let createdAgentUserId: string | null = null;
+		let createdAgentUserId = pendingCreatedAgentUserId;
 
 		try {
 			let yelloAgentUserId = selectedAgentUserId;
@@ -97,28 +99,40 @@ function DeviceApprovePage() {
 				if (!selectedScope || !newAgentName.trim()) {
 					throw new Error("Choose an account and enter a display name.");
 				}
-				const res = await fetch(`${SERVER}/api/users`, {
-					method: "POST",
-					credentials: "include",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						agentName: newAgentName.trim(),
-						owner:
-							selectedScope.type === "personal"
-								? { type: "user" }
-								: { type: "organization", organizationId: selectedScope.id },
-						username: newAgentUsername.trim() || undefined,
-						description: newAgentDescription.trim() || undefined,
-						isPublic: newAgentPublic,
-					}),
-				});
-				if (!res.ok) {
-					const err = await res.json().catch(() => ({}));
-					throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+				if (!createdAgentUserId) {
+					if (newAgentCreationUncertain) {
+						throw new Error("Agent creation could not be confirmed. Refresh your agents before trying again.");
+					}
+					const res = await fetch(`${SERVER}/api/users`, {
+						method: "POST",
+						credentials: "include",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							agentName: newAgentName.trim(),
+							owner:
+								selectedScope.type === "personal"
+									? { type: "user" }
+									: { type: "organization", organizationId: selectedScope.id },
+							username: newAgentUsername.trim() || undefined,
+							description: newAgentDescription.trim() || undefined,
+							isPublic: newAgentPublic,
+						}),
+					});
+					if (!res.ok) {
+						const err = await res.json().catch(() => ({}));
+						throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+					}
+					const created = (await res.json().catch(() => null)) as { agentUserId?: unknown } | null;
+					if (typeof created?.agentUserId !== "string" || !created.agentUserId.trim()) {
+						setNewAgentCreationUncertain(true);
+						throw new Error(
+							"Agent creation returned an invalid response. Refresh your agents before trying again.",
+						);
+					}
+					createdAgentUserId = created.agentUserId;
+					setPendingCreatedAgentUserId(createdAgentUserId);
 				}
-				const created = (await res.json()) as { agentUserId: string };
-				yelloAgentUserId = created.agentUserId;
-				createdAgentUserId = created.agentUserId;
+				yelloAgentUserId = createdAgentUserId;
 			}
 
 			await approveRuntime.mutateAsync({
@@ -137,6 +151,9 @@ function DeviceApprovePage() {
 					credentials: "include",
 				}).catch(() => null);
 				rollbackFailed = !rollback?.ok;
+				if (!rollbackFailed) {
+					setPendingCreatedAgentUserId(null);
+				}
 			}
 			setState("error");
 			const baseMessage = err instanceof Error ? err.message : "Something went wrong";
@@ -424,6 +441,7 @@ function DeviceApprovePage() {
 									!userCode ||
 									(approvalMode === "existing" && !selectedAgentUserId) ||
 									(approvalMode === "new" && !newAgentName.trim()) ||
+									(approvalMode === "new" && newAgentCreationUncertain) ||
 									pendingRuntime.isPending ||
 									state === "approving" ||
 									state === "denying"

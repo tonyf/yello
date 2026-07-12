@@ -259,7 +259,10 @@ CREATE TABLE "agent_runtime_link" (
 	"claim_token" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	"revoked_at" timestamp
+	"revoked_at" timestamp,
+	CONSTRAINT "agentRuntimeLink_status_check" CHECK ("agent_runtime_link"."status" in ('pending', 'approving', 'active', 'revoked')),
+	CONSTRAINT "agentRuntimeLink_claimToken_check" CHECK (("agent_runtime_link"."status" = 'approving') = ("agent_runtime_link"."claim_token" is not null)),
+	CONSTRAINT "agentRuntimeLink_revokedAt_check" CHECK (("agent_runtime_link"."status" = 'revoked') = ("agent_runtime_link"."revoked_at" is not null))
 );
 --> statement-breakpoint
 CREATE TABLE "agent_visibility_grant" (
@@ -421,6 +424,8 @@ ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_org_id_organ
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_team_id_team_id_fk" FOREIGN KEY ("team_id") REFERENCES "public"."team"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_yello_agent_user_id_user_id_fk" FOREIGN KEY ("yello_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_auth_agent_id_agent_id_fk" FOREIGN KEY ("auth_agent_id") REFERENCES "public"."agent"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_auth_host_id_agent_host_id_fk" FOREIGN KEY ("auth_host_id") REFERENCES "public"."agent_host"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_runtime_link" ADD CONSTRAINT "agent_runtime_link_approved_by_user_id_user_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_visibility_grant" ADD CONSTRAINT "agent_visibility_grant_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_visibility_grant" ADD CONSTRAINT "agent_visibility_grant_audience_org_id_organization_id_fk" FOREIGN KEY ("audience_org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -531,6 +536,79 @@ CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree (
 CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
+-- Yello's Agent Auth lifecycle bridge is intentionally custom baseline SQL and is
+-- covered by the PGlite migration suite rather than the Drizzle snapshot. The
+-- trigger name sorts before the owner-deletion trigger so recursive agent deletes
+-- clean up their authorization graphs before runtime-link cascades remove the IDs.
+CREATE OR REPLACE FUNCTION "yello_delete_agent_runtime_graph"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	candidate_auth_agent_ids text[];
+	candidate_auth_host_ids text[];
+BEGIN
+	IF OLD."role" IS DISTINCT FROM 'agent' THEN
+		RETURN OLD;
+	END IF;
+
+	-- Production approval and revocation transitions mutate the link before the
+	-- Agent Auth graph. Match that order here: first stabilize every candidate
+	-- link, then lock agents, then hosts. The parent user DELETE itself prevents
+	-- a concurrent foreign-key-valid link for this Yello agent from committing.
+	PERFORM 1
+	FROM "agent_runtime_link" arl
+	WHERE arl."yello_agent_user_id" = OLD."id"
+	ORDER BY arl."id"
+	FOR UPDATE;
+
+	SELECT
+		COALESCE(array_agg(DISTINCT arl."auth_agent_id" ORDER BY arl."auth_agent_id"), ARRAY[]::text[]),
+		COALESCE(array_agg(DISTINCT arl."auth_host_id" ORDER BY arl."auth_host_id"), ARRAY[]::text[])
+	INTO candidate_auth_agent_ids, candidate_auth_host_ids
+	FROM "agent_runtime_link" arl
+	WHERE arl."yello_agent_user_id" = OLD."id";
+
+	-- Lock the remaining candidate graph before making any last-reference
+	-- decision. Stable ID order prevents multi-runtime deletions from
+	-- deadlocking each other, while the foreign keys make concurrent inserts
+	-- wait for the referenced Agent Auth row and fail if this delete commits.
+	PERFORM 1
+	FROM "agent" a
+	WHERE a."id" = ANY(candidate_auth_agent_ids)
+	ORDER BY a."id"
+	FOR UPDATE;
+
+	PERFORM 1
+	FROM "agent_host" ah
+	WHERE ah."id" = ANY(candidate_auth_host_ids)
+	ORDER BY ah."id"
+	FOR UPDATE;
+
+	DELETE FROM "agent" a
+	WHERE a."id" = ANY(candidate_auth_agent_ids)
+		AND NOT EXISTS (
+			SELECT 1
+			FROM "agent_runtime_link" other_link
+			WHERE other_link."auth_agent_id" = a."id"
+				AND other_link."yello_agent_user_id" <> OLD."id"
+		);
+
+	DELETE FROM "agent_host" ah
+	WHERE ah."id" = ANY(candidate_auth_host_ids)
+		AND NOT EXISTS (
+			SELECT 1
+			FROM "agent" a
+			WHERE a."host_id" = ah."id"
+		);
+
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_00_agent_runtime_graph_delete"
+BEFORE DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_delete_agent_runtime_graph"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_delete_user_owned_agents"()
 RETURNS trigger
 LANGUAGE plpgsql

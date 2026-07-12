@@ -19,6 +19,7 @@ import {
 	syncOwnedAgentSearchDocuments,
 } from "@/lib/agent-lifecycle";
 import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
+import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
 import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
@@ -771,9 +772,22 @@ export const auth = betterAuth({
 						deletedAgentCount,
 					);
 				},
-				beforeCreateInvitation: async ({ organization }) => {
+				beforeCreateInvitation: async ({ invitation, organization }) => {
 					if (!(await hasOrganizationPlan(organization.id))) {
 						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
+					}
+					return { data: { role: canonicalizeOrganizationRoles(invitation.role) } };
+				},
+				beforeAcceptInvitation: async ({ invitation }) => {
+					if (invitation.role !== canonicalizeOrganizationRoles(invitation.role)) {
+						throw new APIError("BAD_REQUEST", {
+							message: "This invitation has a non-canonical organization role; ask an owner to replace it",
+						});
+					}
+				},
+				beforeCancelInvitation: async ({ invitation, cancelledBy }) => {
+					if (!(await canManageInvitationRole(cancelledBy.id, invitation.organizationId, invitation.role))) {
+						throw new APIError("FORBIDDEN", { message: "Only organization owners can cancel owner invitations" });
 					}
 				},
 				beforeCreateTeam: async ({ organization }) => {
@@ -781,6 +795,9 @@ export const auth = betterAuth({
 						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
 					}
 				},
+				beforeAddMember: async ({ member }) => ({
+					data: { role: canonicalizeOrganizationRoles(member.role) },
+				}),
 				afterAddMember: async ({ member, user }) => {
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
@@ -791,6 +808,9 @@ export const auth = betterAuth({
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
+				beforeUpdateMemberRole: async ({ newRole }) => ({
+					data: { role: canonicalizeOrganizationRoles(newRole) },
+				}),
 				afterUpdateMemberRole: async ({ member, user }) => {
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));

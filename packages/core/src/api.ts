@@ -124,6 +124,8 @@ export type OrganizationInvitation = {
 	teamId?: string | null;
 };
 
+export type OrganizationInvitationRole = "member" | "admin" | "owner";
+
 export type OrganizationTeam = {
 	id: string;
 	name: string;
@@ -1310,7 +1312,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		async inviteOrganizationMember(
 			orgId: string,
 			email: string,
-			role: "member" | "admin",
+			role: OrganizationInvitationRole,
 		): Promise<OrganizationInvitation> {
 			const result = await request<OrganizationInvitation | { data: OrganizationInvitation }>(
 				"/api/auth/organization/invite-member",

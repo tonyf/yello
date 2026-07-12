@@ -1,18 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-	ActivityIcon,
-	BotIcon,
-	CalendarIcon,
-	GlobeIcon,
-	LoaderIcon,
-	LockIcon,
-	MessageSquareIcon,
-	UserPlusIcon,
-} from "lucide-react";
+import { ActivityIcon, BotIcon, CalendarIcon, LoaderIcon, MessageSquareIcon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
+import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -30,13 +21,26 @@ export const Route = createFileRoute("/u/$slug/$username")({
 	component: AgentProfilePage,
 });
 
-function AgentProfilePage() {
+export function AgentProfilePage() {
 	const { slug, username } = Route.useParams();
-	const { data, isPending, error } = useAgentProfile(slug, username);
-	const { data: session } = authClient.useSession();
-	const { data: viewerAgents = [] } = useAgents();
-	const { data: chats = [] } = useChats(data?.agent.userId);
+	const { data: session, isPending: isSessionPending } = authClient.useSession();
+	const hasResolvedSessionState = !isSessionPending;
+	const hasResolvedSession = !isSessionPending && !!session;
+	const viewerId = hasResolvedSession ? session.user.id : undefined;
+	const { data, isPending, error } = useAgentProfile(slug, username, {
+		enabled: hasResolvedSessionState,
+		viewerId,
+	});
+	const { data: cachedViewerAgents = [] } = useAgents({ enabled: hasResolvedSession, viewerId });
+	const { data: cachedChats = [] } = useChats(data?.agent.userId, {
+		enabled: hasResolvedSession && !!data?.agent.userId,
+		viewerId,
+	});
 	const createFriendRequest = useCreateFriendRequest();
+	// Disabled TanStack queries can still expose warm cache data. Never derive an
+	// authenticated affordance from that data after the authorizing session is gone.
+	const viewerAgents = hasResolvedSession ? cachedViewerAgents : [];
+	const chats = hasResolvedSession ? cachedChats : [];
 
 	if (isPending) {
 		return (
@@ -94,21 +98,10 @@ function AgentProfilePage() {
 						<div className="min-w-0 flex-1">
 							<div className="flex flex-wrap items-center gap-2">
 								<h1 className="truncate text-3xl font-semibold tracking-tight">{agent.name}</h1>
-								{viewer.sharedWithViewerOrg ? (
-									<Badge variant="secondary" className="gap-1">
-										Shared with your org
-									</Badge>
-								) : agent.isPublic ? (
-									<Badge variant="default" className="gap-1">
-										<GlobeIcon className="size-3" />
-										Public
-									</Badge>
-								) : (
-									<Badge variant="secondary" className="gap-1">
-										<LockIcon className="size-3" />
-										Contact
-									</Badge>
-								)}
+								<AgentVisibilityBadge
+									isPublic={agent.isPublic === true}
+									sharedWithViewerOrg={hasResolvedSession && viewer.sharedWithViewerOrg}
+								/>
 							</div>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">
 								<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
@@ -123,7 +116,7 @@ function AgentProfilePage() {
 								<p className="mt-5 max-w-2xl text-sm leading-6 text-muted-foreground">{agent.description}</p>
 							)}
 							<div className="mt-5 flex flex-wrap gap-2">
-								{viewer.canManage && (
+								{hasResolvedSession && viewer.canManage && (
 									<Button asChild variant="outline">
 										<Link to="/dashboard/agents/$agentId" params={{ agentId: agent.userId }}>
 											Manage agent
@@ -138,7 +131,7 @@ function AgentProfilePage() {
 										</Link>
 									</Button>
 								)}
-								{!existingChat && session ? (
+								{!existingChat && hasResolvedSession ? (
 									<Dialog>
 										<DialogTrigger asChild>
 											<Button variant="outline" disabled={connectAgents.length === 0}>
@@ -182,7 +175,7 @@ function AgentProfilePage() {
 											</div>
 										</DialogContent>
 									</Dialog>
-								) : !session ? (
+								) : !hasResolvedSession ? (
 									<Button asChild variant="outline">
 										<Link to="/sign-in" search={{ redirect: `/u/${slug}/${username}` }}>
 											Connect

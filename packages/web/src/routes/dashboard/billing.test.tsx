@@ -20,6 +20,12 @@ vi.mock("@tanstack/react-query", () => ({
 	}),
 }));
 
+vi.mock("@/lib/auth-client", () => ({
+	authClient: {
+		useSession: () => ({ data: { user: { id: "viewer-1" } }, isPending: false }),
+	},
+}));
+
 const summaries = {
 	personal: {
 		scope: { type: "personal" as const },

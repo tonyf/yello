@@ -66,7 +66,10 @@ export function useChatPermissionsController({
 	chat: Chat | undefined;
 	currentUserId: string | null;
 }) {
-	const { data: agents = [] } = useAgents();
+	const { data: agents = [] } = useAgents({
+		enabled: !!currentUserId,
+		viewerId: currentUserId ?? undefined,
+	});
 	const [open, setOpen] = useState(false);
 	const [senderUserId, setSenderUserId] = useState<string | null>(null);
 

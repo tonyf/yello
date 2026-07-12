@@ -8,6 +8,7 @@ import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
+import { organizationInvitationRoleSchema } from "./orgs/invite";
 import runtimesCommand from "./runtimes/index";
 import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
@@ -40,6 +41,14 @@ describe("command registry", () => {
 	test("orgs group registers its subcommands", () => {
 		expect(orgsCommand.name).toBe("orgs");
 		expect(subcommandNames(orgsCommand)).toEqual(["create", "invite", "list", "members", "remove", "teams"]);
+	});
+
+	test("organization invitations accept the supported closed role set", () => {
+		expect(organizationInvitationRoleSchema.parse(undefined)).toBe("member");
+		expect(organizationInvitationRoleSchema.parse("member")).toBe("member");
+		expect(organizationInvitationRoleSchema.parse("admin")).toBe("admin");
+		expect(organizationInvitationRoleSchema.parse("owner")).toBe("owner");
+		expect(() => organizationInvitationRoleSchema.parse("agent")).toThrow();
 	});
 
 	test("chats group registers its subcommands", () => {

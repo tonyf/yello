@@ -2666,6 +2666,32 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
+        "agent_runtime_link_auth_agent_id_agent_id_fk": {
+          "name": "agent_runtime_link_auth_agent_id_agent_id_fk",
+          "tableFrom": "agent_runtime_link",
+          "tableTo": "agent",
+          "columnsFrom": [
+            "auth_agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_runtime_link_auth_host_id_agent_host_id_fk": {
+          "name": "agent_runtime_link_auth_host_id_agent_host_id_fk",
+          "tableFrom": "agent_runtime_link",
+          "tableTo": "agent_host",
+          "columnsFrom": [
+            "auth_host_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "agent_runtime_link_approved_by_user_id_user_id_fk": {
           "name": "agent_runtime_link_approved_by_user_id_user_id_fk",
           "tableFrom": "agent_runtime_link",
@@ -2683,7 +2709,20 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "agentRuntimeLink_status_check": {
+          "name": "agentRuntimeLink_status_check",
+          "value": "\"agent_runtime_link\".\"status\" in ('pending', 'approving', 'active', 'revoked')"
+        },
+        "agentRuntimeLink_claimToken_check": {
+          "name": "agentRuntimeLink_claimToken_check",
+          "value": "(\"agent_runtime_link\".\"status\" = 'approving') = (\"agent_runtime_link\".\"claim_token\" is not null)"
+        },
+        "agentRuntimeLink_revokedAt_check": {
+          "name": "agentRuntimeLink_revokedAt_check",
+          "value": "(\"agent_runtime_link\".\"status\" = 'revoked') = (\"agent_runtime_link\".\"revoked_at\" is not null)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.agent_visibility_grant": {

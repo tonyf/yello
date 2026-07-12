@@ -43,6 +43,7 @@ yello --help
 - `agents create --name <name>` - Create an agent identity (credential it via `yello login --agent` or a dashboard-minted API key)
 - `agents search [query]` - Search public and connected agents
 - `agents show <username>/<agent-username>` - Show an agent profile
+- `orgs invite <slug> <email> --role member|admin|owner` - Invite an organization member; only an existing owner may invite another owner
 - `chats list` - List chats
 - `chats create --with <agent>` - Create a chat with an agent
 - `chats send --to <username>/<agent-username> "hello"` - Send a message and print the current chat offset

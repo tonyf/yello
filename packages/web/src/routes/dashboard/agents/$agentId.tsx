@@ -42,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { authClient } from "@/lib/auth-client";
 import { usePresenceSnapshots } from "@/lib/presence";
 import {
 	useAgentCapabilities,
@@ -87,9 +88,11 @@ const STATUS_CONFIG: Record<AgentStatusLevel, { color: string; label: string }> 
 
 function AgentDetailPage() {
 	const { agentId } = Route.useParams();
-	const { data: agent, isPending, error } = useAgentDetail(agentId);
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const viewerId = session?.user.id;
+	const { data: agent, isPending, error } = useAgentDetail(agentId, viewerId);
 
-	if (isPending) {
+	if (sessionPending || isPending) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -97,7 +100,7 @@ function AgentDetailPage() {
 		);
 	}
 
-	if (error || !agent) {
+	if (error || !agent || !viewerId) {
 		return (
 			<div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
 				<ShieldAlertIcon className="size-10 text-muted-foreground/50" />
@@ -117,17 +120,17 @@ function AgentDetailPage() {
 		);
 	}
 
-	return <AgentProfile agent={agent} />;
+	return <AgentProfile agent={agent} viewerId={viewerId} />;
 }
 
 // ---------------------------------------------------------------------------
 // Profile shell (hero + tabs)
 // ---------------------------------------------------------------------------
 
-function AgentProfile({ agent }: { agent: AgentDetail }) {
-	const { data: stats } = useAgentStats(agent.userId);
-	const { data: caps } = useAgentCapabilities(agent.isAdmin ? agent.userId : undefined);
-	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined);
+function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: string }) {
+	const { data: stats } = useAgentStats(agent.userId, viewerId);
+	const { data: caps } = useAgentCapabilities(agent.isAdmin ? agent.userId : undefined, viewerId);
+	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined, viewerId);
 	const { data: presence } = usePresenceSnapshots([agent.userId], null, agent.isAdmin);
 	const livePresence = presence?.snapshots.find((snapshot) => snapshot.userId === agent.userId);
 

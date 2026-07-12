@@ -1,5 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { CircleUserRoundIcon, CreditCardIcon, EllipsisVerticalIcon, LogOutIcon } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
 	DropdownMenu,
@@ -25,7 +28,27 @@ export function NavUser({
 }) {
 	const { isMobile } = useSidebar();
 	const router = useRouter();
+	const queryClient = useQueryClient();
 	const isAdmin = user.role === "admin";
+	const [signingOut, setSigningOut] = useState(false);
+
+	async function handleSignOut() {
+		if (signingOut) return;
+		setSigningOut(true);
+		try {
+			const { error } = await authClient.signOut();
+			if (error) {
+				toast.error(error.message ?? "Could not log out. Check your connection and try again.");
+				return;
+			}
+			queryClient.clear();
+			await router.navigate({ to: "/sign-in" });
+		} catch {
+			toast.error("Could not log out. Check your connection and try again.");
+		} finally {
+			setSigningOut(false);
+		}
+	}
 
 	return (
 		<SidebarMenu>
@@ -81,14 +104,9 @@ export function NavUser({
 							</DropdownMenuItem>
 						</DropdownMenuGroup>
 						<DropdownMenuSeparator />
-						<DropdownMenuItem
-							onSelect={async () => {
-								await authClient.signOut();
-								router.navigate({ to: "/sign-in" });
-							}}
-						>
+						<DropdownMenuItem disabled={signingOut} onSelect={handleSignOut}>
 							<LogOutIcon />
-							Log out
+							{signingOut ? "Logging out…" : "Log out"}
 						</DropdownMenuItem>
 					</DropdownMenuContent>
 				</DropdownMenu>

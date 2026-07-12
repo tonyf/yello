@@ -121,8 +121,14 @@ function ChatsPage() {
 	const { data: session } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
 
-	const { data: chats = [], isPending: chatsLoading } = useChats();
-	const { data: agents = [], isPending: agentsLoading } = useAgents();
+	const { data: chats = [], isPending: chatsLoading } = useChats(undefined, {
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
+	const { data: agents = [], isPending: agentsLoading } = useAgents({
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
 	const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.userId, agent])), [agents]);
 
 	const { chat: chatParam } = Route.useSearch();

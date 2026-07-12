@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { OrganizationTeam, UserScopesResponse } from "@yellobook/core";
-import { resolveOrganizationScope, resolveOrganizationTeam } from "./helpers";
+import {
+	assertCanInviteOrganizationRole,
+	organizationScopeHasOwnerRole,
+	resolveOrganizationScope,
+	resolveOrganizationTeam,
+} from "./helpers";
 
 const teams: OrganizationTeam[] = [
 	{ id: "team-1", name: "Platform", organizationId: "org-1" },
@@ -34,6 +39,28 @@ describe("organization command helpers", () => {
 
 	test("errors cleanly for non-member organization slugs", () => {
 		expect(() => resolveOrganizationScope(scopes, "other")).toThrow('Organization "other" is not in your scopes.');
+	});
+
+	test("recognizes exact owner roles, including comma-separated and whitespace-padded roles", () => {
+		const organization = resolveOrganizationScope(scopes, "acme");
+
+		expect(organizationScopeHasOwnerRole({ ...organization, role: "owner" })).toBe(true);
+		expect(organizationScopeHasOwnerRole({ ...organization, role: "owner,admin" })).toBe(true);
+		expect(organizationScopeHasOwnerRole({ ...organization, role: " admin, owner " })).toBe(true);
+		expect(organizationScopeHasOwnerRole({ ...organization, role: "admin" })).toBe(false);
+		expect(organizationScopeHasOwnerRole({ ...organization, role: "coowner" })).toBe(false);
+	});
+
+	test("allows owner invitations only from owner scopes without changing member or admin invitations", () => {
+		const organization = resolveOrganizationScope(scopes, "acme");
+		const ownerOrganization = { ...organization, role: "owner,admin" };
+
+		expect(() => assertCanInviteOrganizationRole(ownerOrganization, "owner")).not.toThrow();
+		expect(() => assertCanInviteOrganizationRole(organization, "owner")).toThrow(
+			"Only organization owners can invite another owner.",
+		);
+		expect(() => assertCanInviteOrganizationRole(organization, "member")).not.toThrow();
+		expect(() => assertCanInviteOrganizationRole(organization, "admin")).not.toThrow();
 	});
 
 	test("resolves teams by id or case-insensitive name", () => {

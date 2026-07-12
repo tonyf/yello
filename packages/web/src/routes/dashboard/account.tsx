@@ -153,7 +153,7 @@ function AccountPage() {
 					</CardFooter>
 				</Card>
 
-				<OrganizationsCard />
+				<OrganizationsCard viewerId={user.id} />
 
 				<ThemeCard />
 
@@ -195,8 +195,8 @@ function AccountPage() {
 	);
 }
 
-function OrganizationsCard() {
-	const { data, isPending, error } = useMeScopes();
+function OrganizationsCard({ viewerId }: { viewerId: string }) {
+	const { data, isPending, error } = useMeScopes(viewerId);
 	const [createOpen, setCreateOpen] = useState(false);
 	const orgScopes = (data?.scopes ?? []).filter(
 		(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",

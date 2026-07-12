@@ -3,6 +3,7 @@ import { LoaderIcon } from "lucide-react";
 import type { Scope } from "@/components/agents/types";
 import { BillingScopeCard, hasBillingRole } from "@/components/billing/billing-scope-card";
 import { Card, CardContent } from "@/components/ui/card";
+import { authClient } from "@/lib/auth-client";
 import { useMeScopes } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/billing")({
@@ -10,7 +11,9 @@ export const Route = createFileRoute("/dashboard/billing")({
 });
 
 export function BillingPage() {
-	const { data: scopesData, isPending } = useMeScopes();
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const { data: scopesData, isPending: scopesPending } = useMeScopes(session?.user.id);
+	const isPending = sessionPending || scopesPending;
 	const orgScopes =
 		scopesData?.scopes.filter(
 			(scope): scope is Extract<Scope, { type: "organization" }> => scope.type === "organization",

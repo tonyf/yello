@@ -38,7 +38,18 @@ const mockDb = {
 
 vi.mock("@/db", () => ({ db: mockDb }));
 
-const { requireHumanUser, requireOrgAdmin, requireOrgMember } = await import("@/lib/authorization");
+const {
+	canonicalizeOrganizationRoles,
+	canAssignOrganizationRoles,
+	canCreateOrResendInvitation,
+	canCancelInvitation,
+	canManageInvitationRole,
+	hasOrgRole,
+	normalizeOrganizationRoles,
+	requireHumanUser,
+	requireOrgAdmin,
+	requireOrgMember,
+} = await import("@/lib/authorization");
 
 describe("authorization helpers", () => {
 	beforeEach(() => {
@@ -69,6 +80,68 @@ describe("authorization helpers", () => {
 		});
 		await expect(requireOrgAdmin("user-1", "org-1")).resolves.toBeNull();
 		await expect(requireOrgAdmin("missing", "org-1")).resolves.toBeNull();
+	});
+
+	test("normalizes composite organization roles", () => {
+		expect(hasOrgRole("member, owner", "owner")).toBe(true);
+		expect(hasOrgRole("member,admin", "admin")).toBe(true);
+		expect(hasOrgRole("member", "owner")).toBe(false);
+		expect(normalizeOrganizationRoles([" admin ", "member, owner"])).toEqual(["admin", "member", "owner"]);
+		expect(canonicalizeOrganizationRoles([" admin ", "member, owner"])).toBe("admin,member,owner");
+		expect(hasOrgRole("coowner,owner-support", "owner")).toBe(false);
+	});
+
+	test("requires an existing owner for every exact owner role representation", async () => {
+		for (const requestedRole of ["owner", "admin, owner", "owner,admin", ["admin", " owner "]]) {
+			pushDbResult([{ role: "admin" }], [{ role: "member" }], [{ role: "member, owner" }]);
+			await expect(canAssignOrganizationRoles("admin-1", "org-1", requestedRole)).resolves.toBe(false);
+			await expect(canAssignOrganizationRoles("member-1", "org-1", requestedRole)).resolves.toBe(false);
+			await expect(canAssignOrganizationRoles("owner-1", "org-1", requestedRole)).resolves.toBe(true);
+		}
+
+		await expect(canAssignOrganizationRoles("admin-1", "org-1", "owner-support,admin")).resolves.toBe(true);
+	});
+
+	test("requires an owner to manage invitations containing the owner role", async () => {
+		pushDbResult([{ role: "admin" }], [{ role: "member,owner" }]);
+
+		await expect(canManageInvitationRole("admin-1", "org-1", "owner,admin")).resolves.toBe(false);
+		await expect(canManageInvitationRole("owner-1", "org-1", "member,owner")).resolves.toBe(true);
+		await expect(canManageInvitationRole("admin-1", "org-1", "admin")).resolves.toBe(true);
+	});
+
+	test("uses the stored invitation role when authorizing a resend", async () => {
+		pushDbResult([{ role: "owner,admin" }], [{ role: "admin" }], [{ role: "owner" }], [{ role: "member,owner" }]);
+
+		await expect(
+			canCreateOrResendInvitation({
+				userId: "admin-1",
+				organizationId: "org-1",
+				email: "OWNER@EXAMPLE.COM",
+				requestedRole: "member",
+				resend: true,
+			}),
+		).resolves.toBe(false);
+		await expect(
+			canCreateOrResendInvitation({
+				userId: "owner-1",
+				organizationId: "org-1",
+				email: "owner@example.com",
+				requestedRole: "member",
+				resend: true,
+			}),
+		).resolves.toBe(true);
+	});
+
+	test("uses the stored invitation role when authorizing cancellation", async () => {
+		pushDbResult(
+			[{ organizationId: "org-1", role: "admin,owner" }],
+			[{ role: "admin" }],
+			[{ organizationId: "org-1", role: "member" }],
+		);
+
+		await expect(canCancelInvitation("admin-1", "invite-owner")).resolves.toBe(false);
+		await expect(canCancelInvitation("admin-1", "invite-member")).resolves.toBe(true);
 	});
 
 	test("requireOrgMember returns any membership", async () => {

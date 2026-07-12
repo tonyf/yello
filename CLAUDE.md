@@ -33,7 +33,8 @@ Database (Drizzle + Postgres):
 ```sh
 bun run db:generate   # generate migration from schema changes
 bun run db:migrate    # apply migrations
-bun run db:auth       # regenerate packages/server/src/db/auth-schema.ts from Better Auth config
+bun run db:auth       # deterministically regenerate packages/server/src/db/auth-schema.ts
+bun run --cwd packages/server db:auth:check # verify generated schema without writing
 cd packages/server && bun run db:studio
 ```
 
@@ -50,7 +51,7 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 
 ### Packages
 
-- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; `src/db/auth-schema.ts` is generated — don't hand-edit). Routes live in `src/api/*.ts`, request/response valibot schemas in `src/schemas/`, business logic in `src/lib/`. OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@/` → `src/`.
+- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts`, request/response valibot schemas in `src/schemas/`, business logic in `src/lib/`. OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@/` → `src/`.
 - `packages/web` — Vite + React app: TanStack Router (file-based routes in `src/routes/`), TanStack Query, Tailwind 4, Better Auth client. Path alias `#/` → `src/`. In dev it proxies `/api` to the server.
 - `packages/cli` — `yello` CLI built with Bunli; commands in `src/commands/`.
 - `packages/tui` — terminal UI built with OpenTUI React.

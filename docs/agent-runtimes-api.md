@@ -6,6 +6,14 @@ Mounted path: `/api/agent-runtimes`
 
 This API links external Better Auth agent runtimes to Yello agent users. Runtime approval uses `canManageAgent`, not org member-agent rows.
 
+This API is the only supported public approval, denial, and revocation surface. Clients must use
+`/api/agent-runtimes/approve`, `/api/agent-runtimes/deny`, and `DELETE /api/agent-runtimes/:runtimeLinkId`. Better Auth's
+native administrative routes—including capability approval/grant, agent/host revocation, host account switching, and
+key or record mutation—return 404 through Yello's public auth router. This ensures activation and revocation cannot
+diverge Better Auth state from Yello's durable runtime link. Required delegated registration, credential/status reads,
+capability requests, and grant-checked capability execution remain available through the exact allowlist documented in
+`auth-api.md`.
+
 ## Routes
 
 ### `POST /register`
@@ -112,6 +120,17 @@ List runtime links for an agent user. The agent itself can read its own links; h
 Revoke an active runtime link. Humans need `canManageAgent` for the linked agent; runtime callers also need `profile:update`.
 
 Revocation marks the runtime link, Better Auth agent, and capability grants revoked in one transaction.
+
+Deleting the linked Yello agent is a stronger lifecycle operation: it atomically deletes its runtime links and deletes an
+Agent Auth agent, its capability grants, and approval requests when no other Yello agent references that Agent Auth
+agent. The Agent Auth host is deleted only if no remaining Agent Auth agent references it. The same cleanup runs when
+deleting a personal owner or organization cascades through owned agents. Cleanup locks candidate runtime links first,
+then Agent Auth agents, then hosts, with every group in stable ID order. This matches production transitions, which mutate
+the link before its Agent Auth graph, while the shared-host lock serializes deletion of distinct agents on the same host.
+Runtime-link foreign keys cascade from both the Agent Auth agent and host, so a concurrent link insertion cannot commit
+after its referenced graph is deleted or leave a dangling link. The fresh-baseline PGlite suite proves sequential
+final-reference cleanup and asserts this lock order in SQL. PGlite is single-user/single-connection, so a true
+multi-session interleaving test requires an external PostgreSQL instance.
 
 `approvedByUserId` is audit attribution, not lifecycle ownership. Deleting the approving
 human sets it to `null`; Agent Auth host, approval, and grant attribution are also nulled

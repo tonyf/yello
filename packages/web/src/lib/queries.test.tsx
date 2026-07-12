@@ -1,0 +1,197 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { useAgentProfile, useAgents, useChats, useMeScopes, useOrganizationDetails } from "@/lib/queries";
+
+const authMocks = vi.hoisted(() => ({
+	getFullOrganization: vi.fn(),
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: {
+		organization: { getFullOrganization: authMocks.getFullOrganization },
+	},
+}));
+
+const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+vi.stubGlobal("fetch", fetchMock);
+
+function wrapper({ children }: { children: ReactNode }) {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
+
+function jsonResponse(body: unknown, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
+afterEach(() => {
+	fetchMock.mockReset();
+	authMocks.getFullOrganization.mockReset();
+});
+
+describe("authenticated list queries", () => {
+	test("disabled agent and chat queries do not fetch", async () => {
+		renderHook(
+			() => {
+				useAgents({ enabled: false });
+				useChats("target-1", { enabled: false });
+			},
+			{ wrapper },
+		);
+
+		await Promise.resolve();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	test("default options preserve enabled dashboard behavior", async () => {
+		fetchMock.mockResolvedValue(jsonResponse([]));
+		renderHook(
+			() => {
+				useAgents();
+				useChats();
+			},
+			{ wrapper },
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+		expect(fetchMock).toHaveBeenCalledWith("/api/users", { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith("/api/chats", { credentials: "include" });
+	});
+
+	test("scopes viewer-dependent caches by viewer", async () => {
+		fetchMock.mockResolvedValue(jsonResponse([]));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const scopedWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		renderHook(
+			() => {
+				useAgentProfile("alice", "helper", { viewerId: "viewer-1" });
+				useAgents({ viewerId: "viewer-1" });
+				useChats("target-1", { viewerId: "viewer-1" });
+			},
+			{ wrapper: scopedWrapper },
+		);
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+		expect(queryClient.getQueryState(["profiles", "agent", "alice", "helper", "viewer", "viewer-1"])).toBeDefined();
+		expect(queryClient.getQueryState(["agents", "list", "viewer", "viewer-1"])).toBeDefined();
+		expect(queryClient.getQueryState(["chats", "list", "target-1", "viewer", "viewer-1"])).toBeDefined();
+	});
+
+	test("does not expose scopes or organization details across A to pending to anonymous to B", async () => {
+		const aScopes = {
+			scopes: [
+				{
+					type: "organization",
+					id: "org-a",
+					slug: "acme",
+					name: "Acme",
+					logo: null,
+					role: "owner",
+					canManage: true,
+					teams: [],
+				},
+			],
+		};
+		const bScopes = { scopes: [{ type: "personal" }] };
+		const aOrganization = {
+			id: "org-a",
+			name: "Acme",
+			slug: "acme",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			members: [
+				{
+					id: "member-secret",
+					userId: "viewer-a",
+					role: "owner",
+					createdAt: "2026-01-01T00:00:00.000Z",
+					user: { id: "viewer-a", name: "Alice", email: "alice-private@example.com" },
+				},
+			],
+			invitations: [
+				{
+					id: "invitation-secret",
+					email: "invite-private@example.com",
+					role: "owner",
+					expiresAt: "2026-08-01T00:00:00.000Z",
+				},
+			],
+		};
+		const bOrganization = {
+			...aOrganization,
+			members: [],
+			invitations: [],
+		};
+		fetchMock.mockResolvedValueOnce(jsonResponse(aScopes));
+		authMocks.getFullOrganization.mockResolvedValueOnce({ data: aOrganization, error: null });
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+		});
+		const scopedWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ viewerId, orgEnabled }: { viewerId?: string; orgEnabled: boolean }) => ({
+				scopes: useMeScopes(viewerId).data,
+				organization: useOrganizationDetails("acme", viewerId, orgEnabled).data,
+			}),
+			{
+				wrapper: scopedWrapper,
+				initialProps: { viewerId: "viewer-a" as string | undefined, orgEnabled: true },
+			},
+		);
+
+		await waitFor(() => expect(result.current.organization?.invitations).toHaveLength(1));
+		expect(result.current.scopes).toEqual(aScopes);
+
+		// Session pending: neither authenticated query may reuse viewer A's data.
+		rerender({ viewerId: undefined, orgEnabled: false });
+		expect(result.current.scopes).toBeUndefined();
+		expect(result.current.organization).toBeUndefined();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
+
+		// Resolved anonymous has the same disabled, non-sensitive partition.
+		rerender({ viewerId: undefined, orgEnabled: true });
+		expect(result.current.scopes).toBeUndefined();
+		expect(result.current.organization).toBeUndefined();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
+
+		fetchMock.mockResolvedValueOnce(jsonResponse(bScopes));
+		authMocks.getFullOrganization.mockResolvedValueOnce({ data: bOrganization, error: null });
+		rerender({ viewerId: "viewer-b", orgEnabled: true });
+
+		await waitFor(() => expect(result.current.organization).toEqual(bOrganization));
+		expect(result.current.scopes).toEqual(bScopes);
+		expect(result.current.organization?.members).toEqual([]);
+		expect(result.current.organization?.invitations).toEqual([]);
+	});
+
+	test.each([
+		["agents", () => useAgents(), "/api/users"],
+		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1"],
+	] as const)("surfaces %s HTTP errors", async (_name, useHook, expectedUrl) => {
+		fetchMock.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
+		const { result } = renderHook(() => useHook().error, { wrapper });
+
+		await waitFor(() => expect(result.current).toEqual(new Error("Access denied")));
+		expect(fetchMock).toHaveBeenCalledWith(expectedUrl, { credentials: "include" });
+	});
+
+	test.each([
+		["agents", () => useAgents(), "Invalid agents response"],
+		["chats", () => useChats("target-1"), "Invalid chats response"],
+	] as const)("rejects malformed successful %s responses", async (_name, useHook, message) => {
+		fetchMock.mockResolvedValue(jsonResponse({ data: [] }));
+		const { result } = renderHook(() => useHook().error, { wrapper });
+
+		await waitFor(() => expect(result.current).toEqual(new Error(message)));
+	});
+});

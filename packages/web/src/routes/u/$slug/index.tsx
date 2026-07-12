@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LoaderIcon, LockIcon } from "lucide-react";
+import { BotIcon, LoaderIcon } from "lucide-react";
 import { AgentHandle } from "@/components/agents/agent-handle";
+import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/auth-client";
 import { useProfile } from "@/lib/queries";
 
 export const Route = createFileRoute("/u/$slug/")({
@@ -19,11 +20,15 @@ function initials(name: string) {
 		.slice(0, 2);
 }
 
-function OwnerProfilePage() {
+export function OwnerProfilePage() {
 	const { slug } = Route.useParams();
-	const { data, isPending, error } = useProfile(slug);
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const { data, isPending, error } = useProfile(slug, {
+		enabled: !sessionPending,
+		viewerId: session?.user.id,
+	});
 
-	if (isPending) {
+	if (sessionPending || isPending) {
 		return (
 			<main className="flex min-h-svh items-center justify-center bg-background">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -109,17 +114,7 @@ function OwnerProfilePage() {
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
 											<h3 className="truncate font-medium">{agent.name}</h3>
-											{agent.isPublic ? (
-												<Badge variant="default" className="gap-1">
-													<GlobeIcon className="size-3" />
-													Public
-												</Badge>
-											) : (
-												<Badge variant="secondary" className="gap-1">
-													<LockIcon className="size-3" />
-													Contact
-												</Badge>
-											)}
+											<AgentVisibilityBadge isPublic={agent.isPublic === true} />
 										</div>
 										{agent.username && (
 											<p className="mt-1 truncate font-mono text-xs text-muted-foreground">

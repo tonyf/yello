@@ -42,7 +42,7 @@ afterEach(() => {
 
 describe("PendingInvitations", () => {
 	test("renders invitation rows with role, expiry, and actions", () => {
-		render(<PendingInvitations organizationId={ORG_ID} invitations={[invitation]} />);
+		render(<PendingInvitations organizationId={ORG_ID} invitations={[invitation]} canManage isOwner />);
 
 		expect(screen.getByText("colleague@example.com")).toBeInTheDocument();
 		expect(screen.getByText("Member")).toBeInTheDocument();
@@ -56,7 +56,15 @@ describe("PendingInvitations", () => {
 		inviteMemberMock.mockResolvedValue({ data: { id: "inv-1" }, error: null });
 
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
-		render(<PendingInvitations organizationId={ORG_ID} invitations={[invitation]} onChanged={onChanged} />);
+		render(
+			<PendingInvitations
+				organizationId={ORG_ID}
+				invitations={[invitation]}
+				canManage
+				isOwner
+				onChanged={onChanged}
+			/>,
+		);
 
 		await user.click(screen.getByRole("button", { name: /resend invitation/i }));
 
@@ -79,7 +87,15 @@ describe("PendingInvitations", () => {
 		cancelInvitationMock.mockResolvedValue({ data: { id: "inv-1" }, error: null });
 
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
-		render(<PendingInvitations organizationId={ORG_ID} invitations={[invitation]} onChanged={onChanged} />);
+		render(
+			<PendingInvitations
+				organizationId={ORG_ID}
+				invitations={[invitation]}
+				canManage
+				isOwner
+				onChanged={onChanged}
+			/>,
+		);
 
 		await user.click(screen.getByRole("button", { name: /cancel invitation/i }));
 		const dialog = await screen.findByRole("alertdialog");
@@ -91,5 +107,42 @@ describe("PendingInvitations", () => {
 		await waitFor(() => {
 			expect(onChanged).toHaveBeenCalled();
 		});
+	});
+
+	test("keeps owner invitation actions owner-only and renders composite roles", () => {
+		render(
+			<PendingInvitations
+				organizationId={ORG_ID}
+				invitations={[
+					invitation,
+					{ ...invitation, id: "inv-owner", email: "owner@example.com", role: "owner, admin" },
+				]}
+				canManage
+				isOwner={false}
+			/>,
+		);
+
+		const memberRow = screen.getByText("colleague@example.com").closest("tr");
+		const ownerRow = screen.getByText("owner@example.com").closest("tr");
+		expect(memberRow).not.toBeNull();
+		expect(ownerRow).not.toBeNull();
+		expect(within(memberRow as HTMLElement).getByRole("button", { name: /resend invitation/i })).toBeInTheDocument();
+		expect(within(ownerRow as HTMLElement).getByText("Owner")).toBeInTheDocument();
+		expect(within(ownerRow as HTMLElement).getByText("Admin")).toBeInTheDocument();
+		expect(
+			within(ownerRow as HTMLElement).queryByRole("button", { name: /resend invitation/i }),
+		).not.toBeInTheDocument();
+		expect(
+			within(ownerRow as HTMLElement).queryByRole("button", { name: /cancel invitation/i }),
+		).not.toBeInTheDocument();
+	});
+
+	test("does not expose invitation actions without management authority", () => {
+		render(
+			<PendingInvitations organizationId={ORG_ID} invitations={[invitation]} canManage={false} isOwner={false} />,
+		);
+
+		expect(screen.queryByRole("button", { name: /resend invitation/i })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /cancel invitation/i })).not.toBeInTheDocument();
 	});
 });

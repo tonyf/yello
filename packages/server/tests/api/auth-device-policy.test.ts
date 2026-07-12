@@ -1,19 +1,46 @@
+import { agentAuth } from "@better-auth/agent-auth";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuthType } from "@/lib/auth";
 
-const mockAuthHandler = vi.fn(async () => new Response(JSON.stringify({ forwarded: true }), { status: 200 }));
+const {
+	mockAuthHandler,
+	mockCanAssignOrganizationRoles,
+	mockCanCancelInvitation,
+	mockCanCreateOrResendInvitation,
+	mockRequireOrgAdmin,
+} = vi.hoisted(() => ({
+	mockAuthHandler: vi.fn(
+		async () =>
+			new Response(JSON.stringify({ forwarded: true }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			}),
+	),
+	mockCanAssignOrganizationRoles: vi.fn(),
+	mockCanCancelInvitation: vi.fn(),
+	mockCanCreateOrResendInvitation: vi.fn(),
+	mockRequireOrgAdmin: vi.fn(),
+}));
 
 vi.mock("@/lib/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
+vi.mock("@/lib/authorization", () => ({
+	canAssignOrganizationRoles: (...args: unknown[]) => mockCanAssignOrganizationRoles(...args),
+	canCancelInvitation: (...args: unknown[]) => mockCanCancelInvitation(...args),
+	canCreateOrResendInvitation: (...args: unknown[]) => mockCanCreateOrResendInvitation(...args),
+	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
+}));
 vi.mock("dotenv/config", () => ({}));
 
-const { default: authRouter } = await import("@/api/auth");
+const { AGENT_AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
 
 const human = { id: "human-1", role: "user" } as NonNullable<AuthType["user"]>;
+const memberHuman = { id: "human-member", role: "user" } as NonNullable<AuthType["user"]>;
 const agent = { id: "agent-1", role: "agent" } as NonNullable<AuthType["user"]>;
 const session = { id: "session-1", userId: human.id } as NonNullable<AuthType["session"]>;
+const runtimeSession = { agent: { id: "auth-agent-1", capabilityGrants: [] } } as NonNullable<AuthType["agentSession"]>;
 
 function appFor(caller: Pick<AuthType, "user" | "session" | "agentSession">) {
 	return new Hono<{ Variables: AuthType }>()
@@ -23,10 +50,27 @@ function appFor(caller: Pick<AuthType, "user" | "session" | "agentSession">) {
 			c.set("agentSession", caller.agentSession);
 			await next();
 		})
-		.route("/", authRouter);
+		.route("/api/auth", authRouter);
 }
 
-beforeEach(() => mockAuthHandler.mockClear());
+const authPath = (path: string) => `/api/auth${path}`;
+
+beforeEach(() => {
+	mockAuthHandler.mockClear();
+	mockCanAssignOrganizationRoles.mockReset();
+	mockCanAssignOrganizationRoles.mockResolvedValue(true);
+	mockCanCancelInvitation.mockReset();
+	mockCanCancelInvitation.mockResolvedValue(true);
+	mockCanCreateOrResendInvitation.mockReset();
+	mockCanCreateOrResendInvitation.mockResolvedValue(true);
+	mockRequireOrgAdmin.mockReset();
+	mockAuthHandler.mockResolvedValue(
+		new Response(JSON.stringify({ forwarded: true }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		}),
+	);
+});
 
 describe("Better Auth device policy", () => {
 	test.each([
@@ -35,7 +79,7 @@ describe("Better Auth device policy", () => {
 		"/device/deny",
 	])("rejects an agent session on %s before Better Auth", async (path) => {
 		const res = await appFor({ user: agent, session: { ...session, userId: agent.id }, agentSession: null }).request(
-			path,
+			authPath(path),
 			{ method: path === "/device" ? "GET" : "POST" },
 		);
 
@@ -44,7 +88,7 @@ describe("Better Auth device policy", () => {
 	});
 
 	test("forwards a human session to Better Auth", async () => {
-		const res = await appFor({ user: human, session, agentSession: null }).request("/device/approve", {
+		const res = await appFor({ user: human, session, agentSession: null }).request(authPath("/device/approve"), {
 			method: "POST",
 		});
 		expect(res.status).toBe(200);
@@ -55,9 +99,340 @@ describe("Better Auth device policy", () => {
 		const app = appFor({ user: null, session: null, agentSession: null });
 
 		for (const path of ["/device/code", "/device/token"]) {
-			const res = await app.request(path, { method: "POST" });
+			const res = await app.request(authPath(path), { method: "POST" });
 			expect(res.status).toBe(200);
 		}
 		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
+	});
+
+	describe("Agent Auth public route policy", () => {
+		const installedPlugin = agentAuth({
+			modes: ["delegated"],
+			approvalMethods: ["device_authorization"],
+			capabilities: [],
+		});
+		const installedRoutes = Object.values(installedPlugin.endpoints)
+			.map((endpoint) => `${endpoint.options.method} ${endpoint.path}`)
+			.filter((route) => / \/(?:agent|host|capability)\//.test(route))
+			.sort();
+
+		test("classifies every installed Agent Auth endpoint beneath the guarded prefixes", () => {
+			expect(Object.keys(AGENT_AUTH_ROUTE_POLICY).sort()).toEqual(installedRoutes);
+		});
+
+		const callers = [
+			["human", { user: human, session, agentSession: null }],
+			["unauthenticated", { user: null, session: null, agentSession: null }],
+			["runtime", { user: agent, session: null, agentSession: runtimeSession }],
+		] as const;
+		const deniedRoutes = Object.entries(AGENT_AUTH_ROUTE_POLICY)
+			.filter(([, policy]) => policy.exposure === "deny")
+			.map(([route]) => route);
+
+		test.each(callers)("rejects every denied route for a %s caller before Better Auth", async (_actor, context) => {
+			const app = appFor(context);
+			for (const route of deniedRoutes) {
+				const [method, path] = route.split(" ") as [string, string];
+				const res = await app.request(authPath(path), { method });
+				expect(res.status, route).toBe(404);
+			}
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
+		test("forwards every explicitly allowed protocol, data-plane, and read route", async () => {
+			const allowedRoutes = Object.entries(AGENT_AUTH_ROUTE_POLICY)
+				.filter(([, policy]) => policy.exposure === "allow")
+				.map(([route]) => route);
+			const app = appFor({ user: null, session: null, agentSession: null });
+
+			for (const route of allowedRoutes) {
+				const [method, path] = route.split(" ") as [string, string];
+				const res = await app.request(authPath(path), { method });
+				expect(res.status, route).toBe(200);
+			}
+			expect(mockAuthHandler).toHaveBeenCalledTimes(allowedRoutes.length);
+		});
+
+		test.each([
+			["POST", "/agent/future-admin-route"],
+			["GET", "/host/future-read-route"],
+			["POST", "/capability/future-execute-route"],
+			["GET", "/agent/register"],
+			["POST", "/agent/register/extra"],
+			["POST", "/agent/register-lookalike"],
+		] as const)("fails closed for unknown or wrong-method Agent Auth route %s %s", async (method, path) => {
+			const res = await appFor({ user: human, session, agentSession: null }).request(authPath(path), { method });
+			expect(res.status).toBe(404);
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
+		test.each([
+			["POST", "/api/authx/agent/register"],
+			["POST", "/api/auth-agent/register"],
+		] as const)("does not treat a lookalike mount as an Agent Auth route: %s %s", async (method, path) => {
+			const res = await appFor({ user: human, session, agentSession: null }).request(path, { method });
+			expect(res.status).toBe(404);
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
+		test("preserves the generic Better Auth wildcard for unrelated plugin routes", async () => {
+			const res = await appFor({ user: null, session: null, agentSession: null }).request(
+				authPath("/sign-in/email"),
+				{
+					method: "POST",
+				},
+			);
+			expect(res.status).toBe(200);
+			expect(mockAuthHandler).toHaveBeenCalledOnce();
+		});
+	});
+
+	test("redacts organization invitations from an ordinary member at the mounted auth boundary", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+		mockAuthHandler.mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					id: "org-1",
+					members: [{ userId: human.id, role: "member" }],
+					invitations: [{ id: "invite-1", email: "private@example.com", role: "owner" }],
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			),
+		);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/get-full-organization?organizationId=org-1"),
+		);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			id: "org-1",
+			members: [{ userId: human.id, role: "member" }],
+			invitations: [],
+		});
+		expect(mockRequireOrgAdmin).toHaveBeenCalledWith(human.id, "org-1");
+	});
+
+	test("preserves organization invitations for an admin at the mounted auth boundary", async () => {
+		mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "member,admin" });
+		mockAuthHandler.mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					id: "org-1",
+					invitations: [{ id: "invite-1", email: "invitee@example.com", role: "member" }],
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			),
+		);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/get-full-organization?organizationId=org-1"),
+		);
+
+		expect(await res.json()).toMatchObject({
+			invitations: [{ id: "invite-1", email: "invitee@example.com", role: "member" }],
+		});
+	});
+
+	test("rejects the sibling invitation-list endpoint for an ordinary member", async () => {
+		mockRequireOrgAdmin.mockResolvedValue(null);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/list-invitations?organizationId=org-1"),
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockRequireOrgAdmin).toHaveBeenCalledWith(human.id, "org-1");
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("forwards the sibling invitation-list endpoint for an admin", async () => {
+		mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "admin" });
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/list-invitations?organizationId=org-1"),
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+	});
+
+	test("rejects a disguised owner-invitation resend before Better Auth", async () => {
+		mockCanCreateOrResendInvitation.mockResolvedValue(false);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/invite-member"),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					organizationId: "org-1",
+					email: "owner@example.com",
+					role: "member",
+					resend: true,
+				}),
+			},
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockCanCreateOrResendInvitation).toHaveBeenCalledWith({
+			userId: human.id,
+			organizationId: "org-1",
+			email: "owner@example.com",
+			requestedRole: "member",
+			resend: true,
+		});
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("forwards an owner-authorized invitation resend", async () => {
+		mockCanCreateOrResendInvitation.mockResolvedValue(true);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/invite-member"),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ organizationId: "org-1", email: "owner@example.com", role: "owner", resend: true }),
+			},
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+	});
+
+	test("rejects admin cancellation of an owner invitation before Better Auth", async () => {
+		mockCanCancelInvitation.mockResolvedValue(false);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/cancel-invitation"),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ invitationId: "invite-owner" }),
+			},
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockCanCancelInvitation).toHaveBeenCalledWith(human.id, "invite-owner");
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("forwards owner-authorized invitation cancellation", async () => {
+		mockCanCancelInvitation.mockResolvedValue(true);
+
+		const res = await appFor({ user: human, session, agentSession: null }).request(
+			authPath("/organization/cancel-invitation"),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ invitationId: "invite-owner" }),
+			},
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+	});
+
+	describe("organization member role transitions", () => {
+		test.each([
+			["other member with owner", "member-other", "owner"],
+			["self with spaced owner", "member-admin", "admin, owner"],
+			["other member with owner first", "member-other", "owner,admin"],
+			["other member with whitespace", "member-other", " admin ,  owner "],
+			["other member with an array", "member-other", ["admin", " owner "]],
+		] as const)("rejects an admin updating %s", async (_case, memberId, role) => {
+			mockCanAssignOrganizationRoles.mockResolvedValue(false);
+
+			const res = await appFor({
+				user: human,
+				session: { ...session, activeOrganizationId: "org-1" },
+				agentSession: null,
+			}).request(authPath("/organization/update-member-role"), {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ memberId, role }),
+			});
+
+			expect(res.status).toBe(403);
+			expect(mockCanAssignOrganizationRoles).toHaveBeenCalledWith(human.id, "org-1", role);
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
+		test("rejects an ordinary member assigning owner to themselves", async () => {
+			mockCanAssignOrganizationRoles.mockResolvedValue(false);
+
+			const res = await appFor({
+				user: memberHuman,
+				session: { ...session, userId: memberHuman.id, activeOrganizationId: "org-1" },
+				agentSession: null,
+			}).request(authPath("/organization/update-member-role"), {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ memberId: "member-self", role: " admin, owner " }),
+			});
+
+			expect(res.status).toBe(403);
+			expect(mockCanAssignOrganizationRoles).toHaveBeenCalledWith(memberHuman.id, "org-1", " admin, owner ");
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
+		test.each([
+			["self", "member-owner", "owner"],
+			["other", "member-other", "admin, owner"],
+			["array", "member-other", ["owner", "admin"]],
+		] as const)("forwards an owner updating %s to an owner-containing role", async (_case, memberId, role) => {
+			mockCanAssignOrganizationRoles.mockResolvedValue(true);
+
+			const res = await appFor({ user: human, session, agentSession: null }).request(
+				authPath("/organization/update-member-role"),
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ organizationId: "org-1", memberId, role }),
+				},
+			);
+
+			expect(res.status).toBe(200);
+			expect(mockCanAssignOrganizationRoles).toHaveBeenCalledWith(human.id, "org-1", role);
+			expect(mockAuthHandler).toHaveBeenCalledOnce();
+		});
+
+		test.each([
+			"admin",
+			"member",
+			"owner-support",
+			"coowner,admin",
+		])("preserves ordinary or deceptively named role update %s", async (role) => {
+			const res = await appFor({
+				user: human,
+				session: { ...session, activeOrganizationId: "org-1" },
+				agentSession: null,
+			}).request(authPath("/organization/update-member-role"), {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ memberId: "member-other", role }),
+			});
+
+			expect(res.status).toBe(200);
+			expect(mockCanAssignOrganizationRoles).toHaveBeenCalledWith(human.id, "org-1", role);
+			expect(mockAuthHandler).toHaveBeenCalledOnce();
+		});
+
+		test("rejects non-human callers before evaluating role authority", async () => {
+			const res = await appFor({
+				user: agent,
+				session: { ...session, userId: agent.id },
+				agentSession: null,
+			}).request(authPath("/organization/update-member-role"), {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ organizationId: "org-1", memberId: "member-other", role: "owner" }),
+			});
+
+			expect(res.status).toBe(403);
+			expect(mockCanAssignOrganizationRoles).not.toHaveBeenCalled();
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
 	});
 });

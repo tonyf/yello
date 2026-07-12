@@ -16,8 +16,11 @@ export const Route = createFileRoute("/dashboard/agents/")({
 
 function AgentsPage() {
 	const { data: session } = authClient.useSession();
-	const { data: agents = [], isPending: agentsLoading } = useAgents();
-	const { data: scopesData, isPending: scopesLoading } = useMeScopes();
+	const { data: agents = [], isPending: agentsLoading } = useAgents({
+		enabled: !!session?.user.id,
+		viewerId: session?.user.id,
+	});
+	const { data: scopesData, isPending: scopesLoading } = useMeScopes(session?.user.id);
 
 	const [showCreateDialog, setShowCreateDialog] = useState(false);
 	const [createScope, setCreateScope] = useState("personal");

@@ -5,14 +5,16 @@ import { bold, green, printTable } from "../../lib/format.js";
 import { jsonDocument, projectOrganizationScope, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
-import { resolveOrganizationScope } from "./helpers.js";
+import { assertCanInviteOrganizationRole, resolveOrganizationScope } from "./helpers.js";
+
+export const organizationInvitationRoleSchema = z.enum(["member", "admin", "owner"]).default("member");
 
 const inviteCommand = defineCommand({
 	name: "invite",
 	description: "Invite a member to an organization",
 	options: {
-		role: option(z.enum(["member", "admin"]).default("member"), {
-			description: "Role to grant",
+		role: option(organizationInvitationRoleSchema, {
+			description: "Role to grant (member, admin, or owner)",
 		}),
 		json: jsonFlag,
 	},
@@ -26,6 +28,7 @@ const inviteCommand = defineCommand({
 			const runtime = await requireHumanRuntime();
 			const scopes = await runtime.api.getMyScopes();
 			const organization = resolveOrganizationScope(scopes, slug);
+			assertCanInviteOrganizationRole(organization, flags.role);
 			const invitation = await withPlanLimitHint(() =>
 				runtime.api.inviteOrganizationMember(organization.id, email, flags.role),
 			);

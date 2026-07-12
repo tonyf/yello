@@ -39,7 +39,7 @@ export function MessagesPane({
 	const [loading, setLoading] = useState(false);
 	const [composerText, setComposerText] = useState("");
 	const sendingRef = useRef(false);
-	const pendingSendRef = useRef<PendingChatSend | null>(null);
+	const pendingSendsRef = useRef(new Map<string, PendingChatSend>());
 	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
 	const currentChatIdRef = useRef<string | null>(null);
 	const lastMarkedReadSeqRef = useRef<number | null>(null);
@@ -58,7 +58,6 @@ export function MessagesPane({
 		if (chat.id === currentChatIdRef.current) return;
 
 		currentChatIdRef.current = chat.id;
-		pendingSendRef.current = null;
 		lastMarkedReadSeqRef.current = null;
 		setMessages([]);
 		setAccess(null);
@@ -181,19 +180,19 @@ export function MessagesPane({
 		void presenceHeartbeatRef.current?.beat();
 
 		try {
-			const pending = await getOrCreatePendingChatSend(pendingSendRef.current, {
+			const pending = await getOrCreatePendingChatSend(pendingSendsRef.current.get(chat.id) ?? null, {
 				chatId: chat.id,
 				sourceContent: trimmed,
 				// On-device PII redaction (redact-mode categories): model stage when
 				// the daemon is running, then local regexes for structured values.
 				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, myUserId, content)).text,
 			});
-			pendingSendRef.current = pending;
+			pendingSendsRef.current.set(chat.id, pending);
 			await api.sendChatMessage(chat.id, {
 				content: pending.content,
 				clientMessageId: pending.clientMessageId,
 			});
-			if (pendingSendRef.current === pending) pendingSendRef.current = null;
+			if (pendingSendsRef.current.get(chat.id) === pending) pendingSendsRef.current.delete(chat.id);
 			reveals.refresh();
 			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
 		} catch {
@@ -258,7 +257,9 @@ export function MessagesPane({
 						value={composerText}
 						onInput={(value) => {
 							setComposerText(value);
-							if (pendingSendRef.current?.sourceContent !== value.trim()) pendingSendRef.current = null;
+							if (pendingSendsRef.current.get(chat.id)?.sourceContent !== value.trim()) {
+								pendingSendsRef.current.delete(chat.id);
+							}
 						}}
 						onSubmit={(v) => handleSend(typeof v === "string" ? v : composerText)}
 					/>

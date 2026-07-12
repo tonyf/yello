@@ -290,6 +290,27 @@ export function removePidFile(path: string) {
 	}
 }
 
+export function removeGatewayProcessIdentity(path: string, expected: GatewayProcessIdentity) {
+	try {
+		const current = readGatewayProcessIdentity(path);
+		if (
+			!current ||
+			current.pid !== expected.pid ||
+			current.agentUserId !== expected.agentUserId ||
+			current.workdir !== expected.workdir ||
+			current.command !== expected.command ||
+			current.processStartedAt !== expected.processStartedAt ||
+			current.startedAt !== expected.startedAt
+		) {
+			return false;
+		}
+		unlinkSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Serialize detached starts. The short-lived marker is reclaimed if its owning process died. */
 export function acquireGatewayStartLock(path: string): () => void {
 	ensureGatewayDir(path);

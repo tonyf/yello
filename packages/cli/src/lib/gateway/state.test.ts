@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,6 +12,7 @@ import {
 	gatewayStatePath,
 	loadGatewayState,
 	readGatewayProcessIdentity,
+	removeGatewayProcessIdentity,
 	writeGatewayProcessIdentity,
 } from "./state";
 
@@ -165,6 +166,32 @@ describe("gateway state", () => {
 		expect(readGatewayProcessIdentity(path)).toEqual(identity);
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(statSync(join(dir, ".yello", "gateway")).mode & 0o777).toBe(0o700);
+	});
+
+	test("does not let an exiting process remove a replacement gateway identity", () => {
+		const dir = tempDir();
+		const path = gatewayPidPath(dir, "agent-user-1");
+		const original: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: dir,
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		const replacement = {
+			...original,
+			pid: 456,
+			processStartedAt: "Sat Jul 12 10:01:00 2026",
+			startedAt: "2026-07-12T14:01:00.000Z",
+		};
+		writeGatewayProcessIdentity(path, replacement);
+
+		expect(removeGatewayProcessIdentity(path, original)).toBe(false);
+		expect(readGatewayProcessIdentity(path)).toEqual(replacement);
+		expect(removeGatewayProcessIdentity(path, replacement)).toBe(true);
+		expect(existsSync(path)).toBe(false);
 	});
 
 	test("serializes gateway starts and releases the reservation", () => {

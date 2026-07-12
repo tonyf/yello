@@ -182,6 +182,10 @@ const mockClearChatPresence = vi.fn().mockResolvedValue(true);
 const mockAppendChatControlEvent = vi.fn().mockResolvedValue(undefined);
 const mockCanManageAgent = vi.fn(async () => false);
 const mockListManagedAgentUserIds = vi.fn(async () => ["agent-1", "agent-2"]);
+const mockGetOwnerHandle = vi.fn((owner: { handle?: string | null }) => owner.handle ?? null);
+const mockResolveAgentOwnersMap = vi.fn(
+	async (_userIds: string[]): Promise<Record<string, { handle?: string | null }>> => ({}),
+);
 const mockResolveAgentOwner = vi.fn(async () => ({
 	type: "user",
 	userId: "human-1",
@@ -227,10 +231,10 @@ vi.mock("@/lib/agent-ownership", () => ({
 		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
 		return { manageable: new Set(accessible), readable: new Set(accessible) };
 	},
-	getOwnerHandle: vi.fn(() => null),
+	getOwnerHandle: (owner: { handle?: string | null }) => mockGetOwnerHandle(owner),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
-	resolveAgentOwnersMap: vi.fn(async () => ({})),
+	resolveAgentOwnersMap: (userIds: string[]) => mockResolveAgentOwnersMap(userIds),
 }));
 
 vi.mock("@/lib/chats", async (importOriginal) => {
@@ -523,7 +527,7 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatResponse, readCursors: {} });
+		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
 	});
 
 	test("human managers can read chats for agents they manage", async () => {
@@ -533,8 +537,28 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatResponse, readCursors: {} });
+		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+	});
+
+	test("returns ownership-derived owner handles like the list endpoint", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockResolveAgentOwnersMap.mockResolvedValueOnce({
+			"agent-1": { handle: "tony" },
+			"agent-2": { handle: "acme" },
+		});
+		pushDbResult([chatRow], []);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			...chatResponse,
+			userAOwnerHandle: "tony",
+			userBOwnerHandle: "acme",
+			readCursors: {},
+		});
+		expect(mockResolveAgentOwnersMap).toHaveBeenCalledWith(["agent-1", "agent-2"]);
 	});
 });
 

@@ -117,7 +117,8 @@ Use `bun run scripts/presence-load-model.ts` before changing heartbeat/polling b
 All production secrets live in Railway service variables — never in the repo (local `.env`
 files are gitignored and untracked; verified 2026-06-09). Required in production (the server
 fails fast at boot if missing): `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
-`S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`.
+`S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`,
+`SECRETS_ENCRYPTION_KEY`.
 
 Rotation notes:
 
@@ -128,8 +129,8 @@ Rotation notes:
 - Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
   AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
   `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
-  The API fails closed when this key is absent, and only `enc:v1` AES-GCM values are readable;
-  plaintext and malformed stored values are rejected. Set the key before creating webhook endpoints.
+  Production startup fails when this key is absent, and only `enc:v1` AES-GCM values are readable;
+  plaintext and malformed stored values are rejected.
   Rotating `SECRETS_ENCRYPTION_KEY`
   requires rotating endpoint secrets; ciphertext created with the previous key cannot be read
   with the replacement key.

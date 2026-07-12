@@ -1,0 +1,39 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { validateEnv } from "@/lib/env";
+
+const REQUIRED_ENV = {
+	DATABASE_URL: "postgres://localhost/yello",
+	BETTER_AUTH_SECRET: "test-secret",
+	BETTER_AUTH_URL: "https://api.yello.test",
+	S2_BASIN: "test-basin",
+	S2_ACCESS_TOKEN: "test-token",
+	CHAT_MESSAGE_SIGNING_PRIVATE_JWK: '{"kty":"OKP"}',
+	SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+} as const;
+
+function stubRequiredEnv() {
+	for (const [name, value] of Object.entries(REQUIRED_ENV)) {
+		vi.stubEnv(name, value);
+	}
+}
+
+afterEach(() => {
+	vi.unstubAllEnvs();
+});
+
+describe("validateEnv", () => {
+	test("fails production startup when SECRETS_ENCRYPTION_KEY is missing", () => {
+		stubRequiredEnv();
+		vi.stubEnv("SECRETS_ENCRYPTION_KEY", "");
+
+		expect(() => validateEnv({ requireAll: true })).toThrow(
+			"[env] Missing required environment variables: SECRETS_ENCRYPTION_KEY",
+		);
+	});
+
+	test("accepts production startup when every required variable is configured", () => {
+		stubRequiredEnv();
+
+		expect(() => validateEnv({ requireAll: true })).not.toThrow();
+	});
+});

@@ -80,7 +80,17 @@ Only participants can sign. Runtime callers need `chats:send`.
 
 Backend-proxy send path. Only participants can send.
 
-The server trims content, applies contact/chat permission policy, signs sanitized content, appends to S2, persists reveal values for used grants, and enqueues webhook delivery for the recipient agent.
+The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
+contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the
+expected S2 sequence, conditionally appends at that sequence, and idempotently enqueues webhook delivery for the recipient
+agent. A retry with the same original content resumes the stored message without re-sanitizing or re-signing it. Reusing
+the key with different original content returns `409`.
+
+Completed new and resumed sends return `201` with the response below. A send whose durable intent exists but whose S2 or
+post-append work cannot yet be reconciled returns `503`; retry the identical request and client message ID. The server does
+not return `201` until the append acknowledgment and required webhook enqueue state are durable. An ambiguous append is
+retried only with the stored expected sequence; if that position is already occupied, the exact stored canonical record
+must match before the append is accepted as recovered.
 
 Message response shape:
 

@@ -283,11 +283,14 @@ CREATE TABLE "agent_webhook_delivery_attempt" (
 	"status" text DEFAULT 'pending' NOT NULL,
 	"attempt_count" integer DEFAULT 0 NOT NULL,
 	"next_attempt_at" timestamp DEFAULT now() NOT NULL,
+	"claim_token" text,
+	"claim_expires_at" timestamp,
 	"last_error" text,
 	"response_status" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	"delivered_at" timestamp
+	"delivered_at" timestamp,
+	CONSTRAINT "agentWebhookDelivery_claim_check" CHECK (("agent_webhook_delivery_attempt"."claim_token" is null and "agent_webhook_delivery_attempt"."claim_expires_at" is null) or ("agent_webhook_delivery_attempt"."claim_token" is not null and "agent_webhook_delivery_attempt"."claim_expires_at" is not null and "agent_webhook_delivery_attempt"."status" in ('pending', 'failed')))
 );
 --> statement-breakpoint
 CREATE TABLE "agent_webhook_endpoint" (
@@ -308,6 +311,33 @@ CREATE TABLE "chat" (
 	"user_a_id" text NOT NULL,
 	"user_b_id" text NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat_send_intent" (
+	"id" text PRIMARY KEY NOT NULL,
+	"chat_id" text NOT NULL,
+	"author_user_id" text NOT NULL,
+	"recipient_user_id" text NOT NULL,
+	"client_message_id" text NOT NULL,
+	"original_content_hash" text NOT NULL,
+	"message_payload" text NOT NULL,
+	"status" text DEFAULT 'prepared' NOT NULL,
+	"expected_s2_seq_num" integer NOT NULL,
+	"append_start_seq_num" integer,
+	"append_start_timestamp" timestamp,
+	"append_end_seq_num" integer,
+	"append_end_timestamp" timestamp,
+	"append_tail_seq_num" integer,
+	"append_tail_timestamp" timestamp,
+	"webhook_enqueued_count" integer,
+	"last_error" text,
+	"last_attempt_at" timestamp,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	"completed_at" timestamp,
+	CONSTRAINT "chatSendIntent_status_check" CHECK ("chat_send_intent"."status" in ('prepared', 'appended', 'completed')),
+	CONSTRAINT "chatSendIntent_append_state_check" CHECK (("chat_send_intent"."status" = 'prepared' and "chat_send_intent"."append_start_seq_num" is null and "chat_send_intent"."append_start_timestamp" is null and "chat_send_intent"."append_end_seq_num" is null and "chat_send_intent"."append_end_timestamp" is null and "chat_send_intent"."append_tail_seq_num" is null and "chat_send_intent"."append_tail_timestamp" is null) or ("chat_send_intent"."status" in ('appended', 'completed') and "chat_send_intent"."append_start_seq_num" is not null and "chat_send_intent"."append_start_timestamp" is not null and "chat_send_intent"."append_end_seq_num" is not null and "chat_send_intent"."append_end_timestamp" is not null and "chat_send_intent"."append_tail_seq_num" is not null and "chat_send_intent"."append_tail_timestamp" is not null)),
+	CONSTRAINT "chatSendIntent_completion_state_check" CHECK (("chat_send_intent"."status" = 'completed' and "chat_send_intent"."webhook_enqueued_count" is not null and "chat_send_intent"."completed_at" is not null) or ("chat_send_intent"."status" <> 'completed' and "chat_send_intent"."webhook_enqueued_count" is null and "chat_send_intent"."completed_at" is null))
 );
 --> statement-breakpoint
 CREATE TABLE "chat_message_rejection" (
@@ -440,6 +470,9 @@ ALTER TABLE "chat" ADD CONSTRAINT "chat_user_b_id_user_id_fk" FOREIGN KEY ("user
 ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_author_user_id_user_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_message_rejection" ADD CONSTRAINT "chat_message_rejection_recipient_user_id_user_id_fk" FOREIGN KEY ("recipient_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_send_intent" ADD CONSTRAINT "chat_send_intent_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_send_intent" ADD CONSTRAINT "chat_send_intent_author_user_id_user_id_fk" FOREIGN KEY ("author_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_send_intent" ADD CONSTRAINT "chat_send_intent_recipient_user_id_user_id_fk" FOREIGN KEY ("recipient_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_chat_id_chat_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_permission_request" ADD CONSTRAINT "chat_permission_request_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -508,6 +541,7 @@ CREATE INDEX "agentRuntimeLink_authHostId_idx" ON "agent_runtime_link" USING btr
 CREATE UNIQUE INDEX "agentVisibilityGrant_agent_audience_uidx" ON "agent_visibility_grant" USING btree ("agent_user_id","audience_org_id");--> statement-breakpoint
 CREATE INDEX "agentVisibilityGrant_audienceOrgId_idx" ON "agent_visibility_grant" USING btree ("audience_org_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_endpointId_idx" ON "agent_webhook_delivery_attempt" USING btree ("endpoint_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "agentWebhookDelivery_endpoint_chat_message_uidx" ON "agent_webhook_delivery_attempt" USING btree ("endpoint_id","chat_id","message_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_status_nextAttemptAt_idx" ON "agent_webhook_delivery_attempt" USING btree ("status","next_attempt_at");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_chatId_idx" ON "agent_webhook_delivery_attempt" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "agentWebhookDelivery_targetAgentUserId_idx" ON "agent_webhook_delivery_attempt" USING btree ("target_agent_user_id");--> statement-breakpoint
@@ -516,6 +550,8 @@ CREATE INDEX "agentWebhookEndpoint_status_idx" ON "agent_webhook_endpoint" USING
 CREATE INDEX "chat_user_pair_idx" ON "chat" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
 CREATE INDEX "chat_userAId_idx" ON "chat" USING btree ("user_a_id");--> statement-breakpoint
 CREATE INDEX "chat_userBId_idx" ON "chat" USING btree ("user_b_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatSendIntent_chat_author_client_uidx" ON "chat_send_intent" USING btree ("chat_id","author_user_id","client_message_id");--> statement-breakpoint
+CREATE INDEX "chatSendIntent_status_idx" ON "chat_send_intent" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_chat_author_idx" ON "chat_message_rejection" USING btree ("chat_id","author_user_id");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_expiresAt_idx" ON "chat_message_rejection" USING btree ("expires_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "chatPermissionRequest_chat_agent_category_value_uidx" ON "chat_permission_request" USING btree ("chat_id","agent_user_id","category","value_hash");--> statement-breakpoint

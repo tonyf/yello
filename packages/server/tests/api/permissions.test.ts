@@ -61,6 +61,7 @@ const mockDb = {
 		dbOps.push({ method: "update", args: a });
 		return createChainableMock();
 	},
+	transaction: async (callback: (tx: typeof mockDb) => Promise<unknown>) => callback(mockDb),
 };
 
 vi.mock("@/db", () => ({ db: mockDb }));
@@ -320,7 +321,7 @@ describe("approve / deny", () => {
 	};
 
 	test("approve creates a grant and flips the request to approved", async () => {
-		pushDbResult([pendingRequest], [{ id: "grant-new" }], []); // select request, insert grant, update request
+		pushDbResult([pendingRequest], [{ id: "grant-new" }], [{ id: "req-1" }]);
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { approved: boolean; grantId: string };
@@ -345,7 +346,7 @@ describe("approve / deny", () => {
 	});
 
 	test("re-approval after revoke inserts a new grant row instead of resurrecting the old one", async () => {
-		pushDbResult([pendingRequest], [{ id: "grant-new-after-revoke" }], []);
+		pushDbResult([pendingRequest], [{ id: "grant-new-after-revoke" }], [{ id: "req-1" }]);
 
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 
@@ -364,7 +365,7 @@ describe("approve / deny", () => {
 	});
 
 	test("approving when an active grant already exists returns that active grant id", async () => {
-		pushDbResult([pendingRequest], [], [{ id: "grant-active" }], []);
+		pushDbResult([pendingRequest], [], [{ id: "grant-active" }], [{ id: "req-1" }]);
 
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 
@@ -387,7 +388,7 @@ describe("approve / deny", () => {
 	});
 
 	test("a counterpart-owned active grant does not block a new sender-owned grant", async () => {
-		pushDbResult([pendingRequest], [{ id: "grant-sender-owned" }], []);
+		pushDbResult([pendingRequest], [{ id: "grant-sender-owned" }], [{ id: "req-1" }]);
 
 		const res = await req("POST", "/permissions/requests/req-1/approve");
 
@@ -426,7 +427,7 @@ describe("approve / deny", () => {
 	});
 
 	test("deny marks the request denied", async () => {
-		pushDbResult([pendingRequest], []);
+		pushDbResult([pendingRequest], [{ id: "req-1" }]);
 		const res = await req("POST", "/permissions/requests/req-1/deny");
 		expect(res.status).toBe(200);
 		expect((await res.json()) as { denied: boolean }).toEqual({ denied: true });

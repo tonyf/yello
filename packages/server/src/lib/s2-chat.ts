@@ -99,6 +99,13 @@ export type ChatMessageAppendResult = {
 	tail: S2AppendPosition;
 };
 
+export type S2ChatRecordAtPosition = {
+	body: string;
+	seqNum: number;
+	timestamp: number;
+	tail: S2AppendPosition;
+};
+
 type S2IssueTokenResponse = {
 	access_token?: string;
 };
@@ -106,6 +113,11 @@ type S2IssueTokenResponse = {
 type S2AppendResponse = {
 	start?: S2AppendPosition;
 	end?: S2AppendPosition;
+	tail?: S2AppendPosition;
+};
+
+type S2ReadResponse = {
+	records?: Array<{ body?: string; seq_num?: number; timestamp?: number }>;
 	tail?: S2AppendPosition;
 };
 
@@ -310,6 +322,7 @@ export async function issueS2ChatAccessToken(opts: {
 
 export async function appendChatMessage(opts: {
 	record: ChatMessageRecordV1;
+	expectedSeqNum?: number;
 	fetchFn?: typeof fetch;
 }): Promise<ChatMessageAppendResult> {
 	const basin = requireEnv("S2_BASIN");
@@ -324,10 +337,27 @@ export async function appendChatMessage(opts: {
 			Authorization: `Bearer ${serviceToken}`,
 			"Content-Type": "application/json",
 		},
-		body: JSON.stringify(buildS2AppendPayload(opts.record)),
+		body: JSON.stringify({
+			...buildS2AppendPayload(opts.record),
+			...(opts.expectedSeqNum === undefined ? {} : { match_seq_num: opts.expectedSeqNum }),
+		}),
 	});
 
 	if (!response.ok) {
+		if (response.status === 412 && opts.expectedSeqNum !== undefined) {
+			let expectedSeqNum = opts.expectedSeqNum;
+			try {
+				const data = (await response.json()) as { expected_seq_num?: number; expectedSeqNum?: number };
+				expectedSeqNum = data.expected_seq_num ?? data.expectedSeqNum ?? expectedSeqNum;
+			} catch {
+				// The occupied sequence is still reconciled by an exact read below.
+			}
+			throw new SeqNumMismatchError({
+				message: "S2 stream tail did not match the durable expected sequence",
+				status: response.status,
+				expectedSeqNum,
+			});
+		}
 		const message = await readErrorMessage(response);
 		throw new Error(`Failed to append S2 chat message: ${message}`);
 	}
@@ -343,6 +373,45 @@ export async function appendChatMessage(opts: {
 		end: data.end,
 		tail: data.tail,
 	};
+}
+
+export async function getS2ChatTail(opts: { chatId: string; fetchFn?: typeof fetch }): Promise<S2AppendPosition> {
+	const basin = requireEnv("S2_BASIN");
+	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
+	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
+	const stream = getS2ChatStreamName(opts.chatId);
+	const response = await (opts.fetchFn ?? fetch)(
+		`${basinEndpoint}/v1/streams/${encodeURIComponent(stream)}/records/tail`,
+		{ headers: { Authorization: `Bearer ${serviceToken}` } },
+	);
+	if (!response.ok) throw new Error(`Failed to read S2 chat tail: ${await readErrorMessage(response)}`);
+	const data = (await response.json()) as { tail?: S2AppendPosition };
+	if (!data.tail) throw new Error("S2 did not return chat stream tail metadata");
+	return data.tail;
+}
+
+export async function readS2ChatRecordAt(opts: {
+	chatId: string;
+	seqNum: number;
+	fetchFn?: typeof fetch;
+}): Promise<S2ChatRecordAtPosition | null> {
+	const basin = requireEnv("S2_BASIN");
+	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
+	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
+	const stream = getS2ChatStreamName(opts.chatId);
+	const query = new URLSearchParams({ seq_num: String(opts.seqNum), count: "1" });
+	const response = await (opts.fetchFn ?? fetch)(
+		`${basinEndpoint}/v1/streams/${encodeURIComponent(stream)}/records?${query}`,
+		{ headers: { Authorization: `Bearer ${serviceToken}` } },
+	);
+	if (!response.ok) throw new Error(`Failed to read S2 chat record: ${await readErrorMessage(response)}`);
+	const data = (await response.json()) as S2ReadResponse;
+	const record = data.records?.[0];
+	if (!record) return null;
+	if (record.seq_num === undefined || record.timestamp === undefined || record.body === undefined || !data.tail) {
+		throw new Error("S2 returned incomplete record reconciliation metadata");
+	}
+	return { body: record.body, seqNum: record.seq_num, timestamp: record.timestamp, tail: data.tail };
 }
 
 export async function deleteS2ChatStream(opts: { chatId: string; fetchFn?: typeof fetch }) {
@@ -478,3 +547,5 @@ async function getSigningMaterial() {
 function base64UrlEncode(value: ArrayBuffer) {
 	return Buffer.from(value).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
+
+import { SeqNumMismatchError } from "@s2-dev/streamstore";

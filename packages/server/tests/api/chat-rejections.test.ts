@@ -197,6 +197,11 @@ vi.mock("@/lib/s2-chat", () => ({
 vi.mock("@/lib/webhook-delivery", () => ({
 	enqueueWebhookDeliveriesForMessage: vi.fn(),
 }));
+vi.mock("@/lib/chat-send-outbox", () => ({
+	ChatSendConflictError: class ChatSendConflictError extends Error {},
+	ChatSendRecoveringError: class ChatSendRecoveringError extends Error {},
+	sendRecoverableChatMessage: async (input: { prepare: () => Promise<unknown> }) => input.prepare(),
+}));
 vi.mock("@/lib/presence", () => ({
 	clearChatPresence: vi.fn(),
 	getChatPresence: vi.fn(),

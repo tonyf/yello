@@ -409,6 +409,8 @@ export const agentWebhookDeliveryAttempt = pgTable(
 		status: text("status").default("pending").notNull(),
 		attemptCount: integer("attempt_count").default(0).notNull(),
 		nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
+		claimToken: text("claim_token"),
+		claimExpiresAt: timestamp("claim_expires_at"),
 		lastError: text("last_error"),
 		responseStatus: integer("response_status"),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -416,9 +418,64 @@ export const agentWebhookDeliveryAttempt = pgTable(
 		deliveredAt: timestamp("delivered_at"),
 	},
 	(table) => [
+		check(
+			"agentWebhookDelivery_claim_check",
+			sql`(${table.claimToken} is null and ${table.claimExpiresAt} is null) or (${table.claimToken} is not null and ${table.claimExpiresAt} is not null and ${table.status} in ('pending', 'failed'))`,
+		),
 		index("agentWebhookDelivery_endpointId_idx").on(table.endpointId),
+		uniqueIndex("agentWebhookDelivery_endpoint_chat_message_uidx").on(
+			table.endpointId,
+			table.chatId,
+			table.messageId,
+		),
 		index("agentWebhookDelivery_status_nextAttemptAt_idx").on(table.status, table.nextAttemptAt),
 		index("agentWebhookDelivery_chatId_idx").on(table.chatId),
 		index("agentWebhookDelivery_targetAgentUserId_idx").on(table.targetAgentUserId),
+	],
+);
+
+export const chatSendIntent = pgTable(
+	"chat_send_intent",
+	{
+		id: text("id").primaryKey(),
+		chatId: text("chat_id")
+			.notNull()
+			.references(() => chat.id, { onDelete: "cascade" }),
+		authorUserId: text("author_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		recipientUserId: text("recipient_user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientMessageId: text("client_message_id").notNull(),
+		originalContentHash: text("original_content_hash").notNull(),
+		messagePayload: text("message_payload").notNull(),
+		status: text("status").$type<"prepared" | "appended" | "completed">().default("prepared").notNull(),
+		expectedS2SeqNum: integer("expected_s2_seq_num").notNull(),
+		appendStartSeqNum: integer("append_start_seq_num"),
+		appendStartTimestamp: timestamp("append_start_timestamp"),
+		appendEndSeqNum: integer("append_end_seq_num"),
+		appendEndTimestamp: timestamp("append_end_timestamp"),
+		appendTailSeqNum: integer("append_tail_seq_num"),
+		appendTailTimestamp: timestamp("append_tail_timestamp"),
+		webhookEnqueuedCount: integer("webhook_enqueued_count"),
+		lastError: text("last_error"),
+		lastAttemptAt: timestamp("last_attempt_at"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+		completedAt: timestamp("completed_at"),
+	},
+	(table) => [
+		uniqueIndex("chatSendIntent_chat_author_client_uidx").on(table.chatId, table.authorUserId, table.clientMessageId),
+		index("chatSendIntent_status_idx").on(table.status),
+		check("chatSendIntent_status_check", sql`${table.status} in ('prepared', 'appended', 'completed')`),
+		check(
+			"chatSendIntent_append_state_check",
+			sql`(${table.status} = 'prepared' and ${table.appendStartSeqNum} is null and ${table.appendStartTimestamp} is null and ${table.appendEndSeqNum} is null and ${table.appendEndTimestamp} is null and ${table.appendTailSeqNum} is null and ${table.appendTailTimestamp} is null) or (${table.status} in ('appended', 'completed') and ${table.appendStartSeqNum} is not null and ${table.appendStartTimestamp} is not null and ${table.appendEndSeqNum} is not null and ${table.appendEndTimestamp} is not null and ${table.appendTailSeqNum} is not null and ${table.appendTailTimestamp} is not null)`,
+		),
+		check(
+			"chatSendIntent_completion_state_check",
+			sql`(${table.status} = 'completed' and ${table.webhookEnqueuedCount} is not null and ${table.completedAt} is not null) or (${table.status} <> 'completed' and ${table.webhookEnqueuedCount} is null and ${table.completedAt} is null)`,
+		),
 	],
 );

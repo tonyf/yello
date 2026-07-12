@@ -1,5 +1,18 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+const validateEnvSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/env", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/env")>();
+	return {
+		...actual,
+		validateEnv: (...args: Parameters<typeof actual.validateEnv>) => {
+			validateEnvSpy(...args);
+			return actual.validateEnv(...args);
+		},
+	};
+});
+
 vi.mock("@sentry/bun", () => ({
 	init: vi.fn(),
 	captureException: vi.fn(),
@@ -13,22 +26,33 @@ vi.mock("@/lib/webhook-delivery", () => ({
 const REQUIRED_ENV = {
 	NODE_ENV: "production",
 	DATABASE_URL: "postgres://localhost/yello",
-	BETTER_AUTH_SECRET: "test-secret",
-	BETTER_AUTH_URL: "https://api.yello.test",
-	S2_BASIN: "test-basin",
-	S2_ACCESS_TOKEN: "test-token",
-	CHAT_MESSAGE_SIGNING_PRIVATE_JWK: '{"kty":"OKP"}',
 } as const;
+
+const SERVER_ONLY_REQUIRED_ENV = [
+	"BETTER_AUTH_SECRET",
+	"BETTER_AUTH_URL",
+	"S2_BASIN",
+	"S2_ACCESS_TOKEN",
+	"CHAT_MESSAGE_SIGNING_PRIVATE_JWK",
+] as const;
+
+function stubServerOnlyRequiredEnvAsMissing() {
+	for (const name of SERVER_ONLY_REQUIRED_ENV) {
+		vi.stubEnv(name, "");
+	}
+}
 
 function stubProductionWithoutEncryptionKey() {
 	for (const [name, value] of Object.entries(REQUIRED_ENV)) {
 		vi.stubEnv(name, value);
 	}
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", "");
+	stubServerOnlyRequiredEnvAsMissing();
 }
 
 afterEach(() => {
 	vi.unstubAllEnvs();
+	vi.clearAllMocks();
 	vi.resetModules();
 });
 
@@ -44,5 +68,20 @@ describe("webhook worker startup validation", () => {
 		);
 		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
 		expect(deliverDueWebhookAttempts).not.toHaveBeenCalled();
+		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
+	});
+
+	test("one-shot cron starts with only the worker profile variables", async () => {
+		for (const [name, value] of Object.entries(REQUIRED_ENV)) {
+			vi.stubEnv(name, value);
+		}
+		vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64url"));
+		stubServerOnlyRequiredEnvAsMissing();
+
+		await expect(import("@/workers/webhook-delivery-once")).resolves.toBeDefined();
+
+		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		expect(deliverDueWebhookAttempts).toHaveBeenCalledOnce();
+		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
 	});
 });

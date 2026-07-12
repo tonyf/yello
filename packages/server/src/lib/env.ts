@@ -5,7 +5,7 @@
 
 import { decodeSecretEncryptionKey } from "@/lib/secret-encryption";
 
-const REQUIRED_IN_PRODUCTION = [
+const SERVER_REQUIRED_IN_PRODUCTION = [
 	"DATABASE_URL",
 	"BETTER_AUTH_SECRET",
 	"BETTER_AUTH_URL",
@@ -15,7 +15,7 @@ const REQUIRED_IN_PRODUCTION = [
 	"SECRETS_ENCRYPTION_KEY",
 ] as const;
 
-const RECOMMENDED = [
+const SERVER_RECOMMENDED = [
 	"REDIS_URL",
 	"TURBOPUFFER_API_KEY",
 	"OPENAI_API_KEY",
@@ -27,25 +27,42 @@ const RECOMMENDED = [
 	"AUTUMN_SECRET_KEY",
 ] as const;
 
-export function validateEnv(options: { requireAll?: boolean } = {}) {
-	const requireAll = options.requireAll ?? process.env.NODE_ENV === "production";
+const WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "SECRETS_ENCRYPTION_KEY"] as const;
 
-	const missingRequired = REQUIRED_IN_PRODUCTION.filter((name) => !process.env[name]);
-	const missingRecommended = RECOMMENDED.filter((name) => !process.env[name]);
+export type EnvValidationProfile = "server" | "webhook-worker";
+
+const VALIDATION_PROFILES = {
+	server: {
+		required: SERVER_REQUIRED_IN_PRODUCTION,
+		recommended: SERVER_RECOMMENDED,
+	},
+	"webhook-worker": {
+		required: WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION,
+		recommended: [],
+	},
+} as const satisfies Record<EnvValidationProfile, { required: readonly string[]; recommended: readonly string[] }>;
+
+export function validateEnv(options: { requireAll?: boolean; profile?: EnvValidationProfile } = {}) {
+	const requireAll = options.requireAll ?? process.env.NODE_ENV === "production";
+	const profile = VALIDATION_PROFILES[options.profile ?? "server"];
+
+	const missingRequired = profile.required.filter((name) => !process.env[name]);
+	const missingRecommended = profile.recommended.filter((name) => !process.env[name]);
 
 	if (missingRecommended.length > 0) {
 		console.warn(`[env] Missing optional configuration (degraded features): ${missingRecommended.join(", ")}`);
 	}
 
-	if (missingRequired.length === 0) {
+	if (process.env.SECRETS_ENCRYPTION_KEY) {
 		try {
-			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY as string);
+			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY);
 		} catch (error) {
 			if (requireAll) throw error;
 			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
 		}
-		return;
 	}
+
+	if (missingRequired.length === 0) return;
 
 	if (requireAll) {
 		throw new Error(`[env] Missing required environment variables: ${missingRequired.join(", ")}`);

@@ -186,7 +186,11 @@ describe("agent runtime auth", () => {
 			}),
 		);
 
-		const captured = stubFetch(() => jsonResponse({ id: "agent-user" }));
+		const captured = stubFetch((url) =>
+			url.endsWith("/presence")
+				? jsonResponse({ chatId: "chat-1", participants: [] })
+				: jsonResponse({ id: "agent-user" }),
+		);
 		const client = createApiClient("http://server.test", { auth: "agent" });
 		expect(client.hasStoredAgentConnection).toBe(true);
 
@@ -207,6 +211,18 @@ describe("agent runtime auth", () => {
 		expect(payload.sub).toBe("agent-1");
 		expect(payload.aud).toBe("http://server.test");
 		expect(payload.capabilities).toEqual(["profile:read"]);
+
+		await client.updateChatPresence("chat-1", { clientId: "client-1", kind: "agent", state: "active" });
+		const presenceRequest = capturedRequest(captured, 1);
+		const presenceHeader = authHeader(presenceRequest);
+		if (!presenceHeader) throw new Error("Expected presence Authorization header");
+		const presencePayloadPart = presenceHeader.slice("Bearer ".length).split(".")[1];
+		if (!presencePayloadPart) throw new Error("Expected a signed presence JWT");
+		const presencePayload = JSON.parse(Buffer.from(presencePayloadPart, "base64url").toString());
+
+		expect(presencePayload.capabilities).toEqual(["presence:write", "presence:read"]);
+		expect("capability" in presenceRequest.init).toBe(false);
+		expect("capabilities" in presenceRequest.init).toBe(false);
 	});
 });
 

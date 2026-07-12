@@ -109,6 +109,87 @@ describe("fresh database baseline", () => {
 		]);
 	});
 
+	test("enforces recoverable webhook claim state in the fresh baseline", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "webhook-sender", "webhook-sender", "agent");
+		await insertUser(pglite, "webhook-recipient", "webhook-recipient", "agent");
+		await pglite.query(
+			`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('webhook-chat', 'webhook-sender', 'webhook-recipient')`,
+		);
+		await pglite.query(
+			`INSERT INTO "agent_webhook_endpoint" ("id", "yello_agent_user_id", "url", "signing_secret")
+			 VALUES ('webhook-endpoint', 'webhook-recipient', 'https://example.test/hook', 'secret')`,
+		);
+		const insertAttempt = (id: string, status: string, claimToken: string | null, claimExpiresAt: Date | null) =>
+			pglite.query(
+				`INSERT INTO "agent_webhook_delivery_attempt"
+				 ("id", "endpoint_id", "chat_id", "message_id", "target_agent_user_id", "payload", "status", "claim_token", "claim_expires_at")
+				 VALUES ($1, 'webhook-endpoint', 'webhook-chat', $1 || '-message', 'webhook-recipient', '{}', $2, $3, $4)`,
+				[id, status, claimToken, claimExpiresAt],
+			);
+
+		await expect(insertAttempt("unclaimed", "pending", null, null)).resolves.toBeDefined();
+		await expect(insertAttempt("claimed", "failed", "claim-1", new Date(Date.now() + 60_000))).resolves.toBeDefined();
+		for (const [id, status, token, expires] of [
+			["token-only", "pending", "claim-2", null],
+			["expiry-only", "pending", null, new Date()],
+			["delivered-claim", "delivered", "claim-3", new Date()],
+			["dead-letter-claim", "dead_letter", "claim-4", new Date()],
+		] as const) {
+			await expect(insertAttempt(id, status, token, expires)).rejects.toThrow(
+				/agentWebhookDelivery_claim_check|check constraint/,
+			);
+		}
+	});
+
+	test("enforces recoverable chat-send states and webhook enqueue uniqueness", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "send-author", "send-author", "agent");
+		await insertUser(pglite, "send-recipient", "send-recipient", "agent");
+		await pglite.query(
+			`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('send-chat', 'send-author', 'send-recipient')`,
+		);
+		const base = `("id", "chat_id", "author_user_id", "recipient_user_id", "client_message_id", "original_content_hash", "message_payload", "expected_s2_seq_num"`;
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ${base}) VALUES ('prepared', 'send-chat', 'send-author', 'send-recipient', 'prepared', 'hash', '{}', 0)`,
+			),
+		).resolves.toBeDefined();
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ${base}, "status", "append_start_seq_num", "append_start_timestamp", "append_end_seq_num", "append_end_timestamp", "append_tail_seq_num", "append_tail_timestamp")
+				 VALUES ('appended', 'send-chat', 'send-author', 'send-recipient', 'appended', 'hash', '{}', 1, 'appended', 1, now(), 2, now(), 2, now())`,
+			),
+		).resolves.toBeDefined();
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ${base}, "status", "append_start_seq_num", "append_start_timestamp", "append_end_seq_num", "append_end_timestamp", "append_tail_seq_num", "append_tail_timestamp", "webhook_enqueued_count", "completed_at")
+				 VALUES ('completed', 'send-chat', 'send-author', 'send-recipient', 'completed', 'hash', '{}', 2, 'completed', 2, now(), 3, now(), 3, now(), 1, now())`,
+			),
+		).resolves.toBeDefined();
+
+		for (const sql of [
+			`INSERT INTO "chat_send_intent" ${base}, "status") VALUES ('bad-status', 'send-chat', 'send-author', 'send-recipient', 'bad-status', 'hash', '{}', 3, 'unknown')`,
+			`INSERT INTO "chat_send_intent" ${base}, "status") VALUES ('missing-append', 'send-chat', 'send-author', 'send-recipient', 'missing-append', 'hash', '{}', 4, 'appended')`,
+			`INSERT INTO "chat_send_intent" ${base}, "status", "append_start_seq_num", "append_start_timestamp", "append_end_seq_num", "append_end_timestamp", "append_tail_seq_num", "append_tail_timestamp") VALUES ('missing-completion', 'send-chat', 'send-author', 'send-recipient', 'missing-completion', 'hash', '{}', 5, 'completed', 5, now(), 6, now(), 6, now())`,
+		]) {
+			await expect(pglite.query(sql)).rejects.toThrow(/chatSendIntent_.*_check|check constraint/);
+		}
+
+		await pglite.query(
+			`INSERT INTO "agent_webhook_endpoint" ("id", "yello_agent_user_id", "url", "signing_secret") VALUES ('send-endpoint', 'send-recipient', 'https://example.test/hook', 'secret')`,
+		);
+		const insertDelivery = (id: string) =>
+			pglite.query(
+				`INSERT INTO "agent_webhook_delivery_attempt" ("id", "endpoint_id", "chat_id", "message_id", "target_agent_user_id", "payload") VALUES ($1, 'send-endpoint', 'send-chat', 'completed', 'send-recipient', '{}')`,
+				[id],
+			);
+		await expect(insertDelivery("delivery-1")).resolves.toBeDefined();
+		await expect(insertDelivery("delivery-2")).rejects.toThrow(
+			/agentWebhookDelivery_endpoint_chat_message_uidx|unique/,
+		);
+	});
+
 	test("boots the complete final schema without upgrade or backfill SQL", async () => {
 		const sql = readFileSync(join(migrationsDir, baselineFilename), "utf8");
 		expect(sql).not.toContain("YELLO_67");

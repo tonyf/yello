@@ -17,6 +17,11 @@ conditions, run every verification gate, and update its row when done.
 | 007 | Correct private-profile visibility labels | P2 | S | - | DONE |
 | 008 | Gate authenticated queries on public profiles | P2 | M | 007 | DONE |
 | 009 | Restore owner-role parity in CLI and core | P2 | S | - | DONE |
+| 010 | Serialize permission decisions and grant creation | P1 | M | - | DONE |
+| 011 | Pin webhook deliveries to validated public addresses | P1 | M | - | DONE |
+| 012 | Atomically claim and batch webhook delivery attempts | P1 | M | - | DONE |
+| 013 | Make chat side effects durably recoverable | P1 | L | 012 | DONE |
+| 014 | Establish and enforce web and TUI Biome checks | P1 | M | - | DONE |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale).
 
@@ -28,6 +33,10 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - 006 follows 001 so its route tests describe the only supported approval path after the native endpoint is closed.
 - 008 follows 007 because both touch the public agent-detail route; landing labels first reduces merge churn.
 - Plans 005 and 009 must preserve the same product rule: only an organization owner may grant the `owner` role.
+- Plan 013 follows 012 because chat recovery must enqueue into one idempotent, leased webhook-attempt pipeline rather than
+  inventing a second delivery mechanism.
+- Plan 014 must baseline the existing web/TUI diagnostics before changing CI; enabling the gate first would make every
+  unrelated branch fail without identifying intentional exceptions.
 
 ## Findings considered and rejected or deferred
 
@@ -37,8 +46,11 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
   that visibility to managers/admins and explicit contact relationships.
 - Dependency-audit severity alone: rejected as a finding until a vulnerable package is shown reachable from a production
   Yello path; retain the existing dependency scanner as the evidence source.
-- Cross-store reconciliation/outbox, webhook DNS-rebinding protection, organization pagination, gateway preflight,
-  and least-privilege capability selection: valid audit findings, but explicitly deferred because the operator selected
-  findings 1-6, 8, 9, and 11 only.
+- Organization pagination, gateway preflight, and least-privilege capability selection were valid findings deferred from
+  the 2026-07-11 audit. Cross-store chat recovery and webhook DNS-rebinding protection were selected in the 2026-07-12
+  audit and are now covered by plans 011-013.
 - Richer public-profile presentation: deferred product work; plans 007 and 008 only correct misleading labels and request
   behavior without redesigning profiles.
+- Billing metering reconciliation, search-index outbox, collection pagination, gateway orchestration tests, capability
+  catalog consolidation, dependency pinning, agent-detail request consolidation, and the OpenAPI coverage correction remain
+  vetted but unselected from the 2026-07-12 standard audit.

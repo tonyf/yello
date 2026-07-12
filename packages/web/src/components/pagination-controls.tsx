@@ -1,17 +1,6 @@
-import {
-	ChevronLeftIcon,
-	ChevronRightIcon,
-	ChevronsLeftIcon,
-	ChevronsRightIcon,
-} from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export interface PaginationMeta {
 	page: number;
@@ -47,13 +36,8 @@ export function PaginationControls({
 			<div className="flex items-center gap-6">
 				{onPageSizeChange && (
 					<div className="hidden items-center gap-2 sm:flex">
-						<p className="text-sm text-muted-foreground whitespace-nowrap">
-							Rows per page
-						</p>
-						<Select
-							value={String(pageSize)}
-							onValueChange={(v) => onPageSizeChange(Number(v))}
-						>
+						<p className="text-sm text-muted-foreground whitespace-nowrap">Rows per page</p>
+						<Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
 							<SelectTrigger className="h-8 w-[70px]">
 								<SelectValue />
 							</SelectTrigger>

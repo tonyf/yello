@@ -38,9 +38,31 @@ export function createS2ChatFake() {
 			clientMessageId: input.clientMessageId,
 			signature: "fake-signature",
 		}),
-		appendChatMessage: async (opts: { record: { chatId: string } }) => {
+		getS2ChatTail: async (opts: { chatId: string }) => {
+			const records = streams.get(streamName(opts.chatId)) ?? [];
+			return { seq_num: records.length, timestamp: Date.now() };
+		},
+		readS2ChatRecordAt: async (opts: { chatId: string; seqNum: number }) => {
+			const records = streams.get(streamName(opts.chatId)) ?? [];
+			const record = records[opts.seqNum];
+			if (record === undefined) return null;
+			return {
+				body: JSON.stringify(record),
+				seqNum: opts.seqNum,
+				timestamp: Date.now(),
+				tail: { seq_num: records.length, timestamp: Date.now() },
+			};
+		},
+		appendChatMessage: async (opts: { record: { chatId: string }; expectedSeqNum?: number }) => {
 			const stream = streamName(opts.record.chatId);
 			const records = streams.get(stream) ?? [];
+			if (opts.expectedSeqNum !== undefined && records.length !== opts.expectedSeqNum) {
+				throw new SeqNumMismatchError({
+					message: "fake S2 sequence mismatch",
+					status: 412,
+					expectedSeqNum: records.length,
+				});
+			}
 			records.push(opts.record);
 			streams.set(stream, records);
 			const seq = records.length - 1;
@@ -63,3 +85,5 @@ export function createS2ChatFake() {
 		},
 	};
 }
+
+import { SeqNumMismatchError } from "@s2-dev/streamstore";

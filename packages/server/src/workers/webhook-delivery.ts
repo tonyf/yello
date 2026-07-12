@@ -4,7 +4,7 @@ import { dbPool } from "@/db";
 import { validateEnv } from "@/lib/env";
 import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
 
-validateEnv();
+validateEnv({ profile: "webhook-worker" });
 
 if (process.env.SENTRY_DSN) {
 	Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV ?? "development" });
@@ -12,6 +12,8 @@ if (process.env.SENTRY_DSN) {
 
 const intervalMs = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_INTERVAL_MS, 10_000);
 const batchSize = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_BATCH_SIZE, 25);
+const concurrency = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_CONCURRENCY, 4);
+const leaseMs = parsePositiveInt(process.env.WEBHOOK_DELIVERY_WORKER_LEASE_MS, 60_000);
 
 let currentTick: Promise<void> | null = null;
 let stopping = false;
@@ -20,7 +22,7 @@ async function tick() {
 	if (currentTick || stopping) return;
 	currentTick = (async () => {
 		try {
-			const result = await deliverDueWebhookAttempts({ limit: batchSize });
+			const result = await deliverDueWebhookAttempts({ limit: batchSize, concurrency, leaseMs });
 			if (result.processed > 0) {
 				console.info("[webhook-delivery-worker] processed delivery attempts", result);
 			}
@@ -42,7 +44,7 @@ function parsePositiveInt(value: string | undefined, fallback: number) {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-console.info("[webhook-delivery-worker] starting", { intervalMs, batchSize });
+console.info("[webhook-delivery-worker] starting", { intervalMs, batchSize, concurrency, leaseMs });
 void tick();
 const timer = setInterval(() => void tick(), intervalMs);
 

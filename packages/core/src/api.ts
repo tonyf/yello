@@ -60,6 +60,7 @@ export type YelloAgentCapability =
 
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
+	capabilities?: readonly YelloAgentCapability[];
 };
 
 type BunRequestInit = RequestInit & {
@@ -852,7 +853,9 @@ export async function signAgentJwt(input: {
 	connection: AgentAuthConnection;
 	audience: string;
 	capability?: YelloAgentCapability;
+	capabilities?: readonly YelloAgentCapability[];
 }) {
+	const capabilities = input.capabilities ?? (input.capability ? [input.capability] : undefined);
 	return signJwt({
 		privateJwk: input.connection.agentPrivateJwk,
 		kid: input.connection.agentKid,
@@ -861,7 +864,7 @@ export async function signAgentJwt(input: {
 			iss: input.connection.authHostId,
 			sub: input.connection.authAgentId,
 			aud: input.audience,
-			...(input.capability ? { capabilities: [input.capability] } : {}),
+			...(capabilities ? { capabilities } : {}),
 		},
 	});
 }
@@ -955,13 +958,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 	}
 
 	async function buildHeaders(options: ApiRequestInit = {}, includeAuth = true) {
-		const { capability: _capability } = options;
+		const { capability: _capability, capabilities: _capabilities } = options;
 		const authorization =
 			includeAuth && clientOptions.auth === "agent" && agentConnection
 				? `Bearer ${await signAgentJwt({
 						connection: agentConnection,
 						audience: baseUrl,
 						capability: _capability,
+						capabilities: _capabilities,
 					})}`
 				: includeAuth && accessToken
 					? `Bearer ${accessToken}`
@@ -975,8 +979,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
 		const url = `${baseUrl}${path}`;
-		const fetchOptions = { ...options } as RequestInit & { capability?: YelloAgentCapability };
+		const fetchOptions = { ...options } as ApiRequestInit;
 		delete fetchOptions.capability;
+		delete fetchOptions.capabilities;
 		const headers = await buildHeaders(options);
 
 		const res = await fetch(url, requestInit({ ...fetchOptions, headers, redirect: "manual" }));
@@ -1839,7 +1844,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				`/api/chats/${encodeURIComponent(chatId)}/presence`,
 				{
 					method: "POST",
-					capability: "presence:write",
+					capabilities: ["presence:write", "presence:read"],
 					body: JSON.stringify(body),
 				},
 			);

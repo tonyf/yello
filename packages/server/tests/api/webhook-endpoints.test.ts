@@ -193,6 +193,19 @@ afterEach(() => {
 });
 
 describe("webhook endpoint registry", () => {
+	test.each([
+		"http://agent.example.com/yello",
+		"https://localhost/yello",
+		"https://127.0.0.1/yello",
+		"https://[::ffff:127.0.0.1]/yello",
+		"https://192.0.2.1/yello",
+	])("rejects a non-public or non-HTTPS endpoint URL: %s", async (url) => {
+		const res = await jsonPost("/", { agentUserId: "agent-1", url });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Validation failed" });
+		expect(dbOps).toHaveLength(0);
+	});
+
 	test("agent owners can create endpoints and receive a one-time signing secret", async () => {
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		pushDbResult(

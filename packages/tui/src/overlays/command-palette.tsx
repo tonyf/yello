@@ -67,7 +67,9 @@ export function CommandPalette({
 			cmds = cmds.filter((c) => c.value !== "stop-team");
 		}
 
-		cmds = cmds.filter((c) => c.value !== (privacyFilterProcessRunning ? "start-privacy-filter" : "stop-privacy-filter"));
+		cmds = cmds.filter(
+			(c) => c.value !== (privacyFilterProcessRunning ? "start-privacy-filter" : "stop-privacy-filter"),
+		);
 
 		return cmds;
 	}, [

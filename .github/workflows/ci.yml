@@ -29,5 +29,5 @@ jobs:
       - name: Typecheck and test
         run: bun run validate
 
-      - name: Lint touched surface
-        run: bunx biome ci packages/server/src packages/core/src packages/cli/src
+      - name: Check first-party source
+        run: bun run check

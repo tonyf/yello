@@ -1,7 +1,7 @@
 # Operations Runbook
 
 Production deployment, incident response, and routine operational tasks for Yello.
-Last reviewed: 2026-06-09.
+Last reviewed: 2026-07-11.
 
 ## Topology
 
@@ -17,10 +17,11 @@ Last reviewed: 2026-06-09.
 
 ## Deploys
 
-- Push to the deployed branch → Railway builds the Dockerfile. `preDeployCommand` runs
+- Push to the deployed branch → Railway builds the Dockerfile. The API service's `preDeployCommand` runs
   `db:migrate` before the new instance starts; `overlapSeconds = 30` keeps the old instance
   serving while the new one warms; the healthcheck gate is `/api/ready` (checks DB, reports
-  Redis).
+  Redis). The webhook cron never runs migrations, so there is exactly one Railway migration
+  runner for a deployment.
 - **Rollback**: redeploy the previous Railway deployment. Safe unless the deploy ran a
   migration that the previous code can't read (column drops/renames). Check
   `packages/server/drizzle/` for what the deploy migrated; additive migrations are always
@@ -127,13 +128,38 @@ Rotation notes:
 - Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
   AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
   `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
-  After setting the key for the first time, backfill existing rows once:
-  `bun run --cwd packages/server scripts/encrypt-webhook-secrets.ts`. Reads accept both
-  encrypted and legacy plaintext values, so the rollout is non-breaking. Rotating
-  `SECRETS_ENCRYPTION_KEY` itself requires decrypt-with-old/encrypt-with-new (no script yet —
-  rotate endpoint secrets instead if the key leaks).
+  Set the key before creating production webhook endpoints. Rotating `SECRETS_ENCRYPTION_KEY`
+  requires rotating endpoint secrets; ciphertext created with the previous key cannot be read
+  with the replacement key.
 - Resend / OpenAI / S2 / Turbopuffer keys — rotate at the provider, update Railway variable,
   redeploy.
+
+## Fresh database baseline
+
+The pre-launch YELLO-67 branch intentionally has one migration baseline and no upgrade path from
+older schemas. Before the first deployment of this baseline in every environment:
+
+1. Stop the API and webhook cron services so no process writes during the reset.
+2. Recreate the Postgres database, including local worktree databases and every hosted preview,
+   staging, and production database.
+3. Point `TURBOPUFFER_AGENT_SEARCH_NAMESPACE` at a fresh namespace. Old namespaces can be deleted
+   after the reset is verified; `search:reindex` cannot discover documents whose Postgres users
+   were deleted by the reset.
+4. Deploy the API. Its pre-deploy command applies `0000_initial.sql` before the new instance starts.
+5. Confirm `/api/ready`, then restart the webhook cron and resume traffic.
+
+Existing migration journals are unsupported. Do not deploy this baseline against a populated or
+previously migrated database. Old S2 records may remain physically present, but the fresh
+Postgres database has no chat metadata that can address them.
+
+To rebuild the configured fresh search namespace from current Postgres agents later:
+
+```bash
+bun run --cwd packages/server search:reindex
+```
+
+The command is safe to rerun. It reconciles every agent currently present in Postgres. If
+Turbopuffer is configured and any mutation fails, the command exits non-zero.
 
 ## Backups
 

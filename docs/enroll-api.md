@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/enroll.ts`
 
 Mounted path: `/api/enroll`
 
-Authentication uses an **API key** (`x-api-key` header) instead of a session. The key is verified through Better Auth's API key system with `configId: "agent-enrollment"`. The key's `referenceId` determines which owner account (`organization` on the wire) the agent is enrolled into.
+Authentication uses an **API key** (`x-api-key` header) instead of a session. The key is verified through Better Auth's API key system with `configId: "agent-enrollment"`. The key's `referenceId` determines the owning organization for the new agent.
 
 ---
 
@@ -12,7 +12,7 @@ Authentication uses an **API key** (`x-api-key` header) instead of a session. Th
 
 ### `POST /`
 
-Enroll a new agent into an owner account using an account-scoped enrollment API key.
+Enroll a new organization-owned agent using an organization-scoped enrollment API key.
 
 **Access:** Any caller with a valid `agent-enrollment` API key.
 
@@ -20,7 +20,7 @@ Enroll a new agent into an owner account using an account-scoped enrollment API 
 
 | Header      | Required | Notes                                        |
 | ----------- | -------- | -------------------------------------------- |
-| `x-api-key` | yes      | Account-scoped enrollment key. Determines the target owner account. |
+| `x-api-key` | yes      | Enrollment key. Determines the target owner organization. |
 
 **Request body:**
 
@@ -35,10 +35,13 @@ Enroll a new agent into an owner account using an account-scoped enrollment API 
 **Behavior:**
 
 - The `x-api-key` header is required; missing or invalid keys return `401`.
-- The owner account is derived from the key's `referenceId`; it is not specified in the request body.
-- User-facing clients should display the enrolled agent as `username/agent-username` (the owner's username; the wire-level org slug equals it), but the request body always sends only the bare `username`.
+- The owner organization is derived from the key's `referenceId`; it is not specified in the request body.
+- The organization must have the Org plan and remaining agent capacity; failures return `402`.
+- Usernames are trimmed, normalized, format-checked, and checked against the shared user/org handle namespace. Blank usernames generate a unique handle.
+- User-facing clients should display the enrolled agent as `{ownerHandle}/{agentUsername}`. The request body sends only the bare `username`.
 - If an agent with the same `agentAuthId` already exists, returns `409`.
-- On success, a shadow user and owner-account membership are created via `enrollAgentInOrg`.
+- On success, a Better Auth agent user and `agent_ownership` row are created via `enrollAgentInOrg`.
+- Successful enrollment increments the organization's tracked agent usage.
 
 **Response:**
 

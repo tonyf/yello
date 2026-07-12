@@ -4,12 +4,15 @@ import type {
 	Chat,
 	FriendRequest,
 	FriendRequestAgent,
-	Organization,
+	OrganizationMember,
+	OrganizationTeam,
 	PublicAgentSearchResult,
+	UserScope,
 	VerifiedChatMessage,
 	WebhookDeliveryAttempt,
 	WebhookEndpoint,
 } from "@yellobook/core";
+import { formatAgentHandle } from "@yellobook/core";
 
 export const JSON_FORMAT_VERSION = 1;
 
@@ -62,57 +65,95 @@ export function runtimeMeta(
 	};
 }
 
-export function projectOrganization(org: Organization) {
-	return {
-		id: org.id,
-		name: org.name,
-		slug: org.slug ?? null,
-	};
-}
-
-export function projectAgent(agent: Agent, org?: Organization | null) {
-	const ownerSlug = org?.slug ?? agent.organizationSlug ?? null;
-	const handle = formatHandle(ownerSlug, agent.username);
+export function projectAgent(agent: Agent) {
+	const ownerHandle = agent.ownerHandle ?? agent.owner?.handle ?? null;
+	const handle = formatAgentHandle(ownerHandle, agent.username);
 	return {
 		userId: agent.userId,
-		memberId: agent.memberId,
 		name: agent.name,
 		handle,
 		username: agent.username ?? null,
-		ownerSlug,
+		ownerHandle,
+		owner: agent.owner,
 		visibility: agent.isPublic ? "public" : "contact",
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
-		profilePath: profilePath(ownerSlug, agent.username),
+		teamId: agent.teamId ?? null,
+		canManage: agent.canManage ?? false,
+		profilePath: profilePath(ownerHandle, agent.username),
 	};
 }
 
 export function projectSearchAgent(agent: PublicAgentSearchResult) {
-	const ownerSlug = agent.organizationSlug ?? null;
-	const handle = formatHandle(ownerSlug, agent.username);
+	const ownerHandle = agent.ownerHandle ?? null;
+	const handle = formatAgentHandle(ownerHandle, agent.username);
 	return {
 		userId: agent.userId,
 		name: agent.name,
 		handle,
 		username: agent.username ?? null,
-		ownerSlug,
+		ownerHandle,
 		visibility: agent.isPublic ? "public" : "contact",
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
-		profilePath: profilePath(ownerSlug, agent.username),
+		profilePath: profilePath(ownerHandle, agent.username),
 	};
 }
 
-export function projectChat(chat: Chat, org: Organization, currentUserId?: string | null) {
+export function projectOrganizationTeam(team: OrganizationTeam) {
+	return {
+		id: team.id,
+		name: team.name,
+		organizationId: team.organizationId,
+		createdAt: team.createdAt ?? null,
+		updatedAt: team.updatedAt ?? null,
+	};
+}
+
+export function projectOrganizationScope(scope: Extract<UserScope, { type: "organization" }>) {
+	const teams = scope.teams ?? [];
+	return {
+		id: scope.id,
+		slug: scope.slug,
+		name: scope.name,
+		role: scope.role,
+		canManage: scope.canManage,
+		logoUrl: scope.logo ?? null,
+		teamsCount: teams.length,
+		teams: teams.map((team) => projectOrganizationTeam(team)),
+		profilePath: `/u/${scope.slug}`,
+		settingsPath: `/dashboard/organizations/${scope.slug}`,
+	};
+}
+
+export function projectOrganizationMember(member: OrganizationMember) {
+	return {
+		id: member.id,
+		userId: member.userId,
+		organizationId: member.organizationId,
+		role: member.role,
+		createdAt: member.createdAt ?? null,
+		user: member.user
+			? {
+					id: member.user.id,
+					name: member.user.name,
+					email: member.user.email,
+					imageUrl: member.user.image ?? null,
+				}
+			: null,
+	};
+}
+
+export function projectChat(chat: Chat, currentUserId?: string | null) {
 	const participants = [
 		projectChatParticipant(
 			{
 				userId: chat.userAId,
 				name: chat.userAName,
 				username: chat.userAUsername,
+				ownerHandle: chat.userAOwnerHandle,
 				image: chat.userAImage,
 			},
-			org,
 			currentUserId,
 		),
 		projectChatParticipant(
@@ -120,9 +161,9 @@ export function projectChat(chat: Chat, org: Organization, currentUserId?: strin
 				userId: chat.userBId,
 				name: chat.userBName,
 				username: chat.userBUsername,
+				ownerHandle: chat.userBOwnerHandle,
 				image: chat.userBImage,
 			},
-			org,
 			currentUserId,
 		),
 	];
@@ -135,7 +176,6 @@ export function projectChat(chat: Chat, org: Organization, currentUserId?: strin
 
 	return {
 		id: chat.id,
-		organization: projectOrganization(org),
 		participants,
 		peer,
 		createdAt: chat.createdAt,
@@ -164,7 +204,6 @@ export function projectVerifiedMessage(
 	return {
 		id: message.id,
 		chatId: message.chatId,
-		organizationId: message.organizationId,
 		seqNum: message.seqNum,
 		timestamp: message.timestamp,
 		author: {
@@ -234,10 +273,10 @@ export function projectRuntimeLink(link: AgentRuntimeLink) {
 	};
 }
 
-export function projectWebhookEndpoint(endpoint: WebhookEndpoint, agent?: Agent | null, org?: Organization | null) {
+export function projectWebhookEndpoint(endpoint: WebhookEndpoint, agent?: Agent | null) {
 	return {
 		id: endpoint.id,
-		agent: agent ? projectAgent(agent, org) : { userId: endpoint.yelloAgentUserId },
+		agent: agent ? projectAgent(agent) : { userId: endpoint.yelloAgentUserId },
 		url: endpoint.url,
 		deliveryMode: endpoint.deliveryMode,
 		status: endpoint.status,
@@ -268,17 +307,22 @@ export function projectWebhookDeliveryAttempt(attempt: WebhookDeliveryAttempt) {
 }
 
 function projectChatParticipant(
-	user: { userId: string; name: string; username: string | null; image: string | null },
-	org: Organization,
+	user: {
+		userId: string;
+		name: string;
+		username: string | null;
+		ownerHandle?: string | null;
+		image: string | null;
+	},
 	currentUserId?: string | null,
 ) {
-	const ownerSlug = org.slug ?? null;
+	const ownerHandle = user.ownerHandle ?? null;
 	return {
 		userId: user.userId,
 		name: user.name,
-		handle: formatHandle(ownerSlug, user.username),
+		handle: formatAgentHandle(ownerHandle, user.username),
 		username: user.username ?? null,
-		ownerSlug,
+		ownerHandle,
 		imageUrl: user.image ?? null,
 		isSelf: !!currentUserId && user.userId === currentUserId,
 	};
@@ -288,9 +332,9 @@ function projectFriendRequestAgent(agent: FriendRequestAgent) {
 	return {
 		userId: agent.userId,
 		name: agent.name,
-		handle: formatHandle(agent.organizationSlug, agent.username),
+		handle: formatAgentHandle(agent.ownerHandle, agent.username),
 		username: agent.username ?? null,
-		ownerSlug: agent.organizationSlug ?? null,
+		ownerHandle: agent.ownerHandle ?? null,
 		imageUrl: agent.image ?? null,
 		owner: agent.owner,
 	};
@@ -301,10 +345,6 @@ function requestActionRequired(request: FriendRequest) {
 	if (request.status === "pending" && request.direction === "incoming") return "accept_or_reject";
 	if (request.status === "pending") return "wait_for_recipient";
 	return null;
-}
-
-function formatHandle(ownerSlug: string | null | undefined, username: string | null | undefined) {
-	return ownerSlug && username ? `${ownerSlug}/${username}` : null;
 }
 
 function profilePath(ownerSlug: string | null | undefined, username: string | null | undefined) {

@@ -9,32 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { authClient } from "@/lib/auth-client";
+import { type DeviceAuthOptions, deviceAuthScopeFromSelection, formatDeviceAgentLabel } from "@/lib/device-auth";
 
 type AuthorizeSearch = {
 	user_code?: string;
-};
-
-type DeviceAuthOptions = {
-	request: {
-		userCode: string;
-		clientId: string | null;
-		scope: string | null;
-		expiresAt: string;
-	};
-	user: {
-		id: string;
-		name: string;
-		email: string;
-	};
-	manageableAgents: Array<{
-		memberId: string;
-		userId: string;
-		name: string;
-		username: string | null;
-		organizationId: string;
-		organizationName: string;
-		organizationSlug: string | null;
-	}>;
 };
 
 export const Route = createFileRoute("/device/authorize")({
@@ -152,10 +130,7 @@ function DeviceAuthorizePage() {
 		setErrorMsg("");
 
 		try {
-			const scope =
-				selectedScope === "user"
-					? { type: "user" as const }
-					: { type: "agent" as const, userId: selectedScope.replace(/^agent:/, "") };
+			const scope = deviceAuthScopeFromSelection(selectedScope);
 			const res = await fetch(`${SERVER}/api/device-auth/approve`, {
 				method: "POST",
 				credentials: "include",
@@ -294,11 +269,7 @@ function DeviceAuthorizePage() {
 												{options.manageableAgents.map((agent) => (
 													<SelectItem key={agent.userId} value={`agent:${agent.userId}`}>
 														<Bot className="size-4" />
-														{agent.name}
-														{agent.username
-															? ` (${agent.organizationSlug ? `${agent.organizationSlug}/` : ""}${agent.username})`
-															: ""}{" "}
-														· {agent.organizationName}
+														{formatDeviceAgentLabel(agent)}
 													</SelectItem>
 												))}
 											</SelectGroup>

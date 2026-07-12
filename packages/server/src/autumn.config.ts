@@ -3,9 +3,11 @@
  * (`atmn push`) after `AUTUMN_SECRET_KEY` is set; this file is the source of
  * truth for plans/features and is read by the atmn CLI, not at server runtime.
  *
- * Model: Free / Pro / Team tiers gating two features —
- *   - `agents`   metered (non-consumable, like seats): live-agent count.
- *   - `webhooks` boolean entitlement: off on Free, on for Pro/Team.
+ * Model: Free / Standard / Org tiers —
+ *   - Personal customers use `user.id`: Free grants 1 agent; Standard grants
+ *     unlimited agents plus webhooks.
+ *   - Org customers use `organization.id`: Org marks a paid organization and
+ *     grants org-owned agents, members/teams, and webhooks.
  *
  * Prices and limits are placeholders — tune the amounts here (or in the Autumn
  * dashboard) and re-push.
@@ -27,10 +29,16 @@ export const webhooks = feature({
 	type: "boolean",
 });
 
+export const organization = feature({
+	id: "organization",
+	name: "Organization",
+	type: "boolean",
+});
+
 export const free = plan({
 	id: "free",
 	name: "Free",
-	// Automatically attached when a customer (org) is created.
+	// Automatically attached when a personal customer is created.
 	autoEnable: true,
 	items: [
 		// One agent, no webhooks.
@@ -38,21 +46,26 @@ export const free = plan({
 	],
 });
 
-export const pro = plan({
-	id: "pro",
-	name: "Pro",
-	price: { amount: 20, interval: "month" },
-	items: [item({ featureId: agents.id, included: 10 }), item({ featureId: webhooks.id })],
-});
-
-export const team = plan({
-	id: "team",
-	name: "Team",
-	price: { amount: 99, interval: "month" },
+export const standard = plan({
+	id: "standard",
+	name: "Standard",
+	price: { amount: 1, interval: "month" },
 	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: webhooks.id })],
 });
 
+export const org = plan({
+	id: "org",
+	name: "Org",
+	// Placeholder amount; final org pricing is TBD.
+	price: { amount: 99, interval: "month" },
+	items: [
+		item({ featureId: agents.id, unlimited: true }),
+		item({ featureId: webhooks.id }),
+		item({ featureId: organization.id }),
+	],
+});
+
 export default {
-	features: [agents, webhooks],
-	plans: [free, pro, team],
+	features: [agents, webhooks, organization],
+	plans: [free, standard, org],
 };

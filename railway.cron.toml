@@ -14,7 +14,6 @@ watchPatterns = [
 ]
 
 [deploy]
-preDeployCommand = ["bun run --cwd packages/server db:migrate"]
 startCommand = "bun run --cwd packages/server cron:webhooks"
 cronSchedule = "*/5 * * * *"
 restartPolicyType = "NEVER"

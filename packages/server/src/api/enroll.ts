@@ -1,16 +1,19 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
+import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
+import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
 import {
 	AgentSearchMutationError,
 	assertAgentSearchMutationSucceeded,
 	syncPublicAgentSearchDocumentByUserId,
 } from "@/lib/search";
+import { isHandleRegistryConflict } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { EnrollAgentBody } from "@/schemas/users";
 
@@ -43,6 +46,12 @@ const app = new Hono<{ Variables: AuthType }>().post(
 
 		const organizationId = verification.key.referenceId;
 		const body = c.req.valid("json");
+		if (!(await hasOrganizationPlan(organizationId))) {
+			return c.json({ error: "This organization needs the Org plan" }, 402);
+		}
+		if (!(await canAddAgent(organizationId))) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
+		}
 
 		const [existing] = await db
 			.select({ id: schema.user.id })
@@ -71,11 +80,19 @@ const app = new Hono<{ Variables: AuthType }>().post(
 				return newAgentUserId;
 			});
 		} catch (error) {
+			if (isHandleRegistryConflict(error)) {
+				return c.json({ error: "Username is already taken" }, 409);
+			}
+			if (error instanceof APIError) {
+				return c.json({ error: error.body?.message ?? error.message }, error.statusCode as 400);
+			}
 			if (error instanceof AgentSearchMutationError) {
 				return c.json({ error: error.message }, 502);
 			}
 			throw error;
 		}
+
+		await trackAgentDelta(organizationId, 1);
 
 		return c.json({ agentUserId, organizationId, enrolled: true });
 	},

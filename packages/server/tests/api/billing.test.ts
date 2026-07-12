@@ -10,14 +10,12 @@ let currentUser: { id: string; name: string; email: string; role?: string } = {
 	name: "Human",
 	email: "human@example.com",
 };
-let currentSession: { id: string; userId: string; activeOrganizationId?: string | null } = {
+let currentSession: { id: string; userId: string } = {
 	id: "session-1",
 	userId: "human-1",
-	activeOrganizationId: "org-1",
 };
 
 const mockGetBillingSummary = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockResolveBillingCustomerId = vi.fn<(...args: unknown[]) => Promise<string | null>>();
 const mockIsOrgMember = vi.fn<(...args: unknown[]) => Promise<boolean>>();
 
 vi.mock("dotenv/config", () => ({}));
@@ -33,7 +31,6 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/billing", () => ({
 	getBillingSummary: (...args: unknown[]) => mockGetBillingSummary(...args),
-	resolveBillingCustomerId: (...args: unknown[]) => mockResolveBillingCustomerId(...args),
 	isOrgMember: (...args: unknown[]) => mockIsOrgMember(...args),
 }));
 
@@ -51,48 +48,47 @@ const FREE_SUMMARY = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
-	currentSession = { id: "session-1", userId: "human-1", activeOrganizationId: "org-1" };
+	currentSession = { id: "session-1", userId: "human-1" };
 	mockGetBillingSummary.mockResolvedValue(FREE_SUMMARY);
-	mockResolveBillingCustomerId.mockResolvedValue("owner-org-1");
 	mockIsOrgMember.mockResolvedValue(true);
 });
 
 describe("GET /summary", () => {
-	test("returns the billing summary for the active organization", async () => {
+	test("returns the personal billing summary by default", async () => {
 		const res = await app.request("/summary");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ organizationId: "org-1", ...FREE_SUMMARY });
-		expect(mockGetBillingSummary).toHaveBeenCalledWith("org-1");
-		// Membership is confirmed before trusting the active org.
-		expect(mockIsOrgMember).toHaveBeenCalledWith("org-1", "human-1");
-		// Active org is used directly; no owner-org lookup needed.
-		expect(mockResolveBillingCustomerId).not.toHaveBeenCalled();
+		expect(await res.json()).toEqual({ scope: { type: "personal" }, ...FREE_SUMMARY });
+		expect(mockGetBillingSummary).toHaveBeenCalledWith("human-1");
+		expect(mockIsOrgMember).not.toHaveBeenCalled();
 	});
 
-	test("ignores a stale active org the caller no longer belongs to", async () => {
-		// Collaborator removed mid-session: their session still carries org-1, but
-		// they are no longer a member, so we fall back to their owner org.
+	test("treats scope=personal as the personal billing summary", async () => {
+		const res = await app.request("/summary?scope=personal");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ scope: { type: "personal" }, ...FREE_SUMMARY });
+		expect(mockGetBillingSummary).toHaveBeenCalledWith("human-1");
+	});
+
+	test("returns an organization billing summary when the caller is a member", async () => {
+		const res = await app.request("/summary?scope=org-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ scope: { type: "organization", organizationId: "org-1" }, ...FREE_SUMMARY });
+		expect(mockIsOrgMember).toHaveBeenCalledWith("org-1", "human-1");
+		expect(mockGetBillingSummary).toHaveBeenCalledWith("org-1");
+	});
+
+	test("rejects organization scope when the caller is not a member", async () => {
 		mockIsOrgMember.mockResolvedValue(false);
 
-		const res = await app.request("/summary");
+		const res = await app.request("/summary?scope=org-1");
 
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ organizationId: "owner-org-1", ...FREE_SUMMARY });
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You do not have access to this billing scope" });
 		expect(mockIsOrgMember).toHaveBeenCalledWith("org-1", "human-1");
-		expect(mockResolveBillingCustomerId).toHaveBeenCalledWith("human-1");
-		expect(mockGetBillingSummary).toHaveBeenCalledWith("owner-org-1");
-	});
-
-	test("falls back to the owner organization when no org is active", async () => {
-		currentSession = { id: "session-1", userId: "human-1", activeOrganizationId: null };
-
-		const res = await app.request("/summary");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ organizationId: "owner-org-1", ...FREE_SUMMARY });
-		expect(mockResolveBillingCustomerId).toHaveBeenCalledWith("human-1");
-		expect(mockGetBillingSummary).toHaveBeenCalledWith("owner-org-1");
+		expect(mockGetBillingSummary).not.toHaveBeenCalled();
 	});
 
 	test("rejects agent callers", async () => {
@@ -101,16 +97,6 @@ describe("GET /summary", () => {
 		const res = await app.request("/summary");
 
 		expect(res.status).toBe(403);
-		expect(mockGetBillingSummary).not.toHaveBeenCalled();
-	});
-
-	test("returns 404 when no billing organization can be resolved", async () => {
-		currentSession = { id: "session-1", userId: "human-1", activeOrganizationId: null };
-		mockResolveBillingCustomerId.mockResolvedValue(null);
-
-		const res = await app.request("/summary");
-
-		expect(res.status).toBe(404);
 		expect(mockGetBillingSummary).not.toHaveBeenCalled();
 	});
 });

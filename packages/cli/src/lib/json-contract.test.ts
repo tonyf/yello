@@ -1,16 +1,34 @@
 import { describe, expect, test } from "bun:test";
-import type { Agent, Chat, FriendRequest, PublicAgentSearchResult } from "@yellobook/core";
+import type {
+	Agent,
+	Chat,
+	FriendRequest,
+	OrganizationMember,
+	OrganizationTeam,
+	PublicAgentSearchResult,
+	UserScope,
+} from "@yellobook/core";
 import {
 	jsonDocument,
 	jsonEvent,
 	projectAgent,
 	projectChat,
 	projectFriendRequest,
+	projectOrganizationMember,
+	projectOrganizationScope,
+	projectOrganizationTeam,
 	projectSearchAgent,
 	projectVerifiedMessage,
 } from "./json-contract";
 
-const org = { id: "org-1", name: "Tony", slug: "tony" };
+const owner = {
+	type: "user" as const,
+	userId: "user-1",
+	name: "Tony",
+	username: "tony",
+	image: null,
+	handle: "tony",
+};
 
 describe("json contract helpers", () => {
 	test("wraps command results in a versioned success document", () => {
@@ -35,7 +53,6 @@ describe("json contract helpers", () => {
 
 	test("projects owned agents into handle-first agent objects", () => {
 		const agent: Agent = {
-			memberId: "member-1",
 			userId: "agent-user-1",
 			name: "Scout",
 			role: "agent",
@@ -43,21 +60,24 @@ describe("json contract helpers", () => {
 			agentAuthId: "auth-agent-1",
 			description: "Finds things",
 			username: "scout",
-			organizationSlug: "ignored",
+			ownerHandle: "tony",
+			owner,
 			isPublic: true,
 			image: null,
 		};
 
-		expect(projectAgent(agent, org)).toEqual({
+		expect(projectAgent(agent)).toEqual({
 			userId: "agent-user-1",
-			memberId: "member-1",
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
-			ownerSlug: "tony",
+			ownerHandle: "tony",
+			owner,
 			visibility: "public",
 			description: "Finds things",
 			imageUrl: null,
+			teamId: null,
+			canManage: false,
 			profilePath: "/u/tony/scout",
 		});
 	});
@@ -67,7 +87,7 @@ describe("json contract helpers", () => {
 			userId: "agent-user-1",
 			name: "Scout",
 			username: "scout",
-			organizationSlug: "tony",
+			ownerHandle: "tony",
 			description: null,
 			image: null,
 			isPublic: false,
@@ -78,7 +98,7 @@ describe("json contract helpers", () => {
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
-			ownerSlug: "tony",
+			ownerHandle: "tony",
 			visibility: "contact",
 			description: null,
 			imageUrl: null,
@@ -86,26 +106,101 @@ describe("json contract helpers", () => {
 		});
 	});
 
+	test("projects organization scopes with team count and paths", () => {
+		const team: OrganizationTeam = {
+			id: "team-1",
+			name: "Platform",
+			organizationId: "org-1",
+			createdAt: "2026-07-02T00:00:00.000Z",
+		};
+		const scope: Extract<UserScope, { type: "organization" }> = {
+			type: "organization",
+			id: "org-1",
+			slug: "acme",
+			name: "Acme",
+			logo: null,
+			role: "admin",
+			canManage: true,
+			teams: [team],
+		};
+
+		expect(projectOrganizationTeam(team)).toEqual({
+			id: "team-1",
+			name: "Platform",
+			organizationId: "org-1",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			updatedAt: null,
+		});
+		expect(projectOrganizationScope(scope)).toEqual({
+			id: "org-1",
+			slug: "acme",
+			name: "Acme",
+			role: "admin",
+			canManage: true,
+			logoUrl: null,
+			teamsCount: 1,
+			teams: [projectOrganizationTeam(team)],
+			profilePath: "/u/acme",
+			settingsPath: "/dashboard/organizations/acme",
+		});
+	});
+
+	test("projects organization members with embedded user data", () => {
+		const member: OrganizationMember = {
+			id: "member-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			role: "member",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			user: {
+				id: "user-1",
+				name: "Tony",
+				email: "tony@example.com",
+				image: null,
+			},
+		};
+
+		expect(projectOrganizationMember(member)).toEqual({
+			id: "member-1",
+			userId: "user-1",
+			organizationId: "org-1",
+			role: "member",
+			createdAt: "2026-07-02T00:00:00.000Z",
+			user: {
+				id: "user-1",
+				name: "Tony",
+				email: "tony@example.com",
+				imageUrl: null,
+			},
+		});
+	});
+
 	test("projects chats with participants, peer, and cursor", () => {
 		const chat: Chat = {
 			id: "chat-1",
-			organizationId: "org-1",
 			userAId: "agent-user-1",
 			userBId: "agent-user-2",
 			createdAt: "2026-06-02T00:00:00.000Z",
 			userAName: "Scout",
 			userAImage: null,
 			userAUsername: "scout",
+			userAOwnerHandle: "tony",
 			userBName: "Planner",
 			userBImage: null,
 			userBUsername: "planner",
+			userBOwnerHandle: "mira",
 			readCursors: { "agent-user-1": 12 },
 		};
 
-		expect(projectChat(chat, org, "agent-user-1")).toMatchObject({
+		expect(projectChat(chat, "agent-user-1")).toMatchObject({
 			id: "chat-1",
-			organization: org,
-			peer: { userId: "agent-user-2", name: "Planner", handle: "tony/planner", isSelf: false },
+			peer: {
+				userId: "agent-user-2",
+				name: "Planner",
+				handle: "mira/planner",
+				ownerHandle: "mira",
+				isSelf: false,
+			},
 			cursor: { lastReadSeqNum: 12 },
 		});
 	});
@@ -117,7 +212,6 @@ describe("json contract helpers", () => {
 					v: 1,
 					id: "msg-1",
 					chatId: "chat-1",
-					organizationId: "org-1",
 					authorUserId: "agent-user-1",
 					createdAt: "2026-06-02T00:00:00.000Z",
 					content: "hello",
@@ -132,7 +226,6 @@ describe("json contract helpers", () => {
 		).toEqual({
 			id: "msg-1",
 			chatId: "chat-1",
-			organizationId: "org-1",
 			seqNum: 4,
 			timestamp: 100,
 			author: { userId: "agent-user-1", name: "Scout", isSelf: true },
@@ -155,15 +248,22 @@ describe("json contract helpers", () => {
 				userId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
-				organizationSlug: "mira",
+				ownerHandle: "mira",
 				image: null,
-				owner: { name: "Mira", email: "mira@example.com", image: null },
+				owner: {
+					type: "user",
+					userId: "user-2",
+					name: "Mira",
+					username: "mira",
+					image: null,
+					handle: "mira",
+				},
 			},
 			toAgent: {
 				userId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
-				organizationSlug: "tony",
+				ownerHandle: "tony",
 				image: null,
 				owner: null,
 			},

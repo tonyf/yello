@@ -7,15 +7,23 @@ import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { listContactUserIdsForAgent, listVisibleOrganizationAgents } from "@/lib/agent-visibility";
-import { ensureBillingCustomer, isOrgBillingManager } from "@/lib/billing";
+import {
+	finalizeOwnedAgentDeletion,
+	prepareOwnedAgentDeletion,
+	syncOwnedAgentSearchDocuments,
+} from "@/lib/agent-lifecycle";
+import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
+import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
+import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
+import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
+import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
 import {
 	assertAgentSearchMutationSucceeded,
@@ -46,6 +54,8 @@ import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabil
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
 const publicAgentSearchUserUpdateSyncDecisions = new WeakMap<object, Array<"sync" | "skip">>();
+const pendingUserOwnedAgentDeletionCounts = new WeakMap<object, number>();
+const pendingOrganizationOwnedAgentDeletionCounts = new WeakMap<object, number>();
 
 type AgentEnrollmentDb = Pick<typeof db, "insert">;
 
@@ -79,40 +89,6 @@ function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
 	return decision;
 }
 
-/**
- * Mirrors the publicAgentSearch decision queue above: user.update.before decides whether the
- * matching user.update.after must create the user's default account org (the null→username
- * claim case), keyed on the request context so concurrent updates stay paired.
- */
-const defaultOrgCreationDecisions = new WeakMap<object, Array<"create" | "skip">>();
-
-function rememberDefaultOrgCreationDecision(context: object | null | undefined, decision: "create" | "skip") {
-	if (!context) {
-		return;
-	}
-
-	const decisions = defaultOrgCreationDecisions.get(context) ?? [];
-	decisions.push(decision);
-	defaultOrgCreationDecisions.set(context, decisions);
-}
-
-function takeDefaultOrgCreationDecision(context: object | null | undefined) {
-	if (!context) {
-		return null;
-	}
-
-	const decisions = defaultOrgCreationDecisions.get(context);
-	if (!decisions || decisions.length === 0) {
-		return null;
-	}
-
-	const decision = decisions.shift() ?? null;
-	if (decisions.length === 0) {
-		defaultOrgCreationDecisions.delete(context);
-	}
-	return decision;
-}
-
 type AuthHookContext = {
 	path?: string;
 	body?: Record<string, unknown>;
@@ -129,6 +105,9 @@ type AuthHookContext = {
 
 const USERNAME_FORMAT_MESSAGE =
 	"Username must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
+const ORGANIZATION_SLUG_FORMAT_MESSAGE =
+	"Organization slug must be 3-32 characters and contain only lowercase letters, numbers, and hyphens";
+const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
 /**
  * Shared by the user create and update hooks: normalizes the requested username, then enforces
@@ -149,52 +128,31 @@ async function validateNewUsername(rawUsername: unknown): Promise<string> {
 	return username;
 }
 
-function getSignupInviteReservation(context: object | null | undefined) {
-	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
+async function validateOrganizationSlug(rawSlug: unknown, currentOrganizationId?: string): Promise<string> {
+	const slug = normalizeUsername(String(rawSlug ?? ""));
+	if (!slug || !isValidUsername(slug)) {
+		throw new APIError("BAD_REQUEST", { message: ORGANIZATION_SLUG_FORMAT_MESSAGE });
+	}
+
+	if (currentOrganizationId) {
+		const [currentOrganization] = await db
+			.select({ slug: schema.organization.slug })
+			.from(schema.organization)
+			.where(eq(schema.organization.id, currentOrganizationId))
+			.limit(1);
+		if (currentOrganization?.slug === slug) {
+			return slug;
+		}
+	}
+
+	if (!(await isUsernameAvailable(slug))) {
+		throw new APIError("BAD_REQUEST", { message: "Organization slug is already taken" });
+	}
+	return slug;
 }
 
-async function createDefaultOrganizationForUser(user: {
-	id: string;
-	name: string;
-	role?: string | null;
-	username?: string | null;
-}) {
-	if (user.role === "agent" || !user.username) {
-		return;
-	}
-
-	const [existingMembership] = await db
-		.select({ id: schema.member.id })
-		.from(schema.member)
-		.where(eq(schema.member.userId, user.id))
-		.limit(1);
-
-	if (existingMembership) {
-		return;
-	}
-
-	const now = new Date();
-	const organizationId = crypto.randomUUID();
-
-	await db.transaction(async (tx) => {
-		await tx.insert(schema.organization).values({
-			id: organizationId,
-			name: user.name,
-			slug: user.username as string,
-			createdAt: now,
-		});
-		await tx.insert(schema.member).values({
-			id: crypto.randomUUID(),
-			organizationId,
-			userId: user.id,
-			role: "owner",
-			createdAt: now,
-		});
-	});
-
-	// Provision the Autumn billing customer (the org) up front so its Free plan
-	// exists immediately. Best-effort — never blocks account creation.
-	await ensureBillingCustomer(organizationId, user.name);
+function getSignupInviteReservation(context: object | null | undefined) {
+	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
 }
 
 const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
@@ -216,14 +174,8 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "contacts:list",
-		description: "List contacts and discoverable agents available to the linked Yello agent.",
-		input: {
-			type: "object",
-			properties: {
-				organizationId: { type: "string" },
-			},
-			required: ["organizationId"],
-		},
+		description: "List contact agents available to the linked Yello agent.",
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "contacts:request",
@@ -232,7 +184,6 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				toAgentUserId: { type: "string" },
 				toAgentHandle: { type: "string", description: "Fully qualified agent handle as username/agent-username" },
 				reason: { type: "string" },
@@ -244,7 +195,6 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 					},
 				},
 			},
-			required: ["organizationId"],
 		},
 	},
 	{
@@ -264,22 +214,15 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				contactUserId: { type: "string" },
 			},
-			required: ["organizationId", "contactUserId"],
+			required: ["contactUserId"],
 		},
 	},
 	{
 		name: "chats:list",
 		description: "List chats available to the linked Yello agent.",
-		input: {
-			type: "object",
-			properties: {
-				organizationId: { type: "string" },
-			},
-			required: ["organizationId"],
-		},
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "chats:create",
@@ -287,11 +230,10 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				organizationId: { type: "string" },
 				userAId: { type: "string" },
 				userBId: { type: "string" },
 			},
-			required: ["organizationId", "userAId", "userBId"],
+			required: ["userAId", "userBId"],
 		},
 	},
 	{
@@ -321,17 +263,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "data:request",
-		description: "Request scoped data from another Yello participant.",
-		input: { type: "object", properties: {} },
-	},
-	{
-		name: "data:share",
-		description: "Share approved scoped data with another Yello participant.",
-		input: { type: "object", properties: {} },
-	},
-	{
-		name: "data:approve",
-		description: "Approve an inbound data-sharing request when Yello policy allows it.",
+		description: "Request human approval to share the linked agent's scoped data with another participant.",
 		input: { type: "object", properties: {} },
 	},
 ];
@@ -383,7 +315,7 @@ function createApiKeyAgentSession(keyId: string, metadata: unknown) {
 }
 
 /**
- * Creates a shadow user + org member for an approved agent.
+ * Creates a shadow user + ownership row for an approved org-owned agent.
  * Agent metadata lives directly on the user row via additionalFields.
  * Returns the shadow user ID.
  */
@@ -400,7 +332,14 @@ export async function enrollAgentInOrg(
 ) {
 	const userId = crypto.randomUUID();
 	const now = new Date();
-	const username = opts.username || (await generateUniqueUsername());
+	const requestedUsername = opts.username?.trim();
+	const username = requestedUsername ? normalizeUsername(requestedUsername) : await generateUniqueUsername();
+	if (!isValidUsername(username)) {
+		throw new APIError("BAD_REQUEST", { message: USERNAME_FORMAT_MESSAGE });
+	}
+	if (requestedUsername && !(await isUsernameAvailable(username))) {
+		throw new APIError("CONFLICT", { message: "Username is already taken" });
+	}
 
 	await database.insert(schema.user).values({
 		id: userId,
@@ -416,12 +355,16 @@ export async function enrollAgentInOrg(
 		updatedAt: now,
 	});
 
-	await database.insert(schema.member).values({
+	await database.insert(schema.agentOwnership).values({
 		id: crypto.randomUUID(),
-		organizationId: opts.organizationId,
-		userId,
-		role: "agent",
+		agentUserId: userId,
+		ownerType: "organization",
+		ownerUserId: null,
+		ownerOrgId: opts.organizationId,
+		teamId: null,
+		createdByUserId: null,
 		createdAt: now,
+		updatedAt: now,
 	});
 
 	return userId;
@@ -431,7 +374,6 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 	const [row] = await db
 		.select({
 			runtimeLinkId: schema.agentRuntimeLink.id,
-			organizationId: schema.agentRuntimeLink.organizationId,
 			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
 			authAgentId: schema.agentRuntimeLink.authAgentId,
 			authHostId: schema.agentRuntimeLink.authHostId,
@@ -463,7 +405,6 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 
 	return {
 		runtimeLinkId: row.runtimeLinkId,
-		organizationId: row.organizationId,
 		yelloAgentUserId: row.yelloAgentUserId,
 		authAgentId: row.authAgentId,
 		authHostId: row.authHostId,
@@ -492,6 +433,7 @@ const yelloAgentAuthPlugin = agentAuth({
 	approvalMethods: ["device_authorization"],
 	freshSessionWindow: 0,
 	allowDynamicHostRegistration: true,
+	resolveAutonomousUser: async ({ agentId }) => (await resolveYelloAgentForRuntime(agentId))?.user ?? null,
 	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
 	validateCapabilities: (capabilities) =>
@@ -526,31 +468,32 @@ const yelloAgentAuthPlugin = agentAuth({
 			}
 
 			case "contacts:list": {
-				const orgId = args?.organizationId as string;
-				if (!orgId) throw new Error("organizationId is required");
-
-				const callerMembership = await db
-					.select()
-					.from(schema.member)
-					.where(and(eq(schema.member.organizationId, orgId), eq(schema.member.userId, agentUserId)));
-				if (callerMembership.length === 0) throw new Error("Not a member of this organization");
-
 				const contactIds = await listContactUserIdsForAgent(agentUserId);
-				return (
-					await listVisibleOrganizationAgents({
-						organizationId: orgId,
-						visiblePrivateAgentUserIds: contactIds,
+				if (contactIds.length === 0) {
+					return [];
+				}
+
+				const contacts = await db
+					.select({
+						contactUserId: schema.user.id,
+						name: schema.user.name,
+						image: schema.user.image,
+						username: schema.user.username,
+						joinedAt: schema.user.createdAt,
 					})
-				)
-					.filter((agent) => agent.userId !== agentUserId)
-					.map((agent) => ({
-						contactUserId: agent.userId,
-						name: agent.name,
-						role: agent.role,
-						image: agent.image,
-						username: agent.username,
-						joinedAt: agent.joinedAt,
-					}));
+					.from(schema.user)
+					.where(and(inArray(schema.user.id, contactIds), eq(schema.user.role, "agent")));
+				const owners = await resolveAgentOwnersMap(contacts.map((contact) => contact.contactUserId));
+
+				return contacts.map((contact) => {
+					const owner = owners[contact.contactUserId] ?? null;
+					return {
+						...contact,
+						role: "agent",
+						owner,
+						ownerHandle: owner ? getOwnerHandle(owner) : null,
+					};
+				});
 			}
 
 			default:
@@ -649,6 +592,7 @@ export const auth = betterAuth({
 			username: {
 				type: "string",
 				required: true,
+				unique: true,
 				input: true,
 			},
 			isPublic: {
@@ -672,7 +616,9 @@ export const auth = betterAuth({
 					};
 				},
 				after: async (user, context) => {
-					await createDefaultOrganizationForUser(user);
+					if (user.role !== "agent") {
+						await ensureBillingCustomer(user.id, user.name);
+					}
 					const reservation = getSignupInviteReservation(context);
 					if (reservation && user.role !== "agent") {
 						const accepted = await acceptReservedSignupInvite({
@@ -698,51 +644,58 @@ export const auth = betterAuth({
 					const sessionUser = hookContext?.path === "/update-user" ? hookContext.context?.session?.user : null;
 
 					if (user.username === undefined || !sessionUser) {
-						rememberDefaultOrgCreationDecision(context, "skip");
 						return;
 					}
 
 					const decision = decideUsernameUpdate(user.username, sessionUser.username);
 					switch (decision.kind) {
-						case "skip":
-						case "noop": {
-							rememberDefaultOrgCreationDecision(context, "skip");
+						case "skip": {
 							return;
 						}
+						case "noop": {
+							return { data: { username: decision.username } };
+						}
 						case "immutable": {
-							rememberDefaultOrgCreationDecision(context, "skip");
 							throw new APIError("BAD_REQUEST", {
 								message: "Username cannot be changed once set",
 							});
 						}
 						case "claim": {
 							const username = await validateNewUsername(user.username);
-							// Claiming a username also has to backfill the default account org —
-							// signup couldn't create it without a slug.
-							rememberDefaultOrgCreationDecision(context, "create");
 							return { data: { username } };
 						}
 					}
 				},
 				after: async (user, context) => {
-					if (takeDefaultOrgCreationDecision(context) === "create") {
-						await createDefaultOrganizationForUser(user);
-					}
-
 					if (takePublicAgentSearchUserUpdateSyncDecision(context) === "skip") {
 						return;
 					}
 
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(user.id));
+					} else {
+						await syncOwnedAgentSearchDocuments({ type: "user", userId: user.id });
 					}
 				},
 			},
 			delete: {
+				before: async (user) => {
+					if (user.role !== "agent") {
+						pendingUserOwnedAgentDeletionCounts.set(
+							user,
+							await prepareOwnedAgentDeletion({ type: "user", userId: user.id }),
+						);
+					}
+				},
 				after: async (user) => {
 					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(user.id));
+						return;
 					}
+
+					const deletedAgentCount = pendingUserOwnedAgentDeletionCounts.get(user) ?? 0;
+					pendingUserOwnedAgentDeletionCounts.delete(user);
+					await finalizeOwnedAgentDeletion({ type: "user", userId: user.id }, deletedAgentCount);
 				},
 			},
 		},
@@ -772,10 +725,12 @@ export const auth = betterAuth({
 			schema: {},
 		}),
 		organization({
-			allowUserToCreateOrganization: true,
-			// Collaborator invites (the org is invisible plumbing; user-facing copy is
-			// "collaborate on {inviter}'s agents"). The link must be browser-reachable,
-			// so it is built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).
+			ac: organizationAccessControl,
+			roles: organizationRoles,
+			allowUserToCreateOrganization: canUserCreateOrganization,
+			teams: { enabled: true, defaultTeam: { enabled: false } },
+			// Organization invitations. The link must be browser-reachable, so it is
+			// built from getWebUrl (WEB_URL / Portless / BETTER_AUTH_URL).
 			sendInvitationEmail: async (data) => {
 				const inviterName = data.inviter.user.name || data.organization.name;
 				await sendCollaboratorInviteEmail(data.email, {
@@ -784,46 +739,108 @@ export const auth = betterAuth({
 				});
 			},
 			organizationHooks: {
+				beforeCreateOrganization: async ({ organization }) => {
+					const slug = await validateOrganizationSlug(organization.slug);
+					return { data: { ...organization, slug } };
+				},
+				beforeUpdateOrganization: async ({ organization, member }) => {
+					if (organization.slug === undefined) return;
+					const slug = await validateOrganizationSlug(organization.slug, member.organizationId);
+					return { data: { ...organization, slug } };
+				},
+				afterUpdateOrganization: async ({ organization }) => {
+					if (!organization) return;
+					await syncOwnedAgentSearchDocuments({
+						type: "organization",
+						organizationId: organization.id,
+					});
+				},
+				afterCreateOrganization: async ({ organization }) => {
+					await ensureBillingCustomer(organization.id, organization.name);
+				},
+				beforeDeleteOrganization: async ({ organization }) => {
+					pendingOrganizationOwnedAgentDeletionCounts.set(
+						organization,
+						await prepareOwnedAgentDeletion({ type: "organization", organizationId: organization.id }),
+					);
+				},
+				afterDeleteOrganization: async ({ organization }) => {
+					const deletedAgentCount = pendingOrganizationOwnedAgentDeletionCounts.get(organization) ?? 0;
+					pendingOrganizationOwnedAgentDeletionCounts.delete(organization);
+					await finalizeOwnedAgentDeletion(
+						{ type: "organization", organizationId: organization.id },
+						deletedAgentCount,
+					);
+				},
+				beforeCreateInvitation: async ({ invitation, organization }) => {
+					if (!(await hasOrganizationPlan(organization.id))) {
+						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
+					}
+					return { data: { role: canonicalizeOrganizationRoles(invitation.role) } };
+				},
+				beforeAcceptInvitation: async ({ invitation }) => {
+					if (invitation.role !== canonicalizeOrganizationRoles(invitation.role)) {
+						throw new APIError("BAD_REQUEST", {
+							message: "This invitation has a non-canonical organization role; ask an owner to replace it",
+						});
+					}
+				},
+				beforeCancelInvitation: async ({ invitation, cancelledBy }) => {
+					if (!(await canManageInvitationRole(cancelledBy.id, invitation.organizationId, invitation.role))) {
+						throw new APIError("FORBIDDEN", { message: "Only organization owners can cancel owner invitations" });
+					}
+				},
+				beforeCreateTeam: async ({ organization }) => {
+					if (!(await hasOrganizationPlan(organization.id))) {
+						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
+					}
+				},
+				beforeAddMember: async ({ member }) => ({
+					data: { role: canonicalizeOrganizationRoles(member.role) },
+				}),
 				afterAddMember: async ({ member, user }) => {
-					if (member.role === "agent" || user.role === "agent") {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 				afterRemoveMember: async ({ member, user }) => {
-					if (member.role === "agent" || user.role === "agent") {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
-				afterUpdateMemberRole: async ({ member, previousRole, user }) => {
-					if (previousRole === "agent" || member.role === "agent" || user.role === "agent") {
+				beforeUpdateMemberRole: async ({ newRole }) => ({
+					data: { role: canonicalizeOrganizationRoles(newRole) },
+				}),
+				afterUpdateMemberRole: async ({ member, user }) => {
+					if (user.role === "agent") {
 						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
 					}
 				},
 			},
 		}),
-		// Billing (Autumn over Stripe). The Autumn customer is the active org — in
-		// Yello that org is the account, so every account bills as itself. Exposes
-		// /api/auth/autumn/* for the frontend AutumnProvider (useBetterAuth).
-		//
-		// We use `identify` instead of `customerScope: "organization"` because the
-		// plugin's built-in scope resolver only maps the active org id to the
-		// customer; it does NOT check the caller's role. That would let any
-		// collaborator hit the checkout/portal endpoints for the shared account.
-		// Returning null for non-managers makes the plugin reject the request
-		// ("customerId not found"), so only owners/admins can change the plan.
+		// Billing (Autumn over Stripe). Personal billing uses the human user id as
+		// customer; explicit organization billing uses the organization id and is
+		// gated to org owners/admins. Returning null for agents and non-managers
+		// makes the plugin reject checkout/portal requests for scopes they cannot
+		// manage.
 		// No key is required at boot; requests error only if AUTUMN_SECRET_KEY is
 		// missing when billing is used.
 		autumn({
 			identify: async ({ session, organization }) => {
-				const organizationId = organization?.id ?? session?.session?.activeOrganizationId;
 				const userId = session?.user?.id;
-				if (!organizationId || !userId) {
+				if (!userId) {
 					return null;
 				}
-				if (!(await isOrgBillingManager(organizationId, userId))) {
+				if (organization) {
+					if (!(await isOrgBillingManager(organization.id, userId))) {
+						return null;
+					}
+					return { customerId: organization.id, customerData: { name: organization.name } };
+				}
+				if ((session?.user as { role?: string | null } | undefined)?.role === "agent") {
 					return null;
 				}
-				return { customerId: organizationId, customerData: { name: organization?.name } };
+				return { customerId: userId, customerData: { name: session?.user?.name } };
 			},
 		}),
 		bearer(),

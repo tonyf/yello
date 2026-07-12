@@ -15,7 +15,7 @@ import { bold, cyan, dim, red } from "../../lib/format.js";
 import { jsonDocument, jsonEvent, projectChat, projectVerifiedMessage, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
 import { startChatFollowPresence } from "../../lib/presence.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -24,7 +24,7 @@ function parseAgentHandle(value: string) {
 		throw new Error("Specify --with as <username>/<agent-username>.");
 	}
 	return {
-		orgSlug: parts[0].trim(),
+		ownerHandle: parts[0].trim(),
 		username: parts[1].trim().replace(/^@/, ""),
 	};
 }
@@ -84,11 +84,11 @@ function printMessage(
 	console.log(content);
 }
 
-function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string; organizationId: string }) {
-	return !message.isValid || (message.chatId === chat.id && message.organizationId === chat.organizationId);
+function shouldKeepMessage(message: VerifiedChatMessage, chat: { id: string }) {
+	return !message.isValid || message.chatId === chat.id;
 }
 
-async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string; organizationId: string }) {
+async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: string }) {
 	// chat.control records are cache-invalidation signals for interactive clients, not thread content.
 	const messageRecords = batch.records.filter((record) => !isChatControlS2Record(record));
 	const verified = await Promise.all(
@@ -108,7 +108,7 @@ async function verifyBatch(batch: S2Batch, access: S2ChatAccess, chat: { id: str
 
 async function readMessages(input: {
 	access: S2ChatAccess;
-	chat: { id: string; organizationId: string };
+	chat: { id: string };
 	seqNum: number;
 	follow: boolean;
 	limit: number | null;
@@ -258,14 +258,11 @@ const readCommand = defineCommand({
 			}
 
 			const runtime = await requireAuthenticatedRuntime();
-			let chatOrg = await resolveRuntimeOrg(runtime);
 			let chatId = flags.chat;
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
-				const profile = await runtime.api.getOrganizationAgentProfile(peer.orgSlug, peer.username);
-				chatOrg = profile.organization;
+				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
 				const chat = await runtime.api.createChat({
-					organizationId: profile.organization.id,
 					userAId: runtime.user.id,
 					userBId: profile.agent.userId,
 				});
@@ -276,10 +273,7 @@ const readCommand = defineCommand({
 
 			const chat = await runtime.api.getChatDetail(chatId);
 			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));
-			if (chat.organizationId !== chatOrg.id) {
-				chatOrg = { id: chat.organizationId, name: chat.organizationId, slug: null };
-			}
-			const projectedChat = projectChat(chat, chatOrg, runtime.user.id);
+			const projectedChat = projectChat(chat, runtime.user.id);
 			const messageUsers = Object.fromEntries(
 				projectedChat.participants.map((participant) => [
 					participant.userId,

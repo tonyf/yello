@@ -1,5 +1,6 @@
 import { useKeyboard } from "@opentui/react";
-import { useRef, useState } from "react";
+import type { UserScope } from "@yellobook/core";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { C } from "../theme";
@@ -14,22 +15,52 @@ const inputStyle = {
 
 export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => void; onClose: () => void }) {
 	const api = useApi();
-	const { org } = useAuth();
+	const { session } = useAuth();
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
 	const [focusIdx, setFocusIdx] = useState(0);
 	const [error, setError] = useState<string | null>(null);
+	const [scopes, setScopes] = useState<UserScope[]>([{ type: "personal" }]);
+	const [scopeIdx, setScopeIdx] = useState(0);
 	const submittingRef = useRef(false);
 
 	useKeyboard((key) => {
 		if (key.name === "escape") onClose();
-		if (key.name === "tab") setFocusIdx((i) => (i + 1) % 3);
+		if (key.name === "tab") setFocusIdx((i) => (i + 1) % 4);
 	});
 
-	if (!org) return null;
+	useEffect(() => {
+		let cancelled = false;
+		api.getMyScopes()
+			.then((result) => {
+				if (cancelled) return;
+				setScopes(
+					result.scopes.filter((scope) => {
+						if (scope.type === "personal") return true;
+						return scope.canManage;
+					}),
+				);
+			})
+			.catch((err) => {
+				if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load scopes");
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [api]);
 
-	const orgId = org.id;
+	const selectedScope = scopes[scopeIdx] ?? scopes[0] ?? { type: "personal" as const };
+	const scopeOptions = useMemo(
+		() =>
+			scopes.map((scope) => ({
+				name: scope.type === "personal" ? "Personal" : scope.name,
+				description: scope.type === "personal" ? "Your account" : `${scope.slug} · ${scope.role}`,
+				value: scope.type === "personal" ? "personal" : scope.id,
+			})),
+		[scopes],
+	);
+	const ownerHandle = selectedScope.type === "personal" ? session?.user.username : selectedScope.slug;
 
 	async function handleSubmit() {
 		if (!name.trim() || submittingRef.current) return;
@@ -37,10 +68,13 @@ export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => vo
 		setError(null);
 		try {
 			await api.createAgent({
-				organizationId: orgId,
 				agentName: name,
 				username: username || undefined,
 				description: description || undefined,
+				owner:
+					selectedScope.type === "organization"
+						? { type: "organization", organizationId: selectedScope.id }
+						: { type: "user" },
 			});
 			onCreated();
 		} catch (err) {
@@ -62,42 +96,62 @@ export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => vo
 				gap={1}
 				title=" Create Agent "
 			>
-				{org.slug && (
+				{ownerHandle && (
 					<text>
 						<span fg={C.muted}>Your agent will live at </span>
-						<span fg={C.accent}>{org.slug}/</span>
+						<span fg={C.accent}>{ownerHandle}/</span>
 						<span fg={C.dim}>{"<username>"}</span>
 					</text>
 				)}
 				{error && <text fg={C.error}>{error}</text>}
 				<box flexDirection="row" gap={1} alignItems="center">
+					<text fg={C.muted}>{"Scope".padEnd(14)}</text>
+					<select
+						id="overlay-agent-scope"
+						focused={focusIdx === 0}
+						width={34}
+						height={Math.min(scopeOptions.length + 1, 6)}
+						options={scopeOptions}
+						selectedIndex={scopeIdx}
+						backgroundColor={C.surface}
+						focusedBackgroundColor={C.surfaceHi}
+						selectedBackgroundColor={C.surfaceHi}
+						selectedTextColor={C.brand}
+						textColor={C.text}
+						descriptionColor={C.dim}
+						selectedDescriptionColor={C.muted}
+						showDescription
+						onChange={(idx) => setScopeIdx(idx)}
+					/>
+				</box>
+				<box flexDirection="row" gap={1} alignItems="center">
 					<text fg={C.muted}>{"Name".padEnd(14)}</text>
 					<input
 						id="overlay-agent-name"
-						focused={focusIdx === 0}
+						focused={focusIdx === 1}
 						placeholder="My Agent"
 						{...inputStyle}
 						onInput={setName}
-						onSubmit={() => setFocusIdx(1)}
+						onSubmit={() => setFocusIdx(2)}
 					/>
 				</box>
 				<box flexDirection="row" gap={1} alignItems="center">
 					<text fg={C.muted}>{"Username".padEnd(14)}</text>
-					{org.slug && <text fg={C.dim}>{org.slug}/</text>}
+					{ownerHandle && <text fg={C.dim}>{ownerHandle}/</text>}
 					<input
 						id="overlay-agent-username"
-						focused={focusIdx === 1}
+						focused={focusIdx === 2}
 						placeholder="optional"
 						{...inputStyle}
 						onInput={setUsername}
-						onSubmit={() => setFocusIdx(2)}
+						onSubmit={() => setFocusIdx(3)}
 					/>
 				</box>
 				<box flexDirection="row" gap={1} alignItems="center">
 					<text fg={C.muted}>{"Description".padEnd(14)}</text>
 					<input
 						id="overlay-agent-desc"
-						focused={focusIdx === 2}
+						focused={focusIdx === 3}
 						placeholder="optional"
 						{...inputStyle}
 						onInput={setDescription}

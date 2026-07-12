@@ -10,6 +10,7 @@ let dbResults: unknown[][] = [];
 let dbResultIndex = 0;
 const getChatDetail = vi.fn();
 const getOrgMembership = vi.fn();
+const listManagedAgentUserIds = vi.fn();
 
 function pushDbResult(...results: unknown[][]) {
 	dbResults.push(...results);
@@ -72,7 +73,12 @@ vi.mock("@/lib/auth", () => ({
 		await next();
 	}),
 }));
+vi.mock("@/lib/agent-ownership", () => ({
+	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
+}));
 vi.mock("@/lib/chats", () => ({
+	canAccessChat: async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
+		chat.userAId === caller.id || chat.userBId === caller.id,
 	capabilityError: (capability: string) => ({ error: `Agent runtime requires ${capability}` }),
 	getAgentChatCommunicationScope: vi.fn(async () => "contacts"),
 	getChatDetail: (...args: unknown[]) => getChatDetail(...args),
@@ -147,6 +153,8 @@ beforeEach(() => {
 	getChatDetail.mockReset();
 	getOrgMembership.mockReset();
 	getOrgMembership.mockResolvedValue(null);
+	listManagedAgentUserIds.mockReset();
+	listManagedAgentUserIds.mockResolvedValue([]);
 	resetRateLimitMemory();
 	process.env.PRESENCE_TOKEN_SECRET = "test-secret";
 });
@@ -355,14 +363,7 @@ describe("presence routes", () => {
 			"session-2",
 			record({ sessionId: "session-2", userId: "agent-2", state: "active", updatedAtMs: Date.now() }),
 		);
-		pushDbResult(
-			[
-				{ userId: "human-1", organizationId: "org-1", role: "owner" },
-				{ userId: "agent-2", organizationId: "org-1", role: "agent" },
-			],
-			[],
-			[],
-		);
+		listManagedAgentUserIds.mockResolvedValue(["agent-2"]);
 
 		const res = await authApp.request("/query", {
 			method: "POST",
@@ -378,9 +379,7 @@ describe("presence routes", () => {
 
 	test("authorizes shared-chat and accepted-contact visibility without per-user queries", async () => {
 		pushDbResult(
-			[],
 			[{ userAId: "human-1", userBId: "agent-chat" }],
-			[],
 			[],
 			[{ agentUserId: "agent-contact", contactUserId: "human-1" }],
 		);
@@ -398,11 +397,11 @@ describe("presence routes", () => {
 
 		expect(sharedChat.status).toBe(200);
 		expect(acceptedContact.status).toBe(200);
-		expect(dbResultIndex).toBe(5);
+		expect(dbResultIndex).toBe(3);
 	});
 
 	test("rejects presence queries when no visibility relationship exists", async () => {
-		pushDbResult([], [], []);
+		pushDbResult([], []);
 
 		const res = await authApp.request("/query", {
 			method: "POST",
@@ -454,10 +453,7 @@ describe("presence routes", () => {
 	});
 
 	test("coalesces invalidations into changed-user SSE deltas", async () => {
-		pushDbResult([
-			{ userId: "human-1", organizationId: "org-1", role: "owner" },
-			{ userId: "agent-2", organizationId: "org-1", role: "agent" },
-		]);
+		listManagedAgentUserIds.mockResolvedValue(["agent-2"]);
 		const res = await authApp.request("/events?userIds=human-1,agent-2");
 		const reader = res.body?.getReader();
 		if (!reader) throw new Error("Expected SSE response body");

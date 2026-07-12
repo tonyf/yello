@@ -13,7 +13,6 @@ export type S2ChatAccess = {
 export type ChatMessageSignature = {
 	v: 1;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	kid: string;
@@ -27,7 +26,6 @@ export type ChatMessageRecordV1 = {
 	v: 1;
 	id: string;
 	chatId: string;
-	organizationId: string;
 	authorUserId: string;
 	createdAt: string;
 	content: string;
@@ -97,7 +95,6 @@ export type ChatControlRecordV1 = {
 	type: "chat.control";
 	event: ChatControlEvent;
 	chatId: string;
-	organizationId: string;
 	/** The participant whose outbound state changed (message author / requesting agent). */
 	senderUserId: string;
 	/** Id of the rejection, permission request, or grant this event refers to; advisory only. */
@@ -122,7 +119,6 @@ export async function sha256Base64Url(content: string) {
 }
 
 export function buildChatMessageSigningPayload(input: {
-	organizationId: string;
 	chatId: string;
 	authorUserId: string;
 	clientMessageId: string;
@@ -131,7 +127,6 @@ export function buildChatMessageSigningPayload(input: {
 }) {
 	return [
 		CHAT_MESSAGE_SIGNING_VERSION,
-		input.organizationId,
 		input.chatId,
 		input.authorUserId,
 		input.clientMessageId,
@@ -163,7 +158,6 @@ export async function verifyChatMessageRecord(record: S2Record, verificationJwk:
 	}
 
 	const payload = buildChatMessageSigningPayload({
-		organizationId: message.organizationId,
 		chatId: message.chatId,
 		authorUserId: message.authorUserId,
 		clientMessageId: message.id,
@@ -272,7 +266,6 @@ export function buildS2AppendPayload(record: ChatMessageRecordV1) {
 					["type", "chat.message"],
 					["schema-version", "1"],
 					["chat-id", record.chatId],
-					["organization-id", record.organizationId],
 					["author-user-id", record.authorUserId],
 				],
 				timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
@@ -290,7 +283,6 @@ function isChatControlRecordV1(value: unknown): value is ChatControlRecordV1 {
 		typeof record.event === "string" &&
 		(CHAT_CONTROL_EVENTS as readonly string[]).includes(record.event) &&
 		typeof record.chatId === "string" &&
-		typeof record.organizationId === "string" &&
 		typeof record.senderUserId === "string" &&
 		(record.refId === null || typeof record.refId === "string") &&
 		typeof record.createdAt === "string"
@@ -331,7 +323,6 @@ function isChatMessageRecord(value: unknown): value is ChatMessageRecordV1 {
 		record.v === 1 &&
 		typeof record.id === "string" &&
 		typeof record.chatId === "string" &&
-		typeof record.organizationId === "string" &&
 		typeof record.authorUserId === "string" &&
 		typeof record.createdAt === "string" &&
 		typeof record.content === "string" &&
@@ -348,7 +339,6 @@ function invalidRecord(record: S2Record, reason: string): VerifiedChatMessage {
 		v: 1,
 		id: `invalid-${record.seq_num}`,
 		chatId: "",
-		organizationId: "",
 		authorUserId: "",
 		createdAt: new Date(record.timestamp).toISOString(),
 		content: "",

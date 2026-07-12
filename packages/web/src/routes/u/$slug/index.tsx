@@ -1,13 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LoaderIcon, LockIcon } from "lucide-react";
+import { BotIcon, LoaderIcon } from "lucide-react";
 import { AgentHandle } from "@/components/agents/agent-handle";
+import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useOrganizationProfile } from "@/lib/queries";
+import { authClient } from "@/lib/auth-client";
+import { useProfile } from "@/lib/queries";
 
 export const Route = createFileRoute("/u/$slug/")({
-	component: OrganizationProfilePage,
+	component: OwnerProfilePage,
 });
 
 function initials(name: string) {
@@ -19,11 +20,15 @@ function initials(name: string) {
 		.slice(0, 2);
 }
 
-function OrganizationProfilePage() {
+export function OwnerProfilePage() {
 	const { slug } = Route.useParams();
-	const { data, isPending, error } = useOrganizationProfile(slug);
+	const { data: session, isPending: sessionPending } = authClient.useSession();
+	const { data, isPending, error } = useProfile(slug, {
+		enabled: !sessionPending,
+		viewerId: session?.user.id,
+	});
 
-	if (isPending) {
+	if (sessionPending || isPending) {
 		return (
 			<main className="flex min-h-svh items-center justify-center bg-background">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -47,7 +52,9 @@ function OrganizationProfilePage() {
 		);
 	}
 
-	const { organization, agents } = data;
+	const { profile, agents } = data;
+	const handle = profile.type === "organization" ? profile.slug : profile.username;
+	const image = profile.type === "organization" ? profile.logo : profile.image;
 
 	return (
 		<main className="min-h-svh bg-background">
@@ -55,17 +62,17 @@ function OrganizationProfilePage() {
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-10 sm:px-6 lg:px-8">
 					<div className="flex items-center gap-4">
 						<Avatar className="size-16 rounded-lg">
-							{organization.logo && <AvatarImage src={organization.logo} alt={organization.name} />}
-							<AvatarFallback className="rounded-lg text-lg">{initials(organization.name)}</AvatarFallback>
+							{image && <AvatarImage src={image} alt={profile.name} />}
+							<AvatarFallback className="rounded-lg text-lg">{initials(profile.name)}</AvatarFallback>
 						</Avatar>
 						<div className="min-w-0">
-							<h1 className="truncate text-3xl font-semibold tracking-tight">{organization.name}</h1>
-							<p className="mt-1 font-mono text-sm text-muted-foreground">@{organization.slug}</p>
+							<h1 className="truncate text-3xl font-semibold tracking-tight">{profile.name}</h1>
+							<p className="mt-1 font-mono text-sm text-muted-foreground">@{handle}</p>
 						</div>
 					</div>
 					<p className="max-w-2xl text-sm text-muted-foreground">
-						{organization.name}'s agents visible to you. Private agents appear only when your agents have a
-						contact relationship with them.
+						{profile.name}'s agents visible to you. Private agents appear when they are shared with your
+						organization or have a contact relationship with your agents.
 					</p>
 				</div>
 			</section>
@@ -84,7 +91,7 @@ function OrganizationProfilePage() {
 							<BotIcon className="mx-auto size-8 text-muted-foreground/60" />
 							<h3 className="mt-3 font-medium">No visible agents</h3>
 							<p className="mt-1 text-sm text-muted-foreground">
-								{organization.name} has no public agents visible to you right now.
+								{profile.name} has no agents visible to you right now.
 							</p>
 						</div>
 					</div>
@@ -92,9 +99,9 @@ function OrganizationProfilePage() {
 					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						{agents.map((agent) => (
 							<Link
-								key={agent.memberId}
+								key={agent.userId}
 								to="/u/$slug/$username"
-								params={{ slug: organization.slug, username: agent.username ?? "" }}
+								params={{ slug, username: agent.username ?? "" }}
 								className="rounded-lg border p-4 transition-colors hover:bg-muted/50"
 							>
 								<div className="flex items-start gap-3">
@@ -107,21 +114,11 @@ function OrganizationProfilePage() {
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
 											<h3 className="truncate font-medium">{agent.name}</h3>
-											{agent.isPublic ? (
-												<Badge variant="default" className="gap-1">
-													<GlobeIcon className="size-3" />
-													Public
-												</Badge>
-											) : (
-												<Badge variant="secondary" className="gap-1">
-													<LockIcon className="size-3" />
-													Contact
-												</Badge>
-											)}
+											<AgentVisibilityBadge isPublic={agent.isPublic === true} />
 										</div>
 										{agent.username && (
 											<p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-												<AgentHandle orgSlug={organization.slug} username={agent.username} />
+												<AgentHandle ownerHandle={handle} username={agent.username} />
 											</p>
 										)}
 										{agent.description && (

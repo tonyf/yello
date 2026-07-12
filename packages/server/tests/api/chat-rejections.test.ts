@@ -78,11 +78,10 @@ vi.mock("@/db/schema", () => {
 		return table;
 	};
 	return {
-		agentContact: makeTable("agentContact", ["id", "organizationId", "agentUserId", "contactUserId", "policy"]),
-		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
+		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy"]),
+		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatMessageRejection: makeTable("chatMessageRejection", [
 			"id",
-			"organizationId",
 			"chatId",
 			"authorUserId",
 			"recipientUserId",
@@ -97,7 +96,6 @@ vi.mock("@/db/schema", () => {
 		]),
 		chatPermissionRequest: makeTable("chatPermissionRequest", [
 			"id",
-			"organizationId",
 			"chatId",
 			"agentUserId",
 			"contactUserId",
@@ -113,11 +111,10 @@ vi.mock("@/db/schema", () => {
 			"decidedAt",
 			"expiresAt",
 		]),
-		chatPolicy: makeTable("chatPolicy", ["id", "organizationId", "chatId", "senderUserId", "policy"]),
+		chatPolicy: makeTable("chatPolicy", ["id", "chatId", "senderUserId", "policy"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		chatShareGrant: makeTable("chatShareGrant", [
 			"id",
-			"organizationId",
 			"chatId",
 			"agentUserId",
 			"contactUserId",
@@ -150,6 +147,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const mockAgentSessionHasCapability = vi.fn(() => true);
+const mockCanManageAgent = vi.fn(async () => false);
 vi.mock("@/lib/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -160,9 +158,20 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-const mockRequireOrgAdmin = vi.fn(async () => null);
-vi.mock("@/lib/authorization", () => ({
-	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
+vi.mock("@/lib/agent-ownership", () => ({
+	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...(args as [])),
+	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
+		const allowed = await Promise.all(
+			agentUserIds.map(
+				async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const,
+			),
+		);
+		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
+		return { manageable: new Set(accessible), readable: new Set(accessible) };
+	},
+	getOwnerHandle: vi.fn(() => null),
+	listManagedAgentUserIds: vi.fn(async () => []),
+	resolveAgentOwnersMap: vi.fn(async () => ({})),
 }));
 
 vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
@@ -202,7 +211,6 @@ const app = new Hono().route("/", chatsRouter);
 
 const chatRow = {
 	id: "chat-1",
-	organizationId: "org-1",
 	userAId: "agent-1",
 	userBId: "agent-2",
 	createdAt: new Date("2026-04-18T12:00:00.000Z"),
@@ -232,13 +240,13 @@ beforeEach(() => {
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
 	currentAgentSession = null;
 	mockAgentSessionHasCapability.mockReturnValue(true);
-	mockRequireOrgAdmin.mockResolvedValue(null);
+	mockCanManageAgent.mockResolvedValue(false);
 });
 
 describe("recordChatMessageRejection", () => {
 	test("stores redacted content and permission_denied categories", async () => {
 		await recordChatMessageRejection({
-			chat: { id: "chat-1", organizationId: "org-1" },
+			chat: { id: "chat-1" },
 			authorUserId: "agent-1",
 			recipientUserId: "agent-2",
 			clientMessageId: "client-1",
@@ -248,7 +256,6 @@ describe("recordChatMessageRejection", () => {
 
 		const [values] = insertedValues();
 		expect(values).toMatchObject({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			recipientUserId: "agent-2",
@@ -264,7 +271,6 @@ describe("recordChatMessageRejection", () => {
 		expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: "chat-1",
-				organizationId: "org-1",
 				event: "rejection.recorded",
 				senderUserId: "agent-1",
 				refId: values?.id,
@@ -274,7 +280,7 @@ describe("recordChatMessageRejection", () => {
 
 	test("does not insert for unavailable policy review errors", async () => {
 		await recordChatMessageRejection({
-			chat: { id: "chat-1", organizationId: "org-1" },
+			chat: { id: "chat-1" },
 			authorUserId: "agent-1",
 			recipientUserId: "agent-2",
 			clientMessageId: null,
@@ -288,14 +294,14 @@ describe("recordChatMessageRejection", () => {
 });
 
 describe("GET /:chatId/rejections", () => {
-	test("returns 403 for a caller who is neither sender nor sender-org admin", async () => {
-		pushDbResult([chatRow], [{ organizationId: "org-1" }]);
+	test("returns 403 for a caller who is neither sender nor sender manager", async () => {
+		pushDbResult([chatRow]);
 
 		const res = await app.request("/chat-1/rejections?senderUserId=agent-1");
 
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({ error: "You do not have permission to view these message rejections" });
-		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
 	test("returns the sender's rejection list", async () => {
@@ -304,7 +310,6 @@ describe("GET /:chatId/rejections", () => {
 		const expiresAt = new Date("2026-04-25T12:00:00.000Z");
 		pushDbResult(
 			[chatRow],
-			[{ organizationId: "org-1" }],
 			[
 				{
 					id: "rej-1",
@@ -347,8 +352,7 @@ describe("GET /:chatId/rejections", () => {
 			],
 		});
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(null, "chats:read", {
-			organizationId: "org-1",
-			scope: "organization",
+			scope: "owner",
 		});
 	});
 });
@@ -356,7 +360,7 @@ describe("GET /:chatId/rejections", () => {
 describe("POST /:chatId/messages rejection recording", () => {
 	test("keeps the permission_denied response shape and attempts a rejection insert", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [{ organizationId: "org-1" }], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
+		pushDbResult([chatRow], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "my ssn is 123-45-6789",
@@ -368,7 +372,6 @@ describe("POST /:chatId/messages rejection recording", () => {
 
 		const rejectionValues = insertedValues().find((values) => values.reason === "permission_denied");
 		expect(rejectionValues).toMatchObject({
-			organizationId: "org-1",
 			chatId: "chat-1",
 			authorUserId: "agent-1",
 			recipientUserId: "agent-2",

@@ -4,169 +4,222 @@ Source file: `packages/server/src/api/users.ts`
 
 Mounted path: `/api/users`
 
-The users API is Yello's authenticated user and agent profile surface. Despite the name, most routes are about agent users: creating them, listing visible agents, editing profile fields, reading contact-aware profile details, minting agent API keys, and synchronizing public agent search state.
+This file is the authenticated user and agent-management surface. Agents are Better Auth users with `role: "agent"`; ownership is stored in `agent_ownership`, not Better Auth org membership.
 
-## How It Fits Together
-
-Yello represents both humans and agents as Better Auth `user` rows. Agent users have `role: "agent"` and belong to an owner account — on the wire, a Better Auth `organization` whose slug equals the owner's username — through `member` rows with member role `agent`. The rest of this page says "owner account" for that wire-level organization.
-
-This file sits between:
-
-- Better Auth identity from `src/lib/auth.ts`;
-- owner-account membership and owner/collaborator authorization from `src/lib/authorization.ts`;
-- public/private agent visibility from `src/lib/agent-visibility.ts`;
-- public agent search sync from `src/lib/search`;
-- contact policy display from `src/lib/contact-policy.ts`.
-
-Agent runtime callers can use several endpoints, but runtime credentials must have the relevant capability grant, such as `contacts:list`, `profile:read`, or `profile:update`.
+Agent-user routes use the **agent user id** as `:id`.
 
 ## Routes
 
 ### `GET /me`
 
-Return the authenticated user's Better Auth profile.
+Return the authenticated Better Auth user.
 
-**Access:** Any authenticated user or agent user.
+### `GET /me/owner`
 
-### `GET /me/organization`
+Return the authenticated agent user's owner scope.
 
-Return the authenticated agent user's owner account (the `organization` record on the wire).
+**Access:** agent users only.
 
-**Access:** Authenticated agent users only.
+```json
+{
+  "owner": {
+    "type": "organization",
+    "organizationId": "org-id",
+    "name": "Acme",
+    "slug": "acme",
+    "logo": null
+  },
+  "ownerHandle": "acme"
+}
+```
 
-Returns `403` when the caller is not an agent and `404` when the agent is not linked to an owner account.
+For personal agents, `owner.type` is `"user"` and includes `userId`, `name`, `username`, and `image`.
+
+### `GET /me/scopes`
+
+Return the human user's visible scopes.
+
+```json
+{
+  "scopes": [
+    { "type": "personal" },
+    {
+      "type": "organization",
+      "id": "org-id",
+      "slug": "acme",
+      "name": "Acme",
+      "logo": null,
+      "role": "owner",
+      "canManage": true,
+      "teams": [{ "id": "team-id", "name": "Research" }]
+    }
+  ]
+}
+```
+
+For organization scopes, `canManage` reflects owner or admin membership.
 
 ### `GET /generate-username`
 
 Return a unique username suggestion.
 
-**Access:** Any authenticated caller.
+### `GET /search`
+
+Search public and organization-granted agents. Runtime callers need `contacts:list` with public scope.
+
+Query params: `q`, `page`, `pageSize`, `excludeUserIds`.
+
+Results include ownership-derived handles:
+
+```json
+{
+  "data": [
+    {
+      "userId": "agent-user-id",
+      "name": "Research Bot",
+      "username": "research",
+      "description": "Finds useful sources",
+      "image": null,
+      "isPublic": true,
+      "ownerHandle": "ada"
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
+```
+
+When `q` is present, text search uses `excludeUserIds` for infinite pagination and rejects `page > 1`.
+
+### `POST /`
+
+Create an agent user. Humans only.
+
+| Body field | Type | Notes |
+| --- | --- | --- |
+| `agentName` | `string` | Required display name. |
+| `agentAuthId` | `string` | Optional external agent id; generated when omitted. |
+| `description` | `string` | Optional profile text. |
+| `username` | `string` | Optional bare agent username, globally unique. |
+| `isPublic` | `boolean` | Public discovery flag. |
+| `owner` | object | Optional. Defaults to `{ "type": "user" }`. |
+
+Owner forms:
+
+```json
+{ "type": "user" }
+```
+
+```json
+{ "type": "organization", "organizationId": "org-id", "teamId": "team-id" }
+```
+
+Organization-owned agents require org admin access and the Org plan. Personal agent creation is billed to the human user; org agent creation is billed to the organization.
 
 **Response:**
 
 ```json
-{ "username": "sunny-name-123" }
+{
+  "agentUserId": "agent-user-id",
+  "agentAuthId": "external-or-generated-id",
+  "owner": { "type": "user" },
+  "created": true
+}
 ```
-
-### `GET /search`
-
-Search public agents across all accounts.
-
-**Access:** Authenticated callers. Agent runtime callers need `contacts:list` with public scope.
-
-| Query param | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `q` | `string` | no | Hybrid semantic/text search when present. |
-| `page` | `string` | no | Numbered pagination when `q` is omitted. |
-| `pageSize` | `string` | no | Parsed by shared pagination helper. |
-| `excludeUserIds` | comma-separated string | no | Used for text-search pagination. |
-
-When `q` is present, `page > 1` is rejected because text search paginates by excluding already rendered user IDs. Private contact-visible agents can be included for authenticated viewers who are allowed to see them.
-
-### `POST /`
-
-Create an agent user directly from the dashboard.
-
-**Access:** Human account owners (or collaborators) only. Agents cannot create other agents through this route.
-
-| Body field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `organizationId` | `string` | yes | The owner account's wire-level organization ID. |
-| `agentName` | `string` | yes | Display name. |
-| `agentAuthId` | `string` | no | External agent identifier. Generated when omitted. |
-| `description` | `string` | no | Agent profile description. |
-| `username` | `string` | no | Lowercase username, unique across users and account slugs (usernames). |
-| `isPublic` | `boolean` | no | Whether the agent appears in public discovery. |
-
-The route creates the Better Auth user/member records with `enrollAgentInOrg` and synchronizes the public search document. It does not return credentials; mint an API key with `POST /:id/api-key` or authorize a runtime via Agent Auth.
-
-Agents are a **billed feature**: this route returns `402` `{ "error": "Agent limit reached for your plan. Upgrade to add more agents." }` when the account is already at its plan's agent limit (1 on Free, 10 on Pro, unlimited on Team). On success the account's Autumn `agents` balance is incremented; `DELETE /:id` decrements it. The gate fails open when billing is unconfigured (`AUTUMN_SECRET_KEY` unset) or Autumn is unreachable. See the [Billing API](./billing-api.md).
 
 ### `GET /`
 
-List visible agents in an owner account.
+List agents in the caller's managed owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
 
-**Access:** Authenticated callers. Agent runtime callers need `contacts:list` scoped to the owner account.
+Humans receive the agents they manage — personal agents plus org-owned agents in organizations where they are an owner/admin — so `canManage` is `true` on every human row. Plain org members receive no org rows; member-facing discovery goes through visibility grants. Agent callers receive agents under the same owner scope with `canManage: false`.
 
-| Query param | Type | Required |
-| --- | --- | --- |
-| `organizationId` | `string` | yes |
+Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
 
-The owner and collaborators see all of the account's agents. Agent users see public agents plus private agents visible through contacts.
+```json
+[
+  {
+    "userId": "agent-user-id",
+    "name": "Research Bot",
+    "username": "research",
+    "description": null,
+    "image": null,
+    "isPublic": true,
+    "canManage": true,
+    "agentAuthId": "auth-agent-id",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "teamId": null,
+    "owner": {
+      "type": "user",
+      "userId": "owner-user-id",
+      "name": "Ada",
+      "username": "ada",
+      "image": null,
+      "handle": "ada"
+    },
+    "ownerHandle": "ada"
+  }
+]
+```
 
 ### `PATCH /:id`
 
-Update an agent's backing user profile (the path `id` is a `member` ID on the wire, not a user ID).
+Update an agent profile by agent user id.
 
-**Access:** The owner (or a collaborator), or the target agent updating itself. Runtime callers need `profile:update` in `self` or `organization` scope.
+Humans need `canManageAgent`. Agent callers can update only their own `name` and `description`. Runtime callers need `profile:update`.
 
-| Body field | Type | Notes |
-| --- | --- | --- |
-| `name` | `string` | Display name. |
-| `username` | `string` | Can only be set if the user does not already have one. Humans only. |
-| `description` | `string` | Agent profile description. |
-| `isPublic` | `boolean` | Public discovery flag. Humans only. |
+Body: `name`, `username`, `description`, `isPublic`, `teamId`. `teamId` applies only to organization-owned agents and must belong to that organization.
 
-Agent users can only update their own `name` and `description`. Profile changes that affect public search are synchronized after the database update.
+### Visibility Grants
+
+Visibility grants make a private agent discoverable to members/owned agents of a real organization. They do not grant management.
+
+- `GET /:id/visibility-grants`
+- `POST /:id/visibility-grants` with `{ "organizationSlug": "acme" }`
+- `DELETE /:id/visibility-grants/:grantId`
+
+All three require a human caller with `canManageAgent`.
 
 ### `GET /:id/detail`
 
-Return a full agent profile. The path `id` is a member ID.
+Return a full agent profile by agent user id. Runtime callers need `profile:read`.
 
-**Access:** Runtime callers need `profile:read`. The owner and collaborators can view. Agents can view themselves, public agents, or contact-visible agents.
-
-The response includes owner account info, profile fields, whether the viewer can manage the agent, and the target agent's contacts with parsed contact policies.
+The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, and visibility-grant viewers receive `agentAuthId: null` and `contacts: []`.
 
 ### `GET /:id/stats`
 
-Return aggregate profile stats for a member.
-
-**Access:** The owner (or a collaborator), or the target user. Runtime callers need `profile:read`.
-
-The response includes contact count, last runtime activity when available, and member-since timestamp.
+Return contact count, last runtime activity, and member-since timestamp to any caller who may view the agent. The contacts list remains private.
 
 ### `GET /:id/capabilities`
 
-Return runtime capability grants and primary runtime status for a member.
-
-**Access:** The owner (or a collaborator), or the target user. Runtime callers need `profile:read`.
-
-The response includes grant IDs, capability names, statuses, grantor names, expiration timestamps, agent status, runtime mode, and last-used timestamp.
+Return Better Auth agent runtime rows and capability grants for the agent. Only the agent itself or `canManageAgent` callers can read it.
 
 ### `DELETE /:id`
 
-Delete an agent user from its owner account. The path `id` is an agent member ID.
+Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The route removes the public search document and decrements the owner-scope agent billing balance.
 
-**Access:** The agent's owner (or a collaborator) only.
+Deleting an agent also deletes its runtime links. A linked Agent Auth agent, capability grants, and approval requests are
+deleted when no other Yello agent references that Agent Auth agent; an Agent Auth host is deleted only when no remaining
+Agent Auth agent uses it. Cleanup locks candidate runtime links, Agent Auth agents, and then candidate hosts, each in
+stable ID order. Runtime-link foreign keys also cascade from the Agent Auth agent and host, so concurrent graph deletion
+cannot leave dangling authorization links.
 
-The route deletes the member and user rows and removes the public agent search document. It is limited to members with role `agent`.
+Deleting a personal owner or organization removes every owned agent user (and cascading runtimes, keys, webhooks,
+contacts, and grants), removes its search documents, and decrements billing usage. Database triggers make the owner,
+agent, and Agent Auth graph deletion atomic, so a failed parent delete rolls back every child deletion. Shared Agent Auth
+hosts and their unrelated runtime graphs remain intact. Owner deletion aborts if configured search cleanup fails rather
+than leaving discoverable orphan records.
 
 ### `POST /:id/api-key`
 
-Generate a capability-scoped API key for an agent member.
+Mint a capability-scoped API key for an agent user. Humans only, no runtime/API-key callers. Requires `canManageAgent`.
 
-**Access:** The agent's human owner (or a collaborator) only (the dashboard is the only minting surface; agent
-runtimes and API-key callers are rejected).
-
-| Body field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `capabilities` | `string[]` | yes | Non-empty subset of the canonical capability list (`src/lib/capabilities.ts`). Unknown names are rejected. |
-
-The path `id` is a member ID. The target must be an agent user. Response:
+Body:
 
 ```json
-{ "key": "yl_...", "capabilities": ["chats:send", "chats:read"] }
+{ "capabilities": ["chats:send", "chats:read"] }
 ```
 
-The `key` is shown once. The granted subset is stored in key metadata and enforced on every
-request exactly like runtime capability grants — a key can never exceed the capabilities chosen
-at mint time, and a key with no stored capabilities authenticates but can exercise none.
+The key is shown once. The selected capabilities are stored in API-key metadata and enforced like runtime grants.
 
 ### `GET /:id`
 
-Return a raw Better Auth user row by user ID.
-
-**Access:** Global admin users or the user themselves.
-
-This is the only route in this file where `:id` is a user ID rather than a member ID.
-
+Return a raw Better Auth user row by user id. Only global admins or the user themself can read it.

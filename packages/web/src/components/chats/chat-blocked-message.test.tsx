@@ -40,7 +40,6 @@ function message(overrides: Partial<VerifiedChatMessage> = {}): VerifiedChatMess
 		v: 1,
 		id: "m1",
 		chatId: "chat-1",
-		organizationId: "org-1",
 		authorUserId: "user-sender",
 		createdAt: "2026-06-01T00:00:00.000Z",
 		content: "delivered",

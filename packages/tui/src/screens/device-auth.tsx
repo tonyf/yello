@@ -24,7 +24,7 @@ const CLIENT_ID = "yello-tui";
 
 export function DeviceAuthScreen({ onSuccess }: { onSuccess: () => void }) {
 	const api = useApi();
-	const { setSession, setOrg } = useAuth();
+	const { setSession } = useAuth();
 	const [deviceData, setDeviceData] = useState<DeviceCodeResponse | null>(null);
 	const [status, setStatus] = useState<"requesting" | "polling" | "error">("requesting");
 	const [errorMsg, setErrorMsg] = useState("");
@@ -74,10 +74,6 @@ export function DeviceAuthScreen({ onSuccess }: { onSuccess: () => void }) {
 					if (cancelled) return;
 					if (session) {
 						setSession(session);
-						const orgs = await api.listOrganizations();
-						if (cancelled) return;
-						const firstOrg = orgs[0];
-						if (firstOrg) setOrg(firstOrg);
 						onSuccess();
 					} else {
 						setErrorMsg("Authorized but failed to load session");
@@ -128,7 +124,7 @@ export function DeviceAuthScreen({ onSuccess }: { onSuccess: () => void }) {
 			cancelled = true;
 			if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
 		};
-	}, [status, deviceData, api, onSuccess, setSession, setOrg]);
+	}, [status, deviceData, api, onSuccess, setSession]);
 
 	useKeyboard((key) => {
 		if (key.name === "r" && deviceData) {

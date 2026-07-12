@@ -31,3 +31,14 @@ export function activeCapabilityNames(
 		})
 		.map((grant) => grant.capability);
 }
+
+export function normalizeRuntimeUserCode(code: string) {
+	const stripped = code.replaceAll(/[^A-Z0-9]/gi, "").toUpperCase();
+	return stripped.length === 8 ? `${stripped.slice(0, 4)}-${stripped.slice(4)}` : code.toUpperCase();
+}
+
+export async function verifyRuntimeUserCode(code: string, expectedHash: string | null) {
+	if (!expectedHash) return false;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalizeRuntimeUserCode(code)));
+	return Buffer.from(digest).toString("base64url") === expectedHash;
+}

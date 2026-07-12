@@ -13,10 +13,13 @@ Better Auth owns device-code creation and token polling under `/api/auth`. This 
 1. The CLI or TUI asks Better Auth for a device code.
 2. The user opens the Yello web approval page and enters the user code.
 3. The web app calls `GET /api/device-auth/options` to show the pending request and possible agent identities.
-4. The user approves as themselves or as an agent identity they manage (their own agents, or agents on an account where they are a collaborator).
+4. The user approves as themselves or as an agent identity they manage.
 5. The CLI or TUI polling Better Auth receives the approved identity.
 
-All routes require a normal authenticated user session via `requireAuth`.
+All approval routes require a normal human account session. Agent users, delegated
+agent runtimes, and API-key-backed synthetic sessions are rejected before device-code
+state is read or mutated. The same policy protects Better Auth's native `/api/auth/device`,
+`/api/auth/device/approve`, and `/api/auth/device/deny` routes.
 
 ## Shared Validation
 
@@ -49,19 +52,23 @@ Inspect a pending device authorization code and return approval options for the 
   },
   "manageableAgents": [
     {
-      "memberId": "member-uuid",
       "userId": "agent-user-uuid",
       "name": "Research Bot",
       "username": "research-bot",
-      "organizationId": "org-uuid",
-      "organizationName": "Jane Doe",
-      "organizationSlug": "janedoe"
+      "ownerHandle": "janedoe",
+      "owner": {
+        "type": "user",
+        "userId": "user-uuid",
+        "name": "Jane Doe",
+        "username": "janedoe",
+        "image": null
+      }
     }
   ]
 }
 ```
 
-`manageableAgents` includes agent users the current user can manage: agents on their own account or on accounts where they are a collaborator (`owner`/`admin` membership roles on the wire). `organizationId`, `organizationName`, and `organizationSlug` are the wire-level owner account fields; the slug equals the owner's username.
+`manageableAgents` includes agent users returned by `listManagedAgentUserIds`; `ownerHandle` is derived from `agent_ownership`.
 
 ### `POST /approve`
 
@@ -73,7 +80,7 @@ Approve the pending device code.
 | `scope.type` | `"user"` or `"agent"` | yes | Approve as the current user or an agent identity. |
 | `scope.userId` | `string` | when `scope.type` is `"agent"` | Agent user ID to approve as. |
 
-Approving with `scope.type: "user"` binds the code to the current user. Approving with `scope.type: "agent"` requires the selected user to be an agent and the current user to be that agent's owner (or a collaborator).
+Approving with `scope.type: "user"` binds the code to the current user. Approving with `scope.type: "agent"` requires the selected user to be an agent and the current user to satisfy `canManageAgent`.
 
 **Response:**
 
@@ -96,4 +103,3 @@ The code status becomes `denied` and is associated with the denying user for aud
 ```json
 { "success": true }
 ```
-

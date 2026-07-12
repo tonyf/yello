@@ -15,8 +15,9 @@ let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
 let dbOps: { method: string; args: unknown[] }[] = [];
 
-const mockRequireOrgAdmin = vi.hoisted(() => vi.fn());
 const mockAgentSessionHasCapability = vi.hoisted(() => vi.fn());
+const mockCanManageAgent = vi.hoisted(() => vi.fn());
+const mockResolveAgentOwner = vi.hoisted(() => vi.fn());
 const mockHasWebhooks = vi.hoisted(() => vi.fn());
 
 function pushDbResult(...results: DbResult[]) {
@@ -91,6 +92,11 @@ vi.mock("@/lib/auth", () => ({
 	),
 }));
 
+vi.mock("@/lib/agent-ownership", () => ({
+	canManageAgent: mockCanManageAgent,
+	resolveAgentOwner: mockResolveAgentOwner,
+}));
+
 vi.mock("@/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
@@ -100,10 +106,6 @@ vi.mock("@/lib/validators", () => ({
 			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
 		}
 	},
-}));
-
-vi.mock("@/lib/authorization", () => ({
-	requireOrgAdmin: mockRequireOrgAdmin,
 }));
 
 vi.mock("@/lib/billing", () => ({
@@ -118,10 +120,8 @@ vi.mock("@/db/schema", () => {
 	};
 	return {
 		user: makeTable("user", ["id", "name", "role"]),
-		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 		agentWebhookEndpoint: makeTable("agentWebhookEndpoint", [
 			"id",
-			"organizationId",
 			"yelloAgentUserId",
 			"url",
 			"deliveryMode",
@@ -135,7 +135,6 @@ vi.mock("@/db/schema", () => {
 		agentWebhookDeliveryAttempt: makeTable("agentWebhookDeliveryAttempt", [
 			"id",
 			"endpointId",
-			"organizationId",
 			"chatId",
 			"messageId",
 			"targetAgentUserId",
@@ -173,29 +172,26 @@ beforeEach(() => {
 	resetDb();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
 	currentAgentSession = null;
-	mockRequireOrgAdmin.mockResolvedValue({ id: "membership-1", role: "admin" });
+	mockCanManageAgent.mockResolvedValue(true);
 	mockAgentSessionHasCapability.mockReturnValue(true);
+	mockResolveAgentOwner.mockResolvedValue({
+		type: "organization",
+		organizationId: "owner-org-1",
+		name: "Owner Org",
+		slug: "owner-org",
+		logo: null,
+	});
 	mockHasWebhooks.mockResolvedValue(true);
 });
 
 describe("webhook endpoint registry", () => {
-	test("org admins can create agent endpoints and receive a one-time signing secret", async () => {
+	test("agent owners can create endpoints and receive a one-time signing secret", async () => {
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		pushDbResult(
-			[
-				{
-					memberId: "member-agent-1",
-					organizationId: "org-1",
-					userId: "agent-1",
-					memberRole: "agent",
-					userRole: "agent",
-					name: "Agent One",
-				},
-			],
+			[{ userId: "agent-1", userRole: "agent", name: "Agent One" }],
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-1",
 					url: "https://agent.example.com/yello",
 					deliveryMode: "webhook",
@@ -207,115 +203,91 @@ describe("webhook endpoint registry", () => {
 		);
 
 		const res = await jsonPost("/", {
-			memberId: "member-agent-1",
+			agentUserId: "agent-1",
 			url: "https://agent.example.com/yello",
 		});
 
 		expect(res.status).toBe(201);
+		expect(mockHasWebhooks).toHaveBeenCalledWith("owner-org-1");
 		const body = await res.json();
 		expect(body).toMatchObject({
 			id: "endpoint-1",
-			organizationId: "org-1",
 			yelloAgentUserId: "agent-1",
 			url: "https://agent.example.com/yello",
 			deliveryMode: "webhook",
 			status: "active",
 			revokedAt: null,
 		});
+		expect(body).not.toHaveProperty("organizationId");
 		expect(body.signingSecret).toEqual(expect.any(String));
 		expect(body.signingSecret.length).toBeGreaterThan(20);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(true);
 	});
 
-	test("returns 402 when the plan does not include webhooks", async () => {
-		mockHasWebhooks.mockResolvedValue(false);
-		pushDbResult([
-			{
-				memberId: "member-agent-1",
-				organizationId: "org-1",
-				userId: "agent-1",
-				memberRole: "agent",
-				userRole: "agent",
-				name: "Agent One",
-			},
-		]);
+	test("webhook billing gate uses personal owner customer ids", async () => {
+		mockResolveAgentOwner.mockResolvedValue({
+			type: "user",
+			userId: "owner-user-1",
+			name: "Owner",
+			username: "owner",
+			image: null,
+		});
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult(
+			[{ userId: "agent-1", userRole: "agent", name: "Agent One" }],
+			[
+				{
+					id: "endpoint-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt: createdAt,
+				},
+			],
+		);
 
 		const res = await jsonPost("/", {
-			memberId: "member-agent-1",
+			agentUserId: "agent-1",
+			url: "https://agent.example.com/yello",
+		});
+
+		expect(res.status).toBe(201);
+		expect(mockHasWebhooks).toHaveBeenCalledWith("owner-user-1");
+	});
+
+	test("returns 402 when the owner plan does not include webhooks", async () => {
+		mockHasWebhooks.mockResolvedValue(false);
+		pushDbResult([{ userId: "agent-1", userRole: "agent", name: "Agent One" }]);
+
+		const res = await jsonPost("/", {
+			agentUserId: "agent-1",
 			url: "https://agent.example.com/yello",
 		});
 
 		expect(res.status).toBe(402);
-		expect((await res.json()).error).toMatch(/Pro or Team plan/i);
+		expect((await res.json()).error).toMatch(/Standard or Org plan/i);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
 	test("rejects webhook endpoints that target internal hosts", async () => {
 		const res = await jsonPost("/", {
-			memberId: "member-agent-1",
+			agentUserId: "agent-1",
 			url: "http://127.0.0.1:8080/yello",
 		});
 
 		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Validation failed" });
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
-	test("list omits signing secrets", async () => {
-		const createdAt = new Date("2026-05-15T00:00:00.000Z");
-		pushDbResult([
-			{
-				id: "endpoint-1",
-				organizationId: "org-1",
-				yelloAgentUserId: "agent-1",
-				url: "https://agent.example.com/yello",
-				deliveryMode: "webhook",
-				status: "active",
-				createdAt,
-				updatedAt: createdAt,
-				revokedAt: null,
-			},
-		]);
-
-		const res = await app.request("/?organizationId=org-1");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toHaveLength(1);
-		expect(body[0].signingSecret).toBeUndefined();
-		expect(body[0]).toMatchObject({
-			id: "endpoint-1",
-			organizationId: "org-1",
-			yelloAgentUserId: "agent-1",
-			revokedAt: null,
-		});
-	});
-
-	test("agent runtimes use read grants to list their own endpoints", async () => {
-		mockRequireOrgAdmin.mockResolvedValue(null);
-		currentUser = {
-			id: "agent-1",
-			name: "Agent One",
-			email: "agent1@example.com",
-			role: "agent",
-		};
-		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
+	test("list by agent user id omits signing secrets", async () => {
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		pushDbResult(
-			[
-				{
-					memberId: "member-agent-1",
-					organizationId: "org-1",
-					userId: "agent-1",
-					memberRole: "agent",
-					userRole: "agent",
-					name: "Agent One",
-				},
-			],
+			[{ userId: "agent-1", userRole: "agent", name: "Agent One" }],
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-1",
 					url: "https://agent.example.com/yello",
 					deliveryMode: "webhook",
@@ -327,20 +299,22 @@ describe("webhook endpoint registry", () => {
 			],
 		);
 
-		const res = await app.request("/?memberId=member-agent-1");
+		const res = await app.request("/?agentUserId=agent-1");
 
 		expect(res.status).toBe(200);
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:read", {
-			organizationId: "org-1",
-			scope: "self",
-			agentUserId: "agent-1",
-			targetUserId: "agent-1",
-			isSelf: true,
+		const body = await res.json();
+		expect(body).toHaveLength(1);
+		expect(body[0].signingSecret).toBeUndefined();
+		expect(body[0]).toMatchObject({
+			id: "endpoint-1",
+			yelloAgentUserId: "agent-1",
+			revokedAt: null,
 		});
+		expect(body[0]).not.toHaveProperty("organizationId");
 	});
 
-	test("agent runtimes need self profile capability to create their own endpoint", async () => {
-		mockRequireOrgAdmin.mockResolvedValue(null);
+	test("agent runtimes use read grants to list their own endpoints", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
 		currentUser = {
 			id: "agent-1",
 			name: "Agent One",
@@ -350,20 +324,47 @@ describe("webhook endpoint registry", () => {
 		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		pushDbResult(
-			[
-				{
-					memberId: "member-agent-1",
-					organizationId: "org-1",
-					userId: "agent-1",
-					memberRole: "agent",
-					userRole: "agent",
-					name: "Agent One",
-				},
-			],
+			[{ userId: "agent-1", userRole: "agent", name: "Agent One" }],
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
+					yelloAgentUserId: "agent-1",
+					url: "https://agent.example.com/yello",
+					deliveryMode: "webhook",
+					status: "active",
+					createdAt,
+					updatedAt: createdAt,
+					revokedAt: null,
+				},
+			],
+		);
+
+		const res = await app.request("/?agentUserId=agent-1");
+
+		expect(res.status).toBe(200);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:read", {
+			scope: "self",
+			agentUserId: "agent-1",
+			targetUserId: "agent-1",
+			isSelf: true,
+		});
+	});
+
+	test("agent runtimes need self profile capability to create their own endpoint", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
+		currentUser = {
+			id: "agent-1",
+			name: "Agent One",
+			email: "agent1@example.com",
+			role: "agent",
+		};
+		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
+		const createdAt = new Date("2026-05-15T00:00:00.000Z");
+		pushDbResult(
+			[{ userId: "agent-1", userRole: "agent", name: "Agent One" }],
+			[
+				{
+					id: "endpoint-1",
 					yelloAgentUserId: "agent-1",
 					url: "https://agent.example.com/yello",
 					deliveryMode: "webhook",
@@ -375,13 +376,12 @@ describe("webhook endpoint registry", () => {
 		);
 
 		const res = await jsonPost("/", {
-			memberId: "member-agent-1",
+			agentUserId: "agent-1",
 			url: "https://agent.example.com/yello",
 		});
 
 		expect(res.status).toBe(201);
 		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:update", {
-			organizationId: "org-1",
 			scope: "self",
 			agentUserId: "agent-1",
 			targetUserId: "agent-1",
@@ -390,7 +390,7 @@ describe("webhook endpoint registry", () => {
 	});
 
 	test("agent runtimes cannot create endpoints for other agents", async () => {
-		mockRequireOrgAdmin.mockResolvedValue(null);
+		mockCanManageAgent.mockResolvedValue(false);
 		currentUser = {
 			id: "agent-1",
 			name: "Agent One",
@@ -398,19 +398,10 @@ describe("webhook endpoint registry", () => {
 			role: "agent",
 		};
 		currentAgentSession = { id: "agent-session-1", userId: "agent-1" };
-		pushDbResult([
-			{
-				memberId: "member-agent-2",
-				organizationId: "org-1",
-				userId: "agent-2",
-				memberRole: "agent",
-				userRole: "agent",
-				name: "Agent Two",
-			},
-		]);
+		pushDbResult([{ userId: "agent-2", userRole: "agent", name: "Agent Two" }]);
 
 		const res = await jsonPost("/", {
-			memberId: "member-agent-2",
+			agentUserId: "agent-2",
 			url: "https://agent-two.example.com/yello",
 		});
 
@@ -425,16 +416,13 @@ describe("webhook endpoint registry", () => {
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-1",
 					status: "active",
 				},
 			],
-			[{ userId: "agent-1", organizationId: "org-1" }],
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-1",
 					url: "https://agent.example.com/yello-v2",
 					deliveryMode: "webhook",
@@ -462,6 +450,7 @@ describe("webhook endpoint registry", () => {
 			revokedAt: null,
 		});
 		expect(body.signingSecret).toBeUndefined();
+		expect(body).not.toHaveProperty("organizationId");
 		expect(dbOps.some((op) => op.method === "update")).toBe(true);
 	});
 
@@ -472,15 +461,12 @@ describe("webhook endpoint registry", () => {
 			[
 				{
 					id: "endpoint-1",
-					organizationId: "org-1",
 					yelloAgentUserId: "agent-1",
 				},
 			],
-			[{ userId: "agent-1", organizationId: "org-1" }],
 			[
 				{
 					id: "delivery-1",
-					organizationId: "org-1",
 					chatId: "chat-1",
 					messageId: "message-1",
 					targetAgentUserId: "agent-1",
@@ -503,7 +489,6 @@ describe("webhook endpoint registry", () => {
 		expect(body).toEqual([
 			{
 				id: "delivery-1",
-				organizationId: "org-1",
 				chatId: "chat-1",
 				messageId: "message-1",
 				targetAgentUserId: "agent-1",
@@ -519,20 +504,17 @@ describe("webhook endpoint registry", () => {
 		]);
 		expect(body[0].payload).toBeUndefined();
 		expect(body[0].signingSecret).toBeUndefined();
+		expect(body[0]).not.toHaveProperty("organizationId");
 	});
 
 	test("rotating an active endpoint returns only the new secret and timestamp", async () => {
-		pushDbResult(
-			[
-				{
-					id: "endpoint-1",
-					organizationId: "org-1",
-					yelloAgentUserId: "agent-1",
-					status: "active",
-				},
-			],
-			[{ userId: "agent-1", organizationId: "org-1" }],
-		);
+		pushDbResult([
+			{
+				id: "endpoint-1",
+				yelloAgentUserId: "agent-1",
+				status: "active",
+			},
+		]);
 
 		const res = await jsonPost("/endpoint-1/rotate-secret");
 
@@ -547,17 +529,13 @@ describe("webhook endpoint registry", () => {
 	});
 
 	test("revoking an active endpoint records revokedAt", async () => {
-		pushDbResult(
-			[
-				{
-					id: "endpoint-1",
-					organizationId: "org-1",
-					yelloAgentUserId: "agent-1",
-					status: "active",
-				},
-			],
-			[{ userId: "agent-1", organizationId: "org-1" }],
-		);
+		pushDbResult([
+			{
+				id: "endpoint-1",
+				yelloAgentUserId: "agent-1",
+				status: "active",
+			},
+		]);
 
 		const res = await app.request("/endpoint-1", { method: "DELETE" });
 

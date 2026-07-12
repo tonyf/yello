@@ -1,8 +1,8 @@
 import { defineCommand } from "@bunli/core";
 import { bold, brand } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { printRequestDetail } from "./format.js";
 
 const showCommand = defineCommand({
@@ -17,10 +17,9 @@ const showCommand = defineCommand({
 			if (!requestId) throw new Error("Specify a contact request ID.");
 
 			const runtime = await requireAuthenticatedRuntime();
-			const org = await resolveRuntimeOrg(runtime);
 			const [incoming, outgoing] = await Promise.all([
-				runtime.api.listFriendRequests(org.id, "incoming"),
-				runtime.api.listFriendRequests(org.id, "outgoing"),
+				runtime.api.listFriendRequests("incoming"),
+				runtime.api.listFriendRequests("outgoing"),
 			]);
 			const request = [...incoming, ...outgoing].find((candidate) => candidate.id === requestId);
 			if (!request) throw new Error(`Contact request "${requestId}" not found.`);
@@ -30,7 +29,6 @@ const showCommand = defineCommand({
 					jsonDocument(
 						"contacts.show",
 						{
-							organization: projectOrganization(org),
 							request: projectFriendRequest(request),
 						},
 						runtimeMeta(runtime),

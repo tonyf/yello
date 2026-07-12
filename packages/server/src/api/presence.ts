@@ -3,15 +3,15 @@ import { and, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { listManagedAgentUserIds } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import {
+	canAccessChat,
 	capabilityError,
 	getAgentChatCommunicationScope,
 	getChatDetail,
-	getOrgMembership,
 	isChatParticipant,
-	isOrgInspector,
 } from "@/lib/chats";
 import { logger, serializeError } from "@/lib/logger";
 import {
@@ -219,18 +219,16 @@ async function authorizePresenceRequest(
 	// runtime grants constrained to { scope: "self" } must authorize them.
 	const isSelf = userIds.every((userId) => userId === caller.id);
 	let chat: Awaited<ReturnType<typeof getChatDetail>> | null = null;
-	let communicationScope: "organization" | "contacts" | undefined;
+	let communicationScope: "internal" | "contacts" | undefined;
 
 	if (input.chatId) {
 		chat = await getChatDetail(input.chatId);
 		if (!chat) return { ok: false, status: 404, error: "Chat not found" };
 		communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		const membership = await getOrgMembership(caller.id, chat.organizationId);
-		const canInspectOrg = membership ? isOrgInspector(membership.role) : false;
 		if (input.capability === "presence:write" && !isChatParticipant(chat, caller.id)) {
 			return { ok: false, status: 403, error: "Only chat participants can publish presence for this chat" };
 		}
-		if (!canInspectOrg && !isChatParticipant(chat, caller.id)) {
+		if (!(await canAccessChat(caller, chat, { agentSession }))) {
 			return { ok: false, status: 403, error: "You do not have permission to view this chat" };
 		}
 	}
@@ -238,14 +236,12 @@ async function authorizePresenceRequest(
 	if (
 		agentSession &&
 		!agentSessionHasCapability(agentSession, input.capability, {
-			organizationId: chat?.organizationId,
-			scope: chat ? "organization" : undefined,
+			scope: isSelf ? "self" : chat ? "owner" : undefined,
 			communicationScope,
 			isSelf,
 		}) &&
 		!agentSessionHasCapability(agentSession, "chats:presence", {
-			organizationId: chat?.organizationId,
-			scope: chat ? "organization" : undefined,
+			scope: isSelf ? "self" : chat ? "owner" : undefined,
 			communicationScope,
 			isSelf,
 		})
@@ -281,24 +277,9 @@ async function getVisiblePresenceUserIds(input: {
 	const candidates = input.userIds.filter((userId) => !visible.has(userId));
 	if (candidates.length === 0) return visible;
 
-	const memberships = await db
-		.select({
-			userId: schema.member.userId,
-			organizationId: schema.member.organizationId,
-			role: schema.member.role,
-		})
-		.from(schema.member)
-		.where(or(eq(schema.member.userId, input.callerId), inArray(schema.member.userId, candidates)));
-
-	const callerAdminOrgIds = new Set(
-		memberships
-			.filter((membership) => membership.userId === input.callerId && isOrgInspector(membership.role))
-			.map((membership) => membership.organizationId),
-	);
-	for (const membership of memberships) {
-		if (membership.userId !== input.callerId && callerAdminOrgIds.has(membership.organizationId)) {
-			visible.add(membership.userId);
-		}
+	const managedAgentUserIds = new Set(await listManagedAgentUserIds(input.callerId));
+	for (const userId of candidates) {
+		if (managedAgentUserIds.has(userId)) visible.add(userId);
 	}
 	const withoutAdminVisibility = candidates.filter((userId) => !visible.has(userId));
 	if (withoutAdminVisibility.length === 0) return visible;

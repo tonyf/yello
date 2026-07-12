@@ -132,7 +132,6 @@ const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persis
 
 const sendContext = {
 	chatId: "chat-1",
-	organizationId: "org-1",
 	agentUserId: "agent-1",
 	contactUserId: "agent-2",
 	requestedByUserId: "agent-1",

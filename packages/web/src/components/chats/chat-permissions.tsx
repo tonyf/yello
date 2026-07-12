@@ -20,7 +20,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { authClient } from "@/lib/auth-client";
 import {
 	useAgents,
 	useApprovePermissionRequest,
@@ -67,25 +66,23 @@ export function useChatPermissionsController({
 	chat: Chat | undefined;
 	currentUserId: string | null;
 }) {
-	const orgId = chat?.organizationId;
-	const { data: activeOrg } = authClient.useActiveOrganization();
-	const { data: agents = [] } = useAgents(orgId);
+	const { data: agents = [] } = useAgents({
+		enabled: !!currentUserId,
+		viewerId: currentUserId ?? undefined,
+	});
 	const [open, setOpen] = useState(false);
 	const [senderUserId, setSenderUserId] = useState<string | null>(null);
 
-	const isAdmin = useMemo(() => {
-		const member = activeOrg?.members?.find((m) => m.userId === currentUserId);
-		return member?.role === "owner" || member?.role === "admin";
-	}, [activeOrg, currentUserId]);
-
-	// Senders the current user can manage: their own identity plus any agent owned by their org that
-	// participates in this chat. Never the external participant (the endpoint would 403).
+	// Senders the current user can manage: their own identity plus any managed agent that participates
+	// in this chat. Never the external participant (the endpoint would 403).
 	const candidates = useMemo(() => {
 		if (!chat) return [];
 		const owned = new Set<string>(agents.map((a) => a.userId));
 		if (currentUserId) owned.add(currentUserId);
 		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
 	}, [chat, agents, currentUserId]);
+	const isAdmin =
+		!!senderUserId && senderUserId !== currentUserId && agents.some((agent) => agent.userId === senderUserId);
 
 	useEffect(() => {
 		if (candidates.length === 0) {

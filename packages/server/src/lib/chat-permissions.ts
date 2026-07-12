@@ -178,7 +178,6 @@ export class PermissionDeniedError extends Error {
 
 export type SendContext = {
 	chatId: string;
-	organizationId: string;
 	agentUserId: string;
 	contactUserId: string;
 	requestedByUserId: string;
@@ -485,7 +484,6 @@ export async function resolvePiiShareDecision(input: {
 				.insert(schema.chatPermissionRequest)
 				.values({
 					id,
-					organizationId: input.sendContext.organizationId,
 					chatId: input.sendContext.chatId,
 					agentUserId: input.sendContext.agentUserId,
 					contactUserId: input.sendContext.contactUserId,
@@ -544,7 +542,6 @@ export async function resolvePiiShareDecision(input: {
 		}
 		if (pending.length > 0) {
 			notifyPiiShareRequested({
-				organizationId: input.sendContext.organizationId,
 				chatId: input.sendContext.chatId,
 				agentUserId: input.sendContext.agentUserId,
 				contactUserId: input.sendContext.contactUserId,

@@ -4,9 +4,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { canManageAgent, getOwnerHandle, listManagedAgentUserIds, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
+import { requireHumanSession } from "@/lib/human-session";
 import { validationHook } from "@/lib/validators";
 import { ApproveDeviceAuthBody, DenyDeviceAuthBody, DeviceAuthOptionsQuery } from "@/schemas/device-auth";
 
@@ -36,7 +36,7 @@ async function getPendingDeviceCode(userCode: string) {
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+	.use("*", requireHumanSession)
 
 	.get("/options", sValidator("query", DeviceAuthOptionsQuery, validationHook), async (c) => {
 		const user = c.get("user");
@@ -46,38 +46,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: pending.error }, pending.status);
 		}
 
-		const adminMemberships = await db
-			.select({
-				organizationId: schema.member.organizationId,
-				organizationName: schema.organization.name,
-				organizationSlug: schema.organization.slug,
-			})
-			.from(schema.member)
-			.innerJoin(schema.organization, eq(schema.organization.id, schema.member.organizationId))
-			.where(and(eq(schema.member.userId, user.id), inArray(schema.member.role, ["owner", "admin"])));
-
-		const orgIds = adminMemberships.map((membership) => membership.organizationId);
-		const orgs = new Map(adminMemberships.map((membership) => [membership.organizationId, membership]));
+		const manageableAgentIds = await listManagedAgentUserIds(user.id);
 		const agents =
-			orgIds.length > 0
+			manageableAgentIds.length > 0
 				? await db
 						.select({
-							memberId: schema.member.id,
-							userId: schema.member.userId,
+							userId: schema.user.id,
 							name: schema.user.name,
 							username: schema.user.username,
-							organizationId: schema.member.organizationId,
 						})
-						.from(schema.member)
-						.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-						.where(
-							and(
-								inArray(schema.member.organizationId, orgIds),
-								eq(schema.member.role, "agent"),
-								eq(schema.user.role, "agent"),
-							),
-						)
+						.from(schema.user)
+						.where(and(inArray(schema.user.id, manageableAgentIds), eq(schema.user.role, "agent")))
 				: [];
+		const owners = await resolveAgentOwnersMap(agents.map((agent) => agent.userId));
 
 		return c.json({
 			request: {
@@ -93,8 +74,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			},
 			manageableAgents: agents.map((agent) => ({
 				...agent,
-				organizationName: orgs.get(agent.organizationId)?.organizationName ?? "",
-				organizationSlug: orgs.get(agent.organizationId)?.organizationSlug ?? null,
+				owner: owners[agent.userId] ?? null,
+				ownerHandle: owners[agent.userId] ? getOwnerHandle(owners[agent.userId]) : null,
 			})),
 		});
 	})
@@ -109,25 +90,21 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		let targetUserId = user.id;
 		if (body.scope.type === "agent") {
-			const [agentMember] = await db
+			const [agentUser] = await db
 				.select({
-					userId: schema.member.userId,
-					organizationId: schema.member.organizationId,
-					memberRole: schema.member.role,
 					userRole: schema.user.role,
 				})
-				.from(schema.member)
-				.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-				.where(and(eq(schema.member.userId, body.scope.userId), eq(schema.member.role, "agent")))
+				.from(schema.user)
+				.where(eq(schema.user.id, body.scope.userId))
 				.limit(1);
 
-			if (!agentMember || agentMember.userRole !== "agent") {
+			if (!agentUser || agentUser.userRole !== "agent") {
 				return c.json({ error: "Selected identity is not an agent" }, 400);
 			}
-			if (!(await requireOrgAdmin(user.id, agentMember.organizationId))) {
+			if (!(await canManageAgent(user.id, body.scope.userId))) {
 				return c.json({ error: "Only the agent's owner can approve logging in as this agent" }, 403);
 			}
-			targetUserId = agentMember.userId;
+			targetUserId = body.scope.userId;
 		}
 
 		await db

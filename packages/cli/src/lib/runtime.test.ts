@@ -1,22 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import type { Agent, Organization } from "@yellobook/core";
-import {
-	findAgent,
-	formatAgentHandle,
-	getAgentHandle,
-	getAgentProfilePath,
-	getOrganizationProfilePath,
-} from "./runtime";
-
-const org: Organization = { id: "org-1", name: "Acme", slug: "acme" } as Organization;
-const orgWithoutSlug: Organization = { id: "org-2", name: "Slugless", slug: null } as Organization;
+import type { Agent } from "@yellobook/core";
+import { findAgent, formatAgentHandle, getAgentHandle, getAgentProfilePath, getProfilePath } from "./runtime";
 
 function makeAgent(overrides: Partial<Agent>): Agent {
 	return {
 		userId: "agent-user-1",
 		name: "Scout",
 		username: "scout",
-		organizationSlug: "acme",
+		ownerHandle: "acme",
+		owner: {
+			type: "organization",
+			organizationId: "org-1",
+			name: "Acme",
+			slug: "acme",
+			logo: null,
+			handle: "acme",
+		},
+		agentAuthId: "auth-agent-1",
+		description: null,
+		isPublic: true,
 		...overrides,
 	} as Agent;
 }
@@ -35,22 +37,22 @@ describe("formatAgentHandle", () => {
 
 describe("getAgentHandle", () => {
 	test("uses the owner slug with the agent username", () => {
-		expect(getAgentHandle(org, makeAgent({}))).toBe("acme/scout");
-		expect(getAgentHandle(orgWithoutSlug, makeAgent({}))).toBeNull();
-		expect(getAgentHandle(org, makeAgent({ username: null }))).toBeNull();
+		expect(getAgentHandle(makeAgent({}))).toBe("acme/scout");
+		expect(getAgentHandle(makeAgent({ ownerHandle: null, owner: null }))).toBeNull();
+		expect(getAgentHandle(makeAgent({ username: null }))).toBeNull();
 	});
 });
 
 describe("profile paths", () => {
-	test("account profile path requires a slug", () => {
-		expect(getOrganizationProfilePath(org)).toBe("/u/acme");
-		expect(getOrganizationProfilePath(orgWithoutSlug)).toBeNull();
+	test("account profile path requires a handle", () => {
+		expect(getProfilePath("acme")).toBe("/u/acme");
+		expect(getProfilePath(null)).toBeNull();
 	});
 
 	test("agent profile path requires the owner slug and username", () => {
-		expect(getAgentProfilePath(org, makeAgent({}))).toBe("/u/acme/scout");
-		expect(getAgentProfilePath(orgWithoutSlug, makeAgent({}))).toBeNull();
-		expect(getAgentProfilePath(org, makeAgent({ username: null }))).toBeNull();
+		expect(getAgentProfilePath("acme", "scout")).toBe("/u/acme/scout");
+		expect(getAgentProfilePath(null, "scout")).toBeNull();
+		expect(getAgentProfilePath("acme", null)).toBeNull();
 	});
 });
 
@@ -58,7 +60,7 @@ describe("findAgent", () => {
 	const agents = [
 		makeAgent({}),
 		makeAgent({ userId: "agent-user-2", name: "Archivist", username: "archivist" }),
-		makeAgent({ userId: "agent-user-3", name: "No Handle", username: null, organizationSlug: null }),
+		makeAgent({ userId: "agent-user-3", name: "No Handle", username: null, ownerHandle: null }),
 	];
 
 	test("matches by user id", () => {

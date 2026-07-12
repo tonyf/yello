@@ -1,8 +1,10 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { buildAuthRequestHeaders } from "@/lib/agent-runtime-helpers";
 import { auth, YELLO_AGENT_CAPABILITY_SET } from "@/lib/auth";
+
+export { normalizeRuntimeUserCode, verifyRuntimeUserCode } from "@/lib/agent-runtime-helpers";
 
 function authUrl(path: string, sourceHeaders?: Headers, sourceUrl?: string) {
 	const host = sourceHeaders?.get("x-forwarded-host") ?? sourceHeaders?.get("host");
@@ -50,7 +52,7 @@ function parseCapabilities(value: string | null | undefined) {
 		.filter(Boolean);
 }
 
-export async function getPendingRuntime(authAgentId: string) {
+export async function getRuntimeApproval(authAgentId: string, approvalRequestId?: string) {
 	const [runtime] = await db
 		.select({
 			authAgentId: schema.agent.id,
@@ -73,6 +75,7 @@ export async function getPendingRuntime(authAgentId: string) {
 			id: schema.approvalRequest.id,
 			status: schema.approvalRequest.status,
 			capabilities: schema.approvalRequest.capabilities,
+			userCodeHash: schema.approvalRequest.userCodeHash,
 			expiresAt: schema.approvalRequest.expiresAt,
 		})
 		.from(schema.approvalRequest)
@@ -80,12 +83,14 @@ export async function getPendingRuntime(authAgentId: string) {
 			and(
 				eq(schema.approvalRequest.agentId, authAgentId),
 				eq(schema.approvalRequest.method, "device_authorization"),
-				eq(schema.approvalRequest.status, "pending"),
+				approvalRequestId
+					? eq(schema.approvalRequest.id, approvalRequestId)
+					: eq(schema.approvalRequest.status, "pending"),
 			),
 		)
 		.limit(1);
 
-	if (!approval || approval.expiresAt < new Date()) return null;
+	if (!approval) return null;
 
 	const grants = await db
 		.select({
@@ -98,21 +103,28 @@ export async function getPendingRuntime(authAgentId: string) {
 		.from(schema.agentCapabilityGrant)
 		.where(eq(schema.agentCapabilityGrant.agentId, authAgentId));
 
-	const requested = new Set([...parseCapabilities(approval.capabilities), ...grants.map((grant) => grant.capability)]);
+	const requested = new Set(
+		[...parseCapabilities(approval.capabilities), ...grants.map((grant) => grant.capability)].filter((capability) =>
+			YELLO_AGENT_CAPABILITY_SET.has(capability),
+		),
+	);
 
 	return {
 		runtime,
 		approvalId: approval.id,
-		capabilities: grants.filter((grant) => requested.has(grant.capability)),
+		approvalStatus: approval.status,
+		approvalExpiresAt: approval.expiresAt,
+		userCodeHash: approval.userCodeHash,
+		capabilities: grants.filter(
+			(grant) => YELLO_AGENT_CAPABILITY_SET.has(grant.capability) && requested.has(grant.capability),
+		),
 		requestedCapabilities: requested,
 	};
 }
 
-export async function getAdminOrganizationIds(userId: string) {
-	const rows = await db
-		.select({ organizationId: schema.member.organizationId })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, userId), inArray(schema.member.role, ["owner", "admin"])));
-
-	return rows.map((row) => row.organizationId);
+export async function getPendingRuntime(authAgentId: string) {
+	const approval = await getRuntimeApproval(authAgentId);
+	return !approval || approval.approvalStatus !== "pending" || approval.approvalExpiresAt < new Date()
+		? null
+		: approval;
 }

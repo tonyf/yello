@@ -1,4 +1,4 @@
-import { type Agent, createApiClient, type Organization, type Session } from "@yellobook/core";
+import { type Agent, createApiClient, type Session } from "@yellobook/core";
 import { useMemo, useState } from "react";
 import { ApiProvider } from "./hooks/use-api";
 import { AuthProvider, type AuthState } from "./hooks/use-auth";
@@ -13,12 +13,11 @@ export function App() {
 	const api = useMemo(() => createApiClient(SERVER_URL), []);
 	const [view, setView] = useState<AppView>({ name: "splash" });
 	const [session, setSession] = useState<Session | null>(null);
-	const [org, setOrg] = useState<Organization | null>(null);
 	const [actingAsAgent, setActingAsAgent] = useState<Agent | null>(null);
 
 	const authState: AuthState = useMemo(
-		() => ({ session, org, setSession, setOrg, actingAsAgent, setActingAsAgent }),
-		[session, org, actingAsAgent],
+		() => ({ session, setSession, actingAsAgent, setActingAsAgent }),
+		[session, actingAsAgent],
 	);
 
 	function renderView() {

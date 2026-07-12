@@ -1,9 +1,9 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, projectOrganization, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { ACTIVE_REQUEST_STATUSES, printRequestSummary } from "./format.js";
 
 const listCommand = defineCommand({
@@ -27,7 +27,6 @@ const listCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const org = await resolveRuntimeOrg(runtime);
 			const directions =
 				flags.incoming && !flags.outgoing
 					? (["incoming"] as const)
@@ -35,7 +34,7 @@ const listCommand = defineCommand({
 						? (["outgoing"] as const)
 						: (["incoming", "outgoing"] as const);
 			const requests = (
-				await Promise.all(directions.map((direction) => runtime.api.listFriendRequests(org.id, direction)))
+				await Promise.all(directions.map((direction) => runtime.api.listFriendRequests(direction)))
 			).flat();
 			const visible = flags.all
 				? requests
@@ -46,7 +45,6 @@ const listCommand = defineCommand({
 					jsonDocument(
 						"contacts.list",
 						{
-							organization: projectOrganization(org),
 							directions: [...directions],
 							includeClosed: flags.all,
 							requests: visible.map(projectFriendRequest),

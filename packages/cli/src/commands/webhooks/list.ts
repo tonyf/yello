@@ -3,7 +3,7 @@ import { z } from "zod";
 import { bold, brand, dim } from "../../lib/format.js";
 import { jsonDocument, projectAgent, projectWebhookEndpoint, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { findAgent, requireAuthenticatedRuntime, resolveRuntimeOrg } from "../../lib/runtime.js";
+import { findAgent, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { formatDate } from "./format.js";
 
 const listCommand = defineCommand({
@@ -18,20 +18,19 @@ const listCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const org = await resolveRuntimeOrg(runtime);
-			const agents = await runtime.api.listAgents(org.id);
+			const agents = await runtime.api.listAgents();
 			const agent = findAgent(agents, flags.agent);
 			if (!agent) throw new Error(`Agent "${flags.agent}" not found.`);
 
-			const endpoints = await runtime.api.listWebhookEndpoints({ memberId: agent.memberId });
+			const endpoints = await runtime.api.listWebhookEndpoints({ agentUserId: agent.userId });
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"webhooks.list",
 						{
-							agent: projectAgent(agent, org),
-							endpoints: endpoints.map((endpoint) => projectWebhookEndpoint(endpoint, agent, org)),
+							agent: projectAgent(agent),
+							endpoints: endpoints.map((endpoint) => projectWebhookEndpoint(endpoint, agent)),
 						},
 						runtimeMeta(runtime),
 					),

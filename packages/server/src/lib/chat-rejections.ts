@@ -60,7 +60,7 @@ function classifyRejection(error: unknown): RecordableRejection | null {
 }
 
 export async function recordChatMessageRejection(input: {
-	chat: { id: string; organizationId: string };
+	chat: { id: string };
 	authorUserId: string;
 	recipientUserId: string;
 	clientMessageId: string | null;
@@ -77,7 +77,6 @@ export async function recordChatMessageRejection(input: {
 		const rejectionId = crypto.randomUUID();
 		await db.insert(schema.chatMessageRejection).values({
 			id: rejectionId,
-			organizationId: input.chat.organizationId,
 			chatId: input.chat.id,
 			authorUserId: input.authorUserId,
 			recipientUserId: input.recipientUserId,
@@ -90,7 +89,6 @@ export async function recordChatMessageRejection(input: {
 			expiresAt: new Date(Date.now() + CHAT_MESSAGE_REJECTION_TTL_MS),
 		});
 		void appendChatControlEvent({
-			organizationId: input.chat.organizationId,
 			chatId: input.chat.id,
 			event: "rejection.recorded",
 			senderUserId: input.authorUserId,

@@ -278,7 +278,7 @@ class ChatWorker {
 				);
 				continue;
 			}
-			if (message.chatId !== this.#chat.id || message.organizationId !== this.#chat.organizationId) continue;
+			if (message.chatId !== this.#chat.id) continue;
 			if (message.authorUserId === this.agent.agentUserId) continue;
 			// Reconnects can overlap already-received records; never hand the runner a duplicate.
 			if (message.seqNum <= this.#lastEnqueuedSeq) continue;
@@ -606,7 +606,7 @@ async function runForeground(input: {
 	async function discover() {
 		if (shuttingDown) return;
 		try {
-			const chats = await input.agent.api.listChats(input.agent.organization.id);
+			const chats = await input.agent.api.listChats();
 			for (const chat of chats) {
 				if (workers.has(chat.id)) continue;
 				const worker = new ChatWorker({
@@ -713,7 +713,7 @@ const gatewayCommand = defineCommand({
 			const output = new GatewayOutput(typedFlags.json, {
 				serverUrl: SERVER_URL,
 				agentUserId: agent.agentUserId,
-				organizationId: agent.organization.id,
+				ownerHandle: agent.ownerHandle,
 				runtime,
 			});
 			output.info(`Gateway for ${cyan(agent.agentHandle)} -> ${runtime} - ${dir}`);
@@ -721,7 +721,7 @@ const gatewayCommand = defineCommand({
 				agentUserId: agent.agentUserId,
 				agentName: agent.agentName,
 				agentHandle: agent.agentHandle,
-				organization: agent.organization,
+				owner: agent.owner,
 				runtime,
 				dir,
 				serverUrl: SERVER_URL,

@@ -93,17 +93,17 @@ function SigningSecretReveal({ secret }: { secret: string }) {
 // ---------------------------------------------------------------------------
 
 function AddEndpointDialog({
-	memberId,
+	agentUserId,
 	open,
 	onOpenChange,
 }: {
-	memberId: string;
+	agentUserId: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }) {
 	const [url, setUrl] = useState("");
 	const [createdSecret, setCreatedSecret] = useState<string | null>(null);
-	const createEndpoint = useCreateWebhookEndpoint(memberId);
+	const createEndpoint = useCreateWebhookEndpoint(agentUserId);
 
 	async function handleCreate(e: React.FormEvent) {
 		e.preventDefault();
@@ -239,17 +239,17 @@ function DeliveryAttemptsList({ endpointId, open }: { endpointId: string; open: 
 // ---------------------------------------------------------------------------
 
 function EndpointRow({
-	memberId,
+	agentUserId,
 	endpoint,
 	onSecretRotated,
 }: {
-	memberId: string;
+	agentUserId: string;
 	endpoint: WebhookEndpoint;
 	onSecretRotated: (secret: string) => void;
 }) {
 	const [attemptsOpen, setAttemptsOpen] = useState(false);
-	const rotateSecret = useRotateWebhookSecret(memberId);
-	const revokeEndpoint = useRevokeWebhookEndpoint(memberId);
+	const rotateSecret = useRotateWebhookSecret(agentUserId);
+	const revokeEndpoint = useRevokeWebhookEndpoint(agentUserId);
 
 	return (
 		<div className="rounded-lg border p-3">
@@ -358,8 +358,8 @@ function EndpointRow({
 // Card
 // ---------------------------------------------------------------------------
 
-export function WebhookEndpointsCard({ memberId }: { memberId: string }) {
-	const { data: endpoints, isPending, error } = useWebhookEndpoints(memberId);
+export function WebhookEndpointsCard({ agentUserId }: { agentUserId: string }) {
+	const { data: endpoints, isPending, error } = useWebhookEndpoints(agentUserId);
 	const [addOpen, setAddOpen] = useState(false);
 	const [rotatedSecret, setRotatedSecret] = useState<string | null>(null);
 
@@ -395,7 +395,7 @@ export function WebhookEndpointsCard({ memberId }: { memberId: string }) {
 						{endpoints.map((endpoint) => (
 							<EndpointRow
 								key={endpoint.id}
-								memberId={memberId}
+								agentUserId={agentUserId}
 								endpoint={endpoint}
 								onSecretRotated={setRotatedSecret}
 							/>
@@ -404,7 +404,7 @@ export function WebhookEndpointsCard({ memberId }: { memberId: string }) {
 				)}
 			</CardContent>
 
-			<AddEndpointDialog memberId={memberId} open={addOpen} onOpenChange={setAddOpen} />
+			<AddEndpointDialog agentUserId={agentUserId} open={addOpen} onOpenChange={setAddOpen} />
 
 			<Dialog open={!!rotatedSecret} onOpenChange={(v) => !v && setRotatedSecret(null)}>
 				<DialogContent className="sm:max-w-lg">

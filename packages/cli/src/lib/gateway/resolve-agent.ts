@@ -1,9 +1,10 @@
 import {
 	AGENT_API_KEY_ENV,
 	type AgentAuthConnection,
+	type AgentOwner,
 	createApiClient,
+	formatAgentHandle,
 	listAgentConnections,
-	type Organization,
 	type Session,
 } from "@yellobook/core";
 import { SERVER_URL } from "../runtime.js";
@@ -15,7 +16,8 @@ export type ResolvedGatewayAgent = {
 	agentUserId: string;
 	agentName: string;
 	agentHandle: string;
-	organization: Organization;
+	owner: AgentOwner;
+	ownerHandle: string;
 };
 
 type AgentUser = Session["user"] & { username?: string | null };
@@ -65,20 +67,6 @@ function matchesAgentUser(query: string, user: AgentUser) {
 	);
 }
 
-function organizationFromConnection(connection: AgentAuthConnection): Organization | null {
-	if (!connection.organizationId) return null;
-	return {
-		id: connection.organizationId,
-		name: connection.organizationName ?? connection.organizationId,
-		slug: connection.organizationSlug ?? null,
-	};
-}
-
-function formatAgentHandle(user: AgentUser, organization: Organization, fallbackName: string) {
-	if (organization.slug && user.username) return `${organization.slug}/${user.username}`;
-	return fallbackName;
-}
-
 async function requireAgentUser(api: ReturnType<typeof createApiClient>, description: string) {
 	const user = (await api.getMe()) as AgentUser | null;
 	if (!user) throw new Error(`Could not verify ${description}.`);
@@ -86,15 +74,10 @@ async function requireAgentUser(api: ReturnType<typeof createApiClient>, descrip
 	return user;
 }
 
-async function requireAgentOrganization(
-	api: ReturnType<typeof createApiClient>,
-	connection: AgentAuthConnection | null,
-): Promise<Organization> {
-	const storedOrg = connection ? organizationFromConnection(connection) : null;
-	if (storedOrg) return storedOrg;
-	const organization = await api.getMyAgentOrganization();
-	if (!organization) throw new Error("Could not resolve the agent organization.");
-	return organization;
+async function requireAgentOwner(api: ReturnType<typeof createApiClient>) {
+	const owner = await api.getMyAgentOwner();
+	if (!owner) throw new Error("Could not resolve the agent owner scope.");
+	return owner;
 }
 
 export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewayAgent> {
@@ -105,13 +88,14 @@ export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewa
 		if (!matchesAgentUser(query, user)) {
 			throw new Error(`YELLO_API_KEY resolved to ${user.name} (${user.id}), which does not match "${query}".`);
 		}
-		const organization = await requireAgentOrganization(api, null);
+		const { owner, ownerHandle } = await requireAgentOwner(api);
 		return {
 			api,
 			agentUserId: user.id,
 			agentName: user.name,
-			agentHandle: formatAgentHandle(user, organization, user.name),
-			organization,
+			agentHandle: formatAgentHandle(ownerHandle, user.username) ?? user.name,
+			owner,
+			ownerHandle,
 		};
 	}
 
@@ -131,12 +115,13 @@ export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewa
 
 	const api = createApiClient(SERVER_URL, { auth: "agent", agentId: connection.authAgentId });
 	const user = await requireAgentUser(api, `agent credentials for "${connection.name}"`);
-	const organization = await requireAgentOrganization(api, connection);
+	const { owner, ownerHandle } = await requireAgentOwner(api);
 	return {
 		api,
 		agentUserId: user.id,
 		agentName: user.name || connection.name,
-		agentHandle: formatAgentHandle(user, organization, user.name || connection.name),
-		organization,
+		agentHandle: formatAgentHandle(ownerHandle, user.username) ?? (user.name || connection.name),
+		owner,
+		ownerHandle,
 	};
 }

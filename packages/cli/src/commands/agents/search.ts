@@ -7,9 +7,7 @@ import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: PublicAgentSearchResult) {
-	const username = agent.username
-		? cyan(formatAgentHandle(agent.organizationSlug, agent.username) ?? agent.username)
-		: "";
+	const username = agent.username ? cyan(formatAgentHandle(agent.ownerHandle, agent.username) ?? agent.username) : "";
 	const visibility = agent.isPublic ? dim(" · public") : dim(" · contact");
 	const desc = agent.description ? dim(` - ${agent.description}`) : "";
 	console.log(`  ${bold(agent.name)} ${username}${visibility}${desc}`);

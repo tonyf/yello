@@ -7,6 +7,8 @@ import contactsCommand from "./contacts/index";
 import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
 import logoutCommand from "./logout";
+import orgsCommand from "./orgs/index";
+import { organizationInvitationRoleSchema } from "./orgs/invite";
 import runtimesCommand from "./runtimes/index";
 import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
@@ -33,7 +35,20 @@ describe("command registry", () => {
 
 	test("agents group registers its subcommands", () => {
 		expect(agentsCommand.name).toBe("agents");
-		expect(subcommandNames(agentsCommand)).toEqual(["create", "list", "search", "show"]);
+		expect(subcommandNames(agentsCommand)).toEqual(["create", "list", "search", "share", "show", "unshare"]);
+	});
+
+	test("orgs group registers its subcommands", () => {
+		expect(orgsCommand.name).toBe("orgs");
+		expect(subcommandNames(orgsCommand)).toEqual(["create", "invite", "list", "members", "remove", "teams"]);
+	});
+
+	test("organization invitations accept the supported closed role set", () => {
+		expect(organizationInvitationRoleSchema.parse(undefined)).toBe("member");
+		expect(organizationInvitationRoleSchema.parse("member")).toBe("member");
+		expect(organizationInvitationRoleSchema.parse("admin")).toBe("admin");
+		expect(organizationInvitationRoleSchema.parse("owner")).toBe("owner");
+		expect(() => organizationInvitationRoleSchema.parse("agent")).toThrow();
 	});
 
 	test("chats group registers its subcommands", () => {
@@ -72,7 +87,14 @@ describe("command registry", () => {
 	});
 
 	test("every group subcommand is runnable", () => {
-		for (const group of [agentsCommand, chatsCommand, contactsCommand, runtimesCommand, webhooksCommand]) {
+		for (const group of [
+			agentsCommand,
+			orgsCommand,
+			chatsCommand,
+			contactsCommand,
+			runtimesCommand,
+			webhooksCommand,
+		]) {
 			for (const command of group.commands ?? []) {
 				expect(typeof command.handler).toBe("function");
 			}
@@ -85,7 +107,15 @@ describe("command registry", () => {
 			subcommand(agentsCommand, "create"),
 			subcommand(agentsCommand, "list"),
 			subcommand(agentsCommand, "search"),
+			subcommand(agentsCommand, "share"),
 			subcommand(agentsCommand, "show"),
+			subcommand(agentsCommand, "unshare"),
+			subcommand(orgsCommand, "create"),
+			subcommand(orgsCommand, "invite"),
+			subcommand(orgsCommand, "list"),
+			subcommand(orgsCommand, "members"),
+			subcommand(orgsCommand, "remove"),
+			subcommand(orgsCommand, "teams"),
 			subcommand(chatsCommand, "create"),
 			subcommand(chatsCommand, "list"),
 			subcommand(chatsCommand, "read"),

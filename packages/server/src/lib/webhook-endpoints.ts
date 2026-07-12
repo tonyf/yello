@@ -1,8 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { canManageAgent } from "@/lib/agent-ownership";
 import { agentSessionHasCapability } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
 
 export function createWebhookSigningSecret() {
 	const bytes = new Uint8Array(32);
@@ -10,38 +10,33 @@ export function createWebhookSigningSecret() {
 	return Buffer.from(bytes).toString("base64url");
 }
 
-export async function getAgentMember(memberId: string) {
-	const [member] = await db
+export async function getAgentUser(agentUserId: string) {
+	const [agent] = await db
 		.select({
-			memberId: schema.member.id,
-			organizationId: schema.member.organizationId,
-			userId: schema.member.userId,
-			memberRole: schema.member.role,
+			userId: schema.user.id,
 			userRole: schema.user.role,
 			name: schema.user.name,
 		})
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-		.where(and(eq(schema.member.id, memberId), eq(schema.member.role, "agent")))
+		.from(schema.user)
+		.where(eq(schema.user.id, agentUserId))
 		.limit(1);
 
-	return member?.userRole === "agent" ? member : null;
+	return agent?.userRole === "agent" ? agent : null;
 }
 
 export async function canManageAgentEndpoint(input: {
 	caller: { id: string };
 	agentSession: Parameters<typeof agentSessionHasCapability>[0];
-	member: { organizationId: string; userId: string };
+	agentUserId: string;
 	capability?: "profile:read" | "profile:update";
 }) {
 	const capability = input.capability ?? "profile:update";
-	if (await requireOrgAdmin(input.caller.id, input.member.organizationId)) return true;
-	if (input.caller.id !== input.member.userId) return false;
+	if (await canManageAgent(input.caller.id, input.agentUserId)) return true;
+	if (input.caller.id !== input.agentUserId) return false;
 	return agentSessionHasCapability(input.agentSession, capability, {
-		organizationId: input.member.organizationId,
 		scope: "self",
 		agentUserId: input.caller.id,
-		targetUserId: input.member.userId,
+		targetUserId: input.agentUserId,
 		isSelf: true,
 	});
 }

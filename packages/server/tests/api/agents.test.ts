@@ -119,6 +119,7 @@ const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockR
 vi.mock("@/lib/billing", () => ({
 	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
 	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
+	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
 	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
 }));
 
@@ -743,7 +744,10 @@ describe("POST /", () => {
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
 		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
-		expect(mockCanAddAgent).toHaveBeenCalledWith("human-1");
+		expect(mockCanAddAgent).toHaveBeenCalledWith(
+			{ type: "user", userId: "human-1" },
+			expect.anything(),
+		);
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
@@ -771,7 +775,10 @@ describe("POST /", () => {
 		});
 		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
 		expect(mockHasOrganizationPlan).toHaveBeenCalledWith("org-1");
-		expect(mockCanAddAgent).toHaveBeenCalledWith("org-1");
+		expect(mockCanAddAgent).toHaveBeenCalledWith(
+			{ type: "organization", organizationId: "org-1" },
+			expect.anything(),
+		);
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});

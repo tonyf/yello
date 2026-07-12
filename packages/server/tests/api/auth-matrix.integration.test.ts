@@ -42,6 +42,7 @@ vi.mock("@/lib/billing", () => ({
 	canAddAgent: vi.fn(async () => true),
 	hasOrganizationPlan: vi.fn(async () => true),
 	hasWebhooks: vi.fn(async () => true),
+	lockAndCheckAgentCreationQuota: vi.fn(async () => true),
 	trackAgentDelta: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/auth", async () => {

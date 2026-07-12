@@ -17,7 +17,7 @@
  * than blocking core product flows on a billing outage.
  */
 import { Autumn } from "autumn-js";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { isOrgAdmin } from "@/lib/authorization";
@@ -31,18 +31,25 @@ export const BILLING_FEATURES = {
 
 let cachedClient: Autumn | null = null;
 
+export class BillingReconciliationUnavailableError extends Error {
+	constructor() {
+		super("Autumn billing is not configured");
+		this.name = "BillingReconciliationUnavailableError";
+	}
+}
+
 /**
  * Lazily construct the Autumn client. Returns null when billing is unconfigured
  * (no AUTUMN_SECRET_KEY) so dev/self-host runs without billing and every gate
  * fails open.
  */
 function getAutumn(): Autumn | null {
-	if (cachedClient) {
-		return cachedClient;
-	}
 	const secretKey = process.env.AUTUMN_SECRET_KEY;
 	if (!secretKey) {
 		return null;
+	}
+	if (cachedClient) {
+		return cachedClient;
 	}
 	cachedClient = new Autumn({ secretKey });
 	return cachedClient;
@@ -55,6 +62,39 @@ function errorMessage(error: unknown): string {
 /** Whether billing enforcement is active (AUTUMN_SECRET_KEY is set). */
 export function isBillingEnabled(): boolean {
 	return !!process.env.AUTUMN_SECRET_KEY;
+}
+
+export type AgentBillingOwner = { type: "user"; userId: string } | { type: "organization"; organizationId: string };
+
+type AgentQuotaDatabase = Pick<typeof db, "select">;
+
+/**
+ * Serialize quota admission on the owner row and include every committed,
+ * not-yet-reconciled agent in the provider balance check. Call inside the same
+ * transaction that creates the agent so concurrent requests cannot share one slot.
+ */
+export async function lockAndCheckAgentCreationQuota(
+	owner: AgentBillingOwner,
+	database: AgentQuotaDatabase,
+): Promise<boolean> {
+	const customerId = owner.type === "user" ? owner.userId : owner.organizationId;
+	const ownerTable = owner.type === "user" ? schema.user : schema.organization;
+	const [lockedOwner] = await database
+		.select({ id: ownerTable.id })
+		.from(ownerTable)
+		.where(eq(ownerTable.id, customerId))
+		.for("update");
+	if (!lockedOwner) return false;
+
+	const ownershipCondition =
+		owner.type === "user"
+			? and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, owner.userId))
+			: and(
+					eq(schema.agentOwnership.ownerType, "organization"),
+					eq(schema.agentOwnership.ownerOrgId, owner.organizationId),
+				);
+	const [owned] = await database.select({ value: count() }).from(schema.agentOwnership).where(ownershipCondition);
+	return canAddAgent(customerId, Number(owned?.value ?? 0));
 }
 
 /**
@@ -93,7 +133,7 @@ export async function isOrgMember(organizationId: string, userId: string): Promi
  * Whether the account can add one more agent under its current plan.
  * Fails open (returns true) when billing is disabled or Autumn errors.
  */
-export async function canAddAgent(organizationId: string): Promise<boolean> {
+export async function canAddAgent(customerId: string, currentOwnedAgentCount: number): Promise<boolean> {
 	const autumn = getAutumn();
 	if (!autumn) {
 		return true;
@@ -102,16 +142,20 @@ export async function canAddAgent(organizationId: string): Promise<boolean> {
 		// Ensure the customer exists before checking. Orgs created before billing
 		// was enabled have no Autumn customer; without this the check would 404,
 		// get caught below, and fail open — silently bypassing Free-plan limits.
-		await autumn.customers.getOrCreate({ customerId: organizationId });
+		const customer = await autumn.customers.getOrCreate({ customerId });
+		const rawObservedUsage = Number(customer.balances?.[BILLING_FEATURES.agents]?.usage ?? 0);
+		const observedUsage = Number.isFinite(rawObservedUsage) ? Math.max(0, rawObservedUsage) : 0;
+		const committedUsage = Number.isFinite(currentOwnedAgentCount) ? Math.max(0, currentOwnedAgentCount) : 0;
+		const requiredBalance = Math.max(1, committedUsage - observedUsage + 1);
 		const result = await autumn.check({
-			customerId: organizationId,
+			customerId,
 			featureId: BILLING_FEATURES.agents,
-			requiredBalance: 1,
+			requiredBalance,
 		});
 		return result.allowed ?? true;
 	} catch (error) {
 		logger.warn("billing: agent check failed, allowing (fail-open)", {
-			organizationId,
+			customerId,
 			error: errorMessage(error),
 		});
 		return true;
@@ -122,7 +166,7 @@ export async function canAddAgent(organizationId: string): Promise<boolean> {
 export async function getAgentBillingUsage(customerId: string): Promise<number> {
 	const autumn = getAutumn();
 	if (!autumn) {
-		return 0;
+		throw new BillingReconciliationUnavailableError();
 	}
 	const customer = await autumn.customers.getOrCreate({ customerId });
 	return Number(customer.balances?.[BILLING_FEATURES.agents]?.usage ?? 0);
@@ -135,7 +179,8 @@ export async function trackAgentBillingDifference(
 	options: { headers: { "Idempotency-Key": string } },
 ): Promise<void> {
 	const autumn = getAutumn();
-	if (!autumn || difference === 0) return;
+	if (!autumn) throw new BillingReconciliationUnavailableError();
+	if (difference === 0) return;
 	await autumn.track(
 		{ customerId, featureId: BILLING_FEATURES.agents, value: difference },
 		{ headers: options.headers },

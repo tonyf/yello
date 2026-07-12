@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const poolQuery = vi.hoisted(() => vi.fn());
+const mockSyncPublicAgentSearchDocumentByUserId = vi.hoisted(() => vi.fn());
 vi.mock("@/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
 vi.mock("@/db/schema", () => ({ agentOwnership: {} }));
 vi.mock("@/lib/billing", () => ({
 	getAgentBillingUsage: vi.fn(),
 	trackAgentBillingDifference: vi.fn(),
 }));
-vi.mock("@/lib/search", () => ({ syncPublicAgentSearchDocumentByUserId: vi.fn() }));
+vi.mock("@/lib/search", () => ({
+	syncPublicAgentSearchDocumentByUserId: mockSyncPublicAgentSearchDocumentByUserId,
+}));
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
 const { claimExternalSyncJobs, externalSyncIdempotencyKey, processExternalSyncJob } = await import(
@@ -75,6 +78,23 @@ describe("external sync worker", () => {
 			}),
 		).resolves.toBe("dead");
 		expect(client.query.mock.calls[1]?.[1]).toContain("dead");
+	});
+
+	test("does not mark an unconfigured search provider as converged", async () => {
+		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
+			ok: true,
+			action: "skipped",
+			reason: "Missing search index config",
+			userId: "agent-1",
+		});
+		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+
+		await expect(
+			processExternalSyncJob(job({ kind: "agent_search", subjectId: "agent-1" }), {
+				client: client as never,
+			}),
+		).resolves.toBe("retried");
+		expect(client.query.mock.calls[0]?.[1]).toContain("pending");
 	});
 
 	test("recovers search after an outage and does not complete a superseded version", async () => {

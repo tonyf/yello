@@ -21,7 +21,7 @@ import {
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
-import { canAddAgent, hasOrganizationPlan } from "@/lib/billing";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
@@ -349,11 +349,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Team does not belong to this organization" }, 400);
 		}
 
-		const billingCustomerId = owner.type === "user" ? user.id : owner.organizationId;
-		if (!(await canAddAgent(billingCustomerId))) {
-			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
-		}
-
 		const agentAuthId = body.agentAuthId || crypto.randomUUID();
 
 		const [existing] = await db
@@ -379,9 +374,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		username ??= await generateUniqueUsername();
 
-		let agentUserId: string;
+		let creation: { allowed: false } | { allowed: true; agentUserId: string };
 		try {
-			agentUserId = await db.transaction(async (tx) => {
+			creation = await db.transaction(async (tx) => {
+				const quotaOwner =
+					owner.type === "user"
+						? ({ type: "user", userId: user.id } as const)
+						: ({ type: "organization", organizationId: owner.organizationId } as const);
+				if (!(await lockAndCheckAgentCreationQuota(quotaOwner, tx))) return { allowed: false } as const;
 				const newAgentUserId = await createAgentUser({
 					agentAuthId,
 					agentName: body.agentName,
@@ -392,7 +392,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					owner,
 					username,
 				});
-				return newAgentUserId;
+				return { allowed: true, agentUserId: newAgentUserId } as const;
 			});
 		} catch (error) {
 			if (isHandleRegistryConflict(error)) {
@@ -400,9 +400,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 			throw error;
 		}
+		if (!creation.allowed) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
+		}
 
 		return c.json({
-			agentUserId,
+			agentUserId: creation.agentUserId,
 			agentAuthId,
 			owner,
 			created: true,

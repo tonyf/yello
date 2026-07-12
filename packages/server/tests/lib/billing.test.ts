@@ -11,6 +11,7 @@ type DbResult = unknown[];
 
 let dbResults: DbResult[] = [];
 let dbResultIndex = 0;
+let dbOps: string[] = [];
 
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
@@ -29,7 +30,10 @@ function createChainableMock(): Record<string, unknown> {
 				const result = nextDbResult();
 				return (resolve: (v: unknown) => void) => resolve(result);
 			}
-			return new Proxy(() => {}, handler);
+			return () => {
+				dbOps.push(String(prop));
+				return new Proxy(() => {}, handler);
+			};
 		},
 		apply() {
 			return new Proxy(() => {}, handler);
@@ -44,7 +48,12 @@ const mockDb = {
 };
 
 vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/db/schema", () => ({ member: {} }));
+vi.mock("@/db/schema", () => ({
+	agentOwnership: { ownerOrgId: {}, ownerType: {}, ownerUserId: {} },
+	member: { organizationId: {}, role: {}, userId: {} },
+	organization: { id: {} },
+	user: { id: {} },
+}));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("autumn-js", () => ({
 	Autumn: vi.fn(() => ({
@@ -54,9 +63,14 @@ vi.mock("autumn-js", () => ({
 	})),
 }));
 
-const { getAgentBillingUsage, hasOrganizationPlan, isOrgBillingManager, trackAgentBillingDifference } = await import(
-	"@/lib/billing"
-);
+const {
+	canAddAgent,
+	getAgentBillingUsage,
+	hasOrganizationPlan,
+	isOrgBillingManager,
+	lockAndCheckAgentCreationQuota,
+	trackAgentBillingDifference,
+} = await import("@/lib/billing");
 
 describe("hasOrganizationPlan", () => {
 	beforeEach(() => {
@@ -112,6 +126,53 @@ describe("isOrgBillingManager", () => {
 });
 
 describe("agent usage reconciliation adapter", () => {
+	beforeEach(() => {
+		dbResults = [];
+		dbResultIndex = 0;
+		dbOps = [];
+		autumnMocks.check.mockReset();
+		autumnMocks.getOrCreate.mockReset();
+		autumnMocks.track.mockReset();
+	});
+
+	test("locks the owner and checks committed usage in the creation transaction", async () => {
+		process.env.AUTUMN_SECRET_KEY = "test-secret";
+		pushDbResult([{ id: "owner-1" }], [{ value: 1 }]);
+		autumnMocks.getOrCreate.mockResolvedValue({ balances: { agents: { usage: 0 } } });
+		autumnMocks.check.mockResolvedValue({ allowed: true });
+
+		await expect(lockAndCheckAgentCreationQuota({ type: "user", userId: "owner-1" }, mockDb)).resolves.toBe(true);
+		expect(dbOps).toContain("for");
+		expect(autumnMocks.check).toHaveBeenCalledWith({
+			customerId: "owner-1",
+			featureId: "agents",
+			requiredBalance: 2,
+		});
+		delete process.env.AUTUMN_SECRET_KEY;
+	});
+
+	test("includes committed but not yet reconciled agents in admission", async () => {
+		process.env.AUTUMN_SECRET_KEY = "test-secret";
+		autumnMocks.getOrCreate.mockResolvedValue({ balances: { agents: { usage: 1 } } });
+		autumnMocks.check.mockResolvedValue({ allowed: false });
+
+		await expect(canAddAgent("owner-1", 3)).resolves.toBe(false);
+		expect(autumnMocks.check).toHaveBeenCalledWith({
+			customerId: "owner-1",
+			featureId: "agents",
+			requiredBalance: 3,
+		});
+		delete process.env.AUTUMN_SECRET_KEY;
+	});
+
+	test("treats missing billing configuration as retryable reconciliation failure", async () => {
+		delete process.env.AUTUMN_SECRET_KEY;
+		await expect(getAgentBillingUsage("owner-1")).rejects.toThrow("not configured");
+		await expect(
+			trackAgentBillingDifference("owner-1", 1, { headers: { "Idempotency-Key": "retryable" } }),
+		).rejects.toThrow("not configured");
+	});
+
 	test("reads absolute usage and forwards idempotency in RequestOptions headers", async () => {
 		process.env.AUTUMN_SECRET_KEY = "test-secret";
 		autumnMocks.getOrCreate.mockResolvedValue({ balances: { agents: { usage: 7 } } });

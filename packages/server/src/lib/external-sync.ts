@@ -43,6 +43,11 @@ const defaultAdapters: ExternalSyncAdapters = {
 		async reconcileAgent(subjectId) {
 			const result = await syncPublicAgentSearchDocumentByUserId(subjectId);
 			if (!result.ok) throw new Error("agent_search_provider_error", { cause: result.reason });
+			if (result.action === "skipped") {
+				const error = new Error(result.reason);
+				error.name = "ExternalSyncProviderUnavailableError";
+				throw error;
+			}
 		},
 	},
 	billing: {

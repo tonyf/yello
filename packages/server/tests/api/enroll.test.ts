@@ -45,6 +45,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/billing", () => ({
 	canAddAgent: mockCanAddAgent,
 	hasOrganizationPlan: mockHasOrganizationPlan,
+	lockAndCheckAgentCreationQuota: mockCanAddAgent,
 	trackAgentDelta: mockTrackAgentDelta,
 }));
 vi.mock("@/lib/search", () => ({

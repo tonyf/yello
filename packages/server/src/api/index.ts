@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import "dotenv/config";
 import { Scalar } from "@scalar/hono-api-reference";
-import { openAPIRouteHandler } from "hono-openapi";
 import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
+import { openApiDocument } from "@/openapi";
 import agentRuntimes from "./agent-runtimes";
 import auth from "./auth";
 import billing from "./billing";
@@ -37,28 +37,7 @@ const app = new Hono<{ Variables: AuthType }>({
 	.route("/billing", billing)
 	.route("/enroll", enroll);
 
-app.get(
-	"/openapi",
-	openAPIRouteHandler(app, {
-		documentation: {
-			info: {
-				title: "Yello API",
-				version: "1.0.0",
-				description: "OpenAPI document for Yello server endpoints.",
-			},
-			components: {
-				securitySchemes: {
-					bearerAuth: {
-						type: "http",
-						scheme: "bearer",
-						description: "Better Auth bearer token, agent auth token, or Yello agent API key.",
-					},
-				},
-			},
-		},
-		exclude: ["/openapi", "/docs"],
-	}),
-);
+app.get("/openapi", (c) => c.json(openApiDocument));
 
 app.get(
 	"/docs",

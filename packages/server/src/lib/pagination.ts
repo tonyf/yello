@@ -1,10 +1,8 @@
 import { and, ilike, type SQL } from "drizzle-orm";
 import type { PgSelect } from "drizzle-orm/pg-core";
-import type { Context } from "hono";
 
 export const DEFAULT_PAGE = 1;
 export const DEFAULT_PAGE_SIZE = 20;
-export const MAX_PAGE_SIZE = 100;
 
 export interface PaginationParams {
 	page: number;
@@ -21,18 +19,11 @@ export interface PaginatedResponse<T> {
 	};
 }
 
-export function parsePaginationParams(c: Context): PaginationParams {
-	const rawPage = c.req.query("page");
-	const rawPageSize = c.req.query("pageSize");
-
-	let page = rawPage ? Number.parseInt(rawPage, 10) : DEFAULT_PAGE;
-	let pageSize = rawPageSize ? Number.parseInt(rawPageSize, 10) : DEFAULT_PAGE_SIZE;
-
-	if (Number.isNaN(page) || page < 1) page = DEFAULT_PAGE;
-	if (Number.isNaN(pageSize) || pageSize < 1) pageSize = DEFAULT_PAGE_SIZE;
-	if (pageSize > MAX_PAGE_SIZE) pageSize = MAX_PAGE_SIZE;
-
-	return { page, pageSize };
+export function parsePaginationParams(input: { page?: string; pageSize?: string }): PaginationParams {
+	return {
+		page: Number(input.page ?? DEFAULT_PAGE),
+		pageSize: Number(input.pageSize ?? DEFAULT_PAGE_SIZE),
+	};
 }
 
 export function paginateQuery<T extends PgSelect>(qb: T, { page, pageSize }: PaginationParams) {

@@ -130,13 +130,15 @@ Organization-owned agents require org admin access and the Org plan. Personal ag
 
 List agents in the caller's managed owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
 
+Query params: `page` (default `1`) and `pageSize` (default `20`, maximum `100`).
+
 Humans receive the agents they manage — personal agents plus org-owned agents in organizations where they are an owner/admin — so `canManage` is `true` on every human row. Plain org members receive no org rows; member-facing discovery goes through visibility grants. Agent callers receive agents under the same owner scope with `canManage: false`.
 
 Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
 
 ```json
-[
-  {
+{
+  "data": [{
     "userId": "agent-user-id",
     "name": "Research Bot",
     "username": "research",
@@ -156,8 +158,9 @@ Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
       "handle": "ada"
     },
     "ownerHandle": "ada"
-  }
-]
+  }],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
 ```
 
 ### `PATCH /:id`

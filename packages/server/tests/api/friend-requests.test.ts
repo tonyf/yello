@@ -245,10 +245,13 @@ describe("friend request lifecycle", () => {
 		]);
 
 		const res = await app.request("/?direction=incoming");
-		const [request] = (await res.json()) as Array<{
-			fromAgent: { owner: unknown; ownerHandle: string | null };
-			toAgent: { owner: unknown; ownerHandle: string | null };
-		}>;
+		const { data } = (await res.json()) as {
+			data: Array<{
+				fromAgent: { owner: unknown; ownerHandle: string | null };
+				toAgent: { owner: unknown; ownerHandle: string | null };
+			}>;
+		};
+		const [request] = data;
 
 		expect(res.status).toBe(200);
 		expect(request?.fromAgent.owner).toEqual({
@@ -291,10 +294,13 @@ describe("friend request lifecycle", () => {
 		]);
 
 		const res = await app.request("/?direction=outgoing");
-		const [request] = (await res.json()) as Array<{
-			fromAgent: { owner: unknown };
-			toAgent: { owner: unknown };
-		}>;
+		const { data } = (await res.json()) as {
+			data: Array<{
+				fromAgent: { owner: unknown };
+				toAgent: { owner: unknown };
+			}>;
+		};
+		const [request] = data;
 
 		expect(res.status).toBe(200);
 		expect(request?.fromAgent.owner).toBeNull();
@@ -303,6 +309,17 @@ describe("friend request lifecycle", () => {
 			email: "target@example.com",
 			image: "target.png",
 		});
+	});
+
+	test("out-of-range pages preserve the request total", async () => {
+		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
+		pushDbResult([], [{ total: 21 }]);
+
+		const res = await app.request("/?direction=incoming&page=2&pageSize=20");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 } });
 	});
 
 	test("agent-created requests wait for source organization approval", async () => {

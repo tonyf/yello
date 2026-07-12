@@ -314,8 +314,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
 		sValidator("query", SearchPublicUsersQuery, validationHook),
 		async (c) => {
-			const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
-			const pagination = parsePaginationParams(c);
+			const query = c.req.valid("query");
+			const { excludeUserIds: rawExcludeUserIds, q } = query;
+			const pagination = parsePaginationParams(query);
 			if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
 				return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 			}
@@ -427,6 +428,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	/** GET / - List agents in the caller's owned or managed scope. */
 	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
 		const user = c.get("user");
+		const pagination = parsePaginationParams(c.req.valid("query"));
 		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "owner" })) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
@@ -434,11 +436,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const manageableAgentUserIds = user.role === "agent" ? [] : await listManagedAgentUserIds(user.id);
 		const agentUserIds = user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : manageableAgentUserIds;
 		const manageableAgentSet = new Set(manageableAgentUserIds);
-		const rows = await listAgentUserRows(agentUserIds);
+		const total = agentUserIds.length;
+		const pageAgentUserIds = agentUserIds.slice(
+			(pagination.page - 1) * pagination.pageSize,
+			pagination.page * pagination.pageSize,
+		);
+		const rows = await listAgentUserRows(pageAgentUserIds);
 		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
 
-		return c.json(
-			rows.map((row) => {
+		return c.json({
+			data: rows.map((row) => {
 				const owner = ownerMap[row.userId];
 				return {
 					userId: row.userId,
@@ -455,7 +462,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					ownerHandle: owner ? getOwnerHandle(owner) : null,
 				};
 			}),
-		);
+			pagination: {
+				...pagination,
+				total,
+				totalPages: Math.ceil(total / pagination.pageSize),
+			},
+		});
 	})
 
 	/** PATCH /:id - Update agent profile fields. */

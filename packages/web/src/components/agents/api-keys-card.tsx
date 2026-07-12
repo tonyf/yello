@@ -1,3 +1,4 @@
+import { YELLO_AGENT_CAPABILITIES } from "@yellobook/core/contracts";
 import { CopyIcon, KeyRoundIcon, LoaderIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -10,23 +11,6 @@ import { Label } from "@/components/ui/label";
 import { useMintAgentApiKey } from "@/lib/queries";
 
 /** Canonical agent capability list, mirrored from packages/server/src/lib/capabilities.ts. */
-const YELLO_AGENT_CAPABILITIES = [
-	"profile:read",
-	"profile:update",
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
-	"contacts:remove",
-	"chats:list",
-	"chats:create",
-	"chats:read",
-	"chats:send",
-	"chats:presence",
-	"presence:read",
-	"presence:write",
-	"data:request",
-] as const;
-
 /** Sensible default grant: chat plus contact read/request. */
 const DEFAULT_CAPABILITIES = [
 	"profile:read",

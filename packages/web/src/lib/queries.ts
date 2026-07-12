@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
@@ -248,9 +249,9 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agents");
 			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid agents response");
-			return data.map((agent) => normalizeAgent(agent as Agent));
+			const response = (await res.json()) as Partial<PaginatedResponse<Agent>>;
+			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid agents response");
+			return response.data.map((agent) => normalizeAgent(agent));
 		},
 		enabled,
 	});
@@ -697,9 +698,9 @@ export function useChats(
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load chats");
 			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid chats response");
-			return data;
+			const response = (await res.json()) as Partial<PaginatedResponse<Chat>>;
+			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid chats response");
+			return response.data;
 		},
 		enabled,
 	});
@@ -1126,8 +1127,15 @@ export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming
 			const res = await fetch(`${SERVER}/api/friend-requests?direction=${direction}`, {
 				credentials: "include",
 			});
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
+			if (!res.ok) {
+				const error = await res.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to load friend requests");
+			}
+			const response = (await res.json()) as Partial<PaginatedResponse<FriendRequest>>;
+			if (!Array.isArray(response.data) || !response.pagination) {
+				throw new Error("Invalid friend requests response");
+			}
+			return response.data;
 		},
 	});
 }

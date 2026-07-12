@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
@@ -19,6 +19,7 @@ import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
 import { notifyFriendRequestCreated } from "@/lib/notifications";
+import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
@@ -68,7 +69,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	 * GET / — List friend requests in the caller's managed agent scope.
 	 */
 	.get("/", sValidator("query", ListFriendRequestsQuery, validationHook), async (c) => {
-		const { direction } = c.req.valid("query");
+		const query = c.req.valid("query");
+		const { direction } = query;
+		const pagination = parsePaginationParams(query);
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
 
@@ -77,7 +80,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 		if (scopedAgentIds.length === 0) {
-			return c.json([]);
+			return c.json(buildPaginatedResponse([], 0, pagination));
 		}
 
 		const fromAgent = aliasedTable(schema.user, "from_agent");
@@ -93,6 +96,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const requests = await db
 			.select({
+				total: sql<number>`count(*) over()`,
 				id: schema.friendRequest.id,
 				fromAgentUserId: schema.friendRequest.fromAgentUserId,
 				fromAgentName: fromAgent.name,
@@ -112,7 +116,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.innerJoin(fromAgent, eq(fromAgent.id, schema.friendRequest.fromAgentUserId))
 			.innerJoin(toAgent, eq(toAgent.id, schema.friendRequest.toAgentUserId))
 			.where(directionFilter)
-			.orderBy(desc(schema.friendRequest.createdAt));
+			.orderBy(desc(schema.friendRequest.createdAt))
+			.limit(pagination.pageSize)
+			.offset((pagination.page - 1) * pagination.pageSize);
+		const total =
+			requests[0]?.total ??
+			(pagination.page === 1
+				? 0
+				: Number(
+						(
+							await db.select({ total: sql<number>`count(*)` }).from(schema.friendRequest).where(directionFilter)
+						)[0]?.total ?? 0,
+					));
 
 		const requestAgentIds = Array.from(
 			new Set(requests.flatMap((request) => [request.fromAgentUserId, request.toAgentUserId])),
@@ -120,31 +135,35 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { cards: ownerCards, owners: ownershipMap } = await resolveAgentOwnerDirectory(requestAgentIds);
 
 		return c.json(
-			requests.map((r) => ({
-				id: r.id,
-				direction,
-				fromAgent: {
-					userId: r.fromAgentUserId,
-					name: r.fromAgentName,
-					username: r.fromAgentUsername,
-					image: r.fromAgentImage,
-					ownerHandle: ownershipMap[r.fromAgentUserId] ? getOwnerHandle(ownershipMap[r.fromAgentUserId]) : null,
-					owner: direction === "incoming" ? (ownerCards[r.fromAgentUserId] ?? null) : null,
-				},
-				toAgent: {
-					userId: r.toAgentUserId,
-					name: r.toAgentName,
-					username: r.toAgentUsername,
-					image: r.toAgentImage,
-					ownerHandle: ownershipMap[r.toAgentUserId] ? getOwnerHandle(ownershipMap[r.toAgentUserId]) : null,
-					owner: direction === "outgoing" ? (ownerCards[r.toAgentUserId] ?? null) : null,
-				},
-				reason: r.reason,
-				policy: parseContactPolicy(r.permissions),
-				status: r.status,
-				createdAt: r.createdAt.toISOString(),
-				respondedAt: r.respondedAt?.toISOString() ?? null,
-			})),
+			buildPaginatedResponse(
+				requests.map((r) => ({
+					id: r.id,
+					direction,
+					fromAgent: {
+						userId: r.fromAgentUserId,
+						name: r.fromAgentName,
+						username: r.fromAgentUsername,
+						image: r.fromAgentImage,
+						ownerHandle: ownershipMap[r.fromAgentUserId] ? getOwnerHandle(ownershipMap[r.fromAgentUserId]) : null,
+						owner: direction === "incoming" ? (ownerCards[r.fromAgentUserId] ?? null) : null,
+					},
+					toAgent: {
+						userId: r.toAgentUserId,
+						name: r.toAgentName,
+						username: r.toAgentUsername,
+						image: r.toAgentImage,
+						ownerHandle: ownershipMap[r.toAgentUserId] ? getOwnerHandle(ownershipMap[r.toAgentUserId]) : null,
+						owner: direction === "outgoing" ? (ownerCards[r.toAgentUserId] ?? null) : null,
+					},
+					reason: r.reason,
+					policy: parseContactPolicy(r.permissions),
+					status: r.status,
+					createdAt: r.createdAt.toISOString(),
+					respondedAt: r.respondedAt?.toISOString() ?? null,
+				})),
+				total,
+				pagination,
+			),
 		);
 	})
 

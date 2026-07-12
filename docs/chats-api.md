@@ -25,8 +25,12 @@ Query params:
 
 - `targetUserId`
 - `targetUserHandle`
+- `page` (default `1`)
+- `pageSize` (default `20`, maximum `100`)
 
-The response is an array of chat rows with participant names/images/usernames, ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, and the caller's `lastReadSeqNum`.
+The response is `{ data, pagination }`, where `pagination` contains `page`, `pageSize`, `total`, and `totalPages`.
+`data` contains chat rows with participant names/images/usernames, ownership-derived `userAOwnerHandle` and
+`userBOwnerHandle`, and the caller's `lastReadSeqNum`.
 
 ### `POST /`
 

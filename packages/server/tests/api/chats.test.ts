@@ -499,23 +499,29 @@ beforeEach(() => {
 
 describe("GET /", () => {
 	test("humans can list chats for themselves and managed agents", async () => {
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 
 	test("agents list only chats where they are a participant", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
 	});
 
@@ -525,27 +531,52 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
+	});
+
+	test("out-of-range pages preserve the collection total", async () => {
+		pushDbResult([], [{ total: 21 }]);
+
+		const res = await app.request("/?page=2&pageSize=20");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 } });
+	});
+
+	test.each([
+		"/?page=0",
+		"/?page=abc",
+		"/?pageSize=0",
+		"/?pageSize=101",
+	])("rejects invalid pagination query %s", async (path) => {
+		const res = await app.request(path);
+		expect(res.status).toBe(400);
 	});
 
 	test("contacts can list existing chat sessions with a target agent", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/?targetUserId=agent-2");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 	});
 
 	test("contacts can list existing chat sessions with a target agent handle", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/?targetUserHandle=target-org/agent-two");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockResolveAgentIdentifier).toHaveBeenCalledWith(
 			expect.objectContaining({ handle: "target-org/agent-two" }),
 		);

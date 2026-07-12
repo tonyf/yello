@@ -1,25 +1,11 @@
-export type S2ChatAccessMode = "read" | "read-write";
-
 export type S2ChatAccess = {
 	basin: string;
 	endpoint: string;
 	stream: string;
 	accessToken: string;
 	expiresAt: string;
-	mode: S2ChatAccessMode;
+	mode: "read";
 	verificationJwk: JsonWebKey;
-};
-
-export type ChatMessageSignature = {
-	v: 1;
-	chatId: string;
-	authorUserId: string;
-	createdAt: string;
-	kid: string;
-	alg: "ES256";
-	signature: string;
-	contentSha256: string;
-	sanitizedContent: string;
 };
 
 export type ChatMessageRecordV1 = {

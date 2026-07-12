@@ -935,9 +935,10 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toHaveLength(1);
-		expect(body[0].name).toBe("Bot A");
-		expect(body[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].name).toBe("Bot A");
+		expect(body.data[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
+		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 
@@ -970,7 +971,7 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		expect(
-			body.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
+			body.data.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
 		).toEqual([
 			["agent-personal", "human-admin"],
 			["agent-org", "acme"],
@@ -1006,13 +1007,15 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject([
-			{
-				userId: "agent-org-1",
-				teamId: "team-1",
-				owner: { type: "organization", handle: "acme" },
-			},
-		]);
+		expect(await res.json()).toMatchObject({
+			data: [
+				{
+					userId: "agent-org-1",
+					teamId: "team-1",
+					owner: { type: "organization", handle: "acme" },
+				},
+			],
+		});
 	});
 
 	test("agent sees agents in the same owner scope", async () => {
@@ -1045,8 +1048,8 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toHaveLength(1);
-		expect(body[0].name).toBe("Teammate Bot");
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].name).toBe("Teammate Bot");
 	});
 
 	test("agent with no ownership sees no agents", async () => {
@@ -1058,7 +1061,7 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toEqual([]);
+		expect(body).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
 	});
 
 	test("does not require organizationId", async () => {
@@ -1066,7 +1069,7 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
 	});
 });
 

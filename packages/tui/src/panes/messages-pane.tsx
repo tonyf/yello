@@ -63,7 +63,7 @@ export function MessagesPane({
 
 		let cancelled = false;
 
-		api.getS2ChatAccess(chat.id, "read-write")
+		api.getS2ChatAccess(chat.id)
 			.then((a) => {
 				if (!cancelled) {
 					setAccess(a);
@@ -89,7 +89,7 @@ export function MessagesPane({
 
 		void runResilientS2Stream({
 			chatId: streamingChatId,
-			getAccess: () => api.getS2ChatAccess(streamingChatId, "read-write"),
+			getAccess: () => api.getS2ChatAccess(streamingChatId),
 			signal: abortController.signal,
 			onBatch: async (batch: S2Batch, acc: S2ChatAccess) => {
 				const newMessages: VerifiedChatMessage[] = [];

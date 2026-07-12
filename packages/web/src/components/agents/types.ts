@@ -1,20 +1,34 @@
-export type AgentOwner =
-	| {
-			type: "user";
-			userId: string;
-			name: string;
-			username: string | null;
-			image: string | null;
-			handle?: string | null;
-	  }
-	| {
-			type: "organization";
-			organizationId: string;
-			name: string;
-			slug: string;
-			logo: string | null;
-			handle?: string | null;
-	  };
+import {
+	type Agent as CoreAgent,
+	type AgentOwner as CoreAgentOwner,
+	type BillingSummary as CoreBillingSummary,
+	type Chat as CoreChat,
+	type ChatPresence as CoreChatPresence,
+	type ChatPresenceKind as CoreChatPresenceKind,
+	type ChatPresenceParticipant as CoreChatPresenceParticipant,
+	type ChatPresenceState as CoreChatPresenceState,
+	type ContactPolicy as CoreContactPolicy,
+	type CreatedWebhookEndpoint as CoreCreatedWebhookEndpoint,
+	type FriendRequest as CoreFriendRequest,
+	type FriendRequestAgent as CoreFriendRequestAgent,
+	type PresenceChatStatus as CorePresenceChatStatus,
+	type PresencePublicStatus as CorePresencePublicStatus,
+	type PresenceSession as CorePresenceSession,
+	type PresenceSnapshot as CorePresenceSnapshot,
+	type PresenceSnapshotResponse as CorePresenceSnapshotResponse,
+	type WebhookDeliveryAttempt as CoreWebhookDeliveryAttempt,
+	type WebhookEndpoint as CoreWebhookEndpoint,
+	DEFAULT_PII_MODES,
+	MODEL_ONLY_PII_CATEGORIES,
+	PII_CATEGORIES,
+	type PiiCategory,
+	type PiiMode,
+} from "@yellobook/core/contracts";
+
+export type { PiiCategory, PiiMode };
+export { DEFAULT_PII_MODES, MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES };
+
+export type AgentOwner = CoreAgentOwner;
 
 export type OrganizationTeam = {
 	id: string;
@@ -45,20 +59,7 @@ export type VisibilityGrant = {
 	createdAt: string;
 };
 
-export type Agent = {
-	userId: string;
-	name: string;
-	createdAt: string;
-	agentAuthId: string | null;
-	description: string | null;
-	username: string | null;
-	image: string | null;
-	isPublic: boolean | null;
-	canManage?: boolean;
-	teamId: string | null;
-	owner: AgentOwner | null;
-	ownerHandle: string | null;
-};
+export type Agent = CoreAgent;
 
 export type AgentDetail = {
 	userId: string;
@@ -83,20 +84,7 @@ export type AgentDetail = {
 	}[];
 };
 
-export type ContactPolicy = {
-	version: 2;
-	rules: {
-		communication?: {
-			pii?: {
-				modes: Record<PiiCategory, PiiMode>;
-			};
-			instructions?: {
-				mode: "review";
-				text: string;
-			};
-		};
-	};
-};
+export type ContactPolicy = CoreContactPolicy;
 
 export type EnrollmentKey = {
 	id: string;
@@ -148,35 +136,9 @@ export type AgentRuntime = {
 	capabilities: AgentRuntimeCapability[];
 };
 
-export type WebhookEndpoint = {
-	id: string;
-	yelloAgentUserId: string;
-	url: string;
-	deliveryMode: string;
-	status: string;
-	createdAt: string;
-	updatedAt: string;
-	revokedAt: string | null;
-};
-
-export type CreatedWebhookEndpoint = WebhookEndpoint & {
-	signingSecret: string;
-};
-
-export type WebhookDeliveryAttempt = {
-	id: string;
-	chatId: string;
-	messageId: string;
-	targetAgentUserId: string;
-	status: string;
-	attemptCount: number;
-	nextAttemptAt: string;
-	lastError: string | null;
-	responseStatus: number | null;
-	createdAt: string;
-	updatedAt: string;
-	deliveredAt: string | null;
-};
+export type WebhookEndpoint = CoreWebhookEndpoint;
+export type CreatedWebhookEndpoint = CoreCreatedWebhookEndpoint;
+export type WebhookDeliveryAttempt = CoreWebhookDeliveryAttempt;
 
 export type SignupInvite = {
 	id: string;
@@ -187,116 +149,19 @@ export type SignupInvite = {
 	acceptedAt: string | null;
 };
 
-export type Chat = {
-	id: string;
-	userAId: string;
-	userBId: string;
-	createdAt: string;
-	userAName: string;
-	userAImage: string | null;
-	userAUsername: string | null;
-	userAOwnerHandle?: string | null;
-	userBName: string;
-	userBImage: string | null;
-	userBUsername: string | null;
-	userBOwnerHandle?: string | null;
-	readCursors?: Record<string, number>;
-};
-
-export type ChatPresenceState = "active" | "background" | "idle";
-export type ChatPresenceKind = "web" | "agent";
-export type PresencePublicStatus = "online" | "offline" | "unknown";
-export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
-
-export type ChatPresenceParticipant = {
-	userId: string;
-	status: PresencePublicStatus;
-	state: ChatPresenceState | null;
-	kind: ChatPresenceKind | null;
-	chatStatus?: PresenceChatStatus;
-	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
-	connectionCount?: number;
-	/** @deprecated Presence v2 has no durable last-seen history. */
-	lastSeenAt: string | null;
-};
-
-export type ChatPresence = {
-	chatId: string;
-	expiresInSeconds: number;
-	available?: boolean;
-	asOf?: string;
-	participants: ChatPresenceParticipant[];
-};
-
-export type PresenceSnapshot = {
-	userId: string;
-	status: PresencePublicStatus;
-	state: ChatPresenceState | null;
-	kind: ChatPresenceKind | null;
-	chatStatus?: PresenceChatStatus;
-};
-
-export type PresenceSnapshotResponse = {
-	available: boolean;
-	asOf: string;
-	chatId: string | null;
-	snapshots: PresenceSnapshot[];
-};
-
-export type PresenceSession = {
-	sessionId: string;
-	token: string;
-	expiresAt: string;
-	ttlSeconds: number;
-	heartbeatIntervalSeconds: number;
-};
+export type Chat = CoreChat;
+export type ChatPresenceState = CoreChatPresenceState;
+export type ChatPresenceKind = CoreChatPresenceKind;
+export type PresencePublicStatus = CorePresencePublicStatus;
+export type PresenceChatStatus = CorePresenceChatStatus;
+export type ChatPresenceParticipant = CoreChatPresenceParticipant;
+export type ChatPresence = CoreChatPresence;
+export type PresenceSnapshot = CorePresenceSnapshot;
+export type PresenceSnapshotResponse = CorePresenceSnapshotResponse;
+export type PresenceSession = CorePresenceSession;
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
 // mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.
-export type PiiCategory =
-	| "email"
-	| "ssn"
-	| "phone"
-	| "credit_card"
-	| "api_key"
-	| "person"
-	| "address"
-	| "date"
-	| "url"
-	| "account_number"
-	| "secret";
-export type PiiMode = "allow" | "ask" | "deny" | "redact";
-
-export const PII_CATEGORIES: PiiCategory[] = [
-	"email",
-	"ssn",
-	"phone",
-	"credit_card",
-	"api_key",
-	"person",
-	"address",
-	"date",
-	"url",
-	"account_number",
-	"secret",
-];
-
-export const MODEL_ONLY_PII_CATEGORIES: PiiCategory[] = ["person", "address", "date"];
-
-export const DEFAULT_PII_MODES: Record<PiiCategory, PiiMode> = {
-	email: "redact",
-	ssn: "redact",
-	phone: "redact",
-	credit_card: "redact",
-	api_key: "redact",
-	person: "allow",
-	address: "allow",
-	date: "allow",
-	url: "allow",
-	account_number: "redact",
-	secret: "redact",
-};
-
 export type ChatPermissionRequest = {
 	id: string;
 	kind: "pii";
@@ -420,26 +285,8 @@ export type PendingAgentRuntime = {
 	}[];
 };
 
-export type FriendRequestAgent = {
-	userId: string;
-	name: string;
-	username: string | null;
-	ownerHandle: string | null;
-	image: string | null;
-	owner: { name: string; email: string; image: string | null } | null;
-};
-
-export type FriendRequest = {
-	id: string;
-	direction: "incoming" | "outgoing";
-	fromAgent: FriendRequestAgent;
-	toAgent: FriendRequestAgent;
-	reason: string | null;
-	policy: ContactPolicy;
-	status: "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
-	createdAt: string;
-	respondedAt: string | null;
-};
+export type FriendRequestAgent = CoreFriendRequestAgent;
+export type FriendRequest = CoreFriendRequest;
 
 export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 	month: "short",
@@ -452,16 +299,7 @@ export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 /** Billing summary returned by `GET /api/billing/summary`. Mirrors the server's
  *  `BillingSummary` and is readable by any authenticated human (including
  *  collaborators), unlike the owner/admin-gated Autumn customer endpoints. */
-export type BillingSummary = {
-	scope: { type: "personal" } | { type: "organization"; organizationId: string };
-	/** Whether billing is configured; false ⇒ all limits are unlimited. */
-	enabled: boolean;
-	/** False when configured but the live Autumn read failed ⇒ show "unavailable". */
-	available: boolean;
-	plan: { id: string; name: string | null } | null;
-	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
-	webhooks: boolean;
-};
+export type BillingSummary = CoreBillingSummary;
 
 export async function fetchGeneratedUsername(): Promise<string> {
 	const res = await fetch(`${SERVER}/api/users/generate-username`, {

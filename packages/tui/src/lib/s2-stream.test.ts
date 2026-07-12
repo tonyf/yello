@@ -8,7 +8,7 @@ const access: S2ChatAccess = {
 	stream: "chat-stream",
 	accessToken: "token",
 	expiresAt: "2026-07-12T22:00:00.000Z",
-	mode: "read-write",
+	mode: "read",
 	verificationJwk: {} as S2ChatAccess["verificationJwk"],
 };
 

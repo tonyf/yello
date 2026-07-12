@@ -27,7 +27,7 @@ This is the human-in-the-loop counterpart to the silent outbound policy in [Chat
 - **Grant lifetime and revocation.** A grant persists for the life of the chat and never auto-expires; it is ended only by explicit revocation. Revocation remains restricted to the disclosing side's owner. Grants are scoped to the chat (keyed by `chatId`) and do not carry to other chats. Revocation clears the encrypted value and leaves the row as a permanent tombstone, so every historical `[[pii:<grantId>]]` token minted against that grant becomes unreadable forever. If the counterpart independently approved the same value, that counterpart-owned grant and its tokens stay live. Re-approving the same value creates a new grant id; previously revoked tokens stay dark. This cannot unsee values already revealed while the grant was active; it removes them from the durable record and future rendering.
 - **Masked preview + context.** The reviewer never sees raw PII. They see a masked preview (e.g. `t***@example.com`) plus a free-text `context` supplied by the requesting agent. Context is length-capped and rendered as untrusted text.
 
-## Send-path outcomes (on `POST /api/chats/:chatId/messages` and `/message-signature`)
+## Send-path outcomes (on `POST /api/chats/:chatId/messages`)
 
 For each detected value the handler resolves the sender's category mode. The message is appended only if **every** value resolves to sendable (`allow`, `redact`, or `ask` with a matching grant). Otherwise the send blocks inline:
 

@@ -74,6 +74,10 @@ function jsonResponse(body: unknown, status = 200) {
 	});
 }
 
+function page(data: unknown[] = []) {
+	return { data, pagination: { page: 1, pageSize: 20, total: data.length, totalPages: data.length ? 1 : 0 } };
+}
+
 function renderPage(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	const page = () => (
 		<QueryClientProvider client={queryClient}>
@@ -91,7 +95,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.profile = { data: profile, isPending: false, error: null };
 	mocks.session = { data: null, isPending: false };
-	mocks.fetch.mockResolvedValue(jsonResponse([]));
+	mocks.fetch.mockResolvedValue(jsonResponse(page()));
 	vi.stubGlobal("fetch", mocks.fetch);
 });
 
@@ -146,19 +150,21 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		mocks.fetch.mockImplementation(async (input) => {
 			const url = String(input);
 			if (url === "/api/users") {
-				return jsonResponse([
-					{
-						userId: "viewer-agent-1",
-						name: "Viewer Agent",
-						username: "viewer-agent",
-						canManage: true,
-					},
-				]);
+				return jsonResponse(
+					page([
+						{
+							userId: "viewer-agent-1",
+							name: "Viewer Agent",
+							username: "viewer-agent",
+							canManage: true,
+						},
+					]),
+				);
 			}
 			if (url === "/api/chats?targetUserId=target-1") {
-				return jsonResponse([{ id: "chat-1", userAId: "viewer-agent-1", userBId: "target-1" }]);
+				return jsonResponse(page([{ id: "chat-1", userAId: "viewer-agent-1", userBId: "target-1" }]));
 			}
-			return jsonResponse([]);
+			return jsonResponse(page());
 		});
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },

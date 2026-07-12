@@ -7,7 +7,11 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
+import { DEFAULT_AGENT_CAPABILITIES, type PaginatedResponse, type YelloAgentCapability } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
+
+export type { PaginatedResponse, YelloAgentCapability } from "./contracts";
+export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
 // matching chat-offsets.ts.
@@ -29,36 +33,6 @@ function agentsDir() {
 export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
 export const LEGACY_AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
 export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
-
-export const DEFAULT_AGENT_CAPABILITIES = [
-	"profile:read",
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
-	"chats:list",
-	"chats:create",
-	"chats:read",
-	"chats:send",
-	"presence:read",
-	"presence:write",
-	"data:request",
-] as const;
-
-export type YelloAgentCapability =
-	| "profile:read"
-	| "profile:update"
-	| "contacts:list"
-	| "contacts:request"
-	| "contacts:approve"
-	| "contacts:remove"
-	| "chats:list"
-	| "chats:create"
-	| "chats:read"
-	| "chats:send"
-	| "chats:presence"
-	| "presence:read"
-	| "presence:write"
-	| "data:request";
 
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
@@ -539,7 +513,7 @@ export type S2ChatAccess = {
 	stream: string;
 	accessToken: string;
 	expiresAt: string;
-	mode: "read" | "read-write";
+	mode: "read";
 	verificationJwk: CryptoJsonWebKey;
 };
 
@@ -552,18 +526,6 @@ export type CryptoJsonWebKey = {
 	y?: string;
 	d?: string;
 	[key: string]: unknown;
-};
-
-export type ChatMessageSignature = {
-	v: 1;
-	chatId: string;
-	authorUserId: string;
-	createdAt: string;
-	kid: string;
-	alg: "ES256";
-	signature: string;
-	contentSha256: string;
-	sanitizedContent: string;
 };
 
 export type DeviceCodeResponse = {
@@ -1388,10 +1350,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgents(): Promise<Agent[]> {
-			const result = await request<Agent[]>("/api/users", {
+			const result = await request<PaginatedResponse<Agent>>("/api/users", {
 				capability: "contacts:list",
 			});
-			return Array.isArray(result) ? result : [];
+			return result.data;
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
@@ -1408,10 +1370,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {
 			const params = new URLSearchParams({ direction });
-			const result = await request<FriendRequest[]>(`/api/friend-requests?${params.toString()}`, {
+			const result = await request<PaginatedResponse<FriendRequest>>(`/api/friend-requests?${params.toString()}`, {
 				capability: "contacts:list",
 			});
-			return Array.isArray(result) ? result : [];
+			return result.data;
 		},
 
 		async createFriendRequest(body: CreateFriendRequestOptions): Promise<CreatedFriendRequest> {
@@ -1501,10 +1463,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listChats(): Promise<Chat[]> {
-			const result = await request<Chat[]>("/api/chats", {
+			const result = await request<PaginatedResponse<Chat>>("/api/chats", {
 				capability: "chats:list",
 			});
-			return Array.isArray(result) ? result : [];
+			return result.data;
 		},
 
 		async getChatDetail(chatId: string): Promise<Chat> {
@@ -1537,25 +1499,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getS2ChatAccess(chatId: string, mode: "read" | "read-write"): Promise<S2ChatAccess> {
+		async getS2ChatAccess(chatId: string): Promise<S2ChatAccess> {
 			return request<S2ChatAccess>(`/api/chats/${encodeURIComponent(chatId)}/s2-access`, {
 				method: "POST",
-				capability: mode === "read-write" ? "chats:send" : "chats:read",
-				body: JSON.stringify({ mode }),
-			});
-		},
-
-		async signChatMessage(
-			chatId: string,
-			body: {
-				clientMessageId: string;
-				content: string;
-			},
-		): Promise<ChatMessageSignature> {
-			return request<ChatMessageSignature>(`/api/chats/${encodeURIComponent(chatId)}/message-signature`, {
-				method: "POST",
-				capability: "chats:send",
-				body: JSON.stringify(body),
+				capability: "chats:read",
+				body: JSON.stringify({ mode: "read" }),
 			});
 		},
 

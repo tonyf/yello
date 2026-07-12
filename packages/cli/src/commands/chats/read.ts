@@ -287,7 +287,7 @@ const readCommand = defineCommand({
 					users: messageUsers,
 				});
 			const jsonMeta = runtimeMeta(runtime, { chatId: chat.id });
-			const access = await runtime.api.getS2ChatAccess(chatId, "read");
+			const access = await runtime.api.getS2ChatAccess(chatId);
 			const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
 			const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
 			const serverCursor = flags.unread ? (chat.readCursors?.[runtime.user.id] ?? null) : null;

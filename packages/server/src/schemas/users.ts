@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { PaginationQueryFields } from "@/schemas/pagination";
 
 export const EnrollAgentBody = v.object({
 	agentAuthId: v.pipe(v.string(), v.nonEmpty("agentAuthId is required")),
@@ -36,12 +37,13 @@ export const CreateAgentApiKeyBody = v.object({
 	),
 });
 
-export const ListUsersQuery = v.object({});
+export const ListUsersQuery = v.object({
+	...PaginationQueryFields,
+});
 
 export const SearchPublicUsersQuery = v.object({
 	q: v.optional(v.string()),
-	page: v.optional(v.string()),
-	pageSize: v.optional(v.string()),
+	...PaginationQueryFields,
 	excludeUserIds: v.optional(v.string()),
 });
 

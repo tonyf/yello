@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
@@ -28,7 +29,7 @@ import {
 	type WebhookEndpoint,
 } from "@/components/agents/types";
 import { authClient } from "@/lib/auth-client";
-import type { ChatMessageSignature, S2ChatAccess, S2ChatAccessMode, SendChatMessageResult } from "@/lib/s2-chat";
+import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
 
 type CreateChatResponse = {
 	id: string;
@@ -207,7 +208,7 @@ export const queryKeys = {
 	chats: {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string) => ["chats", "detail", chatId] as const,
-		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
+		s2Access: (chatId: string) => ["chats", "s2Access", chatId] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
@@ -248,9 +249,9 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agents");
 			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid agents response");
-			return data.map((agent) => normalizeAgent(agent as Agent));
+			const response = (await res.json()) as Partial<PaginatedResponse<Agent>>;
+			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid agents response");
+			return response.data.map((agent) => normalizeAgent(agent));
 		},
 		enabled,
 	});
@@ -697,9 +698,9 @@ export function useChats(
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load chats");
 			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid chats response");
-			return data;
+			const response = (await res.json()) as Partial<PaginatedResponse<Chat>>;
+			if (!Array.isArray(response.data) || !response.pagination) throw new Error("Invalid chats response");
+			return response.data;
 		},
 		enabled,
 	});
@@ -762,15 +763,15 @@ export function useDeleteChat() {
 	});
 }
 
-export function useChatS2Access(chatId: string | undefined, mode: S2ChatAccessMode) {
+export function useChatS2Access(chatId: string | undefined) {
 	return useQuery<S2ChatAccess>({
-		queryKey: queryKeys.chats.s2Access(chatId ?? "", mode),
+		queryKey: queryKeys.chats.s2Access(chatId ?? ""),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/s2-access`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ mode }),
+				body: JSON.stringify({ mode: "read" }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -866,24 +867,6 @@ export function useUpdateChatReadCursor(chatId: string | undefined) {
 			if (chatId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chatId) });
 			}
-		},
-	});
-}
-
-export function useSignChatMessage(chatId: string) {
-	return useMutation({
-		mutationFn: async (body: { clientMessageId: string; content: string }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/message-signature`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to sign message");
-			}
-			return res.json() as Promise<ChatMessageSignature>;
 		},
 	});
 }
@@ -1126,8 +1109,15 @@ export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming
 			const res = await fetch(`${SERVER}/api/friend-requests?direction=${direction}`, {
 				credentials: "include",
 			});
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
+			if (!res.ok) {
+				const error = await res.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to load friend requests");
+			}
+			const response = (await res.json()) as Partial<PaginatedResponse<FriendRequest>>;
+			if (!Array.isArray(response.data) || !response.pagination) {
+				throw new Error("Invalid friend requests response");
+			}
+			return response.data;
 		},
 	});
 }

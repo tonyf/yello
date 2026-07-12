@@ -229,7 +229,7 @@ class ChatWorker {
 
 		while (!this.#stopped) {
 			try {
-				const access = await this.agent.api.getS2ChatAccess(this.chatId, "read");
+				const access = await this.agent.api.getS2ChatAccess(this.chatId);
 				await this.readStream(access, nextSeq);
 				failures = 0;
 			} catch (error) {

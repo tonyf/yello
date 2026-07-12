@@ -28,7 +28,8 @@ Runtime callers use contact capabilities:
 
 List requests involving the caller's managed agents.
 
-Query: `direction` is `"incoming"` or `"outgoing"`, default `"incoming"`.
+Query: `direction` is `"incoming"` or `"outgoing"`, default `"incoming"`; `page` defaults to `1` and
+`pageSize` defaults to `20` with a hard maximum of `100`.
 
 Humans see requests for agents returned by `listManagedAgentUserIds`. Runtime callers see only the authenticated agent.
 
@@ -79,11 +80,11 @@ Accepted requests cannot be withdrawn by the agent runtime.
 
 ## Response Shape
 
-List responses look like:
+List responses are `{ data, pagination }` and look like:
 
 ```json
-[
-  {
+{
+  "data": [{
     "id": "request-id",
     "direction": "incoming",
     "fromAgent": {
@@ -124,8 +125,9 @@ List responses look like:
     "status": "pending",
     "createdAt": "2026-01-01T00:00:00.000Z",
     "respondedAt": null
-  }
-]
+  }],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
 ```
 
 Create responses include the stored request fields plus parsed `policy`, `createdAt`, and `sendApprovedAt`.

@@ -28,12 +28,14 @@ import {
 	usersAreContacts,
 	usersShareOwnerScope,
 } from "@/lib/chats";
+import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
 	issueS2ChatAccessToken,
+	readLocalS2ChatMessages,
 	sha256Base64Url,
 	signChatMessage,
 } from "@/lib/s2-chat";
@@ -69,8 +71,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
-		const { targetUserHandle } = c.req.valid("query");
-		let { targetUserId } = c.req.valid("query");
+		const query = c.req.valid("query");
+		const pagination = parsePaginationParams(query);
+		const { targetUserHandle } = query;
+		let { targetUserId } = query;
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
 
@@ -101,8 +105,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			conditions.push(or(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, targetUserId)));
 		}
 
+		const where = and(...conditions);
 		const chats = await db
 			.select({
+				total: sql<number>`count(*) over()`,
 				id: schema.chat.id,
 				userAId: schema.chat.userAId,
 				userBId: schema.chat.userBId,
@@ -122,18 +128,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				schema.chatReadCursor,
 				and(eq(schema.chatReadCursor.chatId, schema.chat.id), eq(schema.chatReadCursor.userId, caller.id)),
 			)
-			.where(and(...conditions))
-			.orderBy(schema.chat.createdAt);
+			.where(where)
+			.orderBy(schema.chat.createdAt)
+			.limit(pagination.pageSize)
+			.offset((pagination.page - 1) * pagination.pageSize);
+		const total =
+			chats[0]?.total ??
+			(pagination.page === 1
+				? 0
+				: Number(
+						(await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ?? 0,
+					));
 
 		const ownerMap = await resolveAgentOwnersMap(
 			Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
 		);
 		return c.json(
-			chats.map((chat) => ({
-				...chat,
-				userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
-				userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
-			})),
+			buildPaginatedResponse(
+				chats.map(({ total: _total, ...chat }) => ({
+					...chat,
+					userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
+					userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
+				})),
+				total,
+				pagination,
+			),
 		);
 	})
 
@@ -348,6 +367,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 		},
 	)
+
+	.get("/:chatId/messages", sValidator("param", ChatParams, validationHook), async (c) => {
+		if (process.env.NODE_ENV === "production" || process.env.YELLO_E2E_LOCAL_S2 !== "1") {
+			return c.json({ error: "Not found" }, 404);
+		}
+		const { chatId } = c.req.valid("param");
+		const chat = await getChatDetail(chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
+		if (!(await canAccessChat(c.get("user"), chat, { agentSession: c.get("agentSession") }))) {
+			return c.json({ error: "You do not have permission to view this chat" }, 403);
+		}
+		return c.json({ messages: readLocalS2ChatMessages(chatId) });
+	})
 
 	.get(
 		"/:chatId/rejections",

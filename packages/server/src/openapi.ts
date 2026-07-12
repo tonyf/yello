@@ -93,8 +93,8 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					],
 				}),
 				responses: {
-					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/Chat" }),
-					"201": jsonResponse("Chat created", { $ref: "#/components/schemas/Chat" }),
+					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/ChatCreateResponse" }),
+					"201": jsonResponse("Chat created", { $ref: "#/components/schemas/ChatCreateResponse" }),
 					"403": errorResponse,
 				},
 			},
@@ -253,6 +253,16 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					userBId: { type: "string" },
 					createdAt: { type: "string", format: "date-time" },
 				},
+			},
+			ChatCreateResponse: {
+				allOf: [
+					{ $ref: "#/components/schemas/Chat" },
+					{
+						type: "object",
+						required: ["created"],
+						properties: { created: { type: "boolean" } },
+					},
+				],
 			},
 			PaginatedChats: {
 				type: "object",

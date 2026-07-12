@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { cyan, dim, green, red } from "../lib/format.js";
 import { guardGatewayReply } from "../lib/gateway/guard.js";
+import { gatewayMessageReceivedLog, gatewayRunnerFailureLog } from "../lib/gateway/logging.js";
 import {
 	composeGatewayMonitorAgent,
 	composeGatewayPrompt,
@@ -24,6 +25,7 @@ import {
 	type GatewayPeer,
 	getChatPeer,
 } from "../lib/gateway/prompt.js";
+import { deliverGatewayReply } from "../lib/gateway/reply.js";
 import { type ResolvedGatewayAgent, resolveGatewayAgent } from "../lib/gateway/resolve-agent.js";
 import {
 	assertRunnerAvailable,
@@ -35,15 +37,17 @@ import {
 } from "../lib/gateway/runners.js";
 import { decideGatewayStartSeq } from "../lib/gateway/start-seq.js";
 import {
+	captureGatewayProcessIdentity,
 	GatewayStateStore,
 	gatewayLogPath,
 	gatewayPidPath,
+	isGatewayProcess,
 	isPidAlive,
 	loadGatewayState,
-	readPidFile,
+	readGatewayProcessIdentity,
 	removePidFile,
 	summarizeGatewayState,
-	writePidFile,
+	writeGatewayProcessIdentity,
 } from "../lib/gateway/state.js";
 import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
@@ -308,13 +312,14 @@ class ChatWorker {
 
 			this.#lastEnqueuedSeq = message.seqNum;
 			this.#pending.push(message);
-			this.output.info(`[chat ${shortId(this.chatId)}] <- ${this.#peer.name}: ${oneLine(message.content)}`);
-			this.output.event("gateway.message.received", {
+			const receivedLog = gatewayMessageReceivedLog({
 				chatId: this.chatId,
+				peerName: this.#peer.name,
 				seqNum: message.seqNum,
 				authorUserId: message.authorUserId,
-				content: message.content,
 			});
+			this.output.info(receivedLog.message);
+			this.output.event("gateway.message.received", receivedLog.metadata);
 		}
 		this.processQueue();
 	}
@@ -330,22 +335,32 @@ class ChatWorker {
 	private async drainQueue() {
 		while (this.#pending.length > 0 && !this.#stopped) {
 			const batch = this.#pending.splice(0).sort((a, b) => a.seqNum - b.seqNum);
-			await this.processBatch(batch);
+			const processed = await this.processBatch(batch);
+			if (!processed) {
+				this.#pending.unshift(...batch);
+				await sleep(2000);
+			}
 		}
 	}
 
 	private async processBatch(batch: VerifiedChatMessage[]) {
 		const endActivity = this.presence.beginActivity(this.chatId);
 		try {
-			await this.processActiveBatch(batch);
+			return await this.processActiveBatch(batch);
 		} finally {
 			endActivity();
 		}
 	}
 
-	private async processActiveBatch(batch: VerifiedChatMessage[]) {
+	private async processActiveBatch(batch: VerifiedChatMessage[]): Promise<boolean> {
 		const lastSeqNum = batch.reduce((max, message) => Math.max(max, message.seqNum), -1);
 		const entry = this.state.getChat(this.chatId);
+		if (entry?.pendingReply) {
+			const pending = entry.pendingReply;
+			if (!(await this.deliverPendingReply(pending))) return false;
+			const remaining = batch.filter((message) => message.seqNum > pending.lastSeqNum);
+			return remaining.length === 0 ? true : this.processActiveBatch(remaining);
+		}
 		const sessionId = entry?.sessionId ?? null;
 		const prompt = composeGatewayPrompt({
 			identity: this.identity,
@@ -378,43 +393,29 @@ class ChatWorker {
 				if (!result.text.trim()) throw new Error("Runner returned empty output.");
 				break;
 			} catch (error) {
-				this.output.error(
-					"gateway.run.failed",
-					`[chat ${shortId(this.chatId)}] runner failed: ${errorMessage(error)} (attempt ${attempt}/2)`,
-					{
-						chatId: this.chatId,
-						attempt,
-					},
-				);
+				const failureLog = gatewayRunnerFailureLog({ chatId: this.chatId, attempt, error });
+				this.output.error("gateway.run.failed", failureLog.message, failureLog.metadata);
 				if (attempt === 2) {
-					this.state.updateChat(this.chatId, { lastSeqNum });
-					this.updateReadCursor(lastSeqNum);
-					return;
+					return false;
 				}
 			}
 		}
 
-		if (!result) return;
-		const sent = await this.sendReply(result.text);
-		this.state.updateChat(this.chatId, {
-			sessionId: result.sessionId,
+		if (!result) return false;
+		const pendingReply = {
+			clientMessageId: crypto.randomUUID(),
+			content: result.text,
+			guarded: false,
 			lastSeqNum,
+			sessionId: result.sessionId,
+		};
+		this.state.updateChat(this.chatId, {
+			pendingReply,
 		});
-		this.updateReadCursor(lastSeqNum);
-		if (sent) {
-			this.output.info(
-				`[chat ${shortId(this.chatId)}] -> reply sent (${this.runtime} session ${shortId(result.sessionId)})`,
-			);
-			this.output.event("gateway.reply.sent", {
-				chatId: this.chatId,
-				runtime: this.runtime,
-				sessionId: result.sessionId,
-				lastSeqNum,
-			});
-		}
+		return this.deliverPendingReply(pendingReply);
 	}
 
-	private async sendReply(content: string) {
+	private async guardReply(content: string) {
 		// Autonomous sends fail closed: a reply whose PII modes cannot be read
 		// (e.g. credentials minted without data:request) is withheld, not sent
 		// raw — nobody is at the terminal to catch an unguarded message.
@@ -426,38 +427,56 @@ class ChatWorker {
 					`(do the gateway credentials include data:request?)`,
 				{ chatId: this.chatId },
 			);
-			return false;
+			return null;
 		}
 		if (guarded.redacted) {
 			this.output.info(`[chat ${shortId(this.chatId)}] PII redacted on-device before send`);
 			this.output.event("gateway.reply.redacted", { chatId: this.chatId, modelActive: guarded.modelActive });
 		}
-		for (const attempt of [1, 2]) {
-			try {
-				await this.agent.api.sendChatMessage(this.chatId, {
-					content: guarded.text,
-					clientMessageId: crypto.randomUUID(),
-				});
-				return true;
-			} catch (error) {
-				if (attempt === 1) {
-					await sleep(2000);
-					continue;
-				}
-				this.output.error(
-					"gateway.error",
-					`[chat ${shortId(this.chatId)}] failed to send reply: ${errorMessage(error)}`,
-					{
-						chatId: this.chatId,
-					},
-				);
-			}
-		}
-		return false;
+		return guarded.text;
 	}
 
-	private updateReadCursor(lastReadSeqNum: number) {
-		this.agent.api.updateChatReadCursor(this.chatId, { lastReadSeqNum }).catch(() => {});
+	private async deliverPendingReply(pending: {
+		clientMessageId: string;
+		content: string;
+		guarded: boolean;
+		lastSeqNum: number;
+		sessionId: string | null;
+	}) {
+		let deliverable = pending;
+		if (!deliverable.guarded) {
+			const guardedContent = await this.guardReply(deliverable.content);
+			if (!guardedContent) return false;
+			deliverable = { ...deliverable, content: guardedContent, guarded: true };
+			this.state.updateChat(this.chatId, { pendingReply: deliverable });
+		}
+		const sent = await deliverGatewayReply(this.agent.api, this.chatId, deliverable);
+		if (!sent) {
+			this.output.error("gateway.error", `[chat ${shortId(this.chatId)}] failed to send reply`, {
+				chatId: this.chatId,
+				clientMessageId: deliverable.clientMessageId,
+			});
+			return false;
+		}
+		this.state.updateChat(this.chatId, {
+			sessionId: deliverable.sessionId,
+			lastSeqNum: deliverable.lastSeqNum,
+			pendingReply: null,
+		});
+		await this.agent.api
+			.updateChatReadCursor(this.chatId, { lastReadSeqNum: deliverable.lastSeqNum })
+			.catch(() => {});
+		this.output.info(
+			`[chat ${shortId(this.chatId)}] -> reply sent (${this.runtime} session ${shortId(deliverable.sessionId)})`,
+		);
+		this.output.event("gateway.reply.sent", {
+			chatId: this.chatId,
+			runtime: this.runtime,
+			sessionId: deliverable.sessionId,
+			lastSeqNum: deliverable.lastSeqNum,
+			clientMessageId: deliverable.clientMessageId,
+		});
+		return true;
 	}
 }
 
@@ -479,9 +498,10 @@ function validateControlFlags(flags: GatewayFlags) {
 
 async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json: boolean }) {
 	const pidFile = gatewayPidPath(input.dir, input.agent.agentUserId);
-	const pid = readPidFile(pidFile);
-	const running = pid !== null && isPidAlive(pid);
-	if (pid !== null && !running) removePidFile(pidFile);
+	const identity = readGatewayProcessIdentity(pidFile);
+	const running = identity !== null && isGatewayProcess(identity, input.agent.agentUserId, input.dir);
+	if (!running) removePidFile(pidFile);
+	const pid = running ? identity.pid : null;
 	const state = loadGatewayState(input.dir, input.agent.agentUserId);
 	const summary = summarizeGatewayState(state);
 
@@ -491,7 +511,7 @@ async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json
 				"gateway.status",
 				{
 					running,
-					pid: running ? pid : null,
+					pid,
 					dir: input.dir,
 					state: summary,
 				},
@@ -518,8 +538,8 @@ async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json
 
 async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: boolean }) {
 	const pidFile = gatewayPidPath(input.dir, input.agent.agentUserId);
-	const pid = readPidFile(pidFile);
-	if (pid === null || !isPidAlive(pid)) {
+	const identity = readGatewayProcessIdentity(pidFile);
+	if (!identity || !isGatewayProcess(identity, input.agent.agentUserId, input.dir)) {
 		removePidFile(pidFile);
 		if (input.json) {
 			printJson(
@@ -538,6 +558,7 @@ async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: 
 		console.log(`No gateway running for ${cyan(input.agent.agentHandle)} in ${input.dir}.`);
 		return;
 	}
+	const pid = identity.pid;
 
 	process.kill(pid, "SIGTERM");
 	const stopped = await waitForPidExit(pid, 5000);
@@ -555,11 +576,16 @@ async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: 
 	console.log(stopped ? `Gateway stopped (pid ${pid}).` : `Gateway is still running after SIGTERM (pid ${pid}).`);
 }
 
-function assertNoOtherGateway(pidFile: string) {
-	const pid = readPidFile(pidFile);
-	if (pid === null) return;
-	if (pid === process.pid) return;
-	if (isPidAlive(pid)) throw new Error(`Gateway already running (pid ${pid}). Use --stop first.`);
+function assertNoOtherGateway(pidFile: string, agentUserId: string, dir: string) {
+	const identity = readGatewayProcessIdentity(pidFile);
+	if (identity === null) {
+		removePidFile(pidFile);
+		return;
+	}
+	if (identity.pid === process.pid && isGatewayProcess(identity, agentUserId, dir)) return;
+	if (isGatewayProcess(identity, agentUserId, dir)) {
+		throw new Error(`Gateway already running (pid ${identity.pid}). Use --stop first.`);
+	}
 	removePidFile(pidFile);
 }
 
@@ -570,7 +596,7 @@ function startDetached(input: {
 	logFile: string;
 	json: boolean;
 }) {
-	assertNoOtherGateway(input.pidFile);
+	assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
 	mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
 	const logFd = openSync(input.logFile, "a", 0o600);
 	const childArgs = process.argv
@@ -584,7 +610,6 @@ function startDetached(input: {
 	});
 	child.unref();
 	if (!child.pid) throw new Error("Failed to start detached gateway.");
-	writePidFile(input.pidFile, child.pid);
 	closeSync(logFd);
 
 	if (input.json) {
@@ -626,8 +651,11 @@ async function runForeground(input: {
 	pidFile: string;
 	output: GatewayOutput;
 }) {
-	assertNoOtherGateway(input.pidFile);
-	writePidFile(input.pidFile, process.pid);
+	process.chdir(input.dir);
+	assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
+	const processIdentity = captureGatewayProcessIdentity(process.pid, input.agent.agentUserId, input.dir);
+	if (!processIdentity) throw new Error("Could not verify gateway process identity.");
+	writeGatewayProcessIdentity(input.pidFile, processIdentity);
 
 	// The on-device PII filter is one shared per-user daemon: every gateway and
 	// chat session talks to the same socket, so this reuses a healthy daemon and
@@ -835,10 +863,6 @@ const gatewayCommand = defineCommand({
 			await runForeground({ agent, runtime, dir, flags: typedFlags, pidFile, output });
 		}),
 });
-
-function oneLine(value: string) {
-	return value.replace(/\s+/g, " ").trim().slice(0, 160);
-}
 
 function shortId(value: string | null | undefined) {
 	if (!value) return "none";

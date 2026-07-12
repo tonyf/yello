@@ -1,8 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GatewayStateStore, gatewayStatePath, loadGatewayState } from "./state";
+import {
+	type GatewayProcessIdentity,
+	GatewayStateStore,
+	gatewayPidPath,
+	gatewayProcessIdentityMatches,
+	gatewayStatePath,
+	loadGatewayState,
+	readGatewayProcessIdentity,
+	writeGatewayProcessIdentity,
+} from "./state";
 
 let tempDirs: string[] = [];
 
@@ -59,8 +68,100 @@ describe("gateway state", () => {
 
 		const raw = readFileSync(gatewayStatePath(dir, "agent-user-1"), "utf-8");
 		expect(JSON.parse(raw)).toMatchObject({
-			version: 1,
+			version: 2,
 			agentUserId: "agent-user-1",
 		});
+	});
+
+	test("persists enough pending reply state to resume after restart", () => {
+		const dir = tempDir();
+		const store = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		store.updateChat("chat-1", {
+			pendingReply: {
+				clientMessageId: "reply-1",
+				content: "guarded content",
+				guarded: true,
+				lastSeqNum: 9,
+				sessionId: "session-1",
+			},
+		});
+
+		const restarted = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		expect(restarted.getChat("chat-1")?.pendingReply).toEqual({
+			clientMessageId: "reply-1",
+			content: "guarded content",
+			guarded: true,
+			lastSeqNum: 9,
+			sessionId: "session-1",
+		});
+		expect(restarted.getChat("chat-1")?.lastSeqNum).toBe(-1);
+	});
+
+	test("rejects a reused pid when the process start identity changed", () => {
+		const identity: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: "/tmp/work-a",
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		expect(
+			gatewayProcessIdentityMatches(
+				identity,
+				{
+					command: identity.command,
+					processStartedAt: "Sat Jul 12 11:00:00 2026",
+					workdir: identity.workdir,
+				},
+				identity.agentUserId,
+				identity.workdir,
+			),
+		).toBe(false);
+	});
+
+	test("rejects matching commands from another workdir or agent", () => {
+		const identity: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: "/tmp/work-a",
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		const evidence = {
+			command: identity.command,
+			processStartedAt: identity.processStartedAt,
+			workdir: "/tmp/work-b",
+		};
+		expect(gatewayProcessIdentityMatches(identity, evidence, identity.agentUserId, identity.workdir)).toBe(false);
+		expect(
+			gatewayProcessIdentityMatches(
+				identity,
+				{ ...evidence, workdir: identity.workdir },
+				"agent-2",
+				identity.workdir,
+			),
+		).toBe(false);
+	});
+
+	test("writes versioned process identity with owner-only permissions", () => {
+		const dir = tempDir();
+		const path = gatewayPidPath(dir, "agent-user-1");
+		const identity: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: dir,
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		writeGatewayProcessIdentity(path, identity);
+		expect(readGatewayProcessIdentity(path)).toEqual(identity);
+		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expect(statSync(join(dir, ".yello", "gateway")).mode & 0o777).toBe(0o700);
 	});
 });

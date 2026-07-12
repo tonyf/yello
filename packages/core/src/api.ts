@@ -1517,9 +1517,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getChatPermissions(chatId: string): Promise<ChatPermissions> {
+		async getChatPermissions(chatId: string, options: { signal?: AbortSignal } = {}): Promise<ChatPermissions> {
 			return request<ChatPermissions>(`/api/chats/${encodeURIComponent(chatId)}/permissions`, {
 				capability: "data:request",
+				signal: options.signal,
 			});
 		},
 

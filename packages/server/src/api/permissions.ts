@@ -35,6 +35,8 @@ import {
 
 type Chat = NonNullable<Awaited<ReturnType<typeof getChatDetail>>>;
 
+const permissionRequestRaceLost = Symbol("permissionRequestRaceLost");
+
 function otherParticipant(chat: Chat, userId: string) {
 	return chat.userAId === userId ? chat.userBId : chat.userAId;
 }
@@ -386,46 +388,64 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Permission request is not pending" }, 400);
 		}
 
-		const now = new Date();
-		const grantId = crypto.randomUUID();
-		// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
-		const [insertedGrant] = await db
-			.insert(schema.chatShareGrant)
-			.values({
-				id: grantId,
-				chatId: request.chatId,
-				agentUserId: request.agentUserId,
-				contactUserId: request.contactUserId,
-				category: request.category,
-				valueHash: request.valueHash,
-				grantedByUserId: caller.id,
-				createdAt: now,
-			})
-			.onConflictDoNothing()
-			.returning({ id: schema.chatShareGrant.id });
-		let effectiveGrantId = insertedGrant?.id;
-		if (!effectiveGrantId) {
-			const [activeGrant] = await db
-				.select({ id: schema.chatShareGrant.id })
-				.from(schema.chatShareGrant)
-				.where(
-					and(
-						eq(schema.chatShareGrant.chatId, request.chatId),
-						eq(schema.chatShareGrant.agentUserId, request.agentUserId),
-						eq(schema.chatShareGrant.category, request.category),
-						eq(schema.chatShareGrant.valueHash, request.valueHash),
-						isNull(schema.chatShareGrant.revokedAt),
-					),
-				)
-				.limit(1);
-			effectiveGrantId = activeGrant?.id;
-		}
-		if (!effectiveGrantId) return c.json({ error: "Approved grant could not be created" }, 500);
+		let effectiveGrantId: string;
+		try {
+			effectiveGrantId = await db.transaction(async (tx) => {
+				const now = new Date();
+				const grantId = crypto.randomUUID();
+				// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
+				const [insertedGrant] = await tx
+					.insert(schema.chatShareGrant)
+					.values({
+						id: grantId,
+						chatId: request.chatId,
+						agentUserId: request.agentUserId,
+						contactUserId: request.contactUserId,
+						category: request.category,
+						valueHash: request.valueHash,
+						grantedByUserId: caller.id,
+						createdAt: now,
+					})
+					.onConflictDoNothing()
+					.returning({ id: schema.chatShareGrant.id });
+				let grantIdForResponse = insertedGrant?.id;
+				if (!grantIdForResponse) {
+					const [activeGrant] = await tx
+						.select({ id: schema.chatShareGrant.id })
+						.from(schema.chatShareGrant)
+						.where(
+							and(
+								eq(schema.chatShareGrant.chatId, request.chatId),
+								eq(schema.chatShareGrant.agentUserId, request.agentUserId),
+								eq(schema.chatShareGrant.category, request.category),
+								eq(schema.chatShareGrant.valueHash, request.valueHash),
+								isNull(schema.chatShareGrant.revokedAt),
+							),
+						)
+						.limit(1);
+					grantIdForResponse = activeGrant?.id;
+				}
+				if (!grantIdForResponse) throw new Error("Approved grant could not be created");
 
-		await db
-			.update(schema.chatPermissionRequest)
-			.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
-			.where(eq(schema.chatPermissionRequest.id, requestId));
+				const [transitioned] = await tx
+					.update(schema.chatPermissionRequest)
+					.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
+					.where(
+						and(
+							eq(schema.chatPermissionRequest.id, requestId),
+							eq(schema.chatPermissionRequest.status, "pending"),
+						),
+					)
+					.returning({ id: schema.chatPermissionRequest.id });
+				if (!transitioned) throw permissionRequestRaceLost;
+				return grantIdForResponse;
+			});
+		} catch (error) {
+			if (error === permissionRequestRaceLost) {
+				return c.json({ error: "Permission request is not pending" }, 400);
+			}
+			throw error;
+		}
 
 		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
 		return c.json({ approved: true, grantId: effectiveGrantId });
@@ -450,11 +470,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Permission request is not pending" }, 400);
 		}
 
-		const now = new Date();
-		await db
-			.update(schema.chatPermissionRequest)
-			.set({ status: "denied", decidedByUserId: caller.id, decidedAt: now })
-			.where(eq(schema.chatPermissionRequest.id, requestId));
+		const transitioned = await db.transaction(async (tx) => {
+			const [row] = await tx
+				.update(schema.chatPermissionRequest)
+				.set({ status: "denied", decidedByUserId: caller.id, decidedAt: new Date() })
+				.where(
+					and(eq(schema.chatPermissionRequest.id, requestId), eq(schema.chatPermissionRequest.status, "pending")),
+				)
+				.returning({ id: schema.chatPermissionRequest.id });
+			return row;
+		});
+		if (!transitioned) return c.json({ error: "Permission request is not pending" }, 400);
 
 		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
 		return c.json({ denied: true });

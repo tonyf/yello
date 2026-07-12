@@ -21,6 +21,31 @@ describe("claude runner helpers", () => {
 		]);
 	});
 
+	test("injects the system prompt and monitor agents before extra args", () => {
+		const monitor = { description: "reviews chats", prompt: "flag bad things", tools: [], model: "haiku" };
+		expect(
+			buildClaudeArgs({
+				prompt: "hello",
+				sessionId: "s1",
+				systemPrompt: "gateway rules",
+				agents: { "yello-chat-monitor": monitor },
+				extraArgs: ["--danger"],
+			}),
+		).toEqual([
+			"-p",
+			"--output-format",
+			"json",
+			"--resume",
+			"s1",
+			"--append-system-prompt",
+			"gateway rules",
+			"--agents",
+			JSON.stringify({ "yello-chat-monitor": monitor }),
+			"--danger",
+			"hello",
+		]);
+	});
+
 	test("parses successful JSON output", () => {
 		expect(parseClaudeOutput(JSON.stringify({ result: "reply", session_id: "session-1" }))).toEqual({
 			text: "reply",
@@ -47,6 +72,27 @@ describe("codex runner helpers", () => {
 			"--skip-git-repo-check",
 			"-C",
 			"/work",
+			"hello",
+		]);
+	});
+
+	test("passes the system prompt as a developer_instructions config override", () => {
+		expect(
+			buildCodexArgs({
+				prompt: "hello",
+				sessionId: null,
+				cwd: "/work",
+				systemPrompt: "gateway rules",
+				extraArgs: [],
+			}),
+		).toEqual([
+			"exec",
+			"--json",
+			"--skip-git-repo-check",
+			"-C",
+			"/work",
+			"-c",
+			"developer_instructions=gateway rules",
 			"hello",
 		]);
 	});

@@ -3,6 +3,8 @@
  * so misconfigured deployments fail fast instead of erroring on first use.
  */
 
+import { decodeSecretEncryptionKey } from "@/lib/secret-encryption";
+
 const REQUIRED_IN_PRODUCTION = [
 	"DATABASE_URL",
 	"BETTER_AUTH_SECRET",
@@ -36,6 +38,12 @@ export function validateEnv(options: { requireAll?: boolean } = {}) {
 	}
 
 	if (missingRequired.length === 0) {
+		try {
+			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY as string);
+		} catch (error) {
+			if (requireAll) throw error;
+			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
+		}
 		return;
 	}
 

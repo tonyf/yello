@@ -9,6 +9,7 @@ let currentUser: { id: string; name: string; email: string; role?: string | null
 const currentSession = { id: "session-1", userId: "human-1" };
 let currentAgentSession: unknown = null;
 let capabilityAllowed = true;
+let allowedCapabilities: Set<string> | null = null;
 
 type DbResult = unknown[];
 
@@ -93,7 +94,9 @@ vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
 vi.mock("@/lib/auth", () => ({
-	agentSessionHasCapability: vi.fn(() => capabilityAllowed),
+	agentSessionHasCapability: vi.fn((_session: unknown, capability: string) =>
+		allowedCapabilities ? allowedCapabilities.has(capability) : capabilityAllowed,
+	),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
 		async (
@@ -397,6 +400,7 @@ function jsonPost(path: string, body: Record<string, unknown>) {
 beforeEach(() => {
 	currentAgentSession = null;
 	capabilityAllowed = true;
+	allowedCapabilities = null;
 	resetDb();
 	vi.clearAllMocks();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
@@ -1112,6 +1116,24 @@ describe("chat presence", () => {
 			kind: "agent",
 			state: "active",
 		});
+	});
+
+	test("write-only runtimes publish without receiving peer presence", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "presence:write" }] } };
+		allowedCapabilities = new Set(["presence:write"]);
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/presence", {
+			clientId: "client-1",
+			kind: "agent",
+			state: "active",
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ chatId: "chat-1", clientId: "client-1", updated: true });
+		expect(mockUpsertChatPresence).toHaveBeenCalledTimes(1);
+		expect(mockGetChatPresence).not.toHaveBeenCalled();
 	});
 
 	test("managers can read presence for managed agent chats", async () => {

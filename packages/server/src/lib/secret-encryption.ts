@@ -10,16 +10,24 @@ const ENCRYPTED_PREFIX = "enc:v1:";
 
 let cachedKey: Promise<CryptoKey> | undefined;
 
+export function decodeSecretEncryptionKey(raw: string): Buffer {
+	if (!/^[A-Za-z0-9_-]+$/.test(raw)) {
+		throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
+	}
+	const keyBytes = Buffer.from(raw, "base64url");
+	if (keyBytes.length !== 32 || keyBytes.toString("base64url") !== raw) {
+		throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
+	}
+	return keyBytes;
+}
+
 function getEncryptionKey(): Promise<CryptoKey> {
 	if (cachedKey === undefined) {
 		const raw = process.env.SECRETS_ENCRYPTION_KEY;
 		if (!raw) {
 			throw new Error("SECRETS_ENCRYPTION_KEY is required to encrypt or decrypt secrets");
 		} else {
-			const keyBytes = Buffer.from(raw, "base64url");
-			if (keyBytes.length !== 32) {
-				throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
-			}
+			const keyBytes = decodeSecretEncryptionKey(raw);
 			cachedKey = crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 		}
 	}

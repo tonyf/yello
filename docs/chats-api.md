@@ -56,6 +56,8 @@ Returns `403` if the caller is not a chat participant.
 
 `GET /:chatId/presence`, `POST /:chatId/presence`, and `DELETE /:chatId/presence/:clientId` are compatibility adapters over the [Presence API](./presence-api.md). New first-party clients use `/api/presence/query` and `/api/presence/events`.
 
+`POST /:chatId/presence` requires `presence:write`. A runtime that also has `presence:read` receives the full chat presence snapshot; a write-only runtime receives only `{ chatId, clientId, updated: true }`, so publishing cannot disclose peer presence.
+
 Only chat participants can publish presence. Redis degraded/unavailable returns `unknown`, never `offline`.
 
 ### `POST /:chatId/s2-access`

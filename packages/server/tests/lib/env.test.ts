@@ -36,4 +36,17 @@ describe("validateEnv", () => {
 
 		expect(() => validateEnv({ requireAll: true })).not.toThrow();
 	});
+
+	test.each([
+		"too-short",
+		"!".repeat(43),
+		`${"A".repeat(42)}B`,
+	])("rejects a malformed production encryption key", (key) => {
+		stubRequiredEnv();
+		vi.stubEnv("SECRETS_ENCRYPTION_KEY", key);
+
+		expect(() => validateEnv({ requireAll: true })).toThrow(
+			"SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes",
+		);
+	});
 });

@@ -486,6 +486,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					kind: agentSession || caller.role === "agent" ? "agent" : "web",
 					state,
 				});
+				if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
+					return c.json({ chatId: chat.id, clientId, updated: true as const });
+				}
 				const presence = await getChatPresence({
 					chatId: chat.id,
 					participantUserIds: [chat.userAId, chat.userBId],

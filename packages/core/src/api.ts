@@ -1834,12 +1834,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				kind: ChatPresenceKind;
 				state: ChatPresenceState;
 			},
-		): Promise<ChatPresence> {
-			return request<ChatPresence>(`/api/chats/${encodeURIComponent(chatId)}/presence`, {
-				method: "POST",
-				capability: "presence:write",
-				body: JSON.stringify(body),
-			});
+		): Promise<ChatPresence | { chatId: string; clientId: string; updated: true }> {
+			return request<ChatPresence | { chatId: string; clientId: string; updated: true }>(
+				`/api/chats/${encodeURIComponent(chatId)}/presence`,
+				{
+					method: "POST",
+					capability: "presence:write",
+					body: JSON.stringify(body),
+				},
+			);
 		},
 
 		async clearChatPresence(

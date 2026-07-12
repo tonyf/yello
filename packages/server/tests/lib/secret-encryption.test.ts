@@ -57,8 +57,8 @@ describe("secret encryption", () => {
 		await expect(decryptSecret(stored)).rejects.toThrow("SECRETS_ENCRYPTION_KEY");
 	});
 
-	it("rejects malformed keys", async () => {
-		process.env.SECRETS_ENCRYPTION_KEY = "too-short";
+	it.each(["too-short", "!".repeat(43), `${"A".repeat(42)}B`])("rejects malformed keys", async (key) => {
+		process.env.SECRETS_ENCRYPTION_KEY = key;
 		resetSecretEncryptionKeyCache();
 		await expect(encryptSecret("value")).rejects.toThrow("32 bytes");
 	});

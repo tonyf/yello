@@ -35,18 +35,19 @@ test("@smoke current ownership golden path", async ({ page, request }) => {
 	const me = await apiGet<{ id: string; username: string }>(page, "/api/users/me");
 	expect(me.username).toBe(account.username);
 
-	const personalA = await createAgent(page, "Personal Scout", `personal-scout-${runId}`, { type: "user" });
-	const personalB = await createAgent(page, "Personal Archivist", `personal-archivist-${runId}`, { type: "user" });
+	const personalA = await createAgent(page, "Personal Scout", `agent-a-${runId}`, { type: "user" });
+	const personalB = await createAgent(page, "Personal Archivist", `agent-b-${runId}`, { type: "user" });
 
 	const orgSlug = `e2e-org-${runId}`;
 	const createOrg = await page.request.post("/api/auth/organization/create", {
+		headers: { Origin: new URL(page.url()).origin },
 		data: { name: `E2E Org ${runId}`, slug: orgSlug, keepCurrentActiveOrganization: true },
 	});
 	expect(createOrg.status(), await createOrg.text()).toBeLessThan(300);
 	const organizations = await apiGet<Array<{ id: string; slug: string }>>(page, "/api/auth/organization/list");
 	const organization = organizations.find((candidate) => candidate.slug === orgSlug);
 	expect(organization, "explicit organization was created").toBeTruthy();
-	const orgAgent = await createAgent(page, "Organization Operator", `org-operator-${runId}`, {
+	const orgAgent = await createAgent(page, "Organization Operator", `org-a-${runId}`, {
 		type: "organization",
 		organizationId: organization?.id ?? "missing",
 	});

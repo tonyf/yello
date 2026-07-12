@@ -9,7 +9,15 @@ import {
 } from "@yellobook/core";
 import { SERVER_URL } from "../runtime.js";
 
-const REQUIRED_GATEWAY_CAPABILITIES = ["chats:list", "chats:read", "chats:send"] as const;
+const GATEWAY_CONTROL_CAPABILITIES = ["chats:list", "chats:read", "chats:send"] as const;
+// data:request covers reading the caller's own chat PII modes — without it the
+// reply guard withholds every send, so run mode fails fast at startup instead.
+// Control commands (--stop/--status) only touch the local pidfile/state and
+// keep the pre-data:request requirement, so gateways started under older
+// grants can still be stopped and inspected.
+const GATEWAY_RUN_CAPABILITIES = [...GATEWAY_CONTROL_CAPABILITIES, "data:request"] as const;
+
+export type GatewayCapabilityMode = "run" | "control";
 
 export type ResolvedGatewayAgent = {
 	api: ReturnType<typeof createApiClient>;
@@ -50,8 +58,9 @@ export function selectAgentConnection(connections: AgentAuthConnection[], query:
 	);
 }
 
-export function getMissingGatewayCapabilities(connection: AgentAuthConnection) {
-	return REQUIRED_GATEWAY_CAPABILITIES.filter((capability) => !connection.grantedCapabilities.includes(capability));
+export function getMissingGatewayCapabilities(connection: AgentAuthConnection, mode: GatewayCapabilityMode = "run") {
+	const required = mode === "run" ? GATEWAY_RUN_CAPABILITIES : GATEWAY_CONTROL_CAPABILITIES;
+	return required.filter((capability) => !connection.grantedCapabilities.includes(capability));
 }
 
 function formatConnectionCandidate(connection: AgentAuthConnection) {
@@ -80,7 +89,10 @@ async function requireAgentOwner(api: ReturnType<typeof createApiClient>) {
 	return owner;
 }
 
-export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewayAgent> {
+export async function resolveGatewayAgent(
+	query: string,
+	mode: GatewayCapabilityMode = "run",
+): Promise<ResolvedGatewayAgent> {
 	if (process.env[AGENT_API_KEY_ENV]?.trim()) {
 		// Default (bearer) auth picks up the env API key; agent-connection auth is not involved.
 		const api = createApiClient(SERVER_URL);
@@ -106,7 +118,7 @@ export async function resolveGatewayAgent(query: string): Promise<ResolvedGatewa
 		);
 	}
 
-	const missingCapabilities = getMissingGatewayCapabilities(connection);
+	const missingCapabilities = getMissingGatewayCapabilities(connection, mode);
 	if (missingCapabilities.length > 0) {
 		throw new Error(
 			`Agent credentials for "${connection.name}" are missing capabilities: ${missingCapabilities.join(", ")}.`,

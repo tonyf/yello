@@ -14,7 +14,7 @@ function connection(overrides: Partial<AgentAuthConnection>): AgentAuthConnectio
 		agentPublicJwk: {},
 		agentKid: "agent-kid",
 		hostKid: "host-kid",
-		grantedCapabilities: ["chats:list", "chats:read", "chats:send"],
+		grantedCapabilities: ["chats:list", "chats:read", "chats:send", "data:request"],
 		linkedYelloAgentUserId: "user-1",
 		createdAt: "2026-07-02T00:00:00.000Z",
 		updatedAt: "2026-07-02T00:00:00.000Z",
@@ -44,6 +44,23 @@ describe("agent connection matching", () => {
 
 	test("detects missing gateway capabilities", () => {
 		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
+			"chats:read",
+			"chats:send",
+			"data:request",
+		]);
+	});
+
+	test("run mode requires data:request so reply redaction cannot silently fail open", () => {
+		expect(
+			getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] })),
+		).toEqual(["data:request"]);
+		expect(getMissingGatewayCapabilities(connection({}))).toEqual([]);
+	});
+
+	test("control mode accepts legacy grants so old gateways can still be stopped", () => {
+		const legacy = connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] });
+		expect(getMissingGatewayCapabilities(legacy, "control")).toEqual([]);
+		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }), "control")).toEqual([
 			"chats:read",
 			"chats:send",
 		]);

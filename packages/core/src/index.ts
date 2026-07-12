@@ -5,6 +5,7 @@ export * from "./pii-redaction";
 export * from "./pii-reveals";
 export type {
 	ChatPermissionsSource,
+	EnsurePrivacyFilterResult,
 	GuardedChatMessage,
 	PrivacyFilterAssets,
 	PrivacyFilterDaemonState,
@@ -18,6 +19,7 @@ export {
 	applyRedactionSpans,
 	chunkTextForDetection,
 	daemonCommandMatchesState,
+	ensurePrivacyFilterDaemon,
 	getPrivacyFilterStatus,
 	guardChatMessage,
 	PRIVACY_FILTER_BIN_ENV,

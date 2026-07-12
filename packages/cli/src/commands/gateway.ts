@@ -5,6 +5,7 @@ import { defineCommand, option } from "@bunli/core";
 import {
 	type Chat,
 	consumeS2SseText,
+	ensurePrivacyFilterDaemon,
 	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
@@ -13,6 +14,7 @@ import {
 } from "@yellobook/core";
 import { z } from "zod";
 import { cyan, dim, green, red } from "../lib/format.js";
+import { guardGatewayReply } from "../lib/gateway/guard.js";
 import {
 	composeGatewayMonitorAgent,
 	composeGatewayPrompt,
@@ -413,10 +415,27 @@ class ChatWorker {
 	}
 
 	private async sendReply(content: string) {
+		// Autonomous sends fail closed: a reply whose PII modes cannot be read
+		// (e.g. credentials minted without data:request) is withheld, not sent
+		// raw — nobody is at the terminal to catch an unguarded message.
+		const guarded = await guardGatewayReply(this.agent.api, this.chatId, content);
+		if (!guarded.ok) {
+			this.output.error(
+				"gateway.reply.blocked",
+				`[chat ${shortId(this.chatId)}] reply withheld: chat PII modes are unreadable ` +
+					`(do the gateway credentials include data:request?)`,
+				{ chatId: this.chatId },
+			);
+			return false;
+		}
+		if (guarded.redacted) {
+			this.output.info(`[chat ${shortId(this.chatId)}] PII redacted on-device before send`);
+			this.output.event("gateway.reply.redacted", { chatId: this.chatId, modelActive: guarded.modelActive });
+		}
 		for (const attempt of [1, 2]) {
 			try {
 				await this.agent.api.sendChatMessage(this.chatId, {
-					content,
+					content: guarded.text,
 					clientMessageId: crypto.randomUUID(),
 				});
 				return true;
@@ -610,6 +629,33 @@ async function runForeground(input: {
 	assertNoOtherGateway(input.pidFile);
 	writePidFile(input.pidFile, process.pid);
 
+	// The on-device PII filter is one shared per-user daemon: every gateway and
+	// chat session talks to the same socket, so this reuses a healthy daemon and
+	// only cold-starts one when nothing is listening. Unavailable is fine —
+	// replies degrade to regex-only redaction with the server as the backstop —
+	// and shutdown leaves the daemon running for the other sessions using it.
+	const privacyFilter = await ensurePrivacyFilterDaemon();
+	if (privacyFilter.running) {
+		input.output.info(
+			dim(
+				privacyFilter.started
+					? `Privacy filter started (pid ${privacyFilter.pid ?? "?"})`
+					: `Privacy filter already running (pid ${privacyFilter.pid ?? "?"})`,
+			),
+		);
+	} else {
+		input.output.info(
+			dim(`Privacy filter unavailable, replies fall back to regex-only redaction: ${privacyFilter.reason}`),
+		);
+	}
+	input.output.event("gateway.privacy-filter", {
+		running: privacyFilter.running,
+		started: privacyFilter.started,
+		pid: privacyFilter.pid,
+		socketPath: privacyFilter.socketPath,
+		reason: privacyFilter.reason,
+	});
+
 	const identity: GatewayIdentity = {
 		agentName: input.agent.agentName,
 		agentHandle: input.agent.agentHandle,
@@ -750,7 +796,7 @@ const gatewayCommand = defineCommand({
 			const controlMode = typedFlags.stop || typedFlags.status;
 			const runtime = parseRuntime(positional[1], controlMode ? "control" : "run");
 			const dir = resolve(typedFlags.dir ?? process.cwd());
-			const agent = await resolveGatewayAgent(agentQuery);
+			const agent = await resolveGatewayAgent(agentQuery, controlMode ? "control" : "run");
 			const pidFile = gatewayPidPath(dir, agent.agentUserId);
 			const logFile = gatewayLogPath(dir, agent.agentUserId);
 

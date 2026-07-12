@@ -247,8 +247,12 @@ test must assert source-level equality of the two tables. Divergence between
   `~/.config/yello`), socket `privacy-filter/daemon.sock`, pidfile
   `daemon.json` `{version, pid, socketPath, binary, startedAt}`, log
   `daemon.log`. Model assets in `~/.cache/privacy-filter/`.
-- **Explicit start only** (`yello privacy-filter start`, TUI palette). Send
-  paths never spawn processes.
+- **Starts happen at session boundaries, never on send.** Explicit starts
+  (`yello privacy-filter start`, TUI palette) plus gateway startup: running
+  `yello gateway` ensures the shared daemon is up before serving replies
+  (`ensurePrivacyFilterDaemon`, YELLO-82). The ensure path never throws — a
+  missing binary or missing model assets degrade the gateway to regex-only
+  redaction. Send paths never spawn processes.
 - Start is idempotent: healthy socket → reuse; live pid but unhealthy →
   wait/hint, never double-spawn. Before any kill or cleanup, the pidfile must
   be validated against the live process (command/argv match) — pid reuse must
@@ -273,6 +277,7 @@ test must assert source-level equality of the two tables. Divergence between
 | Daemon down / socket missing              | Model stage skipped; regex stage still runs                     |
 | Daemon 4xx/5xx / bad shape / timeout      | Model stage result discarded (whole message); regex stage runs  |
 | Modes fetch fails (403/5xx/timeout)       | Guard inactive for this send; **not cached**; server enforces   |
+| Modes fetch fails on a **gateway** reply  | Reply **withheld** (fail closed) with a visible error; autonomous sends never leave unguarded |
 | Input > model token limit                 | Chunked; a chunk failure discards the model stage; regex runs   |
 | Local filter crash of any kind            | Send proceeds with raw text (fail open)                         |
 | Server sanitizer failure                  | Send fails (server is the enforcer; it does not fail open)      |

@@ -741,6 +741,46 @@ async function waitForHealth(client: PrivacyFilterClient, timeoutMs: number, abo
 	return false;
 }
 
+export type EnsurePrivacyFilterResult = {
+	running: boolean;
+	/** True when this call spawned the daemon (false when reused or unavailable). */
+	started: boolean;
+	pid: number | null;
+	socketPath: string;
+	/** Why the daemon is unavailable; null when running. */
+	reason: string | null;
+};
+
+/**
+ * Make sure the shared per-user daemon is up, starting it when it is not.
+ * Never throws: an unusable environment (missing binary or model assets)
+ * reports `running: false` so callers can degrade to regex-only redaction
+ * with the server sanitizer as the backstop. Every process converges on the
+ * same daemon — a healthy socket is reused as-is, and cold starts serialize
+ * on the lifecycle lock so concurrent callers cannot double-spawn.
+ */
+export async function ensurePrivacyFilterDaemon(
+	options: { timeoutMs?: number } = {},
+): Promise<EnsurePrivacyFilterResult> {
+	const socketPath = privacyFilterSocketPath();
+	const client = new PrivacyFilterClient(socketPath);
+	if (await client.health(400)) {
+		return { running: true, started: false, pid: readDaemonState()?.pid ?? null, socketPath, reason: null };
+	}
+	try {
+		const result = await startPrivacyFilterDaemon({ timeoutMs: options.timeoutMs });
+		return { running: true, started: result.started, pid: result.pid, socketPath, reason: null };
+	} catch (error) {
+		return {
+			running: false,
+			started: false,
+			pid: null,
+			socketPath,
+			reason: error instanceof Error ? error.message : String(error),
+		};
+	}
+}
+
 export type StopPrivacyFilterResult = {
 	stopped: boolean;
 	wasRunning: boolean;

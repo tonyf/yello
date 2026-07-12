@@ -105,33 +105,11 @@ Available statuses: Backlog, Todo, In Progress, In Review, Done, Canceled, Dupli
 
 ## Development
 
-### Picking the right models for workflows and subagents
-
-Rankings, higher = better. Cost reflects what I actually pay (OpenAI has really generous limits), not list price. Intelligence is how hard a problem you can hand the model
-unsupervised. Taste covers UI/UX, code quality, API design, and copy.
-
-| model       | cost | intelligence | taste |
-|-------------|------|--------------|-------|
-| **gpt-5.5** | 9    | 8            | 5     |
-| **sonnet-5** | 5   | 5            | 7     |
-| **opus-4.8** | 4   | 7            | 8     |
-| **fable-5** | 2    | 9            | 9     |
-
-How to apply:
-- These are defaults, not limits. You have standing permission to override them: if a cheaper model's output doesn't meet the bar, rerun or redo the work with a smarter model without asking. Judge the output, not the price tag. Escalating costs less than shipping mediocre work. 
-- Cost is a tie-breaker only; when axes conflict for anything that ships, intelligence > taste › cost. 
-- Bulk/mechanical work (clear-spec implementation, data analysis, migrations): gpt-5.5 - it's effectively free.
-- Anything user-facing (UI, copy, API design) needs taste ≥ 7. 
-- Reviews of plans/implementations: fable-5 or opus-4.8, optionally gpt-5.5 as an extra independent perspective.
-- Never use Haiku.
-- Mechanics: gpt-5.5 is only reachable through the Codex CLI - 'codex exec / "codex review" (my ~/. codex/config.toml defaults to gpt-5.5). Use the codex-implementation, codex-review, and codex-computer-use skills; for work they don't cover (investigation, data analysis), run codex exec -s read-only directly with a self-contained prompt.
-- Claude models (sonnet-5, opus-4.8, fable-5) run via the Agent/Workflow model parameter. 
-
-Using gpt-5.5 inside workflows and subagents:
+Using gpt-5.6 inside workflows and subagents:
 - Direct dispatch first: from the main session, don't spawn a wrapper — run `codex exec` yourself via Bash with `run_in_background: true` and keep planning or validating while it runs. Backgrounding is safe only from the main session (harness-tracked); inside a wrapper agent, codex must run foreground or the child dies when the wrapper exits.
 - Wrappers are only for Workflow scripts, where agent() is the sole primitive. The wrapper is pure plumbing: spawn `model: 'sonnet', effort: 'low'`, put the complete, final `codex exec …` command in its prompt (the main agent writes it — see spec-before-code), and instruct it to run that exact command and return codex's stdout verbatim. The wrapper must not compose or rewrite the codex prompt, and must not add its own analysis, edits, or commentary on top of codex's work.
 - Spec before code: before dispatching any implementation work, write a spec — objective, constraints, acceptance criteria (the exact test command that must pass), and what not to touch. For frontend work the spec also carries the design intent. The spec is the body of the codex prompt.
-- The codex prompt must be fully self-contained: gpt-5.5 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
+- The codex prompt must be fully self-contained: gpt-5.6 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
 - Parallel fan-out: independent codex tasks run concurrently — multiple background Bash dispatches from the main session, pipeline()/parallel() over wrappers in workflows — never one at a time.
 - Reasoning effort: xhigh (the config default) is right for most work — codex is essentially free, so don't trade quality for speed. Drop to `-c model_reasoning_effort="medium"` only for small mechanical tasks (rename sweeps, single-file transforms) where xhigh just burns minutes.
 - Resume for feedback loops: on corrective re-dispatch (visual-validation rounds, two-strikes retry), continue the session with `codex exec resume <session-id> '<feedback>'` instead of a fresh full-context run — codex keeps everything it already learned about the repo. The session id is printed in each run's output header; `--last` is safe only when a single codex session is running.

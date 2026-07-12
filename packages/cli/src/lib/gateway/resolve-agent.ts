@@ -9,7 +9,10 @@ import {
 } from "@yellobook/core";
 import { SERVER_URL } from "../runtime.js";
 
-const REQUIRED_GATEWAY_CAPABILITIES = ["chats:list", "chats:read", "chats:send"] as const;
+// data:request covers reading the caller's own chat PII modes — without it the
+// reply guard cannot fetch policy and every reply would silently skip
+// on-device redaction, so the gateway refuses to start instead.
+const REQUIRED_GATEWAY_CAPABILITIES = ["chats:list", "chats:read", "chats:send", "data:request"] as const;
 
 export type ResolvedGatewayAgent = {
 	api: ReturnType<typeof createApiClient>;

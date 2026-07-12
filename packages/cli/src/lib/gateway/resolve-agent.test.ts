@@ -14,7 +14,7 @@ function connection(overrides: Partial<AgentAuthConnection>): AgentAuthConnectio
 		agentPublicJwk: {},
 		agentKid: "agent-kid",
 		hostKid: "host-kid",
-		grantedCapabilities: ["chats:list", "chats:read", "chats:send"],
+		grantedCapabilities: ["chats:list", "chats:read", "chats:send", "data:request"],
 		linkedYelloAgentUserId: "user-1",
 		createdAt: "2026-07-02T00:00:00.000Z",
 		updatedAt: "2026-07-02T00:00:00.000Z",
@@ -46,6 +46,14 @@ describe("agent connection matching", () => {
 		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
 			"chats:read",
 			"chats:send",
+			"data:request",
 		]);
+	});
+
+	test("data:request is required so reply redaction cannot silently fail open", () => {
+		expect(
+			getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] })),
+		).toEqual(["data:request"]);
+		expect(getMissingGatewayCapabilities(connection({}))).toEqual([]);
 	});
 });

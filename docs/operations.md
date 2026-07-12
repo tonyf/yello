@@ -139,9 +139,11 @@ Web, TUI, CLI `chats read --follow`, and CLI gateway publishers use the server-a
 Use `bun run scripts/presence-load-model.ts` before changing heartbeat/polling behavior. The default model is 10k leases at 20s heartbeat, about 500 renewals/sec, and it refuses non-local production-looking targets.
 
 All production secrets live in Railway service variables — never in the repo (local `.env`
-files are gitignored and untracked; verified 2026-06-09). Required in production (the server
-fails fast at boot if missing): `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
-`S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`.
+files are gitignored and untracked; verified 2026-06-09). The API server fails fast at boot
+unless all of these are configured: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
+`S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`, and
+`SECRETS_ENCRYPTION_KEY`. The webhook worker and one-shot webhook cron require only
+`DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`.
 
 Rotation notes:
 
@@ -152,7 +154,9 @@ Rotation notes:
 - Webhook signing secrets — per endpoint, rotated by owners via API/dashboard. Stored
   AES-GCM-encrypted under `SECRETS_ENCRYPTION_KEY` (base64url 32 bytes; generate with
   `bun -e 'console.log(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"))'`).
-  Set the key before creating production webhook endpoints. Rotating `SECRETS_ENCRYPTION_KEY`
+  Production startup fails when this key is absent, and only `enc:v1` AES-GCM values are readable;
+  plaintext and malformed stored values are rejected.
+  Rotating `SECRETS_ENCRYPTION_KEY`
   requires rotating endpoint secrets; ciphertext created with the previous key cannot be read
   with the replacement key.
 - Resend / OpenAI / S2 / Turbopuffer keys — rotate at the provider, update Railway variable,

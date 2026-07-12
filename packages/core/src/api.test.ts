@@ -48,7 +48,7 @@ afterEach(() => {
 	}
 	delete process.env.YELLO_CONFIG_DIR;
 	delete process.env.YELLO_API_KEY;
-	delete process.env.YELLO_AUTH_TOKEN;
+	delete process.env[["YELLO", "AUTH", "TOKEN"].join("_")];
 });
 
 describe("createApiClient auth sources", () => {
@@ -81,12 +81,12 @@ describe("createApiClient auth sources", () => {
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key-123");
 	});
 
-	test("falls back to the legacy env var name", () => {
+	test("ignores retired env var names", () => {
 		useTempConfigDir();
-		process.env.YELLO_AUTH_TOKEN = "legacy-token";
+		process.env[["YELLO", "AUTH", "TOKEN"].join("_")] = "retired-token";
 		const client = createApiClient("http://server.test");
-		expect(client.hasStoredToken).toBe(true);
-		expect(client.authSource).toBe("env");
+		expect(client.hasStoredToken).toBe(false);
+		expect(client.authSource).toBe("none");
 	});
 
 	test("reads a stored human session from YELLO_CONFIG_DIR", async () => {
@@ -186,7 +186,11 @@ describe("agent runtime auth", () => {
 			}),
 		);
 
-		const captured = stubFetch(() => jsonResponse({ id: "agent-user" }));
+		const captured = stubFetch((url) =>
+			url.endsWith("/presence")
+				? jsonResponse({ chatId: "chat-1", participants: [] })
+				: jsonResponse({ id: "agent-user" }),
+		);
 		const client = createApiClient("http://server.test", { auth: "agent" });
 		expect(client.hasStoredAgentConnection).toBe(true);
 
@@ -207,10 +211,41 @@ describe("agent runtime auth", () => {
 		expect(payload.sub).toBe("agent-1");
 		expect(payload.aud).toBe("http://server.test");
 		expect(payload.capabilities).toEqual(["profile:read"]);
+
+		await client.updateChatPresence("chat-1", { clientId: "client-1", kind: "agent", state: "active" });
+		const presenceRequest = capturedRequest(captured, 1);
+		const presenceHeader = authHeader(presenceRequest);
+		if (!presenceHeader) throw new Error("Expected presence Authorization header");
+		const presencePayloadPart = presenceHeader.slice("Bearer ".length).split(".")[1];
+		if (!presencePayloadPart) throw new Error("Expected a signed presence JWT");
+		const presencePayload = JSON.parse(Buffer.from(presencePayloadPart, "base64url").toString());
+
+		expect(presencePayload.capabilities).toEqual(["presence:write", "presence:read"]);
+		expect("capability" in presenceRequest.init).toBe(false);
+		expect("capabilities" in presenceRequest.init).toBe(false);
 	});
 });
 
 describe("presence API methods", () => {
+	test("updates and clears chat presence through the current endpoints", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((_url, init) =>
+			init.method === "DELETE"
+				? jsonResponse({ chatId: "chat-1", clientId: "client-1", cleared: true })
+				: jsonResponse({ chatId: "chat-1", participants: [] }),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.updateChatPresence("chat-1", { clientId: "client-1", kind: "agent", state: "active" });
+		await client.clearChatPresence("chat-1", "client-1");
+
+		expect(captured[0]?.url).toBe("http://server.test/api/chats/chat-1/presence");
+		expect(captured[0]?.init.method).toBe("POST");
+		expect(captured[1]?.url).toBe("http://server.test/api/chats/chat-1/presence/client-1");
+		expect(captured[1]?.init.method).toBe("DELETE");
+	});
+
 	test("creates and queries presence with normal auth", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";

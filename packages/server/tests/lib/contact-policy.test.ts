@@ -80,6 +80,19 @@ describe("contact policy", () => {
 		expect(parseContactPolicy("not json")).toEqual(DEFAULT_CONTACT_POLICY);
 	});
 
+	test("ignores categories-only PII input even when it claims the current version", () => {
+		const categoriesOnlyRules = {
+			rules: {
+				communication: {
+					pii: { categories: ["email", "phone"] },
+				},
+			},
+		};
+
+		expect(normalizeContactPolicy(categoriesOnlyRules)).toEqual(DEFAULT_CONTACT_POLICY);
+		expect(normalizeContactPolicy({ version: 2, ...categoriesOnlyRules })).toEqual(DEFAULT_CONTACT_POLICY);
+	});
+
 	test("serialization round-trips v2 and ignores unknown mode values", () => {
 		const serialized = serializeContactPolicy({
 			version: 2,

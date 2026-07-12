@@ -12,7 +12,7 @@ S2 message records do **not** include `organizationId`; current records use `cha
 
 - Participants can read, send, sign, publish presence, and update their own read cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
-- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
+- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
 - Runtime callers cannot delete chats.
 
 ## Routes
@@ -55,6 +55,8 @@ Returns `403` if the caller is not a chat participant.
 ### Chat presence compatibility
 
 `GET /:chatId/presence`, `POST /:chatId/presence`, and `DELETE /:chatId/presence/:clientId` are compatibility adapters over the [Presence API](./presence-api.md). New first-party clients use `/api/presence/query` and `/api/presence/events`.
+
+`POST /:chatId/presence` requires `presence:write`. A runtime that also has `presence:read` receives the full chat presence snapshot; a write-only runtime receives only `{ chatId, clientId, updated: true }`, so publishing cannot disclose peer presence.
 
 Only chat participants can publish presence. Redis degraded/unavailable returns `unknown`, never `offline`.
 

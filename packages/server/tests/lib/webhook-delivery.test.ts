@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ChatMessageRecordV1 } from "@/lib/s2-chat";
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
 import {
 	buildWebhookDeliveryPayload,
 	createWebhookDeliverySignature,
@@ -12,6 +13,8 @@ import {
 	sendPinnedWebhookRequest,
 	type WebhookRequest,
 } from "@/lib/webhook-destination";
+
+const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
 const dbState = vi.hoisted(() => ({
 	results: [] as unknown[][],
@@ -134,6 +137,8 @@ const message = {
 } satisfies ChatMessageRecordV1;
 
 beforeEach(() => {
+	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
+	resetSecretEncryptionKeyCache();
 	vi.clearAllMocks();
 	resetDb();
 });
@@ -342,6 +347,7 @@ describe("deliverDueWebhookAttempts", () => {
 				tail: { seq_num: 8, timestamp: 1_779_000_000_000 },
 			},
 		});
+		const signingSecret = await encryptSecret("secret-1");
 		pushDbResult(
 			[
 				{
@@ -361,7 +367,7 @@ describe("deliverDueWebhookAttempts", () => {
 			[
 				{
 					url: "https://agent.example.com/yello",
-					signingSecret: "secret-1",
+					signingSecret,
 					status: "active",
 					deliveryMode: "webhook",
 					yelloAgentUserId: "agent-2",

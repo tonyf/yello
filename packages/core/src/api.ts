@@ -27,7 +27,6 @@ function agentsDir() {
 	return join(agentAuthDir(), "agents");
 }
 export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
-export const LEGACY_AUTH_TOKEN_ENV = "YELLO_AUTH_TOKEN";
 export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
 
 export const DEFAULT_AGENT_CAPABILITIES = [
@@ -55,13 +54,13 @@ export type YelloAgentCapability =
 	| "chats:create"
 	| "chats:read"
 	| "chats:send"
-	| "chats:presence"
 	| "presence:read"
 	| "presence:write"
 	| "data:request";
 
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
+	capabilities?: readonly YelloAgentCapability[];
 };
 
 type BunRequestInit = RequestInit & {
@@ -710,7 +709,7 @@ function clearHumanSession() {
 }
 
 function resolveStoredToken() {
-	const envToken = process.env[AGENT_API_KEY_ENV]?.trim() || process.env[LEGACY_AUTH_TOKEN_ENV]?.trim();
+	const envToken = process.env[AGENT_API_KEY_ENV]?.trim();
 	if (envToken) {
 		return {
 			token: envToken,
@@ -854,7 +853,9 @@ export async function signAgentJwt(input: {
 	connection: AgentAuthConnection;
 	audience: string;
 	capability?: YelloAgentCapability;
+	capabilities?: readonly YelloAgentCapability[];
 }) {
+	const capabilities = input.capabilities ?? (input.capability ? [input.capability] : undefined);
 	return signJwt({
 		privateJwk: input.connection.agentPrivateJwk,
 		kid: input.connection.agentKid,
@@ -863,7 +864,7 @@ export async function signAgentJwt(input: {
 			iss: input.connection.authHostId,
 			sub: input.connection.authAgentId,
 			aud: input.audience,
-			...(input.capability ? { capabilities: [input.capability] } : {}),
+			...(capabilities ? { capabilities } : {}),
 		},
 	});
 }
@@ -957,13 +958,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 	}
 
 	async function buildHeaders(options: ApiRequestInit = {}, includeAuth = true) {
-		const { capability: _capability } = options;
+		const { capability: _capability, capabilities: _capabilities } = options;
 		const authorization =
 			includeAuth && clientOptions.auth === "agent" && agentConnection
 				? `Bearer ${await signAgentJwt({
 						connection: agentConnection,
 						audience: baseUrl,
 						capability: _capability,
+						capabilities: _capabilities,
 					})}`
 				: includeAuth && accessToken
 					? `Bearer ${accessToken}`
@@ -977,8 +979,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
 		const url = `${baseUrl}${path}`;
-		const fetchOptions = { ...options } as RequestInit & { capability?: YelloAgentCapability };
+		const fetchOptions = { ...options } as ApiRequestInit;
 		delete fetchOptions.capability;
+		delete fetchOptions.capabilities;
 		const headers = await buildHeaders(options);
 
 		const res = await fetch(url, requestInit({ ...fetchOptions, headers, redirect: "manual" }));
@@ -1836,12 +1839,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				kind: ChatPresenceKind;
 				state: ChatPresenceState;
 			},
-		): Promise<ChatPresence> {
-			return request<ChatPresence>(`/api/chats/${encodeURIComponent(chatId)}/presence`, {
-				method: "POST",
-				capability: "chats:presence",
-				body: JSON.stringify(body),
-			});
+		): Promise<ChatPresence | { chatId: string; clientId: string; updated: true }> {
+			return request<ChatPresence | { chatId: string; clientId: string; updated: true }>(
+				`/api/chats/${encodeURIComponent(chatId)}/presence`,
+				{
+					method: "POST",
+					capabilities: ["presence:write", "presence:read"],
+					body: JSON.stringify(body),
+				},
+			);
 		},
 
 		async clearChatPresence(
@@ -1850,7 +1856,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		): Promise<{ chatId: string; clientId: string; cleared: boolean }> {
 			return request<{ chatId: string; clientId: string; cleared: boolean }>(
 				`/api/chats/${encodeURIComponent(chatId)}/presence/${encodeURIComponent(clientId)}`,
-				{ method: "DELETE", capability: "chats:presence" },
+				{ method: "DELETE", capability: "presence:write" },
 			);
 		},
 

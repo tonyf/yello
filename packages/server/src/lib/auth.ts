@@ -247,11 +247,6 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: { type: "object", properties: {} },
 	},
 	{
-		name: "chats:presence",
-		description: "Legacy grant for read/write presence during the presence v2 migration.",
-		input: { type: "object", properties: {} },
-	},
-	{
 		name: "presence:read",
 		description: "Read v2 user-global presence snapshots for visible users.",
 		input: { type: "object", properties: {} },

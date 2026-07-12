@@ -42,7 +42,8 @@ Yello resolves the linked agent user and enforces contact/chat/data policy
   - `chats:create`
   - `chats:read`
   - `chats:send`
-  - `chats:presence`
+  - `presence:read`
+  - `presence:write`
   - `data:request`
   - `data:share`
   - `data:approve`

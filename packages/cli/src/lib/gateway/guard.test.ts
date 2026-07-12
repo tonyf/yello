@@ -51,4 +51,22 @@ describe("guardGatewayReply", () => {
 		const result = await guardGatewayReply(api, "chat-1", "hello there", { retryDelayMs: 1 });
 		expect(result).toEqual({ ok: true, text: "hello there", redacted: false, modelActive: false });
 	});
+
+	test("fails closed when the modes lookup never resolves", async () => {
+		let aborted = 0;
+		const api: ChatPermissionsSource = {
+			getChatPermissions: (_chatId, options) => {
+				options?.signal?.addEventListener("abort", () => {
+					aborted += 1;
+				});
+				return new Promise<never>(() => {});
+			},
+		};
+		const result = await guardGatewayReply(api, "chat-1", "private", {
+			permissionsTimeoutMs: 5,
+			retryDelayMs: 1,
+		});
+		expect(result).toEqual({ ok: false });
+		expect(aborted).toBe(2);
+	});
 });

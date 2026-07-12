@@ -16,10 +16,12 @@ export async function guardGatewayReply(
 	api: ChatPermissionsSource,
 	chatId: string,
 	content: string,
-	options: { retryDelayMs?: number } = {},
+	options: { retryDelayMs?: number; permissionsTimeoutMs?: number } = {},
 ): Promise<GatewayReplyGuardResult> {
 	for (const attempt of [1, 2]) {
-		const guarded = await guardChatMessage(api, chatId, content).catch(() => null);
+		const guarded = await guardChatMessage(api, chatId, content, {
+			permissionsTimeoutMs: options.permissionsTimeoutMs,
+		}).catch(() => null);
 		if (guarded?.filterActive) {
 			return { ok: true, text: guarded.text, redacted: guarded.redacted, modelActive: guarded.modelActive };
 		}

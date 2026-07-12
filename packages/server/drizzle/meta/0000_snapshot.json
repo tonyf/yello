@@ -4461,6 +4461,179 @@
 				}
 			},
 			"isRLSEnabled": false
+		},
+		"public.external_sync_job": {
+			"name": "external_sync_job",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"kind": {
+					"name": "kind",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"subject_id": {
+					"name": "subject_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"version": {
+					"name": "version",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 1
+				},
+				"status": {
+					"name": "status",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "'pending'"
+				},
+				"attempt_count": {
+					"name": "attempt_count",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 0
+				},
+				"available_at": {
+					"name": "available_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"claim_token": {
+					"name": "claim_token",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"claimed_at": {
+					"name": "claimed_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"claim_expires_at": {
+					"name": "claim_expires_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"last_error": {
+					"name": "last_error",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"completed_at": {
+					"name": "completed_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"updated_at": {
+					"name": "updated_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"externalSyncJob_kind_subject_uidx": {
+					"name": "externalSyncJob_kind_subject_uidx",
+					"columns": [
+						{
+							"expression": "kind",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "subject_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"externalSyncJob_due_idx": {
+					"name": "externalSyncJob_due_idx",
+					"columns": [
+						{
+							"expression": "status",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "available_at",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "claim_expires_at",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"externalSyncJob_kind_check": {
+					"name": "externalSyncJob_kind_check",
+					"value": "\"external_sync_job\".\"kind\" IN ('agent_search', 'agent_billing')"
+				},
+				"externalSyncJob_status_check": {
+					"name": "externalSyncJob_status_check",
+					"value": "\"external_sync_job\".\"status\" IN ('pending', 'processing', 'succeeded', 'dead')"
+				},
+				"externalSyncJob_version_check": {
+					"name": "externalSyncJob_version_check",
+					"value": "\"external_sync_job\".\"version\" > 0"
+				},
+				"externalSyncJob_attempt_count_check": {
+					"name": "externalSyncJob_attempt_count_check",
+					"value": "\"external_sync_job\".\"attempt_count\" >= 0"
+				},
+				"externalSyncJob_claim_check": {
+					"name": "externalSyncJob_claim_check",
+					"value": "(\"external_sync_job\".\"status\" = 'processing') = (\"external_sync_job\".\"claim_token\" IS NOT NULL AND \"external_sync_job\".\"claimed_at\" IS NOT NULL AND \"external_sync_job\".\"claim_expires_at\" IS NOT NULL)"
+				}
+			},
+			"isRLSEnabled": false
 		}
 	},
 	"enums": {},

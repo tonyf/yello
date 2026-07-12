@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
 import { aliasedTable, and, count, eq, inArray, isNull, or } from "drizzle-orm";
-import { type Context, Hono } from "hono";
+import { Hono } from "hono";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -21,18 +21,12 @@ import {
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
-import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
+import { canAddAgent, hasOrganizationPlan } from "@/lib/billing";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
-import {
-	AgentSearchMutationError,
-	assertAgentSearchMutationSucceeded,
-	removePublicAgentSearchDocument,
-	searchPublicAgents,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/search";
+import { searchPublicAgents } from "@/lib/search";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -89,13 +83,6 @@ function parseExcludeUserIds(value: string | undefined) {
 				.filter(Boolean),
 		),
 	);
-}
-
-function publicAgentSearchSyncErrorResponse(c: Context, error: unknown) {
-	if (error instanceof AgentSearchMutationError) {
-		return c.json({ error: error.message }, 502);
-	}
-	throw error;
 }
 
 function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
@@ -404,17 +391,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					owner,
 					username,
 				});
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
 				return newAgentUserId;
 			});
 		} catch (error) {
 			if (isHandleRegistryConflict(error)) {
 				return c.json({ error: "Username is already taken" }, 409);
 			}
-			return publicAgentSearchSyncErrorResponse(c, error);
+			throw error;
 		}
-
-		await trackAgentDelta(billingCustomerId, 1);
 
 		return c.json({
 			agentUserId,
@@ -539,7 +523,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					await db.transaction(async (tx) => {
 						if (Object.keys(updates).length > 0) {
 							await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-							assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
 						}
 						if (teamIdUpdate !== undefined) {
 							await tx
@@ -552,7 +535,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					if (isHandleRegistryConflict(error)) {
 						return c.json({ error: "Username is already taken" }, 409);
 					}
-					return publicAgentSearchSyncErrorResponse(c, error);
+					throw error;
 				}
 			}
 
@@ -623,25 +606,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const grantId = crypto.randomUUID();
-			try {
-				await db.transaction(async (tx) => {
-					await tx
-						.insert(schema.agentVisibilityGrant)
-						.values({
-							id: grantId,
-							agentUserId,
-							audienceOrgId: organization.id,
-							grantedByUserId: user.id,
-							createdAt: new Date(),
-						})
-						.onConflictDoNothing({
-							target: [schema.agentVisibilityGrant.agentUserId, schema.agentVisibilityGrant.audienceOrgId],
-						});
-					assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
-				});
-			} catch (error) {
-				return publicAgentSearchSyncErrorResponse(c, error);
-			}
+			await db.transaction(async (tx) => {
+				await tx
+					.insert(schema.agentVisibilityGrant)
+					.values({
+						id: grantId,
+						agentUserId,
+						audienceOrgId: organization.id,
+						grantedByUserId: user.id,
+						createdAt: new Date(),
+					})
+					.onConflictDoNothing({
+						target: [schema.agentVisibilityGrant.agentUserId, schema.agentVisibilityGrant.audienceOrgId],
+					});
+			});
 
 			const [grant] = await db
 				.select({
@@ -680,21 +658,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to manage this agent" }, 403);
 		}
 
-		try {
-			await db.transaction(async (tx) => {
-				await tx
-					.delete(schema.agentVisibilityGrant)
-					.where(
-						and(
-							eq(schema.agentVisibilityGrant.id, grantId),
-							eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
-						),
-					);
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
-			});
-		} catch (error) {
-			return publicAgentSearchSyncErrorResponse(c, error);
-		}
+		await db.transaction(async (tx) => {
+			await tx
+				.delete(schema.agentVisibilityGrant)
+				.where(
+					and(
+						eq(schema.agentVisibilityGrant.id, grantId),
+						eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
+					),
+				);
+		});
 
 		return c.json({ deleted: true });
 	})
@@ -912,8 +885,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent user not found" }, 404);
 		}
 		const ownership = await getAgentOwnership(agentUserId);
-		const billingCustomerId = ownership ? ownerCustomerId(ownership) : null;
-		if (!ownership || !billingCustomerId) {
+		if (!ownership || !ownerCustomerId(ownership)) {
 			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
@@ -926,16 +898,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		try {
-			await db.transaction(async (tx) => {
-				await tx.delete(schema.user).where(eq(schema.user.id, agentUserId));
-				assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(agentUserId));
-			});
-		} catch (error) {
-			return publicAgentSearchSyncErrorResponse(c, error);
-		}
-
-		await trackAgentDelta(billingCustomerId, -1);
+		await db.delete(schema.user).where(eq(schema.user.id, agentUserId));
 
 		return c.json({ removed: true });
 	})

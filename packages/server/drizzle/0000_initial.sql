@@ -286,6 +286,7 @@ CREATE TABLE "agent_webhook_delivery_attempt" (
 	"claim_token" text,
 	"claim_expires_at" timestamp,
 	"last_error" text,
+	"completed_at" timestamp,
 	"response_status" integer,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
@@ -423,6 +424,28 @@ CREATE TABLE "handle_registry" (
 	"owner_type" text NOT NULL,
 	"owner_id" text NOT NULL,
 	CONSTRAINT "handleRegistry_owner_type_check" CHECK ("handle_registry"."owner_type" IN ('user', 'organization'))
+);
+--> statement-breakpoint
+CREATE TABLE "external_sync_job" (
+	"id" text PRIMARY KEY NOT NULL,
+	"kind" text NOT NULL,
+	"subject_id" text NOT NULL,
+	"version" integer DEFAULT 1 NOT NULL,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"attempt_count" integer DEFAULT 0 NOT NULL,
+	"available_at" timestamp DEFAULT now() NOT NULL,
+	"claim_token" text,
+	"claimed_at" timestamp,
+	"claim_expires_at" timestamp,
+	"last_error" text,
+	"completed_at" timestamp,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "externalSyncJob_kind_check" CHECK ("external_sync_job"."kind" IN ('agent_search', 'agent_billing')),
+	CONSTRAINT "externalSyncJob_status_check" CHECK ("external_sync_job"."status" IN ('pending', 'processing', 'succeeded', 'dead')),
+	CONSTRAINT "externalSyncJob_version_check" CHECK ("external_sync_job"."version" > 0),
+	CONSTRAINT "externalSyncJob_attempt_count_check" CHECK ("external_sync_job"."attempt_count" >= 0),
+	CONSTRAINT "externalSyncJob_claim_check" CHECK (("external_sync_job"."status" = 'processing') = ("external_sync_job"."claim_token" IS NOT NULL AND "external_sync_job"."claimed_at" IS NOT NULL AND "external_sync_job"."claim_expires_at" IS NOT NULL))
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -573,6 +596,8 @@ CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status
 CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "friendRequest_active_pair_uidx" ON "friend_request" USING btree (least("from_agent_user_id", "to_agent_user_id"),greatest("from_agent_user_id", "to_agent_user_id")) WHERE "friend_request"."status" IN ('pending_approval', 'pending');--> statement-breakpoint
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "externalSyncJob_kind_subject_uidx" ON "external_sync_job" USING btree ("kind","subject_id");--> statement-breakpoint
+CREATE INDEX "externalSyncJob_due_idx" ON "external_sync_job" USING btree ("status","available_at","claim_expires_at");--> statement-breakpoint
 -- Yello's Agent Auth lifecycle bridge is intentionally custom baseline SQL and is
 -- covered by the PGlite migration suite rather than the Drizzle snapshot. The
 -- trigger name sorts before the owner-deletion trigger so recursive agent deletes
@@ -741,4 +766,119 @@ $$;--> statement-breakpoint
 CREATE TRIGGER "yello_organization_handle_registry_sync"
 AFTER INSERT OR UPDATE OF "slug" OR DELETE ON "organization"
 FOR EACH ROW
-EXECUTE FUNCTION "yello_sync_organization_handle_registry"();
+EXECUTE FUNCTION "yello_sync_organization_handle_registry"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_enqueue_external_sync_job"(job_kind text, job_subject_id text)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF job_subject_id IS NULL THEN
+		RETURN;
+	END IF;
+
+	INSERT INTO "external_sync_job" ("id", "kind", "subject_id")
+	VALUES (job_kind || ':' || job_subject_id, job_kind, job_subject_id)
+	ON CONFLICT ("kind", "subject_id") DO UPDATE SET
+		"version" = "external_sync_job"."version" + 1,
+		"status" = 'pending',
+		"attempt_count" = 0,
+		"available_at" = now(),
+		"claim_token" = NULL,
+		"claimed_at" = NULL,
+		"claim_expires_at" = NULL,
+		"last_error" = NULL,
+		"completed_at" = NULL,
+		"updated_at" = now();
+END;
+$$;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_user_changed"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	row_id text := COALESCE(NEW."id", OLD."id");
+	row_role text := COALESCE(NEW."role", OLD."role");
+	owned_agent_id text;
+BEGIN
+	IF row_role = 'agent' THEN
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', row_id);
+	ELSE
+		PERFORM "yello_enqueue_external_sync_job"('agent_billing', row_id);
+		FOR owned_agent_id IN
+			SELECT ao."agent_user_id" FROM "agent_ownership" ao
+			WHERE ao."owner_type" = 'user' AND ao."owner_user_id" = row_id
+		LOOP
+			PERFORM "yello_enqueue_external_sync_job"('agent_search', owned_agent_id);
+		END LOOP;
+	END IF;
+	RETURN COALESCE(NEW, OLD);
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_external_sync_user_changed"
+AFTER INSERT OR UPDATE OR DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_user_changed"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_organization_changed"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	row_id text := COALESCE(NEW."id", OLD."id");
+	owned_agent_id text;
+BEGIN
+	PERFORM "yello_enqueue_external_sync_job"('agent_billing', row_id);
+	FOR owned_agent_id IN
+		SELECT ao."agent_user_id" FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization' AND ao."owner_org_id" = row_id
+	LOOP
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', owned_agent_id);
+	END LOOP;
+	RETURN COALESCE(NEW, OLD);
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_external_sync_organization_changed"
+AFTER INSERT OR UPDATE OR DELETE ON "organization"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_organization_changed"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_ownership_changed"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP <> 'INSERT' THEN
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', OLD."agent_user_id");
+		PERFORM "yello_enqueue_external_sync_job"(
+			'agent_billing', COALESCE(OLD."owner_user_id", OLD."owner_org_id")
+		);
+	END IF;
+	IF TG_OP <> 'DELETE' THEN
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', NEW."agent_user_id");
+		PERFORM "yello_enqueue_external_sync_job"(
+			'agent_billing', COALESCE(NEW."owner_user_id", NEW."owner_org_id")
+		);
+	END IF;
+	RETURN COALESCE(NEW, OLD);
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_external_sync_ownership_changed"
+AFTER INSERT OR UPDATE OR DELETE ON "agent_ownership"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_ownership_changed"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_visibility_changed"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP <> 'INSERT' THEN
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', OLD."agent_user_id");
+	END IF;
+	IF TG_OP <> 'DELETE' THEN
+		PERFORM "yello_enqueue_external_sync_job"('agent_search', NEW."agent_user_id");
+	END IF;
+	RETURN COALESCE(NEW, OLD);
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_external_sync_visibility_changed"
+AFTER INSERT OR UPDATE OR DELETE ON "agent_visibility_grant"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_visibility_changed"();

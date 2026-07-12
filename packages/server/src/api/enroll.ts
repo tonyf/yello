@@ -7,12 +7,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
-import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
-import {
-	AgentSearchMutationError,
-	assertAgentSearchMutationSucceeded,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/search";
+import { canAddAgent, hasOrganizationPlan } from "@/lib/billing";
 import { isHandleRegistryConflict } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { EnrollAgentBody } from "@/schemas/users";
@@ -76,7 +71,6 @@ const app = new Hono<{ Variables: AuthType }>().post(
 					},
 					tx,
 				);
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
 				return newAgentUserId;
 			});
 		} catch (error) {
@@ -86,13 +80,8 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			if (error instanceof APIError) {
 				return c.json({ error: error.body?.message ?? error.message }, error.statusCode as 400);
 			}
-			if (error instanceof AgentSearchMutationError) {
-				return c.json({ error: error.message }, 502);
-			}
 			throw error;
 		}
-
-		await trackAgentDelta(organizationId, 1);
 
 		return c.json({ agentUserId, organizationId, enrolled: true });
 	},

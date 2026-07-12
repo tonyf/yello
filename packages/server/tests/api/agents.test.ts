@@ -742,9 +742,9 @@ describe("POST /", () => {
 		expect(body.owner).toEqual({ type: "user" });
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockCanAddAgent).toHaveBeenCalledWith("human-1");
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("human-1", 1);
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
@@ -772,7 +772,7 @@ describe("POST /", () => {
 		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
 		expect(mockHasOrganizationPlan).toHaveBeenCalledWith("org-1");
 		expect(mockCanAddAgent).toHaveBeenCalledWith("org-1");
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
@@ -820,7 +820,7 @@ describe("POST /", () => {
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
-	test("rolls back agent creation when search sync fails", async () => {
+	test("commits agent creation without synchronous search provider coupling", async () => {
 		const randomUUID = vi
 			.spyOn(crypto, "randomUUID")
 			.mockReturnValueOnce("new-agent-id")
@@ -836,9 +836,10 @@ describe("POST /", () => {
 			agentAuthId: "auth-new",
 		});
 
-		expect(res.status).toBe(502);
+		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.error).toMatch(/search sync failed/i);
+		expect(body.created).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
@@ -1102,7 +1103,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("human updates an org-owned agent team", async () => {
@@ -1223,10 +1224,10 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
-	test("rolls back profile updates when search sync fails", async () => {
+	test("commits profile updates without synchronous search provider coupling", async () => {
 		pushDbResult([
 			{
 				...agentUser,
@@ -1249,9 +1250,10 @@ describe("PATCH /:id", () => {
 			isPublic: true,
 		});
 
-		expect(res.status).toBe(502);
+		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.error).toMatch(/search sync failed/i);
+		expect(body.updated).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 	});
 
@@ -1423,9 +1425,8 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.removed).toBe(true);
-		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("agent-u-1");
-		// Plan balance is decremented when an agent is removed.
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", -1);
+		expect(mockRemovePublicAgentSearchDocument).not.toHaveBeenCalled();
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
 	test("agent cannot remove agents", async () => {
@@ -1508,7 +1509,7 @@ describe("agent visibility grants", () => {
 		});
 	});
 
-	test("creates a visibility grant and re-syncs search", async () => {
+	test("creates a visibility grant without synchronous search I/O", async () => {
 		const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce("grant-new");
 		pushDbResult([agentRow]);
 		pushDbResult([{ id: "org-1", slug: "acme", name: "Acme", logo: null }]);
@@ -1530,11 +1531,11 @@ describe("agent visibility grants", () => {
 				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
 			},
 		});
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
-	test("deletes a visibility grant and re-syncs search", async () => {
+	test("deletes a visibility grant without synchronous search I/O", async () => {
 		pushDbResult([agentRow]);
 		pushDbResult([]);
 
@@ -1542,7 +1543,7 @@ describe("agent visibility grants", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ deleted: true });
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("rejects visibility grant management without canManageAgent", async () => {

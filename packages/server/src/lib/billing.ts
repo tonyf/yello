@@ -58,25 +58,6 @@ export function isBillingEnabled(): boolean {
 }
 
 /**
- * Eagerly provision an Autumn customer, so the Free plan and entitlements exist
- * before the first billing call. Idempotent
- * (`getOrCreate`) and best-effort: a no-op when billing is disabled, and a
- * logged warning — never a throw — when Autumn errors, so account creation is
- * never blocked on billing.
- */
-export async function ensureBillingCustomer(customerId: string, name?: string): Promise<void> {
-	const autumn = getAutumn();
-	if (!autumn) {
-		return;
-	}
-	try {
-		await autumn.customers.getOrCreate({ customerId, name: name ?? null });
-	} catch (error) {
-		logger.warn("billing: ensure customer failed", { customerId, error: errorMessage(error) });
-	}
-}
-
-/**
  * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
  * admin of that org. Better Auth stores a member's role(s) as a comma-separated
  * string, so we split before matching. Used to gate the Autumn Better Auth
@@ -137,25 +118,28 @@ export async function canAddAgent(organizationId: string): Promise<boolean> {
 	}
 }
 
-/**
- * Adjust the account's tracked `agents` usage by `delta` (+1 on create, -1 on
- * delete) so the Autumn balance stays in sync without a metering cron. Best
- * effort: a tracking failure is logged but never blocks the mutation.
- */
-export async function trackAgentDelta(organizationId: string, delta: number): Promise<void> {
+/** Read the provider's absolute usage for durable reconciliation. */
+export async function getAgentBillingUsage(customerId: string): Promise<number> {
 	const autumn = getAutumn();
 	if (!autumn) {
-		return;
+		return 0;
 	}
-	try {
-		await autumn.track({
-			customerId: organizationId,
-			featureId: BILLING_FEATURES.agents,
-			value: delta,
-		});
-	} catch (error) {
-		logger.warn("billing: agent track failed", { organizationId, delta, error: errorMessage(error) });
-	}
+	const customer = await autumn.customers.getOrCreate({ customerId });
+	return Number(customer.balances?.[BILLING_FEATURES.agents]?.usage ?? 0);
+}
+
+/** Apply only the difference calculated by the durable external-sync worker. */
+export async function trackAgentBillingDifference(
+	customerId: string,
+	difference: number,
+	options: { headers: { "Idempotency-Key": string } },
+): Promise<void> {
+	const autumn = getAutumn();
+	if (!autumn || difference === 0) return;
+	await autumn.track(
+		{ customerId, featureId: BILLING_FEATURES.agents, value: difference },
+		{ headers: options.headers },
+	);
 }
 
 /**

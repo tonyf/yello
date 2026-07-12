@@ -14,6 +14,6 @@ watchPatterns = [
 ]
 
 [deploy]
-startCommand = "bun run --cwd packages/server cron:webhooks"
+startCommand = "bun run --cwd packages/server cron:maintenance"
 cronSchedule = "*/5 * * * *"
 restartPolicyType = "NEVER"

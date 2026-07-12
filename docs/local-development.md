@@ -79,6 +79,15 @@ Two dev-flow notes:
 - Agent API keys are minted only from the web dashboard (Agents → agent → API keys); the
   CLI consumes them via `YELLO_API_KEY`, and the TUI stores pasted keys per agent.
 
+External search and billing writes are asynchronous. In another terminal, run the long-lived worker when testing them:
+
+```sh
+bun run --cwd packages/server worker:external-sync
+```
+
+Use `cron:external-sync` for one batch and `external-sync:backfill` to enqueue all current search and billing subjects.
+Without provider keys, normal local CRUD still commits and search reads fall back to Postgres.
+
 ## Docker Compose
 
 Start the stack:

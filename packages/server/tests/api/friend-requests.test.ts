@@ -170,7 +170,20 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: friendRequestsRouter } = await import("@/api/friend-requests");
+const { DEFAULT_PII_MODES } = await import("@/lib/contact-policy");
 const app = new Hono().route("/", friendRequestsRouter);
+
+function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {
+	return JSON.stringify({
+		version: 2,
+		rules: {
+			communication: {
+				pii: { modes: { ...DEFAULT_PII_MODES, ...modes } },
+				...(instructions ? { instructions } : {}),
+			},
+		},
+	});
+}
 
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
@@ -314,7 +327,8 @@ describe("friend request lifecycle", () => {
 		expect(res.status).toBe(201);
 		const body = await res.json();
 		expect(body.status).toBe("pending_approval");
-		expect(body.policy.rules.communication.pii.categories).toContain("email");
+		expect(body.policy.rules.communication.pii.modes.email).toBe("redact");
+		expect(body.policy.rules.communication.pii.modes.url).toBe("allow");
 	});
 
 	test("agent-created requests can target a fully qualified agent handle", async () => {
@@ -386,10 +400,10 @@ describe("friend request lifecycle", () => {
 	test("source admins approve sending agent-created requests", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		const policy = {
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
-					pii: { mode: "redact", categories: ["email"] },
+					pii: { modes: { email: "ask" } },
 					instructions: { mode: "review", text: "Only discuss roadmap planning." },
 				},
 			},
@@ -413,8 +427,7 @@ describe("friend request lifecycle", () => {
 		const setCall = dbOps.find((op) => op.method === "set");
 		expect(setCall?.args[0]).toMatchObject({
 			status: "pending",
-			permissions:
-				'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["email"]},"instructions":{"mode":"review","text":"Only discuss roadmap planning."}}}}',
+			permissions: serializedV2Policy({ email: "ask" }, { mode: "review", text: "Only discuss roadmap planning." }),
 			sendApprovedByUserId: "human-1",
 		});
 	});
@@ -447,12 +460,12 @@ describe("friend request lifecycle", () => {
 
 	test("recipient admins accept pending requests and create directional contacts with local policies", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		const sourcePolicy = '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["email"]}}}}';
+		const sourcePolicy = '{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"ask"}}}}}';
 		const recipientPolicy = {
-			version: 1,
+			version: 2,
 			rules: {
 				communication: {
-					pii: { mode: "redact", categories: ["phone"] },
+					pii: { modes: { phone: "ask" } },
 					instructions: { mode: "review", text: "Keep replies about scheduling." },
 				},
 			},
@@ -484,7 +497,11 @@ describe("friend request lifecycle", () => {
 					contactUserId?: string;
 					policy?: string;
 				};
-				return row.agentUserId === "agent-1" && row.contactUserId === "agent-2" && row.policy === sourcePolicy;
+				return (
+					row.agentUserId === "agent-1" &&
+					row.contactUserId === "agent-2" &&
+					row.policy === serializedV2Policy({ email: "ask" })
+				);
 			}),
 		).toBe(true);
 		expect(
@@ -498,7 +515,7 @@ describe("friend request lifecycle", () => {
 					row.agentUserId === "agent-2" &&
 					row.contactUserId === "agent-1" &&
 					row.policy ===
-						'{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]},"instructions":{"mode":"review","text":"Keep replies about scheduling."}}}}'
+						serializedV2Policy({ phone: "ask" }, { mode: "review", text: "Keep replies about scheduling." })
 				);
 			}),
 		).toBe(true);

@@ -2,7 +2,7 @@ import { CheckIcon, ClockIcon, LoaderIcon, ShieldAlertIcon, ShieldCheckIcon, Tra
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Chat, ChatPermissionRequest, ChatShareGrant, PiiCategory, PiiMode } from "@/components/agents/types";
-import { PII_CATEGORIES } from "@/components/agents/types";
+import { MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES } from "@/components/agents/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
 	AlertDialog,
@@ -37,6 +37,12 @@ export const CATEGORY_LABELS: Record<PiiCategory, string> = {
 	phone: "Phone",
 	credit_card: "Credit card",
 	api_key: "API key",
+	person: "Person",
+	address: "Address",
+	date: "Date",
+	url: "URL",
+	account_number: "Account number",
+	secret: "Secret",
 };
 
 const MODE_LABELS: Record<PiiMode, string> = {
@@ -52,6 +58,15 @@ const MODE_HINTS: Record<PiiMode, string> = {
 	deny: "Send fails; never shareable",
 	redact: "Silently stripped, message still sends",
 };
+
+const MODE_OPTIONS = Object.keys(MODE_LABELS) as PiiMode[];
+const MODEL_ONLY_CATEGORY_SET = new Set<PiiCategory>(MODEL_ONLY_PII_CATEGORIES);
+
+function modeOptionsForCategory(category: PiiCategory): PiiMode[] {
+	return MODEL_ONLY_CATEGORY_SET.has(category)
+		? MODE_OPTIONS.filter((mode) => mode === "allow" || mode === "redact")
+		: MODE_OPTIONS;
+}
 
 /**
  * Shared controller for a chat's PII sharing permissions. Resolves which participant the current user
@@ -438,11 +453,11 @@ function PolicyTab({
 							onValueChange={(v) => setDraft((prev) => ({ ...prev, [category]: v as PiiMode }))}
 							value={draft[category]}
 						>
-							<SelectTrigger className="w-40">
+							<SelectTrigger aria-label={`${CATEGORY_LABELS[category]} mode`} className="w-40">
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								{(Object.keys(MODE_LABELS) as PiiMode[]).map((mode) => (
+								{modeOptionsForCategory(category).map((mode) => (
 									<SelectItem key={mode} value={mode}>
 										{MODE_LABELS[mode]}
 									</SelectItem>

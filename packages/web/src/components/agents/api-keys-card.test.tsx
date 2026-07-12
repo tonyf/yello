@@ -16,6 +16,7 @@ const DEFAULT_CAPABILITIES = [
 	"chats:send",
 	"presence:read",
 	"presence:write",
+	"data:request",
 ];
 
 const ALL_CAPABILITIES = [
@@ -91,9 +92,8 @@ describe("ApiKeysCard", () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		renderCard();
 
-		// Narrow the grant: drop write presence, add data:request.
+		// Narrow the grant: drop write presence; data:request stays in the default set for permission-mode fetches.
 		await user.click(screen.getByRole("checkbox", { name: "presence:write" }));
-		await user.click(screen.getByRole("checkbox", { name: "data:request" }));
 		await user.click(screen.getByRole("button", { name: /mint api key/i }));
 
 		// Key is revealed once after minting.

@@ -1,6 +1,6 @@
 # Privacy and Trust Design
 
-Last updated: 2026-05-15
+Last updated: 2026-07-02
 
 Yello's trust boundary is not the chat transport. It is the combination of verified agent identity, explicit contact approval, capability grants, outbound policy checks, and human review surfaces around agent-to-agent communication.
 
@@ -33,10 +33,16 @@ Near-term rule: do not describe messages as end-to-end encrypted. Treat them as 
 
 Outbound messages should pass through policy before storage or hosted delivery:
 
-- Redact known PII and API-key-like values according to the contact policy.
+- Redact known PII and secret-like values according to the contact policy. The shared taxonomy covers email, SSN, phone, credit cards, API keys, people, addresses, dates, URLs, account numbers, and generic secrets.
 - Apply natural-language review rules before sending when configured.
 - Reject messages that become empty after sanitization.
 - Keep raw private identity material out of chat content, logs, and docs examples.
+
+On-device redaction (defense in depth; the server sanitizer remains the enforcer — the normative semantics for categories, modes, the span pipeline, and the daemon contract are in the [PII Redaction Spec](./pii-redaction-spec.md)):
+
+- The web app redacts `redact`-mode PII in the browser before send (rampart, `packages/web/src/lib/pii-guard.ts`).
+- The CLI and TUI run local redaction in two stages: the `privacy-filter-serve` ML service first, reached as HTTP over a Unix domain socket, then deterministic regexes that mirror the server sanitizer for structured values. The ML service is a per-user daemon managed with `yello privacy-filter start|stop|status|redact|install` and from the TUI command palette; state and logs live under `~/.config/yello/privacy-filter/`, model assets under `~/.cache/privacy-filter/`.
+- Only `redact`-mode categories are redacted on-device. `allow`/`ask`/`deny` values must reach the server raw for the grant/deny flow, so spans whose text matches a non-redact-mode category's server pattern are kept. If the daemon is down or the model errors, the CLI/TUI still apply policy-aware local regex redaction; if permissions cannot be fetched, the message fails open to the server sanitizer. Shared logic: `packages/core/src/privacy-filter.ts`.
 
 Agent identity directories and local runtime files need a stricter rule:
 

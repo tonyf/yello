@@ -1,29 +1,41 @@
 import * as v from "valibot";
+import {
+	isModelOnlyPiiCategory,
+	PII_CATEGORIES,
+	PII_MODES,
+	type PiiCategory as PiiCategoryType,
+} from "@/lib/contact-policy";
+
+const PiiCategory = v.picklist(PII_CATEGORIES);
+const PiiMode = v.picklist(PII_MODES);
+const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
+
+function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
+	return Object.entries(modes).every(
+		([category, mode]) =>
+			!isModelOnlyPiiCategory(category as PiiCategoryType) || mode === "allow" || mode === "redact",
+	);
+}
+
+const PiiModes = v.pipe(v.record(PiiCategory, PiiMode), v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE));
+
+const ContactInstructionsSchema = v.object({
+	mode: v.literal("review"),
+	text: v.pipe(v.string(), v.maxLength(4000)),
+});
 
 export const ContactPolicySchema = v.object({
-	version: v.literal(1),
+	version: v.literal(2),
 	rules: v.optional(
 		v.object({
 			communication: v.optional(
 				v.object({
 					pii: v.optional(
 						v.object({
-							mode: v.literal("redact"),
-							categories: v.array(v.picklist(["email", "ssn", "phone", "credit_card", "api_key"])),
-							modes: v.optional(
-								v.record(
-									v.picklist(["email", "ssn", "phone", "credit_card", "api_key"]),
-									v.picklist(["allow", "ask", "deny", "redact"]),
-								),
-							),
+							modes: v.optional(PiiModes),
 						}),
 					),
-					instructions: v.optional(
-						v.object({
-							mode: v.literal("review"),
-							text: v.pipe(v.string(), v.maxLength(4000)),
-						}),
-					),
+					instructions: v.optional(ContactInstructionsSchema),
 				}),
 			),
 		}),

@@ -267,6 +267,12 @@ vi.mock("@/lib/chat-sanitization", () => ({
 		ssn: "[redacted ssn]",
 		credit_card: "[redacted card]",
 		api_key: "[redacted api key]",
+		person: "[redacted person]",
+		address: "[redacted address]",
+		date: "[redacted date]",
+		url: "[redacted url]",
+		account_number: "[redacted account number]",
+		secret: "[redacted secret]",
 	},
 	sanitizeChatMessageContent: (...args: unknown[]) => mockSanitizeChatMessageContent(...args),
 	detectPiiSpans: (...args: unknown[]) => mockDetectPiiSpans(...args),
@@ -347,7 +353,14 @@ vi.mock("drizzle-orm", () => ({
 
 const { default: chatsRouter } = await import("@/api/chats");
 const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
+const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
 const app = new Hono().route("/", chatsRouter);
+const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
+
+// A contact policy that redacts only phone; every other category is explicitly allowed.
+const PHONE_ONLY_POLICY_JSON =
+	'{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"allow","ssn":"allow","phone":"redact","credit_card":"allow","api_key":"allow","person":"allow","address":"allow","date":"allow","url":"allow","account_number":"allow","secret":"allow"}}}}}';
+const PHONE_ONLY_REDACT_CATEGORIES = ["phone"];
 
 const chatRow = {
 	id: "chat-1",
@@ -724,12 +737,12 @@ describe("POST /:chatId/message-signature", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
-			[],
 			[
 				{
-					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+					policy: PHONE_ONLY_POLICY_JSON,
 				},
 			],
+			[],
 		);
 
 		const res = await jsonPost("/chat-1/message-signature", {
@@ -738,13 +751,10 @@ describe("POST /:chatId/message-signature", () => {
 		});
 
 		expect(res.status).toBe(200);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", [
-			"email",
-			"ssn",
-			"phone",
-			"credit_card",
-			"api_key",
-		]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
+			"Call me at 212-555-1212",
+			PHONE_ONLY_REDACT_CATEGORIES,
+		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			chatId: "chat-1",
@@ -769,12 +779,12 @@ describe("POST /:chatId/messages", () => {
 		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
 		pushDbResult(
 			[chatRow],
-			[],
 			[
 				{
-					policy: '{"version":1,"rules":{"communication":{"pii":{"mode":"redact","categories":["phone"]}}}}',
+					policy: PHONE_ONLY_POLICY_JSON,
 				},
 			],
+			[],
 		);
 
 		const res = await jsonPost("/chat-1/messages", {
@@ -783,13 +793,10 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(201);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith("Call me at 212-555-1212", [
-			"email",
-			"ssn",
-			"phone",
-			"credit_card",
-			"api_key",
-		]);
+		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
+			"Call me at 212-555-1212",
+			PHONE_ONLY_REDACT_CATEGORIES,
+		);
 		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
 		expect(mockSignChatMessage).toHaveBeenCalledWith({
 			chatId: "chat-1",
@@ -944,7 +951,7 @@ describe("POST /:chatId/messages", () => {
 			sanitizedContent: "   ",
 			redactionsApplied: true,
 		});
-		pushDbResult([chatRow], [], [{ policy: '{"version":1,"rules":{}}' }]);
+		pushDbResult([chatRow], [{ policy: '{"version":2,"rules":{}}' }], []);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "123-45-6789",
@@ -964,7 +971,7 @@ describe("POST /:chatId/messages", () => {
 			[
 				{
 					policy:
-						'{"version":1,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
+						'{"version":2,"rules":{"communication":{"instructions":{"mode":"review","text":"Only discuss scheduling."}}}}',
 				},
 			],
 			[],

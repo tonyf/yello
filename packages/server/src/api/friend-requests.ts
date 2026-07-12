@@ -1,7 +1,8 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
 import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
@@ -21,7 +22,7 @@ import { notifyFriendRequestCreated } from "@/lib/notifications";
 import { rateLimit } from "@/lib/rate-limit";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
-import { CreateFriendRequestBody, ListFriendRequestsQuery } from "@/schemas/friend-requests";
+import { CreateFriendRequestBody, FriendRequestPolicyBody, ListFriendRequestsQuery } from "@/schemas/friend-requests";
 
 const visibleIncomingStatuses = ["pending", "accepted", "rejected"] as const;
 
@@ -48,12 +49,16 @@ function agentHasContactCapability(
 	);
 }
 
-async function readOptionalPolicyBody(c: { req: { json: () => Promise<unknown> } }) {
+async function readOptionalPolicyBody(c: Context) {
 	const body = await c.req.json().catch(() => ({}));
-	if (body && typeof body === "object" && !Array.isArray(body) && "policy" in body) {
-		return (body as { policy?: unknown }).policy;
+	const result = v.safeParse(FriendRequestPolicyBody, body);
+	if (!result.success) {
+		return {
+			ok: false as const,
+			response: c.json({ error: result.issues[0]?.message ?? "Validation failed" }, 400),
+		};
 	}
-	return undefined;
+	return { ok: true as const, policy: result.output.policy };
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -290,7 +295,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post("/:id/approve-send", sValidator("param", IdParam, validationHook), async (c) => {
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
-		const policy = await readOptionalPolicyBody(c);
+		const policyResult = await readOptionalPolicyBody(c);
+		if (!policyResult.ok) return policyResult.response;
+		const policy = policyResult.policy;
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {
@@ -305,7 +312,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const now = new Date();
-		const serializedPolicy = policy === undefined ? request.permissions : serializeContactPolicy(policy);
+		const serializedPolicy =
+			policy === undefined
+				? serializeContactPolicy(parseContactPolicy(request.permissions))
+				: serializeContactPolicy(policy);
 		await db
 			.update(schema.friendRequest)
 			.set({
@@ -350,7 +360,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: requestId } = c.req.valid("param");
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
-		const policy = await readOptionalPolicyBody(c);
+		const policyResult = await readOptionalPolicyBody(c);
+		if (!policyResult.ok) return policyResult.response;
+		const policy = policyResult.policy;
 		const [request] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, requestId));
 
 		if (!request) {

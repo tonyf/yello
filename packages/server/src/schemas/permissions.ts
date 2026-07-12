@@ -1,7 +1,32 @@
 import * as v from "valibot";
+import {
+	DETERMINISTIC_PII_CATEGORIES,
+	isModelOnlyPiiCategory,
+	PII_CATEGORIES,
+	PII_MODES,
+	type PiiCategory as PiiCategoryType,
+} from "@/lib/contact-policy";
 
-const PiiCategory = v.picklist(["email", "ssn", "phone", "credit_card", "api_key"]);
-const PiiMode = v.picklist(["allow", "ask", "deny", "redact"]);
+const PiiCategory = v.picklist(PII_CATEGORIES);
+const PiiMode = v.picklist(PII_MODES);
+
+/** Permission requests exist to serve the ask flow, so model-only (tier-2)
+ * categories — which cannot be ask/deny — are not requestable (spec §2). */
+const AskCapablePiiCategory = v.picklist(
+	DETERMINISTIC_PII_CATEGORIES,
+	"person, address, and date PII categories cannot be requested: they only support allow or redact modes",
+);
+
+const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
+
+function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
+	return Object.entries(modes).every(
+		([category, mode]) =>
+			!isModelOnlyPiiCategory(category as PiiCategoryType) || mode === "allow" || mode === "redact",
+	);
+}
+
+const PiiModes = v.pipe(v.record(PiiCategory, PiiMode), v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE));
 
 export const ChatPermissionsParams = v.object({
 	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),
@@ -18,13 +43,13 @@ export const ListChatPermissionsQuery = v.object({
 
 export const SetChatPolicyBody = v.object({
 	senderUserId: v.optional(v.string()),
-	pii: v.optional(v.record(PiiCategory, PiiMode)),
+	pii: v.optional(PiiModes),
 	topics: v.optional(v.array(v.pipe(v.string(), v.maxLength(500)))),
 });
 
 export const CreatePermissionRequestBody = v.object({
 	requestId: v.optional(v.string()),
-	category: v.optional(PiiCategory),
+	category: v.optional(AskCapablePiiCategory),
 	value: v.optional(v.pipe(v.string(), v.maxLength(4000))),
 	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
 });

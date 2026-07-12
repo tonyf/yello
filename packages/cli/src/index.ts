@@ -9,6 +9,7 @@ import gatewayCommand, { normalizeGatewayRunnerArgv } from "./commands/gateway.j
 import loginCommand from "./commands/login.js";
 import logoutCommand from "./commands/logout.js";
 import orgsCommand from "./commands/orgs/index.js";
+import privacyFilterCommand from "./commands/privacy-filter/index.js";
 import runtimesCommand from "./commands/runtimes/index.js";
 import skillCommand from "./commands/skill.js";
 import webhooksCommand from "./commands/webhooks/index.js";
@@ -32,6 +33,7 @@ cli.command(chatsCommand);
 cli.command(contactsCommand);
 cli.command(webhooksCommand);
 cli.command(runtimesCommand);
+cli.command(privacyFilterCommand);
 cli.command(skillCommand);
 cli.command(gatewayCommand);
 

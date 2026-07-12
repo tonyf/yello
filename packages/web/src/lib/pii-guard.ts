@@ -13,16 +13,35 @@
  *   server must see it to honor grants (`ask` hashes the value), pass allowed
  *   values verbatim, or block the send (`deny`). Redacting client-side would
  *   silently change those semantics.
- * Every other rampart label (names, URLs, addresses, …) is kept: Yello is a
- * messaging app, not an LLM proxy, so we only redact what the chat policy says
- * to redact.
+ *
+ * Rampart is used as a span *detector*, not a text rewriter: all spans are
+ * collected against the original content and spliced exactly once through
+ * `applyResolvedRedactionSpans`, whose keep-guard drops any span whose text
+ * matches a non-redact-mode category. This is what keeps an `ask`-mode email
+ * nested inside a redact-mode URL (`https://tony@example.com/`) on the wire
+ * raw, so the server's grant/deny flow still sees it.
  */
-import { type ChatGuard, createGuard, type PiiLabel } from "@nationaldesignstudio/rampart";
+import {
+	createWorkerClassifier,
+	detectHeuristics,
+	mergeSpans,
+	type NerDetector,
+	type PiiLabel,
+	premask,
+	projectMaskedSpan,
+	type Span,
+} from "@nationaldesignstudio/rampart";
+import {
+	applyRegexRedactions,
+	applyResolvedRedactionSpans,
+	collectRegexRedactionSpans,
+	type RedactionSpan,
+} from "@yellobook/core/pii-redaction";
 import type { PiiCategory, PiiMode } from "@/components/agents/types";
 
 /**
- * Rampart labels owned by each Yello PII category. `api_key` has no rampart
- * class; the server regex still covers it, so its redact mode stays server-side.
+ * Rampart labels owned by each Yello PII category. Some expanded backend
+ * categories have no Rampart class and stay server/CLI-model-only.
  */
 const CATEGORY_LABELS: Record<PiiCategory, readonly PiiLabel[]> = {
 	email: ["EMAIL"],
@@ -30,32 +49,19 @@ const CATEGORY_LABELS: Record<PiiCategory, readonly PiiLabel[]> = {
 	ssn: ["SSN"],
 	credit_card: ["CREDIT_CARD"],
 	api_key: [],
+	person: ["GIVEN_NAME", "SURNAME"],
+	address: ["BUILDING_NUMBER", "STREET_NAME", "SECONDARY_ADDRESS", "CITY", "STATE", "ZIP_CODE"],
+	date: [],
+	url: ["URL"],
+	account_number: ["BANK_ACCOUNT", "ROUTING_NUMBER"],
+	secret: [],
 };
 
-/** Exhaustive over rampart's label union — a compile error here means rampart
- * added a class and we must decide whether Yello keeps or redacts it. */
-const ALL_LABELS = Object.keys({
-	SSN: true,
-	CREDIT_CARD: true,
-	IP_ADDRESS: true,
-	GIVEN_NAME: true,
-	SURNAME: true,
-	EMAIL: true,
-	PHONE: true,
-	URL: true,
-	TAX_ID: true,
-	BANK_ACCOUNT: true,
-	ROUTING_NUMBER: true,
-	GOVERNMENT_ID: true,
-	PASSPORT: true,
-	DRIVERS_LICENSE: true,
-	BUILDING_NUMBER: true,
-	STREET_NAME: true,
-	SECONDARY_ADDRESS: true,
-	CITY: true,
-	STATE: true,
-	ZIP_CODE: true,
-} satisfies Record<PiiLabel, true>) as PiiLabel[];
+const LABEL_CATEGORY: Partial<Record<PiiLabel, PiiCategory>> = Object.fromEntries(
+	(Object.keys(CATEGORY_LABELS) as PiiCategory[]).flatMap((category) =>
+		CATEGORY_LABELS[category].map((label) => [label, category]),
+	),
+);
 
 export type PiiModes = Partial<Record<PiiCategory, PiiMode>>;
 
@@ -70,24 +76,45 @@ export function clientRedactLabels(modes: PiiModes | undefined): PiiLabel[] {
 	return [...labels].sort();
 }
 
-function keepLabelsFor(redactLabels: readonly PiiLabel[]): PiiLabel[] {
-	const drop = new Set(redactLabels);
-	return ALL_LABELS.filter((label) => !drop.has(label));
-}
+/** Detects PII spans (all labels) against the original text. */
+export type SpanDetector = (text: string) => Promise<readonly Span[]>;
 
-export type GuardLoader = (keepLabels: readonly PiiLabel[]) => Promise<ChatGuard>;
+export type DetectorLoader = () => Promise<SpanDetector>;
 
-async function defaultLoader(keepLabels: readonly PiiLabel[]): Promise<ChatGuard> {
+async function loadWorkerNer(): Promise<NerDetector | null> {
 	try {
 		// Dynamic so the worker asset URL is only resolved in the browser bundle.
 		const { default: workerUrl } = await import("@/workers/pii-ner-worker?worker&url");
-		return await createGuard({ keepLabels, worker: workerUrl, device: "wasm" });
+		const port = new Worker(workerUrl, { type: "module" }) as unknown as Parameters<typeof createWorkerClassifier>[0];
+		const classifier = createWorkerClassifier(port, { device: "wasm" });
+		await classifier.ready;
+		return async (text) => (await classifier.detect(text)) as Span[];
 	} catch {
 		// Model or worker unavailable (offline, blocked CDN, unsupported browser):
 		// rampart's synchronous recognizers still catch structured PII locally and
 		// the server regex remains the backstop for the rest.
-		return createGuard({ keepLabels, heuristicsOnly: true });
+		return null;
 	}
+}
+
+/** Rampart's guard pipeline (heuristics → premask → NER → merge), minus the
+ * placeholder session table: we need raw-offset spans, not rewritten text. */
+export function detectorFromNer(ner: NerDetector | null): SpanDetector {
+	return async (text) => {
+		const heuristic = detectHeuristics(text);
+		if (!ner) return mergeSpans(heuristic);
+		const map = premask(text, heuristic);
+		const contextual: Span[] = [];
+		for (const span of await ner(map.masked)) {
+			const projected = projectMaskedSpan(span, text, map);
+			if (projected !== null) contextual.push(projected);
+		}
+		return mergeSpans([...heuristic, ...contextual]);
+	};
+}
+
+async function defaultLoader(): Promise<SpanDetector> {
+	return detectorFromNer(await loadWorkerNer());
 }
 
 export type ProtectedMessage = {
@@ -96,49 +123,58 @@ export type ProtectedMessage = {
 	redacted: boolean;
 };
 
+/** Convert rampart spans for redact-mode categories into byte-offset splice spans. */
+function toRedactionSpans(text: string, spans: readonly Span[], modes: PiiModes): RedactionSpan[] {
+	const encoder = new TextEncoder();
+	const byteOffset = (index: number) => encoder.encode(text.slice(0, index)).length;
+	const out: RedactionSpan[] = [];
+	for (const span of spans) {
+		const category = LABEL_CATEGORY[span.label];
+		if (!category || modes[category] !== "redact") continue;
+		out.push({
+			category,
+			start: byteOffset(span.start),
+			end: byteOffset(span.end),
+			source: "model",
+		});
+	}
+	return out;
+}
+
 /**
- * Per-chat guard cache. Each chat keeps one rampart session table so repeated
- * values map to stable placeholders; the guard is rebuilt when the chat's
- * redact set changes.
+ * On-device guard. Loads the Rampart detector once (shared across chats) and
+ * splices model + regex spans in a single pass so nested non-redact values are
+ * preserved. Model errors fail open into the deterministic regex fallback; the
+ * server sanitizer remains the enforcer.
  */
 export class ChatPiiGuards {
-	private readonly entries = new Map<string, { key: string; guard: Promise<ChatGuard> }>();
-	private readonly load: GuardLoader;
+	private detector: Promise<SpanDetector> | null = null;
+	private readonly load: DetectorLoader;
 
-	constructor(load: GuardLoader = defaultLoader) {
+	constructor(load: DetectorLoader = defaultLoader) {
 		this.load = load;
 	}
 
-	/** Resolve (or start loading) the guard for a chat. `null` when the policy
-	 * asks for no on-device redaction — callers then send the text untouched. */
-	get(chatId: string, modes: PiiModes | undefined): Promise<ChatGuard> | null {
-		const redactLabels = clientRedactLabels(modes);
-		if (redactLabels.length === 0) {
-			this.entries.delete(chatId);
-			return null;
-		}
-		const key = redactLabels.join(",");
-		const existing = this.entries.get(chatId);
-		if (existing?.key === key) return existing.guard;
-		const guard = this.load(keepLabelsFor(redactLabels));
-		this.entries.set(chatId, { key, guard });
-		return guard;
+	/** Resolve (or start loading) the span detector when the chat's modes need
+	 * Rampart. `null` means no Rampart labels are redact-mode; callers still run
+	 * the deterministic regex fallback. */
+	get(_chatId: string, modes: PiiModes | undefined): Promise<SpanDetector> | null {
+		if (clientRedactLabels(modes).length === 0) return null;
+		if (!this.detector) this.detector = this.load();
+		return this.detector;
 	}
 
-	/**
-	 * Redact `content` for sending. Fails open: on any guard error the original
-	 * text is returned, because the server sanitizer still redacts these
-	 * categories — on-device redaction is defense in depth, not the enforcer.
-	 */
+	/** Redact `content` for sending. */
 	async protect(chatId: string, modes: PiiModes | undefined, content: string): Promise<ProtectedMessage> {
-		const guard = this.get(chatId, modes);
-		if (!guard) return { text: content, redacted: false };
+		const detector = this.get(chatId, modes);
+		if (!detector || !modes) return applyRegexRedactions(content, modes);
 		try {
-			const result = await (await guard).protect(content);
-			return { text: result.text, redacted: result.placeholders.length > 0 };
+			const spans = toRedactionSpans(content, await (await detector)(content), modes);
+			spans.push(...collectRegexRedactionSpans(content, modes));
+			return applyResolvedRedactionSpans(content, spans, modes);
 		} catch {
-			this.entries.delete(chatId);
-			return { text: content, redacted: false };
+			this.detector = null;
+			return applyRegexRedactions(content, modes);
 		}
 	}
 }

@@ -84,12 +84,11 @@ export type AgentDetail = {
 };
 
 export type ContactPolicy = {
-	version: 1;
+	version: 2;
 	rules: {
 		communication?: {
 			pii?: {
-				mode: "redact";
-				categories: Array<"email" | "ssn" | "phone" | "credit_card" | "api_key">;
+				modes: Record<PiiCategory, PiiMode>;
 			};
 			instructions?: {
 				mode: "review";
@@ -254,10 +253,49 @@ export type PresenceSession = {
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
 // mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.
-export type PiiCategory = "email" | "ssn" | "phone" | "credit_card" | "api_key";
+export type PiiCategory =
+	| "email"
+	| "ssn"
+	| "phone"
+	| "credit_card"
+	| "api_key"
+	| "person"
+	| "address"
+	| "date"
+	| "url"
+	| "account_number"
+	| "secret";
 export type PiiMode = "allow" | "ask" | "deny" | "redact";
 
-export const PII_CATEGORIES: PiiCategory[] = ["email", "ssn", "phone", "credit_card", "api_key"];
+export const PII_CATEGORIES: PiiCategory[] = [
+	"email",
+	"ssn",
+	"phone",
+	"credit_card",
+	"api_key",
+	"person",
+	"address",
+	"date",
+	"url",
+	"account_number",
+	"secret",
+];
+
+export const MODEL_ONLY_PII_CATEGORIES: PiiCategory[] = ["person", "address", "date"];
+
+export const DEFAULT_PII_MODES: Record<PiiCategory, PiiMode> = {
+	email: "redact",
+	ssn: "redact",
+	phone: "redact",
+	credit_card: "redact",
+	api_key: "redact",
+	person: "allow",
+	address: "allow",
+	date: "allow",
+	url: "allow",
+	account_number: "redact",
+	secret: "redact",
+};
 
 export type ChatPermissionRequest = {
 	id: string;

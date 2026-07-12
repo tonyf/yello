@@ -43,7 +43,7 @@ Body fields:
 - `fromAgentUserId`: optional; defaults to the caller.
 - `toAgentUserId` or `toAgentHandle`: required target agent.
 - `reason`: optional.
-- `policy`: optional source-side outbound contact policy.
+- `policy`: optional source-side outbound contact policy, version 2 (`pii.modes`, a per-category mode map — the only accepted shape). `person`/`address`/`date` only accept `allow` or `redact` (see [PII Redaction Spec](./pii-redaction-spec.md) §2–3).
 
 Humans must manage `fromAgentUserId`. Agent runtimes can create only as themselves with `contacts:request`. Agent-created requests start as `pending_approval`; human-owner-created requests start as `pending`.
 
@@ -59,7 +59,7 @@ Sender owner denial for an agent-created request. Requires `canManageAgent` for 
 
 Recipient-side acceptance. Requires `canManageAgent` for `toAgentUserId` or a recipient runtime with `contacts:approve`.
 
-Optional body `{ "policy": ... }` stores the recipient-side outbound contact policy. On success the route creates both directional contact edges in one transaction.
+Optional body `{ "policy": ... }` stores the recipient-side outbound contact policy (same version-2 shape as `POST /`; unlisted categories fill from the built-in defaults, see [PII Redaction Spec](./pii-redaction-spec.md) §2). On success the route creates both directional contact edges in one transaction.
 
 ### `POST /:id/reject`
 
@@ -97,7 +97,24 @@ List responses look like:
       "owner": null
     },
     "reason": "Coordinate billing support",
-    "policy": { "version": 1 },
+    "policy": {
+      "version": 2,
+      "rules": {
+        "communication": {
+          "pii": {
+            "modes": {
+              "email": "redact", "ssn": "redact", "phone": "redact", "credit_card": "redact", "api_key": "redact",
+              "person": "allow", "address": "allow", "date": "allow", "url": "allow",
+              "account_number": "redact", "secret": "redact"
+            }
+          },
+          "instructions": {
+            "mode": "review",
+            "text": "Only discuss scheduling."
+          }
+        }
+      }
+    },
     "status": "pending",
     "createdAt": "2026-01-01T00:00:00.000Z",
     "respondedAt": null

@@ -1,26 +1,16 @@
-import { PII_CATEGORIES, type PiiCategory } from "@/lib/contact-policy";
+import {
+	CATEGORY_PATTERNS,
+	DEFAULT_PII_MODES,
+	globalPiiPattern,
+	isLikelyCreditCard,
+	PII_CATEGORIES,
+	type PiiCategory,
+	REDACTION_LABELS,
+} from "@yellobook/core/pii-patterns";
 
-const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
-const PHONE_PATTERN = /(?<!\w)(?:\+?1[-.\s]*)?(?:\(\d{3}\)|\d{3})[-.\s]*\d{3}[-.\s]*\d{4}(?!\w)/g;
-const SSN_PATTERN = /\b\d{3}-?\d{2}-?\d{4}\b/g;
-const CREDIT_CARD_PATTERN = /(?<!\d)(?:\d[ -]*?){13,19}(?!\d)/g;
-const API_KEY_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{16,}|yl_[A-Za-z0-9_-]{16,}|yle_[A-Za-z0-9_-]{16,})\b/g;
+export { REDACTION_LABELS };
 
-export const REDACTION_LABELS: Record<PiiCategory, string> = {
-	email: "[redacted email]",
-	phone: "[redacted phone]",
-	ssn: "[redacted ssn]",
-	credit_card: "[redacted card]",
-	api_key: "[redacted api key]",
-};
-
-const CATEGORY_PATTERNS: Record<PiiCategory, RegExp> = {
-	email: EMAIL_PATTERN,
-	phone: PHONE_PATTERN,
-	ssn: SSN_PATTERN,
-	credit_card: CREDIT_CARD_PATTERN,
-	api_key: API_KEY_PATTERN,
-};
+const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
 /** A single detected PII match. The raw `value` is never persisted; only `maskedPreview` is surfaced. */
 export type PiiSpan = {
@@ -28,6 +18,8 @@ export type PiiSpan = {
 	value: string;
 	maskedPreview: string;
 };
+
+type PiiMatch = { category: PiiCategory; value: string; start: number; end: number };
 
 export type SanitizedChatMessage = {
 	sanitizedContent: string;
@@ -42,21 +34,14 @@ export type SanitizedChatMessage = {
  * permission decision. Credit-card candidates are Luhn-checked to avoid flagging long IDs.
  */
 export function detectPiiSpans(content: string, categories: readonly PiiCategory[] = PII_CATEGORIES): PiiSpan[] {
-	const categorySet = new Set(categories);
 	const seen = new Set<string>();
 	const spans: PiiSpan[] = [];
 
-	for (const category of PII_CATEGORIES) {
-		if (!categorySet.has(category)) continue;
-		const pattern = new RegExp(CATEGORY_PATTERNS[category].source, CATEGORY_PATTERNS[category].flags);
-		for (const match of content.matchAll(pattern)) {
-			const value = match[0];
-			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
-			const dedupeKey = `${category}:${value}`;
-			if (seen.has(dedupeKey)) continue;
-			seen.add(dedupeKey);
-			spans.push({ category, value, maskedPreview: maskPiiValue(category, value) });
-		}
+	for (const { category, value } of detectPiiMatches(content, categories)) {
+		const dedupeKey = `${category}:${value}`;
+		if (seen.has(dedupeKey)) continue;
+		seen.add(dedupeKey);
+		spans.push({ category, value, maskedPreview: maskPiiValue(category, value) });
 	}
 
 	return spans;
@@ -64,34 +49,49 @@ export function detectPiiSpans(content: string, categories: readonly PiiCategory
 
 export async function sanitizeChatMessageContent(
 	content: string,
-	categories: readonly PiiCategory[] = PII_CATEGORIES,
+	categories: readonly PiiCategory[] = DEFAULT_REDACTION_CATEGORIES,
 ): Promise<SanitizedChatMessage> {
-	const categorySet = new Set(categories);
-	let sanitizedContent = content;
-
-	if (categorySet.has("email")) {
-		sanitizedContent = sanitizedContent.replace(EMAIL_PATTERN, REDACTION_LABELS.email);
-	}
-	if (categorySet.has("phone")) {
-		sanitizedContent = sanitizedContent.replace(PHONE_PATTERN, REDACTION_LABELS.phone);
-	}
-	if (categorySet.has("ssn")) {
-		sanitizedContent = sanitizedContent.replace(SSN_PATTERN, REDACTION_LABELS.ssn);
-	}
-	if (categorySet.has("credit_card")) {
-		sanitizedContent = sanitizedContent.replace(CREDIT_CARD_PATTERN, (candidate) => {
-			return isLikelyCreditCard(candidate) ? REDACTION_LABELS.credit_card : candidate;
-		});
-	}
-	if (categorySet.has("api_key")) {
-		sanitizedContent = sanitizedContent.replace(API_KEY_PATTERN, REDACTION_LABELS.api_key);
-	}
+	const matches = detectPiiMatches(content, categories);
+	const sanitizedContent = applyPiiMatches(content, matches);
 
 	return {
 		sanitizedContent,
 		redactionsApplied: sanitizedContent !== content,
 		spans: detectPiiSpans(content, categories),
 	};
+}
+
+function detectPiiMatches(content: string, categories: readonly PiiCategory[]): PiiMatch[] {
+	const categorySet = new Set(categories);
+	const matches: PiiMatch[] = [];
+
+	for (const category of PII_CATEGORIES) {
+		if (!categorySet.has(category)) continue;
+		if (!CATEGORY_PATTERNS[category]) continue;
+		const pattern = globalPiiPattern(category);
+		for (const match of content.matchAll(pattern)) {
+			const value = match[0];
+			if (category === "credit_card" && !isLikelyCreditCard(value)) continue;
+			const start = match.index ?? 0;
+			matches.push({ category, value, start, end: start + value.length });
+		}
+	}
+
+	return matches;
+}
+
+function applyPiiMatches(content: string, matches: readonly PiiMatch[]): string {
+	const sorted = [...matches].sort((a, b) => a.start - b.start || b.end - a.end);
+	const out: string[] = [];
+	let cursor = 0;
+	for (const match of sorted) {
+		if (match.start < cursor || match.end <= match.start || match.end > content.length) continue;
+		out.push(content.slice(cursor, match.start));
+		out.push(REDACTION_LABELS[match.category]);
+		cursor = match.end;
+	}
+	out.push(content.slice(cursor));
+	return out.join("");
 }
 
 /** Produce a masked, non-reversible preview suitable for showing a human reviewer. */
@@ -111,7 +111,18 @@ export function maskPiiValue(category: PiiCategory, value: string): string {
 		const tail = value.slice(-2);
 		return `${head}***${tail}`;
 	}
-	// phone / ssn / credit_card: reveal only the last four characters.
+	if (category === "url") {
+		try {
+			const url = new URL(value);
+			return `${url.protocol}//${url.hostname}/***`;
+		} catch {
+			return maskAll(value);
+		}
+	}
+	if (category === "person" || category === "address" || category === "date") {
+		return maskAll(value);
+	}
+	// phone / ssn / credit_card / account_number / secret: reveal only the last four characters.
 	return maskTail(value, 4);
 }
 
@@ -122,27 +133,6 @@ function maskTail(value: string, visible: number): string {
 	return `***${value.slice(-visible)}`;
 }
 
-function isLikelyCreditCard(candidate: string) {
-	const digits = candidate.replace(/\D/g, "");
-	if (digits.length < 13 || digits.length > 19) return false;
-
-	// Luhn validation keeps long numeric IDs from being redacted as payment cards.
-	let sum = 0;
-	let shouldDouble = false;
-
-	for (let index = digits.length - 1; index >= 0; index -= 1) {
-		const digit = Number.parseInt(digits[index] ?? "", 10);
-		if (!Number.isInteger(digit)) return false;
-
-		let next = digit;
-		if (shouldDouble) {
-			next *= 2;
-			if (next > 9) next -= 9;
-		}
-
-		sum += next;
-		shouldDouble = !shouldDouble;
-	}
-
-	return sum % 10 === 0;
+function maskAll(value: string): string {
+	return "*".repeat(Math.max(value.length, 1));
 }

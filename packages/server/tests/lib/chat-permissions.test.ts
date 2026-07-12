@@ -101,6 +101,12 @@ vi.mock("@/lib/chat-sanitization", () => ({
 		ssn: "[redacted ssn]",
 		credit_card: "[redacted card]",
 		api_key: "[redacted api key]",
+		person: "[redacted person]",
+		address: "[redacted address]",
+		date: "[redacted date]",
+		url: "[redacted url]",
+		account_number: "[redacted account number]",
+		secret: "[redacted secret]",
 	},
 	detectPiiSpans: (...a: unknown[]) => mockDetectPiiSpans(...a),
 	sanitizeChatMessageContent: (...a: unknown[]) => mockSanitizeChatMessageContent(...a),
@@ -126,9 +132,13 @@ const {
 	PermissionDeniedError,
 	PermissionRequiredError,
 } = await import("@/lib/chat-permissions");
+const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
 const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persistGrantReveals } = await import(
 	"@/lib/conversation-policy"
 );
+
+const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
+const DEFAULT_ALLOW_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "allow");
 
 const sendContext = {
 	chatId: "chat-1",
@@ -155,8 +165,17 @@ describe("resolveCategoryMode precedence", () => {
 	test("chat policy overrides contact policy and built-in default", () => {
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
 		expect(resolveCategoryMode("email", chatPolicy, null)).toBe("ask");
-		// unset category falls through to built-in redact default when no contact policy
+		// unset categories fall through to the built-in category default when no contact policy exists.
 		expect(resolveCategoryMode("phone", chatPolicy, null)).toBe("redact");
+		expect(resolveCategoryMode("url", chatPolicy, null)).toBe("allow");
+	});
+
+	test("chat policy parsing clamps tier-2 ask and deny modes to defaults", () => {
+		expect(normalizeChatPolicy({ pii: { person: "ask", address: "deny", date: "redact" } })?.pii).toMatchObject({
+			person: "allow",
+			address: "allow",
+			date: "redact",
+		});
 	});
 });
 
@@ -177,18 +196,18 @@ describe("share value normalization and hashing", () => {
 });
 
 describe("resolvePiiShareDecision", () => {
-	test("redact-only policy returns redact categories without touching the db", async () => {
+	test("default policy returns default redact categories without touching the db", async () => {
 		const result = await resolvePiiShareDecision({
 			content: "anything",
 			chatPolicy: null,
 			contactPolicy: null,
 			sendContext,
 		});
-		expect(result.redactCategories).toEqual(["email", "ssn", "phone", "credit_card", "api_key"]);
+		expect(result.redactCategories).toEqual(DEFAULT_REDACT_CATEGORIES);
 		expect(result.grantedSpans).toEqual([]);
 		expect(result.tokenActions).toEqual([]);
 		expect(dbOps).toHaveLength(0);
-		expect(mockDetectPiiSpans).not.toHaveBeenCalled();
+		expect(mockDetectPiiSpans).toHaveBeenCalledWith("anything", DEFAULT_ALLOW_CATEGORIES);
 	});
 
 	test("deny mode fails the send terminally", async () => {
@@ -283,10 +302,7 @@ describe("resolvePiiShareDecision", () => {
 		const valueHash = await hashShareValueForCategory("email", "j@x.com");
 		mockDetectPiiSpans.mockReturnValue([{ category: "email", value: "j@x.com", maskedPreview: "j***@x.com" }]);
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
-		pushDbResult(
-			[{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }],
-			[],
-		); // grant, request
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }], []); // grant, request
 
 		const result = await resolvePiiShareDecision({
 			content: "email j@x.com",
@@ -294,8 +310,8 @@ describe("resolvePiiShareDecision", () => {
 			contactPolicy: null,
 			sendContext,
 		});
-		// email passes via the grant; the other categories keep the built-in redact default
-		expect(result.redactCategories).toEqual(["ssn", "phone", "credit_card", "api_key"]);
+		// email passes via the grant; the other categories keep their built-in defaults.
+		expect(result.redactCategories).toEqual(DEFAULT_REDACT_CATEGORIES.filter((category) => category !== "email"));
 		expect(result.grantedSpans).toEqual([
 			{ grantId: "grant-1", category: "email", value: "j@x.com", encryptedValueMissing: true },
 		]);
@@ -312,7 +328,13 @@ describe("resolvePiiShareDecision", () => {
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask", phone: "ask" } });
 		pushDbResult(
 			[
-				{ id: "grant-email", category: "email", valueHash: emailHash, encryptedValue: null, agentUserId: "agent-1" },
+				{
+					id: "grant-email",
+					category: "email",
+					valueHash: emailHash,
+					encryptedValue: null,
+					agentUserId: "agent-1",
+				},
 				{
 					id: "grant-phone",
 					category: "phone",
@@ -408,7 +430,15 @@ describe("resolvePiiShareDecision", () => {
 		// The sender's grant was revoked (active-only query drops it); only the counterpart's remains. The
 		// sender's prior request is still "approved" and must reset to pending rather than reuse the grant.
 		pushDbResult(
-			[{ id: "grant-counterpart", category: "phone", valueHash, encryptedValue: "ciphertext", agentUserId: "agent-2" }],
+			[
+				{
+					id: "grant-counterpart",
+					category: "phone",
+					valueHash,
+					encryptedValue: "ciphertext",
+					agentUserId: "agent-2",
+				},
+			],
 			[{ id: "req-sender", category: "phone", valueHash, status: "approved" }],
 			[],
 		);
@@ -467,6 +497,32 @@ describe("resolvePiiShareDecision", () => {
 			resolvePiiShareDecision({ content: "email j@x.com", chatPolicy, contactPolicy: null, sendContext }),
 		).rejects.toMatchObject({ name: "PermissionDeniedError", categories: ["email"] });
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("a denied request row for a model-only category never blocks an allow-mode send", async () => {
+		// Model-only (tier-2) categories cannot be ask/deny, so a stray denied
+		// `date` request (e.g. created before the schema rejected them) must not
+		// gate future sends of matching values.
+		mockDetectPiiSpans.mockReturnValue([{ category: "date", value: "2026-07-02", maskedPreview: "2***2" }]);
+		const chatPolicy = normalizeChatPolicy({ pii: {} });
+		pushDbResult([
+			{
+				id: "req-1",
+				category: "date",
+				valueHash: await hashShareValueForCategory("date", "2026-07-02"),
+				status: "denied",
+			},
+		]);
+
+		const result = await resolvePiiShareDecision({
+			content: "due 2026-07-02",
+			chatPolicy,
+			contactPolicy: null,
+			sendContext,
+		});
+
+		expect(result.grantedSpans).toEqual([]);
+		expect(result.tokenActions).toEqual([]);
 	});
 
 	test("allow-mode value with no denial passes without raising a request", async () => {
@@ -657,10 +713,7 @@ describe("applyOutboundConversationPolicy", () => {
 			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
 		]);
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
-		pushDbResult(
-			[{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }],
-			[],
-		);
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }], []);
 
 		const result = await applyOutboundConversationPolicy("Email tony@example.com, then tony@example.com again.", {
 			chatPolicy,
@@ -686,8 +739,20 @@ describe("applyOutboundConversationPolicy", () => {
 		const chatPolicy = normalizeChatPolicy({ pii: { api_key: "ask" } });
 		pushDbResult(
 			[
-				{ id: "grant-short", category: "api_key", valueHash: shortHash, encryptedValue: null, agentUserId: "agent-1" },
-				{ id: "grant-long", category: "api_key", valueHash: longHash, encryptedValue: null, agentUserId: "agent-1" },
+				{
+					id: "grant-short",
+					category: "api_key",
+					valueHash: shortHash,
+					encryptedValue: null,
+					agentUserId: "agent-1",
+				},
+				{
+					id: "grant-long",
+					category: "api_key",
+					valueHash: longHash,
+					encryptedValue: null,
+					agentUserId: "agent-1",
+				},
 			],
 			[],
 		);
@@ -723,7 +788,9 @@ describe("applyOutboundConversationPolicy", () => {
 			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
 		]);
 		const chatPolicy = normalizeChatPolicy({ pii: { email: "ask" } });
-		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: "ciphertext", agentUserId: "agent-1" }]);
+		pushDbResult([
+			{ id: "grant-1", category: "email", valueHash, encryptedValue: "ciphertext", agentUserId: "agent-1" },
+		]);
 
 		const result = await applyOutboundConversationPolicy("Email tony@example.com.", {
 			chatPolicy,
@@ -773,16 +840,13 @@ describe("applyOutboundConversationPolicy", () => {
 		mockDetectPiiSpans.mockReturnValue([
 			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
 		]);
-		pushDbResult(
-			[{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }],
-			[],
-		);
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }], []);
 
 		try {
 			const result = await applyOutboundConversationPolicy("Email tony@example.com.", {
 				chatPolicy: normalizeChatPolicy({ pii: { email: "ask" } }),
 				contactPolicy: {
-					version: 1,
+					version: 2,
 					rules: { communication: { instructions: { mode: "review", text: "Only scheduling." } } },
 				},
 				sendContext,
@@ -805,17 +869,14 @@ describe("applyOutboundConversationPolicy", () => {
 		mockDetectPiiSpans.mockReturnValue([
 			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
 		]);
-		pushDbResult(
-			[{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }],
-			[],
-		);
+		pushDbResult([{ id: "grant-1", category: "email", valueHash, encryptedValue: null, agentUserId: "agent-1" }], []);
 
 		try {
 			await expect(
 				applyOutboundConversationPolicy("Email tony@example.com.", {
 					chatPolicy: normalizeChatPolicy({ pii: { email: "ask" } }),
 					contactPolicy: {
-						version: 1,
+						version: 2,
 						rules: { communication: { instructions: { mode: "review", text: "Only scheduling." } } },
 					},
 					sendContext,

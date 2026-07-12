@@ -1,7 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Chat, ChatPermissions } from "@/components/agents/types";
+import {
+	type Chat,
+	type ChatPermissions,
+	PII_CATEGORIES,
+	type PiiCategory,
+	type PiiMode,
+} from "@/components/agents/types";
 import {
 	ChatPermissionsBanner,
 	ChatPermissionsButton,
@@ -49,11 +55,20 @@ const CHAT: Chat = {
 	userBUsername: "concierge",
 };
 
+const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [category, "redact"])) as Record<
+	PiiCategory,
+	PiiMode
+>;
+
 const PERMISSIONS: ChatPermissions = {
 	chatId: CHAT.id,
 	senderUserId: SENDER_ID,
 	recipientUserId: RECIPIENT_ID,
-	modes: { email: "ask", ssn: "redact", phone: "redact", credit_card: "deny", api_key: "redact" },
+	modes: {
+		...REDACT_ALL_MODES,
+		email: "ask",
+		credit_card: "deny",
+	},
 	policy: null,
 	grants: [{ id: "grant-1", category: "email", valueHash: "abc123def4567890", createdAt: "2026-06-02T00:00:00.000Z" }],
 	requests: [
@@ -186,5 +201,24 @@ describe("ChatPermissionsDialog", () => {
 		expect(screen.getByText("Email")).toBeInTheDocument();
 		expect(screen.getByText("Credit card")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /save policy/i })).toBeDisabled();
+	});
+
+	test("policy tab hides ask and deny modes for model-only categories", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(<ChatPermissionsDialog controller={makeController()} />);
+
+		await user.click(screen.getByRole("tab", { name: /policy/i }));
+		await user.click(screen.getByRole("combobox", { name: /person mode/i }));
+
+		expect(screen.getByRole("option", { name: "Allow" })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: "Redact" })).toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Ask each time" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("option", { name: "Never share" })).not.toBeInTheDocument();
+
+		await user.keyboard("{Escape}");
+		await user.click(screen.getByRole("combobox", { name: /email mode/i }));
+
+		expect(screen.getByRole("option", { name: "Ask each time" })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: "Never share" })).toBeInTheDocument();
 	});
 });

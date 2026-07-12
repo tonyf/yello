@@ -1,11 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
-import type { Agent, Chat } from "@yellobook/core";
+import { type Agent, type Chat, getPrivacyFilterStatus, startPrivacyFilterDaemon, stopPrivacyFilterDaemon } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { getStoredAgentKey } from "../lib/agent-keys";
+import { privacyFilterHealthy } from "../lib/privacy-filter";
 import {
 	formatRuntimeStatus,
 	isRuntimeActive,
@@ -44,6 +45,30 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
 	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
+	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
+	const [privacyFilterProcessRunning, setPrivacyFilterProcessRunning] = useState(false);
+	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
+
+	// The privacy filter daemon is shared and externally managed (yello privacy-filter
+	// start/stop can race this TUI), so its state is polled, not tracked.
+	useEffect(() => {
+		let cancelled = false;
+		const refresh = () => {
+			getPrivacyFilterStatus()
+				.then((status) => {
+					if (cancelled) return;
+					setPrivacyFilterOn(status.healthy);
+					setPrivacyFilterProcessRunning(status.pidAlive && status.pidMatchesState);
+				})
+				.catch(() => {});
+		};
+		refresh();
+		const interval = setInterval(refresh, 15_000);
+		return () => {
+			cancelled = true;
+			clearInterval(interval);
+		};
+	}, []);
 
 	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
 	if (unreadViewerId !== myUserId) {
@@ -257,6 +282,31 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay(null);
 				stopTeamRuntimes();
 				break;
+			case "start-privacy-filter":
+				setOverlay(null);
+				setPrivacyFilterNotice("privacy filter starting…");
+				startPrivacyFilterDaemon()
+					.then(async () => {
+						await privacyFilterHealthy(true);
+						setPrivacyFilterNotice(null);
+						setPrivacyFilterOn(true);
+						setPrivacyFilterProcessRunning(true);
+					})
+					.catch((error: unknown) => {
+						const message = error instanceof Error ? error.message : String(error);
+						setPrivacyFilterNotice(`privacy filter: ${message.split("\n")[0]}`);
+					});
+				break;
+			case "stop-privacy-filter":
+				setOverlay(null);
+				stopPrivacyFilterDaemon()
+					.then(() => {
+						setPrivacyFilterNotice(null);
+						setPrivacyFilterOn(false);
+						setPrivacyFilterProcessRunning(false);
+					})
+					.catch(() => {});
+				break;
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
@@ -400,6 +450,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
 						agentCount={agents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
+						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>
 				);
 			case "create-agent":
@@ -416,11 +467,13 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const chatsEmptyMessage = isAgentMode ? "No chats yet" : selectedAgent ? "No chats yet" : "Select an agent";
 
-	const bottomHint = actingAs
-		? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
-		: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
-				selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
-			}`;
+	const privacyFilterHint = privacyFilterNotice ?? (privacyFilterOn ? "pii filter on" : null);
+	const bottomHint =
+		(actingAs
+			? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
+			: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
+					selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
+				}`) + (privacyFilterHint ? ` · ${privacyFilterHint}` : "");
 
 	return (
 		<box flexGrow={1} flexDirection="column">

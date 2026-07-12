@@ -4,12 +4,15 @@ import * as schema from "@/db/schema";
 import { detectPiiSpans } from "@/lib/chat-sanitization";
 import {
 	type ContactPolicy,
+	DEFAULT_PII_MODES,
 	getContactPiiCategoryMode,
+	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory,
 	type PiiCategoryModes,
 	type PiiMode,
+	piiModesForCategory,
 } from "@/lib/contact-policy";
 import { notifyPiiShareRequested } from "@/lib/notifications";
 
@@ -41,7 +44,8 @@ export function normalizeChatPolicy(value: unknown): ChatPolicy | null {
 	for (const category of PII_CATEGORIES) {
 		const mode = piiInput[category];
 		if (typeof mode === "string" && piiModeSet.has(mode)) {
-			pii[category] = mode as PiiMode;
+			const parsedMode = mode as PiiMode;
+			pii[category] = piiModesForCategory(category).includes(parsedMode) ? parsedMode : DEFAULT_PII_MODES[category];
 		}
 	}
 	const topics = Array.isArray(value.topics)
@@ -69,7 +73,7 @@ export function serializeChatPolicy(value: unknown): string {
 
 /**
  * Resolve how a PII category is handled for the sender's outbound direction.
- * Precedence: per-sender chat-level mode → contact-edge default → built-in default (`redact`).
+ * Precedence: per-sender chat-level mode → contact-edge default → built-in category default.
  */
 export function resolveCategoryMode(
 	category: PiiCategory,
@@ -78,8 +82,8 @@ export function resolveCategoryMode(
 ): PiiMode {
 	const chatMode = chatPolicy?.pii[category];
 	if (chatMode) return chatMode;
-	if (!contactPolicy) return "redact";
-	return getContactPiiCategoryMode(contactPolicy, category) ?? "allow";
+	if (!contactPolicy) return DEFAULT_PII_MODES[category];
+	return getContactPiiCategoryMode(contactPolicy, category) ?? DEFAULT_PII_MODES[category];
 }
 
 export function resolveCategoryModes(
@@ -129,8 +133,14 @@ export function normalizeShareValue(category: PiiCategory, value: string): strin
 		}
 		case "ssn":
 		case "credit_card":
+		case "account_number":
 			return value.replace(/\D/g, "");
 		case "api_key":
+		case "secret":
+		case "person":
+		case "address":
+		case "date":
+		case "url":
 			return value.trim();
 	}
 }
@@ -408,8 +418,13 @@ export async function resolvePiiShareDecision(input: {
 						),
 					)
 			: [];
+	// Model-only (tier-2) categories cannot be ask/deny, so a request row for one
+	// (e.g. created before the schema rejected them) must never gate a send: a
+	// denied `date` request would otherwise block allow-mode values forever.
 	const existing = new Map<string, RequestRow>(
-		requestRows.map((row) => [requestKey(row.category, row.valueHash), row]),
+		requestRows
+			.filter((row) => isPiiCategory(row.category) && !isModelOnlyPiiCategory(row.category))
+			.map((row) => [requestKey(row.category, row.valueHash), row]),
 	);
 
 	for (const span of allowSpanChecks) {

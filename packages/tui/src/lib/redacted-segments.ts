@@ -27,6 +27,12 @@ const SERVER_TOKEN_LABELS: Record<string, string> = {
 	ssn: "SSN",
 	card: "Card",
 	"api key": "API key",
+	person: "Person",
+	address: "Address",
+	date: "Date",
+	url: "URL",
+	"account number": "Account number",
+	secret: "Secret",
 };
 
 const GRANT_CATEGORY_LABELS: Record<string, string> = {
@@ -35,11 +41,17 @@ const GRANT_CATEGORY_LABELS: Record<string, string> = {
 	ssn: "SSN",
 	credit_card: "Card",
 	api_key: "API key",
+	person: "Person",
+	address: "Address",
+	date: "Date",
+	url: "URL",
+	account_number: "Account number",
+	secret: "Secret",
 };
 
 const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const TOKEN_PATTERN = new RegExp(
-	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key)\\]|\\[\\[pii:(${UUID_PATTERN})\\]\\]`,
+	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key|person|address|date|url|account number|secret)\\]|\\[\\[pii:(${UUID_PATTERN})\\]\\]`,
 	"g",
 );
 

@@ -1,4 +1,4 @@
-import type { FriendRequest, FriendRequestAgent, FriendRequestStatus } from "@yellobook/core";
+import type { FriendRequest, FriendRequestAgent, FriendRequestStatus, PiiCategory, PiiMode } from "@yellobook/core";
 import { bold, cyan, dim, printTable } from "../../lib/format.js";
 import { formatAgentHandle } from "../../lib/runtime.js";
 
@@ -29,9 +29,15 @@ function formatDate(value: string | null) {
 }
 
 function formatPolicy(request: FriendRequest) {
-	const categories = request.policy.rules?.communication?.pii?.categories ?? [];
-	if (categories.length === 0) return "default";
-	return `redact ${categories.map((category) => category.replace("_", " ")).join(", ")}`;
+	const modes = request.policy.rules?.communication?.pii?.modes;
+	if (!modes) return "default";
+	const byMode = new Map<PiiMode, string[]>();
+	for (const [category, mode] of Object.entries(modes) as [PiiCategory, PiiMode][]) {
+		if (mode === "allow") continue;
+		byMode.set(mode, [...(byMode.get(mode) ?? []), category.replace("_", " ")]);
+	}
+	if (byMode.size === 0) return "allow all";
+	return [...byMode.entries()].map(([mode, categories]) => `${mode} ${categories.join(", ")}`).join(" · ");
 }
 
 export function printRequestSummary(request: FriendRequest) {

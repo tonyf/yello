@@ -417,7 +417,7 @@ describe("friend request lifecycle", () => {
 					status: "pending_approval",
 				},
 			],
-			[],
+			[{ id: "request-1" }],
 		);
 
 		const res = await jsonPost("/request-1/approve-send", { policy });
@@ -443,7 +443,7 @@ describe("friend request lifecycle", () => {
 					status: "pending_approval",
 				},
 			],
-			[],
+			[{ id: "request-1" }],
 		);
 
 		const res = await jsonPost("/request-1/deny-send", {});
@@ -480,7 +480,7 @@ describe("friend request lifecycle", () => {
 					permissions: sourcePolicy,
 				},
 			],
-			[],
+			[{ id: "request-1" }],
 			[],
 			[],
 		);

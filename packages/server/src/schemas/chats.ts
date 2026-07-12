@@ -26,12 +26,7 @@ export const ChatPresenceParams = v.object({
 });
 
 export const S2ChatAccessBody = v.object({
-	mode: v.optional(v.picklist(["read", "read-write"]), "read"),
-});
-
-export const ChatMessageSignatureBody = v.object({
-	clientMessageId: v.pipe(v.string(), v.nonEmpty("clientMessageId is required"), v.maxLength(128)),
-	content: v.pipe(v.string(), v.nonEmpty("content is required")),
+	mode: v.optional(v.literal("read"), "read"),
 });
 
 export const CreateChatMessageBody = v.object({

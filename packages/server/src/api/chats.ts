@@ -28,7 +28,6 @@ import {
 	usersAreContacts,
 	usersShareOwnerScope,
 } from "@/lib/chats";
-import { persistGrantReveals } from "@/lib/conversation-policy";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
@@ -40,7 +39,6 @@ import {
 } from "@/lib/s2-chat";
 import { validationHook } from "@/lib/validators";
 import {
-	ChatMessageSignatureBody,
 	ChatParams,
 	ChatPresenceBody,
 	ChatPresenceParams,
@@ -200,7 +198,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const [sortedA, sortedB] = [userAId, userBId].sort();
 		const id = crypto.randomUUID();
-		const [created] = await db.insert(schema.chat).values({ id, userAId: sortedA, userBId: sortedB }).returning();
+		const [created] = await db
+			.insert(schema.chat)
+			.values({ id, userAId: sortedA, userBId: sortedB })
+			.onConflictDoNothing()
+			.returning();
+		if (!created) {
+			const [existing] = await db
+				.select()
+				.from(schema.chat)
+				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
+			if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
+			return c.json({ ...existing, created: false }, 200);
+		}
 
 		return c.json({ ...created, created: true }, 201);
 	})
@@ -211,7 +221,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", S2ChatAccessBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { mode } = c.req.valid("json");
 			const caller = c.get("user");
 			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
@@ -223,84 +232,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
 				return c.json(capabilityError("chats:read"), 403);
 			}
-			if (
-				mode === "read-write" &&
-				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
-			) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
 			if (!(await canAccessChat(caller, chat, { agentSession }))) {
 				return c.json({ error: "You do not have permission to view this chat" }, 403);
 			}
-			if (mode === "read-write" && !isChatParticipant(chat, caller.id)) {
-				return c.json({ error: "Only chat participants can write to this chat" }, 403);
-			}
 
 			try {
-				const access = await issueS2ChatAccessToken({ chatId: chat.id, mode });
+				const access = await issueS2ChatAccessToken({ chatId: chat.id });
 				return c.json(access);
 			} catch (error) {
 				return c.json({ error: error instanceof Error ? error.message : "Failed to issue S2 chat access" }, 503);
-			}
-		},
-	)
-
-	.post(
-		"/:chatId/message-signature",
-		sValidator("param", ChatParams, validationHook),
-		sValidator("json", ChatMessageSignatureBody, validationHook),
-		async (c) => {
-			const { chatId } = c.req.valid("param");
-			const { clientMessageId, content } = c.req.valid("json");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			if (
-				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
-			) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
-			if (!isChatParticipant(chat, caller.id)) {
-				return c.json({ error: "Only chat participants can sign messages for this chat" }, 403);
-			}
-
-			const trimmedContent = content.trim();
-			try {
-				const recipientUserId = otherParticipant(chat, caller.id);
-				const { storedContent, pendingReveals } = await prepareOutboundMessage({
-					chatId: chat.id,
-					authorUserId: caller.id,
-					recipientUserId,
-					content: trimmedContent,
-				});
-				const contentSha256 = await sha256Base64Url(storedContent);
-				const signature = await signChatMessage({
-					chatId: chat.id,
-					authorUserId: caller.id,
-					clientMessageId,
-					contentSha256,
-				});
-				await persistGrantReveals(pendingReveals);
-				return c.json({ ...signature, contentSha256, sanitizedContent: storedContent });
-			} catch (error) {
-				const recipientUserId = otherParticipant(chat, caller.id);
-				await recordChatMessageRejection({
-					chat,
-					authorUserId: caller.id,
-					recipientUserId,
-					clientMessageId: clientMessageId ?? null,
-					content: trimmedContent,
-					error,
-				});
-				const policyResponse = conversationPolicyErrorResponse(c, error);
-				if (policyResponse) return policyResponse;
-				return c.json({ error: error instanceof Error ? error.message : "Failed to sign chat message" }, 503);
 			}
 		},
 	)

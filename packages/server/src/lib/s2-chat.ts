@@ -15,15 +15,13 @@ export type JsonWebKey = {
 	[key: string]: unknown;
 };
 
-export type S2ChatAccessMode = "read" | "read-write";
-
 export type S2ChatAccess = {
 	basin: string;
 	endpoint: string;
 	stream: string;
 	accessToken: string;
 	expiresAt: string;
-	mode: S2ChatAccessMode;
+	mode: "read";
 	verificationJwk: JsonWebKey;
 };
 
@@ -256,12 +254,7 @@ export async function appendChatControlEvent(opts: {
 	}
 }
 
-export async function issueS2ChatAccessToken(opts: {
-	chatId: string;
-	mode: S2ChatAccessMode;
-	now?: Date;
-	fetchFn?: typeof fetch;
-}) {
+export async function issueS2ChatAccessToken(opts: { chatId: string; now?: Date; fetchFn?: typeof fetch }) {
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const accountEndpoint = stripTrailingSlash(process.env.S2_ACCOUNT_ENDPOINT ?? "https://aws.s2.dev");
@@ -270,7 +263,7 @@ export async function issueS2ChatAccessToken(opts: {
 	const now = opts.now ?? new Date();
 	const expiresAt = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
 	const stream = getS2ChatStreamName(opts.chatId);
-	const tokenId = `chat/${opts.chatId}/${opts.mode}/${crypto.randomUUID()}`;
+	const tokenId = `chat/${opts.chatId}/read/${crypto.randomUUID()}`;
 	const fetchImpl = opts.fetchFn ?? fetch;
 
 	const response = await fetchImpl(`${accountEndpoint}/v1/access-tokens`, {
@@ -290,7 +283,7 @@ export async function issueS2ChatAccessToken(opts: {
 					basin: { read: false, write: false },
 					stream: {
 						read: true,
-						write: opts.mode === "read-write",
+						write: false,
 					},
 				},
 			},
@@ -315,7 +308,7 @@ export async function issueS2ChatAccessToken(opts: {
 		stream,
 		accessToken: data.access_token,
 		expiresAt,
-		mode: opts.mode,
+		mode: "read" as const,
 		verificationJwk,
 	} satisfies S2ChatAccess;
 }

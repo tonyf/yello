@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { hashShareValueForCategory } from "@/lib/chat-permissions";
@@ -160,6 +160,26 @@ describe("chats (integration)", () => {
 		expect(records[0]).toMatchObject({ id: clientMessageId, chatId });
 		expect(await attemptsForEndpoint(endpointId)).toHaveLength(1);
 	}
+
+	it("converges concurrent chat creation on one sorted participant pair", async () => {
+		const org = await makeOrg(db);
+		const agentA = await makeAgent(db, org.id);
+		const agentB = await makeAgent(db, org.id);
+		currentUser = agentA.user;
+		const body = { userAId: agentB.user.id, userBId: agentA.user.id };
+
+		const responses = await Promise.all([send("/", body), send("/", body)]);
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+		const payloads = await Promise.all(responses.map((response) => response.json() as Promise<{ id: string }>));
+		expect(payloads[0]?.id).toBe(payloads[1]?.id);
+
+		const [sortedA, sortedB] = [agentA.user.id, agentB.user.id].sort();
+		const chats = await db
+			.select()
+			.from(schema.chat)
+			.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
+		expect(chats).toHaveLength(1);
+	});
 
 	it("resumes the same content for the same author-scoped client message id", async () => {
 		const { agentA, agentB, chat } = await setupChatPair();

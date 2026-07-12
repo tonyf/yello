@@ -69,13 +69,13 @@ export function createS2ChatFake() {
 			const position = (seqNum: number) => ({ seq_num: seqNum, timestamp: Date.now() });
 			return { stream, start: position(seq), end: position(seq + 1), tail: position(seq + 1) };
 		},
-		issueS2ChatAccessToken: async (opts: { chatId: string; mode?: "read" | "read-write" }) => ({
+		issueS2ChatAccessToken: async (opts: { chatId: string }) => ({
 			basin: "test-basin",
 			endpoint: "https://test-basin.b.s2.test",
 			stream: streamName(opts.chatId),
 			accessToken: "test-token",
 			expiresAt: new Date(Date.now() + 60_000).toISOString(),
-			mode: opts.mode ?? ("read" as const),
+			mode: "read" as const,
 			verificationJwk: { kty: "EC", crv: "P-256" },
 		}),
 		deleteS2ChatStream: async (opts: { chatId: string }) => {

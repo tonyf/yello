@@ -53,7 +53,6 @@ describe("issueS2ChatAccessToken", () => {
 
 		const result = await issueS2ChatAccessToken({
 			chatId: "chat-1",
-			mode: "read",
 			now: new Date("2026-04-18T12:00:00.000Z"),
 			fetchFn: fetchFn as unknown as typeof fetch,
 		});
@@ -76,29 +75,6 @@ describe("issueS2ChatAccessToken", () => {
 					account: { read: false, write: false },
 					basin: { read: false, write: false },
 					stream: { read: true, write: false },
-				},
-			},
-		});
-	});
-
-	test("issues read-write scope only when requested", async () => {
-		const calls: { body: Record<string, unknown> }[] = [];
-		const fetchFn = async (_input: RequestInfo | URL, init?: RequestInit) => {
-			calls.push({ body: JSON.parse(String(init?.body)) as Record<string, unknown> });
-			return new Response(JSON.stringify({ access_token: "issued-token" }), { status: 201 });
-		};
-
-		await issueS2ChatAccessToken({
-			chatId: "chat-1",
-			mode: "read-write",
-			now: new Date("2026-04-18T12:00:00.000Z"),
-			fetchFn: fetchFn as unknown as typeof fetch,
-		});
-
-		expect(calls[0]?.body).toMatchObject({
-			scope: {
-				op_groups: {
-					stream: { read: true, write: true },
 				},
 			},
 		});

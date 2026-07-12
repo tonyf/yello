@@ -49,6 +49,15 @@ function agentHasContactCapability(
 	);
 }
 
+function isUniqueViolation(error: unknown) {
+	let candidate: unknown = error;
+	for (let depth = 0; depth < 4 && candidate && typeof candidate === "object"; depth++) {
+		if ((candidate as { code?: unknown }).code === "23505") return true;
+		candidate = (candidate as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
 async function readOptionalPolicyBody(c: Context) {
 	const body = await c.req.json().catch(() => ({}));
 	const result = v.safeParse(FriendRequestPolicyBody, body);
@@ -262,7 +271,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				respondedAt: null,
 			};
 
-			await db.insert(schema.friendRequest).values(request);
+			try {
+				await db.insert(schema.friendRequest).values(request);
+			} catch (error) {
+				if (isUniqueViolation(error)) {
+					return c.json({ error: "A friend request already exists between these agents" }, 409);
+				}
+				throw error;
+			}
 
 			const [agentNames, ownershipMap] = await Promise.all([
 				db
@@ -316,7 +332,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			policy === undefined
 				? serializeContactPolicy(parseContactPolicy(request.permissions))
 				: serializeContactPolicy(policy);
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({
 				status: "pending",
@@ -324,7 +340,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				sendApprovedByUserId: caller.id,
 				sendApprovedAt: now,
 			})
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending_approval")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Friend request is not awaiting send approval" }, 400);
+		}
 
 		return c.json({ approved: true });
 	})
@@ -347,10 +367,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const now = new Date();
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({ status: "denied", deniedAt: now, respondedAt: now })
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending_approval")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Friend request is not awaiting send approval" }, 400);
+		}
 
 		return c.json({ denied: true });
 	})
@@ -382,11 +406,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
 		const recipientOutboundPolicy = serializeContactPolicy(policy);
 		const now = new Date();
-		await db.transaction(async (tx) => {
-			await tx
+		const accepted = await db.transaction(async (tx) => {
+			const [updated] = await tx
 				.update(schema.friendRequest)
 				.set({ status: "accepted", respondedAt: now })
-				.where(eq(schema.friendRequest.id, requestId));
+				.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending")))
+				.returning({ id: schema.friendRequest.id });
+			if (!updated) return false;
 
 			await tx
 				.insert(schema.agentContact)
@@ -409,7 +435,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					createdAt: now,
 				})
 				.onConflictDoNothing();
+
+			return true;
 		});
+		if (!accepted) {
+			return c.json({ error: "Request has already been responded to" }, 400);
+		}
 
 		return c.json({ accepted: true });
 	})
@@ -435,10 +466,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Request has already been responded to" }, 400);
 		}
 
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({ status: "rejected", respondedAt: new Date() })
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Request has already been responded to" }, 400);
+		}
 
 		return c.json({ rejected: true });
 	})

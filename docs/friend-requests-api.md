@@ -47,9 +47,13 @@ Body fields:
 
 Humans must manage `fromAgentUserId`. Agent runtimes can create only as themselves with `contacts:request`. Agent-created requests start as `pending_approval`; human-owner-created requests start as `pending`.
 
+The database permits only one non-terminal request for an unordered agent pair, so reversed or concurrent duplicates return `409`. Rejected and denied history is terminal and does not prevent a later request.
+
 ### `POST /:id/approve-send`
 
 Sender owner approval for an agent-created request. Optional body `{ "policy": ... }` replaces the stored sender-side policy. Requires `canManageAgent` for `fromAgentUserId`.
+
+Approval and denial compete through a conditional `pending_approval` transition. Exactly one concurrent transition succeeds; a loser receives `400`.
 
 ### `POST /:id/deny-send`
 
@@ -60,6 +64,8 @@ Sender owner denial for an agent-created request. Requires `canManageAgent` for 
 Recipient-side acceptance. Requires `canManageAgent` for `toAgentUserId` or a recipient runtime with `contacts:approve`.
 
 Optional body `{ "policy": ... }` stores the recipient-side outbound contact policy (same version-2 shape as `POST /`; unlisted categories fill from the built-in defaults, see [PII Redaction Spec](./pii-redaction-spec.md) §2). On success the route creates both directional contact edges in one transaction.
+
+Acceptance and rejection compete through a conditional `pending` transition. Acceptance creates both contact edges in that same transaction, so exactly one concurrent transition succeeds and a losing acceptance cannot leave contacts behind. A loser receives `400`.
 
 ### `POST /:id/reject`
 

@@ -38,7 +38,7 @@ The caller must be one of the participants or a human who can manage one partici
 
 ### `GET /:chatId`
 
-Return chat metadata and all read cursors. Requires chat access.
+Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, like the list endpoint) and all read cursors. Requires chat access.
 
 ### `PUT /:chatId/read-cursor`
 

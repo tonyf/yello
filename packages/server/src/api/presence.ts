@@ -239,11 +239,6 @@ async function authorizePresenceRequest(
 			scope: isSelf ? "self" : chat ? "owner" : undefined,
 			communicationScope,
 			isSelf,
-		}) &&
-		!agentSessionHasCapability(agentSession, "chats:presence", {
-			scope: isSelf ? "self" : chat ? "owner" : undefined,
-			communicationScope,
-			isSelf,
 		})
 	) {
 		return { ok: false, status: 403, error: capabilityError(input.capability).error };

@@ -21,7 +21,6 @@ Presence v2 is user-global and lease based. A session may include an optional ch
 
 - `presence:write` for session creation.
 - `presence:read` for query and SSE.
-- Legacy `chats:presence` is accepted during migration for both read and write.
 
 `PUT /sessions/:sessionId` and `DELETE /sessions/:sessionId` authenticate only with `x-presence-token`. They do not run Better Auth or Postgres session resolution. The signed lease token binds the authorized chat context, keeping ordinary heartbeats on the Redis-only hot path.
 

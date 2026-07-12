@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // --- db mock (ordered chainable proxy, mirrors tests/api/chats.test.ts) ---
 let dbResults: unknown[][] = [];
@@ -136,6 +136,7 @@ const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy
 const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persistGrantReveals } = await import(
 	"@/lib/conversation-policy"
 );
+const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
 
 const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 const DEFAULT_ALLOW_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "allow");
@@ -148,6 +149,8 @@ const sendContext = {
 };
 
 beforeEach(() => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");
+	resetSecretEncryptionKeyCache();
 	resetDb();
 	mockDetectPiiSpans.mockReset();
 	mockDetectPiiSpans.mockReturnValue([]);
@@ -159,6 +162,11 @@ beforeEach(() => {
 	}));
 	mockNotify.mockReset();
 	mockResponsesCreate.mockReset();
+});
+
+afterEach(() => {
+	delete process.env.SECRETS_ENCRYPTION_KEY;
+	resetSecretEncryptionKeyCache();
 });
 
 describe("resolveCategoryMode precedence", () => {
@@ -771,8 +779,7 @@ describe("applyOutboundConversationPolicy", () => {
 		await persistGrantReveals([{ grantId: "grant-1", value: "tony@example.com" }]);
 
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
-		// The value is stored via encryptSecret, which passes through plaintext only when
-		// SECRETS_ENCRYPTION_KEY is unset; decrypt-and-compare is robust to either.
+		// The value is stored encrypted and can only be recovered with the configured key.
 		const stored = dbOps.find((op) => op.method === "set")?.args[0] as { encryptedValue: string };
 		const { decryptSecret } = await import("@/lib/secret-encryption");
 		expect(await decryptSecret(stored.encryptedValue)).toBe("tony@example.com");

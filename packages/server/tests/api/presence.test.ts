@@ -187,10 +187,11 @@ describe("presence routes", () => {
 		});
 	});
 
-	test("creates agent sessions with legacy chats:presence fallback", async () => {
+	test("rejects retired presence grants instead of mapping them", async () => {
 		currentUser = { id: "agent-1", role: "agent" };
 		currentAgentSession = { agent: { capabilityGrants: [] } };
-		capabilityAllowed = (capability) => capability === "chats:presence";
+		const retiredPresenceGrant = ["chats", "presence"].join(":");
+		capabilityAllowed = (capability) => capability === retiredPresenceGrant;
 		getChatDetail.mockResolvedValue({
 			id: "chat-1",
 			organizationId: "org-1",
@@ -204,14 +205,9 @@ describe("presence routes", () => {
 			body: JSON.stringify({ state: "idle", context: { chatId: "chat-1" } }),
 		});
 
-		expect(res.status).toBe(201);
-		const body = (await res.json()) as { sessionId: string };
-		expect(adapter.records.get(body.sessionId)).toMatchObject({
-			userId: "agent-1",
-			kind: "agent",
-			state: "idle",
-			contextChatId: "chat-1",
-		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires presence:write" });
+		expect(adapter.records.size).toBe(0);
 	});
 
 	test("derives agent kind for API-key agent users without a runtime session", async () => {
@@ -246,6 +242,8 @@ describe("presence routes", () => {
 
 		expect(create.status).toBe(403);
 		expect(query.status).toBe(403);
+		expect(await create.json()).toEqual({ error: "Agent runtime requires presence:write" });
+		expect(await query.json()).toEqual({ error: "Agent runtime requires presence:read" });
 		expect(adapter.records.size).toBe(0);
 	});
 

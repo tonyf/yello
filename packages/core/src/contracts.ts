@@ -17,7 +17,6 @@ export const YELLO_AGENT_CAPABILITIES = [
 	"chats:create",
 	"chats:read",
 	"chats:send",
-	"chats:presence",
 	"presence:read",
 	"presence:write",
 	"data:request",

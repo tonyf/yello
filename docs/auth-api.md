@@ -82,10 +82,9 @@ chats:list
 chats:create
 chats:read
 chats:send
-chats:presence
 presence:read
 presence:write
 data:request
 ```
 
-Route files enforce these grants with additional context such as self/owner scope, contact communication scope, and grantable capability subsets. `chats:presence` remains a legacy read/write fallback for Presence API migration; new integrations should request `presence:read` and `presence:write`.
+Route files enforce these grants with additional context such as self/owner scope, contact communication scope, and grantable capability subsets. Presence reads require `presence:read`; presence creation, updates, and deletion require `presence:write`.

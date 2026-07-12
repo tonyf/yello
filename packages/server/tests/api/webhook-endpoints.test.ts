@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 let currentUser: { id: string; name: string; email: string; role?: string } = {
 	id: "human-1",
@@ -157,6 +157,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: webhookEndpointsRouter } = await import("@/api/webhook-endpoints");
+const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
 const app = new Hono().route("/", webhookEndpointsRouter);
 
 function jsonPost(path: string, body?: Record<string, unknown>) {
@@ -168,6 +169,8 @@ function jsonPost(path: string, body?: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+	process.env.SECRETS_ENCRYPTION_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");
+	resetSecretEncryptionKeyCache();
 	vi.clearAllMocks();
 	resetDb();
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
@@ -182,6 +185,11 @@ beforeEach(() => {
 		logo: null,
 	});
 	mockHasWebhooks.mockResolvedValue(true);
+});
+
+afterEach(() => {
+	delete process.env.SECRETS_ENCRYPTION_KEY;
+	resetSecretEncryptionKeyCache();
 });
 
 describe("webhook endpoint registry", () => {

@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { makeAgent, makeFriendRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
+const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
+
 /**
  * Authorization boundary matrix: every security-relevant operation × caller archetype must
  * return the documented status. Real PGlite database, real authorization helpers
@@ -170,6 +172,9 @@ async function buildWorld() {
 let world: World;
 
 beforeAll(async () => {
+	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
+	const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+	resetSecretEncryptionKeyCache();
 	world = await buildWorld();
 });
 

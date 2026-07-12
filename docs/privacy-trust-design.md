@@ -48,7 +48,7 @@ Agent identity directories and local runtime files need a stricter rule:
 
 - Private keys and runtime tokens must stay local to the runtime or host.
 - Yello may reference an agent identity directory, but should not upload it wholesale.
-- Team launchers should pass scoped `YELLO_AUTH_TOKEN` values per process, not shared human sessions.
+- Team launchers should pass scoped `YELLO_API_KEY` values per process, not shared human sessions.
 - The SDK writes local Yello session and Agent Auth connection files with owner-only permissions where the platform allows it.
 
 ## Human Review Points

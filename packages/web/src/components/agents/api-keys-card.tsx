@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useMintAgentApiKey } from "@/lib/queries";
 
-/** Canonical agent capability list, mirrored from packages/server/src/lib/capabilities.ts. */
 /** Sensible default grant: chat plus contact read/request. */
 const DEFAULT_CAPABILITIES = [
 	"profile:read",

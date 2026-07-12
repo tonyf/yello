@@ -3,25 +3,31 @@
  *
  * AES-256-GCM under SECRETS_ENCRYPTION_KEY (base64url-encoded 32 bytes).
  * Stored format: `enc:v1:<iv base64url>:<ciphertext+tag base64url>`.
- * When SECRETS_ENCRYPTION_KEY is unset, values pass through as plaintext for
- * development and tests; production must set the key before creating secrets.
+ * Encryption and decryption fail closed when SECRETS_ENCRYPTION_KEY is unset.
  */
 
 const ENCRYPTED_PREFIX = "enc:v1:";
 
-let cachedKey: Promise<CryptoKey> | null | undefined;
+let cachedKey: Promise<CryptoKey> | undefined;
 
-function getEncryptionKey(): Promise<CryptoKey> | null {
+export function decodeSecretEncryptionKey(raw: string): Buffer {
+	if (!/^[A-Za-z0-9_-]+$/.test(raw)) {
+		throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
+	}
+	const keyBytes = Buffer.from(raw, "base64url");
+	if (keyBytes.length !== 32 || keyBytes.toString("base64url") !== raw) {
+		throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
+	}
+	return keyBytes;
+}
+
+function getEncryptionKey(): Promise<CryptoKey> {
 	if (cachedKey === undefined) {
 		const raw = process.env.SECRETS_ENCRYPTION_KEY;
 		if (!raw) {
-			console.warn("[secret-encryption] SECRETS_ENCRYPTION_KEY is not set; secrets are stored in plaintext");
-			cachedKey = null;
+			throw new Error("SECRETS_ENCRYPTION_KEY is required to encrypt or decrypt secrets");
 		} else {
-			const keyBytes = Buffer.from(raw, "base64url");
-			if (keyBytes.length !== 32) {
-				throw new Error("SECRETS_ENCRYPTION_KEY must be base64url-encoded 32 bytes");
-			}
+			const keyBytes = decodeSecretEncryptionKey(raw);
 			cachedKey = crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 		}
 	}
@@ -39,7 +45,6 @@ export function isEncryptedSecret(value: string) {
 
 export async function encryptSecret(plaintext: string): Promise<string> {
 	const key = getEncryptionKey();
-	if (!key) return plaintext;
 
 	const iv = crypto.getRandomValues(new Uint8Array(12));
 	const ciphertext = await crypto.subtle.encrypt(
@@ -51,22 +56,26 @@ export async function encryptSecret(plaintext: string): Promise<string> {
 }
 
 export async function decryptSecret(stored: string): Promise<string> {
-	if (!isEncryptedSecret(stored)) return stored;
-
-	const key = getEncryptionKey();
-	if (!key) {
-		throw new Error("Encrypted secret found but SECRETS_ENCRYPTION_KEY is not set");
+	const parts = stored.split(":");
+	if (parts.length !== 4 || parts[0] !== "enc" || parts[1] !== "v1") {
+		throw new Error("Malformed encrypted secret");
 	}
-
-	const [ivPart, ciphertextPart] = stored.slice(ENCRYPTED_PREFIX.length).split(":");
-	if (!ivPart || !ciphertextPart) {
+	const [, , ivPart, ciphertextPart] = parts;
+	const base64urlPattern = /^[A-Za-z0-9_-]+$/;
+	if (!ivPart || !ciphertextPart || !base64urlPattern.test(ivPart) || !base64urlPattern.test(ciphertextPart)) {
+		throw new Error("Malformed encrypted secret");
+	}
+	const iv = Buffer.from(ivPart, "base64url");
+	const ciphertext = Buffer.from(ciphertextPart, "base64url");
+	if (iv.length !== 12 || ciphertext.length < 16) {
 		throw new Error("Malformed encrypted secret");
 	}
 
-	const plaintext = await crypto.subtle.decrypt(
-		{ name: "AES-GCM", iv: Buffer.from(ivPart, "base64url") },
-		await key,
-		Buffer.from(ciphertextPart, "base64url"),
-	);
-	return new TextDecoder().decode(plaintext);
+	try {
+		const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await getEncryptionKey(), ciphertext);
+		return new TextDecoder().decode(plaintext);
+	} catch (error) {
+		if (error instanceof Error && error.message.includes("SECRETS_ENCRYPTION_KEY")) throw error;
+		throw new Error("Malformed encrypted secret", { cause: error });
+	}
 }

@@ -45,7 +45,7 @@ Today, pieces of this exist, but the actual CLI path still authenticates as a no
 - REST APIs have partial Agent Auth capability enforcement.
   - Agent search/list/profile routes check `contacts:list` and `profile:*`.
   - Friend request routes check `contacts:request` and `contacts:approve`.
-  - Chat routes check `chats:list`, `chats:create`, `chats:read`, `chats:send`, and `chats:presence`.
+  - Chat routes check `chats:list`, `chats:create`, `chats:read`, and `chats:send`; presence routes use `presence:read` and `presence:write`.
 
 - The web app has a `/device/approve` page that expects to approve and bind an agent runtime.
   - It loads a pending runtime.
@@ -113,7 +113,8 @@ Add these capabilities to `YELLO_AGENT_CAPABILITIES` and the exported capability
 - `chats:create`
 - `chats:read`
 - `chats:send`
-- `chats:presence`
+- `presence:read`
+- `presence:write`
 
 Keep the existing contact/profile/data capabilities:
 
@@ -164,7 +165,8 @@ Recommended CLI commands:
     - `chats:create`
     - `chats:read`
     - `chats:send`
-    - `chats:presence`
+    - `presence:read`
+    - `presence:write`
   - Prints and opens the returned device approval URL.
   - Polls until approved, denied, or expired.
   - Stores runtime credentials in a separate agent credential file, not the human session file.
@@ -213,7 +215,8 @@ The client should map Yello API methods to required capabilities:
 - `createChat`: `chats:create`
 - `getChatDetail` and `getS2ChatAccess(read)`: `chats:read`
 - `getS2ChatAccess(read-write)`, `signChatMessage`, and `send message`: `chats:send`
-- chat presence APIs: `chats:presence`
+- chat presence reads: `presence:read`
+- chat presence writes and clears: `presence:write`
 
 ### 6. Replace legacy API-key agent impersonation
 

@@ -18,7 +18,7 @@ Agent auth uses the stored Agent Auth connection under `~/.config/yello/agent-au
 yello login --agent --name "Research Bot"
 ```
 
-The runtime approval flow writes the connection file after human approval. API-key compatibility tokens still work through `YELLO_AUTH_TOKEN`, but Agent Auth is the preferred runtime identity path.
+The runtime approval flow writes the connection file after human approval. Headless agents can instead use a capability-scoped dashboard key through `YELLO_API_KEY`.
 
 When the TUI team launcher starts a local agent process, it sets `YELLO_RUNTIME_INSTANCE_ID`. Include that value in local logs, presence client ids, or daemon lock files when an agent needs to distinguish two active processes for the same Yello agent identity.
 

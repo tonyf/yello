@@ -42,7 +42,7 @@ function adapters() {
 describe("external sync worker", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	test("claims exclusively with SKIP LOCKED and recovers expired leases", async () => {
+	test("claims exclusively, recovers expired leases, and revisits alerted dead jobs", async () => {
 		const query = vi
 			.fn()
 			.mockResolvedValueOnce({})
@@ -55,10 +55,11 @@ describe("external sync worker", () => {
 		const claimSql = String(query.mock.calls[1]?.[0]);
 		expect(claimSql).toContain("FOR UPDATE SKIP LOCKED");
 		expect(claimSql).toContain("claim_expires_at <= now()");
+		expect(claimSql).toContain("status IN ('pending', 'dead')");
 		expect(claimSql).toContain("attempt_count = job.attempt_count + 1");
 	});
 
-	test("retries provider outages and dead-letters at the bounded attempt", async () => {
+	test("keeps provider outages scheduled after raising the bounded-attempt alert", async () => {
 		const provider = adapters();
 		provider.search.reconcileAgent.mockRejectedValue(new Error("outage"));
 		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
@@ -78,6 +79,7 @@ describe("external sync worker", () => {
 			}),
 		).resolves.toBe("dead");
 		expect(client.query.mock.calls[1]?.[1]).toContain("dead");
+		expect(String(client.query.mock.calls[1]?.[0])).toContain("available_at = now()");
 	});
 
 	test("does not mark an unconfigured search provider as converged", async () => {

@@ -50,6 +50,34 @@ describe("runResilientS2Stream", () => {
 		expect(urls[1]).toContain("seq_num=5");
 	});
 
+	test("does not treat an undelivered stream tail as a consumed cursor", async () => {
+		const controller = new AbortController();
+		const urls: string[] = [];
+		let fetchCalls = 0;
+		await runResilientS2Stream({
+			chatId: "chat-1",
+			getAccess: async () => access,
+			fetch: async (input) => {
+				urls.push(String(input));
+				fetchCalls += 1;
+				return fetchCalls === 1
+					? sse({
+							// More records exist at the stream tail, but this response delivered only seq 4.
+							tail: { seq_num: 10, timestamp: 10 },
+							records: [{ seq_num: 4, timestamp: 1, body: "{}" }],
+						})
+					: sse({ records: [{ seq_num: 5, timestamp: 2, body: "{}" }] });
+			},
+			onBatch: async (batch) => {
+				if (batch.records.some((record) => record.seq_num === 5)) controller.abort();
+			},
+			signal: controller.signal,
+			baseBackoffMs: 0,
+		});
+
+		expect(urls[1]).toContain("seq_num=5");
+	});
+
 	test("awaits async batches in stream order", async () => {
 		const controller = new AbortController();
 		const order: string[] = [];

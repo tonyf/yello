@@ -50,7 +50,7 @@ Last reviewed: 2026-07-11.
   - `unhandled route error` (error) — 500 with stack.
   - `readiness: database check failed` (error).
   - `presence degraded` (warn) — Redis-backed presence reads/writes are returning `unknown` snapshots or skipping advisory writes.
-  - `external sync job dead-lettered` (warn) — a search or billing subject exhausted bounded retries.
+  - `external sync job dead-lettered` (warn) — a search or billing subject crossed the repeated-failure alert threshold.
 - There is no external error tracker yet; if Sentry is added, wire it in `app.onError`
   (src/index.ts) and the workers' catch blocks.
 
@@ -78,18 +78,19 @@ delivery pipeline.
 ## External search and billing reconciliation
 
 Database triggers coalesce desired-state work in `external_sync_job` by `(kind, subject_id)`. Inspect this table directly;
-`pending` is due work, `processing` includes its lease, `succeeded` records the last converged version, and `dead` needs
-operator attention. Logs contain job metadata only, not agent profiles or provider payloads.
+`pending` is due work, `processing` includes its lease, `succeeded` records the last converged version, and `dead` flags
+repeated failure for operator attention while remaining automatically eligible after backoff. Logs contain job metadata
+only, not agent profiles or provider payloads.
 
 Workers claim with `FOR UPDATE SKIP LOCKED`, recover expired leases, retry with bounded exponential backoff, and refuse to
-complete a claim when its version was superseded. Defaults are batch 50, concurrency 4, 60-second lease, eight attempts,
-and one-second base retry. Override with `EXTERNAL_SYNC_BATCH_SIZE`, `EXTERNAL_SYNC_CONCURRENCY`,
+complete a claim when its version was superseded. Defaults are batch 50, concurrency 4, 60-second lease, an alert after
+eight attempts, and one-second base retry. Override with `EXTERNAL_SYNC_BATCH_SIZE`, `EXTERNAL_SYNC_CONCURRENCY`,
 `EXTERNAL_SYNC_LEASE_MS`, `EXTERNAL_SYNC_MAX_ATTEMPTS`, and `EXTERNAL_SYNC_BASE_RETRY_MS`.
 
 Search derives upsert versus delete from current Postgres truth. Billing reads current Autumn usage and applies only the
-difference to the absolute owned-agent count using a stable idempotency key. After repairing configuration or an outage,
-reset a dead row to `status='pending'`, clear its claim fields, set `attempt_count=0` and `available_at=now()`, or enqueue
-all current subjects with:
+difference to the absolute owned-agent count using a stable idempotency key. Dead jobs retry automatically after their
+capped backoff. To force immediate reconciliation after repairing configuration or an outage, enqueue all current subjects
+with:
 
 ```bash
 bun run --cwd packages/server external-sync:backfill

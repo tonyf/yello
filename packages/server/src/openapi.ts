@@ -87,9 +87,13 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 						userBId: { type: "string" },
 						userBHandle: { type: "string" },
 					},
-					anyOf: [{ required: ["userAId", "userBId"] }, { required: ["userAHandle", "userBHandle"] }],
+					allOf: [
+						{ anyOf: [{ required: ["userAId"] }, { required: ["userAHandle"] }] },
+						{ anyOf: [{ required: ["userBId"] }, { required: ["userBHandle"] }] },
+					],
 				}),
 				responses: {
+					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/Chat" }),
 					"201": jsonResponse("Chat created", { $ref: "#/components/schemas/Chat" }),
 					"403": errorResponse,
 				},

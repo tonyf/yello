@@ -49,6 +49,13 @@ describe("gateway state", () => {
 		new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" }).updateChat("chat-1", {
 			sessionId: "claude-session",
 			lastSeqNum: 7,
+			pendingReply: {
+				clientMessageId: "pending-1",
+				content: "prepared reply",
+				guarded: true,
+				lastSeqNum: 7,
+				sessionId: "claude-session",
+			},
 		});
 
 		const codexStore = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "codex" });
@@ -58,6 +65,13 @@ describe("gateway state", () => {
 			runtime: "codex",
 			sessionId: null,
 			lastSeqNum: 7,
+			pendingReply: {
+				clientMessageId: "pending-1",
+				content: "prepared reply",
+				guarded: true,
+				lastSeqNum: 7,
+				sessionId: null,
+			},
 		});
 	});
 

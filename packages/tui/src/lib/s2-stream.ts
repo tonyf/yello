@@ -42,7 +42,6 @@ export async function runResilientS2Stream(options: ResilientS2StreamOptions) {
 				for (const batch of batches) {
 					await options.onBatch(batch, access);
 					for (const record of batch.records) nextSeq = Math.max(nextSeq, record.seq_num + 1);
-					if (batch.tail) nextSeq = Math.max(nextSeq, batch.tail.seq_num);
 				}
 				if (batches.length > 0) failures = 0;
 			}

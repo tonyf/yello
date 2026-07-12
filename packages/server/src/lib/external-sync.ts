@@ -94,7 +94,7 @@ export async function claimExternalSyncJobs(
 			`WITH claimable AS (
 				SELECT id
 				FROM external_sync_job
-				WHERE (status = 'pending' AND available_at <= now())
+				WHERE (status IN ('pending', 'dead') AND available_at <= now())
 					OR (status = 'processing' AND claim_expires_at <= now())
 				ORDER BY available_at, created_at, id
 				FOR UPDATE SKIP LOCKED
@@ -167,7 +167,7 @@ export async function processExternalSyncJob(
 		const result = await client.query(
 			`UPDATE external_sync_job
 			SET status = $4, claim_token = NULL, claimed_at = NULL, claim_expires_at = NULL,
-				available_at = CASE WHEN $4 = 'dead' THEN available_at ELSE now() + ($5 * interval '1 millisecond') END,
+				available_at = now() + ($5 * interval '1 millisecond'),
 				last_error = $6, updated_at = now()
 			WHERE id = $1 AND version = $2 AND status = 'processing' AND claim_token = $3`,
 			[job.id, job.version, job.claimToken, dead ? "dead" : "pending", retryMs, errorCode(error)],

@@ -61,5 +61,6 @@ describe("OpenAPI contract", () => {
 		expect(document.paths["/friend-requests"]?.post?.requestBody).toBeTruthy();
 		expect(document.paths["/users/{id}"]?.get?.parameters).toBeTruthy();
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
+		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");
 	});
 });

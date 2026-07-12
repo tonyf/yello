@@ -432,6 +432,7 @@ const yelloAgentAuthPlugin = agentAuth({
 	approvalMethods: ["device_authorization"],
 	freshSessionWindow: 0,
 	allowDynamicHostRegistration: true,
+	resolveAutonomousUser: async ({ agentId }) => (await resolveYelloAgentForRuntime(agentId))?.user ?? null,
 	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
 	validateCapabilities: (capabilities) =>

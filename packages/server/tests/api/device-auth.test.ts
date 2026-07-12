@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-let currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+let currentUser = { id: "human-1", name: "Human", email: "human@example.com", role: "user" };
+let currentSession = { id: "session-1" };
+let currentAgentSession: unknown = null;
 let dbResults: unknown[][] = [];
 let dbResultIndex = 0;
 
@@ -47,11 +49,22 @@ const mockGetOwnerHandle = vi.fn((owner: { type: string; username?: string; slug
 
 vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
-	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
-		c.set("user", currentUser);
-		await next();
-	}),
+vi.mock("@/lib/auth", () => ({}));
+vi.mock("@/lib/human-session", () => ({
+	requireHumanSession: vi.fn(
+		async (
+			c: { set: (key: string, value: unknown) => void; json: (body: unknown, status: number) => Response },
+			next: () => Promise<void>,
+		) => {
+			if (currentUser.role === "agent" || currentAgentSession || currentSession.id.startsWith("apikey:")) {
+				return c.json({ error: "A human account session is required" }, 403);
+			}
+			c.set("user", currentUser);
+			c.set("session", currentSession);
+			c.set("agentSession", currentAgentSession);
+			await next();
+		},
+	),
 }));
 vi.mock("@/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
@@ -99,7 +112,9 @@ const pending = {
 beforeEach(() => {
 	dbResults = [];
 	dbResultIndex = 0;
-	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+	currentUser = { id: "human-1", name: "Human", email: "human@example.com", role: "user" };
+	currentSession = { id: "session-1" };
+	currentAgentSession = null;
 	vi.clearAllMocks();
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-personal", "agent-org", "agent-missing"]);
 	mockCanManageAgent.mockResolvedValue(true);
@@ -110,6 +125,22 @@ beforeEach(() => {
 });
 
 describe("device auth", () => {
+	test.each([
+		["agent user session", { role: "agent", sessionId: "session-1", agentSession: null }],
+		["delegated runtime", { role: "agent", sessionId: "agent-auth:runtime-1", agentSession: { agent: {} } }],
+		["agent API key", { role: "agent", sessionId: "apikey:key-1", agentSession: { agent: {} } }],
+	])("rejects %s before reading a device code", async (_label, caller) => {
+		currentUser = { ...currentUser, role: caller.role };
+		currentSession = { id: caller.sessionId };
+		currentAgentSession = caller.agentSession;
+
+		const res = await app.request("/options?userCode=ABCD-1234");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "A human account session is required" });
+		expect(dbResultIndex).toBe(0);
+	});
+
 	test("options includes owners and top-level ownerHandle", async () => {
 		pushDbResult(
 			[pending],

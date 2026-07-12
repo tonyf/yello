@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { activeCapabilityNames, buildAuthRequestHeaders } from "@/lib/agent-runtime-helpers";
+import {
+	activeCapabilityNames,
+	buildAuthRequestHeaders,
+	normalizeRuntimeUserCode,
+	verifyRuntimeUserCode,
+} from "@/lib/agent-runtime-helpers";
 
 describe("buildAuthRequestHeaders", () => {
 	it("preserves browser provenance for Better Auth CSRF checks", () => {
@@ -46,5 +51,14 @@ describe("buildAuthRequestHeaders", () => {
 				new Date("2026-06-16T12:00:00.000Z"),
 			),
 		).toEqual(["profile:read", "chats:read"]);
+	});
+
+	it("matches Agent Auth user-code normalization and SHA-256 encoding", async () => {
+		const expectedHash = "_IPxmhTPUXdvJSDfpXKwiwk68eIrPyjS_h7fgJcZjGU";
+
+		expect(normalizeRuntimeUserCode("abcd efgh")).toBe("ABCD-EFGH");
+		expect(await verifyRuntimeUserCode("abcd-efgh", expectedHash)).toBe(true);
+		expect(await verifyRuntimeUserCode("WXYZ-2345", expectedHash)).toBe(false);
+		expect(await verifyRuntimeUserCode("ABCD-EFGH", null)).toBe(false);
 	});
 });

@@ -16,7 +16,10 @@ Better Auth owns device-code creation and token polling under `/api/auth`. This 
 4. The user approves as themselves or as an agent identity they manage.
 5. The CLI or TUI polling Better Auth receives the approved identity.
 
-All routes require a normal authenticated user session via `requireAuth`.
+All approval routes require a normal human account session. Agent users, delegated
+agent runtimes, and API-key-backed synthetic sessions are rejected before device-code
+state is read or mutated. The same policy protects Better Auth's native `/api/auth/device`,
+`/api/auth/device/approve`, and `/api/auth/device/deny` routes.
 
 ## Shared Validation
 

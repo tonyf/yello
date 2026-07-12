@@ -122,17 +122,18 @@ export const agentRuntimeLink = pgTable(
 			.references(() => user.id, { onDelete: "cascade" }),
 		authAgentId: text("auth_agent_id").notNull(),
 		authHostId: text("auth_host_id").notNull(),
-		approvedByUserId: text("approved_by_user_id")
-			.notNull()
-			.references(() => user.id, { onDelete: "cascade" }),
+		approvalRequestId: text("approval_request_id").notNull(),
+		approvedByUserId: text("approved_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		status: text("status").default("active").notNull(),
+		claimToken: text("claim_token"),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
 		revokedAt: timestamp("revoked_at"),
 	},
 	(table) => [
-		uniqueIndex("agentRuntimeLink_active_authAgent_uidx")
+		uniqueIndex("agentRuntimeLink_live_authAgent_uidx")
 			.on(table.authAgentId)
-			.where(sql`${table.status} = 'active'`),
+			.where(sql`${table.status} in ('pending', 'approving', 'active')`),
 		index("agentRuntimeLink_yelloAgentUserId_idx").on(table.yelloAgentUserId),
 		index("agentRuntimeLink_authAgentId_idx").on(table.authAgentId),
 		index("agentRuntimeLink_authHostId_idx").on(table.authHostId),

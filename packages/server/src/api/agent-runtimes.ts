@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { sValidator } from "@hono/standard-validator";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -13,7 +13,14 @@ import {
 	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
 import { activeCapabilityNames } from "@/lib/agent-runtime-helpers";
-import { callAuth, getPendingRuntime, readAuthJson, validateCapabilityList } from "@/lib/agent-runtimes";
+import {
+	callAuth,
+	getPendingRuntime,
+	getRuntimeApproval,
+	readAuthJson,
+	validateCapabilityList,
+	verifyRuntimeUserCode,
+} from "@/lib/agent-runtimes";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { isYelloAgentCapability } from "@/lib/capabilities";
@@ -50,6 +57,63 @@ async function readAgentUser(agentUserId: string) {
 		.where(eq(schema.user.id, agentUserId))
 		.limit(1);
 	return agent?.role === "agent" ? agent : null;
+}
+
+const RUNTIME_APPROVAL_LEASE_MS = 30_000;
+
+async function readLiveRuntimeLink(authAgentId: string) {
+	const [link] = await db
+		.select({
+			id: schema.agentRuntimeLink.id,
+			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
+			authAgentId: schema.agentRuntimeLink.authAgentId,
+			authHostId: schema.agentRuntimeLink.authHostId,
+			approvalRequestId: schema.agentRuntimeLink.approvalRequestId,
+			approvedByUserId: schema.agentRuntimeLink.approvedByUserId,
+			status: schema.agentRuntimeLink.status,
+			claimToken: schema.agentRuntimeLink.claimToken,
+			updatedAt: schema.agentRuntimeLink.updatedAt,
+		})
+		.from(schema.agentRuntimeLink)
+		.where(
+			and(
+				eq(schema.agentRuntimeLink.authAgentId, authAgentId),
+				inArray(schema.agentRuntimeLink.status, ["pending", "approving", "active"]),
+			),
+		)
+		.limit(1);
+	return link ?? null;
+}
+
+async function claimRuntimeLinkIntent(linkId: string) {
+	const now = new Date();
+	const claimToken = crypto.randomUUID();
+	const leaseExpiredBefore = new Date(now.getTime() - RUNTIME_APPROVAL_LEASE_MS);
+	const [claimed] = await db
+		.update(schema.agentRuntimeLink)
+		.set({ status: "approving", claimToken, updatedAt: now })
+		.where(
+			and(
+				eq(schema.agentRuntimeLink.id, linkId),
+				or(
+					eq(schema.agentRuntimeLink.status, "pending"),
+					and(
+						eq(schema.agentRuntimeLink.status, "approving"),
+						lt(schema.agentRuntimeLink.updatedAt, leaseExpiredBefore),
+					),
+				),
+			),
+		)
+		.returning();
+	return claimed ?? null;
+}
+
+function ownsRuntimeLinkClaim(linkId: string, claimToken: string) {
+	return and(
+		eq(schema.agentRuntimeLink.id, linkId),
+		eq(schema.agentRuntimeLink.status, "approving"),
+		eq(schema.agentRuntimeLink.claimToken, claimToken),
+	);
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -143,9 +207,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/pending", sValidator("query", PendingAgentRuntimeQuery, validationHook), async (c) => {
 		const user = c.get("user");
 		const { authAgentId } = c.req.valid("query");
-		const pending = await getPendingRuntime(authAgentId);
+		const intent = await readLiveRuntimeLink(authAgentId);
+		const pending =
+			intent && intent.status !== "active"
+				? await getRuntimeApproval(authAgentId, intent.approvalRequestId)
+				: intent
+					? null
+					: await getPendingRuntime(authAgentId);
 
-		if (!pending) {
+		if (!pending || !["pending", "approved"].includes(pending.approvalStatus)) {
 			return c.json({ error: "Pending runtime request not found" }, 404);
 		}
 		if (user.role === "agent") {
@@ -194,13 +264,23 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		const pending = await getPendingRuntime(body.authAgentId);
-		if (!pending) {
+		let intent = await readLiveRuntimeLink(body.authAgentId);
+		let pending =
+			intent && intent.status !== "active"
+				? await getRuntimeApproval(body.authAgentId, intent.approvalRequestId)
+				: intent
+					? null
+					: await getPendingRuntime(body.authAgentId);
+		if (!pending && intent?.status !== "active") {
 			return c.json({ error: "Pending runtime request not found", canRollbackNewAgent: true }, 404);
 		}
 
-		const approvedSet = new Set(body.capabilities);
-		if (body.capabilities.some((capability) => !pending.requestedCapabilities.has(capability))) {
+		let approvedSet = new Set(body.capabilities);
+		const requestedCapabilities = pending?.requestedCapabilities;
+		if (
+			pending?.approvalStatus === "pending" &&
+			body.capabilities.some((capability) => !requestedCapabilities?.has(capability))
+		) {
 			return c.json(
 				{ error: "Approved capabilities must be a subset of requested capabilities", canRollbackNewAgent: true },
 				400,
@@ -213,6 +293,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		if (!(await canManageAgent(user.id, body.yelloAgentUserId))) {
 			return c.json({ error: "Only the agent's owner can approve this runtime", canRollbackNewAgent: true }, 403);
+		}
+		if (intent && intent.yelloAgentUserId !== body.yelloAgentUserId) {
+			return c.json({ error: "Runtime approval is already linked to a different Yello agent" }, 409);
 		}
 		if (
 			c.get("agentSession") &&
@@ -228,93 +311,146 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		const [existingLink] = await db
-			.select({ id: schema.agentRuntimeLink.id })
-			.from(schema.agentRuntimeLink)
-			.where(
-				and(
-					eq(schema.agentRuntimeLink.authAgentId, body.authAgentId),
-					eq(schema.agentRuntimeLink.status, "active"),
-				),
-			)
-			.limit(1);
+		if (intent?.status === "active") {
+			return c.json({ status: "approved", runtimeLinkId: intent.id, recovered: true });
+		}
+		if (!pending) throw new Error("Runtime approval context disappeared before reconciliation");
 
-		if (existingLink) {
-			return c.json({ error: "Runtime is already linked to a Yello agent", canRollbackNewAgent: true }, 409);
+		if (!intent) {
+			const now = new Date();
+			const [createdIntent] = await db
+				.insert(schema.agentRuntimeLink)
+				.values({
+					id: crypto.randomUUID(),
+					yelloAgentUserId: body.yelloAgentUserId,
+					authAgentId: body.authAgentId,
+					authHostId: pending.runtime.authHostId,
+					approvalRequestId: pending.approvalId,
+					approvedByUserId: user.id,
+					status: "pending",
+					claimToken: null,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.onConflictDoNothing()
+				.returning();
+			intent = createdIntent ?? (await readLiveRuntimeLink(body.authAgentId));
+			if (!intent || intent.yelloAgentUserId !== body.yelloAgentUserId) {
+				return c.json({ error: "Runtime approval is already being linked to a different Yello agent" }, 409);
+			}
+			if (!createdIntent) {
+				pending = (await getRuntimeApproval(body.authAgentId, intent.approvalRequestId)) ?? pending;
+			}
 		}
 
-		const approvalRes = await callAuth(
-			"/agent/approve-capability",
-			{
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					approval_id: pending.approvalId,
-					user_code: body.userCode,
-					action: "approve",
-					capabilities: [...approvedSet],
-				}),
-			},
-			c.req.raw.headers,
-			c.req.url,
-		);
-		const approvalJson = await readAuthJson(approvalRes);
-		if (!approvalRes.ok) {
-			return c.json({ ...approvalJson, canRollbackNewAgent: true }, approvalRes.status as 400);
+		const claimedIntent = await claimRuntimeLinkIntent(intent.id);
+		if (!claimedIntent?.claimToken) {
+			return c.json({ error: "Runtime approval is already in progress", retryable: true }, 409);
 		}
-		if (typeof approvalJson.error === "string") {
-			return c.json({ ...approvalJson, canRollbackNewAgent: true }, 400);
+		const claimToken = claimedIntent.claimToken;
+
+		let approvalJson: Record<string, unknown> = {
+			status: "approved",
+			agentId: body.authAgentId,
+			recovered: true,
+		};
+		if (pending.approvalStatus === "pending") {
+			const approvalRes = await callAuth(
+				"/agent/approve-capability",
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({
+						approval_id: pending.approvalId,
+						user_code: body.userCode,
+						action: "approve",
+						capabilities: [...approvedSet],
+					}),
+				},
+				c.req.raw.headers,
+				c.req.url,
+			);
+			approvalJson = await readAuthJson(approvalRes);
+			if (!approvalRes.ok || typeof approvalJson.error === "string") {
+				const refreshed = await getRuntimeApproval(body.authAgentId, pending.approvalId);
+				if (refreshed?.approvalStatus === "approved") {
+					pending = refreshed;
+					approvedSet = new Set(
+						refreshed.capabilities.filter((grant) => grant.status === "active").map((grant) => grant.capability),
+					);
+					approvalJson = { status: "approved", agentId: body.authAgentId, recovered: true };
+				} else {
+					const [released] = await db
+						.update(schema.agentRuntimeLink)
+						.set({ status: "pending", claimToken: null, updatedAt: new Date() })
+						.where(ownsRuntimeLinkClaim(claimedIntent.id, claimToken))
+						.returning({ id: schema.agentRuntimeLink.id });
+					if (!released) {
+						return c.json({ error: "Runtime approval claim was superseded", retryable: true }, 409);
+					}
+					return c.json({ ...approvalJson, retryable: true }, (approvalRes.ok ? 400 : approvalRes.status) as 400);
+				}
+			}
+		} else if (pending.approvalStatus === "approved") {
+			approvedSet = new Set(
+				pending.capabilities.filter((grant) => grant.status === "active").map((grant) => grant.capability),
+			);
+		} else {
+			const [revoked] = await db
+				.update(schema.agentRuntimeLink)
+				.set({ status: "revoked", claimToken: null, revokedAt: new Date(), updatedAt: new Date() })
+				.where(ownsRuntimeLinkClaim(claimedIntent.id, claimToken))
+				.returning({ id: schema.agentRuntimeLink.id });
+			if (!revoked) {
+				return c.json({ error: "Runtime approval claim was superseded", retryable: true }, 409);
+			}
+			return c.json({ error: "Runtime approval was already denied" }, 409);
 		}
 
 		const now = new Date();
-		await db.transaction(async (tx) => {
-			await tx
-				.update(schema.agentCapabilityGrant)
-				.set({ status: "active", grantedBy: user.id, updatedAt: now })
-				.where(
-					and(
-						eq(schema.agentCapabilityGrant.agentId, body.authAgentId),
-						inArray(schema.agentCapabilityGrant.capability, [...approvedSet]),
-					),
-				);
+		const approvalActorId = claimedIntent.approvedByUserId ?? user.id;
+		const activated = await db.transaction(async (tx) => {
+			const [activatedLink] = await tx
+				.update(schema.agentRuntimeLink)
+				.set({ status: "active", claimToken: null, updatedAt: now })
+				.where(ownsRuntimeLinkClaim(claimedIntent.id, claimToken))
+				.returning({ id: schema.agentRuntimeLink.id });
+			if (!activatedLink) return false;
+
 			const deniedCapabilities = [...pending.requestedCapabilities].filter(
 				(capability) => !approvedSet.has(capability),
 			);
 			if (deniedCapabilities.length > 0) {
 				await tx
 					.update(schema.agentCapabilityGrant)
-					.set({ status: "denied", deniedBy: user.id, updatedAt: now })
+					.set({ status: "denied", deniedBy: approvalActorId, updatedAt: now })
 					.where(
 						and(
 							eq(schema.agentCapabilityGrant.agentId, body.authAgentId),
 							inArray(schema.agentCapabilityGrant.capability, deniedCapabilities),
+							eq(schema.agentCapabilityGrant.status, "denied"),
 						),
 					);
 			}
 			await tx
 				.update(schema.approvalRequest)
-				.set({ status: "approved", userId: user.id, updatedAt: now })
+				.set({ status: "approved", userId: approvalActorId, updatedAt: now })
 				.where(eq(schema.approvalRequest.id, pending.approvalId));
 			await tx
 				.update(schema.agent)
-				.set({ status: "active", userId: user.id, activatedAt: now, updatedAt: now })
+				.set({ status: "active", userId: null, activatedAt: now, updatedAt: now })
 				.where(eq(schema.agent.id, body.authAgentId));
+			return true;
 		});
+		if (!activated) {
+			const currentLink = await readLiveRuntimeLink(body.authAgentId);
+			if (currentLink?.status === "active" && currentLink.yelloAgentUserId === body.yelloAgentUserId) {
+				return c.json({ status: "approved", runtimeLinkId: currentLink.id, recovered: true });
+			}
+			return c.json({ error: "Runtime approval claim was superseded", retryable: true }, 409);
+		}
 
-		const [link] = await db
-			.insert(schema.agentRuntimeLink)
-			.values({
-				id: crypto.randomUUID(),
-				yelloAgentUserId: body.yelloAgentUserId,
-				authAgentId: body.authAgentId,
-				authHostId: pending.runtime.authHostId,
-				approvedByUserId: user.id,
-				status: "active",
-				createdAt: new Date(),
-			})
-			.returning();
-
-		return c.json({ ...approvalJson, runtimeLinkId: link.id });
+		return c.json({ ...approvalJson, runtimeLinkId: claimedIntent.id });
 	})
 
 	.post("/deny", sValidator("json", DenyAgentRuntimeBody, validationHook), async (c) => {
@@ -352,6 +488,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		) {
 			return c.json({ error: "Agent runtime requires profile:update" }, 403);
 		}
+		if (!(await verifyRuntimeUserCode(body.userCode, pending.userCodeHash))) {
+			return c.json({ error: "Invalid user code" }, 403);
+		}
 
 		const denialRes = await callAuth(
 			"/agent/approve-capability",
@@ -359,7 +498,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({
-					agent_id: body.authAgentId,
+					approval_id: pending.approvalId,
 					user_code: body.userCode,
 					action: "deny",
 					reason: body.reason,
@@ -369,6 +508,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			c.req.url,
 		);
 		const denialJson = await readAuthJson(denialRes);
+		if (!denialRes.ok || typeof denialJson.error === "string") {
+			return c.json(denialJson, (denialRes.ok ? 400 : denialRes.status) as 400);
+		}
 		return c.json(denialJson, denialRes.status as 200);
 	})
 
@@ -411,7 +553,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.from(schema.agentRuntimeLink)
 			.innerJoin(schema.agent, eq(schema.agent.id, schema.agentRuntimeLink.authAgentId))
 			.innerJoin(schema.agentHost, eq(schema.agentHost.id, schema.agentRuntimeLink.authHostId))
-			.where(eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId));
+			.where(
+				and(
+					eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId),
+					inArray(schema.agentRuntimeLink.status, ["active", "revoked"]),
+				),
+			);
 
 		const agentIds = rows.map((row) => row.authAgentId);
 		const grants =
@@ -477,7 +624,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		await db.transaction(async (tx) => {
 			await tx
 				.update(schema.agentRuntimeLink)
-				.set({ status: "revoked", revokedAt })
+				.set({ status: "revoked", revokedAt, updatedAt: revokedAt })
 				.where(eq(schema.agentRuntimeLink.id, runtimeLinkId));
 			await tx
 				.update(schema.agent)

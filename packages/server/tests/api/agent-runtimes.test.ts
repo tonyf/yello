@@ -18,8 +18,10 @@ let dbOps: { method: string; args: unknown[] }[] = [];
 const mockActiveCapabilityNames = vi.hoisted(() => vi.fn());
 const mockCallAuth = vi.hoisted(() => vi.fn());
 const mockGetPendingRuntime = vi.hoisted(() => vi.fn());
+const mockGetRuntimeApproval = vi.hoisted(() => vi.fn());
 const mockReadAuthJson = vi.hoisted(() => vi.fn());
 const mockValidateCapabilityList = vi.hoisted(() => vi.fn());
+const mockVerifyRuntimeUserCode = vi.hoisted(() => vi.fn());
 const mockAgentSessionHasCapability = vi.hoisted(() => vi.fn());
 const mockCanManageAgent = vi.hoisted(() => vi.fn());
 const mockGetOwnerHandle = vi.hoisted(() => vi.fn());
@@ -78,6 +80,10 @@ const mockDb = {
 		dbOps.push({ method: "update", args });
 		return createChainableMock();
 	},
+	delete: (...args: unknown[]) => {
+		dbOps.push({ method: "delete", args });
+		return createChainableMock();
+	},
 	transaction: async (callback: (tx: typeof mockDb) => unknown) => {
 		dbOps.push({ method: "transaction", args: [] });
 		return callback(mockDb);
@@ -91,8 +97,10 @@ vi.mock("@/lib/agent-runtimes", () => ({
 	activeCapabilityNames: mockActiveCapabilityNames,
 	callAuth: mockCallAuth,
 	getPendingRuntime: mockGetPendingRuntime,
+	getRuntimeApproval: mockGetRuntimeApproval,
 	readAuthJson: mockReadAuthJson,
 	validateCapabilityList: mockValidateCapabilityList,
+	verifyRuntimeUserCode: mockVerifyRuntimeUserCode,
 }));
 
 vi.mock("@/lib/agent-ownership", () => ({
@@ -145,9 +153,12 @@ vi.mock("@/db/schema", () => {
 			"yelloAgentUserId",
 			"authAgentId",
 			"authHostId",
+			"approvalRequestId",
 			"approvedByUserId",
 			"status",
+			"claimToken",
 			"createdAt",
+			"updatedAt",
 			"revokedAt",
 		]),
 		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
@@ -181,6 +192,8 @@ vi.mock("drizzle-orm", () => ({
 	eq: (...args: unknown[]) => ({ _op: "eq", args }),
 	and: (...args: unknown[]) => ({ _op: "and", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
+	lt: (...args: unknown[]) => ({ _op: "lt", args }),
+	or: (...args: unknown[]) => ({ _op: "or", args }),
 }));
 
 const { default: agentRuntimesRouter } = await import("@/api/agent-runtimes");
@@ -190,6 +203,9 @@ function pendingRuntime() {
 	return {
 		runtime: { authAgentId: "auth-agent-1", authHostId: "host-1", name: "Runtime" },
 		approvalId: "approval-1",
+		approvalStatus: "pending",
+		approvalExpiresAt: new Date("2099-01-01T00:00:00.000Z"),
+		userCodeHash: "stored-code-hash",
 		capabilities: [],
 		requestedCapabilities: new Set(["profile:read"]),
 	};
@@ -204,7 +220,9 @@ beforeEach(() => {
 	mockCallAuth.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
 	mockReadAuthJson.mockImplementation(async (res: Response) => res.json());
 	mockGetPendingRuntime.mockResolvedValue(pendingRuntime());
+	mockGetRuntimeApproval.mockResolvedValue(pendingRuntime());
 	mockValidateCapabilityList.mockReturnValue(null);
+	mockVerifyRuntimeUserCode.mockResolvedValue(true);
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCanManageAgent.mockResolvedValue(true);
 	mockGetOwnerHandle.mockImplementation(
@@ -240,10 +258,13 @@ beforeEach(() => {
 
 describe("agent runtimes API", () => {
 	test("pending lists manageable agents by user id with owner handles", async () => {
-		pushDbResult([
-			{ userId: "agent-1", name: "Agent One", username: "one" },
-			{ userId: "agent-2", name: "Agent Two", username: "two" },
-		]);
+		pushDbResult(
+			[],
+			[
+				{ userId: "agent-1", name: "Agent One", username: "one" },
+				{ userId: "agent-2", name: "Agent Two", username: "two" },
+			],
+		);
 
 		const res = await app.request("/pending?authAgentId=auth-agent-1");
 
@@ -337,13 +358,24 @@ describe("agent runtimes API", () => {
 	});
 
 	test("approve uses canManageAgent and inserts runtime links without organizationId", async () => {
+		const intent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "pending",
+			updatedAt: new Date(),
+		};
 		pushDbResult(
+			[],
 			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
-			[],
-			[],
-			[],
-			[],
+			[intent],
+			[{ ...intent, status: "approving", claimToken: "claim-1" }],
 			[{ id: "link-1" }],
+			[],
+			[],
 		);
 
 		const res = await app.request("/approve", {
@@ -365,6 +397,274 @@ describe("agent runtimes API", () => {
 			return op.method === "values" && row?.yelloAgentUserId === "agent-1";
 		});
 		expect(linkInsert?.args[0]).not.toHaveProperty("organizationId");
+	});
+
+	test("approve reconciles an expired claim after Better Auth already committed", async () => {
+		const staleIntent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "approving",
+			updatedAt: new Date(0),
+		};
+		mockGetRuntimeApproval.mockResolvedValue({
+			...pendingRuntime(),
+			approvalStatus: "approved",
+			capabilities: [{ capability: "profile:read", status: "active" }],
+		});
+		pushDbResult(
+			[staleIntent],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[{ ...staleIntent, status: "approving", claimToken: "claim-2", updatedAt: new Date() }],
+			[{ id: "link-1" }],
+			[],
+			[],
+		);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ runtimeLinkId: "link-1", recovered: true });
+		expect(mockCallAuth).not.toHaveBeenCalled();
+	});
+
+	test("approve is idempotent after the runtime link is active", async () => {
+		const activeLink = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "active",
+			updatedAt: new Date(),
+		};
+		pushDbResult([activeLink], [{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }]);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "approved", runtimeLinkId: "link-1", recovered: true });
+		expect(mockCallAuth).not.toHaveBeenCalled();
+	});
+
+	test("approve rejects a concurrent request while the claim lease is held", async () => {
+		const activeClaim = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "approving",
+			updatedAt: new Date(),
+		};
+		pushDbResult([activeClaim], [{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }], []);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "Runtime approval is already in progress", retryable: true });
+		expect(mockCallAuth).not.toHaveBeenCalled();
+	});
+
+	test("approve preserves a retryable intent after an uncertain dependency failure", async () => {
+		const intent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "pending",
+			updatedAt: new Date(),
+		};
+		mockCallAuth.mockResolvedValue(new Response(JSON.stringify({ error: "database_unavailable" }), { status: 500 }));
+		pushDbResult(
+			[],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[intent],
+			[{ ...intent, status: "approving", claimToken: "claim-1" }],
+			[{ id: "link-1" }],
+		);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(500);
+		expect(await res.json()).toEqual({ error: "database_unavailable", retryable: true });
+		expect(dbOps.some((op) => op.method === "delete")).toBe(false);
+	});
+
+	test("a stale successful claimant cannot overwrite a newer active link", async () => {
+		const intent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "pending",
+			updatedAt: new Date(),
+		};
+		const activeLink = { ...intent, status: "active", claimToken: null };
+		pushDbResult(
+			[],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[intent],
+			[{ ...intent, status: "approving", claimToken: "stale-claim" }],
+			[],
+			[activeLink],
+		);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "approved", runtimeLinkId: "link-1", recovered: true });
+		const agentUpdates = dbOps.filter(
+			(op) => op.method === "update" && (op.args[0] as { _name?: string } | undefined)?._name === "agent",
+		);
+		expect(agentUpdates).toHaveLength(0);
+	});
+
+	test("a stale rejected claimant cannot release a newer claim", async () => {
+		const intent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "pending",
+			updatedAt: new Date(),
+		};
+		mockCallAuth.mockResolvedValue(new Response(JSON.stringify({ error: "invalid_code" }), { status: 403 }));
+		pushDbResult(
+			[],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[intent],
+			[{ ...intent, status: "approving", claimToken: "stale-claim" }],
+			[],
+		);
+
+		const res = await app.request("/approve", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "WRONG-CODE",
+				yelloAgentUserId: "agent-1",
+				capabilities: ["profile:read"],
+			}),
+		});
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "Runtime approval claim was superseded", retryable: true });
+	});
+
+	test("a superseding claimant error preserves recovery after the stale claimant succeeds", async () => {
+		const intent = {
+			id: "link-1",
+			yelloAgentUserId: "agent-1",
+			authAgentId: "auth-agent-1",
+			authHostId: "host-1",
+			approvalRequestId: "approval-1",
+			approvedByUserId: "human-1",
+			status: "pending",
+			updatedAt: new Date(),
+		};
+		const approved = {
+			...pendingRuntime(),
+			approvalStatus: "approved",
+			capabilities: [{ capability: "profile:read", status: "active" }],
+		};
+		mockCallAuth.mockResolvedValue(new Response(JSON.stringify({ error: "invalid_code" }), { status: 403 }));
+		mockGetRuntimeApproval
+			.mockResolvedValueOnce(pendingRuntime())
+			.mockResolvedValueOnce(pendingRuntime())
+			.mockResolvedValueOnce(approved);
+		pushDbResult(
+			[intent],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[{ ...intent, status: "approving", claimToken: "claim-2" }],
+			[{ id: "link-1" }],
+			[intent],
+			[{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }],
+			[{ ...intent, status: "approving", claimToken: "claim-3" }],
+			[{ id: "link-1" }],
+			[],
+			[],
+		);
+
+		const request = () =>
+			app.request("/approve", {
+				method: "POST",
+				headers: new Headers({ "Content-Type": "application/json" }),
+				body: JSON.stringify({
+					authAgentId: "auth-agent-1",
+					userCode: "ABCD-EFGH",
+					yelloAgentUserId: "agent-1",
+					capabilities: ["profile:read"],
+				}),
+			});
+
+		const supersedingResponse = await request();
+		expect(supersedingResponse.status).toBe(403);
+		expect(await supersedingResponse.json()).toEqual({ error: "invalid_code", retryable: true });
+		expect(dbOps.some((op) => op.method === "delete")).toBe(false);
+
+		// The older in-flight call commits in Better Auth after its local claim was superseded.
+		const recoveryResponse = await request();
+		expect(recoveryResponse.status).toBe(200);
+		expect(await recoveryResponse.json()).toMatchObject({ runtimeLinkId: "link-1", recovered: true });
+		expect(mockCallAuth).toHaveBeenCalledTimes(1);
 	});
 
 	test("approve marks pre-approval failures as safe for new-agent rollback", async () => {
@@ -404,6 +704,49 @@ describe("agent runtimes API", () => {
 
 		expect(res.status).toBe(200);
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		const [, init] = mockCallAuth.mock.calls[0] as [string, RequestInit];
+		expect(JSON.parse(String(init.body))).toMatchObject({
+			approval_id: "approval-1",
+			user_code: "ABCD-EFGH",
+			action: "deny",
+		});
+	});
+
+	test("deny rejects a user code that does not match the pending request", async () => {
+		mockVerifyRuntimeUserCode.mockResolvedValue(false);
+		pushDbResult([{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }]);
+
+		const res = await app.request("/deny", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "WRONG-CODE",
+				yelloAgentUserId: "agent-1",
+			}),
+		});
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Invalid user code" });
+		expect(mockCallAuth).not.toHaveBeenCalled();
+	});
+
+	test("deny turns a nominally successful dependency error into a failed request", async () => {
+		mockCallAuth.mockResolvedValue(new Response(JSON.stringify({ error: "dependency_error" }), { status: 200 }));
+		pushDbResult([{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }]);
+
+		const res = await app.request("/deny", {
+			method: "POST",
+			headers: new Headers({ "Content-Type": "application/json" }),
+			body: JSON.stringify({
+				authAgentId: "auth-agent-1",
+				userCode: "ABCD-EFGH",
+				yelloAgentUserId: "agent-1",
+			}),
+		});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "dependency_error" });
 	});
 
 	test("first-time users can deny a pending runtime without creating an agent", async () => {

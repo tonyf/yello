@@ -6,7 +6,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { canManageAgent, getOwnerHandle, listManagedAgentUserIds, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
-import { requireAuth } from "@/lib/auth";
+import { requireHumanSession } from "@/lib/human-session";
 import { validationHook } from "@/lib/validators";
 import { ApproveDeviceAuthBody, DenyDeviceAuthBody, DeviceAuthOptionsQuery } from "@/schemas/device-auth";
 
@@ -36,7 +36,7 @@ async function getPendingDeviceCode(userCode: string) {
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+	.use("*", requireHumanSession)
 
 	.get("/options", sValidator("query", DeviceAuthOptionsQuery, validationHook), async (c) => {
 		const user = c.get("user");

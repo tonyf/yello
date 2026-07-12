@@ -117,12 +117,15 @@ export const apikey = pgTable(
 	],
 );
 
+// Yello owns runtime lifecycle through agent_runtime_link, while Agent Auth writes the
+// approving human into these nullable user fields. Keep those references SET NULL so
+// deleting an approver cannot delete an organization-owned runtime. Re-apply after db:auth.
 export const agentHost = pgTable(
 	"agent_host",
 	{
 		id: text("id").primaryKey(),
 		name: text("name"),
-		userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+		userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
 		defaultCapabilities: text("default_capabilities"),
 		publicKey: text("public_key"),
 		kid: text("kid"),
@@ -149,7 +152,7 @@ export const agent = pgTable(
 	{
 		id: text("id").primaryKey(),
 		name: text("name").notNull(),
-		userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+		userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
 		hostId: text("host_id")
 			.notNull()
 			.references(() => agentHost.id, { onDelete: "cascade" }),
@@ -182,10 +185,10 @@ export const agentCapabilityGrant = pgTable(
 			.references(() => agent.id, { onDelete: "cascade" }),
 		capability: text("capability").notNull(),
 		deniedBy: text("denied_by").references(() => user.id, {
-			onDelete: "cascade",
+			onDelete: "set null",
 		}),
 		grantedBy: text("granted_by").references(() => user.id, {
-			onDelete: "cascade",
+			onDelete: "set null",
 		}),
 		expiresAt: timestamp("expires_at"),
 		createdAt: timestamp("created_at").notNull(),
@@ -213,7 +216,7 @@ export const approvalRequest = pgTable(
 		hostId: text("host_id").references(() => agentHost.id, {
 			onDelete: "cascade",
 		}),
-		userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+		userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
 		capabilities: text("capabilities"),
 		status: text("status").default("pending").notNull(),
 		userCodeHash: text("user_code_hash"),

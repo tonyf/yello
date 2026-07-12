@@ -50,10 +50,19 @@ describe("agent connection matching", () => {
 		]);
 	});
 
-	test("data:request is required so reply redaction cannot silently fail open", () => {
+	test("run mode requires data:request so reply redaction cannot silently fail open", () => {
 		expect(
 			getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] })),
 		).toEqual(["data:request"]);
 		expect(getMissingGatewayCapabilities(connection({}))).toEqual([]);
+	});
+
+	test("control mode accepts legacy grants so old gateways can still be stopped", () => {
+		const legacy = connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] });
+		expect(getMissingGatewayCapabilities(legacy, "control")).toEqual([]);
+		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }), "control")).toEqual([
+			"chats:read",
+			"chats:send",
+		]);
 	});
 });

@@ -277,6 +277,7 @@ test must assert source-level equality of the two tables. Divergence between
 | Daemon down / socket missing              | Model stage skipped; regex stage still runs                     |
 | Daemon 4xx/5xx / bad shape / timeout      | Model stage result discarded (whole message); regex stage runs  |
 | Modes fetch fails (403/5xx/timeout)       | Guard inactive for this send; **not cached**; server enforces   |
+| Modes fetch fails on a **gateway** reply  | Reply **withheld** (fail closed) with a visible error; autonomous sends never leave unguarded |
 | Input > model token limit                 | Chunked; a chunk failure discards the model stage; regex runs   |
 | Local filter crash of any kind            | Send proceeds with raw text (fail open)                         |
 | Server sanitizer failure                  | Send fails (server is the enforcer; it does not fail open)      |

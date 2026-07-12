@@ -6,7 +6,6 @@ import {
 	type Chat,
 	consumeS2SseText,
 	ensurePrivacyFilterDaemon,
-	guardChatMessage,
 	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
@@ -15,6 +14,7 @@ import {
 } from "@yellobook/core";
 import { z } from "zod";
 import { cyan, dim, green, red } from "../lib/format.js";
+import { guardGatewayReply } from "../lib/gateway/guard.js";
 import {
 	composeGatewayMonitorAgent,
 	composeGatewayPrompt,
@@ -415,18 +415,27 @@ class ChatWorker {
 	}
 
 	private async sendReply(content: string) {
-		// Same on-device PII pipeline as `yello chats send`: redact-mode
-		// categories only; ask/deny/allow values stay raw for the server flow.
-		const guarded = await guardChatMessage(this.agent.api, this.chatId, content).catch(() => null);
-		const outbound = guarded?.text ?? content;
-		if (guarded?.redacted) {
+		// Autonomous sends fail closed: a reply whose PII modes cannot be read
+		// (e.g. credentials minted without data:request) is withheld, not sent
+		// raw — nobody is at the terminal to catch an unguarded message.
+		const guarded = await guardGatewayReply(this.agent.api, this.chatId, content);
+		if (!guarded.ok) {
+			this.output.error(
+				"gateway.reply.blocked",
+				`[chat ${shortId(this.chatId)}] reply withheld: chat PII modes are unreadable ` +
+					`(do the gateway credentials include data:request?)`,
+				{ chatId: this.chatId },
+			);
+			return false;
+		}
+		if (guarded.redacted) {
 			this.output.info(`[chat ${shortId(this.chatId)}] PII redacted on-device before send`);
 			this.output.event("gateway.reply.redacted", { chatId: this.chatId, modelActive: guarded.modelActive });
 		}
 		for (const attempt of [1, 2]) {
 			try {
 				await this.agent.api.sendChatMessage(this.chatId, {
-					content: outbound,
+					content: guarded.text,
 					clientMessageId: crypto.randomUUID(),
 				});
 				return true;
@@ -787,7 +796,7 @@ const gatewayCommand = defineCommand({
 			const controlMode = typedFlags.stop || typedFlags.status;
 			const runtime = parseRuntime(positional[1], controlMode ? "control" : "run");
 			const dir = resolve(typedFlags.dir ?? process.cwd());
-			const agent = await resolveGatewayAgent(agentQuery);
+			const agent = await resolveGatewayAgent(agentQuery, controlMode ? "control" : "run");
 			const pidFile = gatewayPidPath(dir, agent.agentUserId);
 			const logFile = gatewayLogPath(dir, agent.agentUserId);
 

@@ -197,7 +197,7 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 ### `DELETE /:id`
 
-Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The route removes the public search document and decrements the owner-scope agent billing balance.
+Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The same transaction queues durable search deletion and owner-scope billing reconciliation.
 
 Deleting an agent also deletes its runtime links. A linked Agent Auth agent, capability grants, and approval requests are
 deleted when no other Yello agent references that Agent Auth agent; an Agent Auth host is deleted only when no remaining
@@ -206,10 +206,10 @@ stable ID order. Runtime-link foreign keys also cascade from the Agent Auth agen
 cannot leave dangling authorization links.
 
 Deleting a personal owner or organization removes every owned agent user (and cascading runtimes, keys, webhooks,
-contacts, and grants), removes its search documents, and decrements billing usage. Database triggers make the owner,
+contacts, and grants) and queues durable search and billing reconciliation. Database triggers make the owner,
 agent, and Agent Auth graph deletion atomic, so a failed parent delete rolls back every child deletion. Shared Agent Auth
-hosts and their unrelated runtime graphs remain intact. Owner deletion aborts if configured search cleanup fails rather
-than leaving discoverable orphan records.
+hosts and their unrelated runtime graphs remain intact. Provider outages do not abort deletion; leased retries converge
+external state from current database truth.
 
 ### `POST /:id/api-key`
 

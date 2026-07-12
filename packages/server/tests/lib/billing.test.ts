@@ -54,7 +54,9 @@ vi.mock("autumn-js", () => ({
 	})),
 }));
 
-const { hasOrganizationPlan, isOrgBillingManager } = await import("@/lib/billing");
+const { getAgentBillingUsage, hasOrganizationPlan, isOrgBillingManager, trackAgentBillingDifference } = await import(
+	"@/lib/billing"
+);
 
 describe("hasOrganizationPlan", () => {
 	beforeEach(() => {
@@ -106,5 +108,24 @@ describe("isOrgBillingManager", () => {
 		pushDbResult([{ role: "member" }], []);
 		await expect(isOrgBillingManager("org-1", "member-1")).resolves.toBe(false);
 		await expect(isOrgBillingManager("org-1", "stranger")).resolves.toBe(false);
+	});
+});
+
+describe("agent usage reconciliation adapter", () => {
+	test("reads absolute usage and forwards idempotency in RequestOptions headers", async () => {
+		process.env.AUTUMN_SECRET_KEY = "test-secret";
+		autumnMocks.getOrCreate.mockResolvedValue({ balances: { agents: { usage: 7 } } });
+		autumnMocks.track.mockResolvedValue({});
+
+		await expect(getAgentBillingUsage("owner-1")).resolves.toBe(7);
+		await trackAgentBillingDifference("owner-1", -2, {
+			headers: { "Idempotency-Key": "stable-key" },
+		});
+
+		expect(autumnMocks.track).toHaveBeenCalledWith(
+			{ customerId: "owner-1", featureId: "agents", value: -2 },
+			{ headers: { "Idempotency-Key": "stable-key" } },
+		);
+		delete process.env.AUTUMN_SECRET_KEY;
 	});
 });

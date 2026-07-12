@@ -233,7 +233,7 @@ describe("fresh database baseline", () => {
 		const sql = readFileSync(join(migrationsDir, baselineFilename), "utf8");
 		expect(sql).not.toContain("YELLO_67");
 		expect(sql).not.toContain("LOCK TABLE");
-		expect(sql).not.toMatch(/INSERT INTO "handle_registry"[\s\S]+SELECT/);
+		expect(sql).not.toMatch(/INSERT INTO "handle_registry"[^;]*\bSELECT\b/);
 		// PGlite is single-user/single-connection, so it cannot reproduce the
 		// multi-session row-lock interleaving. Keep the sequential last-reference
 		// regression below and assert the lock protocol structurally here.

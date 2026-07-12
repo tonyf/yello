@@ -367,19 +367,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
-	.get("/:chatId/messages", sValidator("param", ChatParams, validationHook), async (c) => {
-		if (process.env.NODE_ENV === "production" || process.env.YELLO_E2E_LOCAL_S2 !== "1") {
-			return c.json({ error: "Not found" }, 404);
-		}
-		const { chatId } = c.req.valid("param");
-		const chat = await getChatDetail(chatId);
-		if (!chat) return c.json({ error: "Chat not found" }, 404);
-		if (!(await canAccessChat(c.get("user"), chat, { agentSession: c.get("agentSession") }))) {
-			return c.json({ error: "You do not have permission to view this chat" }, 403);
-		}
-		return c.json({ messages: readLocalS2ChatMessages(chatId) });
-	})
-
 	.get(
 		"/:chatId/rejections",
 		sValidator("param", ChatParams, validationHook),
@@ -625,5 +612,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json(cursor);
 		},
 	);
+
+// The in-memory S2 reader exists only for the isolated E2E server. Do not mount
+// or publish it as part of the production API surface.
+if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
+	app.get("/:chatId/messages", sValidator("param", ChatParams, validationHook), async (c) => {
+		const { chatId } = c.req.valid("param");
+		const chat = await getChatDetail(chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
+		if (!(await canAccessChat(c.get("user"), chat, { agentSession: c.get("agentSession") }))) {
+			return c.json({ error: "You do not have permission to view this chat" }, 403);
+		}
+		return c.json({ messages: readLocalS2ChatMessages(chatId) });
+	});
+}
 
 export default app;

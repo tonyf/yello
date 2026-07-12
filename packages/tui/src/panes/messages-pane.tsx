@@ -13,6 +13,7 @@ import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
+import { getOrCreatePendingChatSend, type PendingChatSend } from "../lib/pending-send";
 import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
 import { runResilientS2Stream } from "../lib/s2-stream";
 import { latestValidSeqNum } from "../lib/unread";
@@ -38,6 +39,7 @@ export function MessagesPane({
 	const [loading, setLoading] = useState(false);
 	const [composerText, setComposerText] = useState("");
 	const sendingRef = useRef(false);
+	const pendingSendRef = useRef<PendingChatSend | null>(null);
 	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
 	const currentChatIdRef = useRef<string | null>(null);
 	const lastMarkedReadSeqRef = useRef<number | null>(null);
@@ -56,6 +58,7 @@ export function MessagesPane({
 		if (chat.id === currentChatIdRef.current) return;
 
 		currentChatIdRef.current = chat.id;
+		pendingSendRef.current = null;
 		lastMarkedReadSeqRef.current = null;
 		setMessages([]);
 		setAccess(null);
@@ -178,13 +181,21 @@ export function MessagesPane({
 		void presenceHeartbeatRef.current?.beat();
 
 		try {
-			const clientMessageId = crypto.randomUUID();
-			// On-device PII redaction (redact-mode categories): model stage when
-			// the daemon is running, then local regexes for structured values.
-			const guarded = await guardTuiMessage(api, chat.id, myUserId, trimmed);
-			await api.sendChatMessage(chat.id, { content: guarded.text, clientMessageId });
+			const pending = await getOrCreatePendingChatSend(pendingSendRef.current, {
+				chatId: chat.id,
+				sourceContent: trimmed,
+				// On-device PII redaction (redact-mode categories): model stage when
+				// the daemon is running, then local regexes for structured values.
+				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, myUserId, content)).text,
+			});
+			pendingSendRef.current = pending;
+			await api.sendChatMessage(chat.id, {
+				content: pending.content,
+				clientMessageId: pending.clientMessageId,
+			});
+			if (pendingSendRef.current === pending) pendingSendRef.current = null;
 			reveals.refresh();
-			setComposerText("");
+			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
 		} catch {
 			// send failed -- user can retry
 		} finally {
@@ -245,7 +256,10 @@ export function MessagesPane({
 						textColor={C.text}
 						cursorColor={C.brand}
 						value={composerText}
-						onInput={setComposerText}
+						onInput={(value) => {
+							setComposerText(value);
+							if (pendingSendRef.current?.sourceContent !== value.trim()) pendingSendRef.current = null;
+						}}
 						onSubmit={(v) => handleSend(typeof v === "string" ? v : composerText)}
 					/>
 				</box>

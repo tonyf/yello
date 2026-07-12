@@ -563,8 +563,10 @@ async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: 
 	const pid = identity.pid;
 
 	process.kill(pid, "SIGTERM");
-	const stopped = await waitForPidExit(pid, 5000);
-	removePidFile(pidFile);
+	const stopped = await waitForPidExit(pid, 12_000);
+	// The foreground process owns this file until shutdown completes. Keeping it
+	// on timeout prevents a second gateway from starting against the same state.
+	if (stopped) removePidFile(pidFile);
 	if (input.json) {
 		printJson(
 			jsonDocument(

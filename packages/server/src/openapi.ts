@@ -96,22 +96,6 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 		},
 		"/chats/{chatId}/messages": {
-			get: {
-				tags: ["Chats"],
-				security: [{ bearerAuth: [] }],
-				parameters: [{ name: "chatId", in: "path", required: true, schema: { type: "string" } }],
-				responses: {
-					"200": jsonResponse("Locally available chat messages", {
-						type: "object",
-						required: ["messages", "nextSeqNum"],
-						properties: {
-							messages: { type: "array", items: { type: "object", additionalProperties: true } },
-							nextSeqNum: { type: "integer", minimum: 0 },
-						},
-					}),
-					"403": errorResponse,
-				},
-			},
 			post: {
 				tags: ["Chats"],
 				security: [{ bearerAuth: [] }],

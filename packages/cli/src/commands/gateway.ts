@@ -5,6 +5,8 @@ import { defineCommand, option } from "@bunli/core";
 import {
 	type Chat,
 	consumeS2SseText,
+	ensurePrivacyFilterDaemon,
+	guardChatMessage,
 	isChatControlS2Record,
 	type S2Batch,
 	type S2ChatAccess,
@@ -413,10 +415,18 @@ class ChatWorker {
 	}
 
 	private async sendReply(content: string) {
+		// Same on-device PII pipeline as `yello chats send`: redact-mode
+		// categories only; ask/deny/allow values stay raw for the server flow.
+		const guarded = await guardChatMessage(this.agent.api, this.chatId, content).catch(() => null);
+		const outbound = guarded?.text ?? content;
+		if (guarded?.redacted) {
+			this.output.info(`[chat ${shortId(this.chatId)}] PII redacted on-device before send`);
+			this.output.event("gateway.reply.redacted", { chatId: this.chatId, modelActive: guarded.modelActive });
+		}
 		for (const attempt of [1, 2]) {
 			try {
 				await this.agent.api.sendChatMessage(this.chatId, {
-					content,
+					content: outbound,
 					clientMessageId: crypto.randomUUID(),
 				});
 				return true;
@@ -609,6 +619,33 @@ async function runForeground(input: {
 }) {
 	assertNoOtherGateway(input.pidFile);
 	writePidFile(input.pidFile, process.pid);
+
+	// The on-device PII filter is one shared per-user daemon: every gateway and
+	// chat session talks to the same socket, so this reuses a healthy daemon and
+	// only cold-starts one when nothing is listening. Unavailable is fine —
+	// replies degrade to regex-only redaction with the server as the backstop —
+	// and shutdown leaves the daemon running for the other sessions using it.
+	const privacyFilter = await ensurePrivacyFilterDaemon();
+	if (privacyFilter.running) {
+		input.output.info(
+			dim(
+				privacyFilter.started
+					? `Privacy filter started (pid ${privacyFilter.pid ?? "?"})`
+					: `Privacy filter already running (pid ${privacyFilter.pid ?? "?"})`,
+			),
+		);
+	} else {
+		input.output.info(
+			dim(`Privacy filter unavailable, replies fall back to regex-only redaction: ${privacyFilter.reason}`),
+		);
+	}
+	input.output.event("gateway.privacy-filter", {
+		running: privacyFilter.running,
+		started: privacyFilter.started,
+		pid: privacyFilter.pid,
+		socketPath: privacyFilter.socketPath,
+		reason: privacyFilter.reason,
+	});
 
 	const identity: GatewayIdentity = {
 		agentName: input.agent.agentName,

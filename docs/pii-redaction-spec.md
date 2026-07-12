@@ -247,8 +247,12 @@ test must assert source-level equality of the two tables. Divergence between
   `~/.config/yello`), socket `privacy-filter/daemon.sock`, pidfile
   `daemon.json` `{version, pid, socketPath, binary, startedAt}`, log
   `daemon.log`. Model assets in `~/.cache/privacy-filter/`.
-- **Explicit start only** (`yello privacy-filter start`, TUI palette). Send
-  paths never spawn processes.
+- **Starts happen at session boundaries, never on send.** Explicit starts
+  (`yello privacy-filter start`, TUI palette) plus gateway startup: running
+  `yello gateway` ensures the shared daemon is up before serving replies
+  (`ensurePrivacyFilterDaemon`, YELLO-82). The ensure path never throws — a
+  missing binary or missing model assets degrade the gateway to regex-only
+  redaction. Send paths never spawn processes.
 - Start is idempotent: healthy socket → reuse; live pid but unhealthy →
   wait/hint, never double-spawn. Before any kill or cleanup, the pidfile must
   be validated against the live process (command/argv match) — pid reuse must

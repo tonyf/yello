@@ -9,6 +9,7 @@ import {
 	assertValidSpanOffsets,
 	chunkTextForDetection,
 	daemonCommandMatchesState,
+	ensurePrivacyFilterDaemon,
 	guardChatMessage,
 	PrivacyFilterClient,
 	type PrivacyFilterDaemonState,
@@ -463,6 +464,63 @@ describe("assertValidSpanOffsets", () => {
 		["NaN offsets", span("EMAIL", Number.NaN, 6)],
 	])("rejects %s", (_name, bad) => {
 		expect(() => assertValidSpanOffsets(text, [bad])).toThrow(/invalid span offsets/);
+	});
+});
+
+describe("ensurePrivacyFilterDaemon", () => {
+	let dir: string;
+	let previousConfigDir: string | undefined;
+	let previousSocket: string | undefined;
+	let previousBin: string | undefined;
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "pf-ensure-"));
+		previousConfigDir = process.env.YELLO_CONFIG_DIR;
+		previousSocket = process.env.YELLO_PRIVACY_FILTER_SOCKET;
+		previousBin = process.env.YELLO_PRIVACY_FILTER_BIN;
+		process.env.YELLO_CONFIG_DIR = dir;
+	});
+
+	afterEach(() => {
+		for (const [name, value] of [
+			["YELLO_CONFIG_DIR", previousConfigDir],
+			["YELLO_PRIVACY_FILTER_SOCKET", previousSocket],
+			["YELLO_PRIVACY_FILTER_BIN", previousBin],
+		] as const) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("reuses a healthy daemon without starting a new one", async () => {
+		const socketPath = join(dir, "ensure.sock");
+		process.env.YELLO_PRIVACY_FILTER_SOCKET = socketPath;
+		const server = Bun.serve({
+			unix: socketPath,
+			fetch: () => Response.json({ status: "ok" }),
+		});
+		try {
+			const result = await ensurePrivacyFilterDaemon();
+			expect(result.running).toBe(true);
+			expect(result.started).toBe(false);
+			expect(result.socketPath).toBe(socketPath);
+			// Healthy socket with no recorded state (someone else owns it): reused anyway.
+			expect(result.pid).toBeNull();
+			expect(result.reason).toBeNull();
+		} finally {
+			server.stop(true);
+		}
+	});
+
+	test("fails open with a reason when the daemon cannot start", async () => {
+		process.env.YELLO_PRIVACY_FILTER_SOCKET = join(dir, "missing.sock");
+		process.env.YELLO_PRIVACY_FILTER_BIN = join(dir, "no-such-binary");
+		const result = await ensurePrivacyFilterDaemon();
+		expect(result.running).toBe(false);
+		expect(result.started).toBe(false);
+		expect(result.pid).toBeNull();
+		expect(result.reason).toContain("privacy-filter-serve not found");
 	});
 });
 

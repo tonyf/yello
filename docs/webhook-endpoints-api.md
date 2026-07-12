@@ -11,7 +11,9 @@ Webhook endpoints are hosted-agent delivery targets. They are scoped to one agen
 - Humans need `canManageAgent(agentUserId)` to create/update/revoke endpoints.
 - Agent runtime callers can read their own endpoint state with `profile:read` and manage their own endpoint with `profile:update`.
 - Creation is gated by the owner billing scope's `webhooks` entitlement: Standard personal plan or Org plan. Billing failures fail open.
-- Endpoint URLs must be public; localhost, private, link-local, and cloud metadata hosts are rejected.
+- Endpoint URLs must use HTTPS and target a public host. At delivery time, every resolved IPv4/IPv6 address is checked;
+  delivery is rejected if any answer is non-public, and the connection is pinned to a validated address.
+- Redirects are disabled. TLS certificate verification, SNI, and the HTTP Host header use the endpoint's original hostname.
 - `signingSecret` is returned only on create and rotate.
 
 ## Delivery Payload

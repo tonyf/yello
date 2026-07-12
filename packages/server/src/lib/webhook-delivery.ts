@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { logger } from "@/lib/logger";
 import type { ChatMessageAppendResult, ChatMessageRecordV1 } from "@/lib/s2-chat";
 import { decryptSecret } from "@/lib/secret-encryption";
+import { sendPinnedWebhookRequest, type WebhookRequest, type WebhookResolver } from "@/lib/webhook-destination";
 
 const WEBHOOK_SIGNATURE_VERSION = "yello.webhook.delivery.v1";
 const DEFAULT_MAX_ATTEMPTS = 5;
@@ -174,6 +175,8 @@ export async function deliverDueWebhookAttempts(input: {
 	limit?: number;
 	now?: Date;
 	fetchFn?: typeof fetch;
+	resolveWebhook?: WebhookResolver;
+	requestWebhook?: WebhookRequest;
 	maxAttempts?: number;
 	timeoutMs?: number;
 	leaseMs?: number;
@@ -186,7 +189,9 @@ export async function deliverDueWebhookAttempts(input: {
 		deliverWebhookAttempt({
 			attempt,
 			now,
-			fetchFn: input.fetchFn ?? fetch,
+			fetchFn: input.fetchFn,
+			resolveWebhook: input.resolveWebhook,
+			requestWebhook: input.requestWebhook,
 			maxAttempts: input.maxAttempts,
 			timeoutMs: input.timeoutMs,
 		}),
@@ -257,7 +262,9 @@ export async function claimDueWebhookAttempts(input: { limit?: number; now?: Dat
 async function deliverWebhookAttempt(input: {
 	attempt: ClaimedWebhookAttempt;
 	now: Date;
-	fetchFn: typeof fetch;
+	fetchFn?: typeof fetch;
+	resolveWebhook?: WebhookResolver;
+	requestWebhook?: WebhookRequest;
 	maxAttempts?: number;
 	timeoutMs?: number;
 }) {
@@ -296,7 +303,7 @@ async function deliverWebhookAttempt(input: {
 	const abortController = new AbortController();
 	const timeout = setTimeout(() => abortController.abort(), input.timeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS);
 	try {
-		const response = await input.fetchFn(endpoint.url, {
+		const requestInit = {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -309,7 +316,18 @@ async function deliverWebhookAttempt(input: {
 			body: input.attempt.payload,
 			redirect: "manual",
 			signal: abortController.signal,
-		});
+		} satisfies RequestInit;
+		// Existing tests inject fetchFn; production always uses the destination-pinned transport.
+		const response = input.fetchFn
+			? await input.fetchFn(endpoint.url, requestInit)
+			: await sendPinnedWebhookRequest({
+					url: endpoint.url,
+					headers: requestInit.headers,
+					body: input.attempt.payload,
+					signal: abortController.signal,
+					resolve: input.resolveWebhook,
+					request: input.requestWebhook,
+				});
 
 		if (response.ok) {
 			const [completed] = await db

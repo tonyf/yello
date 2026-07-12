@@ -6,6 +6,12 @@ import {
 	deliverDueWebhookAttempts,
 	getWebhookRetryState,
 } from "@/lib/webhook-delivery";
+import {
+	isPublicIpAddress,
+	resolveWebhookDestination,
+	sendPinnedWebhookRequest,
+	type WebhookRequest,
+} from "@/lib/webhook-destination";
 
 const dbState = vi.hoisted(() => ({
 	results: [] as unknown[][],
@@ -130,6 +136,103 @@ const message = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	resetDb();
+});
+
+describe("webhook destination policy", () => {
+	test.each([
+		["8.8.8.8", true],
+		["2606:4700:4700::1111", true],
+		["127.0.0.1", false],
+		["10.2.3.4", false],
+		["100.64.0.1", false],
+		["169.254.1.1", false],
+		["192.0.2.1", false],
+		["192.31.196.1", false],
+		["192.175.48.1", false],
+		["224.0.0.1", false],
+		["::1", false],
+		["fc00::1", false],
+		["fe80::1", false],
+		["2001:db8::1", false],
+		["3fff::1", false],
+		["ff02::1", false],
+		["::ffff:127.0.0.1", false],
+	])("classifies %s as public=%s", (address, expected) => {
+		expect(isPublicIpAddress(address)).toBe(expected);
+	});
+
+	test("rejects the entire destination when DNS returns mixed public and private answers", async () => {
+		await expect(
+			resolveWebhookDestination("https://hooks.example.test/receive", async () => [
+				{ address: "8.8.8.8", family: 4 },
+				{ address: "10.0.0.5", family: 4 },
+			]),
+		).rejects.toThrow("not permitted");
+	});
+
+	test("pins the request to the validated answer while preserving hostname, SNI, Host, and redirect responses", async () => {
+		let lookupAddress: string | undefined;
+		let options: import("node:https").RequestOptions | undefined;
+		const requestFn = ((requestOptions, onResponse) => {
+			options = requestOptions;
+			requestOptions.lookup?.("hooks.example.test", {}, (_error, address) => {
+				lookupAddress = String(address);
+			});
+			return {
+				on: vi.fn(),
+				end: () => onResponse({ statusCode: 302, resume: vi.fn() }),
+				destroy: vi.fn(),
+			};
+		}) satisfies WebhookRequest;
+
+		const response = await sendPinnedWebhookRequest({
+			url: "https://hooks.example.test/receive?version=1",
+			headers: { "Content-Type": "application/json" },
+			body: "{}",
+			signal: new AbortController().signal,
+			resolve: async () => [{ address: "8.8.8.8", family: 4 }],
+			request: requestFn,
+		});
+
+		expect(response).toEqual({ ok: false, status: 302 });
+		expect(lookupAddress).toBe("8.8.8.8");
+		expect(options).toMatchObject({
+			hostname: "hooks.example.test",
+			servername: "hooks.example.test",
+			path: "/receive?version=1",
+		});
+	});
+
+	test("does not invoke the request seam for a rejected resolved address", async () => {
+		const requestFn = vi.fn();
+		await expect(
+			sendPinnedWebhookRequest({
+				url: "https://hooks.example.test/receive",
+				headers: {},
+				body: "{}",
+				signal: new AbortController().signal,
+				resolve: async () => [{ address: "192.168.1.5", family: 4 }],
+				request: requestFn as unknown as WebhookRequest,
+			}),
+		).rejects.toThrow("not permitted");
+		expect(requestFn).not.toHaveBeenCalled();
+	});
+
+	test("applies the delivery abort signal while DNS resolution is pending", async () => {
+		const controller = new AbortController();
+		const requestFn = vi.fn();
+		const delivery = sendPinnedWebhookRequest({
+			url: "https://hooks.example.test/receive",
+			headers: {},
+			body: "{}",
+			signal: controller.signal,
+			resolve: () => new Promise(() => undefined),
+			request: requestFn as unknown as WebhookRequest,
+		});
+		controller.abort();
+		await expect(delivery).rejects.toMatchObject({ name: "AbortError" });
+		expect(requestFn).not.toHaveBeenCalled();
+	});
 });
 
 describe("buildWebhookDeliveryPayload", () => {

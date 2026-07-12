@@ -501,9 +501,19 @@ function processCommand(pid: number): string | null {
 
 export function daemonCommandMatchesState(state: PrivacyFilterDaemonState, command: string | null): boolean {
 	if (!command) return false;
-	const invoked = basename(command.trim().split(/\s+/)[0] ?? "");
+	const argv = command.trim().split(/\s+/);
+	const invoked = basename(argv[0] ?? "");
 	const expected = basename(state.binary || "privacy-filter-serve");
-	return invoked === expected && command.includes(state.socketPath);
+	if (invoked !== expected) return false;
+	// The recorded socket must match the live process's --unix-socket argument
+	// *exactly*: a substring test would claim a daemon whose socket merely has
+	// ours as a prefix (/tmp/pf.sock vs /tmp/pf.sock2) and SIGTERM the wrong
+	// process. A socket path ps mangles (e.g. embedded whitespace) fails closed.
+	for (let i = 1; i < argv.length; i++) {
+		if (argv[i] === "--unix-socket" && argv[i + 1] === state.socketPath) return true;
+		if (argv[i] === `--unix-socket=${state.socketPath}`) return true;
+	}
+	return false;
 }
 
 function daemonStateMatchesProcess(state: PrivacyFilterDaemonState): boolean {

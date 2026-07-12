@@ -68,10 +68,30 @@ describe("daemon state ownership", () => {
 		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket /tmp/yello-pf.sock")).toBe(
 			true,
 		);
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket=/tmp/yello-pf.sock")).toBe(
+			true,
+		);
 		expect(daemonCommandMatchesState(state, "/usr/bin/sleep 1000")).toBe(false);
 		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket /tmp/other.sock")).toBe(
 			false,
 		);
+	});
+
+	test("requires the --unix-socket argument to match exactly, not as a substring", () => {
+		// A recycled pid running another daemon whose socket has ours as a
+		// prefix must not be treated as owned (we would SIGTERM the wrong one).
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket /tmp/yello-pf.sock2")).toBe(
+			false,
+		);
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --unix-socket=/tmp/yello-pf.sock2")).toBe(
+			false,
+		);
+		// The recorded path appearing in an unrelated argument does not count.
+		expect(
+			daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve --log /tmp/yello-pf.sock --bind 127.0.0.1"),
+		).toBe(false);
+		// No socket argument at all: not provably ours, fail closed.
+		expect(daemonCommandMatchesState(state, "/opt/bin/privacy-filter-serve")).toBe(false);
 	});
 });
 

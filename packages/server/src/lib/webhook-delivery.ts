@@ -167,8 +167,27 @@ export async function enqueueWebhookDeliveriesForMessage(input: {
 		};
 	});
 
-	await db.insert(schema.agentWebhookDeliveryAttempt).values(values);
-	return { enqueued: values.length };
+	await db
+		.insert(schema.agentWebhookDeliveryAttempt)
+		.values(values)
+		.onConflictDoNothing({
+			target: [
+				schema.agentWebhookDeliveryAttempt.endpointId,
+				schema.agentWebhookDeliveryAttempt.chatId,
+				schema.agentWebhookDeliveryAttempt.messageId,
+			],
+		});
+	const durableAttempts = await db
+		.select({ id: schema.agentWebhookDeliveryAttempt.id })
+		.from(schema.agentWebhookDeliveryAttempt)
+		.where(
+			and(
+				eq(schema.agentWebhookDeliveryAttempt.chatId, input.message.chatId),
+				eq(schema.agentWebhookDeliveryAttempt.messageId, input.message.id),
+				eq(schema.agentWebhookDeliveryAttempt.targetAgentUserId, input.targetAgentUserId),
+			),
+		);
+	return { enqueued: durableAttempts.length };
 }
 
 export async function deliverDueWebhookAttempts(input: {

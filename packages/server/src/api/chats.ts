@@ -14,6 +14,7 @@ import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
+import { ChatSendConflictError, ChatSendRecoveringError, sendRecoverableChatMessage } from "@/lib/chat-send-outbox";
 import {
 	canAccessChat,
 	capabilityError,
@@ -31,7 +32,6 @@ import { persistGrantReveals } from "@/lib/conversation-policy";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
-	appendChatMessage,
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
 	issueS2ChatAccessToken,
@@ -39,7 +39,6 @@ import {
 	signChatMessage,
 } from "@/lib/s2-chat";
 import { validationHook } from "@/lib/validators";
-import { enqueueWebhookDeliveriesForMessage } from "@/lib/webhook-delivery";
 import {
 	ChatMessageSignatureBody,
 	ChatParams,
@@ -61,6 +60,11 @@ function chatCapabilityContext(communicationScope?: string) {
 
 function otherParticipant(chat: { userAId: string; userBId: string }, userId: string) {
 	return chat.userAId === userId ? chat.userBId : chat.userAId;
+}
+
+async function hashOriginalMessageContent(content: string) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+	return Buffer.from(digest).toString("base64url");
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -335,77 +339,60 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			try {
 				const recipientUserId = otherParticipant(chat, caller.id);
-				const { storedContent, pendingReveals } = await prepareOutboundMessage({
+				const id = clientMessageId ?? crypto.randomUUID();
+				const originalContentHash = await hashOriginalMessageContent(trimmedContent);
+				const result = await sendRecoverableChatMessage({
 					chatId: chat.id,
 					authorUserId: caller.id,
 					recipientUserId,
-					content: trimmedContent,
-				});
-
-				const id = clientMessageId ?? crypto.randomUUID();
-				const contentSha256 = await sha256Base64Url(storedContent);
-				const signature = await signChatMessage({
-					chatId: chat.id,
-					authorUserId: caller.id,
 					clientMessageId: id,
-					contentSha256,
-				});
-				const message = {
-					v: 1,
-					id,
-					chatId: chat.id,
-					authorUserId: signature.authorUserId,
-					createdAt: signature.createdAt,
-					content: storedContent,
-					contentSha256,
-					signature: {
-						kid: signature.kid,
-						alg: signature.alg,
-						value: signature.signature,
+					originalContentHash,
+					prepare: async () => {
+						const { storedContent, pendingReveals } = await prepareOutboundMessage({
+							chatId: chat.id,
+							authorUserId: caller.id,
+							recipientUserId,
+							content: trimmedContent,
+						});
+						const contentSha256 = await sha256Base64Url(storedContent);
+						const signature = await signChatMessage({
+							chatId: chat.id,
+							authorUserId: caller.id,
+							clientMessageId: id,
+							contentSha256,
+						});
+						const message = {
+							v: 1,
+							id,
+							chatId: chat.id,
+							authorUserId: signature.authorUserId,
+							createdAt: signature.createdAt,
+							content: storedContent,
+							contentSha256,
+							signature: {
+								kid: signature.kid,
+								alg: signature.alg,
+								value: signature.signature,
+							},
+						} satisfies ChatMessageRecordV1;
+						return { message, pendingReveals };
 					},
-				} satisfies ChatMessageRecordV1;
-				const append = await appendChatMessage({ record: message });
-				try {
-					await persistGrantReveals(pendingReveals);
-				} catch (error) {
-					console.error("[chat-reveals] Failed to persist chat grant reveals", {
-						chatId: chat.id,
-						messageId: message.id,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
-				let webhookDelivery: { enqueued: number; error?: string };
-				try {
-					webhookDelivery = await enqueueWebhookDeliveriesForMessage({
-						message,
-						append,
-						targetAgentUserId: recipientUserId,
-					});
-				} catch (error) {
-					console.error("[webhook-delivery] Failed to enqueue chat message delivery", {
-						chatId: chat.id,
-						messageId: message.id,
-						targetAgentUserId: recipientUserId,
-						error: error instanceof Error ? error.message : String(error),
-					});
-					webhookDelivery = {
-						enqueued: 0,
-						error: "Failed to enqueue hosted-agent webhook delivery",
-					};
-				}
+				});
 				return c.json(
 					{
-						message,
-						webhookDelivery,
+						message: result.message,
+						webhookDelivery: result.webhookDelivery,
 						append: {
-							start: append.start,
-							end: append.end,
-							tail: append.tail,
+							start: result.append.start,
+							end: result.append.end,
+							tail: result.append.tail,
 						},
 					},
 					201,
 				);
 			} catch (error) {
+				if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
+				if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
 				const recipientUserId = otherParticipant(chat, caller.id);
 				await recordChatMessageRejection({
 					chat,

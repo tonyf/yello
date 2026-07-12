@@ -145,6 +145,7 @@ const mockAppendChatMessage = vi.fn().mockResolvedValue({
 	tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 });
 const mockEnqueueWebhookDeliveriesForMessage = vi.fn().mockResolvedValue({ enqueued: 1 });
+const mockSendRecoverableChatMessage = vi.fn();
 const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
 	stream: "chats/chat-1",
 	deleted: true,
@@ -283,6 +284,16 @@ vi.mock("@/lib/webhook-delivery", () => ({
 	enqueueWebhookDeliveriesForMessage: (...args: unknown[]) => mockEnqueueWebhookDeliveriesForMessage(...args),
 }));
 
+vi.mock("@/lib/chat-send-outbox", () => {
+	class ChatSendConflictError extends Error {}
+	class ChatSendRecoveringError extends Error {}
+	return {
+		ChatSendConflictError,
+		ChatSendRecoveringError,
+		sendRecoverableChatMessage: (...args: unknown[]) => mockSendRecoverableChatMessage(...args),
+	};
+});
+
 vi.mock("@/lib/presence", () => ({
 	clearChatPresence: (...args: unknown[]) => mockClearChatPresence(...args),
 	getChatPresence: (...args: unknown[]) => mockGetChatPresence(...args),
@@ -352,10 +363,8 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: chatsRouter } = await import("@/api/chats");
-const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
-const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
+const { ChatSendRecoveringError } = await import("@/lib/chat-send-outbox");
 const app = new Hono().route("/", chatsRouter);
-const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
 // A contact policy that redacts only phone; every other category is explicitly allowed.
 const PHONE_ONLY_POLICY_JSON =
@@ -417,6 +426,26 @@ beforeEach(() => {
 		tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 	});
 	mockEnqueueWebhookDeliveriesForMessage.mockResolvedValue({ enqueued: 1 });
+	mockSendRecoverableChatMessage.mockImplementation(async (input) => {
+		const prepared = await input.prepare();
+		const append = await mockAppendChatMessage({ record: prepared.message });
+		try {
+			const { persistGrantReveals } = await import("@/lib/conversation-policy");
+			await persistGrantReveals(prepared.pendingReveals);
+		} catch (error) {
+			console.error("[chat-reveals] Failed to persist chat grant reveals", {
+				chatId: input.chatId,
+				messageId: prepared.message.id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		const webhookDelivery = await mockEnqueueWebhookDeliveriesForMessage({
+			message: prepared.message,
+			append,
+			targetAgentUserId: input.recipientUserId,
+		});
+		return { message: prepared.message, append, webhookDelivery };
+	});
 	mockSanitizeChatMessageContent.mockResolvedValue({
 		sanitizedContent: "hello",
 		redactionsApplied: false,
@@ -867,24 +896,25 @@ describe("POST /:chatId/messages", () => {
 		});
 	});
 
-	test("does not persist reveal values when the S2 append fails", async () => {
+	test("returns 503 without recording a rejection when durable append recovery is incomplete", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
-		mockDetectPiiSpans.mockReturnValueOnce([
-			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
-		]);
-		mockSanitizeChatMessageContent.mockImplementationOnce(async (content: string) => ({
-			sanitizedContent: content,
-			redactionsApplied: false,
-		}));
-		mockAppendChatMessage.mockRejectedValueOnce(new Error("S2 append failed"));
-		pushDbResult(
-			[chatRow],
-			[],
-			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
-			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
-			[],
-		);
+		mockSendRecoverableChatMessage.mockRejectedValueOnce(new ChatSendRecoveringError("append recovery pending"));
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello",
+			clientMessageId: "message-1",
+		});
+
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({ error: "append recovery pending" });
+		expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(0);
+	});
+
+	test("does not return 201 while reveal persistence is still recovering", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockSendRecoverableChatMessage.mockRejectedValueOnce(new ChatSendRecoveringError("reveal persistence pending"));
+		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "Email tony@example.com",
@@ -892,57 +922,8 @@ describe("POST /:chatId/messages", () => {
 		});
 
 		expect(res.status).toBe(503);
-		expect(mockAppendChatMessage).toHaveBeenCalledTimes(1);
-		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(0);
-	});
-
-	test("continues when reveal persistence fails after the S2 append", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-		const valueHash = await hashShareValueForCategory("email", "tony@example.com");
-		mockDetectPiiSpans.mockReturnValueOnce([
-			{ category: "email", value: "tony@example.com", maskedPreview: "t***@example.com" },
-		]);
-		mockSanitizeChatMessageContent.mockImplementationOnce(async (content: string) => ({
-			sanitizedContent: content,
-			redactionsApplied: false,
-		}));
-		mockSha256Base64Url.mockResolvedValueOnce("hash-tokenized");
-		dbUpdateError = new Error("bad encryption key");
-		pushDbResult(
-			[chatRow],
-			[],
-			[{ policy: '{"version":1,"pii":{"email":"ask"}}' }],
-			[{ id: "grant-1", agentUserId: "agent-1", category: "email", valueHash, encryptedValue: null }],
-			[],
-		);
-
-		try {
-			const res = await jsonPost("/chat-1/messages", {
-				content: "Email tony@example.com",
-				clientMessageId: "message-1",
-			});
-
-			expect(res.status).toBe(201);
-			expect(mockAppendChatMessage).toHaveBeenCalledTimes(1);
-			expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledTimes(1);
-			expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
-			expect(dbOps.filter((op) => op.method === "insert")).toHaveLength(0);
-			expect(consoleError).toHaveBeenCalledWith("[chat-reveals] Failed to persist chat grant reveals", {
-				chatId: "chat-1",
-				messageId: "message-1",
-				error: "bad encryption key",
-			});
-			expect(await res.json()).toMatchObject({
-				message: {
-					id: "message-1",
-					content: "Email [[pii:grant-1]]",
-				},
-				webhookDelivery: { enqueued: 1 },
-			});
-		} finally {
-			consoleError.mockRestore();
-		}
+		expect(await res.json()).toEqual({ error: "reveal persistence pending" });
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
 	});
 
 	test("rejects messages that become empty after sanitization", async () => {

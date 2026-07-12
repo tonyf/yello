@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { hashShareValueForCategory } from "@/lib/chat-permissions";
 import { makeAgent, makeContactEdge, makeHuman, makeOrg } from "../helpers/test-db";
 
 // Real PGlite database + in-memory S2 fake; auth mocked, everything else real.
@@ -12,12 +13,65 @@ const s2FakePromise = vi.hoisted(async () => {
 	const { createS2ChatFake } = await import("../helpers/fake-s2");
 	return createS2ChatFake();
 });
+const failureInjection = vi.hoisted(() => ({
+	appendBefore: 0,
+	appendAfter: 0,
+	occupyExpectedSequence: 0,
+	webhookBefore: 0,
+	webhookAfter: 0,
+}));
 
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
 vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/s2-chat", async () => await s2FakePromise);
+vi.mock("@/lib/s2-chat", async () => {
+	const fake = await s2FakePromise;
+	const append = fake.appendChatMessage;
+	return {
+		...fake,
+		appendChatMessage: async (...args: Parameters<typeof append>) => {
+			if (failureInjection.occupyExpectedSequence > 0) {
+				failureInjection.occupyExpectedSequence -= 1;
+				const chatId = args[0].record.chatId;
+				const stream = `chats/${chatId}`;
+				const records = fake.__streams.get(stream) ?? [];
+				records.push({ type: "unrelated-record" });
+				fake.__streams.set(stream, records);
+			}
+			if (failureInjection.appendBefore > 0) {
+				failureInjection.appendBefore -= 1;
+				throw new Error("injected failure before S2 append");
+			}
+			const result = await append(...args);
+			if (failureInjection.appendAfter > 0) {
+				failureInjection.appendAfter -= 1;
+				throw new Error("injected ambiguous S2 append response");
+			}
+			return result;
+		},
+	};
+});
+vi.mock("@/lib/webhook-delivery", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/webhook-delivery")>();
+	return {
+		...actual,
+		enqueueWebhookDeliveriesForMessage: async (
+			...args: Parameters<typeof actual.enqueueWebhookDeliveriesForMessage>
+		) => {
+			if (failureInjection.webhookBefore > 0) {
+				failureInjection.webhookBefore -= 1;
+				throw new Error("injected failure during webhook enqueue");
+			}
+			const result = await actual.enqueueWebhookDeliveriesForMessage(...args);
+			if (failureInjection.webhookAfter > 0) {
+				failureInjection.webhookAfter -= 1;
+				throw new Error("injected failure before send completion");
+			}
+			return result;
+		},
+	};
+});
 vi.mock("@/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
@@ -42,9 +96,26 @@ async function send(path: string, body: unknown, method = "POST") {
 
 describe("chats (integration)", () => {
 	let db: Awaited<typeof testDbPromise>["db"];
+	const encryptionKey = Buffer.from(new Uint8Array(32).fill(13)).toString("base64url");
 
 	beforeEach(async () => {
 		db = (await testDbPromise).db;
+		Object.assign(failureInjection, {
+			appendBefore: 0,
+			appendAfter: 0,
+			occupyExpectedSequence: 0,
+			webhookBefore: 0,
+			webhookAfter: 0,
+		});
+		process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
+		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		resetSecretEncryptionKeyCache();
+	});
+
+	afterEach(async () => {
+		delete process.env.SECRETS_ENCRYPTION_KEY;
+		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		resetSecretEncryptionKeyCache();
 	});
 
 	async function setupChatPair() {
@@ -60,6 +131,191 @@ describe("chats (integration)", () => {
 		if (!chat) throw new Error("failed to insert chat");
 		return { org, agentA, agentB, chat };
 	}
+
+	async function addEndpoint(targetAgentUserId: string) {
+		const [endpoint] = await db
+			.insert(schema.agentWebhookEndpoint)
+			.values({
+				id: crypto.randomUUID(),
+				yelloAgentUserId: targetAgentUserId,
+				url: "https://recipient.example.test/hook",
+				signingSecret: "secret",
+			})
+			.returning();
+		if (!endpoint) throw new Error("failed to insert endpoint");
+		return endpoint;
+	}
+
+	async function attemptsForEndpoint(endpointId: string) {
+		return db
+			.select()
+			.from(schema.agentWebhookDeliveryAttempt)
+			.where(eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId));
+	}
+
+	async function expectOneLogicalSend(chatId: string, endpointId: string, clientMessageId: string) {
+		const s2 = await s2FakePromise;
+		const records = s2.__streams.get(`chats/${chatId}`) ?? [];
+		expect(records).toHaveLength(1);
+		expect(records[0]).toMatchObject({ id: clientMessageId, chatId });
+		expect(await attemptsForEndpoint(endpointId)).toHaveLength(1);
+	}
+
+	it("resumes the same content for the same author-scoped client message id", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		const body = { content: "idempotent hello", clientMessageId: "stable-message" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		const retry = await send(`/${chat.id}/messages`, body);
+
+		expect(retry.status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
+
+	it("returns 409 when the same author-scoped client message id is reused with different content", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+
+		expect(
+			(await send(`/${chat.id}/messages`, { content: "original", clientMessageId: "conflicting-message" })).status,
+		).toBe(201);
+		const conflict = await send(`/${chat.id}/messages`, {
+			content: "changed",
+			clientMessageId: "conflicting-message",
+		});
+
+		expect(conflict.status).toBe(409);
+		await expectOneLogicalSend(chat.id, endpoint.id, "conflicting-message");
+	});
+
+	it("recovers an ambiguous post-append result by conditional retry and exact-record comparison", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.appendAfter = 1;
+		const body = { content: "survives ambiguity", clientMessageId: "ambiguous-message" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		const recovered = await send(`/${chat.id}/messages`, body);
+
+		expect(recovered.status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
+
+	it("advances safely when the durable expected sequence contains a different record", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.occupyExpectedSequence = 1;
+		const body = { content: "must not append blindly", clientMessageId: "occupied-sequence-message" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		const records = (await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? [];
+		expect(records).toHaveLength(2);
+		expect(records[0]).toEqual({ type: "unrelated-record" });
+		expect(records[1]).toMatchObject({ id: body.clientMessageId });
+		expect(await attemptsForEndpoint(endpoint.id)).toHaveLength(1);
+	});
+
+	it("converges two distinct sends that race for the same S2 tail", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+
+		const [first, second] = await Promise.all([
+			send(`/${chat.id}/messages`, { content: "first concurrent send", clientMessageId: "concurrent-1" }),
+			send(`/${chat.id}/messages`, { content: "second concurrent send", clientMessageId: "concurrent-2" }),
+		]);
+
+		expect([first.status, second.status]).toEqual([201, 201]);
+		const records = (await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? [];
+		expect(records).toHaveLength(2);
+		expect(new Set(records.map((record) => (record as { id: string }).id))).toEqual(
+			new Set(["concurrent-1", "concurrent-2"]),
+		);
+		expect(await attemptsForEndpoint(endpoint.id)).toHaveLength(2);
+	});
+
+	it("keeps encrypted reveals durable before an S2 record can expose their tokens", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		const plaintext = "tony@example.com";
+		const grantId = crypto.randomUUID();
+		await db.insert(schema.chatPolicy).values({
+			id: crypto.randomUUID(),
+			chatId: chat.id,
+			senderUserId: agentA.user.id,
+			policy: '{"version":1,"pii":{"email":"ask"}}',
+		});
+		await db.insert(schema.chatShareGrant).values({
+			id: grantId,
+			chatId: chat.id,
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+			category: "email",
+			valueHash: await hashShareValueForCategory("email", plaintext),
+			grantedByUserId: agentA.user.id,
+		});
+		currentUser = agentA.user;
+		delete process.env.SECRETS_ENCRYPTION_KEY;
+		const { decryptSecret, resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		resetSecretEncryptionKeyCache();
+		const body = { content: `Email ${plaintext}`, clientMessageId: "reveal-message" };
+
+		expect([202, 503]).toContain((await send(`/${chat.id}/messages`, body)).status);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+
+		process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
+		resetSecretEncryptionKeyCache();
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		const [grant] = await db.select().from(schema.chatShareGrant).where(eq(schema.chatShareGrant.id, grantId));
+		expect(grant?.encryptedValue).toBeTruthy();
+		expect(grant?.encryptedValue).not.toContain(plaintext);
+		expect(await decryptSecret(grant?.encryptedValue ?? "")).toBe(plaintext);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
+
+	it("retries safely after a failure before S2 append", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.appendBefore = 2;
+		const body = { content: "retry before append", clientMessageId: "before-append-message" };
+
+		expect([202, 503]).toContain((await send(`/${chat.id}/messages`, body)).status);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+		expect(await attemptsForEndpoint(endpoint.id)).toHaveLength(0);
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
+
+	it("replays a failure during webhook enqueue without duplicating the S2 record or attempt", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.webhookBefore = 1;
+		const body = { content: "retry webhook enqueue", clientMessageId: "webhook-message" };
+
+		expect([202, 503]).toContain((await send(`/${chat.id}/messages`, body)).status);
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
+
+	it("replays completion after webhook enqueue committed without duplicating either side effect", async () => {
+		const { agentA, agentB, chat } = await setupChatPair();
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.webhookAfter = 1;
+		const body = { content: "retry completion", clientMessageId: "completion-message" };
+
+		expect([202, 503]).toContain((await send(`/${chat.id}/messages`, body)).status);
+		expect(await attemptsForEndpoint(endpoint.id)).toHaveLength(1);
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+	});
 
 	it("send sanitizes content, appends a signed record, and enqueues webhook delivery", async () => {
 		const { agentA, agentB, chat } = await setupChatPair();

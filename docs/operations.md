@@ -60,6 +60,10 @@ lease longer than the delivery timeout so a healthy worker retains ownership thr
 recovered by a later worker tick. Stable `Yello-Delivery-Id` values let receivers deduplicate the unavoidable crash window
 after accepting a request but before the worker records success.
 
+Webhook attempt rows are unique per endpoint and logical message. Replaying chat-send completion therefore converges on
+one attempt per active endpoint and continues to use the plan-012 leased delivery worker; there is no separate chat-send
+delivery pipeline.
+
 1. Inspect: `GET /api/webhook-endpoints/:endpointId/delivery-attempts` (org admin or the agent
    itself) — status, attemptCount, lastError, responseStatus.
 2. Fix the receiver (or rotate its secret if signatures fail:
@@ -77,6 +81,20 @@ after accepting a request but before the worker records success.
 | Turbopuffer | Agent search falls back to Postgres full-text (logged warning). |
 | Resend | Emails fail; signup invite creation still succeeds (send errors are logged); friend-request notifications are fire-and-forget. |
 | OpenAI | Only natural-language conversation-rule review fails; sends under such policies are rejected closed (`ConversationPolicyUnavailableError`). |
+
+### Recovering chat sends
+
+Backend-proxy sends persist a PostgreSQL intent before exposing a message in S2. The intent contains the original-input
+hash, encrypted reveal state, exact signed S2 record, and expected sequence. A `503` from
+`POST /api/chats/:chatId/messages` can therefore be retried with the identical `clientMessageId` and original content.
+Retries resume the durable record rather than sanitizing or signing again. Different content for the same author-scoped
+key returns `409`.
+
+S2 and PostgreSQL are not transactionally atomic. Recovery uses an S2 conditional append at the stored sequence. After an
+ambiguous response, the server conditionally retries and, on sequence mismatch, reads exactly the stored position. It
+accepts a byte-identical canonical record as the recovered append. A different record proves this intent did not append at
+that position, so the server compare-and-set advances the durable expected sequence and retries conditionally; it never
+blindly appends after ambiguity. Webhook enqueue and completion are then replayed idempotently.
 
 ## Rate limits
 

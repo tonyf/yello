@@ -194,6 +194,11 @@ else. Pinned contract:
 
 Client rules:
 
+- **Offsets are validated before use.** `start`/`end` must be integers with
+  `0 ≤ start < end ≤ byteLength(text)`, and both must land on UTF-8 character
+  boundaries (never on a continuation byte). One invalid span discards the
+  whole response — byte-slicing a coerced fractional or mid-character offset
+  corrupts text, so the model stage fails open to the regex stage instead.
 - **Unknown labels are ignored** (forward compatible); **unknown response
   shapes are a stage failure** (fail open to the regex stage). Do not carry
   speculative compatibility with other daemons' schemas (e.g. OpenAI
@@ -248,6 +253,13 @@ test must assert source-level equality of the two tables. Divergence between
   wait/hint, never double-spawn. Before any kill or cleanup, the pidfile must
   be validated against the live process (command/argv match) — pid reuse must
   not let us signal an unrelated process (r4620174261).
+- **Lifecycle operations are serialized** across processes by an O_EXCL lock
+  pidfile (`privacy-filter/daemon.lock`; a lock whose holder is dead is
+  stolen). Two concurrent starts must not both observe "no daemon" and
+  double-spawn. `daemon.json` is published atomically (temp file + rename),
+  and cleanup is ownership-checked: state/socket are removed only when
+  `daemon.json` still names the pid the caller judged stale, so a cleanup
+  racing a fresh start never tears down the new daemon's artifacts.
 - Stop is always available regardless of health state (a hung daemon must be
   recoverable from the TUI, r4620369293). SIGTERM → 5s → SIGKILL → remove
   socket + pidfile.
@@ -271,6 +283,11 @@ All seven gaps identified when this spec was written (keep-guard skipping
 regex spans; speculative OpenAI-schema normalization; the v1 five-category
 expansion heuristic; all-redact defaults; ask/deny on tier-2 categories; the
 diverged local pattern table; the off-spec label map) were closed on PR #17.
+A later review found the web guard still violating §4's single-splice rule —
+rampart rewrote the text before the regex stage, so a redact-mode URL could
+swallow a nested ask-mode email before the server's grant flow saw it. Fixed
+on PR #17: the web guard now uses rampart as a span detector only and feeds
+one splice over the original text.
 The canonical pattern table lives in `packages/core/src/pii-patterns.ts` and
 the server imports it. New divergence from this spec should be recorded here
 until fixed.

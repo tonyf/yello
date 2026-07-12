@@ -18,7 +18,17 @@
  */
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { PiiCategory, PiiModes } from "./pii-patterns";
@@ -113,6 +123,38 @@ function parsePrivacyFilterSpan(value: unknown): PrivacyFilterSpan {
 	};
 }
 
+/** A UTF-8 byte offset is a splice boundary iff it does not land on a continuation byte. */
+function isUtf8Boundary(bytes: Uint8Array, offset: number): boolean {
+	if (offset === bytes.length) return true;
+	const byte = bytes[offset];
+	return byte !== undefined && (byte & 0b1100_0000) !== 0b1000_0000;
+}
+
+/**
+ * Reject daemon offsets that byte-splicing would otherwise coerce: fractional
+ * or negative numbers, inverted or out-of-bounds ranges, and offsets inside a
+ * multibyte character. One bad span discards the whole response — the model
+ * stage fails open to the regex stage rather than corrupting text.
+ */
+export function assertValidSpanOffsets(text: string, spans: readonly PrivacyFilterSpan[]): void {
+	const bytes = new TextEncoder().encode(text);
+	for (const span of spans) {
+		if (
+			!Number.isInteger(span.start) ||
+			!Number.isInteger(span.end) ||
+			span.start < 0 ||
+			span.end > bytes.length ||
+			span.start >= span.end ||
+			!isUtf8Boundary(bytes, span.start) ||
+			!isUtf8Boundary(bytes, span.end)
+		) {
+			throw new Error(
+				`privacy-filter /detect returned invalid span offsets (${span.category} ${span.start}..${span.end})`,
+			);
+		}
+	}
+}
+
 /**
  * HTTP-over-UDS client for privacy-filter-serve. The URL host is a
  * placeholder; Bun routes the request through the `unix` socket option.
@@ -158,7 +200,9 @@ export class PrivacyFilterClient {
 		if (!body || typeof body !== "object" || !Array.isArray((body as { spans?: unknown }).spans)) {
 			throw new Error("privacy-filter /detect returned an unknown response shape");
 		}
-		return (body as { spans: unknown[] }).spans.map(parsePrivacyFilterSpan);
+		const spans = (body as { spans: unknown[] }).spans.map(parsePrivacyFilterSpan);
+		assertValidSpanOffsets(text, spans);
+		return spans;
 	}
 
 	async redact(text: string, timeoutMs = 10_000): Promise<{ redacted: string; spans: PrivacyFilterSpan[] }> {
@@ -357,17 +401,84 @@ export function readDaemonState(): PrivacyFilterDaemonState | null {
 	}
 }
 
+/** Publish daemon state atomically (temp file + rename) so a concurrent reader
+ * never observes a torn daemon.json. */
 function writeDaemonState(state: PrivacyFilterDaemonState) {
 	mkdirSync(privacyFilterDir(), { recursive: true, mode: 0o700 });
-	writeFileSync(daemonStateFile(), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+	const file = daemonStateFile();
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+	renameSync(tmp, file);
 }
 
-function clearDaemonArtifacts() {
+/**
+ * Remove the state file and socket, but only when they still belong to the
+ * state the caller judged stale: a concurrent starter may have published a
+ * fresh daemon since we read ours. `expected === null` means the caller saw no
+ * state and only clears leftovers that still have none behind them.
+ */
+function clearDaemonArtifacts(expected: PrivacyFilterDaemonState | null) {
+	const current = readDaemonState();
+	if (current && current.pid !== expected?.pid) return;
 	for (const file of [daemonStateFile(), privacyFilterSocketPath()]) {
 		try {
 			unlinkSync(file);
 		} catch {
 			/* already gone */
+		}
+	}
+}
+
+function lifecycleLockFile() {
+	return join(privacyFilterDir(), "daemon.lock");
+}
+
+/**
+ * Inter-process mutex for daemon lifecycle operations (start/stop). Two
+ * concurrent `yello privacy-filter start` runs must not both observe "no
+ * daemon", double-spawn, and then destroy each other's socket/state. The lock
+ * is an O_EXCL-created pidfile; a lock whose holder is dead is stolen.
+ */
+export async function acquireLifecycleLock(timeoutMs = 15_000): Promise<() => void> {
+	mkdirSync(privacyFilterDir(), { recursive: true, mode: 0o700 });
+	const lockFile = lifecycleLockFile();
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			const fd = openSync(lockFile, "wx", 0o600);
+			writeFileSync(fd, String(process.pid));
+			closeSync(fd);
+			return () => {
+				try {
+					if (readFileSync(lockFile, "utf-8").trim() === String(process.pid)) unlinkSync(lockFile);
+				} catch {
+					/* already gone */
+				}
+			};
+		} catch {
+			const holderPid = Number(
+				(() => {
+					try {
+						return readFileSync(lockFile, "utf-8").trim();
+					} catch {
+						return "";
+					}
+				})(),
+			);
+			if (Number.isInteger(holderPid) && holderPid > 0 && !processAlive(holderPid)) {
+				try {
+					unlinkSync(lockFile);
+				} catch {
+					/* already stolen */
+				}
+				continue;
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(
+					`Another privacy-filter lifecycle operation is in progress (lock: ${lockFile}, pid ${holderPid || "unknown"}).`,
+				);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
 	}
 }
@@ -497,6 +608,15 @@ export type StartPrivacyFilterResult = {
 export async function startPrivacyFilterDaemon(
 	options: StartPrivacyFilterOptions = {},
 ): Promise<StartPrivacyFilterResult> {
+	const release = await acquireLifecycleLock();
+	try {
+		return await startPrivacyFilterDaemonLocked(options);
+	} finally {
+		release();
+	}
+}
+
+async function startPrivacyFilterDaemonLocked(options: StartPrivacyFilterOptions): Promise<StartPrivacyFilterResult> {
 	const socketPath = privacyFilterSocketPath();
 	const client = new PrivacyFilterClient(socketPath);
 	const timeoutMs = options.timeoutMs ?? 30_000;
@@ -505,7 +625,7 @@ export async function startPrivacyFilterDaemon(
 	const existing = readDaemonState();
 	if (existing && processAlive(existing.pid)) {
 		if (!daemonStateMatchesProcess(existing)) {
-			clearDaemonArtifacts();
+			clearDaemonArtifacts(existing);
 		} else {
 			const healthy = (await client.health()) || (await waitForHealth(client, timeoutMs, () => false));
 			if (healthy) {
@@ -517,7 +637,7 @@ export async function startPrivacyFilterDaemon(
 			);
 		}
 	}
-	if (!existing || !processAlive(existing.pid)) clearDaemonArtifacts();
+	if (!existing || !processAlive(existing.pid)) clearDaemonArtifacts(existing);
 
 	if (Buffer.byteLength(socketPath, "utf-8") > 100) {
 		throw new Error(
@@ -571,18 +691,19 @@ export async function startPrivacyFilterDaemon(
 		throw new Error(`Failed to start ${binary}${spawnFailure.error ? `: ${spawnFailure.error.message}` : ""}`);
 	}
 
-	writeDaemonState({
+	const published: PrivacyFilterDaemonState = {
 		version: 1,
 		pid: child.pid,
 		socketPath,
 		binary,
 		startedAt: new Date().toISOString(),
-	});
+	};
+	writeDaemonState(published);
 
 	const healthy = await waitForHealth(client, timeoutMs, () => child.exitCode !== null || spawnFailure.error !== null);
 	if (!healthy) {
 		if (child.exitCode === null && !spawnFailure.error) child.kill("SIGTERM");
-		clearDaemonArtifacts();
+		clearDaemonArtifacts(published);
 		const tail = readDaemonLogTail();
 		throw new Error(
 			`privacy-filter daemon failed to become healthy within ${Math.round(timeoutMs / 1000)}s.` +
@@ -618,23 +739,28 @@ export type StopPrivacyFilterResult = {
 
 /** Stop the daemon (SIGTERM, then SIGKILL after 5s) and clean up socket/state. */
 export async function stopPrivacyFilterDaemon(): Promise<StopPrivacyFilterResult> {
-	const state = readDaemonState();
-	if (!state || !processAlive(state.pid)) {
-		clearDaemonArtifacts();
-		return { stopped: false, wasRunning: false, pid: state?.pid ?? null };
-	}
-	if (!daemonStateMatchesProcess(state)) {
-		clearDaemonArtifacts();
-		return { stopped: false, wasRunning: false, pid: state.pid };
-	}
+	const release = await acquireLifecycleLock();
+	try {
+		const state = readDaemonState();
+		if (!state || !processAlive(state.pid)) {
+			clearDaemonArtifacts(state);
+			return { stopped: false, wasRunning: false, pid: state?.pid ?? null };
+		}
+		if (!daemonStateMatchesProcess(state)) {
+			clearDaemonArtifacts(state);
+			return { stopped: false, wasRunning: false, pid: state.pid };
+		}
 
-	process.kill(state.pid, "SIGTERM");
-	const deadline = Date.now() + 5_000;
-	while (Date.now() < deadline && processAlive(state.pid)) {
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	if (processAlive(state.pid)) process.kill(state.pid, "SIGKILL");
+		process.kill(state.pid, "SIGTERM");
+		const deadline = Date.now() + 5_000;
+		while (Date.now() < deadline && processAlive(state.pid)) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		if (processAlive(state.pid)) process.kill(state.pid, "SIGKILL");
 
-	clearDaemonArtifacts();
-	return { stopped: true, wasRunning: true, pid: state.pid };
+		clearDaemonArtifacts(state);
+		return { stopped: true, wasRunning: true, pid: state.pid };
+	} finally {
+		release();
+	}
 }

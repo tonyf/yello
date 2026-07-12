@@ -1,10 +1,12 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	acquireLifecycleLock,
 	applyRedactionSpans,
 	applyRegexRedactions,
+	assertValidSpanOffsets,
 	chunkTextForDetection,
 	daemonCommandMatchesState,
 	guardChatMessage,
@@ -228,6 +230,20 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 					return Response.json({ detected_spans: [{ category: "EMAIL", start: 13, end: 19, score: 0.99 }] });
 				}
 				if (text.includes("malformed-span")) return Response.json({ spans: [{ category: "EMAIL", start: 0 }] });
+				if (text.includes("fractional-span")) {
+					return Response.json({ spans: [{ category: "EMAIL", start: 0.5, end: 6.5, score: 0.99 }] });
+				}
+				if (text.includes("oob-span")) {
+					return Response.json({ spans: [{ category: "EMAIL", start: 0, end: 10_000, score: 0.99 }] });
+				}
+				if (text.includes("inverted-span")) {
+					return Response.json({ spans: [{ category: "EMAIL", start: 6, end: 6, score: 0.99 }] });
+				}
+				if (text.includes("multibyte-span")) {
+					// "é" is 2 bytes; land the end offset inside it.
+					const index = new TextEncoder().encode(text).indexOf(0xc3);
+					return Response.json({ spans: [{ category: "EMAIL", start: 0, end: index + 1, score: 0.99 }] });
+				}
 				const bytes = new TextEncoder().encode(text);
 				const needle = new TextEncoder().encode("a@b.co");
 				const spans: PrivacyFilterSpan[] = [];
@@ -386,5 +402,91 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 			modelActive: false,
 			regexActive: false,
 		});
+	});
+
+	test.each([
+		"fractional-span",
+		"oob-span",
+		"inverted-span",
+	])("redactOutboundText falls back to regex when the daemon returns %s offsets", async (trigger) => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, `${trigger} a@b.co`);
+		expect(result).toEqual({ text: `${trigger} [redacted email]`, redacted: true });
+	});
+
+	test("redactOutboundText falls back to regex when offsets land inside a multibyte character", async () => {
+		const client = new PrivacyFilterClient(socketPath);
+		const result = await redactOutboundText(client, { email: "redact" }, "multibyte-span café a@b.co");
+		expect(result).toEqual({ text: "multibyte-span café [redacted email]", redacted: true });
+	});
+});
+
+describe("assertValidSpanOffsets", () => {
+	// "é" is 2 UTF-8 bytes (0xC3 0xA9 at offsets 3–4) → 12 bytes total; the
+	// only non-boundary offset in the string is 4 (é's continuation byte).
+	const text = "café a@b.co";
+
+	test("accepts integer spans on UTF-8 boundaries", () => {
+		expect(() => assertValidSpanOffsets(text, [span("EMAIL", 6, 12)])).not.toThrow();
+		expect(() => assertValidSpanOffsets(text, [span("EMAIL", 0, 5)])).not.toThrow();
+		expect(() => assertValidSpanOffsets(text, [span("EMAIL", 3, 5)])).not.toThrow();
+	});
+
+	test.each([
+		["fractional start", span("EMAIL", 0.5, 6)],
+		["fractional end", span("EMAIL", 0, 5.5)],
+		["negative start", span("EMAIL", -1, 6)],
+		["end past the byte length", span("EMAIL", 6, 13)],
+		["inverted range", span("EMAIL", 6, 6)],
+		["start inside a multibyte character", span("EMAIL", 4, 6)],
+		["end inside a multibyte character", span("EMAIL", 0, 4)],
+		["NaN offsets", span("EMAIL", Number.NaN, 6)],
+	])("rejects %s", (_name, bad) => {
+		expect(() => assertValidSpanOffsets(text, [bad])).toThrow(/invalid span offsets/);
+	});
+});
+
+describe("daemon lifecycle lock", () => {
+	let dir: string;
+	let previousConfigDir: string | undefined;
+
+	beforeEach(() => {
+		dir = mkdtempSync(join(tmpdir(), "pf-lock-"));
+		previousConfigDir = process.env.YELLO_CONFIG_DIR;
+		process.env.YELLO_CONFIG_DIR = dir;
+	});
+
+	afterEach(() => {
+		if (previousConfigDir === undefined) delete process.env.YELLO_CONFIG_DIR;
+		else process.env.YELLO_CONFIG_DIR = previousConfigDir;
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("serializes lifecycle operations and releases cleanly", async () => {
+		const release = await acquireLifecycleLock(1_000);
+		await expect(acquireLifecycleLock(300)).rejects.toThrow(/lifecycle operation is in progress/);
+		release();
+		const again = await acquireLifecycleLock(1_000);
+		again();
+	});
+
+	test("steals a lock whose holder is dead", async () => {
+		const lockFile = join(dir, "privacy-filter", "daemon.lock");
+		mkdirSync(join(dir, "privacy-filter"), { recursive: true });
+		// A pid far above any real pid space: definitely not alive.
+		writeFileSync(lockFile, "99999999");
+		const release = await acquireLifecycleLock(1_000);
+		expect(readFileSync(lockFile, "utf-8").trim()).toBe(String(process.pid));
+		release();
+		expect(existsSync(lockFile)).toBe(false);
+	});
+
+	test("release does not remove a lock reacquired by someone else", async () => {
+		const lockFile = join(dir, "privacy-filter", "daemon.lock");
+		const release = await acquireLifecycleLock(1_000);
+		// Simulate a crash + another process taking the lock over.
+		writeFileSync(lockFile, "12345");
+		release();
+		expect(readFileSync(lockFile, "utf-8").trim()).toBe("12345");
 	});
 });

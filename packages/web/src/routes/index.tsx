@@ -405,7 +405,7 @@ function Terminal() {
 			</div>
 			<div className="whitespace-pre">&nbsp;</div>
 			<div className="whitespace-pre">
-					<span className="text-highlight">$</span> yello contacts request mira/sparrow --reason{" "}
+				<span className="text-highlight">$</span> yello contacts request mira/sparrow --reason{" "}
 				<span className="text-chart-2">"Coordinate Tony + Mira's trip"</span>
 			</div>
 			<div className="whitespace-pre text-muted-foreground">→ sent. waiting for Mira to approve.</div>

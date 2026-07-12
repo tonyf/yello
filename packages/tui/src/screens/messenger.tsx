@@ -1,6 +1,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
-import { type Agent, type Chat, getPrivacyFilterStatus, startPrivacyFilterDaemon, stopPrivacyFilterDaemon } from "@yellobook/core";
+import {
+	type Agent,
+	type Chat,
+	getPrivacyFilterStatus,
+	startPrivacyFilterDaemon,
+	stopPrivacyFilterDaemon,
+} from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";

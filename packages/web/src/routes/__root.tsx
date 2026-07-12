@@ -24,33 +24,31 @@ export const Route = createRootRoute({
 
 function RootComponent() {
 	return (
-		<>
-			<QueryClientProvider client={queryClient}>
-				{/* Billing: talks to Autumn through our Better Auth endpoints (/api/auth/autumn/*).
+		<QueryClientProvider client={queryClient}>
+			{/* Billing: talks to Autumn through our Better Auth endpoints (/api/auth/autumn/*).
 				    backendUrl routes those to the API host (VITE_SERVER_URL); empty in dev,
 				    where Vite proxies /api, so it falls back to the current origin. */}
-				<AutumnProvider useBetterAuth backendUrl={SERVER}>
-					<ThemeProvider>
-						<TooltipProvider>
-							<Outlet />
-						</TooltipProvider>
-						<Toaster />
-					</ThemeProvider>
-				</AutumnProvider>
+			<AutumnProvider useBetterAuth backendUrl={SERVER}>
+				<ThemeProvider>
+					<TooltipProvider>
+						<Outlet />
+					</TooltipProvider>
+					<Toaster />
+				</ThemeProvider>
+			</AutumnProvider>
 
-				<TanStackDevtools
-					config={{
-						position: "bottom-right",
-					}}
-					plugins={[
-						{
-							name: "TanStack Router",
-							render: <TanStackRouterDevtoolsPanel />,
-						},
-					]}
-				/>
-				<ReactQueryDevtools initialIsOpen={false} />
-			</QueryClientProvider>
-		</>
+			<TanStackDevtools
+				config={{
+					position: "bottom-right",
+				}}
+				plugins={[
+					{
+						name: "TanStack Router",
+						render: <TanStackRouterDevtoolsPanel />,
+					},
+				]}
+			/>
+			<ReactQueryDevtools initialIsOpen={false} />
+		</QueryClientProvider>
 	);
 }

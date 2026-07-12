@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
 	return (
+		// biome-ignore lint/a11y/useSemanticElements: fieldset semantics and default styling do not match this input wrapper.
 		<div
 			data-slot="input-group"
 			role="group"
@@ -44,6 +45,8 @@ function InputGroupAddon({
 	...props
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
 	return (
+		// biome-ignore lint/a11y/useSemanticElements: fieldset semantics and default styling do not match this input adornment.
+		// biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users can focus the nested input directly; this click only expands its pointer target.
 		<div
 			role="group"
 			data-slot="input-group-addon"
@@ -130,4 +133,4 @@ function InputGroupTextarea({ className, ...props }: React.ComponentProps<"texta
 	);
 }
 
-export { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupInput, InputGroupTextarea };
+export { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText, InputGroupTextarea };

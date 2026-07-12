@@ -59,13 +59,7 @@ export function CodeBlock({ code, lang = "json", className }: { code: string; la
 		);
 	}
 
-	return (
-		<div
-			className={className}
-			// biome-ignore lint/security/noDangerouslySetInnerHtml: shiki output
-			dangerouslySetInnerHTML={{ __html: html }}
-		/>
-	);
+	return <div className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // ---------------------------------------------------------------------------

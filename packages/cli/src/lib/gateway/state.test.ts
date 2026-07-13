@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -255,6 +264,51 @@ describe("gateway state", () => {
 				workdir: identity.workdir,
 			}),
 		).toBe("ambiguous");
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: true,
+				evidence: { ...evidence, processStartedAt: "Sat Jul 12 11:00:00 2026" },
+				agentUserId: identity.agentUserId,
+				workdir: identity.workdir,
+			}),
+		).toBe("dead");
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: true,
+				evidence: { ...evidence, command: "bun yello gateway agent codex" },
+				agentUserId: identity.agentUserId,
+				workdir: identity.workdir,
+			}),
+		).toBe("ambiguous");
+	});
+
+	test("canonicalizes symlinked workdirs when verifying live ownership", () => {
+		const root = tempDir();
+		const physical = join(root, "physical");
+		const linked = join(root, "linked");
+		mkdirSync(physical);
+		symlinkSync(physical, linked);
+		const identity: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: physical,
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: true,
+				evidence: {
+					command: identity.command,
+					processStartedAt: identity.processStartedAt,
+					workdir: physical,
+				},
+				agentUserId: identity.agentUserId,
+				workdir: linked,
+			}),
+		).toBe("verified");
 	});
 
 	test("distinguishes missing and invalid process identity files", () => {

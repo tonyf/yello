@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	renameSync,
 	unlinkSync,
 	writeFileSync,
@@ -101,6 +102,14 @@ function ensureGatewayDir(path: string) {
 		chmodSync(dirname(path), 0o700);
 	} catch {
 		/* ignore */
+	}
+}
+
+function canonicalWorkdir(path: string) {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
 	}
 }
 
@@ -385,7 +394,7 @@ function processEvidence(pid: number): GatewayProcessEvidence | null {
 				?.slice(1) ?? null;
 	}
 	if (!workdir) return null;
-	return { processStartedAt: match[1].trim(), command: match[2].trim(), workdir: resolve(workdir) };
+	return { processStartedAt: match[1].trim(), command: match[2].trim(), workdir: canonicalWorkdir(workdir) };
 }
 
 export function gatewayProcessIdentityMatches(
@@ -396,11 +405,11 @@ export function gatewayProcessIdentityMatches(
 ) {
 	return (
 		identity.agentUserId === agentUserId &&
-		resolve(identity.workdir) === resolve(workdir) &&
+		canonicalWorkdir(identity.workdir) === canonicalWorkdir(workdir) &&
 		evidence !== null &&
 		evidence.processStartedAt === identity.processStartedAt &&
 		evidence.command === identity.command &&
-		resolve(evidence.workdir) === resolve(identity.workdir) &&
+		canonicalWorkdir(evidence.workdir) === canonicalWorkdir(identity.workdir) &&
 		/(^|\s)gateway(\s|$)/.test(evidence.command)
 	);
 }
@@ -408,11 +417,12 @@ export function gatewayProcessIdentityMatches(
 export function captureGatewayProcessIdentity(pid: number, agentUserId: string, workdir: string) {
 	const evidence = processEvidence(pid);
 	if (!evidence || !/(^|\s)gateway(\s|$)/.test(evidence.command)) return null;
+	if (canonicalWorkdir(evidence.workdir) !== canonicalWorkdir(workdir)) return null;
 	return {
 		version: 1,
 		pid,
 		agentUserId,
-		workdir: resolve(workdir),
+		workdir: canonicalWorkdir(evidence.workdir),
 		command: evidence.command,
 		processStartedAt: evidence.processStartedAt,
 		startedAt: new Date().toISOString(),
@@ -429,12 +439,16 @@ export function classifyGatewayProcess(
 ): GatewayProcessStatus {
 	if (!input.alive) return "dead";
 	if (!input.evidence) return "ambiguous";
-	if (identity.agentUserId !== input.agentUserId || resolve(identity.workdir) !== resolve(input.workdir)) {
+	if (
+		identity.agentUserId !== input.agentUserId ||
+		canonicalWorkdir(identity.workdir) !== canonicalWorkdir(input.workdir)
+	) {
 		return "ambiguous";
 	}
+	if (input.evidence.processStartedAt !== identity.processStartedAt) return "dead";
 	return gatewayProcessIdentityMatches(identity, input.evidence, input.agentUserId, input.workdir)
 		? "verified"
-		: "dead";
+		: "ambiguous";
 }
 
 export function gatewayProcessStatus(

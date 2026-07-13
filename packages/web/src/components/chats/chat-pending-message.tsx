@@ -1,7 +1,9 @@
 import { RotateCcwIcon, ShieldCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { RedactedText } from "@/components/chats/redacted-text";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
 import { cn } from "@/lib/utils";
 
 /**
@@ -39,27 +41,25 @@ export function ChatPendingMessage({
 }) {
 	const failed = pending.status === "failed";
 	return (
-		<article className="group/message grid grid-cols-[minmax(0,1fr)_2rem] gap-3">
-			<div className="col-start-1 row-start-1 w-full max-w-[min(42rem,85%)] min-w-0 justify-self-end">
-				<div className="mb-1 flex items-center justify-end gap-2 px-1 text-xs text-muted-foreground">
+		<Message align="end" role="article">
+			<MessageAvatar>{avatar}</MessageAvatar>
+			<MessageContent>
+				<MessageHeader>
 					<span className="truncate">{authorName}</span>
 					<time dateTime={pending.createdAt}>
 						{new Date(pending.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
 					</time>
 					{failed ? <span className="font-medium text-destructive">Not sent</span> : <output>Sending…</output>}
-				</div>
-				<div
-					className={cn(
-						"rounded-lg bg-primary px-4 py-3 text-sm leading-relaxed text-primary-foreground shadow-sm",
-						!failed && "opacity-70",
-					)}
-				>
-					<p className="whitespace-pre-wrap wrap-break-word">
-						<RedactedText text={pending.content} />
-					</p>
-				</div>
+				</MessageHeader>
+				<Bubble align="end" className={cn(!failed && "opacity-70")} variant={failed ? "destructive" : "default"}>
+					<BubbleContent>
+						<p className="whitespace-pre-wrap wrap-break-word">
+							<RedactedText text={pending.content} />
+						</p>
+					</BubbleContent>
+				</Bubble>
 				{(pending.redacted || (failed && onRetry)) && (
-					<div className="mt-1 flex items-center justify-end gap-2 px-1">
+					<MessageFooter className="flex-wrap gap-2">
 						{pending.redacted && (
 							<p className="flex items-center gap-1 text-xs text-muted-foreground">
 								<ShieldCheckIcon aria-hidden="true" className="size-3" />
@@ -72,10 +72,9 @@ export function ChatPendingMessage({
 								Retry
 							</Button>
 						)}
-					</div>
+					</MessageFooter>
 				)}
-			</div>
-			<div className="col-start-2 row-start-1">{avatar}</div>
-		</article>
+			</MessageContent>
+		</Message>
 	);
 }

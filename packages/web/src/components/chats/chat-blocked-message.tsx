@@ -8,7 +8,9 @@ import type {
 import type { LocalPendingMessage } from "@/components/chats/chat-pending-message";
 import { CATEGORY_LABELS } from "@/components/chats/chat-permissions";
 import { RedactedText } from "@/components/chats/redacted-text";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
 import type { ChatSendError } from "@/lib/queries";
 import type { VerifiedChatMessage } from "@/lib/s2-chat";
 import { cn } from "@/lib/utils";
@@ -274,9 +276,10 @@ export function ChatBlockedMessage({
 		!!onReview && view.reason === "permission_required" && (status === "pending" || status === "unknown");
 
 	return (
-		<article className="group/message grid grid-cols-[minmax(0,1fr)_2rem] gap-3">
-			<div className="col-start-1 row-start-1 w-full max-w-[min(42rem,85%)] min-w-0 justify-self-end">
-				<div className="mb-1 flex items-center justify-end gap-2 px-1 text-xs text-muted-foreground">
+		<Message align="end" role="article">
+			<MessageAvatar aria-hidden="true" className="invisible" />
+			<MessageContent>
+				<MessageHeader>
 					<span className="flex min-w-0 items-center gap-1 font-medium text-destructive">
 						<ShieldXIcon aria-hidden="true" className="size-3" />
 						<span className="truncate">Not delivered</span>
@@ -284,19 +287,16 @@ export function ChatBlockedMessage({
 					<time dateTime={view.createdAt}>
 						{new Date(view.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
 					</time>
-				</div>
-				<div
-					className={cn(
-						"rounded-lg border border-dashed border-destructive/50 bg-destructive/5 text-sm leading-relaxed text-foreground",
-						compact ? "px-3 py-2 opacity-75" : "px-4 py-3",
-					)}
-				>
-					<p className="whitespace-pre-wrap wrap-break-word">
-						<RedactedText text={view.content} />
-					</p>
-				</div>
+				</MessageHeader>
+				<Bubble align="end" className={cn(compact && "opacity-75")} variant="destructive">
+					<BubbleContent>
+						<p className="whitespace-pre-wrap wrap-break-word">
+							<RedactedText text={view.content} />
+						</p>
+					</BubbleContent>
+				</Bubble>
 				{!compact && (
-					<div className="mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1">
+					<MessageFooter className="flex-wrap gap-x-2 gap-y-1">
 						<ReasonLine canResend={canResend} detail={view} status={status} />
 						{showReview && (
 							<Button onClick={onReview} size="xs" type="button" variant="outline">
@@ -314,11 +314,10 @@ export function ChatBlockedMessage({
 								Resend
 							</Button>
 						)}
-					</div>
+					</MessageFooter>
 				)}
-			</div>
-			<div aria-hidden="true" className="col-start-2 row-start-1" />
-		</article>
+			</MessageContent>
+		</Message>
 	);
 }
 

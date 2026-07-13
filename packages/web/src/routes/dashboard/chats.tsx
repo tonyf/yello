@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	AlertTriangleIcon,
 	CheckIcon,
@@ -14,7 +13,7 @@ import {
 	TrashIcon,
 } from "lucide-react";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { formatAgentHandle } from "@/components/agents/agent-handle";
 import type {
@@ -56,6 +55,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -67,6 +67,17 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
+import {
+	MessageScroller,
+	MessageScrollerButton,
+	MessageScrollerContent,
+	MessageScrollerItem,
+	MessageScrollerProvider,
+	MessageScrollerViewport,
+	useMessageScrollerScrollable,
+} from "@/components/ui/message-scroller";
 import {
 	Sidebar,
 	SidebarContent,
@@ -819,11 +830,6 @@ function ChatThread({
 	onSend: (content: string) => Promise<void>;
 	permissionRequests: ChatPermissionRequest[];
 }) {
-	const viewportRef = useRef<HTMLDivElement | null>(null);
-	const [showJumpToLatest, setShowJumpToLatest] = useState(false);
-	const lastVisibleSeqNumRef = useRef<number | null>(null);
-	const wasAtEndRef = useRef(true);
-	const updateReadCursor = useUpdateChatReadCursor(chat.id);
 	const latestValidSeqNum = useMemo(() => {
 		for (let index = items.length - 1; index >= 0; index -= 1) {
 			const item = items[index];
@@ -841,114 +847,63 @@ function ChatThread({
 		});
 	}, [items]);
 
-	const virtualizer = useVirtualizer({
-		count: items.length,
-		getScrollElement: () => viewportRef.current,
-		estimateSize: () => 104,
-		getItemKey: (index) => items[index]?.key ?? index,
-		anchorTo: "end",
-		followOnAppend: true,
-		overscan: 6,
-		scrollEndThreshold: 80,
-	});
-
-	const virtualItems = virtualizer.getVirtualItems();
-	const virtualHeight = virtualizer.getTotalSize();
-
-	const syncEndState = useCallback(() => {
-		const atEnd = virtualizer.isAtEnd(80);
-		wasAtEndRef.current = atEnd;
-		setShowJumpToLatest(items.length > 0 && !atEnd);
-		if (!atEnd || latestValidSeqNum === null || !canWrite) return;
-		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
-		lastVisibleSeqNumRef.current = latestValidSeqNum;
-		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
-	}, [canWrite, latestValidSeqNum, items.length, updateReadCursor, virtualizer]);
-
-	useLayoutEffect(() => {
-		if (items.length > 0 && wasAtEndRef.current) {
-			virtualizer.scrollToEnd();
-		}
-		const frame = window.requestAnimationFrame(syncEndState);
-		return () => window.cancelAnimationFrame(frame);
-	}, [items.length, syncEndState, virtualizer]);
-
-	function handleScroll() {
-		syncEndState();
-	}
-
-	function scrollToLatest() {
-		if (items.length > 0) {
-			virtualizer.scrollToEnd({ behavior: "smooth" });
-		}
-		window.requestAnimationFrame(syncEndState);
-	}
-
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<div className="relative min-h-0 flex-1">
-				<div className="h-full overflow-y-auto scroll-smooth" onScroll={handleScroll} ref={viewportRef}>
-					{items.length === 0 ? (
-						<div className="mx-auto flex min-h-full w-full max-w-3xl px-4 py-6">
-							<ThreadEmptyState canWrite={canWrite} />
-						</div>
-					) : (
-						<div className="relative mx-auto w-full max-w-3xl" style={{ height: virtualHeight }}>
-							{virtualItems.map((virtualItem) => {
-								const item = items[virtualItem.index];
-								if (!item) return null;
-								const isFirstInGroup = groupStarts[virtualItem.index] ?? true;
-								return (
-									<div
-										className={cn("absolute top-0 left-0 w-full px-4", isFirstInGroup ? "pt-4" : "pt-0.5")}
-										data-index={virtualItem.index}
-										key={virtualItem.key}
-										ref={virtualizer.measureElement}
-										style={{ transform: `translateY(${virtualItem.start}px)` }}
-									>
-										{item.kind === "message" ? (
-											<ChatMessage
-												chat={chat}
-												currentUserId={currentUserId}
-												isFirstInGroup={isFirstInGroup}
-												message={item.message}
-											/>
-										) : item.kind === "pending" ? (
-											<ChatPendingMessage
-												authorName={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
-												avatar={
-													<ParticipantAvatar
-														className="mt-5"
-														image={currentUserId ? getParticipant(chat, currentUserId).image : null}
-														name={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
-													/>
-												}
-												onRetry={() => onRetryPending(item.pending)}
-												pending={item.pending}
-											/>
-										) : (
-											<ChatBlockedMessage
-												compact={!liveBlockedKeys.has(item.key)}
-												onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
-												onReview={onReview}
-												requests={permissionRequests}
-												view={toBlockedView(item.kind === "blocked" ? item.blocked : item.rejection)}
-											/>
-										)}
-									</div>
-								);
-							})}
-						</div>
-					)}
-				</div>
-				{showJumpToLatest && (
-					<div className="pointer-events-none absolute right-4 bottom-4 flex justify-end">
-						<Button className="pointer-events-auto shadow-md" onClick={scrollToLatest} size="sm" type="button">
-							Jump to latest
-						</Button>
-					</div>
-				)}
-			</div>
+			<MessageScrollerProvider autoScroll defaultScrollPosition="end" scrollEdgeThreshold={80}>
+				<MessageScroller className="min-h-0 flex-1">
+					<MessageScrollerViewport>
+						<MessageScrollerContent className="mx-auto w-full max-w-3xl">
+							{items.length === 0 ? (
+								<MessageScrollerItem className="flex flex-1 px-4 py-6">
+									<ThreadEmptyState canWrite={canWrite} />
+								</MessageScrollerItem>
+							) : (
+								items.map((item, index) => {
+									const isFirstInGroup = groupStarts[index] ?? true;
+									return (
+										<MessageScrollerItem
+											className={cn("px-4 last:pb-4", isFirstInGroup ? "pt-4" : "pt-0.5")}
+											key={item.key}
+											messageId={item.key}
+										>
+											{item.kind === "message" ? (
+												<ChatMessage
+													chat={chat}
+													currentUserId={currentUserId}
+													isFirstInGroup={isFirstInGroup}
+													message={item.message}
+												/>
+											) : item.kind === "pending" ? (
+												<ChatPendingMessage
+													authorName={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
+													avatar={
+														<ParticipantAvatar
+															image={currentUserId ? getParticipant(chat, currentUserId).image : null}
+															name={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
+														/>
+													}
+													onRetry={() => onRetryPending(item.pending)}
+													pending={item.pending}
+												/>
+											) : (
+												<ChatBlockedMessage
+													compact={!liveBlockedKeys.has(item.key)}
+													onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
+													onReview={onReview}
+													requests={permissionRequests}
+													view={toBlockedView(item.kind === "blocked" ? item.blocked : item.rejection)}
+												/>
+											)}
+										</MessageScrollerItem>
+									);
+								})
+							)}
+						</MessageScrollerContent>
+					</MessageScrollerViewport>
+					<MessageScrollerButton />
+					<ChatReadCursor canWrite={canWrite} chatId={chat.id} latestValidSeqNum={latestValidSeqNum} />
+				</MessageScroller>
+			</MessageScrollerProvider>
 			<div className="shrink-0 border-t bg-background">
 				<div className="mx-auto w-full max-w-3xl px-4 py-4">
 					{canWrite && access ? (
@@ -960,6 +915,29 @@ function ChatThread({
 			</div>
 		</div>
 	);
+}
+
+function ChatReadCursor({
+	canWrite,
+	chatId,
+	latestValidSeqNum,
+}: {
+	canWrite: boolean;
+	chatId: string;
+	latestValidSeqNum: number | null;
+}) {
+	const { end: canScrollToEnd } = useMessageScrollerScrollable();
+	const lastVisibleSeqNumRef = useRef<number | null>(null);
+	const updateReadCursor = useUpdateChatReadCursor(chatId);
+
+	useEffect(() => {
+		if (canScrollToEnd || !canWrite || latestValidSeqNum === null) return;
+		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
+		lastVisibleSeqNumRef.current = latestValidSeqNum;
+		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
+	}, [canScrollToEnd, canWrite, latestValidSeqNum, updateReadCursor]);
+
+	return null;
 }
 
 function ChatMessage({
@@ -975,12 +953,12 @@ function ChatMessage({
 }) {
 	if (!message.isValid) {
 		return (
-			<output className="flex justify-center">
-				<Badge variant="destructive">
+			<Marker variant="separator">
+				<MarkerIcon>
 					<AlertTriangleIcon />
-					Record could not be verified
-				</Badge>
-			</output>
+				</MarkerIcon>
+				<MarkerContent>Record could not be verified</MarkerContent>
+			</Marker>
 		);
 	}
 
@@ -988,61 +966,36 @@ function ChatMessage({
 	const author = getParticipant(chat, message.authorUserId);
 
 	return (
-		<article
-			className={cn(
-				"group/message grid gap-3",
-				isMine ? "grid-cols-[minmax(0,1fr)_2rem]" : "grid-cols-[2rem_minmax(0,1fr)]",
-			)}
-		>
-			{!isMine && isFirstInGroup && (
-				<ParticipantAvatar className="col-start-1 row-start-1 mt-5" image={author.image} name={author.name} />
-			)}
-			<div
-				className={cn(
-					"min-w-0",
-					isMine
-						? "col-start-1 row-start-1 w-full max-w-[min(42rem,85%)] justify-self-end"
-						: "col-start-2 row-start-1 w-full max-w-[min(42rem,92%)]",
-				)}
+		<Message align={isMine ? "end" : "start"} role="article">
+			<MessageAvatar
+				aria-hidden={isFirstInGroup ? undefined : "true"}
+				className={cn(!isFirstInGroup && "invisible")}
 			>
+				{isFirstInGroup && <ParticipantAvatar image={author.image} name={author.name} />}
+			</MessageAvatar>
+			<MessageContent>
 				{isFirstInGroup && (
-					<div
-						className={cn(
-							"mb-1 flex items-center gap-2 px-1 text-xs text-muted-foreground",
-							isMine && "justify-end",
-						)}
-					>
+					<MessageHeader>
 						<time dateTime={message.createdAt}>
 							{new Date(message.createdAt).toLocaleTimeString(undefined, {
 								hour: "numeric",
 								minute: "2-digit",
 							})}
 						</time>
-					</div>
+					</MessageHeader>
 				)}
-				<div
-					className={cn(
-						"rounded-lg px-4 py-3 text-sm leading-relaxed shadow-sm",
-						isMine ? "bg-primary text-primary-foreground" : "border bg-background text-foreground",
-					)}
-				>
-					<p className="whitespace-pre-wrap wrap-break-word">
-						<RedactedText text={message.content} />
-					</p>
-				</div>
-				<div
-					className={cn(
-						"flex h-6 items-center opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
-						isMine ? "justify-end" : "justify-start",
-					)}
-				>
+				<Bubble align={isMine ? "end" : "start"} variant={isMine ? "default" : "outline"}>
+					<BubbleContent>
+						<p className="whitespace-pre-wrap wrap-break-word">
+							<RedactedText text={message.content} />
+						</p>
+					</BubbleContent>
+				</Bubble>
+				<MessageFooter className="h-6 opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100">
 					<CopyMessageButton content={message.content} />
-				</div>
-			</div>
-			{isMine && isFirstInGroup && (
-				<ParticipantAvatar className="col-start-2 row-start-1 mt-5" image={author.image} name={author.name} />
-			)}
-		</article>
+				</MessageFooter>
+			</MessageContent>
+		</Message>
 	);
 }
 
@@ -1080,7 +1033,7 @@ function ChatComposerContent({
 		>
 			<Textarea
 				autoFocus
-				className="field-sizing-content max-h-48 min-h-9 resize-none rounded-none border-0 bg-transparent px-1 py-0 text-sm leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+				className="field-sizing-content max-h-48 min-h-9 resize-none rounded-none border-0 bg-transparent px-1 py-0 text-sm leading-relaxed shadow-none focus-visible:ring-0"
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={handleKeyDown}
 				placeholder="Message this chat..."

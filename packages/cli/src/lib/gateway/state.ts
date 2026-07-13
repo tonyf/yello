@@ -55,6 +55,8 @@ export type GatewayProcessIdentityRead =
 	| { status: "invalid" }
 	| { status: "valid"; identity: GatewayProcessIdentity };
 
+export type GatewayProcessStatus = "verified" | "dead" | "ambiguous";
+
 export type GatewayStateSummary = {
 	chatCount: number;
 	sessions: Array<{
@@ -273,24 +275,13 @@ export function readGatewayProcessIdentity(path: string): GatewayProcessIdentity
 
 export function writeGatewayProcessIdentity(path: string, identity: GatewayProcessIdentity) {
 	ensureGatewayDir(path);
-	const tempPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-	writeFileSync(tempPath, `${JSON.stringify(identity, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
-	try {
-		chmodSync(tempPath, 0o600);
-	} catch {
-		/* ignore */
-	}
-	renameSync(tempPath, path);
+	writeFileSync(path, `${JSON.stringify(identity, null, 2)}\n`, {
+		encoding: "utf-8",
+		mode: 0o600,
+		flag: "wx",
+	});
 	try {
 		chmodSync(path, 0o600);
-	} catch {
-		/* ignore */
-	}
-}
-
-export function removePidFile(path: string) {
-	try {
-		if (existsSync(path)) unlinkSync(path);
 	} catch {
 		/* ignore */
 	}
@@ -318,7 +309,7 @@ export function removeGatewayProcessIdentity(path: string, expected: GatewayProc
 	}
 }
 
-/** Serialize detached starts. The short-lived marker is reclaimed if its owning process died. */
+/** Serialize all starts. A reservation is reclaimed only when its owner is proven dead. */
 export function acquireGatewayStartLock(path: string): () => void {
 	ensureGatewayDir(path);
 	for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -347,22 +338,23 @@ export function acquireGatewayStartLock(path: string): () => void {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			let ownerPid: number | null = null;
-			let createdAtMs = Number.NaN;
 			try {
 				const reservation = JSON.parse(readFileSync(path, "utf-8")) as {
 					version?: unknown;
 					pid?: unknown;
-					createdAt?: unknown;
 				};
 				if (reservation.version === 1 && Number.isInteger(reservation.pid) && Number(reservation.pid) > 0) {
 					ownerPid = Number(reservation.pid);
 				}
-				if (typeof reservation.createdAt === "string") createdAtMs = Date.parse(reservation.createdAt);
 			} catch {
-				/* malformed reservations are stale */
+				/* handled below */
 			}
-			const ageMs = Date.now() - createdAtMs;
-			if (ownerPid !== null && ageMs >= -5_000 && ageMs <= 30_000 && isPidAlive(ownerPid)) {
+			if (ownerPid === null) {
+				throw new Error(
+					`Gateway startup reservation is invalid at ${path}. Remove it manually after verification.`,
+				);
+			}
+			if (isPidAlive(ownerPid)) {
 				throw new Error(`Gateway startup is already in progress (pid ${ownerPid}).`);
 			}
 			try {
@@ -428,10 +420,35 @@ export function captureGatewayProcessIdentity(pid: number, agentUserId: string, 
 }
 
 export function isGatewayProcess(identity: GatewayProcessIdentity, agentUserId: string, workdir: string) {
-	return (
-		isPidAlive(identity.pid) &&
-		gatewayProcessIdentityMatches(identity, processEvidence(identity.pid), agentUserId, workdir)
-	);
+	return gatewayProcessStatus(identity, agentUserId, workdir) === "verified";
+}
+
+export function classifyGatewayProcess(
+	identity: GatewayProcessIdentity,
+	input: { alive: boolean; evidence: GatewayProcessEvidence | null; agentUserId: string; workdir: string },
+): GatewayProcessStatus {
+	if (!input.alive) return "dead";
+	if (!input.evidence) return "ambiguous";
+	if (identity.agentUserId !== input.agentUserId || resolve(identity.workdir) !== resolve(input.workdir)) {
+		return "ambiguous";
+	}
+	return gatewayProcessIdentityMatches(identity, input.evidence, input.agentUserId, input.workdir)
+		? "verified"
+		: "dead";
+}
+
+export function gatewayProcessStatus(
+	identity: GatewayProcessIdentity,
+	agentUserId: string,
+	workdir: string,
+): GatewayProcessStatus {
+	const alive = isPidAlive(identity.pid);
+	return classifyGatewayProcess(identity, {
+		alive,
+		evidence: alive ? processEvidence(identity.pid) : null,
+		agentUserId,
+		workdir,
+	});
 }
 
 export function isPidAlive(pid: number) {

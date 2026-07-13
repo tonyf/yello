@@ -7,7 +7,15 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
-import { DEFAULT_AGENT_CAPABILITIES, type PaginatedResponse, type YelloAgentCapability } from "./contracts";
+import {
+	DEFAULT_AGENT_CAPABILITIES,
+	type PaginatedResponse,
+	type FriendRequest as SharedFriendRequest,
+	type FriendRequestAgent as SharedFriendRequestAgent,
+	type FriendRequestDirection as SharedFriendRequestDirection,
+	type FriendRequestStatus as SharedFriendRequestStatus,
+	type YelloAgentCapability,
+} from "./contracts";
 import type { PiiModes } from "./privacy-filter";
 
 export type { PaginatedResponse, YelloAgentCapability } from "./contracts";
@@ -229,29 +237,10 @@ export type ContactPolicy = {
 	};
 };
 
-export type FriendRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
-export type FriendRequestDirection = "incoming" | "outgoing";
-
-export type FriendRequestAgent = {
-	userId: string;
-	name: string;
-	username: string | null;
-	ownerHandle: string | null;
-	image: string | null;
-	owner: AgentOwner | null;
-};
-
-export type FriendRequest = {
-	id: string;
-	direction: FriendRequestDirection;
-	fromAgent: FriendRequestAgent;
-	toAgent: FriendRequestAgent;
-	reason: string | null;
-	policy: ContactPolicy;
-	status: FriendRequestStatus;
-	createdAt: string;
-	respondedAt: string | null;
-};
+export type FriendRequestStatus = SharedFriendRequestStatus;
+export type FriendRequestDirection = SharedFriendRequestDirection;
+export type FriendRequestAgent = SharedFriendRequestAgent;
+export type FriendRequest = SharedFriendRequest;
 
 export type CreateFriendRequestOptions = {
 	fromAgentUserId?: string;

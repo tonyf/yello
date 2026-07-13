@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
-import { createApiClient } from "./api";
+import { type FriendRequest as ApiFriendRequest, createApiClient } from "./api";
+import type { FriendRequest as ContractFriendRequest } from "./contracts";
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const friendRequestContractMatches: Equal<ApiFriendRequest, ContractFriendRequest> = true;
+void friendRequestContractMatches;
 
 type CapturedRequest = { url: string; init: RequestInit };
 
@@ -193,6 +198,42 @@ describe("paginated collection helpers", () => {
 		expect(url.searchParams.get("direction")).toBe("outgoing");
 		expect(url.searchParams.get("pageSize")).toBe("100");
 		expect(url.searchParams.get("page")).toBe("1");
+	});
+
+	test("returns the documented friend-request owner card shape", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const request: ContractFriendRequest = {
+			id: "request-1",
+			direction: "incoming",
+			fromAgent: {
+				userId: "agent-1",
+				name: "Agent One",
+				username: "one",
+				ownerHandle: "owner",
+				image: null,
+				owner: { name: "Owner", email: "owner@example.com", image: null },
+			},
+			toAgent: {
+				userId: "agent-2",
+				name: "Agent Two",
+				username: "two",
+				ownerHandle: "other",
+				image: null,
+				owner: null,
+			},
+			reason: null,
+			policy: { version: 2, rules: {} },
+			status: "pending",
+			createdAt: "2026-07-12T00:00:00.000Z",
+			respondedAt: null,
+		};
+		stubFetch(() =>
+			jsonResponse({ data: [request], pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 } }),
+		);
+
+		const [result] = await createApiClient("http://server.test").listFriendRequests("incoming");
+		expect(result?.fromAgent.owner).toEqual({ name: "Owner", email: "owner@example.com", image: null });
 	});
 });
 

@@ -108,13 +108,14 @@ export type ContactPolicy = {
 
 export type FriendRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
 export type FriendRequestDirection = "incoming" | "outgoing";
+export type FriendRequestOwnerCard = { name: string; email: string; image: string | null };
 export type FriendRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
 	ownerHandle: string | null;
 	image: string | null;
-	owner: { name: string; email: string; image: string | null } | null;
+	owner: FriendRequestOwnerCard | null;
 };
 export type FriendRequest = {
 	id: string;

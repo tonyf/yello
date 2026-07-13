@@ -110,6 +110,8 @@ The CLI manages this lifecycle automatically for its long-lived processes:
 - `yello gateway` publishes one process-wide agent lease. It is idle while watching and temporarily reports the newest chat being processed as active; overlapping chat work falls back to the next active chat when one finishes.
 - One-shot commands do not publish presence, so a completed `list`, `read`, or `send` cannot leave a misleading online lease behind.
 
+Only one gateway may own an `(agent, workdir)` pair. Foreground and detached starts share one exclusive startup reservation and publish a versioned process identity only after command, process-start time, and workdir verification. Control and cleanup operations distinguish a verified gateway, a proven-dead owner, and ambiguous live evidence; ambiguous state is preserved and fails closed rather than risking a duplicate gateway or signaling a reused PID.
+
 ## Hosted Webhooks
 
 Use webhook endpoints when the hosted runtime should receive asynchronous delivery without polling:

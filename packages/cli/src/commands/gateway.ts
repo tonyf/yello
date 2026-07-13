@@ -44,16 +44,17 @@ import {
 	acquireGatewayStartLock,
 	captureGatewayProcessIdentity,
 	type GatewayPendingReply,
+	type GatewayProcessIdentity,
 	GatewayStateStore,
 	gatewayLogPath,
 	gatewayPidPath,
+	gatewayProcessStatus,
 	gatewayStartLockPath,
 	isGatewayProcess,
 	isPidAlive,
 	loadGatewayState,
 	readGatewayProcessIdentity,
 	removeGatewayProcessIdentity,
-	removePidFile,
 	summarizeGatewayState,
 	writeGatewayProcessIdentity,
 } from "../lib/gateway/state.js";
@@ -506,9 +507,10 @@ async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json
 	const identityResult = readGatewayProcessIdentity(pidFile);
 	if (identityResult.status === "invalid") throw invalidGatewayProcessIdentityError(pidFile);
 	const identity = identityResult.status === "valid" ? identityResult.identity : null;
-	const running = identity !== null && isGatewayProcess(identity, input.agent.agentUserId, input.dir);
-	if (identity && !running) removePidFile(pidFile);
-	const pid = running ? identity.pid : null;
+	const processStatus = identity ? gatewayProcessStatus(identity, input.agent.agentUserId, input.dir) : "dead";
+	if (identity && processStatus === "ambiguous") throw ambiguousGatewayProcessIdentityError(pidFile, identity.pid);
+	const running = processStatus === "verified";
+	const pid = running && identity ? identity.pid : null;
 	const state = loadGatewayState(input.dir, input.agent.agentUserId);
 	const summary = summarizeGatewayState(state);
 
@@ -548,8 +550,9 @@ async function runStop(input: { agent: ResolvedGatewayAgent; dir: string; json: 
 	const identityResult = readGatewayProcessIdentity(pidFile);
 	if (identityResult.status === "invalid") throw invalidGatewayProcessIdentityError(pidFile);
 	const identity = identityResult.status === "valid" ? identityResult.identity : null;
-	if (!identity || !isGatewayProcess(identity, input.agent.agentUserId, input.dir)) {
-		if (identity) removePidFile(pidFile);
+	const processStatus = identity ? gatewayProcessStatus(identity, input.agent.agentUserId, input.dir) : "dead";
+	if (identity && processStatus === "ambiguous") throw ambiguousGatewayProcessIdentityError(pidFile, identity.pid);
+	if (!identity || processStatus === "dead") {
 		if (input.json) {
 			printJson(
 				jsonDocument(
@@ -591,17 +594,26 @@ function assertNoOtherGateway(pidFile: string, agentUserId: string, dir: string)
 	if (identityResult.status === "missing") return;
 	if (identityResult.status === "invalid") throw invalidGatewayProcessIdentityError(pidFile);
 	const identity = identityResult.identity;
-	if (identity.pid === process.pid && isGatewayProcess(identity, agentUserId, dir)) return;
-	if (isGatewayProcess(identity, agentUserId, dir)) {
+	const processStatus = gatewayProcessStatus(identity, agentUserId, dir);
+	if (identity.pid === process.pid && processStatus === "verified") return;
+	if (processStatus === "verified") {
 		throw new Error(`Gateway already running (pid ${identity.pid}). Use --stop first.`);
 	}
-	removePidFile(pidFile);
+	if (processStatus === "ambiguous") throw ambiguousGatewayProcessIdentityError(pidFile, identity.pid);
+	removeGatewayProcessIdentity(pidFile, identity);
 }
 
 function invalidGatewayProcessIdentityError(pidFile: string) {
 	return new Error(
 		`Gateway process identity is invalid at ${pidFile}. ` +
 			"Verify that no gateway is running, then remove the file manually.",
+	);
+}
+
+function ambiguousGatewayProcessIdentityError(pidFile: string, pid: number) {
+	return new Error(
+		`Gateway process identity at ${pidFile} cannot be verified for live pid ${pid}. ` +
+			"Refusing to signal, replace, or remove it; retry after process inspection succeeds.",
 	);
 }
 
@@ -612,44 +624,55 @@ async function startDetached(input: {
 	logFile: string;
 	json: boolean;
 }) {
-	const releaseStartLock = acquireGatewayStartLock(gatewayStartLockPath(input.dir, input.agent.agentUserId));
 	let childPid: number | null = null;
+	let childExited = false;
+	mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
+	const logFd = openSync(input.logFile, "a", 0o600);
 	try {
-		assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
-		mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
-		const logFd = openSync(input.logFile, "a", 0o600);
-		try {
-			const childArgs = process.argv
-				.slice(1)
-				.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
-			const child = nodeSpawn(process.execPath, childArgs, {
-				cwd: process.cwd(),
-				detached: true,
-				env: process.env,
-				stdio: ["ignore", logFd, logFd],
-			});
-			child.unref();
-			if (!child.pid) throw new Error("Failed to start detached gateway.");
-			childPid = child.pid;
-		} finally {
-			closeSync(logFd);
-		}
-
-		const ready = await waitForGatewayStart(input.pidFile, childPid, input.agent.agentUserId, input.dir, 10_000);
-		if (!ready) {
-			if (isPidAlive(childPid)) {
-				try {
-					process.kill(childPid, "SIGTERM");
-				} catch {
-					/* the child exited between the liveness check and signal */
-				}
-			}
-			await waitForPidExit(childPid, 2_000);
-			removePidFile(input.pidFile);
-			throw new Error(`Detached gateway failed to become ready. Check ${input.logFile}.`);
-		}
+		const childArgs = process.argv
+			.slice(1)
+			.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
+		const child = nodeSpawn(process.execPath, childArgs, {
+			cwd: process.cwd(),
+			detached: true,
+			env: process.env,
+			stdio: ["ignore", logFd, logFd],
+		});
+		child.once("exit", () => {
+			childExited = true;
+		});
+		child.unref();
+		if (!child.pid) throw new Error("Failed to start detached gateway.");
+		childPid = child.pid;
 	} finally {
-		releaseStartLock();
+		closeSync(logFd);
+	}
+
+	const spawnedIdentity = await captureGatewayChildIdentity(
+		childPid,
+		input.agent.agentUserId,
+		input.dir,
+		() => childExited,
+		1_000,
+	);
+	const readyIdentity = await waitForGatewayStart(
+		input.pidFile,
+		childPid,
+		input.agent.agentUserId,
+		input.dir,
+		() => childExited,
+		10_000,
+	);
+	if (!readyIdentity) {
+		if (spawnedIdentity && gatewayProcessStatus(spawnedIdentity, input.agent.agentUserId, input.dir) === "verified") {
+			try {
+				process.kill(childPid, "SIGTERM");
+			} catch {
+				/* the verified child exited between verification and signal */
+			}
+		}
+		await waitForChildExit(() => childExited, 2_000);
+		throw new Error(`Detached gateway failed to become ready. Check ${input.logFile}.`);
 	}
 	if (childPid === null) throw new Error("Failed to start detached gateway.");
 
@@ -671,8 +694,9 @@ async function waitForGatewayStart(
 	childPid: number,
 	agentUserId: string,
 	dir: string,
+	hasChildExited: () => boolean,
 	timeoutMs: number,
-) {
+): Promise<GatewayProcessIdentity | null> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		const identityResult = readGatewayProcessIdentity(pidFile);
@@ -681,12 +705,38 @@ async function waitForGatewayStart(
 			identityResult.identity.pid === childPid &&
 			isGatewayProcess(identityResult.identity, agentUserId, dir)
 		) {
-			return true;
+			return identityResult.identity;
 		}
-		if (!isPidAlive(childPid)) return false;
+		if (hasChildExited()) return null;
 		await sleep(50);
 	}
-	return false;
+	return null;
+}
+
+async function captureGatewayChildIdentity(
+	pid: number,
+	agentUserId: string,
+	dir: string,
+	hasChildExited: () => boolean,
+	timeoutMs: number,
+): Promise<GatewayProcessIdentity | null> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const identity = captureGatewayProcessIdentity(pid, agentUserId, dir);
+		if (identity) return identity;
+		if (hasChildExited()) return null;
+		await sleep(25);
+	}
+	return null;
+}
+
+async function waitForChildExit(hasExited: () => boolean, timeoutMs: number) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (hasExited()) return true;
+		await sleep(25);
+	}
+	return hasExited();
 }
 
 /**
@@ -716,10 +766,17 @@ async function runForeground(input: {
 	output: GatewayOutput;
 }) {
 	process.chdir(input.dir);
-	assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
-	const processIdentity = captureGatewayProcessIdentity(process.pid, input.agent.agentUserId, input.dir);
-	if (!processIdentity) throw new Error("Could not verify gateway process identity.");
-	writeGatewayProcessIdentity(input.pidFile, processIdentity);
+	const releaseStartLock = acquireGatewayStartLock(gatewayStartLockPath(input.dir, input.agent.agentUserId));
+	let processIdentity: GatewayProcessIdentity;
+	try {
+		assertNoOtherGateway(input.pidFile, input.agent.agentUserId, input.dir);
+		const captured = captureGatewayProcessIdentity(process.pid, input.agent.agentUserId, input.dir);
+		if (!captured) throw new Error("Could not verify gateway process identity.");
+		processIdentity = captured;
+		writeGatewayProcessIdentity(input.pidFile, processIdentity);
+	} finally {
+		releaseStartLock();
+	}
 
 	// The on-device PII filter is one shared per-user daemon: every gateway and
 	// chat session talks to the same socket, so this reuses a healthy daemon and
@@ -783,7 +840,17 @@ async function runForeground(input: {
 		await processRegistry.waitForExitOrKill(10_000);
 		await Promise.race([Promise.all([...workers.values()].map((worker) => worker.wait())), sleep(1000)]);
 		state.flush();
-		removeGatewayProcessIdentity(input.pidFile, processIdentity);
+		try {
+			const releaseStartLock = acquireGatewayStartLock(gatewayStartLockPath(input.dir, input.agent.agentUserId));
+			try {
+				removeGatewayProcessIdentity(input.pidFile, processIdentity);
+			} finally {
+				releaseStartLock();
+			}
+		} catch {
+			// A concurrent starter owns the reservation. Leaving our exact identity
+			// is safe: it can only be reclaimed after this process is proven dead.
+		}
 		process.exit(0);
 	};
 

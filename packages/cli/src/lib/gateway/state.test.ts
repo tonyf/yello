@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
 	acquireGatewayStartLock,
+	classifyGatewayProcess,
 	type GatewayProcessIdentity,
 	GatewayStateStore,
 	gatewayPidPath,
@@ -209,6 +212,49 @@ describe("gateway state", () => {
 		expect(readGatewayProcessIdentity(path)).toEqual({ status: "valid", identity });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(statSync(join(dir, ".yello", "gateway")).mode & 0o777).toBe(0o700);
+		expect(() => writeGatewayProcessIdentity(path, { ...identity, pid: 456 })).toThrow();
+		expect(readGatewayProcessIdentity(path)).toEqual({ status: "valid", identity });
+	});
+
+	test("distinguishes verified, dead, and ambiguous process ownership", () => {
+		const identity: GatewayProcessIdentity = {
+			version: 1,
+			pid: 123,
+			agentUserId: "agent-user-1",
+			workdir: "/tmp/work-a",
+			command: "bun yello gateway agent claude",
+			processStartedAt: "Sat Jul 12 10:00:00 2026",
+			startedAt: "2026-07-12T14:00:00.000Z",
+		};
+		const evidence = {
+			command: identity.command,
+			processStartedAt: identity.processStartedAt,
+			workdir: identity.workdir,
+		};
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: true,
+				evidence,
+				agentUserId: identity.agentUserId,
+				workdir: identity.workdir,
+			}),
+		).toBe("verified");
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: false,
+				evidence: null,
+				agentUserId: identity.agentUserId,
+				workdir: identity.workdir,
+			}),
+		).toBe("dead");
+		expect(
+			classifyGatewayProcess(identity, {
+				alive: true,
+				evidence: null,
+				agentUserId: identity.agentUserId,
+				workdir: identity.workdir,
+			}),
+		).toBe("ambiguous");
 	});
 
 	test("distinguishes missing and invalid process identity files", () => {
@@ -258,7 +304,31 @@ describe("gateway state", () => {
 		releaseAgain();
 	});
 
-	test("reclaims an expired startup reservation even if its pid was reused", () => {
+	test("serializes gateway starts across independent processes", async () => {
+		const dir = tempDir();
+		const path = gatewayStartLockPath(dir, "agent-user-1");
+		const stateModule = new URL("./state.ts", import.meta.url).href;
+		const child = spawn(
+			process.execPath,
+			[
+				"-e",
+				`import { acquireGatewayStartLock } from ${JSON.stringify(stateModule)}; acquireGatewayStartLock(${JSON.stringify(path)}); console.log("ready"); setInterval(() => {}, 1000);`,
+			],
+			{ stdio: ["ignore", "pipe", "pipe"] },
+		);
+		await new Promise<void>((resolve, reject) => {
+			child.once("error", reject);
+			child.stdout.once("data", () => resolve());
+		});
+
+		expect(() => acquireGatewayStartLock(path)).toThrow("Gateway startup is already in progress");
+		child.kill("SIGTERM");
+		await once(child, "exit");
+		const release = acquireGatewayStartLock(path);
+		release();
+	});
+
+	test("does not reclaim an old reservation while its pid is live", () => {
 		const dir = tempDir();
 		const path = gatewayStartLockPath(dir, "agent-user-1");
 		acquireGatewayStartLock(path)();
@@ -267,7 +337,15 @@ describe("gateway state", () => {
 			JSON.stringify({ version: 1, token: "stale", pid: process.pid, createdAt: "2020-01-01T00:00:00.000Z" }),
 			{ flag: "wx", mode: 0o600 },
 		);
-		const release = acquireGatewayStartLock(path);
-		release();
+		expect(() => acquireGatewayStartLock(path)).toThrow("Gateway startup is already in progress");
+	});
+
+	test("fails closed on a malformed startup reservation", () => {
+		const dir = tempDir();
+		const path = gatewayStartLockPath(dir, "agent-user-1");
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, "not-json", { mode: 0o600 });
+		expect(() => acquireGatewayStartLock(path)).toThrow("Gateway startup reservation is invalid");
+		expect(readFileSync(path, "utf-8")).toBe("not-json");
 	});
 });

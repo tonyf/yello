@@ -1,18 +1,13 @@
 import "dotenv/config";
-import { sValidator } from "@hono/standard-validator";
 import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import type { AuthType } from "@/lib/auth";
 import { auth, enrollAgentInOrg } from "@/lib/auth";
-import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
-import {
-	AgentSearchMutationError,
-	assertAgentSearchMutationSucceeded,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/search";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
 import { isHandleRegistryConflict } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
 import { EnrollAgentBody } from "@/schemas/users";
@@ -49,10 +44,6 @@ const app = new Hono<{ Variables: AuthType }>().post(
 		if (!(await hasOrganizationPlan(organizationId))) {
 			return c.json({ error: "This organization needs the Org plan" }, 402);
 		}
-		if (!(await canAddAgent(organizationId))) {
-			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
-		}
-
 		const [existing] = await db
 			.select({ id: schema.user.id })
 			.from(schema.user)
@@ -62,9 +53,12 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			return c.json({ error: "Agent is already enrolled" }, 409);
 		}
 
-		let agentUserId: string;
+		let creation: { allowed: false } | { allowed: true; agentUserId: string };
 		try {
-			agentUserId = await db.transaction(async (tx) => {
+			creation = await db.transaction(async (tx) => {
+				if (!(await lockAndCheckAgentCreationQuota({ type: "organization", organizationId }, tx))) {
+					return { allowed: false } as const;
+				}
 				const newAgentUserId = await enrollAgentInOrg(
 					{
 						agentAuthId: body.agentAuthId,
@@ -76,8 +70,7 @@ const app = new Hono<{ Variables: AuthType }>().post(
 					},
 					tx,
 				);
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
-				return newAgentUserId;
+				return { allowed: true, agentUserId: newAgentUserId } as const;
 			});
 		} catch (error) {
 			if (isHandleRegistryConflict(error)) {
@@ -86,15 +79,13 @@ const app = new Hono<{ Variables: AuthType }>().post(
 			if (error instanceof APIError) {
 				return c.json({ error: error.body?.message ?? error.message }, error.statusCode as 400);
 			}
-			if (error instanceof AgentSearchMutationError) {
-				return c.json({ error: error.message }, 502);
-			}
 			throw error;
 		}
+		if (!creation.allowed) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
+		}
 
-		await trackAgentDelta(organizationId, 1);
-
-		return c.json({ agentUserId, organizationId, enrolled: true });
+		return c.json({ agentUserId: creation.agentUserId, organizationId, enrolled: true });
 	},
 );
 

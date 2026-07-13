@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
@@ -28,7 +29,7 @@ import {
 	type WebhookEndpoint,
 } from "@/components/agents/types";
 import { authClient } from "@/lib/auth-client";
-import type { ChatMessageSignature, S2ChatAccess, S2ChatAccessMode, SendChatMessageResult } from "@/lib/s2-chat";
+import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
 
 type CreateChatResponse = {
 	id: string;
@@ -37,6 +38,34 @@ type CreateChatResponse = {
 	createdAt: string;
 	created: boolean;
 };
+
+async function fetchAllPages<T>(path: string, httpError: string, invalidResponse: string): Promise<T[]> {
+	const separator = path.indexOf("?");
+	const pathname = separator === -1 ? path : path.slice(0, separator);
+	const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
+	params.set("pageSize", "100");
+
+	const data: T[] = [];
+	for (let page = 1; ; page += 1) {
+		params.set("page", String(page));
+		const res = await fetch(`${SERVER}${pathname}?${params.toString()}`, { credentials: "include" });
+		if (!res.ok) {
+			const error = await res.json().catch(() => ({}));
+			throw new Error((error as { error?: string }).error ?? httpError);
+		}
+		const response = (await res.json()) as Partial<PaginatedResponse<T>>;
+		if (
+			!Array.isArray(response.data) ||
+			!response.pagination ||
+			!Number.isInteger(response.pagination.totalPages) ||
+			(response.pagination.totalPages ?? -1) < 0
+		) {
+			throw new Error(invalidResponse);
+		}
+		data.push(...response.data);
+		if (page >= response.pagination.totalPages) return data;
+	}
+}
 
 export type OwnerProfile = {
 	profile:
@@ -207,7 +236,7 @@ export const queryKeys = {
 	chats: {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string) => ["chats", "detail", chatId] as const,
-		s2Access: (chatId: string, mode: S2ChatAccessMode) => ["chats", "s2Access", chatId, mode] as const,
+		s2Access: (chatId: string) => ["chats", "s2Access", chatId] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
@@ -243,14 +272,8 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 	return useQuery<Agent[]>({
 		queryKey: viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users`, { credentials: "include" });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load agents");
-			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid agents response");
-			return data.map((agent) => normalizeAgent(agent as Agent));
+			const agents = await fetchAllPages<Agent>("/api/users", "Failed to load agents", "Invalid agents response");
+			return agents.map((agent) => normalizeAgent(agent));
 		},
 		enabled,
 	});
@@ -692,14 +715,11 @@ export function useChats(
 			const params = new URLSearchParams();
 			if (targetUserId) params.set("targetUserId", targetUserId);
 			const query = params.toString();
-			const res = await fetch(`${SERVER}/api/chats${query ? `?${query}` : ""}`, { credentials: "include" });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load chats");
-			}
-			const data = await res.json();
-			if (!Array.isArray(data)) throw new Error("Invalid chats response");
-			return data;
+			return fetchAllPages<Chat>(
+				`/api/chats${query ? `?${query}` : ""}`,
+				"Failed to load chats",
+				"Invalid chats response",
+			);
 		},
 		enabled,
 	});
@@ -762,15 +782,15 @@ export function useDeleteChat() {
 	});
 }
 
-export function useChatS2Access(chatId: string | undefined, mode: S2ChatAccessMode) {
+export function useChatS2Access(chatId: string | undefined) {
 	return useQuery<S2ChatAccess>({
-		queryKey: queryKeys.chats.s2Access(chatId ?? "", mode),
+		queryKey: queryKeys.chats.s2Access(chatId ?? ""),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/s2-access`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ mode }),
+				body: JSON.stringify({ mode: "read" }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -866,24 +886,6 @@ export function useUpdateChatReadCursor(chatId: string | undefined) {
 			if (chatId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chatId) });
 			}
-		},
-	});
-}
-
-export function useSignChatMessage(chatId: string) {
-	return useMutation({
-		mutationFn: async (body: { clientMessageId: string; content: string }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/message-signature`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to sign message");
-			}
-			return res.json() as Promise<ChatMessageSignature>;
 		},
 	});
 }
@@ -1123,11 +1125,11 @@ export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming
 	return useQuery<FriendRequest[]>({
 		queryKey: queryKeys.friendRequests.list(direction),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/friend-requests?direction=${direction}`, {
-				credentials: "include",
-			});
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
+			return fetchAllPages<FriendRequest>(
+				`/api/friend-requests?direction=${direction}`,
+				"Failed to load friend requests",
+				"Invalid friend requests response",
+			);
 		},
 	});
 }

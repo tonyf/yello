@@ -26,8 +26,8 @@ export async function seedSignupInvite(email: string): Promise<string> {
 	return withDb(async (client) => {
 		const inviterId = `e2e-inviter-${randomBytes(6).toString("hex")}`;
 		await client.query(
-			'INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, true, now(), now())',
-			[inviterId, "E2E Inviter", `${inviterId}@example.test`],
+			'INSERT INTO "user" (id, name, username, email, email_verified, created_at, updated_at) VALUES ($1, $2, $3, $4, true, now(), now())',
+			[inviterId, "E2E Inviter", inviterId, `${inviterId}@example.test`],
 		);
 		await client.query(
 			`INSERT INTO account_signup_invite (id, email, token_hash, invited_by_user_id, status, expires_at, created_at, updated_at)

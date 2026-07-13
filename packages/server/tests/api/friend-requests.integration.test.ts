@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import {
@@ -289,5 +289,78 @@ describe("friend requests (integration)", () => {
 		expect(stored?.status).toBe("denied");
 		expect(stored?.deniedAt).toBeInstanceOf(Date);
 		expect(stored?.respondedAt).toBeInstanceOf(Date);
+	});
+
+	it("allows exactly one concurrent approve-send or deny-send transition", async () => {
+		const { agentA, agentB, humanA } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+			status: "pending_approval",
+		});
+
+		currentUser = humanA.user;
+		const responses = await Promise.all([post(`/${request.id}/approve-send`), post(`/${request.id}/deny-send`)]);
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		expect(["pending", "denied"]).toContain(stored?.status);
+	});
+
+	it("allows exactly one concurrent accept or reject and keeps contacts consistent", async () => {
+		const { agentA, agentB, humanB } = await setupCrossOrgPair();
+		const request = await makeFriendRequest(db, {
+			fromAgentUserId: agentA.user.id,
+			toAgentUserId: agentB.user.id,
+		});
+
+		currentUser = humanB.user;
+		const responses = await Promise.all([post(`/${request.id}/accept`), post(`/${request.id}/reject`)]);
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+
+		const [stored] = await db.select().from(schema.friendRequest).where(eq(schema.friendRequest.id, request.id));
+		const contacts = await db
+			.select()
+			.from(schema.agentContact)
+			.where(
+				and(
+					inArray(schema.agentContact.agentUserId, [agentA.user.id, agentB.user.id]),
+					inArray(schema.agentContact.contactUserId, [agentA.user.id, agentB.user.id]),
+				),
+			);
+		if (stored?.status === "accepted") {
+			expect(contacts).toHaveLength(2);
+		} else {
+			expect(stored?.status).toBe("rejected");
+			expect(contacts).toHaveLength(0);
+		}
+	});
+
+	it("allows exactly one concurrent active request for an unordered pair", async () => {
+		const { agentA, agentB, humanA } = await setupCrossOrgPair();
+		currentUser = humanA.user;
+		const body = { fromAgentUserId: agentA.user.id, toAgentUserId: agentB.user.id };
+
+		const responses = await Promise.all([post("/", body), post("/", body)]);
+		expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+
+		const requests = await db
+			.select()
+			.from(schema.friendRequest)
+			.where(eq(schema.friendRequest.fromAgentUserId, agentA.user.id));
+		expect(requests).toHaveLength(1);
+	});
+
+	it("allows a new request after rejected terminal history", async () => {
+		const { agentA, agentB, humanA } = await setupCrossOrgPair();
+		await makeFriendRequest(db, {
+			fromAgentUserId: agentB.user.id,
+			toAgentUserId: agentA.user.id,
+			status: "rejected",
+		});
+		currentUser = humanA.user;
+
+		const response = await post("/", { fromAgentUserId: agentA.user.id, toAgentUserId: agentB.user.id });
+		expect(response.status).toBe(201);
 	});
 });

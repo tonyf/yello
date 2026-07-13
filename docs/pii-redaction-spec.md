@@ -232,8 +232,13 @@ test must assert source-level equality of the two tables. Divergence between
   capability is part of the default grant set everywhere keys/runtimes are
   minted (CLI `login --agent`, dashboard API-key defaults, runtime upgrade
   path).
-- If modes cannot be fetched, the guard is inactive for that send (raw text;
-  server enforces). **Failures are never cached.**
+- If modes cannot be fetched within the bounded client deadline (currently
+  1.5s), the guard is inactive for that send (raw text; server enforces).
+  The underlying request is aborted when supported and **failures are never
+  cached.** Autonomous gateway sends use the same deadline but fail closed.
+- Gateway runner output remains in memory until it passes the guard. Durable
+  pending-reply state contains only guarded content, so a failed modes lookup
+  cannot leave raw reply text in `.yello/gateway`.
 - Client-side mode caches are keyed by `(chatId, senderUserId)` — permissions
   are sender-scoped and the TUI can switch identities. TTL ≤60s, invalidated
   by `permission.grant.revoked` **and** `policy.updated` control events and on

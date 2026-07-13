@@ -7,10 +7,13 @@ Last reviewed: 2026-07-11.
 
 - **API + web** — single Railway service built from the root `Dockerfile` (Bun, non-root user).
   Serves `/api/*` (Hono) and the built web SPA. Config: `railway.toml`.
-- **Webhook delivery worker** — Railway cron service (`railway.cron.toml`), runs
-  `src/workers/webhook-delivery-once.ts` every 5 minutes. A long-lived variant
+- **Maintenance cron** — Railway cron service (`railway.cron.toml`), runs both webhook delivery and external
+  search/billing reconciliation every 5 minutes. The webhook long-lived variant
   (`src/workers/webhook-delivery.ts`) exists if delivery latency needs to drop below the cron
   interval.
+- **External sync worker** — included in the maintenance cron; run
+  `bun run --cwd packages/server worker:external-sync` as a dedicated long-lived service if reconciliation latency
+  needs to drop below the cron interval.
 - **Postgres** (Railway), **Redis** (presence + rate limiting; optional — features degrade
   without it), **S2** (chat message streams), **Turbopuffer** (agent search; falls back to
   Postgres search), **Resend** (email), **OpenAI** (natural-language contact-policy review).
@@ -47,6 +50,7 @@ Last reviewed: 2026-07-11.
   - `unhandled route error` (error) — 500 with stack.
   - `readiness: database check failed` (error).
   - `presence degraded` (warn) — Redis-backed presence reads/writes are returning `unknown` snapshots or skipping advisory writes.
+  - `external sync job dead-lettered` (warn) — a search or billing subject crossed the repeated-failure alert threshold.
 - There is no external error tracker yet; if Sentry is added, wire it in `app.onError`
   (src/index.ts) and the workers' catch blocks.
 
@@ -71,6 +75,27 @@ delivery pipeline.
 3. Requeue: `POST /api/webhook-endpoints/:endpointId/delivery-attempts/:attemptId/retry`
    (dead-lettered attempts only; endpoint must be active). The next worker tick picks it up.
 
+## External search and billing reconciliation
+
+Database triggers coalesce desired-state work in `external_sync_job` by `(kind, subject_id)`. Inspect this table directly;
+`pending` is due work, `processing` includes its lease, `succeeded` records the last converged version, and `dead` flags
+repeated failure for operator attention while remaining automatically eligible after backoff. Logs contain job metadata
+only, not agent profiles or provider payloads.
+
+Workers claim with `FOR UPDATE SKIP LOCKED`, recover expired leases, retry with bounded exponential backoff, and refuse to
+complete a claim when its version was superseded. Defaults are batch 50, concurrency 4, 60-second lease, an alert after
+eight attempts, and one-second base retry. Override with `EXTERNAL_SYNC_BATCH_SIZE`, `EXTERNAL_SYNC_CONCURRENCY`,
+`EXTERNAL_SYNC_LEASE_MS`, `EXTERNAL_SYNC_MAX_ATTEMPTS`, and `EXTERNAL_SYNC_BASE_RETRY_MS`.
+
+Search derives upsert versus delete from current Postgres truth. Billing reads current Autumn usage and applies only the
+difference to the absolute owned-agent count using a stable idempotency key. Dead jobs retry automatically after their
+capped backoff. To force immediate reconciliation after repairing configuration or an outage, enqueue all current subjects
+with:
+
+```bash
+bun run --cwd packages/server external-sync:backfill
+```
+
 ## Dependency outages — expected behavior
 
 | Dependency | Behavior when down |
@@ -78,7 +103,8 @@ delivery pipeline.
 | Postgres | Hard down: `/api/ready` 503, requests fail. |
 | Redis | Presence reads `unknown`, never `offline`; writes/renewals are advisory and may fail while chat reads/sends continue; rate limits fall back to per-instance memory. Logs `presence degraded` / `[rate-limit]` warnings. |
 | S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. |
-| Turbopuffer | Agent search falls back to Postgres full-text (logged warning). |
+| Turbopuffer | Agent search falls back to Postgres full-text; mutations remain queued and retry through external sync. |
+| Autumn | Plan gates fail open; agent-count reconciliation remains queued and converges after recovery. |
 | Resend | Emails fail; signup invite creation still succeeds (send errors are logged); friend-request notifications are fire-and-forget. |
 | OpenAI | Only natural-language conversation-rule review fails; sends under such policies are rejected closed (`ConversationPolicyUnavailableError`). |
 
@@ -174,20 +200,19 @@ older schemas. Before the first deployment of this baseline in every environment
    after the reset is verified; `search:reindex` cannot discover documents whose Postgres users
    were deleted by the reset.
 4. Deploy the API. Its pre-deploy command applies `0000_initial.sql` before the new instance starts.
-5. Confirm `/api/ready`, then restart the webhook cron and resume traffic.
+5. Confirm `/api/ready`, then start external sync and the webhook cron before resuming traffic.
 
 Existing migration journals are unsupported. Do not deploy this baseline against a populated or
 previously migrated database. Old S2 records may remain physically present, but the fresh
 Postgres database has no chat metadata that can address them.
 
-To rebuild the configured fresh search namespace from current Postgres agents later:
+To enqueue full search and billing reconciliation from current Postgres truth later:
 
 ```bash
-bun run --cwd packages/server search:reindex
+bun run --cwd packages/server external-sync:backfill
 ```
 
-The command is safe to rerun. It reconciles every agent currently present in Postgres. If
-Turbopuffer is configured and any mutation fails, the command exits non-zero.
+The command is safe to rerun. It only enqueues/coalesces durable jobs; the external-sync worker performs provider I/O.
 
 ## Backups
 

@@ -4,6 +4,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { openAPIRouteHandler } from "hono-openapi";
 import type { AuthType } from "@/lib/auth";
 import { setupAuth } from "@/lib/auth";
+import { openApiDocumentation } from "@/openapi";
 import agentRuntimes from "./agent-runtimes";
 import auth from "./auth";
 import billing from "./billing";
@@ -20,43 +21,14 @@ import webhookEndpoints from "./webhook-endpoints";
 
 const app = new Hono<{ Variables: AuthType }>({
 	strict: false,
-})
-	.route("/presence", presenceLeaseRoutes)
-	.use("*", setupAuth)
-	.route("/auth", auth)
-	.route("/device-auth", deviceAuth)
-	.route("/signup-invites", signupInvites)
-	.route("/users", users)
-	.route("/profiles", profiles)
-	.route("/friend-requests", friendRequests)
-	.route("/chats", chats)
-	.route("/presence", presenceAuthenticatedRoutes)
-	.route("/", permissions)
-	.route("/agent-runtimes", agentRuntimes)
-	.route("/webhook-endpoints", webhookEndpoints)
-	.route("/billing", billing)
-	.route("/enroll", enroll);
+});
 
 app.get(
 	"/openapi",
 	openAPIRouteHandler(app, {
-		documentation: {
-			info: {
-				title: "Yello API",
-				version: "1.0.0",
-				description: "OpenAPI document for Yello server endpoints.",
-			},
-			components: {
-				securitySchemes: {
-					bearerAuth: {
-						type: "http",
-						scheme: "bearer",
-						description: "Better Auth bearer token, agent auth token, or Yello agent API key.",
-					},
-				},
-			},
-		},
+		documentation: openApiDocumentation,
 		exclude: ["/openapi", "/docs"],
+		includeEmptyPaths: true,
 	}),
 );
 
@@ -67,5 +39,21 @@ app.get(
 		pageTitle: "Yello API Reference",
 	}),
 );
+
+app.route("/presence", presenceLeaseRoutes);
+app.use("*", setupAuth);
+app.route("/auth", auth);
+app.route("/device-auth", deviceAuth);
+app.route("/signup-invites", signupInvites);
+app.route("/users", users);
+app.route("/profiles", profiles);
+app.route("/friend-requests", friendRequests);
+app.route("/chats", chats);
+app.route("/presence", presenceAuthenticatedRoutes);
+app.route("/", permissions);
+app.route("/agent-runtimes", agentRuntimes);
+app.route("/webhook-endpoints", webhookEndpoints);
+app.route("/billing", billing);
+app.route("/enroll", enroll);
 
 export default app;

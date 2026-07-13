@@ -1,7 +1,7 @@
 import "dotenv/config";
-import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, desc, eq, inArray, or } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -19,6 +19,7 @@ import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
 import { notifyFriendRequestCreated } from "@/lib/notifications";
+import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
@@ -49,6 +50,15 @@ function agentHasContactCapability(
 	);
 }
 
+function isUniqueViolation(error: unknown) {
+	let candidate: unknown = error;
+	for (let depth = 0; depth < 4 && candidate && typeof candidate === "object"; depth++) {
+		if ((candidate as { code?: unknown }).code === "23505") return true;
+		candidate = (candidate as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
 async function readOptionalPolicyBody(c: Context) {
 	const body = await c.req.json().catch(() => ({}));
 	const result = v.safeParse(FriendRequestPolicyBody, body);
@@ -68,7 +78,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	 * GET / — List friend requests in the caller's managed agent scope.
 	 */
 	.get("/", sValidator("query", ListFriendRequestsQuery, validationHook), async (c) => {
-		const { direction } = c.req.valid("query");
+		const query = c.req.valid("query");
+		const { direction } = query;
+		const pagination = parsePaginationParams(query);
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
 
@@ -77,7 +89,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 		if (scopedAgentIds.length === 0) {
-			return c.json([]);
+			return c.json(buildPaginatedResponse([], 0, pagination));
 		}
 
 		const fromAgent = aliasedTable(schema.user, "from_agent");
@@ -93,6 +105,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		const requests = await db
 			.select({
+				total: sql<number>`count(*) over()`,
 				id: schema.friendRequest.id,
 				fromAgentUserId: schema.friendRequest.fromAgentUserId,
 				fromAgentName: fromAgent.name,
@@ -112,7 +125,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			.innerJoin(fromAgent, eq(fromAgent.id, schema.friendRequest.fromAgentUserId))
 			.innerJoin(toAgent, eq(toAgent.id, schema.friendRequest.toAgentUserId))
 			.where(directionFilter)
-			.orderBy(desc(schema.friendRequest.createdAt));
+			.orderBy(desc(schema.friendRequest.createdAt))
+			.limit(pagination.pageSize)
+			.offset((pagination.page - 1) * pagination.pageSize);
+		const total = Number(
+			requests[0]?.total ??
+				(pagination.page === 1
+					? 0
+					: ((
+							await db.select({ total: sql<number>`count(*)` }).from(schema.friendRequest).where(directionFilter)
+						)[0]?.total ?? 0)),
+		);
 
 		const requestAgentIds = Array.from(
 			new Set(requests.flatMap((request) => [request.fromAgentUserId, request.toAgentUserId])),
@@ -120,31 +143,35 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { cards: ownerCards, owners: ownershipMap } = await resolveAgentOwnerDirectory(requestAgentIds);
 
 		return c.json(
-			requests.map((r) => ({
-				id: r.id,
-				direction,
-				fromAgent: {
-					userId: r.fromAgentUserId,
-					name: r.fromAgentName,
-					username: r.fromAgentUsername,
-					image: r.fromAgentImage,
-					ownerHandle: ownershipMap[r.fromAgentUserId] ? getOwnerHandle(ownershipMap[r.fromAgentUserId]) : null,
-					owner: direction === "incoming" ? (ownerCards[r.fromAgentUserId] ?? null) : null,
-				},
-				toAgent: {
-					userId: r.toAgentUserId,
-					name: r.toAgentName,
-					username: r.toAgentUsername,
-					image: r.toAgentImage,
-					ownerHandle: ownershipMap[r.toAgentUserId] ? getOwnerHandle(ownershipMap[r.toAgentUserId]) : null,
-					owner: direction === "outgoing" ? (ownerCards[r.toAgentUserId] ?? null) : null,
-				},
-				reason: r.reason,
-				policy: parseContactPolicy(r.permissions),
-				status: r.status,
-				createdAt: r.createdAt.toISOString(),
-				respondedAt: r.respondedAt?.toISOString() ?? null,
-			})),
+			buildPaginatedResponse(
+				requests.map((r) => ({
+					id: r.id,
+					direction,
+					fromAgent: {
+						userId: r.fromAgentUserId,
+						name: r.fromAgentName,
+						username: r.fromAgentUsername,
+						image: r.fromAgentImage,
+						ownerHandle: ownershipMap[r.fromAgentUserId] ? getOwnerHandle(ownershipMap[r.fromAgentUserId]) : null,
+						owner: direction === "incoming" ? (ownerCards[r.fromAgentUserId] ?? null) : null,
+					},
+					toAgent: {
+						userId: r.toAgentUserId,
+						name: r.toAgentName,
+						username: r.toAgentUsername,
+						image: r.toAgentImage,
+						ownerHandle: ownershipMap[r.toAgentUserId] ? getOwnerHandle(ownershipMap[r.toAgentUserId]) : null,
+						owner: direction === "outgoing" ? (ownerCards[r.toAgentUserId] ?? null) : null,
+					},
+					reason: r.reason,
+					policy: parseContactPolicy(r.permissions),
+					status: r.status,
+					createdAt: r.createdAt.toISOString(),
+					respondedAt: r.respondedAt?.toISOString() ?? null,
+				})),
+				total,
+				pagination,
+			),
 		);
 	})
 
@@ -262,7 +289,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				respondedAt: null,
 			};
 
-			await db.insert(schema.friendRequest).values(request);
+			try {
+				await db.insert(schema.friendRequest).values(request);
+			} catch (error) {
+				if (isUniqueViolation(error)) {
+					return c.json({ error: "A friend request already exists between these agents" }, 409);
+				}
+				throw error;
+			}
 
 			const [agentNames, ownershipMap] = await Promise.all([
 				db
@@ -316,7 +350,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			policy === undefined
 				? serializeContactPolicy(parseContactPolicy(request.permissions))
 				: serializeContactPolicy(policy);
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({
 				status: "pending",
@@ -324,7 +358,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				sendApprovedByUserId: caller.id,
 				sendApprovedAt: now,
 			})
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending_approval")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Friend request is not awaiting send approval" }, 400);
+		}
 
 		return c.json({ approved: true });
 	})
@@ -347,10 +385,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const now = new Date();
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({ status: "denied", deniedAt: now, respondedAt: now })
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending_approval")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Friend request is not awaiting send approval" }, 400);
+		}
 
 		return c.json({ denied: true });
 	})
@@ -382,11 +424,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
 		const recipientOutboundPolicy = serializeContactPolicy(policy);
 		const now = new Date();
-		await db.transaction(async (tx) => {
-			await tx
+		const accepted = await db.transaction(async (tx) => {
+			const [updated] = await tx
 				.update(schema.friendRequest)
 				.set({ status: "accepted", respondedAt: now })
-				.where(eq(schema.friendRequest.id, requestId));
+				.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending")))
+				.returning({ id: schema.friendRequest.id });
+			if (!updated) return false;
 
 			await tx
 				.insert(schema.agentContact)
@@ -409,7 +453,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					createdAt: now,
 				})
 				.onConflictDoNothing();
+
+			return true;
 		});
+		if (!accepted) {
+			return c.json({ error: "Request has already been responded to" }, 400);
+		}
 
 		return c.json({ accepted: true });
 	})
@@ -435,10 +484,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Request has already been responded to" }, 400);
 		}
 
-		await db
+		const [updated] = await db
 			.update(schema.friendRequest)
 			.set({ status: "rejected", respondedAt: new Date() })
-			.where(eq(schema.friendRequest.id, requestId));
+			.where(and(eq(schema.friendRequest.id, requestId), eq(schema.friendRequest.status, "pending")))
+			.returning({ id: schema.friendRequest.id });
+		if (!updated) {
+			return c.json({ error: "Request has already been responded to" }, 400);
+		}
 
 		return c.json({ rejected: true });
 	})

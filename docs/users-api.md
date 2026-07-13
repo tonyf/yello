@@ -130,13 +130,17 @@ Organization-owned agents require org admin access and the Org plan. Personal ag
 
 List agents in the caller's managed owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
 
+Query params: `page` (default `1`) and `pageSize` (default `20`, maximum `100`).
+
+Pagination counts only active agent users. Rows are ordered by immutable creation time and user id before page boundaries are applied, so banned agents do not consume slots and separate page requests use the same deterministic order.
+
 Humans receive the agents they manage — personal agents plus org-owned agents in organizations where they are an owner/admin — so `canManage` is `true` on every human row. Plain org members receive no org rows; member-facing discovery goes through visibility grants. Agent callers receive agents under the same owner scope with `canManage: false`.
 
 Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
 
 ```json
-[
-  {
+{
+  "data": [{
     "userId": "agent-user-id",
     "name": "Research Bot",
     "username": "research",
@@ -156,8 +160,9 @@ Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
       "handle": "ada"
     },
     "ownerHandle": "ada"
-  }
-]
+  }],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
 ```
 
 ### `PATCH /:id`
@@ -194,7 +199,7 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 ### `DELETE /:id`
 
-Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The route removes the public search document and decrements the owner-scope agent billing balance.
+Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The same transaction queues durable search deletion and owner-scope billing reconciliation.
 
 Deleting an agent also deletes its runtime links. A linked Agent Auth agent, capability grants, and approval requests are
 deleted when no other Yello agent references that Agent Auth agent; an Agent Auth host is deleted only when no remaining
@@ -203,10 +208,10 @@ stable ID order. Runtime-link foreign keys also cascade from the Agent Auth agen
 cannot leave dangling authorization links.
 
 Deleting a personal owner or organization removes every owned agent user (and cascading runtimes, keys, webhooks,
-contacts, and grants), removes its search documents, and decrements billing usage. Database triggers make the owner,
+contacts, and grants) and queues durable search and billing reconciliation. Database triggers make the owner,
 agent, and Agent Auth graph deletion atomic, so a failed parent delete rolls back every child deletion. Shared Agent Auth
-hosts and their unrelated runtime graphs remain intact. Owner deletion aborts if configured search cleanup fails rather
-than leaving discoverable orphan records.
+hosts and their unrelated runtime graphs remain intact. Provider outages do not abort deletion; leased retries converge
+external state from current database truth.
 
 ### `POST /:id/api-key`
 

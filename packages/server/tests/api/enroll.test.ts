@@ -45,6 +45,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/billing", () => ({
 	canAddAgent: mockCanAddAgent,
 	hasOrganizationPlan: mockHasOrganizationPlan,
+	lockAndCheckAgentCreationQuota: mockCanAddAgent,
 	trackAgentDelta: mockTrackAgentDelta,
 }));
 vi.mock("@/lib/search", () => ({
@@ -95,12 +96,12 @@ describe("POST /enroll", () => {
 		expect(mockEnrollAgentInOrg).not.toHaveBeenCalled();
 	});
 
-	test("tracks usage after a successful enrollment", async () => {
+	test("queues billing through the database without synchronous tracking", async () => {
 		dbResults.push([]);
 		const response = await enroll();
 		expect(response.status).toBe(200);
 		expect(mockEnrollAgentInOrg).toHaveBeenCalled();
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
 	test("returns invalid enrollment usernames as client errors", async () => {

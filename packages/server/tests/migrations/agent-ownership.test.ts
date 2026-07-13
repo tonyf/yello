@@ -142,6 +142,45 @@ describe("fresh database baseline", () => {
 		}
 	});
 
+	test("enforces one sorted chat and one active friend request per unordered pair", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "pair-agent-a", "pair-agent-a", "agent");
+		await insertUser(pglite, "pair-agent-b", "pair-agent-b", "agent");
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('chat-pair', 'pair-agent-a', 'pair-agent-b')`,
+			),
+		).resolves.toBeDefined();
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('chat-pair-duplicate', 'pair-agent-a', 'pair-agent-b')`,
+			),
+		).rejects.toThrow(/chat_user_pair_uidx|unique/);
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES ('chat-reversed', 'pair-agent-b', 'pair-agent-a')`,
+			),
+		).rejects.toThrow(/chat_user_pair_uidx|unique/);
+
+		const insertRequest = (id: string, from: string, to: string, status = "pending") =>
+			pglite.query(
+				`INSERT INTO "friend_request" ("id", "from_agent_user_id", "to_agent_user_id", "status") VALUES ($1, $2, $3, $4)`,
+				[id, from, to, status],
+			);
+		const contenders = await Promise.allSettled([
+			insertRequest("request-a", "pair-agent-a", "pair-agent-b"),
+			insertRequest("request-b", "pair-agent-b", "pair-agent-a", "pending_approval"),
+		]);
+		expect(contenders.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+		expect(contenders.filter((result) => result.status === "rejected")).toHaveLength(1);
+
+		await pglite.query(`UPDATE "friend_request" SET "status" = 'accepted'`);
+		await expect(insertRequest("request-after-accept", "pair-agent-b", "pair-agent-a")).resolves.toBeDefined();
+		await pglite.query(`UPDATE "friend_request" SET "status" = 'rejected' WHERE "id" = 'request-after-accept'`);
+		await expect(insertRequest("request-after-reject", "pair-agent-a", "pair-agent-b")).resolves.toBeDefined();
+	});
+
 	test("enforces recoverable chat-send states and webhook enqueue uniqueness", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "send-author", "send-author", "agent");
@@ -194,7 +233,7 @@ describe("fresh database baseline", () => {
 		const sql = readFileSync(join(migrationsDir, baselineFilename), "utf8");
 		expect(sql).not.toContain("YELLO_67");
 		expect(sql).not.toContain("LOCK TABLE");
-		expect(sql).not.toMatch(/INSERT INTO "handle_registry"[\s\S]+SELECT/);
+		expect(sql).not.toMatch(/INSERT INTO "handle_registry"[^;]*\bSELECT\b/);
 		// PGlite is single-user/single-connection, so it cannot reproduce the
 		// multi-session row-lock interleaving. Keep the sequential last-reference
 		// regression below and assert the lock protocol structurally here.

@@ -338,8 +338,39 @@ export async function redactOutboundText(
 }
 
 export type ChatPermissionsSource = {
-	getChatPermissions(chatId: string): Promise<{ modes?: PiiModes | null }>;
+	getChatPermissions(chatId: string, options?: { signal?: AbortSignal }): Promise<{ modes?: PiiModes | null }>;
 };
+
+export const DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS = 1500;
+
+/**
+ * Fetch chat PII modes with a hard deadline. The race is required even when a
+ * transport ignores AbortSignal; aborting still cancels the underlying fetch
+ * for clients that support it. The timer is always cleared on early settle.
+ */
+export async function getChatPiiModesWithDeadline(
+	api: ChatPermissionsSource,
+	chatId: string,
+	timeoutMs = DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS,
+): Promise<PiiModes | undefined> {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const deadline = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			resolve(undefined);
+		}, timeoutMs);
+	});
+	try {
+		const request = api
+			.getChatPermissions(chatId, { signal: controller.signal })
+			.then((result) => result.modes ?? undefined)
+			.catch(() => undefined);
+		return await Promise.race([request, deadline]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
 
 export type GuardedChatMessage = GuardedText & {
 	/** False when permissions were unavailable and the text passed through raw. */
@@ -360,13 +391,10 @@ export async function guardChatMessage(
 	api: ChatPermissionsSource,
 	chatId: string,
 	content: string,
-	options: { client?: PrivacyFilterClient; healthTimeoutMs?: number } = {},
+	options: { client?: PrivacyFilterClient; healthTimeoutMs?: number; permissionsTimeoutMs?: number } = {},
 ): Promise<GuardedChatMessage> {
 	const client = options.client ?? new PrivacyFilterClient();
-	const modes = await api
-		.getChatPermissions(chatId)
-		.then((result) => result.modes ?? undefined)
-		.catch(() => undefined);
+	const modes = await getChatPiiModesWithDeadline(api, chatId, options.permissionsTimeoutMs);
 	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
 	const modelActive = await client.health(options.healthTimeoutMs ?? 400);
 	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });

@@ -2,7 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { useAgentProfile, useAgents, useChats, useMeScopes, useOrganizationDetails } from "@/lib/queries";
+import {
+	useAgentProfile,
+	useAgents,
+	useChats,
+	useFriendRequests,
+	useMeScopes,
+	useOrganizationDetails,
+} from "@/lib/queries";
 
 const authMocks = vi.hoisted(() => ({
 	getFullOrganization: vi.fn(),
@@ -29,6 +36,10 @@ function jsonResponse(body: unknown, status = 200) {
 	});
 }
 
+function page(data: unknown[] = []) {
+	return { data, pagination: { page: 1, pageSize: 20, total: data.length, totalPages: data.length ? 1 : 0 } };
+}
+
 afterEach(() => {
 	fetchMock.mockReset();
 	authMocks.getFullOrganization.mockReset();
@@ -49,7 +60,7 @@ describe("authenticated list queries", () => {
 	});
 
 	test("default options preserve enabled dashboard behavior", async () => {
-		fetchMock.mockResolvedValue(jsonResponse([]));
+		fetchMock.mockResolvedValue(jsonResponse(page()));
 		renderHook(
 			() => {
 				useAgents();
@@ -59,12 +70,28 @@ describe("authenticated list queries", () => {
 		);
 
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-		expect(fetchMock).toHaveBeenCalledWith("/api/users", { credentials: "include" });
-		expect(fetchMock).toHaveBeenCalledWith("/api/chats", { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith("/api/users?pageSize=100&page=1", { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith("/api/chats?pageSize=100&page=1", { credentials: "include" });
+	});
+
+	test("loads every page for collection-backed dashboard queries", async () => {
+		fetchMock.mockImplementation(async (input) => {
+			const url = new URL(String(input), "http://web.test");
+			const pageNumber = Number(url.searchParams.get("page"));
+			return jsonResponse({
+				data: [{ id: `${url.pathname}-${pageNumber}` }],
+				pagination: { page: pageNumber, pageSize: 100, total: 2, totalPages: 2 },
+			});
+		});
+		const { result } = renderHook(() => useChats().data, { wrapper });
+
+		await waitFor(() => expect(result.current).toHaveLength(2));
+		expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/chats?pageSize=100&page=1", { credentials: "include" });
+		expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/chats?pageSize=100&page=2", { credentials: "include" });
 	});
 
 	test("scopes viewer-dependent caches by viewer", async () => {
-		fetchMock.mockResolvedValue(jsonResponse([]));
+		fetchMock.mockResolvedValue(jsonResponse(page()));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const scopedWrapper = ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -175,8 +202,9 @@ describe("authenticated list queries", () => {
 	});
 
 	test.each([
-		["agents", () => useAgents(), "/api/users"],
-		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1"],
+		["agents", () => useAgents(), "/api/users?pageSize=100&page=1"],
+		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1&pageSize=100&page=1"],
+		["friend requests", () => useFriendRequests(), "/api/friend-requests?direction=incoming&pageSize=100&page=1"],
 	] as const)("surfaces %s HTTP errors", async (_name, useHook, expectedUrl) => {
 		fetchMock.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
 		const { result } = renderHook(() => useHook().error, { wrapper });
@@ -188,6 +216,7 @@ describe("authenticated list queries", () => {
 	test.each([
 		["agents", () => useAgents(), "Invalid agents response"],
 		["chats", () => useChats("target-1"), "Invalid chats response"],
+		["friend requests", () => useFriendRequests(), "Invalid friend requests response"],
 	] as const)("rejects malformed successful %s responses", async (_name, useHook, message) => {
 		fetchMock.mockResolvedValue(jsonResponse({ data: [] }));
 		const { result } = renderHook(() => useHook().error, { wrapper });

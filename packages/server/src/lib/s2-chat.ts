@@ -1,3 +1,5 @@
+import { SeqNumMismatchError } from "@s2-dev/streamstore";
+
 const CHAT_MESSAGE_SIGNING_VERSION = "yello.chat.message.v1";
 
 /** JSON Web Key shape; mirrors CryptoJsonWebKey in @yellobook/core. */
@@ -15,15 +17,13 @@ export type JsonWebKey = {
 	[key: string]: unknown;
 };
 
-export type S2ChatAccessMode = "read" | "read-write";
-
 export type S2ChatAccess = {
 	basin: string;
 	endpoint: string;
 	stream: string;
 	accessToken: string;
 	expiresAt: string;
-	mode: S2ChatAccessMode;
+	mode: "read";
 	verificationJwk: JsonWebKey;
 };
 
@@ -144,6 +144,12 @@ let cachedSigningMaterial:
 	  }
 	| undefined;
 
+const localS2Records = new Map<string, Array<{ body: string; seqNum: number; timestamp: number }>>();
+
+function isLocalS2Enabled() {
+	return process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1";
+}
+
 export function getS2ChatStreamName(chatId: string) {
 	return `chats/${chatId}`;
 }
@@ -256,12 +262,7 @@ export async function appendChatControlEvent(opts: {
 	}
 }
 
-export async function issueS2ChatAccessToken(opts: {
-	chatId: string;
-	mode: S2ChatAccessMode;
-	now?: Date;
-	fetchFn?: typeof fetch;
-}) {
+export async function issueS2ChatAccessToken(opts: { chatId: string; now?: Date; fetchFn?: typeof fetch }) {
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const accountEndpoint = stripTrailingSlash(process.env.S2_ACCOUNT_ENDPOINT ?? "https://aws.s2.dev");
@@ -270,7 +271,7 @@ export async function issueS2ChatAccessToken(opts: {
 	const now = opts.now ?? new Date();
 	const expiresAt = new Date(now.getTime() + ttlSeconds * 1000).toISOString();
 	const stream = getS2ChatStreamName(opts.chatId);
-	const tokenId = `chat/${opts.chatId}/${opts.mode}/${crypto.randomUUID()}`;
+	const tokenId = `chat/${opts.chatId}/read/${crypto.randomUUID()}`;
 	const fetchImpl = opts.fetchFn ?? fetch;
 
 	const response = await fetchImpl(`${accountEndpoint}/v1/access-tokens`, {
@@ -290,7 +291,7 @@ export async function issueS2ChatAccessToken(opts: {
 					basin: { read: false, write: false },
 					stream: {
 						read: true,
-						write: opts.mode === "read-write",
+						write: false,
 					},
 				},
 			},
@@ -315,7 +316,7 @@ export async function issueS2ChatAccessToken(opts: {
 		stream,
 		accessToken: data.access_token,
 		expiresAt,
-		mode: opts.mode,
+		mode: "read" as const,
 		verificationJwk,
 	} satisfies S2ChatAccess;
 }
@@ -325,6 +326,27 @@ export async function appendChatMessage(opts: {
 	expectedSeqNum?: number;
 	fetchFn?: typeof fetch;
 }): Promise<ChatMessageAppendResult> {
+	if (isLocalS2Enabled()) {
+		const stream = getS2ChatStreamName(opts.record.chatId);
+		const records = localS2Records.get(stream) ?? [];
+		if (opts.expectedSeqNum !== undefined && opts.expectedSeqNum !== records.length) {
+			throw new SeqNumMismatchError({
+				message: "Local S2 stream tail did not match the expected sequence",
+				status: 412,
+				expectedSeqNum: records.length,
+			});
+		}
+		const timestamp = Date.parse(opts.record.createdAt);
+		const position = { seq_num: records.length, timestamp: Number.isFinite(timestamp) ? timestamp : Date.now() };
+		records.push({ body: JSON.stringify(opts.record), seqNum: position.seq_num, timestamp: position.timestamp });
+		localS2Records.set(stream, records);
+		return {
+			stream,
+			start: position,
+			end: { seq_num: position.seq_num + 1, timestamp: position.timestamp },
+			tail: { seq_num: position.seq_num + 1, timestamp: position.timestamp },
+		};
+	}
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
@@ -376,6 +398,10 @@ export async function appendChatMessage(opts: {
 }
 
 export async function getS2ChatTail(opts: { chatId: string; fetchFn?: typeof fetch }): Promise<S2AppendPosition> {
+	if (isLocalS2Enabled()) {
+		const records = localS2Records.get(getS2ChatStreamName(opts.chatId)) ?? [];
+		return { seq_num: records.length, timestamp: records.at(-1)?.timestamp ?? Date.now() };
+	}
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
@@ -395,6 +421,17 @@ export async function readS2ChatRecordAt(opts: {
 	seqNum: number;
 	fetchFn?: typeof fetch;
 }): Promise<S2ChatRecordAtPosition | null> {
+	if (isLocalS2Enabled()) {
+		const records = localS2Records.get(getS2ChatStreamName(opts.chatId)) ?? [];
+		const record = records[opts.seqNum];
+		if (!record) return null;
+		return {
+			body: record.body,
+			seqNum: record.seqNum,
+			timestamp: record.timestamp,
+			tail: { seq_num: records.length, timestamp: records.at(-1)?.timestamp ?? record.timestamp },
+		};
+	}
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
@@ -415,6 +452,11 @@ export async function readS2ChatRecordAt(opts: {
 }
 
 export async function deleteS2ChatStream(opts: { chatId: string; fetchFn?: typeof fetch }) {
+	if (isLocalS2Enabled()) {
+		const stream = getS2ChatStreamName(opts.chatId);
+		const deleted = localS2Records.delete(stream);
+		return { stream, deleted };
+	}
 	const basin = requireEnv("S2_BASIN");
 	const serviceToken = requireEnv("S2_ACCESS_TOKEN");
 	const basinEndpoint = stripTrailingSlash(process.env.S2_BASIN_ENDPOINT ?? `https://${basin}.b.s2.dev`);
@@ -472,6 +514,13 @@ export async function getChatMessageVerificationJwk() {
 	return { ...material.publicJwk };
 }
 
+export function readLocalS2ChatMessages(chatId: string): ChatMessageRecordV1[] {
+	if (!isLocalS2Enabled()) return [];
+	return (localS2Records.get(getS2ChatStreamName(chatId)) ?? []).map(
+		(record) => JSON.parse(record.body) as ChatMessageRecordV1,
+	);
+}
+
 function requireEnv(name: string) {
 	const value = process.env[name];
 	if (!value) {
@@ -504,6 +553,19 @@ async function readErrorMessage(response: Response) {
 
 async function getSigningMaterial() {
 	if (cachedSigningMaterial) return cachedSigningMaterial;
+	if (isLocalS2Enabled() && !process.env.CHAT_MESSAGE_SIGNING_PRIVATE_JWK) {
+		const keyPair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+			"sign",
+			"verify",
+		])) as CryptoKeyPair;
+		const publicJwk = (await crypto.subtle.exportKey("jwk", keyPair.publicKey)) as EcPublicJwk;
+		cachedSigningMaterial = {
+			privateKey: keyPair.privateKey,
+			kid: "e2e-local-chat-signing",
+			publicJwk: { ...publicJwk, kid: "e2e-local-chat-signing", alg: "ES256", key_ops: ["verify"] },
+		};
+		return cachedSigningMaterial;
+	}
 
 	const rawJwk = requireEnv("CHAT_MESSAGE_SIGNING_PRIVATE_JWK");
 	const jwk = JSON.parse(rawJwk) as EcSigningJwk;
@@ -547,5 +609,3 @@ async function getSigningMaterial() {
 function base64UrlEncode(value: ArrayBuffer) {
 	return Buffer.from(value).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
-
-import { SeqNumMismatchError } from "@s2-dev/streamstore";

@@ -1,6 +1,5 @@
 import {
 	type Chat,
-	consumeS2SseText,
 	isChatControlS2Record,
 	parseChatControlRecord,
 	type S2Batch,
@@ -14,7 +13,9 @@ import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
+import { getOrCreatePendingChatSend, type PendingChatSend } from "../lib/pending-send";
 import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
+import { runResilientS2Stream } from "../lib/s2-stream";
 import { latestValidSeqNum } from "../lib/unread";
 import { C } from "../theme";
 
@@ -38,6 +39,7 @@ export function MessagesPane({
 	const [loading, setLoading] = useState(false);
 	const [composerText, setComposerText] = useState("");
 	const sendingRef = useRef(false);
+	const pendingSendsRef = useRef(new Map<string, PendingChatSend>());
 	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
 	const currentChatIdRef = useRef<string | null>(null);
 	const lastMarkedReadSeqRef = useRef<number | null>(null);
@@ -63,7 +65,7 @@ export function MessagesPane({
 
 		let cancelled = false;
 
-		api.getS2ChatAccess(chat.id, "read-write")
+		api.getS2ChatAccess(chat.id)
 			.then((a) => {
 				if (!cancelled) {
 					setAccess(a);
@@ -87,68 +89,43 @@ export function MessagesPane({
 
 		const abortController = new AbortController();
 
-		async function streamMessages(acc: S2ChatAccess) {
-			const url = `${acc.endpoint}/v1/streams/${encodeURIComponent(acc.stream)}/records?seq_num=0&clamp=true`;
-			try {
-				const res = await fetch(url, {
-					headers: {
-						Authorization: `Bearer ${acc.accessToken}`,
-						Accept: "text/event-stream",
-					},
-					signal: abortController.signal,
-				});
-
-				if (!res.ok || !res.body) return;
-
-				const reader = res.body.getReader();
-				const decoder = new TextDecoder();
-				let sseBuffer = "";
-
-				while (!abortController.signal.aborted) {
-					const { done, value } = await reader.read();
-					if (done) break;
-
-					const chunk = decoder.decode(value, { stream: true });
-					sseBuffer = consumeS2SseText(sseBuffer, chunk, async (batch: S2Batch) => {
-						const newMessages: VerifiedChatMessage[] = [];
-						for (const record of batch.records) {
-							// chat.control records are invalidation signals, not thread content.
-							if (isChatControlS2Record(record)) {
-								const signal = parseChatControlRecord(record);
-								if (signal?.chatId === streamingChatId) {
-									if (signal.event === "permission.grant.revoked") refreshRevealsRef.current();
-									if (signal.event.startsWith("permission.") || signal.event === "policy.updated") {
-										invalidateChatPiiModes(streamingChatId);
-									}
-								}
-								continue;
+		void runResilientS2Stream({
+			chatId: streamingChatId,
+			getAccess: () => api.getS2ChatAccess(streamingChatId),
+			signal: abortController.signal,
+			onBatch: async (batch: S2Batch, acc: S2ChatAccess) => {
+				const newMessages: VerifiedChatMessage[] = [];
+				for (const record of batch.records) {
+					// chat.control records are invalidation signals, not thread content.
+					if (isChatControlS2Record(record)) {
+						const signal = parseChatControlRecord(record);
+						if (signal?.chatId === streamingChatId) {
+							if (signal.event === "permission.grant.revoked") refreshRevealsRef.current();
+							if (signal.event.startsWith("permission.") || signal.event === "policy.updated") {
+								invalidateChatPiiModes(streamingChatId);
 							}
-							const verified = await verifyChatMessageRecord(record, acc.verificationJwk);
-							newMessages.push(verified);
 						}
-						setMessages((prev) => {
-							const merged = [...prev];
-							for (const msg of newMessages) {
-								if (!merged.some((m) => m.seqNum === msg.seqNum)) {
-									merged.push(msg);
-								}
-							}
-							merged.sort((a, b) => a.seqNum - b.seqNum);
-							return merged;
-						});
-					});
+						continue;
+					}
+					const verified = await verifyChatMessageRecord(record, acc.verificationJwk);
+					newMessages.push(verified);
 				}
-			} catch {
 				if (abortController.signal.aborted) return;
-			}
-		}
-
-		streamMessages(access);
+				setMessages((prev) => {
+					const merged = [...prev];
+					for (const msg of newMessages) {
+						if (!merged.some((message) => message.seqNum === msg.seqNum)) merged.push(msg);
+					}
+					merged.sort((a, b) => a.seqNum - b.seqNum);
+					return merged;
+				});
+			},
+		});
 
 		return () => {
 			abortController.abort();
 		};
-	}, [access]);
+	}, [access, api.getS2ChatAccess]);
 
 	// Viewing the chat marks it read: advance the server read cursor to the latest verified message
 	// (same cursor update the web messenger issues when scrolled to the end).
@@ -203,13 +180,21 @@ export function MessagesPane({
 		void presenceHeartbeatRef.current?.beat();
 
 		try {
-			const clientMessageId = crypto.randomUUID();
-			// On-device PII redaction (redact-mode categories): model stage when
-			// the daemon is running, then local regexes for structured values.
-			const guarded = await guardTuiMessage(api, chat.id, myUserId, trimmed);
-			await api.sendChatMessage(chat.id, { content: guarded.text, clientMessageId });
+			const pending = await getOrCreatePendingChatSend(pendingSendsRef.current.get(chat.id) ?? null, {
+				chatId: chat.id,
+				sourceContent: trimmed,
+				// On-device PII redaction (redact-mode categories): model stage when
+				// the daemon is running, then local regexes for structured values.
+				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, myUserId, content)).text,
+			});
+			pendingSendsRef.current.set(chat.id, pending);
+			await api.sendChatMessage(chat.id, {
+				content: pending.content,
+				clientMessageId: pending.clientMessageId,
+			});
+			if (pendingSendsRef.current.get(chat.id) === pending) pendingSendsRef.current.delete(chat.id);
 			reveals.refresh();
-			setComposerText("");
+			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
 		} catch {
 			// send failed -- user can retry
 		} finally {
@@ -270,7 +255,12 @@ export function MessagesPane({
 						textColor={C.text}
 						cursorColor={C.brand}
 						value={composerText}
-						onInput={setComposerText}
+						onInput={(value) => {
+							setComposerText(value);
+							if (pendingSendsRef.current.get(chat.id)?.sourceContent !== value.trim()) {
+								pendingSendsRef.current.delete(chat.id);
+							}
+						}}
 						onSubmit={(v) => handleSend(typeof v === "string" ? v : composerText)}
 					/>
 				</box>

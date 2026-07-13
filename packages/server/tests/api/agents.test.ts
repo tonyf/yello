@@ -119,6 +119,7 @@ const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockR
 vi.mock("@/lib/billing", () => ({
 	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
 	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
+	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
 	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
 }));
 
@@ -323,6 +324,7 @@ vi.mock("drizzle-orm", () => ({
 	ilike: (...args: unknown[]) => ({ _op: "ilike", args }),
 	sql: (...args: unknown[]) => ({ _op: "sql", args }),
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
+	asc: (...args: unknown[]) => ({ _op: "asc", args }),
 	count: () => ({ _op: "count" }),
 	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
@@ -742,9 +744,9 @@ describe("POST /", () => {
 		expect(body.owner).toEqual({ type: "user" });
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("new-agent-id", mockDb);
-		expect(mockCanAddAgent).toHaveBeenCalledWith("human-1");
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("human-1", 1);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockCanAddAgent).toHaveBeenCalledWith({ type: "user", userId: "human-1" }, expect.anything());
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
@@ -771,8 +773,11 @@ describe("POST /", () => {
 		});
 		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
 		expect(mockHasOrganizationPlan).toHaveBeenCalledWith("org-1");
-		expect(mockCanAddAgent).toHaveBeenCalledWith("org-1");
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", 1);
+		expect(mockCanAddAgent).toHaveBeenCalledWith(
+			{ type: "organization", organizationId: "org-1" },
+			expect.anything(),
+		);
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
@@ -820,7 +825,7 @@ describe("POST /", () => {
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
-	test("rolls back agent creation when search sync fails", async () => {
+	test("commits agent creation without synchronous search provider coupling", async () => {
 		const randomUUID = vi
 			.spyOn(crypto, "randomUUID")
 			.mockReturnValueOnce("new-agent-id")
@@ -836,9 +841,10 @@ describe("POST /", () => {
 			agentAuthId: "auth-new",
 		});
 
-		expect(res.status).toBe(502);
+		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.error).toMatch(/search sync failed/i);
+		expect(body.created).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
@@ -935,10 +941,46 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toHaveLength(1);
-		expect(body[0].name).toBe("Bot A");
-		expect(body[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].name).toBe("Bot A");
+		expect(body.data[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
+		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
+	});
+
+	test("filters inactive agents before applying deterministic pagination", async () => {
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-banned", "agent-active-1", "agent-active-2"]);
+		pushDbResult([
+			{
+				userId: "agent-active-1",
+				name: "Active One",
+				agentAuthId: "auth-active-1",
+				description: null,
+				username: "active-one",
+				isPublic: false,
+				image: null,
+				createdAt: new Date("2025-01-01"),
+				teamId: null,
+			},
+			{
+				userId: "agent-active-2",
+				name: "Active Two",
+				agentAuthId: "auth-active-2",
+				description: null,
+				username: "active-two",
+				isPublic: false,
+				image: null,
+				createdAt: new Date("2025-01-02"),
+				teamId: null,
+			},
+		]);
+
+		const res = await app.request("/?page=1&pageSize=1");
+		const body = await res.json();
+
+		expect(res.status).toBe(200);
+		expect(body.data.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-active-1"]);
+		expect(body.pagination).toEqual({ page: 1, pageSize: 1, total: 2, totalPages: 2 });
 	});
 
 	test("includes top-level ownerHandle for personal, organization, and unresolved owners", async () => {
@@ -970,7 +1012,7 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		expect(
-			body.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
+			body.data.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
 		).toEqual([
 			["agent-personal", "human-admin"],
 			["agent-org", "acme"],
@@ -1006,13 +1048,15 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject([
-			{
-				userId: "agent-org-1",
-				teamId: "team-1",
-				owner: { type: "organization", handle: "acme" },
-			},
-		]);
+		expect(await res.json()).toMatchObject({
+			data: [
+				{
+					userId: "agent-org-1",
+					teamId: "team-1",
+					owner: { type: "organization", handle: "acme" },
+				},
+			],
+		});
 	});
 
 	test("agent sees agents in the same owner scope", async () => {
@@ -1045,8 +1089,8 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toHaveLength(1);
-		expect(body[0].name).toBe("Teammate Bot");
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].name).toBe("Teammate Bot");
 	});
 
 	test("agent with no ownership sees no agents", async () => {
@@ -1058,7 +1102,7 @@ describe("GET /", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body).toEqual([]);
+		expect(body).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
 	});
 
 	test("does not require organizationId", async () => {
@@ -1066,7 +1110,7 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
 	});
 });
 
@@ -1102,7 +1146,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("human updates an org-owned agent team", async () => {
@@ -1223,10 +1267,10 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
-	test("rolls back profile updates when search sync fails", async () => {
+	test("commits profile updates without synchronous search provider coupling", async () => {
 		pushDbResult([
 			{
 				...agentUser,
@@ -1249,9 +1293,10 @@ describe("PATCH /:id", () => {
 			isPublic: true,
 		});
 
-		expect(res.status).toBe(502);
+		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.error).toMatch(/search sync failed/i);
+		expect(body.updated).toBe(true);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 	});
 
@@ -1423,9 +1468,8 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.removed).toBe(true);
-		expect(mockRemovePublicAgentSearchDocument).toHaveBeenCalledWith("agent-u-1");
-		// Plan balance is decremented when an agent is removed.
-		expect(mockTrackAgentDelta).toHaveBeenCalledWith("org-1", -1);
+		expect(mockRemovePublicAgentSearchDocument).not.toHaveBeenCalled();
+		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
 	test("agent cannot remove agents", async () => {
@@ -1508,7 +1552,7 @@ describe("agent visibility grants", () => {
 		});
 	});
 
-	test("creates a visibility grant and re-syncs search", async () => {
+	test("creates a visibility grant without synchronous search I/O", async () => {
 		const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce("grant-new");
 		pushDbResult([agentRow]);
 		pushDbResult([{ id: "org-1", slug: "acme", name: "Acme", logo: null }]);
@@ -1530,11 +1574,11 @@ describe("agent visibility grants", () => {
 				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
 			},
 		});
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
-	test("deletes a visibility grant and re-syncs search", async () => {
+	test("deletes a visibility grant without synchronous search I/O", async () => {
 		pushDbResult([agentRow]);
 		pushDbResult([]);
 
@@ -1542,7 +1586,7 @@ describe("agent visibility grants", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ deleted: true });
-		expect(mockSyncPublicAgentSearchDocumentByUserId).toHaveBeenCalledWith("agent-u-1", mockDb);
+		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("rejects visibility grant management without canManageAgent", async () => {

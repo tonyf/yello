@@ -13,24 +13,13 @@ import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import {
-	finalizeOwnedAgentDeletion,
-	prepareOwnedAgentDeletion,
-	syncOwnedAgentSearchDocuments,
-} from "@/lib/agent-lifecycle";
 import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
-import { ensureBillingCustomer, hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
+import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { listContactUserIdsForAgent } from "@/lib/contacts";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
-import {
-	assertAgentSearchMutationSucceeded,
-	removePublicAgentSearchDocument,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/search";
-import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
 import {
 	acceptReservedSignupInvite,
 	isSignupInviteRequired,
@@ -53,41 +42,7 @@ import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabil
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
-const publicAgentSearchUserUpdateSyncDecisions = new WeakMap<object, Array<"sync" | "skip">>();
-const pendingUserOwnedAgentDeletionCounts = new WeakMap<object, number>();
-const pendingOrganizationOwnedAgentDeletionCounts = new WeakMap<object, number>();
-
 type AgentEnrollmentDb = Pick<typeof db, "insert">;
-
-function rememberPublicAgentSearchUserUpdateSyncDecision(
-	context: object | null,
-	update: Partial<Record<string, unknown>>,
-) {
-	if (!context) {
-		return;
-	}
-
-	const decisions = publicAgentSearchUserUpdateSyncDecisions.get(context) ?? [];
-	decisions.push(shouldSyncPublicAgentSearchForUserUpdate(update) ? "sync" : "skip");
-	publicAgentSearchUserUpdateSyncDecisions.set(context, decisions);
-}
-
-function takePublicAgentSearchUserUpdateSyncDecision(context: object | null) {
-	if (!context) {
-		return null;
-	}
-
-	const decisions = publicAgentSearchUserUpdateSyncDecisions.get(context);
-	if (!decisions || decisions.length === 0) {
-		return null;
-	}
-
-	const decision = decisions.shift() ?? null;
-	if (decisions.length === 0) {
-		publicAgentSearchUserUpdateSyncDecisions.delete(context);
-	}
-	return decision;
-}
 
 type AuthHookContext = {
 	path?: string;
@@ -243,7 +198,7 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	},
 	{
 		name: "chats:send",
-		description: "Send chat messages, sign message payloads, and request read-write stream access.",
+		description: "Send chat messages through the backend write path.",
 		input: { type: "object", properties: {} },
 	},
 	{
@@ -453,10 +408,7 @@ const yelloAgentAuthPlugin = agentAuth({
 				if (newDescription !== undefined) updates.agentDescription = newDescription;
 
 				if (Object.keys(updates).length > 0) {
-					await db.transaction(async (tx) => {
-						await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
-					});
+					await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
 				}
 
 				return { updated: true };
@@ -611,9 +563,6 @@ export const auth = betterAuth({
 					};
 				},
 				after: async (user, context) => {
-					if (user.role !== "agent") {
-						await ensureBillingCustomer(user.id, user.name);
-					}
 					const reservation = getSignupInviteReservation(context);
 					if (reservation && user.role !== "agent") {
 						const accepted = await acceptReservedSignupInvite({
@@ -630,8 +579,6 @@ export const auth = betterAuth({
 			},
 			update: {
 				before: async (user, context) => {
-					rememberPublicAgentSearchUserUpdateSyncDecision(context, user);
-
 					// Username changes are only enforceable when we can identify the target user:
 					// the self-serve /update-user endpoint, where the session user is the target.
 					// Internal updates (email verification, admin flows) never set username.
@@ -660,37 +607,6 @@ export const auth = betterAuth({
 							return { data: { username } };
 						}
 					}
-				},
-				after: async (user, context) => {
-					if (takePublicAgentSearchUserUpdateSyncDecision(context) === "skip") {
-						return;
-					}
-
-					if (user.role === "agent") {
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(user.id));
-					} else {
-						await syncOwnedAgentSearchDocuments({ type: "user", userId: user.id });
-					}
-				},
-			},
-			delete: {
-				before: async (user) => {
-					if (user.role !== "agent") {
-						pendingUserOwnedAgentDeletionCounts.set(
-							user,
-							await prepareOwnedAgentDeletion({ type: "user", userId: user.id }),
-						);
-					}
-				},
-				after: async (user) => {
-					if (user.role === "agent") {
-						assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(user.id));
-						return;
-					}
-
-					const deletedAgentCount = pendingUserOwnedAgentDeletionCounts.get(user) ?? 0;
-					pendingUserOwnedAgentDeletionCounts.delete(user);
-					await finalizeOwnedAgentDeletion({ type: "user", userId: user.id }, deletedAgentCount);
 				},
 			},
 		},
@@ -743,30 +659,6 @@ export const auth = betterAuth({
 					const slug = await validateOrganizationSlug(organization.slug, member.organizationId);
 					return { data: { ...organization, slug } };
 				},
-				afterUpdateOrganization: async ({ organization }) => {
-					if (!organization) return;
-					await syncOwnedAgentSearchDocuments({
-						type: "organization",
-						organizationId: organization.id,
-					});
-				},
-				afterCreateOrganization: async ({ organization }) => {
-					await ensureBillingCustomer(organization.id, organization.name);
-				},
-				beforeDeleteOrganization: async ({ organization }) => {
-					pendingOrganizationOwnedAgentDeletionCounts.set(
-						organization,
-						await prepareOwnedAgentDeletion({ type: "organization", organizationId: organization.id }),
-					);
-				},
-				afterDeleteOrganization: async ({ organization }) => {
-					const deletedAgentCount = pendingOrganizationOwnedAgentDeletionCounts.get(organization) ?? 0;
-					pendingOrganizationOwnedAgentDeletionCounts.delete(organization);
-					await finalizeOwnedAgentDeletion(
-						{ type: "organization", organizationId: organization.id },
-						deletedAgentCount,
-					);
-				},
 				beforeCreateInvitation: async ({ invitation, organization }) => {
 					if (!(await hasOrganizationPlan(organization.id))) {
 						throw new APIError("PAYMENT_REQUIRED", { message: ORG_PLAN_REQUIRED_MESSAGE });
@@ -793,24 +685,9 @@ export const auth = betterAuth({
 				beforeAddMember: async ({ member }) => ({
 					data: { role: canonicalizeOrganizationRoles(member.role) },
 				}),
-				afterAddMember: async ({ member, user }) => {
-					if (user.role === "agent") {
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
-					}
-				},
-				afterRemoveMember: async ({ member, user }) => {
-					if (user.role === "agent") {
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
-					}
-				},
 				beforeUpdateMemberRole: async ({ newRole }) => ({
 					data: { role: canonicalizeOrganizationRoles(newRole) },
 				}),
-				afterUpdateMemberRole: async ({ member, user }) => {
-					if (user.role === "agent") {
-						assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(member.userId));
-					}
-				},
 			},
 		}),
 		// Billing (Autumn over Stripe). Personal billing uses the human user id as

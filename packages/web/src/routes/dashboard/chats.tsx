@@ -532,7 +532,7 @@ function ChatDetailPanel({
 		() => snapshotsToChatParticipants(presenceSnapshots?.snapshots),
 		[presenceSnapshots?.snapshots],
 	);
-	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, "read");
+	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id);
 	usePresenceContextChat(chat?.id, canWrite);
 	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
 	const permissions = useChatPermissionsController({ chat, currentUserId });

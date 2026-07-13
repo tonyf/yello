@@ -1,0 +1,67 @@
+import { describe, expect, test } from "vitest";
+
+type OpenApiDocument = {
+	openapi: string;
+	paths: Record<string, Record<string, Record<string, unknown>>>;
+	components: {
+		securitySchemes: Record<string, Record<string, unknown>>;
+		schemas: Record<string, Record<string, unknown>>;
+	};
+};
+
+function openApiPath(path: string) {
+	return path.replace(/:([^/]+)/g, "{$1}");
+}
+
+describe("OpenAPI contract", () => {
+	test("documents every mounted API route and detailed launch contracts", async () => {
+		process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_openapi_contract";
+		const { default: app } = await import("@/api");
+		const response = await app.request("/openapi");
+		expect(response.status).toBe(200);
+		const document = (await response.json()) as OpenApiDocument;
+		expect(document.openapi).toBe("3.1.0");
+
+		for (const route of app.routes) {
+			const method = route.method.toLowerCase();
+			if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+			if (route.path === "/openapi" || route.path === "/docs") continue;
+			// Better Auth owns a wildcard dispatch route; its concrete provider endpoints are runtime-defined.
+			if (route.path.includes("*")) continue;
+			const path = openApiPath(route.path);
+			expect(document.paths[path]?.[method], `${route.method} ${route.path}`).toBeDefined();
+		}
+
+		const detailed = {
+			"/enroll": ["post"],
+			"/agent-runtimes/register": ["post"],
+			"/agent-runtimes/current": ["get"],
+			"/chats": ["get", "post"],
+			"/chats/{chatId}/messages": ["post"],
+			"/webhook-endpoints": ["get", "post"],
+			"/presence/sessions": ["post"],
+			"/presence/query": ["post"],
+		} as const;
+
+		for (const [path, methods] of Object.entries(detailed)) {
+			for (const method of methods) {
+				const operation = document.paths[path]?.[method];
+				expect(operation?.security, `${method} ${path} security`).toBeTruthy();
+				expect(operation?.responses, `${method} ${path} responses`).toBeTruthy();
+				if (method !== "get") expect(operation?.requestBody, `${method} ${path} request body`).toBeTruthy();
+			}
+		}
+		expect(document.components.securitySchemes.bearerAuth).toMatchObject({ type: "http", scheme: "bearer" });
+		expect(document.components.securitySchemes.enrollmentApiKey).toMatchObject({
+			type: "apiKey",
+			name: "x-api-key",
+		});
+		expect(document.components.schemas.PaginatedChats).toHaveProperty("properties.pagination.$ref");
+		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
+		expect(document.paths["/friend-requests"]?.post?.requestBody).toBeTruthy();
+		expect(document.paths["/users/{id}"]?.get?.parameters).toBeTruthy();
+		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
+		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");
+		expect(document.components.schemas.ChatCreateResponse).toHaveProperty("allOf");
+	});
+});

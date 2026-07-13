@@ -1,36 +1,21 @@
-/** Rebuild every current agent's public-search document from Postgres truth. */
+/** Queue every current agent for durable public-search reconciliation. */
 import "dotenv/config";
-import { eq } from "drizzle-orm";
-import { db, dbPool } from "../src/db";
-import * as schema from "../src/db/schema";
-import { assertAgentSearchMutationSucceeded, syncPublicAgentSearchDocumentByUserId } from "../src/lib/search";
-
-async function main() {
-	const agents = await db.select({ userId: schema.user.id }).from(schema.user).where(eq(schema.user.role, "agent"));
-
-	let upserted = 0;
-	let deleted = 0;
-	let skipped = 0;
-	for (const agent of agents) {
-		const result = await syncPublicAgentSearchDocumentByUserId(agent.userId);
-		assertAgentSearchMutationSucceeded(result);
-		if (result.action === "upsert") upserted++;
-		if (result.action === "delete") deleted++;
-		if (result.action === "skipped") skipped++;
-	}
-
-	console.info("[agent-search] reindex complete", {
-		total: agents.length,
-		upserted,
-		deleted,
-		skipped,
-	});
-}
+import { dbPool } from "../src/db";
 
 try {
-	await main();
+	const result = await dbPool.query<{ enqueued: number }>(`
+		WITH enqueued AS (
+			SELECT yello_enqueue_external_sync_job('agent_search', id)
+			FROM "user"
+			WHERE role = 'agent'
+		)
+		SELECT count(*)::int AS enqueued FROM enqueued
+	`);
+	console.info("[agent-search] reconciliation enqueued", { enqueued: result.rows[0]?.enqueued ?? 0 });
 } catch (error) {
-	console.error("[agent-search] reindex failed", error);
+	console.error("[agent-search] enqueue failed", {
+		errorCode: error instanceof Error ? error.name : "NonError",
+	});
 	process.exitCode = 1;
 } finally {
 	await dbPool.end();

@@ -5,6 +5,7 @@ import {
 	PII_MODES,
 	type PiiCategory as PiiCategoryType,
 } from "@/lib/contact-policy";
+import { PaginationQueryFields } from "@/schemas/pagination";
 
 const PiiCategory = v.picklist(PII_CATEGORIES);
 const PiiMode = v.picklist(PII_MODES);
@@ -44,6 +45,7 @@ export const ContactPolicySchema = v.object({
 
 export const ListFriendRequestsQuery = v.object({
 	direction: v.optional(v.picklist(["incoming", "outgoing"]), "incoming"),
+	...PaginationQueryFields,
 });
 
 export const CreateFriendRequestBody = v.object({

@@ -7,7 +7,19 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
+import {
+	DEFAULT_AGENT_CAPABILITIES,
+	type PaginatedResponse,
+	type FriendRequest as SharedFriendRequest,
+	type FriendRequestAgent as SharedFriendRequestAgent,
+	type FriendRequestDirection as SharedFriendRequestDirection,
+	type FriendRequestStatus as SharedFriendRequestStatus,
+	type YelloAgentCapability,
+} from "./contracts";
 import type { PiiModes } from "./privacy-filter";
+
+export type { PaginatedResponse, YelloAgentCapability } from "./contracts";
+export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
 // matching chat-offsets.ts.
@@ -28,35 +40,6 @@ function agentsDir() {
 }
 export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
 export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
-
-export const DEFAULT_AGENT_CAPABILITIES = [
-	"profile:read",
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
-	"chats:list",
-	"chats:create",
-	"chats:read",
-	"chats:send",
-	"presence:read",
-	"presence:write",
-	"data:request",
-] as const;
-
-export type YelloAgentCapability =
-	| "profile:read"
-	| "profile:update"
-	| "contacts:list"
-	| "contacts:request"
-	| "contacts:approve"
-	| "contacts:remove"
-	| "chats:list"
-	| "chats:create"
-	| "chats:read"
-	| "chats:send"
-	| "presence:read"
-	| "presence:write"
-	| "data:request";
 
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
@@ -254,29 +237,10 @@ export type ContactPolicy = {
 	};
 };
 
-export type FriendRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
-export type FriendRequestDirection = "incoming" | "outgoing";
-
-export type FriendRequestAgent = {
-	userId: string;
-	name: string;
-	username: string | null;
-	ownerHandle: string | null;
-	image: string | null;
-	owner: AgentOwner | null;
-};
-
-export type FriendRequest = {
-	id: string;
-	direction: FriendRequestDirection;
-	fromAgent: FriendRequestAgent;
-	toAgent: FriendRequestAgent;
-	reason: string | null;
-	policy: ContactPolicy;
-	status: FriendRequestStatus;
-	createdAt: string;
-	respondedAt: string | null;
-};
+export type FriendRequestStatus = SharedFriendRequestStatus;
+export type FriendRequestDirection = SharedFriendRequestDirection;
+export type FriendRequestAgent = SharedFriendRequestAgent;
+export type FriendRequest = SharedFriendRequest;
 
 export type CreateFriendRequestOptions = {
 	fromAgentUserId?: string;
@@ -538,7 +502,7 @@ export type S2ChatAccess = {
 	stream: string;
 	accessToken: string;
 	expiresAt: string;
-	mode: "read" | "read-write";
+	mode: "read";
 	verificationJwk: CryptoJsonWebKey;
 };
 
@@ -551,18 +515,6 @@ export type CryptoJsonWebKey = {
 	y?: string;
 	d?: string;
 	[key: string]: unknown;
-};
-
-export type ChatMessageSignature = {
-	v: 1;
-	chatId: string;
-	authorUserId: string;
-	createdAt: string;
-	kid: string;
-	alg: "ES256";
-	signature: string;
-	contentSha256: string;
-	sanitizedContent: string;
 };
 
 export type DeviceCodeResponse = {
@@ -1002,6 +954,29 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		return JSON.parse(text) as T;
 	}
 
+	async function requestAllPages<T>(path: string, options: ApiRequestInit = {}): Promise<T[]> {
+		const separator = path.indexOf("?");
+		const pathname = separator === -1 ? path : path.slice(0, separator);
+		const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
+		params.set("pageSize", "100");
+
+		const data: T[] = [];
+		for (let page = 1; ; page += 1) {
+			params.set("page", String(page));
+			const response = await request<PaginatedResponse<T>>(`${pathname}?${params.toString()}`, options);
+			if (
+				!Array.isArray(response.data) ||
+				!response.pagination ||
+				!Number.isInteger(response.pagination.totalPages) ||
+				response.pagination.totalPages < 0
+			) {
+				throw new Error(`Invalid paginated response from ${pathname}`);
+			}
+			data.push(...response.data);
+			if (page >= response.pagination.totalPages) return data;
+		}
+	}
+
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
 		if (!agentConnection) return null;
 		let current: CurrentAgentRuntimeResponse | null = null;
@@ -1391,10 +1366,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgents(): Promise<Agent[]> {
-			const result = await request<Agent[]>("/api/users", {
+			return requestAllPages<Agent>("/api/users", {
 				capability: "contacts:list",
 			});
-			return Array.isArray(result) ? result : [];
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
@@ -1411,10 +1385,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {
 			const params = new URLSearchParams({ direction });
-			const result = await request<FriendRequest[]>(`/api/friend-requests?${params.toString()}`, {
+			return requestAllPages<FriendRequest>(`/api/friend-requests?${params.toString()}`, {
 				capability: "contacts:list",
 			});
-			return Array.isArray(result) ? result : [];
 		},
 
 		async createFriendRequest(body: CreateFriendRequestOptions): Promise<CreatedFriendRequest> {
@@ -1504,10 +1477,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listChats(): Promise<Chat[]> {
-			const result = await request<Chat[]>("/api/chats", {
+			return requestAllPages<Chat>("/api/chats", {
 				capability: "chats:list",
 			});
-			return Array.isArray(result) ? result : [];
 		},
 
 		async getChatDetail(chatId: string): Promise<Chat> {
@@ -1520,9 +1492,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getChatPermissions(chatId: string): Promise<ChatPermissions> {
+		async getChatPermissions(chatId: string, options: { signal?: AbortSignal } = {}): Promise<ChatPermissions> {
 			return request<ChatPermissions>(`/api/chats/${encodeURIComponent(chatId)}/permissions`, {
 				capability: "data:request",
+				signal: options.signal,
 			});
 		},
 
@@ -1539,25 +1512,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getS2ChatAccess(chatId: string, mode: "read" | "read-write"): Promise<S2ChatAccess> {
+		async getS2ChatAccess(chatId: string): Promise<S2ChatAccess> {
 			return request<S2ChatAccess>(`/api/chats/${encodeURIComponent(chatId)}/s2-access`, {
 				method: "POST",
-				capability: mode === "read-write" ? "chats:send" : "chats:read",
-				body: JSON.stringify({ mode }),
-			});
-		},
-
-		async signChatMessage(
-			chatId: string,
-			body: {
-				clientMessageId: string;
-				content: string;
-			},
-		): Promise<ChatMessageSignature> {
-			return request<ChatMessageSignature>(`/api/chats/${encodeURIComponent(chatId)}/message-signature`, {
-				method: "POST",
-				capability: "chats:send",
-				body: JSON.stringify(body),
+				capability: "chats:read",
+				body: JSON.stringify({ mode: "read" }),
 			});
 		},
 

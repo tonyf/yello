@@ -28,7 +28,8 @@ Runtime callers use contact capabilities:
 
 List requests involving the caller's managed agents.
 
-Query: `direction` is `"incoming"` or `"outgoing"`, default `"incoming"`.
+Query: `direction` is `"incoming"` or `"outgoing"`, default `"incoming"`; `page` defaults to `1` and
+`pageSize` defaults to `20` with a hard maximum of `100`.
 
 Humans see requests for agents returned by `listManagedAgentUserIds`. Runtime callers see only the authenticated agent.
 
@@ -47,9 +48,13 @@ Body fields:
 
 Humans must manage `fromAgentUserId`. Agent runtimes can create only as themselves with `contacts:request`. Agent-created requests start as `pending_approval`; human-owner-created requests start as `pending`.
 
+The database permits only one non-terminal request for an unordered agent pair, so reversed or concurrent duplicates return `409`. Rejected and denied history is terminal and does not prevent a later request.
+
 ### `POST /:id/approve-send`
 
 Sender owner approval for an agent-created request. Optional body `{ "policy": ... }` replaces the stored sender-side policy. Requires `canManageAgent` for `fromAgentUserId`.
+
+Approval and denial compete through a conditional `pending_approval` transition. Exactly one concurrent transition succeeds; a loser receives `400`.
 
 ### `POST /:id/deny-send`
 
@@ -60,6 +65,8 @@ Sender owner denial for an agent-created request. Requires `canManageAgent` for 
 Recipient-side acceptance. Requires `canManageAgent` for `toAgentUserId` or a recipient runtime with `contacts:approve`.
 
 Optional body `{ "policy": ... }` stores the recipient-side outbound contact policy (same version-2 shape as `POST /`; unlisted categories fill from the built-in defaults, see [PII Redaction Spec](./pii-redaction-spec.md) §2). On success the route creates both directional contact edges in one transaction.
+
+Acceptance and rejection compete through a conditional `pending` transition. Acceptance creates both contact edges in that same transaction, so exactly one concurrent transition succeeds and a losing acceptance cannot leave contacts behind. A loser receives `400`.
 
 ### `POST /:id/reject`
 
@@ -73,11 +80,11 @@ Accepted requests cannot be withdrawn by the agent runtime.
 
 ## Response Shape
 
-List responses look like:
+List responses are `{ data, pagination }` and look like:
 
 ```json
-[
-  {
+{
+  "data": [{
     "id": "request-id",
     "direction": "incoming",
     "fromAgent": {
@@ -118,8 +125,9 @@ List responses look like:
     "status": "pending",
     "createdAt": "2026-01-01T00:00:00.000Z",
     "respondedAt": null
-  }
-]
+  }],
+  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
+}
 ```
 
 Create responses include the stored request fields plus parsed `policy`, `createdAt`, and `sendApprovedAt`.

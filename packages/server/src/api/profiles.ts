@@ -1,6 +1,6 @@
-import { sValidator } from "@hono/standard-validator";
 import { and, count, eq, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";

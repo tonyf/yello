@@ -425,6 +425,30 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 		});
 	});
 
+	test("guardChatMessage fails open after a never-resolving modes lookup deadline and aborts it", async () => {
+		let signal: AbortSignal | undefined;
+		const api = {
+			getChatPermissions: (_chatId: string, options?: { signal?: AbortSignal }) => {
+				signal = options?.signal;
+				return new Promise<never>(() => {});
+			},
+		};
+		const startedAt = Date.now();
+		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+			client: new PrivacyFilterClient(socketPath),
+			permissionsTimeoutMs: 10,
+		});
+		expect(Date.now() - startedAt).toBeLessThan(500);
+		expect(signal?.aborted).toBe(true);
+		expect(result).toEqual({
+			text: "a@b.co",
+			redacted: false,
+			filterActive: false,
+			modelActive: false,
+			regexActive: false,
+		});
+	});
+
 	test.each([
 		"fractional-span",
 		"oob-span",

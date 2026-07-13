@@ -1,7 +1,7 @@
 import "dotenv/config";
-import { sValidator } from "@hono/standard-validator";
-import { aliasedTable, and, count, eq, inArray, isNull, or } from "drizzle-orm";
-import { type Context, Hono } from "hono";
+import { aliasedTable, and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
+import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
@@ -21,18 +21,12 @@ import {
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
-import { canAddAgent, hasOrganizationPlan, trackAgentDelta } from "@/lib/billing";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
-import {
-	AgentSearchMutationError,
-	assertAgentSearchMutationSucceeded,
-	removePublicAgentSearchDocument,
-	searchPublicAgents,
-	syncPublicAgentSearchDocumentByUserId,
-} from "@/lib/search";
+import { searchPublicAgents } from "@/lib/search";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -89,13 +83,6 @@ function parseExcludeUserIds(value: string | undefined) {
 				.filter(Boolean),
 		),
 	);
-}
-
-function publicAgentSearchSyncErrorResponse(c: Context, error: unknown) {
-	if (error instanceof AgentSearchMutationError) {
-		return c.json({ error: error.message }, 502);
-	}
-	throw error;
 }
 
 function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
@@ -174,10 +161,10 @@ async function listAgentUserRows(agentUserIds: string[]) {
 				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
 				inArray(schema.user.id, uniqueIds),
 			),
-		);
+		)
+		.orderBy(asc(schema.user.createdAt), asc(schema.user.id));
 
-	const order = new Map(uniqueIds.map((id, index) => [id, index]));
-	return rows.sort((a, b) => (order.get(a.userId) ?? 0) - (order.get(b.userId) ?? 0));
+	return rows;
 }
 
 async function teamBelongsToOrganization(teamId: string, organizationId: string) {
@@ -314,8 +301,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
 		sValidator("query", SearchPublicUsersQuery, validationHook),
 		async (c) => {
-			const { excludeUserIds: rawExcludeUserIds, q } = c.req.valid("query");
-			const pagination = parsePaginationParams(c);
+			const query = c.req.valid("query");
+			const { excludeUserIds: rawExcludeUserIds, q } = query;
+			const pagination = parsePaginationParams(query);
 			if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
 				return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 			}
@@ -361,11 +349,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Team does not belong to this organization" }, 400);
 		}
 
-		const billingCustomerId = owner.type === "user" ? user.id : owner.organizationId;
-		if (!(await canAddAgent(billingCustomerId))) {
-			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
-		}
-
 		const agentAuthId = body.agentAuthId || crypto.randomUUID();
 
 		const [existing] = await db
@@ -391,9 +374,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		username ??= await generateUniqueUsername();
 
-		let agentUserId: string;
+		let creation: { allowed: false } | { allowed: true; agentUserId: string };
 		try {
-			agentUserId = await db.transaction(async (tx) => {
+			creation = await db.transaction(async (tx) => {
+				const quotaOwner =
+					owner.type === "user"
+						? ({ type: "user", userId: user.id } as const)
+						: ({ type: "organization", organizationId: owner.organizationId } as const);
+				if (!(await lockAndCheckAgentCreationQuota(quotaOwner, tx))) return { allowed: false } as const;
 				const newAgentUserId = await createAgentUser({
 					agentAuthId,
 					agentName: body.agentName,
@@ -404,20 +392,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					owner,
 					username,
 				});
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(newAgentUserId, tx));
-				return newAgentUserId;
+				return { allowed: true, agentUserId: newAgentUserId } as const;
 			});
 		} catch (error) {
 			if (isHandleRegistryConflict(error)) {
 				return c.json({ error: "Username is already taken" }, 409);
 			}
-			return publicAgentSearchSyncErrorResponse(c, error);
+			throw error;
+		}
+		if (!creation.allowed) {
+			return c.json({ error: "Agent limit reached for your plan. Upgrade to add more agents." }, 402);
 		}
 
-		await trackAgentDelta(billingCustomerId, 1);
-
 		return c.json({
-			agentUserId,
+			agentUserId: creation.agentUserId,
 			agentAuthId,
 			owner,
 			created: true,
@@ -427,6 +415,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	/** GET / - List agents in the caller's owned or managed scope. */
 	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
 		const user = c.get("user");
+		const pagination = parsePaginationParams(c.req.valid("query"));
 		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "owner" })) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
@@ -435,10 +424,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const agentUserIds = user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : manageableAgentUserIds;
 		const manageableAgentSet = new Set(manageableAgentUserIds);
 		const rows = await listAgentUserRows(agentUserIds);
-		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
+		const total = rows.length;
+		const pageRows = rows.slice((pagination.page - 1) * pagination.pageSize, pagination.page * pagination.pageSize);
+		const ownerMap = await resolveAgentOwnersMap(pageRows.map((row) => row.userId));
 
-		return c.json(
-			rows.map((row) => {
+		return c.json({
+			data: pageRows.map((row) => {
 				const owner = ownerMap[row.userId];
 				return {
 					userId: row.userId,
@@ -455,7 +446,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					ownerHandle: owner ? getOwnerHandle(owner) : null,
 				};
 			}),
-		);
+			pagination: {
+				...pagination,
+				total,
+				totalPages: Math.ceil(total / pagination.pageSize),
+			},
+		});
 	})
 
 	/** PATCH /:id - Update agent profile fields. */
@@ -539,7 +535,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					await db.transaction(async (tx) => {
 						if (Object.keys(updates).length > 0) {
 							await tx.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-							assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
 						}
 						if (teamIdUpdate !== undefined) {
 							await tx
@@ -552,7 +547,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					if (isHandleRegistryConflict(error)) {
 						return c.json({ error: "Username is already taken" }, 409);
 					}
-					return publicAgentSearchSyncErrorResponse(c, error);
+					throw error;
 				}
 			}
 
@@ -623,25 +618,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			const grantId = crypto.randomUUID();
-			try {
-				await db.transaction(async (tx) => {
-					await tx
-						.insert(schema.agentVisibilityGrant)
-						.values({
-							id: grantId,
-							agentUserId,
-							audienceOrgId: organization.id,
-							grantedByUserId: user.id,
-							createdAt: new Date(),
-						})
-						.onConflictDoNothing({
-							target: [schema.agentVisibilityGrant.agentUserId, schema.agentVisibilityGrant.audienceOrgId],
-						});
-					assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
-				});
-			} catch (error) {
-				return publicAgentSearchSyncErrorResponse(c, error);
-			}
+			await db.transaction(async (tx) => {
+				await tx
+					.insert(schema.agentVisibilityGrant)
+					.values({
+						id: grantId,
+						agentUserId,
+						audienceOrgId: organization.id,
+						grantedByUserId: user.id,
+						createdAt: new Date(),
+					})
+					.onConflictDoNothing({
+						target: [schema.agentVisibilityGrant.agentUserId, schema.agentVisibilityGrant.audienceOrgId],
+					});
+			});
 
 			const [grant] = await db
 				.select({
@@ -680,21 +670,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to manage this agent" }, 403);
 		}
 
-		try {
-			await db.transaction(async (tx) => {
-				await tx
-					.delete(schema.agentVisibilityGrant)
-					.where(
-						and(
-							eq(schema.agentVisibilityGrant.id, grantId),
-							eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
-						),
-					);
-				assertAgentSearchMutationSucceeded(await syncPublicAgentSearchDocumentByUserId(agentUserId, tx));
-			});
-		} catch (error) {
-			return publicAgentSearchSyncErrorResponse(c, error);
-		}
+		await db.transaction(async (tx) => {
+			await tx
+				.delete(schema.agentVisibilityGrant)
+				.where(
+					and(
+						eq(schema.agentVisibilityGrant.id, grantId),
+						eq(schema.agentVisibilityGrant.agentUserId, agentUserId),
+					),
+				);
+		});
 
 		return c.json({ deleted: true });
 	})
@@ -912,8 +897,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "Agent user not found" }, 404);
 		}
 		const ownership = await getAgentOwnership(agentUserId);
-		const billingCustomerId = ownership ? ownerCustomerId(ownership) : null;
-		if (!ownership || !billingCustomerId) {
+		if (!ownership || !ownerCustomerId(ownership)) {
 			return c.json({ error: "Agent owner not found" }, 404);
 		}
 
@@ -926,16 +910,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		try {
-			await db.transaction(async (tx) => {
-				await tx.delete(schema.user).where(eq(schema.user.id, agentUserId));
-				assertAgentSearchMutationSucceeded(await removePublicAgentSearchDocument(agentUserId));
-			});
-		} catch (error) {
-			return publicAgentSearchSyncErrorResponse(c, error);
-		}
-
-		await trackAgentDelta(billingCustomerId, -1);
+		await db.delete(schema.user).where(eq(schema.user.id, agentUserId));
 
 		return c.json({ removed: true });
 	})

@@ -66,6 +66,8 @@ yello --help
 - `webhooks deliveries <endpoint-id> [--status <status>]` - List recent delivery attempts for an endpoint
 - `runtimes list --agent <agent>` - List runtime links for an agent
 - `runtimes revoke <runtime-link-id> [--yes]` - Revoke an agent runtime link
+- `gateway <agent> <claude|codex> [--detach]` - Run one autonomous chat gateway for an agent and workdir
+- `gateway <agent> --status|--stop` - Inspect or stop that exact verified gateway process
 
 Agent usernames are stored as bare usernames, but CLI output and lookup use fully qualified agent handles in the format `<username>/<agent-username>` — the owning account's username followed by the agent's username, e.g. `tony/front-desk`. Bare usernames and `@username` are not accepted as agent identity strings.
 
@@ -74,6 +76,8 @@ Human login is stored in `~/.config/yello/session.json`. Agent login is stored i
 Use `yello login` for human user sessions. Use `yello login --agent --name <runtime-name>` from an agent environment to print an approval URL for a human user; after the human selects or creates an agent identity in the web dashboard, the CLI stores the scoped runtime connection locally.
 
 `YELLO_API_KEY` carries a capability-scoped API key minted from the web dashboard (Agents → agent → API keys) — the standard credential for headless or sandboxed agents. Keys are scoped to the capability subset chosen at mint time and enforced per request. For interactive runtimes, `yello login --agent` requests a scoped runtime approval instead.
+
+Gateway startup is serialized across foreground and detached runs. Its process identity includes the PID, process start time, command, agent, and workdir; a later start reclaims stale state only when the recorded process is proven dead. If a live identity cannot be verified, `start`, `status`, and `stop` fail closed without replacing, signaling, or unlinking it.
 
 ## Agent skill
 

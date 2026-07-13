@@ -491,23 +491,29 @@ beforeEach(() => {
 
 describe("GET /", () => {
 	test("humans can list chats for themselves and managed agents", async () => {
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: "1" }]);
 
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 
 	test("agents list only chats where they are a participant", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
 	});
 
@@ -517,27 +523,52 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
+	});
+
+	test("out-of-range pages preserve the collection total", async () => {
+		pushDbResult([], [{ total: 21 }]);
+
+		const res = await app.request("/?page=2&pageSize=20");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ data: [], pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 } });
+	});
+
+	test.each([
+		"/?page=0",
+		"/?page=abc",
+		"/?pageSize=0",
+		"/?pageSize=101",
+	])("rejects invalid pagination query %s", async (path) => {
+		const res = await app.request(path);
+		expect(res.status).toBe(400);
 	});
 
 	test("contacts can list existing chat sessions with a target agent", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/?targetUserId=agent-2");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 	});
 
 	test("contacts can list existing chat sessions with a target agent handle", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
+		pushDbResult([{ ...chatRow, total: 1 }]);
 
 		const res = await app.request("/?targetUserHandle=target-org/agent-two");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([chatListResponse]);
+		expect(await res.json()).toEqual({
+			data: [chatListResponse],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+		});
 		expect(mockResolveAgentIdentifier).toHaveBeenCalledWith(
 			expect.objectContaining({ handle: "target-org/agent-two" }),
 		);
@@ -627,20 +658,19 @@ describe("POST /", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
-	test("creates a same-owner chat session even when the pair already has another session", async () => {
+	test("returns the existing same-owner chat for the sorted participant pair", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([{ ...chatRow, id: "chat-2" }]);
+		pushDbResult([], [chatRow]);
 
 		const res = await jsonPost("/", {
 			userAId: "agent-2",
 			userBId: "agent-1",
 		});
 
-		expect(res.status).toBe(201);
+		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({
 			...chatResponse,
-			id: "chat-2",
-			created: true,
+			created: false,
 		});
 		const insertCall = dbOps.find((op) => op.method === "insert");
 		expect(insertCall).toBeTruthy();
@@ -700,16 +730,6 @@ describe("POST /", () => {
 });
 
 describe("POST /:chatId/s2-access", () => {
-	test("denies read-write S2 access to non-participant managers", async () => {
-		mockCanManageAgent.mockResolvedValue(true);
-		pushDbResult([chatRow]);
-
-		const res = await jsonPost("/chat-1/s2-access", { mode: "read-write" });
-
-		expect(res.status).toBe(403);
-		expect(mockIssueS2ChatAccessToken).not.toHaveBeenCalled();
-	});
-
 	test("allows read-only S2 access to agent managers", async () => {
 		mockCanManageAgent.mockResolvedValue(true);
 		pushDbResult([chatRow]);
@@ -719,73 +739,6 @@ describe("POST /:chatId/s2-access", () => {
 		expect(res.status).toBe(200);
 		expect(mockIssueS2ChatAccessToken).toHaveBeenCalledWith({
 			chatId: "chat-1",
-			mode: "read",
-		});
-	});
-});
-
-describe("POST /:chatId/message-signature", () => {
-	test("only participants can sign messages for a chat", async () => {
-		pushDbResult([chatRow]);
-
-		const res = await jsonPost("/chat-1/message-signature", {
-			clientMessageId: "message-1",
-			content: "hello",
-		});
-
-		expect(res.status).toBe(403);
-		expect(mockSignChatMessage).not.toHaveBeenCalled();
-	});
-
-	test("rejects hash-only signature requests", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-
-		const res = await jsonPost("/chat-1/message-signature", {
-			clientMessageId: "message-1",
-			contentSha256: "hash",
-		});
-
-		expect(res.status).toBe(400);
-		expect(mockSignChatMessage).not.toHaveBeenCalled();
-	});
-
-	test("participants can sign sanitized messages", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		mockSanitizeChatMessageContent.mockResolvedValue({
-			sanitizedContent: "Call me at [redacted phone]",
-			redactionsApplied: true,
-		});
-		mockSha256Base64Url.mockResolvedValue("hash-sanitized");
-		pushDbResult(
-			[chatRow],
-			[
-				{
-					policy: PHONE_ONLY_POLICY_JSON,
-				},
-			],
-			[],
-		);
-
-		const res = await jsonPost("/chat-1/message-signature", {
-			clientMessageId: "message-1",
-			content: "Call me at 212-555-1212",
-		});
-
-		expect(res.status).toBe(200);
-		expect(mockSanitizeChatMessageContent).toHaveBeenCalledWith(
-			"Call me at 212-555-1212",
-			PHONE_ONLY_REDACT_CATEGORIES,
-		);
-		expect(mockSha256Base64Url).toHaveBeenCalledWith("Call me at [redacted phone]");
-		expect(mockSignChatMessage).toHaveBeenCalledWith({
-			chatId: "chat-1",
-			authorUserId: "agent-1",
-			clientMessageId: "message-1",
-			contentSha256: "hash-sanitized",
-		});
-		expect(await res.json()).toMatchObject({
-			contentSha256: "hash-sanitized",
-			sanitizedContent: "Call me at [redacted phone]",
 		});
 	});
 });

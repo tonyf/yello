@@ -20,6 +20,9 @@ Org creation through Better Auth is free, but an organization is inert without t
 
 All gates fail open when `AUTUMN_SECRET_KEY` is unset or Autumn is unreachable.
 
+Agent usage mutations are not sent inline with CRUD. Baseline triggers queue a coalesced `agent_billing` job, and the
+external-sync worker converges Autumn's observed usage to the absolute current owned-agent count.
+
 ## Routes
 
 ### `GET /summary`

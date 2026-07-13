@@ -41,6 +41,39 @@ export const handleRegistry = pgTable(
 	],
 );
 
+/** Durable desired-state work for external systems. SQL triggers coalesce by subject. */
+export const externalSyncJob = pgTable(
+	"external_sync_job",
+	{
+		id: text("id").primaryKey(),
+		kind: text("kind").$type<"agent_search" | "agent_billing">().notNull(),
+		subjectId: text("subject_id").notNull(),
+		version: integer("version").default(1).notNull(),
+		status: text("status").$type<"pending" | "processing" | "succeeded" | "dead">().default("pending").notNull(),
+		attemptCount: integer("attempt_count").default(0).notNull(),
+		availableAt: timestamp("available_at").defaultNow().notNull(),
+		claimToken: text("claim_token"),
+		claimedAt: timestamp("claimed_at"),
+		claimExpiresAt: timestamp("claim_expires_at"),
+		lastError: text("last_error"),
+		completedAt: timestamp("completed_at"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("externalSyncJob_kind_subject_uidx").on(table.kind, table.subjectId),
+		index("externalSyncJob_due_idx").on(table.status, table.availableAt, table.claimExpiresAt),
+		check("externalSyncJob_kind_check", sql`${table.kind} IN ('agent_search', 'agent_billing')`),
+		check("externalSyncJob_status_check", sql`${table.status} IN ('pending', 'processing', 'succeeded', 'dead')`),
+		check("externalSyncJob_version_check", sql`${table.version} > 0`),
+		check("externalSyncJob_attempt_count_check", sql`${table.attemptCount} >= 0`),
+		check(
+			"externalSyncJob_claim_check",
+			sql`(${table.status} = 'processing') = (${table.claimToken} IS NOT NULL AND ${table.claimedAt} IS NOT NULL AND ${table.claimExpiresAt} IS NOT NULL)`,
+		),
+	],
+);
+
 /**
  * Single source of truth for which personal user or organization owns an agent user.
  */
@@ -197,6 +230,12 @@ export const friendRequest = pgTable(
 		respondedAt: timestamp("responded_at"),
 	},
 	(table) => [
+		uniqueIndex("friendRequest_active_pair_uidx")
+			.on(
+				sql`least(${table.fromAgentUserId}, ${table.toAgentUserId})`,
+				sql`greatest(${table.fromAgentUserId}, ${table.toAgentUserId})`,
+			)
+			.where(sql`${table.status} IN ('pending_approval', 'pending')`),
 		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
 		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
 		index("friendRequest_status_idx").on(table.status),
@@ -217,7 +256,10 @@ export const chat = pgTable(
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [
-		index("chat_user_pair_idx").on(table.userAId, table.userBId),
+		uniqueIndex("chat_user_pair_uidx").on(
+			sql`least(${table.userAId}, ${table.userBId})`,
+			sql`greatest(${table.userAId}, ${table.userBId})`,
+		),
 		index("chat_userAId_idx").on(table.userAId),
 		index("chat_userBId_idx").on(table.userBId),
 	],

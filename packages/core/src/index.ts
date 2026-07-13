@@ -18,8 +18,10 @@ export type {
 export {
 	applyRedactionSpans,
 	chunkTextForDetection,
+	DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS,
 	daemonCommandMatchesState,
 	ensurePrivacyFilterDaemon,
+	getChatPiiModesWithDeadline,
 	getPrivacyFilterStatus,
 	guardChatMessage,
 	PRIVACY_FILTER_BIN_ENV,

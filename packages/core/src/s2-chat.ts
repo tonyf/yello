@@ -1,7 +1,5 @@
 import type { CryptoJsonWebKey } from "./api";
 
-export type S2ChatAccessMode = "read" | "read-write";
-
 export type ChatMessageRecordV1 = {
 	v: 1;
 	id: string;

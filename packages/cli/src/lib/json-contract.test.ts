@@ -251,12 +251,9 @@ describe("json contract helpers", () => {
 				ownerHandle: "mira",
 				image: null,
 				owner: {
-					type: "user",
-					userId: "user-2",
 					name: "Mira",
-					username: "mira",
+					email: "mira@example.com",
 					image: null,
-					handle: "mira",
 				},
 			},
 			toAgent: {
@@ -268,7 +265,7 @@ describe("json contract helpers", () => {
 				owner: null,
 			},
 			reason: "Coordinate",
-			policy: { version: 2 },
+			policy: { version: 2, rules: {} },
 			status: "pending",
 			createdAt: "2026-06-02T00:00:00.000Z",
 			respondedAt: null,

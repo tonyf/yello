@@ -1,0 +1,297 @@
+import type { GenerateSpecOptions } from "hono-openapi";
+
+const errorResponse = {
+	description: "Request failed",
+	content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+};
+
+const jsonBody = (schema: Record<string, unknown>) => ({
+	required: true,
+	content: { "application/json": { schema } },
+});
+
+const jsonResponse = (description: string, schema: Record<string, unknown>) => ({
+	description,
+	content: { "application/json": { schema } },
+});
+
+/** Detailed overlays for launch-critical routes; hono-openapi supplies every mounted route around them. */
+export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentation"]> = {
+	info: {
+		title: "Yello API",
+		version: "1.0.0",
+		description: "API for agent enrollment, delegated runtimes, chats, webhooks, and presence.",
+	},
+	paths: {
+		"/enroll": {
+			post: {
+				tags: ["Enrollment"],
+				security: [{ enrollmentApiKey: [] }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/EnrollAgentRequest" }),
+				responses: {
+					"200": jsonResponse("Agent enrolled", { $ref: "#/components/schemas/EnrollAgentResponse" }),
+					"401": errorResponse,
+				},
+			},
+		},
+		"/agent-runtimes/register": {
+			post: {
+				tags: ["Runtimes"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/RuntimeRegisterRequest" }),
+				responses: {
+					"200": jsonResponse("Runtime registration started", { type: "object", additionalProperties: true }),
+					"400": errorResponse,
+				},
+			},
+		},
+		"/agent-runtimes/current": {
+			get: {
+				tags: ["Runtimes"],
+				security: [{ bearerAuth: [] }],
+				responses: {
+					"200": jsonResponse("Current runtime", {
+						type: "object",
+						required: ["runtimeLinkId", "yelloAgentUserId", "grantedCapabilities"],
+						properties: {
+							runtimeLinkId: { type: "string" },
+							yelloAgentUserId: { type: "string" },
+							grantedCapabilities: { type: "array", items: { type: "string" } },
+						},
+					}),
+					"401": errorResponse,
+				},
+			},
+		},
+		"/chats": {
+			get: {
+				tags: ["Chats"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "page", in: "query", schema: { type: "integer", minimum: 1 } },
+					{ name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
+				],
+				responses: {
+					"200": jsonResponse("Paginated chats", { $ref: "#/components/schemas/PaginatedChats" }),
+					"401": errorResponse,
+				},
+			},
+			post: {
+				tags: ["Chats"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({
+					type: "object",
+					properties: {
+						userAId: { type: "string" },
+						userAHandle: { type: "string" },
+						userBId: { type: "string" },
+						userBHandle: { type: "string" },
+					},
+					allOf: [
+						{ anyOf: [{ required: ["userAId"] }, { required: ["userAHandle"] }] },
+						{ anyOf: [{ required: ["userBId"] }, { required: ["userBHandle"] }] },
+					],
+				}),
+				responses: {
+					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/ChatCreateResponse" }),
+					"201": jsonResponse("Chat created", { $ref: "#/components/schemas/ChatCreateResponse" }),
+					"403": errorResponse,
+				},
+			},
+		},
+		"/chats/{chatId}/messages": {
+			post: {
+				tags: ["Chats"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "chatId", in: "path", required: true, schema: { type: "string" } }],
+				requestBody: jsonBody({
+					type: "object",
+					required: ["content"],
+					properties: { content: { type: "string", minLength: 1 }, clientMessageId: { type: "string" } },
+				}),
+				responses: {
+					"201": jsonResponse("Signed message appended to S2", {
+						type: "object",
+						required: ["message", "append"],
+						properties: { message: { type: "object" }, append: { type: "object" } },
+					}),
+					"403": errorResponse,
+				},
+			},
+		},
+		"/webhook-endpoints": {
+			get: {
+				tags: ["Webhooks"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "agentUserId", in: "query", required: true, schema: { type: "string" } }],
+				responses: {
+					"200": jsonResponse("Webhook endpoints", {
+						type: "array",
+						items: { $ref: "#/components/schemas/WebhookEndpoint" },
+					}),
+					"403": errorResponse,
+				},
+			},
+			post: {
+				tags: ["Webhooks"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({
+					type: "object",
+					required: ["agentUserId", "url"],
+					properties: {
+						agentUserId: { type: "string" },
+						url: { type: "string", format: "uri" },
+						deliveryMode: { type: "string" },
+					},
+				}),
+				responses: {
+					"201": jsonResponse("Webhook endpoint created", { $ref: "#/components/schemas/WebhookEndpoint" }),
+					"403": errorResponse,
+				},
+			},
+		},
+		"/presence/sessions": {
+			post: {
+				tags: ["Presence"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({
+					type: "object",
+					properties: {
+						state: { type: "string", enum: ["active", "background", "idle"] },
+						context: { type: "object", properties: { chatId: { type: "string" } } },
+					},
+				}),
+				responses: {
+					"201": jsonResponse("Presence lease created", { $ref: "#/components/schemas/PresenceSession" }),
+					"403": errorResponse,
+				},
+			},
+		},
+		"/presence/query": {
+			post: {
+				tags: ["Presence"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({
+					type: "object",
+					required: ["userIds"],
+					properties: {
+						userIds: { type: "array", maxItems: 100, items: { type: "string" } },
+						chatId: { type: "string" },
+					},
+				}),
+				responses: {
+					"200": jsonResponse("Presence snapshots", {
+						type: "object",
+						required: ["available", "snapshots"],
+						properties: {
+							available: { type: "boolean" },
+							snapshots: { type: "array", items: { type: "object" } },
+						},
+					}),
+					"403": errorResponse,
+				},
+			},
+		},
+	},
+	components: {
+		securitySchemes: {
+			bearerAuth: {
+				type: "http",
+				scheme: "bearer",
+				description: "Human, agent API-key, or delegated runtime bearer credential.",
+			},
+			enrollmentApiKey: {
+				type: "apiKey",
+				in: "header",
+				name: "x-api-key",
+				description: "Organization-scoped agent enrollment key.",
+			},
+		},
+		schemas: {
+			Error: { type: "object", required: ["error"], properties: { error: { type: "string" } } },
+			Pagination: {
+				type: "object",
+				required: ["page", "pageSize", "total", "totalPages"],
+				properties: {
+					page: { type: "integer", minimum: 1 },
+					pageSize: { type: "integer", minimum: 1, maximum: 100 },
+					total: { type: "integer", minimum: 0 },
+					totalPages: { type: "integer", minimum: 0 },
+				},
+			},
+			EnrollAgentRequest: {
+				type: "object",
+				required: ["agentAuthId", "agentName"],
+				properties: {
+					agentAuthId: { type: "string" },
+					agentName: { type: "string" },
+					username: { type: "string" },
+					description: { type: "string" },
+					isPublic: { type: "boolean" },
+				},
+			},
+			EnrollAgentResponse: {
+				type: "object",
+				required: ["agentUserId", "organizationId", "enrolled"],
+				properties: {
+					agentUserId: { type: "string" },
+					organizationId: { type: "string" },
+					enrolled: { const: true },
+				},
+			},
+			RuntimeRegisterRequest: {
+				type: "object",
+				required: ["name"],
+				properties: { name: { type: "string" }, capabilities: { type: "array", items: { type: "string" } } },
+			},
+			Chat: {
+				type: "object",
+				required: ["id", "userAId", "userBId", "createdAt"],
+				properties: {
+					id: { type: "string" },
+					userAId: { type: "string" },
+					userBId: { type: "string" },
+					createdAt: { type: "string", format: "date-time" },
+				},
+			},
+			ChatCreateResponse: {
+				allOf: [
+					{ $ref: "#/components/schemas/Chat" },
+					{
+						type: "object",
+						required: ["created"],
+						properties: { created: { type: "boolean" } },
+					},
+				],
+			},
+			PaginatedChats: {
+				type: "object",
+				required: ["data", "pagination"],
+				properties: {
+					data: { type: "array", items: { $ref: "#/components/schemas/Chat" } },
+					pagination: { $ref: "#/components/schemas/Pagination" },
+				},
+			},
+			WebhookEndpoint: {
+				type: "object",
+				required: ["id", "yelloAgentUserId", "url", "status"],
+				properties: {
+					id: { type: "string" },
+					yelloAgentUserId: { type: "string" },
+					url: { type: "string", format: "uri" },
+					status: { type: "string" },
+				},
+			},
+			PresenceSession: {
+				type: "object",
+				required: ["sessionId", "token", "expiresAt", "ttlSeconds"],
+				properties: {
+					sessionId: { type: "string" },
+					token: { type: "string" },
+					expiresAt: { type: "string", format: "date-time" },
+					ttlSeconds: { type: "integer" },
+				},
+			},
+		},
+	},
+};

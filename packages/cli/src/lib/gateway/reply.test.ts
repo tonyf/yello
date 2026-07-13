@@ -1,16 +1,48 @@
 import { describe, expect, test } from "bun:test";
-import { deliverGatewayReply } from "./reply";
+import { deliverGatewayReply, guardGatewayReplyForPersistence } from "./reply";
 import type { GatewayPendingReply } from "./state";
 
 const reply: GatewayPendingReply = {
 	clientMessageId: "logical-reply-id",
 	content: "hello",
-	guarded: true,
 	lastSeqNum: 12,
 	sessionId: "session-1",
 };
 
 describe("deliverGatewayReply", () => {
+	test("creates durable state only after the reply is guarded", async () => {
+		const pending = await guardGatewayReplyForPersistence(
+			{
+				clientMessageId: "logical-reply-id",
+				unguardedContent: "email me at person@example.com",
+				lastSeqNum: 12,
+				sessionId: "session-1",
+			},
+			async () => "email me at [REDACTED]",
+		);
+
+		expect(pending).toEqual({
+			clientMessageId: "logical-reply-id",
+			content: "email me at [REDACTED]",
+			lastSeqNum: 12,
+			sessionId: "session-1",
+		});
+	});
+
+	test("keeps unguarded runner output out of durable state when guarding fails", async () => {
+		const pending = await guardGatewayReplyForPersistence(
+			{
+				clientMessageId: "logical-reply-id",
+				unguardedContent: "secret runner output",
+				lastSeqNum: 12,
+				sessionId: "session-1",
+			},
+			async () => null,
+		);
+
+		expect(pending).toBeNull();
+	});
+
 	test("reuses one client message id after an ambiguous first send", async () => {
 		const ids: string[] = [];
 		let calls = 0;

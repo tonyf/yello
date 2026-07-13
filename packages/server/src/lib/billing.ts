@@ -146,7 +146,7 @@ export async function canAddAgent(customerId: string, currentOwnedAgentCount: nu
 		const rawObservedUsage = Number(customer.balances?.[BILLING_FEATURES.agents]?.usage ?? 0);
 		const observedUsage = Number.isFinite(rawObservedUsage) ? Math.max(0, rawObservedUsage) : 0;
 		const committedUsage = Number.isFinite(currentOwnedAgentCount) ? Math.max(0, currentOwnedAgentCount) : 0;
-		const requiredBalance = Math.max(1, committedUsage - observedUsage + 1);
+		const requiredBalance = Math.max(0, committedUsage - observedUsage + 1);
 		const result = await autumn.check({
 			customerId,
 			featureId: BILLING_FEATURES.agents,

@@ -12,10 +12,10 @@ import {
 import { dirname, join, resolve } from "node:path";
 import type { RunnerKind } from "./runners.js";
 
+/** Durable reply state. Content has already passed the on-device privacy guard. */
 export type GatewayPendingReply = {
 	clientMessageId: string;
 	content: string;
-	guarded: boolean;
 	lastSeqNum: number;
 	sessionId: string | null;
 };
@@ -29,7 +29,7 @@ export type GatewayChatState = {
 };
 
 export type GatewayState = {
-	version: 2;
+	version: 3;
 	agentUserId: string;
 	chats: Record<string, GatewayChatState>;
 };
@@ -49,6 +49,11 @@ export type GatewayProcessEvidence = {
 	processStartedAt: string;
 	workdir: string;
 };
+
+export type GatewayProcessIdentityRead =
+	| { status: "missing" }
+	| { status: "invalid" }
+	| { status: "valid"; identity: GatewayProcessIdentity };
 
 export type GatewayStateSummary = {
 	chatCount: number;
@@ -82,7 +87,7 @@ export function gatewayLogPath(dir: string, agentUserId: string) {
 
 function emptyGatewayState(agentUserId: string): GatewayState {
 	return {
-		version: 2,
+		version: 3,
 		agentUserId,
 		chats: {},
 	};
@@ -116,7 +121,6 @@ function isGatewayPendingReply(value: unknown): value is GatewayPendingReply {
 	return (
 		typeof reply.clientMessageId === "string" &&
 		typeof reply.content === "string" &&
-		typeof reply.guarded === "boolean" &&
 		typeof reply.lastSeqNum === "number" &&
 		Number.isFinite(reply.lastSeqNum) &&
 		(reply.sessionId === null || typeof reply.sessionId === "string")
@@ -126,12 +130,7 @@ function isGatewayPendingReply(value: unknown): value is GatewayPendingReply {
 function normalizeGatewayState(value: unknown, agentUserId: string): GatewayState {
 	if (!value || typeof value !== "object") return emptyGatewayState(agentUserId);
 	const state = value as { version?: number; agentUserId?: unknown; chats?: unknown };
-	if (
-		(state.version !== 1 && state.version !== 2) ||
-		state.agentUserId !== agentUserId ||
-		!state.chats ||
-		typeof state.chats !== "object"
-	) {
+	if (state.version !== 3 || state.agentUserId !== agentUserId || !state.chats || typeof state.chats !== "object") {
 		return emptyGatewayState(agentUserId);
 	}
 
@@ -140,19 +139,24 @@ function normalizeGatewayState(value: unknown, agentUserId: string): GatewayStat
 		if (isGatewayChatState(entry)) chats[chatId] = { ...entry, pendingReply: entry.pendingReply ?? null };
 	}
 	return {
-		version: 2,
+		version: 3,
 		agentUserId,
 		chats,
 	};
 }
 
 export function loadGatewayState(dir: string, agentUserId: string): GatewayState {
+	const path = gatewayStatePath(dir, agentUserId);
+	if (!existsSync(path)) return emptyGatewayState(agentUserId);
 	try {
-		const path = gatewayStatePath(dir, agentUserId);
-		if (!existsSync(path)) return emptyGatewayState(agentUserId);
-		return normalizeGatewayState(JSON.parse(readFileSync(path, "utf-8")), agentUserId);
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+		const normalized = normalizeGatewayState(parsed, agentUserId);
+		if (JSON.stringify(parsed) !== JSON.stringify(normalized)) saveGatewayState(dir, normalized);
+		return normalized;
 	} catch {
-		return emptyGatewayState(agentUserId);
+		const empty = emptyGatewayState(agentUserId);
+		saveGatewayState(dir, empty);
+		return empty;
 	}
 }
 
@@ -244,9 +248,9 @@ export class GatewayStateStore {
 	}
 }
 
-export function readGatewayProcessIdentity(path: string): GatewayProcessIdentity | null {
+export function readGatewayProcessIdentity(path: string): GatewayProcessIdentityRead {
 	try {
-		if (!existsSync(path)) return null;
+		if (!existsSync(path)) return { status: "missing" };
 		const value = JSON.parse(readFileSync(path, "utf-8")) as Partial<GatewayProcessIdentity>;
 		if (
 			value.version !== 1 ||
@@ -259,11 +263,11 @@ export function readGatewayProcessIdentity(path: string): GatewayProcessIdentity
 			typeof value.processStartedAt !== "string" ||
 			typeof value.startedAt !== "string"
 		) {
-			return null;
+			return { status: "invalid" };
 		}
-		return value as GatewayProcessIdentity;
+		return { status: "valid", identity: value as GatewayProcessIdentity };
 	} catch {
-		return null;
+		return { status: "invalid" };
 	}
 }
 
@@ -294,9 +298,10 @@ export function removePidFile(path: string) {
 
 export function removeGatewayProcessIdentity(path: string, expected: GatewayProcessIdentity) {
 	try {
-		const current = readGatewayProcessIdentity(path);
+		const result = readGatewayProcessIdentity(path);
+		if (result.status !== "valid") return false;
+		const current = result.identity;
 		if (
-			!current ||
 			current.pid !== expected.pid ||
 			current.agentUserId !== expected.agentUserId ||
 			current.workdir !== expected.workdir ||

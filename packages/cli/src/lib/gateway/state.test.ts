@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	acquireGatewayStartLock,
 	type GatewayProcessIdentity,
@@ -52,7 +52,6 @@ describe("gateway state", () => {
 			pendingReply: {
 				clientMessageId: "pending-1",
 				content: "prepared reply",
-				guarded: true,
 				lastSeqNum: 7,
 				sessionId: "claude-session",
 			},
@@ -68,7 +67,6 @@ describe("gateway state", () => {
 			pendingReply: {
 				clientMessageId: "pending-1",
 				content: "prepared reply",
-				guarded: true,
 				lastSeqNum: 7,
 				sessionId: null,
 			},
@@ -85,7 +83,7 @@ describe("gateway state", () => {
 
 		const raw = readFileSync(gatewayStatePath(dir, "agent-user-1"), "utf-8");
 		expect(JSON.parse(raw)).toMatchObject({
-			version: 2,
+			version: 3,
 			agentUserId: "agent-user-1",
 		});
 	});
@@ -97,7 +95,6 @@ describe("gateway state", () => {
 			pendingReply: {
 				clientMessageId: "reply-1",
 				content: "guarded content",
-				guarded: true,
 				lastSeqNum: 9,
 				sessionId: "session-1",
 			},
@@ -107,11 +104,43 @@ describe("gateway state", () => {
 		expect(restarted.getChat("chat-1")?.pendingReply).toEqual({
 			clientMessageId: "reply-1",
 			content: "guarded content",
-			guarded: true,
 			lastSeqNum: 9,
 			sessionId: "session-1",
 		});
 		expect(restarted.getChat("chat-1")?.lastSeqNum).toBe(-1);
+	});
+
+	test("discards and scrubs obsolete state that may contain unguarded replies", () => {
+		const dir = tempDir();
+		const path = gatewayStatePath(dir, "agent-user-1");
+		new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" }).updateChat("seed", {
+			lastSeqNum: 1,
+		});
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 2,
+				agentUserId: "agent-user-1",
+				chats: {
+					"chat-1": {
+						runtime: "claude",
+						sessionId: null,
+						lastSeqNum: -1,
+						pendingReply: {
+							clientMessageId: "raw-reply",
+							content: "unguarded secret",
+							guarded: false,
+							lastSeqNum: 3,
+							sessionId: null,
+						},
+						updatedAt: new Date().toISOString(),
+					},
+				},
+			}),
+		);
+
+		expect(loadGatewayState(dir, "agent-user-1").chats).toEqual({});
+		expect(readFileSync(path, "utf-8")).not.toContain("unguarded secret");
 	});
 
 	test("rejects a reused pid when the process start identity changed", () => {
@@ -177,9 +206,19 @@ describe("gateway state", () => {
 			startedAt: "2026-07-12T14:00:00.000Z",
 		};
 		writeGatewayProcessIdentity(path, identity);
-		expect(readGatewayProcessIdentity(path)).toEqual(identity);
+		expect(readGatewayProcessIdentity(path)).toEqual({ status: "valid", identity });
 		expect(statSync(path).mode & 0o777).toBe(0o600);
 		expect(statSync(join(dir, ".yello", "gateway")).mode & 0o777).toBe(0o700);
+	});
+
+	test("distinguishes missing and invalid process identity files", () => {
+		const dir = tempDir();
+		const path = gatewayPidPath(dir, "agent-user-1");
+		expect(readGatewayProcessIdentity(path)).toEqual({ status: "missing" });
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, "123\n", { mode: 0o600 });
+		expect(readGatewayProcessIdentity(path)).toEqual({ status: "invalid" });
+		expect(readFileSync(path, "utf-8")).toBe("123\n");
 	});
 
 	test("does not let an exiting process remove a replacement gateway identity", () => {
@@ -203,7 +242,7 @@ describe("gateway state", () => {
 		writeGatewayProcessIdentity(path, replacement);
 
 		expect(removeGatewayProcessIdentity(path, original)).toBe(false);
-		expect(readGatewayProcessIdentity(path)).toEqual(replacement);
+		expect(readGatewayProcessIdentity(path)).toEqual({ status: "valid", identity: replacement });
 		expect(removeGatewayProcessIdentity(path, replacement)).toBe(true);
 		expect(existsSync(path)).toBe(false);
 	});

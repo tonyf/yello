@@ -324,6 +324,7 @@ vi.mock("drizzle-orm", () => ({
 	ilike: (...args: unknown[]) => ({ _op: "ilike", args }),
 	sql: (...args: unknown[]) => ({ _op: "sql", args }),
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
+	asc: (...args: unknown[]) => ({ _op: "asc", args }),
 	count: () => ({ _op: "count" }),
 	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
@@ -744,10 +745,7 @@ describe("POST /", () => {
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
 		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
-		expect(mockCanAddAgent).toHaveBeenCalledWith(
-			{ type: "user", userId: "human-1" },
-			expect.anything(),
-		);
+		expect(mockCanAddAgent).toHaveBeenCalledWith({ type: "user", userId: "human-1" }, expect.anything());
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
@@ -948,6 +946,41 @@ describe("GET /", () => {
 		expect(body.data[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
 		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
+	});
+
+	test("filters inactive agents before applying deterministic pagination", async () => {
+		mockListManagedAgentUserIds.mockResolvedValue(["agent-banned", "agent-active-1", "agent-active-2"]);
+		pushDbResult([
+			{
+				userId: "agent-active-1",
+				name: "Active One",
+				agentAuthId: "auth-active-1",
+				description: null,
+				username: "active-one",
+				isPublic: false,
+				image: null,
+				createdAt: new Date("2025-01-01"),
+				teamId: null,
+			},
+			{
+				userId: "agent-active-2",
+				name: "Active Two",
+				agentAuthId: "auth-active-2",
+				description: null,
+				username: "active-two",
+				isPublic: false,
+				image: null,
+				createdAt: new Date("2025-01-02"),
+				teamId: null,
+			},
+		]);
+
+		const res = await app.request("/?page=1&pageSize=1");
+		const body = await res.json();
+
+		expect(res.status).toBe(200);
+		expect(body.data.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-active-1"]);
+		expect(body.pagination).toEqual({ page: 1, pageSize: 1, total: 2, totalPages: 2 });
 	});
 
 	test("includes top-level ownerHandle for personal, organization, and unresolved owners", async () => {

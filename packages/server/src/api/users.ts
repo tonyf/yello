@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { aliasedTable, and, count, eq, inArray, isNull, or } from "drizzle-orm";
+import { aliasedTable, and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
@@ -161,10 +161,10 @@ async function listAgentUserRows(agentUserIds: string[]) {
 				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
 				inArray(schema.user.id, uniqueIds),
 			),
-		);
+		)
+		.orderBy(asc(schema.user.createdAt), asc(schema.user.id));
 
-	const order = new Map(uniqueIds.map((id, index) => [id, index]));
-	return rows.sort((a, b) => (order.get(a.userId) ?? 0) - (order.get(b.userId) ?? 0));
+	return rows;
 }
 
 async function teamBelongsToOrganization(teamId: string, organizationId: string) {
@@ -423,16 +423,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const manageableAgentUserIds = user.role === "agent" ? [] : await listManagedAgentUserIds(user.id);
 		const agentUserIds = user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : manageableAgentUserIds;
 		const manageableAgentSet = new Set(manageableAgentUserIds);
-		const total = agentUserIds.length;
-		const pageAgentUserIds = agentUserIds.slice(
-			(pagination.page - 1) * pagination.pageSize,
-			pagination.page * pagination.pageSize,
-		);
-		const rows = await listAgentUserRows(pageAgentUserIds);
-		const ownerMap = await resolveAgentOwnersMap(rows.map((row) => row.userId));
+		const rows = await listAgentUserRows(agentUserIds);
+		const total = rows.length;
+		const pageRows = rows.slice((pagination.page - 1) * pagination.pageSize, pagination.page * pagination.pageSize);
+		const ownerMap = await resolveAgentOwnersMap(pageRows.map((row) => row.userId));
 
 		return c.json({
-			data: rows.map((row) => {
+			data: pageRows.map((row) => {
 				const owner = ownerMap[row.userId];
 				return {
 					userId: row.userId,

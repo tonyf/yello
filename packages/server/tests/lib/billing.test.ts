@@ -165,6 +165,20 @@ describe("agent usage reconciliation adapter", () => {
 		delete process.env.AUTUMN_SECRET_KEY;
 	});
 
+	test("credits unreconciled deletes when admitting a replacement agent", async () => {
+		process.env.AUTUMN_SECRET_KEY = "test-secret";
+		autumnMocks.getOrCreate.mockResolvedValue({ balances: { agents: { usage: 1 } } });
+		autumnMocks.check.mockResolvedValue({ allowed: true });
+
+		await expect(canAddAgent("owner-1", 0)).resolves.toBe(true);
+		expect(autumnMocks.check).toHaveBeenCalledWith({
+			customerId: "owner-1",
+			featureId: "agents",
+			requiredBalance: 0,
+		});
+		delete process.env.AUTUMN_SECRET_KEY;
+	});
+
 	test("treats missing billing configuration as retryable reconciliation failure", async () => {
 		delete process.env.AUTUMN_SECRET_KEY;
 		await expect(getAgentBillingUsage("owner-1")).rejects.toThrow("not configured");

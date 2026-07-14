@@ -1,11 +1,25 @@
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
+import { CreateChatBody } from "@/schemas/chats";
 import { ContactRequestPolicyBody, CreateContactRequestBody } from "@/schemas/contact-requests";
 import { CreatePermissionRequestBody, SetChatPolicyBody } from "@/schemas/permissions";
 
 const tier2Message = "person, address, and date PII categories only support allow or redact modes";
 
 describe("PII mode schema validation", () => {
+	test("requires exactly one ID-or-handle target for contact requests and chats", () => {
+		for (const value of [{}, { targetAgentUserId: "agent-2", targetAgentHandle: "acme/two" }]) {
+			expect(v.safeParse(CreateContactRequestBody, value).success).toBe(false);
+		}
+		for (const value of [{}, { peerAgentUserId: "agent-2", peerAgentHandle: "acme/two" }]) {
+			expect(v.safeParse(CreateChatBody, value).success).toBe(false);
+		}
+		expect(v.safeParse(CreateContactRequestBody, { targetAgentUserId: "agent-2" }).success).toBe(true);
+		expect(v.safeParse(CreateContactRequestBody, { targetAgentHandle: "acme/two" }).success).toBe(true);
+		expect(v.safeParse(CreateChatBody, { peerAgentUserId: "agent-2" }).success).toBe(true);
+		expect(v.safeParse(CreateChatBody, { peerAgentHandle: "acme/two" }).success).toBe(true);
+	});
+
 	test("rejects chat policy ask/deny modes for tier-2 categories", () => {
 		const result = v.safeParse(SetChatPolicyBody, { pii: { person: "ask" } });
 
@@ -20,6 +34,12 @@ describe("PII mode schema validation", () => {
 	});
 
 	test("accepts v2 contact request policies but rejects tier-2 ask/deny modes", () => {
+		expect(
+			v.safeParse(CreateContactRequestBody, {
+				targetAgentUserId: "agent-2",
+				policy: { version: 2 },
+			}).success,
+		).toBe(true);
 		expect(
 			v.safeParse(CreateContactRequestBody, {
 				organizationId: "org-1",
@@ -51,6 +71,7 @@ describe("PII mode schema validation", () => {
 	});
 
 	test("rejects legacy v1 policies (v2 is the only accepted shape)", () => {
+		expect(v.safeParse(ContactRequestPolicyBody, { policy: {} }).success).toBe(false);
 		expect(
 			v.safeParse(ContactRequestPolicyBody, {
 				policy: {

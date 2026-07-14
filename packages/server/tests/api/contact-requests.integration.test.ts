@@ -105,6 +105,7 @@ describe("contact requests (integration)", () => {
 		expect(aggregate.status).toBe(200);
 		const aggregateBody = await aggregate.json();
 		expect(aggregateBody.data).toHaveLength(2);
+		expect(aggregateBody.pagination).toEqual({ page: 1, pageSize: 20, total: 2, totalPages: 1 });
 		expect(aggregateBody.scope.type).toBe("managed_agents");
 		expect(new Set(aggregateBody.scope.agentUserIds)).toEqual(new Set([agentA1.user.id, agentA2.user.id]));
 
@@ -113,6 +114,7 @@ describe("contact requests (integration)", () => {
 		const scopedBody = await scoped.json();
 		expect(scopedBody.data).toHaveLength(1);
 		expect(scopedBody.data[0].sourceAgent.userId).toBe(agentA1.user.id);
+		expect(scopedBody.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
 		expect(scopedBody.scope).toEqual({ type: "agent", agentUserId: agentA1.user.id });
 
 		const forbidden = await get(`/?agentUserId=${agentB.user.id}&direction=outgoing`);
@@ -141,6 +143,8 @@ describe("contact requests (integration)", () => {
 		const body = await response.json();
 		expect(body.data.map((request: { status: string }) => request.status)).toEqual(["removed"]);
 		expect(body.data[0].removedAt).toBe(removedAt.toISOString());
+		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
+		expect(body.scope).toEqual({ type: "agent", agentUserId: agentB.user.id });
 		expect(body.data[0]).not.toHaveProperty("removedByUserId");
 	});
 

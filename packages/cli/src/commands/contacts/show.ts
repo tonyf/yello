@@ -21,7 +21,7 @@ const showCommand = defineCommand({
 				runtime.api.listContactRequests({ direction: "incoming" }),
 				runtime.api.listContactRequests({ direction: "outgoing" }),
 			]);
-			const request = [...incoming, ...outgoing].find((candidate) => candidate.id === requestId);
+			const request = [...incoming.data, ...outgoing.data].find((candidate) => candidate.id === requestId);
 			if (!request) throw new Error(`Contact request "${requestId}" not found.`);
 
 			if (flags.json) {

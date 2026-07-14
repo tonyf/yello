@@ -11,11 +11,17 @@ export const ListChatRejectionsQuery = v.object({
 	senderUserId: v.optional(v.string()),
 });
 
-export const CreateChatBody = v.object({
-	agentUserId: v.optional(v.string()),
-	peerAgentUserId: v.optional(v.string()),
-	peerAgentHandle: v.optional(v.string()),
-});
+export const CreateChatBody = v.pipe(
+	v.object({
+		agentUserId: v.optional(v.string()),
+		peerAgentUserId: v.optional(v.string()),
+		peerAgentHandle: v.optional(v.string()),
+	}),
+	v.check(
+		(value) => Number(value.peerAgentUserId !== undefined) + Number(value.peerAgentHandle !== undefined) === 1,
+		"Exactly one of peerAgentUserId or peerAgentHandle is required",
+	),
+);
 
 export const ChatParams = v.object({
 	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),

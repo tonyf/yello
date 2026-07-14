@@ -49,13 +49,19 @@ export const ListContactRequestsQuery = v.object({
 	...PaginationQueryFields,
 });
 
-export const CreateContactRequestBody = v.object({
-	sourceAgentUserId: v.optional(v.string()),
-	targetAgentUserId: v.optional(v.string()),
-	targetAgentHandle: v.optional(v.string()),
-	reason: v.optional(v.string()),
-	policy: v.optional(ContactPolicySchema),
-});
+export const CreateContactRequestBody = v.pipe(
+	v.object({
+		sourceAgentUserId: v.optional(v.string()),
+		targetAgentUserId: v.optional(v.string()),
+		targetAgentHandle: v.optional(v.string()),
+		reason: v.optional(v.string()),
+		policy: v.optional(ContactPolicySchema),
+	}),
+	v.check(
+		(value) => Number(value.targetAgentUserId !== undefined) + Number(value.targetAgentHandle !== undefined) === 1,
+		"Exactly one of targetAgentUserId or targetAgentHandle is required",
+	),
+);
 
 export const ContactRequestPolicyBody = v.object({
 	policy: v.optional(ContactPolicySchema),

@@ -43,7 +43,7 @@ const requestCommand = defineCommand({
 			if (flags.json) {
 				const fullRequest = await runtime.api
 					.listContactRequests({ direction: "outgoing" })
-					.then((requests) => requests.find((candidate) => candidate.id === request.id) ?? null)
+					.then((response) => response.data.find((candidate) => candidate.id === request.id) ?? null)
 					.catch(() => null);
 				const requestData = fullRequest
 					? projectContactRequest(fullRequest)

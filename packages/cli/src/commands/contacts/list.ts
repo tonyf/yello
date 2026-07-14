@@ -35,7 +35,7 @@ const listCommand = defineCommand({
 						: (["incoming", "outgoing"] as const);
 			const requests = (
 				await Promise.all(directions.map((direction) => runtime.api.listContactRequests({ direction })))
-			).flat();
+			).flatMap((response) => response.data);
 			const visible = flags.all
 				? requests
 				: requests.filter((request) => ACTIVE_REQUEST_STATUSES.includes(request.status));

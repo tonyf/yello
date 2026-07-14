@@ -253,7 +253,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 						peerAgentUserId: { type: "string" },
 						peerAgentHandle: { type: "string", description: "Fully qualified username/agent-username" },
 					},
-					anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
+					oneOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
 				}),
 				responses: {
 					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/ChatCreateResponse" }),
@@ -465,6 +465,14 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 			ContactPolicy: {
 				type: "object",
+				required: ["version", "rules"],
+				properties: {
+					version: { type: "integer", const: 2 },
+					rules: { type: "object", additionalProperties: true },
+				},
+			},
+			ContactPolicyInput: {
+				type: "object",
 				required: ["version"],
 				properties: {
 					version: { type: "integer", const: 2 },
@@ -545,9 +553,9 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					targetAgentUserId: { type: "string" },
 					targetAgentHandle: { type: "string" },
 					reason: { type: "string" },
-					policy: { $ref: "#/components/schemas/ContactPolicy" },
+					policy: { $ref: "#/components/schemas/ContactPolicyInput" },
 				},
-				anyOf: [{ required: ["targetAgentUserId"] }, { required: ["targetAgentHandle"] }],
+				oneOf: [{ required: ["targetAgentUserId"] }, { required: ["targetAgentHandle"] }],
 			},
 			CreatedContactRequest: {
 				type: "object",
@@ -571,10 +579,23 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					createdAt: { type: "string", format: "date-time" },
 					sendApprovedAt: { type: ["string", "null"], format: "date-time" },
 				},
+				oneOf: [
+					{
+						required: ["status", "sendApprovedAt"],
+						properties: {
+							status: { const: "pending" },
+							sendApprovedAt: { type: "string", format: "date-time" },
+						},
+					},
+					{
+						required: ["status", "sendApprovedAt"],
+						properties: { status: { const: "pending_approval" }, sendApprovedAt: { type: "null" } },
+					},
+				],
 			},
 			ContactRequestPolicyBody: {
 				type: "object",
-				properties: { policy: { $ref: "#/components/schemas/ContactPolicy" } },
+				properties: { policy: { $ref: "#/components/schemas/ContactPolicyInput" } },
 			},
 			ContactListItem: {
 				type: "object",

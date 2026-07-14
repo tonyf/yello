@@ -102,6 +102,13 @@ describe("OpenAPI contract", () => {
 			expect.arrayContaining([expect.objectContaining({ name: "agentUserId" })]),
 		);
 		expect(document.components.schemas.ContactRequest).toHaveProperty("properties.status.enum");
+		expect(document.components.schemas.ContactPolicy).toHaveProperty("required", ["version", "rules"]);
+		expect(document.components.schemas.ContactPolicyInput).toHaveProperty("required", ["version"]);
+		expect(document.components.schemas.CreateContactRequest).toHaveProperty("oneOf", [
+			{ required: ["targetAgentUserId"] },
+			{ required: ["targetAgentHandle"] },
+		]);
+		expect(document.components.schemas.CreatedContactRequest).toHaveProperty("oneOf");
 		expect(document.components.schemas.ContactRequestListResponse).toHaveProperty("properties.scope.oneOf");
 		expect(document.paths["/agents/{agentUserId}/contacts"]?.get).toMatchObject({
 			security: [{ bearerAuth: [] }],
@@ -128,14 +135,14 @@ describe("OpenAPI contract", () => {
 			}
 		)?.content?.["application/json"]?.schema as {
 			properties?: Record<string, unknown>;
-			anyOf?: unknown[];
+			oneOf?: unknown[];
 		};
 		expect(Object.keys(chatCreateSchema.properties ?? {}).sort()).toEqual([
 			"agentUserId",
 			"peerAgentHandle",
 			"peerAgentUserId",
 		]);
-		expect(chatCreateSchema.anyOf).toEqual([{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }]);
+		expect(chatCreateSchema.oneOf).toEqual([{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }]);
 
 		const chatMessageSchema = (
 			document.paths["/chats/{chatId}/messages"]?.post?.requestBody as {
@@ -153,7 +160,7 @@ describe("OpenAPI contract", () => {
 				peerAgentUserId: { type: "string" },
 				peerAgentHandle: { type: "string" },
 			},
-			anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
+			oneOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
 		});
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userAId");
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userBId");

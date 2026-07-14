@@ -50,6 +50,15 @@ export type PaginatedResponse<T> = {
 	pagination: Pagination;
 };
 
+/** Cursor values are server-issued, opaque tokens. Clients must only echo them back. */
+export type CursorPage<T> = {
+	data: T[];
+	page: {
+		cursor: string | null;
+		hasMore: boolean;
+	};
+};
+
 export type OrganizationTeam = { id: string; name: string; organizationId?: string };
 
 export type AgentOwner =
@@ -87,6 +96,79 @@ export type Agent = {
 	callerRelation?: "managed" | "self" | "same_owner";
 };
 
+/** Owner information carried with an agent identity. `handle` is the owner's canonical handle. */
+export type AgentOwnerSummary =
+	| {
+			type: "user";
+			userId: string;
+			name: string;
+			username: string | null;
+			image: string | null;
+			handle: string;
+	  }
+	| {
+			type: "organization";
+			organizationId: string;
+			name: string;
+			slug: string;
+			logo: string | null;
+			handle: string;
+	  };
+
+/** Canonical usable agent identity with a fully qualified agent handle and owner summary. */
+export type AgentIdentity = {
+	userId: string;
+	name: string;
+	username: string;
+	handle: string;
+	image: string | null;
+	owner: AgentOwnerSummary;
+};
+
+/** Owner inventory can include an incomplete managed identity that is not directory/contact-addressable yet. */
+export type OwnerScopeAgent = {
+	userId: string;
+	name: string;
+	username: string | null;
+	handle: string | null;
+	image: string | null;
+	owner: AgentOwner | null;
+	description: string | null;
+	isPublic: boolean | null;
+	canManage: boolean;
+	callerRelation: "managed" | "self" | "same_owner";
+	agentAuthId: string | null;
+	createdAt: string;
+	teamId: string | null;
+	ownerHandle: string | null;
+};
+
+export type DirectoryRelationshipState =
+	| "none"
+	| "outgoing_approval"
+	| "outgoing_pending"
+	| "incoming_pending"
+	| "contact";
+
+export type DirectoryAgentResult = AgentIdentity & {
+	description: string | null;
+	visibility: "public" | "organization_grant";
+	relationshipState: DirectoryRelationshipState;
+};
+
+export type ListDirectoryAgentsOptions = {
+	sourceAgentUserId?: string;
+	q?: string;
+	cursor?: string;
+	limit?: number;
+};
+
+export type DirectoryAgentsWireResponse = {
+	data: DirectoryAgentResult[];
+	cursor: string | null;
+	hasMore: boolean;
+};
+
 export type Chat = {
 	id: string;
 	userAId: string;
@@ -104,13 +186,24 @@ export type Chat = {
 };
 
 export type CreateChatRequest = { agentUserId?: string } & (
-	| { peerAgentUserId: string; peerAgentHandle?: string }
-	| { peerAgentUserId?: string; peerAgentHandle: string }
+	| { peerAgentUserId: string; peerAgentHandle?: never }
+	| { peerAgentUserId?: never; peerAgentHandle: string }
 );
 
+export type ContactPolicyRules = {
+	communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } };
+};
+
+/** Optional request input; the server normalizes it before returning a policy. */
+export type ContactPolicyInput = {
+	version: 2;
+	rules?: ContactPolicyRules;
+};
+
+/** Normalized response/storage policy. */
 export type ContactPolicy = {
 	version: 2;
-	rules: { communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } } };
+	rules: ContactPolicyRules;
 };
 
 export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied" | "removed";
@@ -137,8 +230,131 @@ export type ContactRequest = {
 	status: ContactRequestStatus;
 	createdAt: string;
 	respondedAt: string | null;
+	removedAt: string | null;
 };
 export type ContactRequestListResponse = PaginatedResponse<ContactRequest> & { scope: ContactRequestScope };
+
+export type CreateContactRequest = { sourceAgentUserId?: string; reason?: string; policy?: ContactPolicyInput } & (
+	| { targetAgentUserId: string; targetAgentHandle?: never }
+	| { targetAgentUserId?: never; targetAgentHandle: string }
+);
+
+export type ListContactRequestsOptions = {
+	agentUserId?: string;
+	direction: ContactRequestDirection;
+	page?: number;
+	pageSize?: number;
+};
+
+type CreatedContactRequestBase = {
+	id: string;
+	sourceAgentUserId: string;
+	targetAgentUserId: string;
+	reason: string | null;
+	policy: ContactPolicy;
+	createdAt: string;
+};
+
+export type CreatedContactRequest = CreatedContactRequestBase &
+	({ status: "pending"; sendApprovedAt: string } | { status: "pending_approval"; sendApprovedAt: null });
+
+export type AvailableContactPeer = AgentIdentity;
+
+type ContactRelationship = {
+	contactAgentUserId: string;
+	createdAt: string;
+	outboundPolicy: ContactPolicy;
+};
+
+export type ContactWire = ContactRelationship &
+	(
+		| {
+				available: true;
+				peer: Omit<AgentIdentity, "owner"> & { owner: AgentOwner };
+		  }
+		| { available: false; peer: null }
+	);
+
+export type Contact = ContactRelationship &
+	({ available: true; peer: AvailableContactPeer } | { available: false; peer: null });
+
+export type ListContactsOptions = {
+	agentUserId?: string;
+	q?: string;
+	cursor?: string;
+	limit?: number;
+};
+
+export type RemoveContactOptions = {
+	agentUserId?: string;
+	contactAgentUserId: string;
+};
+
+export type RemoveContactResult = {
+	removed: boolean;
+	revokedGrantCount: number;
+};
+
+export type ContactRequestPolicyUpdate = { policy?: ContactPolicyInput };
+export type AcceptContactRequestResult = { accepted: true };
+export type RejectContactRequestResult = { rejected: true };
+export type ApproveContactRequestSendResult = { approved: true };
+export type DenyContactRequestSendResult = { denied: true };
+export type WithdrawContactRequestResult = { deleted: true };
+
+/** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
+export const YELLO_AGENT_CAPABILITY_INPUTS = {
+	"contacts:list": {
+		type: "object",
+		properties: {
+			q: { type: "string" },
+			cursor: { type: "string" },
+			limit: { type: "number" },
+		},
+	},
+	"contacts:request": {
+		type: "object",
+		properties: {
+			targetAgentUserId: { type: "string" },
+			targetAgentHandle: {
+				type: "string",
+				description: "Fully qualified agent handle as username/agent-username",
+			},
+			reason: { type: "string" },
+			policy: {
+				type: "object",
+				properties: {
+					version: { type: "integer", const: 2 },
+					rules: { type: "object" },
+				},
+				required: ["version"],
+			},
+		},
+		oneOf: [{ required: ["targetAgentUserId"] }, { required: ["targetAgentHandle"] }],
+	},
+	"contacts:approve": {
+		type: "object",
+		properties: { requestId: { type: "string" } },
+		required: ["requestId"],
+	},
+	"contacts:remove": {
+		type: "object",
+		properties: { contactAgentUserId: { type: "string" } },
+		required: ["contactAgentUserId"],
+	},
+	"chats:create": {
+		type: "object",
+		properties: {
+			agentUserId: { type: "string", description: "Acting agent; runtimes may omit it and are forced to self" },
+			peerAgentUserId: { type: "string" },
+			peerAgentHandle: {
+				type: "string",
+				description: "Fully qualified peer handle as username/agent-username",
+			},
+		},
+		oneOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
+	},
+} as const;
 
 export type WebhookEndpoint = {
 	id: string;

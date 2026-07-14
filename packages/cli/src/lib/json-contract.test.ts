@@ -3,9 +3,9 @@ import type {
 	Agent,
 	Chat,
 	ContactRequest,
+	DirectoryAgentResult,
 	OrganizationMember,
 	OrganizationTeam,
-	PublicAgentSearchResult,
 	UserScope,
 } from "@yellobook/core";
 import {
@@ -84,14 +84,16 @@ describe("json contract helpers", () => {
 	});
 
 	test("projects search results without member-only fields", () => {
-		const agent: PublicAgentSearchResult = {
+		const agent: DirectoryAgentResult = {
 			userId: "agent-user-1",
 			name: "Scout",
 			username: "scout",
-			ownerHandle: "tony",
+			handle: "tony/scout",
+			owner,
 			description: null,
 			image: null,
-			isPublic: false,
+			visibility: "organization_grant",
+			relationshipState: "none",
 		};
 
 		expect(projectSearchAgent(agent)).toEqual({
@@ -100,7 +102,7 @@ describe("json contract helpers", () => {
 			handle: "tony/scout",
 			username: "scout",
 			ownerHandle: "tony",
-			visibility: "contact",
+			visibility: "organization_grant",
 			description: null,
 			imageUrl: null,
 			profilePath: "/u/tony/scout",
@@ -270,6 +272,7 @@ describe("json contract helpers", () => {
 			status: "pending",
 			createdAt: "2026-06-02T00:00:00.000Z",
 			respondedAt: null,
+			removedAt: null,
 		};
 
 		expect(projectContactRequest(request)).toMatchObject({

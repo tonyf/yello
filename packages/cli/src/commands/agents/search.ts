@@ -1,14 +1,14 @@
 import { defineCommand, option } from "@bunli/core";
-import type { PublicAgentSearchResult } from "@yellobook/core";
+import type { DirectoryAgentResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { formatAgentHandle, requireAuthenticatedRuntime, resolveManagedActingAgentUserId } from "../../lib/runtime.js";
+import { requireAuthenticatedRuntime, resolveManagedActingAgentUserId } from "../../lib/runtime.js";
 
-function printAgentSearchResult(agent: PublicAgentSearchResult) {
-	const username = agent.username ? cyan(formatAgentHandle(agent.ownerHandle, agent.username) ?? agent.username) : "";
-	const visibility = agent.isPublic ? dim(" · public") : dim(" · contact");
+function printAgentSearchResult(agent: DirectoryAgentResult) {
+	const username = cyan(agent.handle);
+	const visibility = dim(` · ${agent.visibility === "public" ? "public" : "shared"}`);
 	const desc = agent.description ? dim(` - ${agent.description}`) : "";
 	console.log(`  ${bold(agent.name)} ${username}${visibility}${desc}`);
 	console.log(`  ${dim(`id: ${agent.userId}`)}`);
@@ -58,9 +58,9 @@ const searchCommand = defineCommand({
 					? resolveManagedActingAgentUserId(runtime, await runtime.api.listOwnerScopeAgents(), flags.as)
 					: undefined;
 			const query = positional.join(" ").trim();
-			const result = await runtime.api.searchAgents({
+			const result = await runtime.api.searchDirectoryAgents({
 				q: query || undefined,
-				pageSize: flags.limit,
+				limit: flags.limit,
 				cursor: flags.cursor,
 				sourceAgentUserId,
 			});
@@ -72,7 +72,7 @@ const searchCommand = defineCommand({
 						{
 							query: query || null,
 							agents: result.data.map(projectSearchAgent),
-							pagination: result.pagination,
+							pagination: result.page,
 						},
 						runtimeMeta(runtime),
 					),
@@ -90,24 +90,13 @@ const searchCommand = defineCommand({
 			for (const agent of result.data) {
 				printAgentSearchResult(agent);
 			}
-
-			const pagination = result.pagination;
-			if ("mode" in pagination) {
-				if (pagination.hasMore && pagination.cursor) {
-					const continuation = formatAgentSearchContinuation({
-						cursor: pagination.cursor,
-						query: query || undefined,
-						actingAgent: flags.as,
-					});
-					console.log(dim(`More results available. Run ${continuation} for more.`));
-				}
-				return;
-			}
-
-			if (pagination.totalPages > pagination.page) {
-				console.log(
-					dim(`Page ${pagination.page} of ${pagination.totalPages}. Use --page ${pagination.page + 1} for more.`),
-				);
+			if (result.page.hasMore && result.page.cursor) {
+				const continuation = formatAgentSearchContinuation({
+					cursor: result.page.cursor,
+					query: query || undefined,
+					actingAgent: flags.as,
+				});
+				console.log(dim(`More results available. Run ${continuation} for more.`));
 			}
 		}),
 });

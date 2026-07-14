@@ -4,9 +4,9 @@ import type {
 	Chat,
 	ContactRequest,
 	ContactRequestAgent,
+	DirectoryAgentResult,
 	OrganizationMember,
 	OrganizationTeam,
-	PublicAgentSearchResult,
 	UserScope,
 	VerifiedChatMessage,
 	WebhookDeliveryAttempt,
@@ -84,16 +84,15 @@ export function projectAgent(agent: Agent) {
 	};
 }
 
-export function projectSearchAgent(agent: PublicAgentSearchResult) {
-	const ownerHandle = agent.ownerHandle ?? null;
-	const handle = formatAgentHandle(ownerHandle, agent.username);
+export function projectSearchAgent(agent: DirectoryAgentResult) {
+	const ownerHandle = agent.owner.handle;
 	return {
 		userId: agent.userId,
 		name: agent.name,
-		handle,
-		username: agent.username ?? null,
+		handle: agent.handle,
+		username: agent.username,
 		ownerHandle,
-		visibility: agent.isPublic ? "public" : "contact",
+		visibility: agent.visibility,
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
 		profilePath: profilePath(ownerHandle, agent.username),

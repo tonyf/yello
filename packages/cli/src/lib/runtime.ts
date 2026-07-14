@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn as nodeSpawn } from "node:child_process";
 import { platform } from "node:os";
-import type { Agent, AgentOwner, Session, UserScope } from "@yellobook/core";
+import type { Agent, AgentOwner, OwnerScopeAgent, Session, UserScope } from "@yellobook/core";
 import { AUTH_TOKEN_ENV, createApiClient, formatAgentHandle } from "@yellobook/core";
 
 export { formatAgentHandle } from "@yellobook/core";
@@ -142,7 +142,7 @@ export async function resolveOwnerScope(runtime: AuthenticatedRuntime): Promise<
 	return { type: "personal" };
 }
 
-export function findAgent(agents: Agent[], query: string): Agent | undefined {
+export function findAgent<T extends Agent | OwnerScopeAgent>(agents: T[], query: string): T | undefined {
 	const normalizedQuery = query.trim().toLowerCase();
 	return agents.find(
 		(agent) =>
@@ -154,7 +154,7 @@ export function findAgent(agents: Agent[], query: string): Agent | undefined {
 
 export function resolveManagedActingAgentUserId(
 	runtime: AuthenticatedRuntime,
-	agents: Agent[],
+	agents: Array<Agent | OwnerScopeAgent>,
 	requested?: string,
 	peerAgentUserId?: string,
 ) {
@@ -186,7 +186,7 @@ export function getAgentProfilePath(ownerHandle: string | null | undefined, user
 	return ownerHandle && username ? `/u/${ownerHandle}/${username}` : null;
 }
 
-export function getAgentHandle(agent: Agent): string | null {
+export function getAgentHandle(agent: Agent | OwnerScopeAgent): string | null {
 	return formatAgentHandle(agent.ownerHandle ?? agent.owner?.handle, agent.username);
 }
 

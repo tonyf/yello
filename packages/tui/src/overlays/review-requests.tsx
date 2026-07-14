@@ -55,7 +55,7 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 					api.listContactRequests({ direction: "incoming" }),
 					api.listContactRequests({ direction: "outgoing" }),
 				]);
-				setRequests([...incoming, ...outgoing]);
+				setRequests([...incoming.data, ...outgoing.data]);
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Failed to load requests");
 			} finally {

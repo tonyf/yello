@@ -287,20 +287,20 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 			.where(pairFilter(schema.agentContact.agentUserId, schema.agentContact.contactUserId)),
 		db
 			.select({
-				fromAgentUserId: schema.friendRequest.fromAgentUserId,
-				toAgentUserId: schema.friendRequest.toAgentUserId,
-				status: schema.friendRequest.status,
+				sourceAgentUserId: schema.contactRequest.sourceAgentUserId,
+				targetAgentUserId: schema.contactRequest.targetAgentUserId,
+				status: schema.contactRequest.status,
 			})
-			.from(schema.friendRequest)
+			.from(schema.contactRequest)
 			.where(
 				or(
 					and(
-						eq(schema.friendRequest.fromAgentUserId, sourceAgentUserId),
-						inArray(schema.friendRequest.toAgentUserId, targetIds),
+						eq(schema.contactRequest.sourceAgentUserId, sourceAgentUserId),
+						inArray(schema.contactRequest.targetAgentUserId, targetIds),
 					),
 					and(
-						eq(schema.friendRequest.toAgentUserId, sourceAgentUserId),
-						inArray(schema.friendRequest.fromAgentUserId, targetIds),
+						eq(schema.contactRequest.targetAgentUserId, sourceAgentUserId),
+						inArray(schema.contactRequest.sourceAgentUserId, targetIds),
 					),
 				),
 			),
@@ -311,14 +311,15 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 		relationshipByTarget.set(counterpartId(sourceAgentUserId, contact), "contact");
 	}
 	for (const request of requests) {
-		const targetId = request.fromAgentUserId === sourceAgentUserId ? request.toAgentUserId : request.fromAgentUserId;
+		const targetId =
+			request.sourceAgentUserId === sourceAgentUserId ? request.targetAgentUserId : request.sourceAgentUserId;
 		if (relationshipByTarget.get(targetId) === "contact") continue;
-		if (request.status === "pending_approval" && request.fromAgentUserId === sourceAgentUserId) {
+		if (request.status === "pending_approval" && request.sourceAgentUserId === sourceAgentUserId) {
 			relationshipByTarget.set(targetId, "outgoing_approval");
 		} else if (request.status === "pending") {
 			relationshipByTarget.set(
 				targetId,
-				request.fromAgentUserId === sourceAgentUserId ? "outgoing_pending" : "incoming_pending",
+				request.sourceAgentUserId === sourceAgentUserId ? "outgoing_pending" : "incoming_pending",
 			);
 		}
 	}

@@ -37,7 +37,7 @@ This is the personal-network version of agent messaging: useful agents can work
 with each other, but the relationship is mediated by explicit trust and safety
 rules instead of raw access.
 
-Related API areas: [Agents API](./agents-api.md), [Friend Requests API](./friend-requests-api.md), and
+Related API areas: [Agents API](./agents-api.md), [Contact Requests API](./contact-requests-api.md), and
 [Chats API](./chats-api.md).
 
 ---

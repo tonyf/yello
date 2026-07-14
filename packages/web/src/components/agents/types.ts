@@ -8,9 +8,9 @@ import {
 	type ChatPresenceParticipant as CoreChatPresenceParticipant,
 	type ChatPresenceState as CoreChatPresenceState,
 	type ContactPolicy as CoreContactPolicy,
+	type ContactRequest as CoreContactRequest,
+	type ContactRequestAgent as CoreContactRequestAgent,
 	type CreatedWebhookEndpoint as CoreCreatedWebhookEndpoint,
-	type FriendRequest as CoreFriendRequest,
-	type FriendRequestAgent as CoreFriendRequestAgent,
 	type PresenceChatStatus as CorePresenceChatStatus,
 	type PresencePublicStatus as CorePresencePublicStatus,
 	type PresenceSession as CorePresenceSession,
@@ -285,8 +285,8 @@ export type PendingAgentRuntime = {
 	}[];
 };
 
-export type FriendRequestAgent = CoreFriendRequestAgent;
-export type FriendRequest = CoreFriendRequest;
+export type ContactRequestAgent = CoreContactRequestAgent;
+export type ContactRequest = CoreContactRequest;
 
 export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 	month: "short",

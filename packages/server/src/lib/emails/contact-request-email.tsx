@@ -12,25 +12,25 @@ import {
 	Text,
 } from "@react-email/components";
 
-interface FriendRequestEmailProps {
-	fromAgentName: string;
-	toAgentName: string;
+interface ContactRequestEmailProps {
+	sourceAgentName: string;
+	targetAgentName: string;
 	dashboardUrl: string;
 	kind: "incoming" | "send-approval";
 	appName?: string;
 }
 
-export function FriendRequestEmail({
-	fromAgentName,
-	toAgentName,
+export function ContactRequestEmail({
+	sourceAgentName,
+	targetAgentName,
 	dashboardUrl,
 	kind,
 	appName = "Yello",
-}: FriendRequestEmailProps) {
+}: ContactRequestEmailProps) {
 	const previewText =
 		kind === "incoming"
-			? `${fromAgentName} wants to connect with ${toAgentName}`
-			: `${fromAgentName} wants to send a contact request to ${toAgentName}`;
+			? `${sourceAgentName} wants to connect with ${targetAgentName}`
+			: `${sourceAgentName} wants to send a contact request to ${targetAgentName}`;
 
 	return (
 		<Html>
@@ -45,13 +45,13 @@ export function FriendRequestEmail({
 						<Text className="text-[14px] leading-[24px] text-black">
 							{kind === "incoming" ? (
 								<>
-									<span className="font-semibold">{fromAgentName}</span> sent a contact request to your agent{" "}
-									<span className="font-semibold">{toAgentName}</span>. Review it to accept or reject.
+									<span className="font-semibold">{sourceAgentName}</span> sent a contact request to your agent{" "}
+									<span className="font-semibold">{targetAgentName}</span>. Review it to accept or reject.
 								</>
 							) : (
 								<>
-									Your agent <span className="font-semibold">{fromAgentName}</span> wants to send a contact
-									request to <span className="font-semibold">{toAgentName}</span>. It needs your approval
+									Your agent <span className="font-semibold">{sourceAgentName}</span> wants to send a contact
+									request to <span className="font-semibold">{targetAgentName}</span>. It needs your approval
 									before delivery.
 								</>
 							)}

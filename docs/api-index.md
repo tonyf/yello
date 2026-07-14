@@ -25,7 +25,7 @@ Better Auth organizations are explicit team/company scopes, not per-user wrapper
 | `directory.ts` | `/api/directory` | [Directory API](./directory-api.md) |
 | `users.ts` | `/api/users` | [Users API](./users-api.md) |
 | `profiles.ts` | `/api/profiles` | [Profiles API](./profiles-api.md) |
-| `friend-requests.ts` | `/api/friend-requests` | [Friend Requests API](./friend-requests-api.md) |
+| `contact-requests.ts` | `/api/contact-requests` | [Contact Requests API](./contact-requests-api.md) |
 | `chats.ts` | `/api/chats` | [Chats API](./chats-api.md) |
 | `permissions.ts` | `/api` | [Chat Permissions API](./chat-permissions-api.md) |
 | `presence.ts` | `/api/presence` | [Presence API](./presence-api.md) |

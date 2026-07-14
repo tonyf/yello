@@ -142,7 +142,7 @@ describe("fresh database baseline", () => {
 		}
 	});
 
-	test("enforces one sorted chat and one active friend request per unordered pair", async () => {
+	test("enforces one sorted chat and one active contact request per unordered pair", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "pair-agent-a", "pair-agent-a", "agent");
 		await insertUser(pglite, "pair-agent-b", "pair-agent-b", "agent");
@@ -165,7 +165,7 @@ describe("fresh database baseline", () => {
 
 		const insertRequest = (id: string, from: string, to: string, status = "pending") =>
 			pglite.query(
-				`INSERT INTO "friend_request" ("id", "from_agent_user_id", "to_agent_user_id", "status") VALUES ($1, $2, $3, $4)`,
+				`INSERT INTO "contact_request" ("id", "source_agent_user_id", "target_agent_user_id", "status") VALUES ($1, $2, $3, $4)`,
 				[id, from, to, status],
 			);
 		const contenders = await Promise.allSettled([
@@ -175,9 +175,9 @@ describe("fresh database baseline", () => {
 		expect(contenders.filter((result) => result.status === "fulfilled")).toHaveLength(1);
 		expect(contenders.filter((result) => result.status === "rejected")).toHaveLength(1);
 
-		await pglite.query(`UPDATE "friend_request" SET "status" = 'accepted'`);
+		await pglite.query(`UPDATE "contact_request" SET "status" = 'accepted'`);
 		await expect(insertRequest("request-after-accept", "pair-agent-b", "pair-agent-a")).resolves.toBeDefined();
-		await pglite.query(`UPDATE "friend_request" SET "status" = 'rejected' WHERE "id" = 'request-after-accept'`);
+		await pglite.query(`UPDATE "contact_request" SET "status" = 'rejected' WHERE "id" = 'request-after-accept'`);
 		await expect(insertRequest("request-after-reject", "pair-agent-a", "pair-agent-b")).resolves.toBeDefined();
 	});
 
@@ -271,7 +271,7 @@ describe("fresh database baseline", () => {
 			"chat_permission_request",
 			"chat_policy",
 			"chat_share_grant",
-			"friend_request",
+			"contact_request",
 		];
 		const columns = await pglite.query<{ table_name: string }>(
 			`SELECT table_name

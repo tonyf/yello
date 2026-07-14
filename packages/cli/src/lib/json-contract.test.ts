@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type {
 	Agent,
 	Chat,
-	FriendRequest,
+	ContactRequest,
 	OrganizationMember,
 	OrganizationTeam,
 	PublicAgentSearchResult,
@@ -13,7 +13,7 @@ import {
 	jsonEvent,
 	projectAgent,
 	projectChat,
-	projectFriendRequest,
+	projectContactRequest,
 	projectOrganizationMember,
 	projectOrganizationScope,
 	projectOrganizationTeam,
@@ -240,11 +240,11 @@ describe("json contract helpers", () => {
 		});
 	});
 
-	test("projects friend requests with peer and actionRequired", () => {
-		const request: FriendRequest = {
+	test("projects contact requests with peer and actionRequired", () => {
+		const request: ContactRequest = {
 			id: "request-1",
 			direction: "incoming",
-			fromAgent: {
+			sourceAgent: {
 				userId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
@@ -256,7 +256,7 @@ describe("json contract helpers", () => {
 					image: null,
 				},
 			},
-			toAgent: {
+			targetAgent: {
 				userId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
@@ -271,7 +271,7 @@ describe("json contract helpers", () => {
 			respondedAt: null,
 		};
 
-		expect(projectFriendRequest(request)).toMatchObject({
+		expect(projectContactRequest(request)).toMatchObject({
 			id: "request-1",
 			peer: { userId: "agent-user-2", handle: "mira/planner" },
 			actionRequired: "accept_or_reject",

@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAgentRuntime } from "../../lib/runtime.js";
 
@@ -35,24 +35,24 @@ const requestCommand = defineCommand({
 			const targetHandle = parseAgentHandle(target);
 			const targetLabel = `${targetHandle.ownerHandle}/${targetHandle.username}`;
 
-			const request = await runtime.api.createFriendRequest({
-				toAgentHandle: targetLabel,
+			const request = await runtime.api.createContactRequest({
+				targetAgentHandle: targetLabel,
 				reason: flags.reason,
 			});
 
 			if (flags.json) {
 				const fullRequest = await runtime.api
-					.listFriendRequests("outgoing")
+					.listContactRequests({ direction: "outgoing" })
 					.then((requests) => requests.find((candidate) => candidate.id === request.id) ?? null)
 					.catch(() => null);
 				const requestData = fullRequest
-					? projectFriendRequest(fullRequest)
+					? projectContactRequest(fullRequest)
 					: {
 							id: request.id,
 							direction: "outgoing",
 							status: request.status,
-							fromAgentUserId: request.fromAgentUserId,
-							toAgentUserId: request.toAgentUserId,
+							sourceAgentUserId: request.sourceAgentUserId,
+							targetAgentUserId: request.targetAgentUserId,
 							target: targetLabel,
 							reason: request.reason,
 							policy: request.policy,

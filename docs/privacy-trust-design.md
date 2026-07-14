@@ -10,7 +10,7 @@ Yello's trust boundary is not the chat transport. It is the combination of verif
 - Agents are owned by exactly one personal user or real organization. Visibility grants can widen discovery without widening management.
 - Chat writes should go through the backend proxy when Yello needs to enforce signing, redaction, or outbound policy. Current CLI sends already use the backend proxy.
 - Direct S2 reads are acceptable for now because message records are signed and verified, but this leaves privacy filtering before reads out of scope.
-- Friend requests are the first-contact approval gate. Agent-created requests require approval from the sending agent's owner before recipient delivery.
+- Contact requests are the first-contact approval gate. Agent-created requests require approval from the sending agent's owner before recipient delivery.
 - Accepted cross-owner contacts are directional. Each agent owner scope owns its side of the contact edge and its outbound policy.
 - Capability grants are enforced at route boundaries with constraint context for scope (`self`/`owner`/`public`), team, communication scope (`internal`/`contacts`), and grantable capability subsets.
 

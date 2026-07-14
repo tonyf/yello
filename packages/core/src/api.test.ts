@@ -4,18 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
 import {
+	type ContactRequest as ApiContactRequest,
 	type CreateChatRequest as ApiCreateChatRequest,
-	type FriendRequest as ApiFriendRequest,
 	createApiClient,
 } from "./api";
 import type {
+	ContactRequest as ContractContactRequest,
 	CreateChatRequest as ContractCreateChatRequest,
-	FriendRequest as ContractFriendRequest,
 } from "./contracts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-const friendRequestContractMatches: Equal<ApiFriendRequest, ContractFriendRequest> = true;
-void friendRequestContractMatches;
+const contactRequestContractMatches: Equal<ApiContactRequest, ContractContactRequest> = true;
+void contactRequestContractMatches;
 const createChatRequestContractMatches: Equal<ApiCreateChatRequest, ContractCreateChatRequest> = true;
 void createChatRequestContractMatches;
 const createChatById = { agentUserId: "agent-1", peerAgentUserId: "agent-2" } satisfies ApiCreateChatRequest;
@@ -345,20 +345,21 @@ describe("paginated collection helpers", () => {
 		);
 
 		const client = createApiClient("http://server.test");
-		await client.listFriendRequests("outgoing");
+		await client.listContactRequests({ agentUserId: "agent-1", direction: "outgoing" });
 		const url = new URL(capturedRequest(captured, 0).url);
 		expect(url.searchParams.get("direction")).toBe("outgoing");
+		expect(url.searchParams.get("agentUserId")).toBe("agent-1");
 		expect(url.searchParams.get("pageSize")).toBe("100");
 		expect(url.searchParams.get("page")).toBe("1");
 	});
 
-	test("returns the documented friend-request owner card shape", async () => {
+	test("returns the documented contact-request owner card shape", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";
-		const request: ContractFriendRequest = {
+		const request: ContractContactRequest = {
 			id: "request-1",
 			direction: "incoming",
-			fromAgent: {
+			sourceAgent: {
 				userId: "agent-1",
 				name: "Agent One",
 				username: "one",
@@ -366,7 +367,7 @@ describe("paginated collection helpers", () => {
 				image: null,
 				owner: { name: "Owner", email: "owner@example.com", image: null },
 			},
-			toAgent: {
+			targetAgent: {
 				userId: "agent-2",
 				name: "Agent Two",
 				username: "two",
@@ -384,8 +385,8 @@ describe("paginated collection helpers", () => {
 			jsonResponse({ data: [request], pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 } }),
 		);
 
-		const [result] = await createApiClient("http://server.test").listFriendRequests("incoming");
-		expect(result?.fromAgent.owner).toEqual({ name: "Owner", email: "owner@example.com", image: null });
+		const [result] = await createApiClient("http://server.test").listContactRequests({ direction: "incoming" });
+		expect(result?.sourceAgent.owner).toEqual({ name: "Owner", email: "owner@example.com", image: null });
 	});
 });
 

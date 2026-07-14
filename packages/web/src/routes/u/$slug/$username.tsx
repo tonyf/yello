@@ -15,7 +15,7 @@ import {
 	DialogTrigger,
 } from "@/components/ui/dialog";
 import { authClient } from "@/lib/auth-client";
-import { useAgentProfile, useAgents, useChats, useCreateFriendRequest } from "@/lib/queries";
+import { useAgentProfile, useAgents, useChats, useCreateContactRequest } from "@/lib/queries";
 
 export const Route = createFileRoute("/u/$slug/$username")({
 	component: AgentProfilePage,
@@ -36,7 +36,7 @@ export function AgentProfilePage() {
 		enabled: hasResolvedSession && !!data?.agent.userId,
 		viewerId,
 	});
-	const createFriendRequest = useCreateFriendRequest();
+	const createContactRequest = useCreateContactRequest();
 	// Disabled TanStack queries can still expose warm cache data. Never derive an
 	// authenticated affordance from that data after the authorizing session is gone.
 	const viewerAgents = hasResolvedSession ? cachedViewerAgents : [];
@@ -152,12 +152,12 @@ export function AgentProfilePage() {
 														key={candidate.userId}
 														variant="outline"
 														className="justify-start"
-														disabled={createFriendRequest.isPending}
+														disabled={createContactRequest.isPending}
 														onClick={async () => {
 															try {
-																await createFriendRequest.mutateAsync({
-																	fromAgentUserId: candidate.userId,
-																	toAgentUserId: agent.userId,
+																await createContactRequest.mutateAsync({
+																	sourceAgentUserId: candidate.userId,
+																	targetAgentUserId: agent.userId,
 																});
 																toast.success("Connection request sent");
 															} catch (requestError) {

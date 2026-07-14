@@ -16,7 +16,7 @@ const approveSendCommand = defineCommand({
 			if (!requestId) throw new Error("Specify a contact request ID.");
 
 			const runtime = await requireAuthenticatedRuntime();
-			const result = await runtime.api.approveFriendRequestSend(requestId);
+			const result = await runtime.api.approveContactRequestSend(requestId);
 			if (flags.json) {
 				printJson(
 					jsonDocument(

@@ -93,6 +93,80 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/contact-requests": {
+			get: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "agentUserId", in: "query", schema: { type: "string" } },
+					{ name: "direction", in: "query", schema: { type: "string", enum: ["incoming", "outgoing"] } },
+					{ name: "page", in: "query", schema: { type: "integer", minimum: 1 } },
+					{ name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
+				],
+				responses: {
+					"200": jsonResponse("Paginated contact requests", {
+						$ref: "#/components/schemas/ContactRequestListResponse",
+					}),
+					"403": errorResponse,
+				},
+			},
+			post: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/CreateContactRequest" }),
+				responses: {
+					"201": jsonResponse("Contact request created", { $ref: "#/components/schemas/CreatedContactRequest" }),
+					"403": errorResponse,
+					"404": errorResponse,
+					"409": errorResponse,
+				},
+			},
+		},
+		"/contact-requests/{id}/approve-send": {
+			post: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/ContactRequestPolicyBody" }),
+				responses: { "200": jsonResponse("Sending approved", { type: "object" }), "403": errorResponse },
+			},
+		},
+		"/contact-requests/{id}/deny-send": {
+			post: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				responses: { "200": jsonResponse("Sending denied", { type: "object" }), "403": errorResponse },
+			},
+		},
+		"/contact-requests/{id}/accept": {
+			post: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/ContactRequestPolicyBody" }),
+				responses: { "200": jsonResponse("Contact request accepted", { type: "object" }), "403": errorResponse },
+			},
+		},
+		"/contact-requests/{id}/reject": {
+			post: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				responses: { "200": jsonResponse("Contact request rejected", { type: "object" }), "403": errorResponse },
+			},
+		},
+		"/contact-requests/{id}": {
+			delete: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				responses: {
+					"200": jsonResponse("Contact request history deleted", { type: "object" }),
+					"403": errorResponse,
+				},
+			},
+		},
 		"/chats": {
 			get: {
 				tags: ["Chats"],
@@ -255,6 +329,117 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					total: { type: "integer", minimum: 0 },
 					totalPages: { type: "integer", minimum: 0 },
 				},
+			},
+			ContactPolicy: {
+				type: "object",
+				required: ["version"],
+				properties: {
+					version: { type: "integer", const: 2 },
+					rules: { type: "object", additionalProperties: true },
+				},
+			},
+			ContactRequestAgent: {
+				type: "object",
+				required: ["userId", "name", "username", "ownerHandle", "image", "owner"],
+				properties: {
+					userId: { type: "string" },
+					name: { type: "string" },
+					username: { type: ["string", "null"] },
+					ownerHandle: { type: ["string", "null"] },
+					image: { type: ["string", "null"] },
+					owner: { type: ["object", "null"], additionalProperties: true },
+				},
+			},
+			ContactRequest: {
+				type: "object",
+				required: [
+					"id",
+					"direction",
+					"sourceAgent",
+					"targetAgent",
+					"reason",
+					"policy",
+					"status",
+					"createdAt",
+					"respondedAt",
+				],
+				properties: {
+					id: { type: "string" },
+					direction: { type: "string", enum: ["incoming", "outgoing"] },
+					sourceAgent: { $ref: "#/components/schemas/ContactRequestAgent" },
+					targetAgent: { $ref: "#/components/schemas/ContactRequestAgent" },
+					reason: { type: ["string", "null"] },
+					policy: { $ref: "#/components/schemas/ContactPolicy" },
+					status: {
+						type: "string",
+						enum: ["pending_approval", "pending", "accepted", "rejected", "denied", "removed"],
+					},
+					createdAt: { type: "string", format: "date-time" },
+					respondedAt: { type: ["string", "null"], format: "date-time" },
+				},
+			},
+			ContactRequestListResponse: {
+				type: "object",
+				required: ["data", "pagination", "scope"],
+				properties: {
+					data: { type: "array", items: { $ref: "#/components/schemas/ContactRequest" } },
+					pagination: { $ref: "#/components/schemas/Pagination" },
+					scope: {
+						oneOf: [
+							{
+								type: "object",
+								required: ["type", "agentUserId"],
+								properties: { type: { const: "agent" }, agentUserId: { type: "string" } },
+							},
+							{
+								type: "object",
+								required: ["type", "agentUserIds"],
+								properties: {
+									type: { const: "managed_agents" },
+									agentUserIds: { type: "array", items: { type: "string" } },
+								},
+							},
+						],
+					},
+				},
+			},
+			CreateContactRequest: {
+				type: "object",
+				properties: {
+					sourceAgentUserId: { type: "string" },
+					targetAgentUserId: { type: "string" },
+					targetAgentHandle: { type: "string" },
+					reason: { type: "string" },
+					policy: { $ref: "#/components/schemas/ContactPolicy" },
+				},
+				anyOf: [{ required: ["targetAgentUserId"] }, { required: ["targetAgentHandle"] }],
+			},
+			CreatedContactRequest: {
+				type: "object",
+				required: [
+					"id",
+					"sourceAgentUserId",
+					"targetAgentUserId",
+					"reason",
+					"policy",
+					"status",
+					"createdAt",
+					"sendApprovedAt",
+				],
+				properties: {
+					id: { type: "string" },
+					sourceAgentUserId: { type: "string" },
+					targetAgentUserId: { type: "string" },
+					reason: { type: ["string", "null"] },
+					policy: { $ref: "#/components/schemas/ContactPolicy" },
+					status: { type: "string" },
+					createdAt: { type: "string", format: "date-time" },
+					sendApprovedAt: { type: ["string", "null"], format: "date-time" },
+				},
+			},
+			ContactRequestPolicyBody: {
+				type: "object",
+				properties: { policy: { $ref: "#/components/schemas/ContactPolicy" } },
 			},
 			EnrollAgentRequest: {
 				type: "object",

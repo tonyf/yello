@@ -60,21 +60,21 @@ test("@smoke current ownership golden path", async ({ page, request }) => {
 		organizationId: organization?.id,
 	});
 
-	const contactResponse = await page.request.post("/api/friend-requests", {
+	const contactResponse = await page.request.post("/api/contact-requests", {
 		data: {
-			fromAgentUserId: personalA.agentUserId,
-			toAgentUserId: personalB.agentUserId,
+			sourceAgentUserId: personalA.agentUserId,
+			targetAgentUserId: personalB.agentUserId,
 			reason: "YELLO-88 deterministic smoke",
 		},
 	});
 	expect(contactResponse.status(), await contactResponse.text()).toBe(201);
 	const contactRequest = (await contactResponse.json()) as { id: string };
-	const acceptResponse = await page.request.post(`/api/friend-requests/${contactRequest.id}/accept`, { data: {} });
+	const acceptResponse = await page.request.post(`/api/contact-requests/${contactRequest.id}/accept`, { data: {} });
 	expect(acceptResponse.status(), await acceptResponse.text()).toBe(200);
 
 	const requests = await apiGet<PaginatedResponse<{ id: string; status: string }>>(
 		page,
-		"/api/friend-requests?direction=incoming&page=1&pageSize=20",
+		`/api/contact-requests?agentUserId=${personalB.agentUserId}&direction=incoming&page=1&pageSize=20`,
 	);
 	expect(requests.data.find((candidate) => candidate.id === contactRequest.id)?.status).toBe("accepted");
 

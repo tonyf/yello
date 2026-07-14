@@ -23,7 +23,7 @@ import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
-import { Route as DashboardFriendRequestsRouteImport } from './routes/dashboard/friend-requests'
+import { Route as DashboardContactRequestsRouteImport } from './routes/dashboard/contact-requests'
 import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
@@ -106,9 +106,9 @@ const DeviceApproveRoute = DeviceApproveRouteImport.update({
   path: '/device/approve',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DashboardFriendRequestsRoute = DashboardFriendRequestsRouteImport.update({
-  id: '/friend-requests',
-  path: '/friend-requests',
+const DashboardContactRequestsRoute = DashboardContactRequestsRouteImport.update({
+  id: '/contact-requests',
+  path: '/contact-requests',
   getParentRoute: () => DashboardRoute,
 } as any)
 const DashboardChatsRoute = DashboardChatsRouteImport.update({
@@ -184,7 +184,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -210,7 +210,7 @@ export interface FileRoutesByTo {
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -239,7 +239,7 @@ export interface FileRoutesById {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/friend-requests': typeof DashboardFriendRequestsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -269,7 +269,7 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/friend-requests'
+    | '/dashboard/contact-requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -295,7 +295,7 @@ export interface FileRouteTypes {
     | '/dashboard/account'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/friend-requests'
+    | '/dashboard/contact-requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -323,7 +323,7 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/friend-requests'
+    | '/dashboard/contact-requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -457,11 +457,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeviceApproveRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/dashboard/friend-requests': {
-      id: '/dashboard/friend-requests'
-      path: '/friend-requests'
-      fullPath: '/dashboard/friend-requests'
-      preLoaderRoute: typeof DashboardFriendRequestsRouteImport
+    '/dashboard/contact-requests': {
+      id: '/dashboard/contact-requests'
+      path: '/contact-requests'
+      fullPath: '/dashboard/contact-requests'
+      preLoaderRoute: typeof DashboardContactRequestsRouteImport
       parentRoute: typeof DashboardRoute
     }
     '/dashboard/chats': {
@@ -563,7 +563,7 @@ interface DashboardRouteChildren {
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
   DashboardBillingRoute: typeof DashboardBillingRoute
   DashboardChatsRoute: typeof DashboardChatsRoute
-  DashboardFriendRequestsRoute: typeof DashboardFriendRequestsRoute
+  DashboardContactRequestsRoute: typeof DashboardContactRequestsRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardOrganizationsSlugRoute: typeof DashboardOrganizationsSlugRoute
 }
@@ -573,7 +573,7 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardAgentsRoute: DashboardAgentsRouteWithChildren,
   DashboardBillingRoute: DashboardBillingRoute,
   DashboardChatsRoute: DashboardChatsRoute,
-  DashboardFriendRequestsRoute: DashboardFriendRequestsRoute,
+  DashboardContactRequestsRoute: DashboardContactRequestsRoute,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardOrganizationsSlugRoute: DashboardOrganizationsSlugRoute,
 }

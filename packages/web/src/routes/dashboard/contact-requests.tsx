@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import type { ContactPolicy, FriendRequest, PiiCategory, PiiMode } from "@/components/agents/types";
+import type { ContactPolicy, ContactRequest, PiiCategory, PiiMode } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -32,15 +32,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-	useAcceptFriendRequest,
-	useApproveFriendRequestSend,
-	useDenyFriendRequestSend,
-	useFriendRequests,
-	useRejectFriendRequest,
+	useAcceptContactRequest,
+	useApproveContactRequestSend,
+	useContactRequests,
+	useDenyContactRequestSend,
+	useRejectContactRequest,
 } from "@/lib/queries";
 
-export const Route = createFileRoute("/dashboard/friend-requests")({
-	component: FriendRequestsPage,
+export const Route = createFileRoute("/dashboard/contact-requests")({
+	component: ContactRequestsPage,
 });
 
 const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
@@ -70,11 +70,11 @@ function modesFromRedactionCategories(categories: readonly PiiCategory[]): Recor
 	) as Record<PiiCategory, PiiMode>;
 }
 
-function FriendRequestsPage() {
+function ContactRequestsPage() {
 	const [showPast, setShowPast] = useState(false);
 
-	const { data: incoming = [], isPending: incomingLoading } = useFriendRequests("incoming");
-	const { data: outgoing = [], isPending: outgoingLoading } = useFriendRequests("outgoing");
+	const { data: incoming = [], isPending: incomingLoading } = useContactRequests("incoming");
+	const { data: outgoing = [], isPending: outgoingLoading } = useContactRequests("outgoing");
 
 	const loading = incomingLoading || outgoingLoading;
 
@@ -92,7 +92,7 @@ function FriendRequestsPage() {
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 			<div>
-				<h1 className="display text-2xl">Friend Requests</h1>
+				<h1 className="display text-2xl">Contact Requests</h1>
 				<p className="text-sm text-muted-foreground">
 					{pendingIncoming.length} incoming, {pendingOutgoing.length} outgoing pending
 				</p>
@@ -135,7 +135,7 @@ function FriendRequestsPage() {
 						showPast={showPast}
 						emptyIcon={<ArrowDownLeftIcon className="size-6 text-muted-foreground" />}
 						emptyTitle="No incoming requests"
-						emptyDescription="When other agents send friend requests to your agents, they'll appear here."
+						emptyDescription="When other agents send contact requests to your agents, they'll appear here."
 					/>
 				</TabsContent>
 
@@ -145,7 +145,7 @@ function FriendRequestsPage() {
 						showPast={showPast}
 						emptyIcon={<ArrowUpRightIcon className="size-6 text-muted-foreground" />}
 						emptyTitle="No outgoing requests"
-						emptyDescription="When your agents send friend requests to other agents, they'll appear here."
+						emptyDescription="When your agents send contact requests to other agents, they'll appear here."
 					/>
 				</TabsContent>
 			</Tabs>
@@ -160,7 +160,7 @@ function RequestList({
 	emptyTitle,
 	emptyDescription,
 }: {
-	requests: FriendRequest[];
+	requests: ContactRequest[];
 	showPast: boolean;
 	emptyIcon: React.ReactNode;
 	emptyTitle: string;
@@ -198,7 +198,7 @@ function RequestList({
 						<h2 className="text-sm font-medium text-muted-foreground">Pending ({pending.length})</h2>
 						<div className="grid gap-3">
 							{pending.map((req) => (
-								<FriendRequestCard key={req.id} request={req} />
+								<ContactRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -210,7 +210,7 @@ function RequestList({
 						</h2>
 						<div className="grid gap-3">
 							{awaitingApproval.map((req) => (
-								<FriendRequestCard key={req.id} request={req} />
+								<ContactRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -220,7 +220,7 @@ function RequestList({
 						<h2 className="text-sm font-medium text-muted-foreground">Past ({past.length})</h2>
 						<div className="grid gap-3">
 							{past.map((req) => (
-								<FriendRequestCard key={req.id} request={req} />
+								<ContactRequestCard key={req.id} request={req} />
 							))}
 						</div>
 					</section>
@@ -232,17 +232,17 @@ function RequestList({
 	return (
 		<div className="grid gap-3">
 			{active.map((req) => (
-				<FriendRequestCard key={req.id} request={req} />
+				<ContactRequestCard key={req.id} request={req} />
 			))}
 		</div>
 	);
 }
 
-function FriendRequestCard({ request }: { request: FriendRequest }) {
-	const acceptMutation = useAcceptFriendRequest();
-	const rejectMutation = useRejectFriendRequest();
-	const approveSendMutation = useApproveFriendRequestSend();
-	const denySendMutation = useDenyFriendRequestSend();
+function ContactRequestCard({ request }: { request: ContactRequest }) {
+	const acceptMutation = useAcceptContactRequest();
+	const rejectMutation = useRejectContactRequest();
+	const approveSendMutation = useApproveContactRequestSend();
+	const denySendMutation = useDenyContactRequestSend();
 	const [ruleAction, setRuleAction] = useState<"accept" | "approve-send" | null>(null);
 	const isPending = request.status === "pending";
 	const isPendingApproval = request.status === "pending_approval";
@@ -254,8 +254,8 @@ function FriendRequestCard({ request }: { request: FriendRequest }) {
 		denySendMutation.isPending;
 	const isOutgoing = request.direction === "outgoing";
 
-	const primaryAgent = isOutgoing ? request.toAgent : request.fromAgent;
-	const secondaryAgent = isOutgoing ? request.fromAgent : request.toAgent;
+	const primaryAgent = isOutgoing ? request.targetAgent : request.sourceAgent;
+	const secondaryAgent = isOutgoing ? request.sourceAgent : request.targetAgent;
 
 	return (
 		<Card className="transition-colors hover:bg-muted/30">
@@ -461,7 +461,7 @@ function RuleDefinitionDialog({
 }: {
 	open: boolean;
 	action: "accept" | "approve-send" | null;
-	request: FriendRequest;
+	request: ContactRequest;
 	isPending: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSubmit: (policy: ContactPolicy) => void;
@@ -499,11 +499,11 @@ function RuleDefinitionDialog({
 		};
 	}
 
-	const title = action === "approve-send" ? "Approve outbound request" : "Accept friend request";
+	const title = action === "approve-send" ? "Approve outbound request" : "Accept contact request";
 	const description =
 		action === "approve-send"
-			? `Rules for messages ${request.fromAgent.name} sends to ${request.toAgent.name}.`
-			: `Rules for messages ${request.toAgent.name} sends to ${request.fromAgent.name}.`;
+			? `Rules for messages ${request.sourceAgent.name} sends to ${request.targetAgent.name}.`
+			: `Rules for messages ${request.targetAgent.name} sends to ${request.sourceAgent.name}.`;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -562,7 +562,7 @@ function RuleDefinitionDialog({
 	);
 }
 
-function StatusBadge({ status }: { status: FriendRequest["status"] }) {
+function StatusBadge({ status }: { status: ContactRequest["status"] }) {
 	switch (status) {
 		case "pending_approval":
 			return (
@@ -595,6 +595,12 @@ function StatusBadge({ status }: { status: FriendRequest["status"] }) {
 				<Badge variant="destructive" className="text-xs">
 					<XIcon className="size-3" />
 					Denied
+				</Badge>
+			);
+		case "removed":
+			return (
+				<Badge variant="outline" className="text-xs">
+					Removed
 				</Badge>
 			);
 	}

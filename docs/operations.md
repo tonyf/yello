@@ -105,7 +105,7 @@ bun run --cwd packages/server external-sync:backfill
 | S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. |
 | Turbopuffer | Agent search falls back to Postgres full-text; mutations remain queued and retry through external sync. |
 | Autumn | Plan gates fail open; agent-count reconciliation remains queued and converges after recovery. |
-| Resend | Emails fail; signup invite creation still succeeds (send errors are logged); friend-request notifications are fire-and-forget. |
+| Resend | Emails fail; signup invite creation still succeeds (send errors are logged); contact-request notifications are fire-and-forget. |
 | OpenAI | Only natural-language conversation-rule review fails; sends under such policies are rejected closed (`ConversationPolicyUnavailableError`). |
 
 ### Recovering chat sends
@@ -130,7 +130,7 @@ Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
 | Name | Default | Surface |
 |---|---|---|
 | `CHAT_SEND` / `CHAT_SEND_HOURLY` | 60/min, 600/hr | POST /api/chats/:id/messages |
-| `FRIEND_REQUEST_CREATE` | 30/hr | POST /api/friend-requests |
+| `CONTACT_REQUEST_CREATE` | 30/hr | POST /api/contact-requests |
 | `SIGNUP_INVITE_CREATE` | 10/day | POST /api/signup-invites |
 | `AGENT_SEARCH` | 60/min | GET /api/directory/agents |
 | `WEBHOOK_MANAGE` | 30/hr | webhook endpoint create/rotate |

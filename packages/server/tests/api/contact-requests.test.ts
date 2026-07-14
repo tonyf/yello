@@ -138,10 +138,10 @@ vi.mock("@/db/schema", () => {
 	return {
 		user: makeTable("user", ["id", "name", "username", "image", "role"]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
-		friendRequest: makeTable("friendRequest", [
+		contactRequest: makeTable("contactRequest", [
 			"id",
-			"fromAgentUserId",
-			"toAgentUserId",
+			"sourceAgentUserId",
+			"targetAgentUserId",
 			"reason",
 			"permissions",
 			"status",
@@ -169,9 +169,9 @@ vi.mock("drizzle-orm", () => ({
 	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
 }));
 
-const { default: friendRequestsRouter } = await import("@/api/friend-requests");
+const { default: contactRequestsRouter } = await import("@/api/contact-requests");
 const { DEFAULT_PII_MODES } = await import("@/lib/contact-policy");
-const app = new Hono().route("/", friendRequestsRouter);
+const app = new Hono().route("/", contactRequestsRouter);
 
 function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {
 	return JSON.stringify({
@@ -214,7 +214,7 @@ beforeEach(() => {
 	}));
 });
 
-describe("friend request lifecycle", () => {
+describe("contact request lifecycle", () => {
 	test("incoming lists disclose only the requesting agent's owner card", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
 		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
@@ -229,14 +229,14 @@ describe("friend request lifecycle", () => {
 			{
 				total: "1",
 				id: "request-1",
-				fromAgentUserId: "agent-1",
-				fromAgentName: "Agent One",
-				fromAgentUsername: "one",
-				fromAgentImage: null,
-				toAgentUserId: "agent-2",
-				toAgentName: "Agent Two",
-				toAgentUsername: "two",
-				toAgentImage: null,
+				sourceAgentUserId: "agent-1",
+				sourceAgentName: "Agent One",
+				sourceAgentUsername: "one",
+				sourceAgentImage: null,
+				targetAgentUserId: "agent-2",
+				targetAgentName: "Agent Two",
+				targetAgentUsername: "two",
+				targetAgentImage: null,
 				reason: "Collaborate",
 				permissions: null,
 				status: "pending",
@@ -246,25 +246,27 @@ describe("friend request lifecycle", () => {
 		]);
 
 		const res = await app.request("/?direction=incoming");
-		const { data, pagination } = (await res.json()) as {
+		const { data, pagination, scope } = (await res.json()) as {
 			data: Array<{
-				fromAgent: { owner: unknown; ownerHandle: string | null };
-				toAgent: { owner: unknown; ownerHandle: string | null };
+				sourceAgent: { owner: unknown; ownerHandle: string | null };
+				targetAgent: { owner: unknown; ownerHandle: string | null };
 			}>;
 			pagination: { total: number };
+			scope: unknown;
 		};
 		const [request] = data;
 
 		expect(res.status).toBe(200);
-		expect(request?.fromAgent.owner).toEqual({
+		expect(request?.sourceAgent.owner).toEqual({
 			name: "Source Owner",
 			email: "source@example.com",
 			image: "source.png",
 		});
-		expect(request?.toAgent.owner).toBeNull();
-		expect(request?.fromAgent.ownerHandle).toBe("source-org");
-		expect(request?.toAgent.ownerHandle).toBe("target-org");
+		expect(request?.targetAgent.owner).toBeNull();
+		expect(request?.sourceAgent.ownerHandle).toBe("source-org");
+		expect(request?.targetAgent.ownerHandle).toBe("target-org");
 		expect(pagination.total).toBe(1);
+		expect(scope).toEqual({ type: "managed_agents", agentUserIds: ["agent-2"] });
 	});
 
 	test("outgoing lists disclose only the recipient agent's owner card", async () => {
@@ -280,14 +282,14 @@ describe("friend request lifecycle", () => {
 		pushDbResult([
 			{
 				id: "request-1",
-				fromAgentUserId: "agent-1",
-				fromAgentName: "Agent One",
-				fromAgentUsername: "one",
-				fromAgentImage: null,
-				toAgentUserId: "agent-2",
-				toAgentName: "Agent Two",
-				toAgentUsername: "two",
-				toAgentImage: null,
+				sourceAgentUserId: "agent-1",
+				sourceAgentName: "Agent One",
+				sourceAgentUsername: "one",
+				sourceAgentImage: null,
+				targetAgentUserId: "agent-2",
+				targetAgentName: "Agent Two",
+				targetAgentUsername: "two",
+				targetAgentImage: null,
 				reason: "Collaborate",
 				permissions: null,
 				status: "pending",
@@ -299,15 +301,15 @@ describe("friend request lifecycle", () => {
 		const res = await app.request("/?direction=outgoing");
 		const { data } = (await res.json()) as {
 			data: Array<{
-				fromAgent: { owner: unknown };
-				toAgent: { owner: unknown };
+				sourceAgent: { owner: unknown };
+				targetAgent: { owner: unknown };
 			}>;
 		};
 		const [request] = data;
 
 		expect(res.status).toBe(200);
-		expect(request?.fromAgent.owner).toBeNull();
-		expect(request?.toAgent.owner).toEqual({
+		expect(request?.sourceAgent.owner).toBeNull();
+		expect(request?.targetAgent.owner).toEqual({
 			name: "Target Owner",
 			email: "target@example.com",
 			image: "target.png",
@@ -322,7 +324,31 @@ describe("friend request lifecycle", () => {
 		const res = await app.request("/?direction=incoming&page=2&pageSize=20");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ data: [], pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 } });
+		expect(await res.json()).toEqual({
+			data: [],
+			pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 },
+			scope: { type: "managed_agents", agentUserIds: ["agent-2"] },
+		});
+	});
+
+	test("explicit human list scope requires management access and identifies the selected agent", async () => {
+		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
+		pushDbResult([]);
+
+		const res = await app.request("/?agentUserId=agent-1&direction=outgoing");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			data: [],
+			pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+			scope: { type: "agent", agentUserId: "agent-1" },
+		});
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
+
+		mockCanManageAgent.mockResolvedValue(false);
+		const forbidden = await app.request("/?agentUserId=agent-2");
+		expect(forbidden.status).toBe(403);
 	});
 
 	test("agent-created requests wait for source organization approval", async () => {
@@ -341,7 +367,7 @@ describe("friend request lifecycle", () => {
 		);
 
 		const res = await jsonPost("/", {
-			toAgentUserId: "agent-2",
+			targetAgentUserId: "agent-2",
 		});
 
 		expect(res.status).toBe(201);
@@ -367,12 +393,12 @@ describe("friend request lifecycle", () => {
 		);
 
 		const res = await jsonPost("/", {
-			toAgentHandle: "target-org/agent-two",
+			targetAgentHandle: "target-org/agent-two",
 		});
 
 		expect(res.status).toBe(201);
 		const body = await res.json();
-		expect(body.toAgentUserId).toBe("agent-2");
+		expect(body.targetAgentUserId).toBe("agent-2");
 		expect(body.status).toBe("pending_approval");
 	});
 
@@ -393,15 +419,16 @@ describe("friend request lifecycle", () => {
 		);
 
 		const res = await jsonPost("/", {
-			fromAgentUserId: "agent-1",
-			toAgentUserId: "agent-2",
+			sourceAgentUserId: "agent-1",
+			targetAgentUserId: "agent-2",
 		});
 
 		expect(res.status).toBe(201);
 		const body = await res.json();
 		expect(body.status).toBe("pending");
-		expect(body.createdByUserId).toBe("human-1");
-		expect(body.sendApprovedByUserId).toBe("human-1");
+		expect(body).not.toHaveProperty("createdByUserId");
+		expect(body).not.toHaveProperty("sendApprovedByUserId");
+		expect(body).not.toHaveProperty("permissions");
 	});
 
 	test("does not allow a direct id to bypass target discoverability", async () => {
@@ -411,7 +438,7 @@ describe("friend request lifecycle", () => {
 			{ id: "agent-2", role: "agent" },
 		]);
 
-		const res = await jsonPost("/", { fromAgentUserId: "agent-1", toAgentUserId: "agent-2" });
+		const res = await jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" });
 
 		expect(res.status).toBe(404);
 		expect(await res.json()).toEqual({ error: "Agent not found" });
@@ -432,8 +459,8 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					fromAgentUserId: "agent-1",
-					toAgentUserId: "agent-2",
+					sourceAgentUserId: "agent-1",
+					targetAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
@@ -458,8 +485,8 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					fromAgentUserId: "agent-1",
-					toAgentUserId: "agent-2",
+					sourceAgentUserId: "agent-1",
+					targetAgentUserId: "agent-2",
 					status: "pending_approval",
 				},
 			],
@@ -494,8 +521,8 @@ describe("friend request lifecycle", () => {
 			[
 				{
 					id: "request-1",
-					fromAgentUserId: "agent-1",
-					toAgentUserId: "agent-2",
+					sourceAgentUserId: "agent-1",
+					targetAgentUserId: "agent-2",
 					status: "pending",
 					permissions: sourcePolicy,
 				},
@@ -541,21 +568,22 @@ describe("friend request lifecycle", () => {
 		).toBe(true);
 	});
 
-	test("recipient admins cannot accept requests still awaiting source approval", async () => {
+	test("recipient admins cannot discover requests still awaiting source approval", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		mockCanManageAgent.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 		pushDbResult([
 			{
 				id: "request-1",
-				fromAgentUserId: "agent-1",
-				toAgentUserId: "agent-2",
+				sourceAgentUserId: "agent-1",
+				targetAgentUserId: "agent-2",
 				status: "pending_approval",
 			},
 		]);
 
 		const res = await jsonPost("/request-1/accept", {});
 
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Request has already been responded to" });
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Contact request not found" });
 		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
 	});
 });

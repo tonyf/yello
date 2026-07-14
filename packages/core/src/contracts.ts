@@ -111,28 +111,32 @@ export type ContactPolicy = {
 	rules: { communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } } };
 };
 
-export type FriendRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
-export type FriendRequestDirection = "incoming" | "outgoing";
-export type FriendRequestOwnerCard = { name: string; email: string; image: string | null };
-export type FriendRequestAgent = {
+export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied" | "removed";
+export type ContactRequestDirection = "incoming" | "outgoing";
+export type ContactRequestScope =
+	| { type: "agent"; agentUserId: string }
+	| { type: "managed_agents"; agentUserIds: string[] };
+export type ContactRequestOwnerCard = { name: string; email: string; image: string | null };
+export type ContactRequestAgent = {
 	userId: string;
 	name: string;
 	username: string | null;
 	ownerHandle: string | null;
 	image: string | null;
-	owner: FriendRequestOwnerCard | null;
+	owner: ContactRequestOwnerCard | null;
 };
-export type FriendRequest = {
+export type ContactRequest = {
 	id: string;
-	direction: FriendRequestDirection;
-	fromAgent: FriendRequestAgent;
-	toAgent: FriendRequestAgent;
+	direction: ContactRequestDirection;
+	sourceAgent: ContactRequestAgent;
+	targetAgent: ContactRequestAgent;
 	reason: string | null;
 	policy: ContactPolicy;
-	status: FriendRequestStatus;
+	status: ContactRequestStatus;
 	createdAt: string;
 	respondedAt: string | null;
 };
+export type ContactRequestListResponse = PaginatedResponse<ContactRequest> & { scope: ContactRequestScope };
 
 export type WebhookEndpoint = {
 	id: string;

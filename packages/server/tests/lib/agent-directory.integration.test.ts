@@ -12,7 +12,7 @@ const { db, pglite } = await testDbPromise;
 const schema = await import("@/db/schema");
 const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@/lib/search");
 const { hydrateDirectoryRows, toDirectoryAgents } = await import("@/lib/search/source");
-const { makeAgent, makeContactEdge, makeFriendRequest, makeMember, makeOrg, makePersonalAgent, makeUser } =
+const { makeAgent, makeContactEdge, makeContactRequest, makeMember, makeOrg, makePersonalAgent, makeUser } =
 	await import("../helpers/test-db");
 
 type Fixture = Awaited<ReturnType<typeof setupFixture>>;
@@ -92,9 +92,9 @@ async function setupFixture() {
 		name: "Outgoing Approval",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: source.user.id,
-		toAgentUserId: outgoingApproval.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: source.user.id,
+		targetAgentUserId: outgoingApproval.user.id,
 		status: "pending_approval",
 	});
 	const outgoingPending = await makePersonalAgent(db, externalOwner.id, {
@@ -103,9 +103,9 @@ async function setupFixture() {
 		name: "Outgoing Pending",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: source.user.id,
-		toAgentUserId: outgoingPending.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: source.user.id,
+		targetAgentUserId: outgoingPending.user.id,
 		status: "pending",
 	});
 	const incomingPending = await makePersonalAgent(db, externalOwner.id, {
@@ -114,9 +114,9 @@ async function setupFixture() {
 		name: "Incoming Pending",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: incomingPending.user.id,
-		toAgentUserId: source.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: incomingPending.user.id,
+		targetAgentUserId: source.user.id,
 		status: "pending",
 	});
 	const hiddenApproval = await makePersonalAgent(db, externalOwner.id, {
@@ -125,9 +125,9 @@ async function setupFixture() {
 		name: "Hidden Approval",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: hiddenApproval.user.id,
-		toAgentUserId: source.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: hiddenApproval.user.id,
+		targetAgentUserId: source.user.id,
 		status: "pending_approval",
 	});
 	const rejected = await makePersonalAgent(db, externalOwner.id, {
@@ -136,9 +136,9 @@ async function setupFixture() {
 		name: "Rejected Target",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: source.user.id,
-		toAgentUserId: rejected.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: source.user.id,
+		targetAgentUserId: rejected.user.id,
 		status: "rejected",
 	});
 	const denied = await makePersonalAgent(db, externalOwner.id, {
@@ -147,9 +147,9 @@ async function setupFixture() {
 		name: "Denied Target",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: source.user.id,
-		toAgentUserId: denied.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: source.user.id,
+		targetAgentUserId: denied.user.id,
 		status: "denied",
 	});
 	const removed = await makePersonalAgent(db, externalOwner.id, {
@@ -158,9 +158,9 @@ async function setupFixture() {
 		name: "Removed Target",
 		isPublic: true,
 	});
-	await makeFriendRequest(db, {
-		fromAgentUserId: source.user.id,
-		toAgentUserId: removed.user.id,
+	await makeContactRequest(db, {
+		sourceAgentUserId: source.user.id,
+		targetAgentUserId: removed.user.id,
 		status: "removed",
 	});
 

@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
 import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { ACTIVE_REQUEST_STATUSES, printRequestSummary } from "./format.js";
@@ -34,7 +34,7 @@ const listCommand = defineCommand({
 						? (["outgoing"] as const)
 						: (["incoming", "outgoing"] as const);
 			const requests = (
-				await Promise.all(directions.map((direction) => runtime.api.listFriendRequests(direction)))
+				await Promise.all(directions.map((direction) => runtime.api.listContactRequests({ direction })))
 			).flat();
 			const visible = flags.all
 				? requests
@@ -47,7 +47,7 @@ const listCommand = defineCommand({
 						{
 							directions: [...directions],
 							includeClosed: flags.all,
-							requests: visible.map(projectFriendRequest),
+							requests: visible.map(projectContactRequest),
 						},
 						runtimeMeta(runtime),
 					),

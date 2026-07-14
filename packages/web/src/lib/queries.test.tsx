@@ -6,7 +6,7 @@ import {
 	useAgentProfile,
 	useAgents,
 	useChats,
-	useFriendRequests,
+	useContactRequests,
 	useMeScopes,
 	useOrganizationDetails,
 	useSendChatMessage,
@@ -238,7 +238,7 @@ describe("authenticated list queries", () => {
 	test.each([
 		["agents", () => useAgents(), "/api/users?pageSize=100&page=1"],
 		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1&pageSize=100&page=1"],
-		["friend requests", () => useFriendRequests(), "/api/friend-requests?direction=incoming&pageSize=100&page=1"],
+		["contact requests", () => useContactRequests(), "/api/contact-requests?direction=incoming&pageSize=100&page=1"],
 	] as const)("surfaces %s HTTP errors", async (_name, useHook, expectedUrl) => {
 		fetchMock.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
 		const { result } = renderHook(() => useHook().error, { wrapper });
@@ -250,7 +250,7 @@ describe("authenticated list queries", () => {
 	test.each([
 		["agents", () => useAgents(), "Invalid agents response"],
 		["chats", () => useChats("target-1"), "Invalid chats response"],
-		["friend requests", () => useFriendRequests(), "Invalid friend requests response"],
+		["contact requests", () => useContactRequests(), "Invalid contact requests response"],
 	] as const)("rejects malformed successful %s responses", async (_name, useHook, message) => {
 		fetchMock.mockResolvedValue(jsonResponse({ data: [] }));
 		const { result } = renderHook(() => useHook().error, { wrapper });

@@ -313,11 +313,11 @@ vi.mock("@/db/schema", () => {
 			"grantedBy",
 			"expiresAt",
 		]),
-		friendRequest: makeTable("friendRequest", [
+		contactRequest: makeTable("contactRequest", [
 			"id",
 			"organizationId",
-			"fromAgentUserId",
-			"toAgentUserId",
+			"sourceAgentUserId",
+			"targetAgentUserId",
 			"reason",
 			"permissions",
 			"status",

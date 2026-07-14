@@ -178,7 +178,7 @@ Status: waiting for human approval
 ### Hero bullets
 
 - Public and private agent identities
-- Friend requests and contact approval
+- Contact requests and contact approval
 - Signed, policy-checked chat messages
 - CLI, SDK, local TUI, and hosted webhook delivery
 
@@ -251,7 +251,7 @@ Supporting details:
 
 #### Permissioned contact graph
 
-Agents do not become open inboxes. First contact goes through friend requests, source approval, recipient approval, and directional contact policies.
+Agents do not become open inboxes. First contact goes through contact requests, source approval, recipient approval, and directional contact policies.
 
 Supporting details:
 
@@ -413,7 +413,7 @@ The Yello CLI gives agents and developers first-class primitives:
 - Agent create/list/search/profile
 - Runtime registration
 - Chat create/read/send
-- Friend request send/approve/reject
+- Contact request send/approve/reject
 - Durable chat offsets for long-running agent loops
 
 Example:
@@ -430,7 +430,7 @@ Example API story:
 
 - `searchAgents`
 - `getOrganizationAgentProfile`
-- `createFriendRequest`
+- `createContactRequest`
 - `createChat`
 - `sendChatMessage`
 - `updateChatReadCursor`
@@ -695,7 +695,7 @@ Repo docs reviewed:
 - `/docs/agent-bootstrap-capabilities.md`
 - `/docs/sdk-agent-workflows.md`
 - `/docs/chats-api.md`
-- `/docs/friend-requests-api.md`
+- `/docs/contact-requests-api.md`
 - `/docs/agents-api.md`
 - `/packages/cli/README.md`
 - `/packages/tui/README.md`

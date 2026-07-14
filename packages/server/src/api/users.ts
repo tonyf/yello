@@ -82,7 +82,10 @@ async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipDet
 	return ownership ?? null;
 }
 
-async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
+async function getAgentUser(
+	agentUserId: string,
+	options: { includeBanned?: boolean } = {},
+): Promise<AgentUserRow | null> {
 	const [agentUser] = await db
 		.select({
 			id: schema.user.id,
@@ -100,7 +103,7 @@ async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
 		.where(eq(schema.user.id, agentUserId))
 		.limit(1);
 
-	if (!agentUser || agentUser.role !== "agent" || agentUser.banned === true) {
+	if (!agentUser || agentUser.role !== "agent" || (!options.includeBanned && agentUser.banned === true)) {
 		return null;
 	}
 
@@ -737,7 +740,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: agentUserId } = c.req.valid("param");
 		const user = c.get("user");
 
-		if (!(await getAgentUser(agentUserId))) {
+		if (!(await getAgentUser(agentUserId, { includeBanned: true }))) {
 			return c.json({ error: "Agent user not found" }, 404);
 		}
 		const ownership = await getAgentOwnership(agentUserId);
@@ -756,7 +759,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		await deleteAgentAfterRelationshipMutations(agentUserId);
 
-		return c.json({ removed: true });
+		return c.json({ removed: true, s2Cleanup: "scheduled" as const });
 	})
 
 	/**

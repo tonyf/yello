@@ -1545,10 +1545,42 @@ describe("DELETE /:id", () => {
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.removed).toBe(true);
+		expect(body).toEqual({ removed: true, s2Cleanup: "scheduled" });
 		expect(mockDeleteAgentAfterRelationshipMutations).toHaveBeenCalledWith("agent-u-1");
 		expect(mockRemovePublicAgentSearchDocument).not.toHaveBeenCalled();
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
+	});
+
+	test("owners can delete a banned agent without making it discoverable again", async () => {
+		pushDbResult([
+			{
+				...agentUser,
+				id: "agent-u-1",
+				username: "bot-a",
+				agentAuthId: "auth-1",
+				isPublic: false,
+				banned: true,
+				image: null,
+				createdAt: new Date(),
+				role: "agent",
+			},
+		]);
+		pushDbResult([
+			{
+				agentUserId: "agent-u-1",
+				ownerType: "organization",
+				ownerUserId: null,
+				ownerOrgId: "org-1",
+				teamId: null,
+				createdAt: new Date(),
+			},
+		]);
+		pushDbResult([]);
+
+		const res = await app.request("/agent-u-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ removed: true, s2Cleanup: "scheduled" });
 	});
 
 	test("agent cannot remove agents", async () => {
@@ -1581,6 +1613,37 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(403);
 		const body = await res.json();
 		expect(body.error).toMatch(/only the agent's owner can remove it/i);
+	});
+
+	test("unrelated human managers cannot remove another owner's agent", async () => {
+		mockCanManageAgent.mockResolvedValueOnce(false);
+		pushDbResult([
+			{
+				...agentUser,
+				id: "agent-u-1",
+				username: "bot-a",
+				agentAuthId: "auth-1",
+				isPublic: true,
+				image: null,
+				createdAt: new Date(),
+				role: "agent",
+			},
+		]);
+		pushDbResult([
+			{
+				agentUserId: "agent-u-1",
+				ownerType: "organization",
+				ownerUserId: null,
+				ownerOrgId: "org-1",
+				teamId: null,
+				createdAt: new Date(),
+			},
+		]);
+
+		const res = await app.request("/agent-u-1", { method: "DELETE" });
+
+		expect(res.status).toBe(403);
+		expect((await res.json()).error).toMatch(/only the agent's owner can remove it/i);
 	});
 
 	test("returns 404 when agent member not found", async () => {

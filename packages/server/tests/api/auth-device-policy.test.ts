@@ -8,6 +8,8 @@ const {
 	mockCanAssignOrganizationRoles,
 	mockCanCancelInvitation,
 	mockCanCreateOrResendInvitation,
+	mockIsManagedAgentUser,
+	mockIsYelloLifecycleProtectedUser,
 	mockRequireOrgAdmin,
 } = vi.hoisted(() => ({
 	mockAuthHandler: vi.fn(
@@ -20,6 +22,8 @@ const {
 	mockCanAssignOrganizationRoles: vi.fn(),
 	mockCanCancelInvitation: vi.fn(),
 	mockCanCreateOrResendInvitation: vi.fn(),
+	mockIsManagedAgentUser: vi.fn(),
+	mockIsYelloLifecycleProtectedUser: vi.fn(),
 	mockRequireOrgAdmin: vi.fn(),
 }));
 
@@ -31,6 +35,10 @@ vi.mock("@/lib/authorization", () => ({
 	canCancelInvitation: (...args: unknown[]) => mockCanCancelInvitation(...args),
 	canCreateOrResendInvitation: (...args: unknown[]) => mockCanCreateOrResendInvitation(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
+}));
+vi.mock("@/lib/agent-ownership", () => ({
+	isManagedAgentUser: (...args: unknown[]) => mockIsManagedAgentUser(...args),
+	isYelloLifecycleProtectedUser: (...args: unknown[]) => mockIsYelloLifecycleProtectedUser(...args),
 }));
 vi.mock("dotenv/config", () => ({}));
 
@@ -63,6 +71,10 @@ beforeEach(() => {
 	mockCanCancelInvitation.mockResolvedValue(true);
 	mockCanCreateOrResendInvitation.mockReset();
 	mockCanCreateOrResendInvitation.mockResolvedValue(true);
+	mockIsManagedAgentUser.mockReset();
+	mockIsManagedAgentUser.mockResolvedValue(false);
+	mockIsYelloLifecycleProtectedUser.mockReset();
+	mockIsYelloLifecycleProtectedUser.mockResolvedValue(false);
 	mockRequireOrgAdmin.mockReset();
 	mockAuthHandler.mockResolvedValue(
 		new Response(JSON.stringify({ forwarded: true }), {
@@ -73,6 +85,58 @@ beforeEach(() => {
 });
 
 describe("Better Auth device policy", () => {
+	test.each([
+		["managed agent", "agent-1"],
+		["personal agent owner", "owner-1"],
+	] as const)("rejects generic admin deletion of a %s before Better Auth", async (_label, userId) => {
+		mockIsYelloLifecycleProtectedUser.mockResolvedValue(true);
+		const res = await appFor({ user: human, session, agentSession: null }).request(authPath("/admin/remove-user"), {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId }),
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockIsYelloLifecycleProtectedUser).toHaveBeenCalledWith(userId);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["/admin/set-role", { userId: "agent-1", role: "user" }],
+		["/admin/update-user", { userId: "agent-1", data: { role: "user", name: "Changed" } }],
+	] as const)("rejects managed-agent role mutation through %s", async (path, body) => {
+		mockIsManagedAgentUser.mockResolvedValue(true);
+		const res = await appFor({ user: human, session, agentSession: null }).request(authPath(path), {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+
+		expect(res.status).toBe(403);
+		expect(mockIsManagedAgentUser).toHaveBeenCalledWith("agent-1");
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("preserves safe Better Auth admin operations for ordinary humans", async () => {
+		const app = appFor({ user: human, session, agentSession: null });
+		for (const [path, body] of [
+			["/admin/remove-user", { userId: "ordinary-human" }],
+			["/admin/set-role", { userId: "ordinary-human", role: "admin" }],
+			["/admin/update-user", { userId: "ordinary-human", data: { role: "admin" } }],
+		] as const) {
+			expect(
+				(
+					await app.request(authPath(path), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(body),
+					})
+				).status,
+			).toBe(200);
+		}
+		expect(mockAuthHandler).toHaveBeenCalledTimes(3);
+	});
+
 	test.each([
 		"/device",
 		"/device/approve",

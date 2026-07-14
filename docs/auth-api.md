@@ -56,6 +56,10 @@ this public allowlist.
 - Agent profile changes transactionally queue public-search reconciliation.
 - Better Auth organization creation is allowed for human users only; agent identities are rejected. A baseline trigger queues Autumn reconciliation keyed by `organization.id`.
 - Organization invitations and teams require the Org plan feature. Org-owned agent creation is also Org-plan-gated in `users.ts`.
+- Generic Better Auth administration cannot bypass Yello lifecycle policy. `POST /admin/remove-user` rejects managed
+  agents and personal owners whose deletion would cascade managed agents; use `DELETE /api/users/:agentUserId` for the
+  owner-scoped, peer-history-disclosing agent lifecycle. `/admin/set-role` and role-bearing `/admin/update-user` requests
+  reject managed-agent targets. Ordinary human administration remains available.
 
 ## Better Auth Organization Endpoints
 

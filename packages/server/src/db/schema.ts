@@ -46,7 +46,7 @@ export const externalSyncJob = pgTable(
 	"external_sync_job",
 	{
 		id: text("id").primaryKey(),
-		kind: text("kind").$type<"agent_search" | "agent_billing">().notNull(),
+		kind: text("kind").$type<"agent_search" | "agent_billing" | "s2_chat_stream_delete">().notNull(),
 		subjectId: text("subject_id").notNull(),
 		version: integer("version").default(1).notNull(),
 		status: text("status").$type<"pending" | "processing" | "succeeded" | "dead">().default("pending").notNull(),
@@ -63,7 +63,10 @@ export const externalSyncJob = pgTable(
 	(table) => [
 		uniqueIndex("externalSyncJob_kind_subject_uidx").on(table.kind, table.subjectId),
 		index("externalSyncJob_due_idx").on(table.status, table.availableAt, table.claimExpiresAt),
-		check("externalSyncJob_kind_check", sql`${table.kind} IN ('agent_search', 'agent_billing')`),
+		check(
+			"externalSyncJob_kind_check",
+			sql`${table.kind} IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')`,
+		),
 		check("externalSyncJob_status_check", sql`${table.status} IN ('pending', 'processing', 'succeeded', 'dead')`),
 		check("externalSyncJob_version_check", sql`${table.version} > 0`),
 		check("externalSyncJob_attempt_count_check", sql`${table.attemptCount} >= 0`),

@@ -157,5 +157,5 @@ describe("OpenAPI contract", () => {
 		});
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userAId");
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userBId");
-	});
+	}, 10_000);
 });

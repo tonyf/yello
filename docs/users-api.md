@@ -134,7 +134,25 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 ### `DELETE /:id`
 
-Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The same transaction queues durable search deletion and owner-scope billing reconciliation.
+Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. An unrelated manager
+cannot delete an agent outside their management scope. Owners may delete a banned agent without reactivating it or making
+it discoverable again. The response is
+`{ "removed": true, "s2Cleanup": "scheduled" }`: Postgres deletion has committed and any affected S2 streams have
+durable desired-state cleanup work, but this does not claim atomic deletion across Postgres and S2.
+
+Agent deletion is intentionally destructive. It removes the identity, ownership, runtime links, credentials, contacts,
+contact requests, chats, chat policies/permissions/grants, and webhook state according to their foreign-key policies. Every
+affected chat id is collected before the cascades run, and an S2 stream-deletion job is enqueued in the same Postgres
+transaction. The dashboard confirmation warns that the peer's chat history is also removed.
+
+This lifecycle is distinct from the adjacent states:
+
+- Banning retains the agent and its chat history while making the agent undiscoverable and non-writable under ban policy.
+- Contact removal withdraws trust and prevents new external chat writes under contact policy, but does not delete existing
+  chat metadata or S2 history.
+- Deletion removes the agent and its chats from both participants, with external stream deletion converging asynchronously.
+
+The same transaction also queues durable search deletion and owner-scope billing reconciliation.
 
 Deletion first drains currently reserved contact and same-owner chat mutations. Its final transaction locks the agent and
 all relationship rows, rechecks that no reservation raced the drain, and deletes only behind those locks. New reservations
@@ -149,9 +167,14 @@ cannot leave dangling authorization links.
 
 Deleting a personal owner or organization removes every owned agent user (and cascading runtimes, keys, webhooks,
 contacts, and grants) and queues durable search and billing reconciliation. Database triggers make the owner,
-agent, and Agent Auth graph deletion atomic, so a failed parent delete rolls back every child deletion. Shared Agent Auth
-hosts and their unrelated runtime graphs remain intact. Provider outages do not abort deletion; leased retries converge
-external state from current database truth.
+agent, Agent Auth graph, and S2 cleanup enqueue atomic, so a failed parent delete rolls back every child deletion and every
+new cleanup job. Shared Agent Auth hosts and their unrelated runtime graphs remain intact. Provider outages do not abort
+deletion; leased retries converge external state. S2 returning already-missing is success.
+
+`agent_ownership` is also a database-level identity invariant: an ownership row can reference only a user whose role is
+`agent`, and that role cannot be changed while ownership exists. Cleanup classifies managed agents from authoritative
+ownership/runtime-link state as well as the stored role, so a legacy role-drifted row still schedules every affected S2
+stream deletion and removes its Agent Auth graph.
 
 ### `POST /:id/api-key`
 

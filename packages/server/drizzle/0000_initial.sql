@@ -488,7 +488,7 @@ CREATE TABLE "external_sync_job" (
 	"completed_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	CONSTRAINT "externalSyncJob_kind_check" CHECK ("external_sync_job"."kind" IN ('agent_search', 'agent_billing')),
+	CONSTRAINT "externalSyncJob_kind_check" CHECK ("external_sync_job"."kind" IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')),
 	CONSTRAINT "externalSyncJob_status_check" CHECK ("external_sync_job"."status" IN ('pending', 'processing', 'succeeded', 'dead')),
 	CONSTRAINT "externalSyncJob_version_check" CHECK ("external_sync_job"."version" > 0),
 	CONSTRAINT "externalSyncJob_attempt_count_check" CHECK ("external_sync_job"."attempt_count" >= 0),
@@ -651,10 +651,44 @@ CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" USING
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "externalSyncJob_kind_subject_uidx" ON "external_sync_job" USING btree ("kind","subject_id");--> statement-breakpoint
 CREATE INDEX "externalSyncJob_due_idx" ON "external_sync_job" USING btree ("status","available_at","claim_expires_at");--> statement-breakpoint
--- Yello's Agent Auth lifecycle bridge is intentionally custom baseline SQL and is
--- covered by the PGlite migration suite rather than the Drizzle snapshot. The
--- trigger name sorts before the owner-deletion trigger so recursive agent deletes
--- clean up their authorization graphs before runtime-link cascades remove the IDs.
+-- Yello's managed-agent invariants and Agent Auth lifecycle bridge are intentionally
+-- custom baseline SQL and are covered by the PGlite migration suite rather than the
+-- Drizzle snapshot.
+CREATE OR REPLACE FUNCTION "yello_require_managed_agent_role"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF NEW."role" IS DISTINCT FROM 'agent' AND EXISTS (
+		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = NEW."id"
+	) THEN
+		RAISE EXCEPTION 'managed agent role must remain agent' USING ERRCODE = '23514';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_require_managed_agent_role"
+BEFORE UPDATE OF "role" ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_require_managed_agent_role"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_require_agent_role_for_ownership"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF EXISTS (
+		SELECT 1 FROM "user" u
+		WHERE u."id" = NEW."agent_user_id" AND u."role" IS DISTINCT FROM 'agent'
+	) THEN
+		RAISE EXCEPTION 'agent ownership requires an agent-role user' USING ERRCODE = '23514';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_require_agent_role_for_ownership"
+BEFORE INSERT OR UPDATE ON "agent_ownership"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_require_agent_role_for_ownership"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_delete_agent_runtime_graph"()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -663,7 +697,11 @@ DECLARE
 	candidate_auth_agent_ids text[];
 	candidate_auth_host_ids text[];
 BEGIN
-	IF OLD."role" IS DISTINCT FROM 'agent' THEN
+	IF NOT EXISTS (
+		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = OLD."id"
+	) AND NOT EXISTS (
+		SELECT 1 FROM "agent_runtime_link" arl WHERE arl."yello_agent_user_id" = OLD."id"
+	) THEN
 		RETURN OLD;
 	END IF;
 
@@ -720,7 +758,7 @@ BEGIN
 	RETURN OLD;
 END;
 $$;--> statement-breakpoint
-CREATE TRIGGER "yello_00_agent_runtime_graph_delete"
+CREATE TRIGGER "yello_10_agent_runtime_graph_delete"
 BEFORE DELETE ON "user"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_delete_agent_runtime_graph"();--> statement-breakpoint
@@ -871,6 +909,30 @@ CREATE TRIGGER "yello_external_sync_user_changed"
 AFTER INSERT OR UPDATE OR DELETE ON "user"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_external_sync_user_changed"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_agent_chat_delete"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF OLD."role" = 'agent' OR EXISTS (
+		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = OLD."id"
+	) OR EXISTS (
+		SELECT 1 FROM "agent_runtime_link" arl WHERE arl."yello_agent_user_id" = OLD."id"
+	) THEN
+		PERFORM "yello_enqueue_external_sync_job"('s2_chat_stream_delete', c."id")
+		FROM "chat" c
+		WHERE c."user_a_id" = OLD."id" OR c."user_b_id" = OLD."id";
+	END IF;
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+-- This trigger sorts before runtime-graph cleanup so a legacy role-drifted row
+-- can still be classified from its authoritative runtime link before that link
+-- is removed.
+CREATE TRIGGER "yello_00_external_sync_agent_chat_delete"
+BEFORE DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_agent_chat_delete"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_external_sync_organization_changed"()
 RETURNS trigger
 LANGUAGE plpgsql

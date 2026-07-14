@@ -85,7 +85,8 @@ External search and billing writes are asynchronous. In another terminal, run th
 bun run --cwd packages/server worker:external-sync
 ```
 
-Use `cron:external-sync` for one batch and `external-sync:backfill` to enqueue all current search and billing subjects.
+Use `cron:external-sync` for one batch, `external-sync:backfill` to enqueue all current search and billing subjects, and
+`s2:reconcile-orphans` to enqueue deletion for S2 `chats/` streams that no longer have Postgres metadata.
 Without provider keys, normal local CRUD still commits and search reads fall back to Postgres.
 
 ## Docker Compose

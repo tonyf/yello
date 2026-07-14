@@ -11,6 +11,7 @@
 		"cron:external-sync": "bun run src/workers/external-sync-once.ts",
 		"worker:external-sync": "bun run src/workers/external-sync.ts",
 		"external-sync:backfill": "bun run scripts/reconcile-external-sync.ts",
+		"s2:reconcile-orphans": "bun run scripts/reconcile-s2-chat-streams.ts",
 		"db:auth": "bun run scripts/generate-auth-schema.ts",
 		"db:auth:check": "bun run scripts/generate-auth-schema.ts --check",
 		"db:generate": "drizzle-kit generate",

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { isOrgAdmin } from "@/lib/authorization";
@@ -44,6 +44,35 @@ export function agentOwnershipRowsShareOwner(left: AgentOwnershipRow, right: Age
 	return left.ownerType === "user"
 		? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
 		: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId;
+}
+
+/**
+ * Better Auth's generic admin surface must not mutate identities whose lifecycle
+ * is owned by Yello. This includes managed agents themselves and personal owners,
+ * because deleting the latter atomically deletes every agent they own.
+ */
+export async function isYelloLifecycleProtectedUser(userId: string): Promise<boolean> {
+	const [ownership] = await db
+		.select({ id: schema.agentOwnership.id })
+		.from(schema.agentOwnership)
+		.where(
+			or(
+				eq(schema.agentOwnership.agentUserId, userId),
+				and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, userId)),
+			),
+		)
+		.limit(1);
+	return !!ownership;
+}
+
+/** Whether the user is the agent side of an authoritative ownership row. */
+export async function isManagedAgentUser(userId: string): Promise<boolean> {
+	const [ownership] = await db
+		.select({ id: schema.agentOwnership.id })
+		.from(schema.agentOwnership)
+		.where(eq(schema.agentOwnership.agentUserId, userId))
+		.limit(1);
+	return !!ownership;
 }
 
 function toUniqueIds(ids: Array<string | null>) {

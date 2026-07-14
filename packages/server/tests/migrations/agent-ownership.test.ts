@@ -644,6 +644,77 @@ describe("database migrations", () => {
 		await expectRuntimeGraphDeleted(pglite, "org-auth-agent", "org-auth-host");
 	});
 
+	test("rejects managed-agent role drift and still cleans direct, personal-owner, and org-owner deletion after simulated legacy drift", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "drift-direct-owner", "drift-direct-owner");
+		await insertUser(pglite, "drift-personal-owner", "drift-personal-owner");
+		await insertUser(pglite, "drift-direct-agent", "drift-direct-agent", "agent");
+		await insertUser(pglite, "drift-personal-agent", "drift-personal-agent", "agent");
+		await insertUser(pglite, "drift-org-agent", "drift-org-agent", "agent");
+		await insertUser(pglite, "drift-peer", "drift-peer");
+		await insertOrganization(pglite, "drift-org", "drift-org");
+		await pglite.exec(`
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES
+				('drift-direct-ownership', 'drift-direct-agent', 'user', 'drift-direct-owner'),
+				('drift-personal-ownership', 'drift-personal-agent', 'user', 'drift-personal-owner');
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id") VALUES
+				('drift-org-ownership', 'drift-org-agent', 'organization', 'drift-org');
+			INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES
+				('drift-direct-chat', 'drift-direct-agent', 'drift-peer'),
+				('drift-personal-chat', 'drift-personal-agent', 'drift-peer'),
+				('drift-org-chat', 'drift-org-agent', 'drift-peer');
+		`);
+		for (const [agentId, authAgentId, authHostId] of [
+			["drift-direct-agent", "drift-direct-auth", "drift-direct-host"],
+			["drift-personal-agent", "drift-personal-auth", "drift-personal-host"],
+			["drift-org-agent", "drift-org-auth", "drift-org-host"],
+		] as const) {
+			await insertRuntimeGraph(pglite, { yelloAgentUserId: agentId, authAgentId, authHostId });
+		}
+		await pglite.query(`DELETE FROM "external_sync_job"`);
+
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'user' WHERE "id" = 'drift-direct-agent'`)).rejects.toThrow(
+			/managed agent role must remain agent|check constraint/,
+		);
+		expect(
+			(await pglite.query<{ role: string }>(`SELECT "role" FROM "user" WHERE "id" = 'drift-direct-agent'`)).rows,
+		).toEqual([{ role: "agent" }]);
+
+		// Simulate a pre-invariant/corrupt database without weakening the installed
+		// baseline: deletion must classify agents from ownership/runtime state.
+		await pglite.exec(`DROP TRIGGER "yello_require_managed_agent_role" ON "user"`);
+		await pglite.query(
+			`UPDATE "user" SET "role" = 'user' WHERE "id" IN ('drift-direct-agent', 'drift-personal-agent', 'drift-org-agent')`,
+		);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'drift-direct-agent'`);
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'drift-personal-owner'`);
+		await pglite.query(`DELETE FROM "organization" WHERE "id" = 'drift-org'`);
+
+		expect(
+			(
+				await pglite.query<{ id: string }>(
+					`SELECT "id" FROM "user" WHERE "id" IN ('drift-direct-agent', 'drift-personal-agent', 'drift-org-agent')`,
+				)
+			).rows,
+		).toEqual([]);
+		await expectRuntimeGraphDeleted(pglite, "drift-direct-auth", "drift-direct-host");
+		await expectRuntimeGraphDeleted(pglite, "drift-personal-auth", "drift-personal-host");
+		await expectRuntimeGraphDeleted(pglite, "drift-org-auth", "drift-org-host");
+		expect(
+			(
+				await pglite.query<{ subject_id: string }>(
+					`SELECT "subject_id" FROM "external_sync_job"
+					 WHERE "kind" = 's2_chat_stream_delete' ORDER BY "subject_id"`,
+				)
+			).rows,
+		).toEqual([
+			{ subject_id: "drift-direct-chat" },
+			{ subject_id: "drift-org-chat" },
+			{ subject_id: "drift-personal-chat" },
+		]);
+	});
+
 	test("preserves a shared host after the first distinct-agent deletion and removes it after the final deletion", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "deleted-agent", "deleted-agent", "agent");
@@ -721,7 +792,7 @@ describe("database migrations", () => {
 		await expectRuntimeGraphDeleted(pglite, "shared-auth-agent", "shared-link-host");
 	});
 
-	test("does not delete an Agent Auth graph for a non-agent Yello user", async () => {
+	test("uses an authoritative runtime link to clean a legacy role-drifted Yello user", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "ordinary-user", "ordinary-user");
 		await insertRuntimeGraph(pglite, {
@@ -732,14 +803,7 @@ describe("database migrations", () => {
 
 		await pglite.query(`DELETE FROM "user" WHERE "id" = 'ordinary-user'`);
 
-		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'ordinary-auth-agent'`)).rows).toHaveLength(1);
-		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'ordinary-auth-host'`)).rows).toHaveLength(1);
-		expect(
-			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
-		).toHaveLength(1);
-		expect(
-			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
-		).toHaveLength(1);
+		await expectRuntimeGraphDeleted(pglite, "ordinary-auth-agent", "ordinary-auth-host");
 	});
 
 	test("enforces ownership scope, foreign keys, and expected indexes", async () => {
@@ -747,6 +811,13 @@ describe("database migrations", () => {
 		await insertUser(pglite, "owner", "owner");
 		await insertUser(pglite, "owned-agent", "owned-agent", "agent");
 		await insertOrganization(pglite, "owner-org", "owner-org");
+		await insertUser(pglite, "human-agent-target", "human-agent-target");
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES ('human-as-agent', 'human-agent-target', 'user', 'owner')`,
+			),
+		).rejects.toThrow(/agent ownership requires an agent-role user|check constraint/);
 
 		await expect(
 			pglite.query(

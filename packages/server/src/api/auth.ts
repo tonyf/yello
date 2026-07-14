@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth";
 import "dotenv/config";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
+import { isManagedAgentUser, isYelloLifecycleProtectedUser } from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import {
 	canAssignOrganizationRoles,
@@ -189,6 +190,51 @@ const requireMemberRoleAuthority = createMiddleware<{ Variables: AuthType }>(asy
 	await next();
 });
 
+function readAdminTarget(body: unknown): { userId: string; changesRole: boolean } | null {
+	if (!body || typeof body !== "object") return null;
+	const record = body as Record<string, unknown>;
+	if (typeof record.userId !== "string") return null;
+	const data = record.data;
+	return {
+		userId: record.userId,
+		changesRole: Object.hasOwn(record, "role") || (!!data && typeof data === "object" && Object.hasOwn(data, "role")),
+	};
+}
+
+const protectYelloManagedUsersFromGenericAdmin = createMiddleware<{ Variables: AuthType }>(async (c, next) => {
+	const localPath = getAuthRouterLocalPath(c.req.path);
+	// Preserve Better Auth's own unauthenticated response and avoid disclosing
+	// whether an arbitrary target id is lifecycle-protected.
+	if (!c.get("user") || !localPath || c.req.method !== "POST") {
+		await next();
+		return;
+	}
+	const body = await c.req.raw
+		.clone()
+		.json()
+		.catch(() => null);
+	const target = readAdminTarget(body);
+	if (!target) {
+		await next();
+		return;
+	}
+
+	if (localPath === "/admin/remove-user" && (await isYelloLifecycleProtectedUser(target.userId))) {
+		return c.json(
+			{ error: "Managed agents and their personal owners must be deleted through the Yello lifecycle API" },
+			403,
+		);
+	}
+	if (
+		(localPath === "/admin/set-role" || localPath === "/admin/update-user") &&
+		target.changesRole &&
+		(await isManagedAgentUser(target.userId))
+	) {
+		return c.json({ error: "Managed agent roles cannot be changed" }, 403);
+	}
+	await next();
+});
+
 const app = new Hono<{ Variables: AuthType }>()
 	.use("/agent/*", enforceAgentAuthPublicRoutePolicy)
 	.use("/host/*", enforceAgentAuthPublicRoutePolicy)
@@ -198,6 +244,9 @@ const app = new Hono<{ Variables: AuthType }>()
 	.use("/organization/invite-member", requireHumanSession, requireInvitationRoleAuthority)
 	.use("/organization/cancel-invitation", requireHumanSession, requireInvitationCancelAuthority)
 	.use("/organization/update-member-role", requireHumanSession, requireMemberRoleAuthority)
+	.use("/admin/remove-user", protectYelloManagedUsersFromGenericAdmin)
+	.use("/admin/set-role", protectYelloManagedUsersFromGenericAdmin)
+	.use("/admin/update-user", protectYelloManagedUsersFromGenericAdmin)
 	.use("/device", requireHumanSession)
 	.use("/device/approve", requireHumanSession)
 	.use("/device/deny", requireHumanSession)

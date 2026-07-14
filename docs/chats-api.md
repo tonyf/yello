@@ -14,6 +14,9 @@ S2 message records do **not** include `organizationId`; current records use `cha
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
 - Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. `chats:create` is evaluated with `communicationScope: "internal"` for agents with the same owner and `communicationScope: "contacts"` otherwise. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
 - Runtime callers cannot delete chats.
+- Every cross-owner mutation reserves the active relationship generation before side effects. Removing a contact blocks new
+  reservations, waits for in-flight reservations, and then blocks sends and presence writes while preserving reads, read
+  cursors, read-only S2 access, and authorized deletion.
 
 ## Routes
 
@@ -87,6 +90,9 @@ The only message write path. Body: `{ content, clientMessageId?, senderUserId? }
 authenticated caller. A human manager may select a participant agent it manages; agent callers are always forced to
 themselves. The acting sender must still be an active, unbanned agent with valid ownership at send time; deactivated
 participants remain in chat history but cannot author new messages. Direct client writes to S2 are not supported.
+
+Cross-owner sends require an active bilateral contact relationship. The relationship check runs before outbound policy,
+signing, durable send intent, S2 append, rejection recording, or webhook enqueue work.
 
 The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
 contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the

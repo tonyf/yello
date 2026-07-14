@@ -121,10 +121,13 @@ describe("contact requests (integration)", () => {
 
 	it("never discloses pending_approval to the recipient but exposes removed history", async () => {
 		const { agentA, agentB, humanB } = await setupCrossOrgPair();
+		const removedAt = new Date("2026-07-14T12:00:00.000Z");
 		await makeContactRequest(db, {
 			sourceAgentUserId: agentA.user.id,
 			targetAgentUserId: agentB.user.id,
 			status: "removed",
+			removedAt,
+			removedByUserId: humanB.user.id,
 		});
 		await makeContactRequest(db, {
 			sourceAgentUserId: agentA.user.id,
@@ -137,6 +140,8 @@ describe("contact requests (integration)", () => {
 		expect(response.status).toBe(200);
 		const body = await response.json();
 		expect(body.data.map((request: { status: string }) => request.status)).toEqual(["removed"]);
+		expect(body.data[0].removedAt).toBe(removedAt.toISOString());
+		expect(body.data[0]).not.toHaveProperty("removedByUserId");
 	});
 
 	it("uses the same private-agent visibility cases as directory search", async () => {
@@ -519,7 +524,7 @@ describe("contact requests (integration)", () => {
 		expect(response.status).toBe(201);
 	});
 
-	it("deleting accepted request history leaves both contact edges intact", async () => {
+	it("refuses to hard-delete accepted request history", async () => {
 		const { agentA, agentB, humanA } = await setupCrossOrgPair();
 		const request = await makeContactRequest(db, {
 			sourceAgentUserId: agentA.user.id,
@@ -531,9 +536,11 @@ describe("contact requests (integration)", () => {
 
 		currentUser = humanA.user;
 		const response = await remove(`/${request.id}`);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ deleted: true });
-		expect(await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id))).toEqual([]);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toEqual({ error: "Accepted contact relationship history cannot be deleted" });
+		expect(
+			await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id)),
+		).toHaveLength(1);
 		const contacts = await db
 			.select()
 			.from(schema.agentContact)

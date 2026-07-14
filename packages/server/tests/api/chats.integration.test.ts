@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { hashShareValueForCategory } from "@/lib/chat-permissions";
-import { makeAgent, makeContactEdge, makeHuman, makeOrg } from "../helpers/test-db";
+import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 // Real PGlite database + in-memory S2 fake; auth mocked, everything else real.
 const testDbPromise = vi.hoisted(async () => {
@@ -89,6 +89,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 const appPromise = import("@/api/chats").then((m) => m.default);
+const relationshipServicePromise = import("@/lib/contact-relationships");
 
 async function send(path: string, body: unknown, method = "POST") {
 	const app = await appPromise;
@@ -428,5 +429,54 @@ describe("chats (integration)", () => {
 		const cursors = await db.select().from(schema.chatReadCursor).where(eq(schema.chatReadCursor.chatId, chat.id));
 		expect(cursors).toHaveLength(1);
 		expect(cursors[0]?.lastReadSeqNum).toBe(9);
+	});
+
+	it("blocks legacy presence mutations after real removal while preserving chat, S2, and cursor reads", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		currentUser = agentA.user;
+		expect((await send(`/${chat.id}/read-cursor`, { lastReadSeqNum: 4 }, "PUT")).status).toBe(200);
+		const { removeAgentContact } = await relationshipServicePromise;
+		await removeAgentContact({
+			agentUserId: agentA.user.id,
+			contactAgentUserId: agentB.user.id,
+			removedByUserId: ownerA.user.id,
+		});
+
+		expect((await send(`/${chat.id}/messages`, { content: "blocked after removal" })).status).toBe(403);
+		const s2 = await s2FakePromise;
+		expect(s2.__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+		expect(
+			(
+				await send(`/${chat.id}/presence`, {
+					clientId: "legacy-client",
+					state: "active",
+				})
+			).status,
+		).toBe(403);
+		expect((await send(`/${chat.id}/presence/legacy-client`, {}, "DELETE")).status).toBe(403);
+		expect((await (await appPromise).request(`/${chat.id}`)).status).toBe(200);
+		expect((await send(`/${chat.id}/s2-access`, {})).status).toBe(200);
+		expect((await send(`/${chat.id}/read-cursor`, { lastReadSeqNum: 8 }, "PUT")).status).toBe(200);
+		const [cursor] = await db
+			.select()
+			.from(schema.chatReadCursor)
+			.where(and(eq(schema.chatReadCursor.chatId, chat.id), eq(schema.chatReadCursor.userId, agentA.user.id)));
+		expect(cursor?.lastReadSeqNum).toBe(8);
 	});
 });

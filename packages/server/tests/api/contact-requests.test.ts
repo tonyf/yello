@@ -156,6 +156,7 @@ vi.mock("@/db/schema", () => {
 			"respondedAt",
 		]),
 		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
+		contactRelationship: makeTable("contactRelationship", ["id", "generation", "status", "updatedAt"]),
 		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
@@ -170,6 +171,22 @@ vi.mock("drizzle-orm", () => ({
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
+}));
+
+vi.mock("@/lib/contact-relationships", () => ({
+	withContactRelationshipExclusive: async (
+		_tx: unknown,
+		userAId: string,
+		userBId: string,
+		callback: (input: {
+			pair: [string, string];
+			state: { id: string; generation: number; status: string };
+		}) => unknown,
+	) =>
+		callback({
+			pair: [userAId, userBId].sort() as [string, string],
+			state: { id: "relationship-1", generation: 0, status: "removed" },
+		}),
 }));
 
 const { default: contactRequestsRouter } = await import("@/api/contact-requests");

@@ -122,7 +122,12 @@ vi.mock("@/lib/agent-ownership", () => ({
 const chatRow = { id: "chat-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
+class MockContactRelationshipRequiredError extends Error {}
+const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 vi.mock("@/lib/chats", () => ({
+	assertChatMutationAllowed: (...a: unknown[]) => mockAssertChatMutationAllowed(...a),
+	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
+		callback(await mockAssertChatMutationAllowed(chat)),
 	canAccessChat: async (
 		caller: { id: string; role?: string | null },
 		chat: { userAId: string; userBId: string },
@@ -135,6 +140,7 @@ vi.mock("@/lib/chats", () => ({
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
 	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getDirectionalContactPolicy: vi.fn(async () => null),
+	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
 		chat.userAId === userId || chat.userBId === userId,
 }));
@@ -178,9 +184,18 @@ beforeEach(() => {
 	mockCanManageAgent.mockResolvedValue(true);
 	mockGetChatDetail.mockResolvedValue(chatRow);
 	mockGetAgentChatCommunicationScope.mockResolvedValue("contacts");
+	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
 });
 
 describe("PUT /chats/:chatId/policy", () => {
+	test("rejects policy mutation after contact removal without side effects", async () => {
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
+		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
+	});
+
 	test("the sender's owner can set per-category modes", async () => {
 		// insert (upsert) await, then getChatPolicy select
 		pushDbResult([], [{ policy: '{"version":1,"pii":{"email":"ask"}}' }]);

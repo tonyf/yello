@@ -208,6 +208,12 @@ vi.mock("@/lib/presence", () => ({
 	getChatPresence: vi.fn(),
 	upsertChatPresence: vi.fn(),
 }));
+vi.mock("@/lib/chats", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/chats")>()),
+	assertChatMutationAllowed: vi.fn(async () => "contacts"),
+	withChatMutationRelationship: async (_chat: unknown, callback: (scope: "contacts") => unknown) =>
+		callback("contacts"),
+}));
 
 const { PermissionDeniedError } = await import("@/lib/chat-permissions");
 const { recordChatMessageRejection } = await import("@/lib/chat-rejections");

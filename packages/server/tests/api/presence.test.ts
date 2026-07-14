@@ -11,6 +11,8 @@ let dbResultIndex = 0;
 const getChatDetail = vi.fn();
 const getOrgMembership = vi.fn();
 const listManagedAgentUserIds = vi.fn();
+class MockContactRelationshipRequiredError extends Error {}
+const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 
 function pushDbResult(...results: unknown[][]) {
 	dbResults.push(...results);
@@ -77,9 +79,13 @@ vi.mock("@/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
 }));
 vi.mock("@/lib/chats", () => ({
+	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
+	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
+		callback(await mockAssertChatMutationAllowed(chat)),
 	canAccessChat: async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
 		chat.userAId === caller.id || chat.userBId === caller.id,
 	capabilityError: (capability: string) => ({ error: `Agent runtime requires ${capability}` }),
+	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	getAgentChatCommunicationScope: vi.fn(async () => "contacts"),
 	getChatDetail: (...args: unknown[]) => getChatDetail(...args),
 	getOrgMembership: (...args: unknown[]) => getOrgMembership(...args),
@@ -155,6 +161,8 @@ beforeEach(() => {
 	getOrgMembership.mockResolvedValue(null);
 	listManagedAgentUserIds.mockReset();
 	listManagedAgentUserIds.mockResolvedValue([]);
+	mockAssertChatMutationAllowed.mockReset();
+	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
 	resetRateLimitMemory();
 	process.env.PRESENCE_TOKEN_SECRET = "test-secret";
 });
@@ -168,6 +176,21 @@ afterEach(() => {
 });
 
 describe("presence routes", () => {
+	test("rejects chat-scoped presence writes after contact removal before Redis", async () => {
+		currentUser = { id: "agent-1", role: "agent" };
+		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
+
+		const res = await authApp.request("/sessions", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ state: "active", context: { chatId: "chat-1" } }),
+		});
+
+		expect(res.status).toBe(403);
+		expect(adapter.records.size).toBe(0);
+	});
+
 	test("creates web sessions with server-derived kind", async () => {
 		const res = await authApp.request("/sessions", {
 			method: "POST",
@@ -280,6 +303,7 @@ describe("presence routes", () => {
 	});
 
 	test("renews sessions with only the scoped presence token", async () => {
+		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
 		const token = signPresenceLeaseToken({
 			sessionId: "session-1",
 			userId: "agent-1",
@@ -301,7 +325,7 @@ describe("presence routes", () => {
 			state: "background",
 			contextChatId: "chat-1",
 		});
-		expect(getChatDetail).not.toHaveBeenCalled();
+		expect(getChatDetail).toHaveBeenCalledWith("chat-1");
 	});
 
 	test("rejects lease context changes that were not authorized when the token was issued", async () => {

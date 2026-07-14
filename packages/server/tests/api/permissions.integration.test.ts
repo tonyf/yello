@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { makeAgent, makeHuman, makeOrg, makeUser } from "../helpers/test-db";
+import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 const testDbPromise = vi.hoisted(async () => {
 	const { createTestDb } = await import("../helpers/test-db");
@@ -24,6 +24,7 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@/lib/s2-chat", () => ({ appendChatControlEvent: vi.fn(async () => {}) }));
 
 const { default: permissionsRouter } = await import("@/api/permissions");
+const { removeAgentContact } = await import("@/lib/contact-relationships");
 
 type TestDb = Awaited<typeof testDbPromise>["db"];
 
@@ -40,10 +41,10 @@ beforeAll(async () => {
 	const organization = await makeOrg(db);
 	const owner = await makeHuman(db, organization.id, "owner");
 	const agent = await makeAgent(db, organization.id);
-	const contact = await makeUser(db);
+	const contact = await makeAgent(db, organization.id);
 	ownerId = owner.user.id;
 	agentUserId = agent.user.id;
-	contactUserId = contact.id;
+	contactUserId = contact.user.id;
 	chatId = `permission-chat-${crypto.randomUUID()}`;
 	await db.insert(schema.chat).values({ id: chatId, userAId: agentUserId, userBId: contactUserId });
 	currentUser = owner.user;
@@ -92,6 +93,14 @@ async function persistedState(requestId: string, valueHash: string) {
 }
 
 describe("permission decision serialization", () => {
+	it("allows same-owner policy mutation", async () => {
+		const response = await permissionsRouter.request(`/chats/${chatId}/policy`, {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ senderUserId: agentUserId, pii: { email: "allow" } }),
+		});
+		expect(response.status).toBe(200);
+	});
 	it("allows exactly one concurrent approve or deny and keeps grant state consistent", async () => {
 		const request = await seedRequest();
 		const responses = await Promise.all([decide(request.id, "approve"), decide(request.id, "deny")]);
@@ -211,4 +220,92 @@ describe("permission decision serialization", () => {
 			await pglite.exec("DROP FUNCTION reject_permission_transition() ");
 		}
 	});
+
+	it("rejects every permission mutation after real contact removal while preserving reads", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+		});
+		const externalChatId = `removed-permission-chat-${crypto.randomUUID()}`;
+		await db.insert(schema.chat).values({ id: externalChatId, userAId: agentA.user.id, userBId: agentB.user.id });
+		const approveRequest = await makePermissionRequest(externalChatId, agentA.user.id, agentB.user.id, "approve");
+		const denyRequest = await makePermissionRequest(externalChatId, agentA.user.id, agentB.user.id, "deny");
+		const grantId = `removed-grant-${crypto.randomUUID()}`;
+		await db.insert(schema.chatShareGrant).values({
+			id: grantId,
+			chatId: externalChatId,
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+			category: "email",
+			valueHash: crypto.randomUUID(),
+			grantedByUserId: ownerA.user.id,
+		});
+		await removeAgentContact({
+			agentUserId: agentA.user.id,
+			contactAgentUserId: agentB.user.id,
+			removedByUserId: ownerA.user.id,
+		});
+		// Seed an active row after removal so revoke reaches the relationship gate instead of the tombstone 404.
+		await db.update(schema.chatShareGrant).set({ revokedAt: null }).where(eq(schema.chatShareGrant.id, grantId));
+
+		currentUser = ownerA.user;
+		expect(
+			(
+				await permissionsRouter.request(`/chats/${externalChatId}/policy`, {
+					method: "PUT",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ senderUserId: agentA.user.id, pii: { email: "allow" } }),
+				})
+			).status,
+		).toBe(403);
+		expect((await decideExternal(approveRequest.id, "approve")).status).toBe(403);
+		expect((await decideExternal(denyRequest.id, "deny")).status).toBe(403);
+		expect(
+			(
+				await permissionsRouter.request(`/chats/${externalChatId}/permissions/grants/${grantId}`, {
+					method: "DELETE",
+				})
+			).status,
+		).toBe(403);
+
+		currentUser = agentA.user;
+		expect(
+			(
+				await permissionsRouter.request(`/chats/${externalChatId}/permissions/requests`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ category: "email", value: "a@example.test" }),
+				})
+			).status,
+		).toBe(403);
+		expect((await permissionsRouter.request(`/chats/${externalChatId}/permissions`)).status).toBe(200);
+	});
 });
+
+async function makePermissionRequest(chat: string, agent: string, contact: string, suffix: string) {
+	const id = `removed-request-${suffix}-${crypto.randomUUID()}`;
+	await db.insert(schema.chatPermissionRequest).values({
+		id,
+		chatId: chat,
+		agentUserId: agent,
+		contactUserId: contact,
+		category: "email",
+		valueHash: crypto.randomUUID(),
+		preview: "a***@example.test",
+		status: "pending",
+		requestedByUserId: agent,
+	});
+	return { id };
+}
+
+async function decideExternal(requestId: string, decision: "approve" | "deny") {
+	return permissionsRouter.request(`/permissions/requests/${requestId}/${decision}`, { method: "POST" });
+}

@@ -146,6 +146,53 @@ export const agentContact = pgTable(
 	],
 );
 
+/** Durable serialization and generation boundary for one unordered agent pair. */
+export const contactRelationship = pgTable(
+	"contact_relationship",
+	{
+		id: text("id").primaryKey(),
+		userAId: text("user_a_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		userBId: text("user_b_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		generation: integer("generation").default(0).notNull(),
+		status: text("status").$type<"active" | "removing" | "removed">().default("removed").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("contactRelationship_user_pair_uidx").on(table.userAId, table.userBId),
+		check("contactRelationship_sorted_pair_check", sql`${table.userAId} < ${table.userBId}`),
+		check("contactRelationship_generation_check", sql`${table.generation} >= 0`),
+		check("contactRelationship_status_check", sql`${table.status} IN ('active', 'removing', 'removed')`),
+	],
+);
+
+/** Durable reservation proving a mutation started against one active relationship generation. */
+export const contactRelationshipMutation = pgTable(
+	"contact_relationship_mutation",
+	{
+		id: text("id").primaryKey(),
+		relationshipId: text("relationship_id")
+			.notNull()
+			.references(() => contactRelationship.id, { onDelete: "cascade" }),
+		generation: integer("generation").notNull(),
+		operation: text("operation").notNull(),
+		operationRef: text("operation_ref").notNull(),
+		processBootId: text("process_boot_id").notNull(),
+		processId: text("process_id").notNull(),
+		processStartedAt: timestamp("process_started_at").notNull(),
+		serverInstanceId: text("server_instance_id").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("contactRelationshipMutation_relationship_idx").on(table.relationshipId),
+		check("contactRelationshipMutation_generation_check", sql`${table.generation} > 0`),
+	],
+);
+
 export const agentRuntimeLink = pgTable(
 	"agent_runtime_link",
 	{
@@ -228,6 +275,8 @@ export const contactRequest = pgTable(
 		sendApprovedAt: timestamp("send_approved_at"),
 		deniedAt: timestamp("denied_at"),
 		respondedAt: timestamp("responded_at"),
+		removedAt: timestamp("removed_at"),
+		removedByUserId: text("removed_by_user_id").references(() => user.id, { onDelete: "set null" }),
 	},
 	(table) => [
 		uniqueIndex("contactRequest_active_pair_uidx")

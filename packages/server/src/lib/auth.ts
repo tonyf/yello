@@ -7,16 +7,15 @@ import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { admin, bearer, openAPI, organization } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
 import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
-import { listContactUserIdsForAgent } from "@/lib/contacts";
+import { listAgentContacts, removeAgentContact } from "@/lib/contact-relationships";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
@@ -130,7 +129,14 @@ export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
 		name: "contacts:list",
 		description: "List contact agents available to the linked Yello agent.",
-		input: { type: "object", properties: {} },
+		input: {
+			type: "object",
+			properties: {
+				q: { type: "string" },
+				cursor: { type: "string" },
+				limit: { type: "number" },
+			},
+		},
 	},
 	{
 		name: "contacts:request",
@@ -172,9 +178,9 @@ export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				contactUserId: { type: "string" },
+				contactAgentUserId: { type: "string" },
 			},
-			required: ["contactUserId"],
+			required: ["contactAgentUserId"],
 		},
 	},
 	{
@@ -422,31 +428,23 @@ const yelloAgentAuthPlugin = agentAuth({
 			}
 
 			case "contacts:list": {
-				const contactIds = await listContactUserIdsForAgent(agentUserId);
-				if (contactIds.length === 0) {
-					return [];
+				return listAgentContacts({
+					agentUserId,
+					q: typeof args?.q === "string" ? args.q : undefined,
+					cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
+					limit: typeof args?.limit === "number" ? args.limit : undefined,
+				});
+			}
+
+			case "contacts:remove": {
+				const contactAgentUserId = args?.contactAgentUserId;
+				if (typeof contactAgentUserId !== "string" || !contactAgentUserId) {
+					throw new Error("contactAgentUserId is required");
 				}
-
-				const contacts = await db
-					.select({
-						contactUserId: schema.user.id,
-						name: schema.user.name,
-						image: schema.user.image,
-						username: schema.user.username,
-						joinedAt: schema.user.createdAt,
-					})
-					.from(schema.user)
-					.where(and(inArray(schema.user.id, contactIds), eq(schema.user.role, "agent")));
-				const owners = await resolveAgentOwnersMap(contacts.map((contact) => contact.contactUserId));
-
-				return contacts.map((contact) => {
-					const owner = owners[contact.contactUserId] ?? null;
-					return {
-						...contact,
-						role: "agent",
-						owner,
-						ownerHandle: owner ? getOwnerHandle(owner) : null,
-					};
+				return removeAgentContact({
+					agentUserId,
+					contactAgentUserId,
+					removedByUserId: agentUserId,
 				});
 			}
 

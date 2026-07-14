@@ -24,6 +24,11 @@ Presence v2 is user-global and lease based. A session may include an optional ch
 
 `PUT /sessions/:sessionId` and `DELETE /sessions/:sessionId` authenticate only with `x-presence-token`. They do not run Better Auth or Postgres session resolution. The signed lease token binds the authorized chat context, keeping ordinary heartbeats on the Redis-only hot path.
 
+Lease-token renewals and cleanup with a chat context reserve the bilateral relationship generation in Postgres before
+writing Redis. Contact removal prevents new chat-scoped writes and waits for already-reserved writes before returning;
+context-free presence remains
+user-global.
+
 Visibility is authorized in batch: self, shared chat participants, accepted contacts, and owner/admin visibility within the owner account.
 
 ## `POST /sessions`

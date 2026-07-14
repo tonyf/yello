@@ -221,6 +221,7 @@ const mockActiveChatAgentsShareOwner = vi.fn(
 			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
 			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
 );
+const mockAssertChatMutationAllowed = vi.fn(async () => "internal" as const);
 const mockResolveAgentIdentifier = vi.fn(
 	async (input: { userId?: string; handle?: string; userIdField: string; handleField: string }) => {
 		if (!input.handle) return { userId: input.userId, handle: null };
@@ -259,6 +260,13 @@ vi.mock("@/lib/chats", async (importOriginal) => {
 	return {
 		...actual,
 		activeChatAgentsShareOwner: (...args: unknown[]) => mockActiveChatAgentsShareOwner(...(args as [])),
+		assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
+		withChatMutationRelationship: async (
+			chat: unknown,
+			callback: (scope: "internal" | "contacts") => unknown,
+			_operation: string,
+			_operationRef: string,
+		) => callback(await mockAssertChatMutationAllowed(chat)),
 		canAccessChat: (...args: unknown[]) => mockCanAccessChat(...(args as [])),
 		getAccessibleChatParticipantIds: async (caller: { id: string; role?: string | null }) =>
 			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
@@ -379,6 +387,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: chatsRouter } = await import("@/api/chats");
+const { ContactRelationshipRequiredError } = await import("@/lib/chats");
 const { ChatSendRecoveringError } = await import("@/lib/chat-send-outbox");
 const app = new Hono().route("/", chatsRouter);
 
@@ -533,6 +542,7 @@ beforeEach(() => {
 			(await mockCanManageAgent(caller.id, chat.userBId)),
 	);
 	mockUsersAreContacts.mockResolvedValue(false);
+	mockAssertChatMutationAllowed.mockResolvedValue("internal");
 	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
 });
 
@@ -971,6 +981,20 @@ describe("POST /:chatId/messages", () => {
 		expect(await res.json()).toEqual({ error: "Agent callers can only send messages as themselves" });
 		expect(mockCanManageAgent).not.toHaveBeenCalled();
 		expect(mockSignChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("rejects a removed external relationship before send side effects", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new ContactRelationshipRequiredError());
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", { content: "hello", clientMessageId: "blocked-1" });
+
+		expect(res.status).toBe(403);
+		expect(mockSanitizeChatMessageContent).not.toHaveBeenCalled();
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+		expect(mockEnqueueWebhookDeliveriesForMessage).not.toHaveBeenCalled();
 	});
 
 	test("participants can send sanitized messages through the backend proxy", async () => {

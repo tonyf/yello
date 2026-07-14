@@ -7,11 +7,13 @@ import { listManagedAgentUserIds } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import {
+	ContactRelationshipRequiredError,
 	canAccessChat,
 	capabilityError,
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	isChatParticipant,
+	withChatMutationRelationship,
 } from "@/lib/chats";
 import { logger, serializeError } from "@/lib/logger";
 import {
@@ -80,25 +82,32 @@ export const presenceLeaseRoutes = new Hono()
 			if (requestedContextChatId !== payload.contextChatId) {
 				return c.json({ error: "Changing presence chat context requires a new authenticated lease" }, 403);
 			}
-
-			let result: Awaited<ReturnType<typeof upsertPresenceSession>>;
 			try {
-				result = await upsertPresenceSession({
-					sessionId,
-					userId: payload.userId,
-					kind: payload.kind,
-					state: body.state,
-					context: body.context,
-				});
+				const result = await withLeaseChatMutation(
+					payload.userId,
+					payload.contextChatId,
+					"presence.lease.renew",
+					`session:${sessionId}`,
+					() =>
+						upsertPresenceSession({
+							sessionId,
+							userId: payload.userId,
+							kind: payload.kind,
+							state: body.state,
+							context: body.context,
+						}),
+				);
+
+				if (shouldRotatePresenceLeaseToken(payload)) {
+					c.header("x-presence-token", result.token);
+				}
+				c.header("x-presence-expires-at", result.expiresAt);
+				return c.body(null, 204);
 			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
 				return presenceWriteUnavailable(c, "renew", error);
 			}
-
-			if (shouldRotatePresenceLeaseToken(payload)) {
-				c.header("x-presence-token", result.token);
-			}
-			c.header("x-presence-expires-at", result.expiresAt);
-			return c.body(null, 204);
 		},
 	)
 	.delete("/sessions/:sessionId", sValidator("param", PresenceSessionParams, validationHook), async (c) => {
@@ -108,10 +117,17 @@ export const presenceLeaseRoutes = new Hono()
 
 		const payload = verifyPresenceLeaseToken(leaseToken, { sessionId });
 		if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
-
 		try {
-			await deletePresenceSession({ sessionId, userId: payload.userId });
+			await withLeaseChatMutation(
+				payload.userId,
+				payload.contextChatId,
+				"presence.lease.delete",
+				`session:${sessionId}`,
+				() => deletePresenceSession({ sessionId, userId: payload.userId }),
+			);
 		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+			if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
 			return presenceWriteUnavailable(c, "delete", error);
 		}
 		return c.body(null, 204);
@@ -132,20 +148,28 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 				capability: "presence:write",
 			});
 			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
-
 			const kind = derivePresenceKind(c);
-			let result: Awaited<ReturnType<typeof createPresenceSession>>;
 			try {
-				result = await createPresenceSession({
-					userId: caller.id,
-					kind,
-					state: body.state,
-					context: body.context,
-				});
+				const create = () =>
+					createPresenceSession({
+						userId: caller.id,
+						kind,
+						state: body.state,
+						context: body.context,
+					});
+				const result = visibility.chat
+					? await withChatMutationRelationship(
+							visibility.chat,
+							create,
+							"presence.session.create",
+							`chat:${visibility.chat.id}`,
+						)
+					: await create();
+				return c.json(result, 201);
 			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
 				return presenceWriteUnavailable(c, "create", error);
 			}
-			return c.json(result, 201);
 		},
 	)
 	.post(
@@ -201,6 +225,26 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 			},
 		});
 	});
+
+class PresenceChatUnavailableError extends Error {
+	constructor() {
+		super("Presence chat context is no longer available");
+		this.name = "PresenceChatUnavailableError";
+	}
+}
+
+async function withLeaseChatMutation<T>(
+	userId: string,
+	chatId: string | null,
+	operation: string,
+	operationRef: string,
+	callback: () => Promise<T>,
+) {
+	if (!chatId) return callback();
+	const chat = await getChatDetail(chatId);
+	if (!chat || !isChatParticipant(chat, userId)) throw new PresenceChatUnavailableError();
+	return withChatMutationRelationship(chat, callback, operation, operationRef);
+}
 function derivePresenceKind(c: {
 	get: (key: "user" | "agentSession") => AuthenticatedAuthType["user"] | AuthenticatedAuthType["agentSession"];
 }): PresenceKind {

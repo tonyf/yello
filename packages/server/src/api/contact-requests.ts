@@ -18,6 +18,7 @@ import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
+import { withContactRelationshipExclusive } from "@/lib/contact-relationships";
 import { notifyContactRequestCreated } from "@/lib/notifications";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
@@ -31,6 +32,7 @@ import {
 
 const visibleIncomingStatuses = ["pending", "accepted", "rejected", "removed"] as const;
 const reusableTerminalStatuses = new Set(["rejected", "denied", "removed"]);
+const relationshipRemovalInProgress = Symbol("relationshipRemovalInProgress");
 
 type ContactRequestScope = { type: "agent"; agentUserId: string } | { type: "managed_agents"; agentUserIds: string[] };
 
@@ -181,6 +183,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				status: schema.contactRequest.status,
 				createdAt: schema.contactRequest.createdAt,
 				respondedAt: schema.contactRequest.respondedAt,
+				removedAt: schema.contactRequest.removedAt,
 			})
 			.from(schema.contactRequest)
 			.innerJoin(sourceAgent, eq(sourceAgent.id, schema.contactRequest.sourceAgentUserId))
@@ -236,6 +239,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					status: r.status,
 					createdAt: r.createdAt.toISOString(),
 					respondedAt: r.respondedAt?.toISOString() ?? null,
+					removedAt: r.removedAt?.toISOString() ?? null,
 				})),
 				total,
 				pagination,
@@ -511,38 +515,63 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
 		const recipientOutboundPolicy = serializeContactPolicy(policy);
 		const now = new Date();
-		const accepted = await db.transaction(async (tx) => {
-			const [updated] = await tx
-				.update(schema.contactRequest)
-				.set({ status: "accepted", respondedAt: now })
-				.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")))
-				.returning({ id: schema.contactRequest.id });
-			if (!updated) return false;
+		let accepted: boolean;
+		try {
+			accepted = await db.transaction(async (tx) => {
+				return withContactRelationshipExclusive(
+					tx,
+					request.sourceAgentUserId,
+					request.targetAgentUserId,
+					async ({ state }) => {
+						if (state.status === "removing") throw relationshipRemovalInProgress;
+						const [updated] = await tx
+							.update(schema.contactRequest)
+							.set({ status: "accepted", respondedAt: now })
+							.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")))
+							.returning({ id: schema.contactRequest.id });
+						if (!updated) return false;
 
-			await tx
-				.insert(schema.agentContact)
-				.values({
-					id: crypto.randomUUID(),
-					agentUserId: request.sourceAgentUserId,
-					contactUserId: request.targetAgentUserId,
-					policy: sourceOutboundPolicy,
-					createdAt: now,
-				})
-				.onConflictDoNothing();
+						await tx
+							.insert(schema.agentContact)
+							.values({
+								id: crypto.randomUUID(),
+								agentUserId: request.sourceAgentUserId,
+								contactUserId: request.targetAgentUserId,
+								policy: sourceOutboundPolicy,
+								createdAt: now,
+							})
+							.onConflictDoNothing();
 
-			await tx
-				.insert(schema.agentContact)
-				.values({
-					id: crypto.randomUUID(),
-					agentUserId: request.targetAgentUserId,
-					contactUserId: request.sourceAgentUserId,
-					policy: recipientOutboundPolicy,
-					createdAt: now,
-				})
-				.onConflictDoNothing();
+						await tx
+							.insert(schema.agentContact)
+							.values({
+								id: crypto.randomUUID(),
+								agentUserId: request.targetAgentUserId,
+								contactUserId: request.sourceAgentUserId,
+								policy: recipientOutboundPolicy,
+								createdAt: now,
+							})
+							.onConflictDoNothing();
 
-			return true;
-		});
+						await tx
+							.update(schema.contactRelationship)
+							.set({
+								status: "active",
+								generation: sql`${schema.contactRelationship.generation} + 1`,
+								updatedAt: now,
+							})
+							.where(eq(schema.contactRelationship.id, state.id));
+
+						return true;
+					},
+				);
+			});
+		} catch (error) {
+			if (error === relationshipRemovalInProgress) {
+				return c.json({ error: "Contact relationship removal is in progress; retry acceptance" }, 409);
+			}
+			throw error;
+		}
 		if (!accepted) {
 			return c.json({ error: "Contact request has already been responded to" }, 400);
 		}
@@ -611,8 +640,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to delete this contact request" }, 403);
 		}
 
-		if (!callerScope.canManageSource && request.status === "accepted") {
-			return c.json({ error: "Accepted contact requests cannot be withdrawn" }, 400);
+		if (request.status === "accepted" || request.status === "removed") {
+			return c.json({ error: "Accepted contact relationship history cannot be deleted" }, 400);
 		}
 
 		await db.delete(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));

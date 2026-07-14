@@ -15,11 +15,13 @@ import {
 } from "@/lib/chat-permissions";
 import { maskPiiValue } from "@/lib/chat-sanitization";
 import {
+	ContactRelationshipRequiredError,
 	canAccessChat,
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	getDirectionalContactPolicy,
 	isChatParticipant,
+	withChatMutationRelationship,
 } from "@/lib/chats";
 import type { PiiCategory } from "@/lib/contact-policy";
 import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
@@ -57,21 +59,16 @@ async function permissionRequestCapabilityContext(
 }
 
 /**
- * Fire-and-forget chat.control emit for routes that only hold the request/grant row. The stream is
- * advisory only: failures are swallowed (clients fall back to their safety-net poll).
+ * Awaited chat.control emit so the relationship serialization boundary covers the S2 side effect.
+ * The stream is advisory only: append failures are swallowed by the S2 helper.
  */
-function emitChatControlEvent(chatId: string, event: ChatControlEvent, senderUserId: string, refId: string | null) {
-	void (async () => {
-		const chat = await getChatDetail(chatId);
-		if (!chat) return;
-		await appendChatControlEvent({ chatId, event, senderUserId, refId });
-	})().catch((error) => {
-		console.error("[chat-control] Failed to emit chat control event", {
-			chatId,
-			event,
-			error: error instanceof Error ? error.message : String(error),
-		});
-	});
+async function emitChatControlEvent(
+	chatId: string,
+	event: ChatControlEvent,
+	senderUserId: string,
+	refId: string | null,
+) {
+	await appendChatControlEvent({ chatId, event, senderUserId, refId });
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -229,39 +226,53 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "Only the sending agent's owner can edit chat permissions" }, 403);
 			}
+			try {
+				return await withChatMutationRelationship(
+					chat,
+					async () => {
+						const serialized = serializeChatPolicy({ pii: body.pii ?? {}, topics: body.topics });
+						const now = new Date();
+						await db
+							.insert(schema.chatPolicy)
+							.values({
+								id: crypto.randomUUID(),
+								chatId,
+								senderUserId,
+								policy: serialized,
+								createdAt: now,
+								updatedAt: now,
+							})
+							.onConflictDoUpdate({
+								target: [schema.chatPolicy.chatId, schema.chatPolicy.senderUserId],
+								set: { policy: serialized, updatedAt: now },
+							});
 
-			const serialized = serializeChatPolicy({ pii: body.pii ?? {}, topics: body.topics });
-			const now = new Date();
-			await db
-				.insert(schema.chatPolicy)
-				.values({
-					id: crypto.randomUUID(),
-					chatId,
-					senderUserId,
-					policy: serialized,
-					createdAt: now,
-					updatedAt: now,
-				})
-				.onConflictDoUpdate({
-					target: [schema.chatPolicy.chatId, schema.chatPolicy.senderUserId],
-					set: { policy: serialized, updatedAt: now },
-				});
+						await appendChatControlEvent({
+							chatId,
+							event: "policy.updated",
+							senderUserId,
+							refId: null,
+						});
 
-			void appendChatControlEvent({
-				chatId,
-				event: "policy.updated",
-				senderUserId,
-				refId: null,
-			});
-
-			const contactPolicy = await getDirectionalContactPolicy(senderUserId, otherParticipant(chat, senderUserId));
-			const chatPolicy = await getChatPolicy(chatId, senderUserId);
-			return c.json({
-				chatId,
-				senderUserId,
-				policy: chatPolicy,
-				modes: resolveCategoryModes(chatPolicy, contactPolicy),
-			});
+						const contactPolicy = await getDirectionalContactPolicy(
+							senderUserId,
+							otherParticipant(chat, senderUserId),
+						);
+						const chatPolicy = await getChatPolicy(chatId, senderUserId);
+						return c.json({
+							chatId,
+							senderUserId,
+							policy: chatPolicy,
+							modes: resolveCategoryModes(chatPolicy, contactPolicy),
+						});
+					},
+					"permissions.policy.update",
+					`chat:${chatId}:sender:${senderUserId}`,
+				);
+			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				throw error;
+			}
 		},
 	)
 
@@ -290,82 +301,96 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			) {
 				return c.json({ error: "Agent runtime requires data:request" }, 403);
 			}
+			try {
+				return await withChatMutationRelationship(
+					chat,
+					async () => {
+						// Update an existing request's context (e.g. one auto-created by a blocked send).
+						// Adding context never changes the decision, so the existing status is the resulting status.
+						if (body.requestId) {
+							const [existing] = await db
+								.select({
+									id: schema.chatPermissionRequest.id,
+									chatId: schema.chatPermissionRequest.chatId,
+									agentUserId: schema.chatPermissionRequest.agentUserId,
+									status: schema.chatPermissionRequest.status,
+								})
+								.from(schema.chatPermissionRequest)
+								.where(eq(schema.chatPermissionRequest.id, body.requestId))
+								.limit(1);
+							if (!existing || existing.agentUserId !== caller.id || existing.chatId !== chatId) {
+								return c.json({ error: "Permission request not found" }, 404);
+							}
+							await db
+								.update(schema.chatPermissionRequest)
+								.set({ context: body.context ?? null, requestedByUserId: caller.id })
+								.where(eq(schema.chatPermissionRequest.id, body.requestId));
+							await appendChatControlEvent({
+								chatId,
+								event: "permission.request.created",
+								senderUserId: caller.id,
+								refId: existing.id,
+							});
+							return c.json({ id: existing.id, status: existing.status, updated: true });
+						}
 
-			// Update an existing request's context (e.g. one auto-created by a blocked send).
-			// Adding context never changes the decision, so the existing status is the resulting status.
-			if (body.requestId) {
-				const [existing] = await db
-					.select({
-						id: schema.chatPermissionRequest.id,
-						chatId: schema.chatPermissionRequest.chatId,
-						agentUserId: schema.chatPermissionRequest.agentUserId,
-						status: schema.chatPermissionRequest.status,
-					})
-					.from(schema.chatPermissionRequest)
-					.where(eq(schema.chatPermissionRequest.id, body.requestId))
-					.limit(1);
-				if (!existing || existing.agentUserId !== caller.id || existing.chatId !== chatId) {
-					return c.json({ error: "Permission request not found" }, 404);
-				}
-				await db
-					.update(schema.chatPermissionRequest)
-					.set({ context: body.context ?? null, requestedByUserId: caller.id })
-					.where(eq(schema.chatPermissionRequest.id, body.requestId));
-				void appendChatControlEvent({
-					chatId,
-					event: "permission.request.created",
-					senderUserId: caller.id,
-					refId: existing.id,
-				});
-				return c.json({ id: existing.id, status: existing.status, updated: true });
+						if (!body.category || !body.value) {
+							return c.json({ error: "category and value (or requestId) are required" }, 400);
+						}
+
+						const category = body.category as PiiCategory;
+						const valueHash = await hashShareValueForCategory(category, body.value);
+						const preview = maskPiiValue(category, body.value);
+						const recipientUserId = otherParticipant(chat, caller.id);
+						const id = crypto.randomUUID();
+						// `returning()` reports the row that actually persisted: on conflict it carries the existing
+						// id and status (e.g. a still-`denied` request), so the client never waits on a stale id.
+						const [row] = await db
+							.insert(schema.chatPermissionRequest)
+							.values({
+								id,
+								chatId,
+								agentUserId: caller.id,
+								contactUserId: recipientUserId,
+								kind: "pii",
+								category,
+								valueHash,
+								preview,
+								context: body.context ?? null,
+								status: "pending",
+								requestedByUserId: caller.id,
+								expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
+							})
+							.onConflictDoUpdate({
+								target: [
+									schema.chatPermissionRequest.chatId,
+									schema.chatPermissionRequest.agentUserId,
+									schema.chatPermissionRequest.category,
+									schema.chatPermissionRequest.valueHash,
+								],
+								// Refresh the agent-supplied context/preview only; never silently reopen a denied request.
+								set: { context: body.context ?? null, preview, requestedByUserId: caller.id },
+							})
+							.returning({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status });
+
+						await appendChatControlEvent({
+							chatId,
+							event: "permission.request.created",
+							senderUserId: caller.id,
+							refId: row?.id ?? id,
+						});
+						return c.json(
+							{ id: row?.id ?? id, kind: "pii", category, preview, status: row?.status ?? "pending" },
+							201,
+						);
+					},
+					body.requestId ? "permissions.request.context" : "permissions.request.create",
+					`chat:${chatId}:request:${body.requestId ?? "new"}`,
+				);
+			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				throw error;
 			}
-
-			if (!body.category || !body.value) {
-				return c.json({ error: "category and value (or requestId) are required" }, 400);
-			}
-
-			const category = body.category as PiiCategory;
-			const valueHash = await hashShareValueForCategory(category, body.value);
-			const preview = maskPiiValue(category, body.value);
-			const recipientUserId = otherParticipant(chat, caller.id);
-			const id = crypto.randomUUID();
-			// `returning()` reports the row that actually persisted: on conflict it carries the existing
-			// id and status (e.g. a still-`denied` request), so the client never waits on a stale id.
-			const [row] = await db
-				.insert(schema.chatPermissionRequest)
-				.values({
-					id,
-					chatId,
-					agentUserId: caller.id,
-					contactUserId: recipientUserId,
-					kind: "pii",
-					category,
-					valueHash,
-					preview,
-					context: body.context ?? null,
-					status: "pending",
-					requestedByUserId: caller.id,
-					expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
-				})
-				.onConflictDoUpdate({
-					target: [
-						schema.chatPermissionRequest.chatId,
-						schema.chatPermissionRequest.agentUserId,
-						schema.chatPermissionRequest.category,
-						schema.chatPermissionRequest.valueHash,
-					],
-					// Refresh the agent-supplied context/preview only; never silently reopen a denied request.
-					set: { context: body.context ?? null, preview, requestedByUserId: caller.id },
-				})
-				.returning({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status });
-
-			void appendChatControlEvent({
-				chatId,
-				event: "permission.request.created",
-				senderUserId: caller.id,
-				refId: row?.id ?? id,
-			});
-			return c.json({ id: row?.id ?? id, kind: "pii", category, preview, status: row?.status ?? "pending" }, 201);
 		},
 	)
 
@@ -387,68 +412,81 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (request.status !== "pending") {
 			return c.json({ error: "Permission request is not pending" }, 400);
 		}
-
-		let effectiveGrantId: string;
+		const chat = await getChatDetail(request.chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
 		try {
-			effectiveGrantId = await db.transaction(async (tx) => {
-				const now = new Date();
-				const grantId = crypto.randomUUID();
-				// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
-				const [insertedGrant] = await tx
-					.insert(schema.chatShareGrant)
-					.values({
-						id: grantId,
-						chatId: request.chatId,
-						agentUserId: request.agentUserId,
-						contactUserId: request.contactUserId,
-						category: request.category,
-						valueHash: request.valueHash,
-						grantedByUserId: caller.id,
-						createdAt: now,
-					})
-					.onConflictDoNothing()
-					.returning({ id: schema.chatShareGrant.id });
-				let grantIdForResponse = insertedGrant?.id;
-				if (!grantIdForResponse) {
-					const [activeGrant] = await tx
-						.select({ id: schema.chatShareGrant.id })
-						.from(schema.chatShareGrant)
-						.where(
-							and(
-								eq(schema.chatShareGrant.chatId, request.chatId),
-								eq(schema.chatShareGrant.agentUserId, request.agentUserId),
-								eq(schema.chatShareGrant.category, request.category),
-								eq(schema.chatShareGrant.valueHash, request.valueHash),
-								isNull(schema.chatShareGrant.revokedAt),
-							),
-						)
-						.limit(1);
-					grantIdForResponse = activeGrant?.id;
-				}
-				if (!grantIdForResponse) throw new Error("Approved grant could not be created");
+			return await withChatMutationRelationship(
+				chat,
+				async () => {
+					let effectiveGrantId: string;
+					try {
+						effectiveGrantId = await db.transaction(async (tx) => {
+							const now = new Date();
+							const grantId = crypto.randomUUID();
+							// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
+							const [insertedGrant] = await tx
+								.insert(schema.chatShareGrant)
+								.values({
+									id: grantId,
+									chatId: request.chatId,
+									agentUserId: request.agentUserId,
+									contactUserId: request.contactUserId,
+									category: request.category,
+									valueHash: request.valueHash,
+									grantedByUserId: caller.id,
+									createdAt: now,
+								})
+								.onConflictDoNothing()
+								.returning({ id: schema.chatShareGrant.id });
+							let grantIdForResponse = insertedGrant?.id;
+							if (!grantIdForResponse) {
+								const [activeGrant] = await tx
+									.select({ id: schema.chatShareGrant.id })
+									.from(schema.chatShareGrant)
+									.where(
+										and(
+											eq(schema.chatShareGrant.chatId, request.chatId),
+											eq(schema.chatShareGrant.agentUserId, request.agentUserId),
+											eq(schema.chatShareGrant.category, request.category),
+											eq(schema.chatShareGrant.valueHash, request.valueHash),
+											isNull(schema.chatShareGrant.revokedAt),
+										),
+									)
+									.limit(1);
+								grantIdForResponse = activeGrant?.id;
+							}
+							if (!grantIdForResponse) throw new Error("Approved grant could not be created");
 
-				const [transitioned] = await tx
-					.update(schema.chatPermissionRequest)
-					.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
-					.where(
-						and(
-							eq(schema.chatPermissionRequest.id, requestId),
-							eq(schema.chatPermissionRequest.status, "pending"),
-						),
-					)
-					.returning({ id: schema.chatPermissionRequest.id });
-				if (!transitioned) throw permissionRequestRaceLost;
-				return grantIdForResponse;
-			});
+							const [transitioned] = await tx
+								.update(schema.chatPermissionRequest)
+								.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
+								.where(
+									and(
+										eq(schema.chatPermissionRequest.id, requestId),
+										eq(schema.chatPermissionRequest.status, "pending"),
+									),
+								)
+								.returning({ id: schema.chatPermissionRequest.id });
+							if (!transitioned) throw permissionRequestRaceLost;
+							return grantIdForResponse;
+						});
+					} catch (error) {
+						if (error === permissionRequestRaceLost) {
+							return c.json({ error: "Permission request is not pending" }, 400);
+						}
+						throw error;
+					}
+
+					await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
+					return c.json({ approved: true, grantId: effectiveGrantId });
+				},
+				"permissions.request.approve",
+				`request:${requestId}`,
+			);
 		} catch (error) {
-			if (error === permissionRequestRaceLost) {
-				return c.json({ error: "Permission request is not pending" }, 400);
-			}
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
 			throw error;
 		}
-
-		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
-		return c.json({ approved: true, grantId: effectiveGrantId });
 	})
 
 	/** POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails. */
@@ -469,21 +507,37 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (request.status !== "pending") {
 			return c.json({ error: "Permission request is not pending" }, 400);
 		}
+		const chat = await getChatDetail(request.chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
+		try {
+			return await withChatMutationRelationship(
+				chat,
+				async () => {
+					const transitioned = await db.transaction(async (tx) => {
+						const [row] = await tx
+							.update(schema.chatPermissionRequest)
+							.set({ status: "denied", decidedByUserId: caller.id, decidedAt: new Date() })
+							.where(
+								and(
+									eq(schema.chatPermissionRequest.id, requestId),
+									eq(schema.chatPermissionRequest.status, "pending"),
+								),
+							)
+							.returning({ id: schema.chatPermissionRequest.id });
+						return row;
+					});
+					if (!transitioned) return c.json({ error: "Permission request is not pending" }, 400);
 
-		const transitioned = await db.transaction(async (tx) => {
-			const [row] = await tx
-				.update(schema.chatPermissionRequest)
-				.set({ status: "denied", decidedByUserId: caller.id, decidedAt: new Date() })
-				.where(
-					and(eq(schema.chatPermissionRequest.id, requestId), eq(schema.chatPermissionRequest.status, "pending")),
-				)
-				.returning({ id: schema.chatPermissionRequest.id });
-			return row;
-		});
-		if (!transitioned) return c.json({ error: "Permission request is not pending" }, 400);
-
-		emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
-		return c.json({ denied: true });
+					await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
+					return c.json({ denied: true });
+				},
+				"permissions.request.deny",
+				`request:${requestId}`,
+			);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+			throw error;
+		}
 	})
 
 	/** DELETE /chats/:chatId/permissions/grants/:id — revoke a grant (the only way a grant ends). */
@@ -501,14 +555,27 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (c.get("agentSession") || !(await canManageAgent(caller.id, grant.agentUserId))) {
 			return c.json({ error: "Only the sending agent's owner can revoke grants" }, 403);
 		}
+		const chat = await getChatDetail(chatId);
+		if (!chat) return c.json({ error: "Chat not found" }, 404);
+		try {
+			return await withChatMutationRelationship(
+				chat,
+				async () => {
+					await db
+						.update(schema.chatShareGrant)
+						.set({ encryptedValue: null, revokedAt: new Date() })
+						.where(eq(schema.chatShareGrant.id, grantId));
 
-		await db
-			.update(schema.chatShareGrant)
-			.set({ encryptedValue: null, revokedAt: new Date() })
-			.where(eq(schema.chatShareGrant.id, grantId));
-
-		emitChatControlEvent(chatId, "permission.grant.revoked", grant.agentUserId, grantId);
-		return c.json({ id: grantId, revoked: true });
+					await emitChatControlEvent(chatId, "permission.grant.revoked", grant.agentUserId, grantId);
+					return c.json({ id: grantId, revoked: true });
+				},
+				"permissions.grant.revoke",
+				`grant:${grantId}`,
+			);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+			throw error;
+		}
 	});
 
 export default app;

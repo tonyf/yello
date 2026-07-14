@@ -235,6 +235,33 @@ CREATE TABLE "agent_contact" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "contact_relationship" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"generation" integer DEFAULT 0 NOT NULL,
+	"status" text DEFAULT 'removed' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "contactRelationship_sorted_pair_check" CHECK ("contact_relationship"."user_a_id" < "contact_relationship"."user_b_id"),
+	CONSTRAINT "contactRelationship_generation_check" CHECK ("contact_relationship"."generation" >= 0),
+	CONSTRAINT "contactRelationship_status_check" CHECK ("contact_relationship"."status" IN ('active', 'removing', 'removed'))
+);
+--> statement-breakpoint
+CREATE TABLE "contact_relationship_mutation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"relationship_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"operation" text NOT NULL,
+	"operation_ref" text NOT NULL,
+	"process_boot_id" text NOT NULL,
+	"process_id" text NOT NULL,
+	"process_started_at" timestamp NOT NULL,
+	"server_instance_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "contactRelationshipMutation_generation_check" CHECK ("contact_relationship_mutation"."generation" > 0)
+);
+--> statement-breakpoint
 CREATE TABLE "agent_ownership" (
 	"id" text PRIMARY KEY NOT NULL,
 	"agent_user_id" text NOT NULL,
@@ -415,7 +442,9 @@ CREATE TABLE "contact_request" (
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"send_approved_at" timestamp,
 	"denied_at" timestamp,
-	"responded_at" timestamp
+	"responded_at" timestamp,
+	"removed_at" timestamp,
+	"removed_by_user_id" text
 );
 --> statement-breakpoint
 CREATE TABLE "handle_registry" (
@@ -470,6 +499,9 @@ ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_invite
 ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_accepted_by_user_id_user_id_fk" FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_relationship" ADD CONSTRAINT "contact_relationship_user_a_id_user_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_relationship" ADD CONSTRAINT "contact_relationship_user_b_id_user_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_relationship_mutation" ADD CONSTRAINT "contact_relationship_mutation_relationship_id_contact_relationship_id_fk" FOREIGN KEY ("relationship_id") REFERENCES "public"."contact_relationship"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_user_id_user_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_org_id_organization_id_fk" FOREIGN KEY ("owner_org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -512,6 +544,7 @@ ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_source_agent_user_
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_target_agent_user_id_user_id_fk" FOREIGN KEY ("target_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_removed_by_user_id_user_id_fk" FOREIGN KEY ("removed_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_userId_idx" ON "agent" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_hostId_idx" ON "agent" USING btree ("host_id");--> statement-breakpoint
@@ -553,6 +586,8 @@ CREATE INDEX "accountSignupInvite_status_idx" ON "account_signup_invite" USING b
 CREATE UNIQUE INDEX "agentContact_agent_contact_uidx" ON "agent_contact" USING btree ("agent_user_id","contact_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_agentUserId_idx" ON "agent_contact" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_contactUserId_idx" ON "agent_contact" USING btree ("contact_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "contactRelationship_user_pair_uidx" ON "contact_relationship" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
+CREATE INDEX "contactRelationshipMutation_relationship_idx" ON "contact_relationship_mutation" USING btree ("relationship_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentOwnership_agentUserId_uidx" ON "agent_ownership" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerUserId_idx" ON "agent_ownership" USING btree ("owner_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerOrgId_idx" ON "agent_ownership" USING btree ("owner_org_id");--> statement-breakpoint

@@ -356,7 +356,35 @@ describe("database migrations", () => {
 			`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
 		);
 		expect(tables.rows.map((row) => row.table_name)).toEqual(
-			expect.arrayContaining(["agent_ownership", "agent_visibility_grant", "handle_registry", "team", "user"]),
+			expect.arrayContaining([
+				"agent_ownership",
+				"agent_visibility_grant",
+				"contact_relationship",
+				"contact_relationship_mutation",
+				"handle_registry",
+				"team",
+				"user",
+			]),
+		);
+		const reservationColumns = await pglite.query<{ column_name: string; is_nullable: string }>(
+			`SELECT column_name, is_nullable
+			 FROM information_schema.columns
+			 WHERE table_name = 'contact_relationship_mutation'
+			 ORDER BY column_name`,
+		);
+		expect(reservationColumns.rows).toEqual(
+			expect.arrayContaining(
+				[
+					"generation",
+					"operation",
+					"operation_ref",
+					"process_boot_id",
+					"process_id",
+					"process_started_at",
+					"relationship_id",
+					"server_instance_id",
+				].map((column_name) => ({ column_name, is_nullable: "NO" })),
+			),
 		);
 	});
 

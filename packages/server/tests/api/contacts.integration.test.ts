@@ -1,0 +1,519 @@
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as schema from "@/db/schema";
+import {
+	makeAgent,
+	makeContactEdge,
+	makeContactRequest,
+	makeHuman,
+	makeOrg,
+	makePersonalAgent,
+} from "../helpers/test-db";
+
+const testDbPromise = vi.hoisted(async () => {
+	const { createTestDb } = await import("../helpers/test-db");
+	return createTestDb();
+});
+
+let currentUser: { id: string; role?: string | null } = { id: "unset" };
+let currentAgentSession: unknown = null;
+let capabilityAllowed = true;
+
+vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("dotenv/config", () => ({}));
+vi.mock("@/lib/auth", () => ({
+	agentSessionHasCapability: vi.fn(() => capabilityAllowed),
+	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
+		c.set("user", currentUser);
+		c.set("session", { id: "session-1" });
+		c.set("agentSession", currentAgentSession);
+		await next();
+	}),
+}));
+
+const appPromise = import("@/api/contacts").then((module) => module.default);
+const contactRequestsAppPromise = import("@/api/contact-requests").then((module) => module.default);
+const relationshipServicePromise = import("@/lib/contact-relationships");
+
+async function get(path: string) {
+	return (await appPromise).request(path);
+}
+
+async function remove(path: string) {
+	return (await appPromise).request(path, { method: "DELETE" });
+}
+
+async function postContactRequest(path: string, body: Record<string, unknown> = {}) {
+	return (await contactRequestsAppPromise).request(path, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+describe("contacts resource (integration)", () => {
+	let db: Awaited<typeof testDbPromise>["db"];
+
+	beforeEach(async () => {
+		db = (await testDbPromise).db;
+		currentAgentSession = null;
+		capabilityAllowed = true;
+	});
+
+	async function setupPair() {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		const humanA = await makeHuman(db, orgA.id, "owner");
+		const humanB = await makeHuman(db, orgB.id, "owner");
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		const request = await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		return { orgA, orgB, agentA, agentB, humanA, humanB, request };
+	}
+
+	it("lists only a managed source graph with query and opaque cursor pagination", async () => {
+		const { agentA, agentB, humanA, orgB } = await setupPair();
+		const orgC = await makeOrg(db);
+		const agentC = await makeAgent(db, orgC.id, { name: "Needle Agent", username: "needle" });
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentC.user.id });
+		await makeContactEdge(db, { agentUserId: agentC.user.id, contactUserId: agentA.user.id });
+
+		currentUser = humanA.user;
+		const queried = await get(`/${agentA.user.id}/contacts?q=needle`);
+		expect(queried.status).toBe(200);
+		const queriedBody = await queried.json();
+		expect(queriedBody.data).toHaveLength(1);
+		expect(queriedBody.data[0]).toMatchObject({
+			contactAgentUserId: agentC.user.id,
+			available: true,
+			peer: { handle: `${orgC.slug}/needle`, owner: { type: "organization", organizationId: orgC.id } },
+		});
+
+		const first = await get(`/${agentA.user.id}/contacts?limit=1`);
+		const firstBody = await first.json();
+		expect(firstBody.data).toHaveLength(1);
+		expect(firstBody.page).toMatchObject({ cursor: expect.any(String), hasMore: true });
+		const second = await get(
+			`/${agentA.user.id}/contacts?limit=1&cursor=${encodeURIComponent(firstBody.page.cursor)}`,
+		);
+		const secondBody = await second.json();
+		expect(secondBody.data).toHaveLength(1);
+		expect(secondBody.data[0].contactAgentUserId).not.toBe(firstBody.data[0].contactAgentUserId);
+		expect(secondBody.page).toEqual({ cursor: null, hasMore: false });
+
+		const unmanaged = await get(`/${agentB.user.id}/contacts`);
+		expect(unmanaged.status).toBe(403);
+		expect(orgB.id).not.toBe(orgC.id);
+	});
+
+	it("requires a capability-bearing delegated runtime and forces agent callers to self", async () => {
+		const { agentA, agentB } = await setupPair();
+		currentUser = agentA.user;
+
+		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(403);
+		currentAgentSession = { agent: { id: "runtime" } };
+		capabilityAllowed = false;
+		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(403);
+		capabilityAllowed = true;
+		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(200);
+		expect((await get(`/${agentB.user.id}/contacts`)).status).toBe(403);
+	});
+
+	it("returns retained banned peers explicitly unavailable", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		await db.update(schema.user).set({ banned: true }).where(eq(schema.user.id, agentB.user.id));
+		currentUser = humanA.user;
+		const response = await get(`/${agentA.user.id}/contacts`);
+		const item = (await response.json()).data.find(
+			(row: { contactAgentUserId: string }) => row.contactAgentUserId === agentB.user.id,
+		);
+		expect(item).toMatchObject({ contactAgentUserId: agentB.user.id, available: false, peer: null });
+	});
+
+	it("returns a peer unavailable when its personal owner is unavailable", async () => {
+		const { agentA, humanA } = await setupPair();
+		const owner = await makeHuman(db, (await makeOrg(db)).id);
+		await db.update(schema.user).set({ banned: true }).where(eq(schema.user.id, owner.user.id));
+		const peer = await makePersonalAgent(db, owner.user.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: peer.user.id });
+		await makeContactEdge(db, { agentUserId: peer.user.id, contactUserId: agentA.user.id });
+
+		currentUser = humanA.user;
+		const response = await get(`/${agentA.user.id}/contacts`);
+		const item = (await response.json()).data.find(
+			(row: { contactAgentUserId: string }) => row.contactAgentUserId === peer.user.id,
+		);
+		expect(item).toMatchObject({ contactAgentUserId: peer.user.id, available: false, peer: null });
+	});
+
+	it("atomically removes both edges, records history, revokes grants, and is repeat-safe", async () => {
+		const { agentA, agentB, humanA, request } = await setupPair();
+		const [sortedA, sortedB] = [agentA.user.id, agentB.user.id].sort();
+		const chatId = crypto.randomUUID();
+		await db.insert(schema.chat).values({ id: chatId, userAId: sortedA, userBId: sortedB });
+		await db.insert(schema.chatShareGrant).values({
+			id: crypto.randomUUID(),
+			chatId,
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+			category: "email",
+			valueHash: crypto.randomUUID(),
+			encryptedValue: "ciphertext",
+			grantedByUserId: humanA.user.id,
+		});
+
+		currentUser = humanA.user;
+		const results = await Promise.all([
+			remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+			remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+		]);
+		expect(results.map((response) => response.status)).toEqual([200, 200]);
+		const bodies = await Promise.all(results.map((response) => response.json()));
+		expect(bodies.filter((body) => body.removed)).toHaveLength(1);
+
+		const edges = await db
+			.select()
+			.from(schema.agentContact)
+			.where(
+				or(
+					and(
+						eq(schema.agentContact.agentUserId, agentA.user.id),
+						eq(schema.agentContact.contactUserId, agentB.user.id),
+					),
+					and(
+						eq(schema.agentContact.agentUserId, agentB.user.id),
+						eq(schema.agentContact.contactUserId, agentA.user.id),
+					),
+				),
+			);
+		expect(edges).toHaveLength(0);
+		const [history] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id));
+		expect(history).toMatchObject({ status: "removed", removedByUserId: humanA.user.id });
+		expect(history?.removedAt).toBeInstanceOf(Date);
+		const [grant] = await db
+			.select()
+			.from(schema.chatShareGrant)
+			.where(and(eq(schema.chatShareGrant.chatId, chatId), isNull(schema.chatShareGrant.encryptedValue)));
+		expect(grant?.revokedAt).toBeInstanceOf(Date);
+
+		await db.insert(schema.contactRequest).values({
+			id: crypto.randomUUID(),
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "pending",
+		});
+		const pending = await db
+			.select()
+			.from(schema.contactRequest)
+			.where(
+				and(
+					inArray(schema.contactRequest.sourceAgentUserId, [agentA.user.id, agentB.user.id]),
+					eq(schema.contactRequest.status, "pending"),
+				),
+			);
+		expect(pending).toHaveLength(1);
+	});
+
+	it("keeps same-owner chat grants because the relationship gate treats those chats as internal", async () => {
+		const org = await makeOrg(db);
+		const agentA = await makeAgent(db, org.id);
+		const agentB = await makeAgent(db, org.id);
+		const human = await makeHuman(db, org.id, "owner");
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+		});
+		const [userAId, userBId] = [agentA.user.id, agentB.user.id].sort();
+		const chatId = crypto.randomUUID();
+		const grantId = crypto.randomUUID();
+		await db.insert(schema.chat).values({ id: chatId, userAId, userBId });
+		await db.insert(schema.chatShareGrant).values({
+			id: grantId,
+			chatId,
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+			category: "email",
+			valueHash: crypto.randomUUID(),
+			encryptedValue: "ciphertext",
+			grantedByUserId: human.user.id,
+		});
+
+		currentUser = human.user;
+		const response = await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`);
+		expect(await response.json()).toEqual({ removed: true, revokedGrantCount: 0 });
+		const [grant] = await db.select().from(schema.chatShareGrant).where(eq(schema.chatShareGrant.id, grantId));
+		expect(grant).toMatchObject({ encryptedValue: "ciphertext", revokedAt: null });
+	});
+
+	it("waits for a reserved mutation, blocks later generations, and releases reservations on throw", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		const { withContactRelationshipMutation, ContactRelationshipInactiveError } = await relationshipServicePromise;
+		await expect(
+			withContactRelationshipMutation(
+				agentA.user.id,
+				agentB.user.id,
+				async () => {
+					throw new Error("callback failed");
+				},
+				{ operation: "test.callback.throw", operationRef: "callback-throw" },
+			),
+		).rejects.toThrow("callback failed");
+		expect(await db.select().from(schema.contactRelationshipMutation)).toHaveLength(0);
+		let releaseMutation!: () => void;
+		const mutationBlocked = new Promise<void>((resolve) => {
+			releaseMutation = resolve;
+		});
+		let enteredMutation!: () => void;
+		const mutationEntered = new Promise<void>((resolve) => {
+			enteredMutation = resolve;
+		});
+		const mutation = withContactRelationshipMutation(
+			agentA.user.id,
+			agentB.user.id,
+			async () => {
+				enteredMutation();
+				await mutationBlocked;
+			},
+			{ operation: "test.suspended", operationRef: "suspension-barrier" },
+		);
+		await mutationEntered;
+		const [reservation] = await db.select().from(schema.contactRelationshipMutation);
+		expect(reservation).toMatchObject({
+			operation: "test.suspended",
+			operationRef: "suspension-barrier",
+			processBootId: expect.any(String),
+			processId: expect.any(String),
+			processStartedAt: expect.any(Date),
+			serverInstanceId: expect.any(String),
+		});
+		await db
+			.update(schema.contactRelationshipMutation)
+			.set({ createdAt: new Date("2000-01-01T00:00:00.000Z") })
+			.where(eq(schema.contactRelationshipMutation.id, reservation?.id ?? "missing"));
+
+		currentUser = humanA.user;
+		let removalFinished = false;
+		const removal = remove(`/${agentA.user.id}/contacts/${agentB.user.id}`).then((response) => {
+			removalFinished = true;
+			return response;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(removalFinished).toBe(false);
+
+		releaseMutation();
+		await mutation;
+		expect((await removal).status).toBe(200);
+		const callback = vi.fn(async () => undefined);
+		await expect(
+			withContactRelationshipMutation(agentA.user.id, agentB.user.id, callback, {
+				operation: "test.after-removal",
+				operationRef: "after-removal",
+			}),
+		).rejects.toBeInstanceOf(ContactRelationshipInactiveError);
+		expect(callback).not.toHaveBeenCalled();
+	});
+
+	it("restores the active generation when the final removal transaction rolls back", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		await db.execute(
+			sql.raw(`CREATE FUNCTION yello_test_fail_contact_delete() RETURNS trigger AS $$
+				BEGIN RAISE EXCEPTION 'forced removal failure'; END;
+				$$ LANGUAGE plpgsql`),
+		);
+		await db.execute(
+			sql.raw(`CREATE TRIGGER yello_test_fail_contact_delete
+				BEFORE DELETE ON agent_contact FOR EACH STATEMENT
+				EXECUTE FUNCTION yello_test_fail_contact_delete()`),
+		);
+		currentUser = humanA.user;
+		try {
+			expect((await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`)).status).toBe(500);
+		} finally {
+			await db.execute(sql.raw("DROP TRIGGER IF EXISTS yello_test_fail_contact_delete ON agent_contact"));
+			await db.execute(sql.raw("DROP FUNCTION IF EXISTS yello_test_fail_contact_delete()"));
+		}
+		const [left, right] = await Promise.all([
+			db
+				.select()
+				.from(schema.agentContact)
+				.where(
+					and(
+						eq(schema.agentContact.agentUserId, agentA.user.id),
+						eq(schema.agentContact.contactUserId, agentB.user.id),
+					),
+				),
+			db
+				.select()
+				.from(schema.agentContact)
+				.where(
+					and(
+						eq(schema.agentContact.agentUserId, agentB.user.id),
+						eq(schema.agentContact.contactUserId, agentA.user.id),
+					),
+				),
+		]);
+		expect(left).toHaveLength(1);
+		expect(right).toHaveLength(1);
+		const [state] = await db
+			.select()
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		expect(state?.status).toBe("active");
+	});
+
+	it("supports remove, fresh request, and route acceptance as a new generation", async () => {
+		const { agentA, agentB, humanA, humanB, request } = await setupPair();
+		currentUser = humanA.user;
+		expect((await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`)).status).toBe(200);
+
+		const created = await postContactRequest("/", {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+		});
+		expect(created.status).toBe(201);
+		const createdBody = await created.json();
+		currentUser = humanB.user;
+		expect((await postContactRequest(`/${createdBody.id}/accept`)).status).toBe(200);
+
+		const edges = await db
+			.select()
+			.from(schema.agentContact)
+			.where(inArray(schema.agentContact.agentUserId, [agentA.user.id, agentB.user.id]));
+		expect(edges).toHaveLength(2);
+		const [state] = await db
+			.select()
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		expect(state).toMatchObject({ status: "active", generation: 2 });
+		const [history] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id));
+		expect(history).toMatchObject({ status: "removed", removedAt: expect.any(Date) });
+	});
+
+	it("cascades relationship state and omits a deleted peer", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		const { withContactRelationshipMutation } = await relationshipServicePromise;
+		await withContactRelationshipMutation(agentA.user.id, agentB.user.id, async () => undefined, {
+			operation: "test.seed",
+			operationRef: "deleted-peer",
+		});
+		await db.delete(schema.user).where(eq(schema.user.id, agentB.user.id));
+
+		currentUser = humanA.user;
+		const body = await (await get(`/${agentA.user.id}/contacts`)).json();
+		expect(body.data).toEqual([]);
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+				),
+		).toEqual([]);
+	});
+
+	it("repairs a one-way edge drift by deleting the extant edge", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		const humanA = await makeHuman(db, orgA.id, "owner");
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		currentUser = humanA.user;
+		const response = await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ removed: true });
+		expect(
+			await db.select().from(schema.agentContact).where(eq(schema.agentContact.agentUserId, agentA.user.id)),
+		).toEqual([]);
+	});
+
+	it("rejects acceptance while removal waits on an in-flight mutation", async () => {
+		const { agentA, agentB, humanA, humanB } = await setupPair();
+		const pending = await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "pending",
+		});
+		const { withContactRelationshipMutation } = await relationshipServicePromise;
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered!: () => void;
+		const started = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const mutation = withContactRelationshipMutation(
+			agentA.user.id,
+			agentB.user.id,
+			async () => {
+				entered();
+				await blocked;
+			},
+			{ operation: "test.accept-race", operationRef: pending.id },
+		);
+		await started;
+		currentUser = humanA.user;
+		const removal = remove(`/${agentA.user.id}/contacts/${agentB.user.id}`);
+		for (let attempt = 0; attempt < 50; attempt += 1) {
+			const [state] = await db
+				.select()
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						and(
+							eq(schema.contactRelationship.userAId, agentA.user.id),
+							eq(schema.contactRelationship.userBId, agentB.user.id),
+						),
+						and(
+							eq(schema.contactRelationship.userAId, agentB.user.id),
+							eq(schema.contactRelationship.userBId, agentA.user.id),
+						),
+					),
+				);
+			if (state?.status === "removing") break;
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		currentUser = humanB.user;
+		const accepted = await postContactRequest(`/${pending.id}/accept`);
+		expect(accepted.status).toBe(409);
+		release();
+		await mutation;
+		expect((await removal).status).toBe(200);
+	});
+});

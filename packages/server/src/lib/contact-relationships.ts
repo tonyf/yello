@@ -1,0 +1,490 @@
+import { aliasedTable, and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { formatAgentHandle } from "@/lib/agent-handles";
+import { agentOwnershipRowsShareOwner } from "@/lib/agent-ownership";
+import { parseContactPolicy } from "@/lib/contact-policy";
+
+const ownerUser = aliasedTable(schema.user, "contact_owner_user");
+const SERVER_PROCESS_BOOT_ID = crypto.randomUUID();
+const SERVER_PROCESS_STARTED_AT = new Date();
+
+export type ContactListCursor = { createdAt: string; id: string };
+
+export type ListAgentContactsInput = {
+	agentUserId: string;
+	q?: string;
+	cursor?: string;
+	limit?: number;
+};
+
+type ContactListRow = {
+	id: string;
+	contactAgentUserId: string;
+	createdAt: Date;
+	policy: string | null;
+	name: string;
+	username: string | null;
+	image: string | null;
+	banned: boolean | null;
+	ownerType: "user" | "organization" | null;
+	ownerUserId: string | null;
+	ownerUserName: string | null;
+	ownerUsername: string | null;
+	ownerUserImage: string | null;
+	ownerUserBanned: boolean | null;
+	ownerOrgId: string | null;
+	ownerOrgName: string | null;
+	ownerOrgSlug: string | null;
+	ownerOrgLogo: string | null;
+};
+
+function encodeCursor(cursor: ContactListCursor) {
+	return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+function decodeCursor(cursor: string | undefined): ContactListCursor | null {
+	if (!cursor) return null;
+	try {
+		const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Partial<ContactListCursor>;
+		if (
+			typeof parsed.createdAt !== "string" ||
+			Number.isNaN(Date.parse(parsed.createdAt)) ||
+			typeof parsed.id !== "string"
+		) {
+			throw new Error("invalid cursor");
+		}
+		return { createdAt: parsed.createdAt, id: parsed.id };
+	} catch {
+		throw new InvalidContactCursorError();
+	}
+}
+
+export class InvalidContactCursorError extends Error {
+	constructor() {
+		super("Invalid contacts cursor");
+		this.name = "InvalidContactCursorError";
+	}
+}
+
+/** Relational, source-agent-scoped contact listing. Never uses the public search index. */
+export async function listAgentContacts(input: ListAgentContactsInput) {
+	const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
+	const cursor = decodeCursor(input.cursor);
+	const query = input.q?.trim();
+	const ownerHandle = sql<string | null>`case
+		when ${schema.agentOwnership.ownerType} = 'user' then ${ownerUser.username}
+		when ${schema.agentOwnership.ownerType} = 'organization' then ${schema.organization.slug}
+		else null
+	end`;
+	const fullyQualifiedHandle = sql<string | null>`concat(${ownerHandle}, '/', ${schema.user.username})`;
+	const where = and(
+		eq(schema.agentContact.agentUserId, input.agentUserId),
+		cursor
+			? or(
+					lt(schema.agentContact.createdAt, new Date(cursor.createdAt)),
+					and(
+						eq(schema.agentContact.createdAt, new Date(cursor.createdAt)),
+						lt(schema.agentContact.id, cursor.id),
+					),
+				)
+			: undefined,
+		query
+			? and(
+					sql`coalesce(${schema.user.banned}, false) = false`,
+					sql`(${schema.agentOwnership.ownerType} <> 'user' or coalesce(${ownerUser.banned}, false) = false)`,
+					or(
+						ilike(schema.user.name, `%${query}%`),
+						ilike(schema.user.username, `%${query}%`),
+						ilike(ownerHandle, `%${query}%`),
+						ilike(fullyQualifiedHandle, `%${query}%`),
+					),
+				)
+			: undefined,
+	);
+
+	const rows = (await db
+		.select({
+			id: schema.agentContact.id,
+			contactAgentUserId: schema.agentContact.contactUserId,
+			createdAt: schema.agentContact.createdAt,
+			policy: schema.agentContact.policy,
+			name: schema.user.name,
+			username: schema.user.username,
+			image: schema.user.image,
+			banned: schema.user.banned,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerUserName: ownerUser.name,
+			ownerUsername: ownerUser.username,
+			ownerUserImage: ownerUser.image,
+			ownerUserBanned: ownerUser.banned,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+			ownerOrgName: schema.organization.name,
+			ownerOrgSlug: schema.organization.slug,
+			ownerOrgLogo: schema.organization.logo,
+		})
+		.from(schema.agentContact)
+		.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
+		.leftJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.agentContact.contactUserId))
+		.leftJoin(
+			ownerUser,
+			and(eq(schema.agentOwnership.ownerType, "user"), eq(ownerUser.id, schema.agentOwnership.ownerUserId)),
+		)
+		.leftJoin(
+			schema.organization,
+			and(
+				eq(schema.agentOwnership.ownerType, "organization"),
+				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
+			),
+		)
+		.where(where)
+		.orderBy(desc(schema.agentContact.createdAt), desc(schema.agentContact.id))
+		.limit(limit + 1)) as ContactListRow[];
+
+	const hasMore = rows.length > limit;
+	const page = rows.slice(0, limit);
+	const last = page.at(-1);
+	return {
+		data: page.map((row) => {
+			const owner =
+				row.ownerType === "user" && row.ownerUserId && row.ownerUserName && row.ownerUserBanned !== true
+					? {
+							type: "user" as const,
+							userId: row.ownerUserId,
+							name: row.ownerUserName,
+							username: row.ownerUsername,
+							image: row.ownerUserImage,
+						}
+					: row.ownerType === "organization" && row.ownerOrgId && row.ownerOrgName && row.ownerOrgSlug
+						? {
+								type: "organization" as const,
+								organizationId: row.ownerOrgId,
+								name: row.ownerOrgName,
+								slug: row.ownerOrgSlug,
+								logo: row.ownerOrgLogo,
+							}
+						: null;
+			const ownerHandle = owner?.type === "user" ? owner.username : owner?.slug;
+			const available = row.banned !== true && !!row.username && !!owner && !!ownerHandle;
+			return {
+				contactAgentUserId: row.contactAgentUserId,
+				available,
+				peer: available
+					? {
+							userId: row.contactAgentUserId,
+							name: row.name,
+							username: row.username,
+							image: row.image,
+							handle: formatAgentHandle(ownerHandle, row.username),
+							owner,
+						}
+					: null,
+				createdAt: row.createdAt.toISOString(),
+				outboundPolicy: parseContactPolicy(row.policy),
+			};
+		}),
+		page: {
+			cursor: hasMore && last ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id }) : null,
+			hasMore,
+		},
+	};
+}
+
+export type RemoveAgentContactInput = {
+	agentUserId: string;
+	contactAgentUserId: string;
+	removedByUserId: string;
+};
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function canonicalPair(userAId: string, userBId: string) {
+	return [userAId, userBId].sort() as [string, string];
+}
+
+async function ensureRelationshipState(tx: DbTransaction, pair: [string, string]) {
+	const edges = await tx
+		.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+		.from(schema.agentContact)
+		.where(
+			or(
+				and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+				and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+			),
+		);
+	const bilateral =
+		edges.some((edge) => edge.agentUserId === pair[0] && edge.contactUserId === pair[1]) &&
+		edges.some((edge) => edge.agentUserId === pair[1] && edge.contactUserId === pair[0]);
+	await tx
+		.insert(schema.contactRelationship)
+		.values({
+			id: crypto.randomUUID(),
+			userAId: pair[0],
+			userBId: pair[1],
+			generation: bilateral ? 1 : 0,
+			status: bilateral ? "active" : "removed",
+		})
+		.onConflictDoNothing({
+			target: [schema.contactRelationship.userAId, schema.contactRelationship.userBId],
+		});
+}
+
+async function lockRelationshipState(tx: DbTransaction, pair: [string, string], mode: "share" | "update") {
+	await ensureRelationshipState(tx, pair);
+	const [state] = await tx
+		.select()
+		.from(schema.contactRelationship)
+		.where(and(eq(schema.contactRelationship.userAId, pair[0]), eq(schema.contactRelationship.userBId, pair[1])))
+		.for(mode);
+	if (!state) throw new Error("Contact relationship coordination row is unavailable");
+	return state;
+}
+
+export async function withContactRelationshipExclusive<T>(
+	tx: DbTransaction,
+	userAId: string,
+	userBId: string,
+	callback: (input: { pair: [string, string]; state: typeof schema.contactRelationship.$inferSelect }) => Promise<T>,
+) {
+	const pair = canonicalPair(userAId, userBId);
+	const state = await lockRelationshipState(tx, pair, "update");
+	return callback({ pair, state });
+}
+
+/**
+ * Creates a non-expiring, generation-bound reservation before the external mutation callback.
+ * Removal blocks new reservations and cannot return until every prior reservation is released.
+ */
+export async function withContactRelationshipMutation<T>(
+	userAId: string,
+	userBId: string,
+	callback: () => Promise<T>,
+	metadata: { operation: string; operationRef: string },
+) {
+	const reservation = await db.transaction(async (tx) => {
+		const pair = canonicalPair(userAId, userBId);
+		const state = await lockRelationshipState(tx, pair, "update");
+		const edges = await tx
+			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+			.from(schema.agentContact)
+			.where(
+				or(
+					and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+					and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+				),
+			);
+		const bilateral =
+			edges.some((edge) => edge.agentUserId === pair[0] && edge.contactUserId === pair[1]) &&
+			edges.some((edge) => edge.agentUserId === pair[1] && edge.contactUserId === pair[0]);
+		if (state.status !== "active" || !bilateral) throw new ContactRelationshipInactiveError();
+		const id = crypto.randomUUID();
+		await tx.insert(schema.contactRelationshipMutation).values({
+			id,
+			relationshipId: state.id,
+			generation: state.generation,
+			operation: metadata.operation,
+			operationRef: metadata.operationRef,
+			processBootId: SERVER_PROCESS_BOOT_ID,
+			processId: String(process.pid),
+			processStartedAt: SERVER_PROCESS_STARTED_AT,
+			serverInstanceId:
+				process.env.RAILWAY_REPLICA_ID ?? process.env.HOSTNAME ?? process.env.RAILWAY_DEPLOYMENT_ID ?? "local",
+		});
+		return { id };
+	});
+	try {
+		return await callback();
+	} finally {
+		await db
+			.delete(schema.contactRelationshipMutation)
+			.where(eq(schema.contactRelationshipMutation.id, reservation.id));
+	}
+}
+
+export class ContactRelationshipInactiveError extends Error {
+	constructor() {
+		super("External chat mutations require an active bilateral contact relationship");
+		this.name = "ContactRelationshipInactiveError";
+	}
+}
+
+async function waitForRelationshipMutations(relationshipId: string) {
+	for (;;) {
+		const [active] = await db
+			.select({ id: schema.contactRelationshipMutation.id })
+			.from(schema.contactRelationshipMutation)
+			.where(eq(schema.contactRelationshipMutation.relationshipId, relationshipId))
+			.limit(1);
+		if (!active) return;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+/**
+ * Atomically removes a bilateral relationship, preserves accepted-request audit history, and
+ * darkens every active grant for external chats between the pair.
+ */
+export async function removeAgentContact(input: RemoveAgentContactInput) {
+	if (input.agentUserId === input.contactAgentUserId) {
+		return { removed: false, revokedGrantCount: 0 };
+	}
+	const pair = canonicalPair(input.agentUserId, input.contactAgentUserId);
+	const prepared = await db.transaction((tx) =>
+		withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
+			const [edge] = await tx
+				.select({ id: schema.agentContact.id })
+				.from(schema.agentContact)
+				.where(
+					or(
+						and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+						and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+					),
+				)
+				.limit(1);
+			if (!edge) {
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: "removed", updatedAt: new Date() })
+					.where(eq(schema.contactRelationship.id, state.id));
+				return { relationshipId: state.id, generation: state.generation, skip: true };
+			}
+			if (state.status !== "removing") {
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: "removing", updatedAt: new Date() })
+					.where(eq(schema.contactRelationship.id, state.id));
+			}
+			return { relationshipId: state.id, generation: state.generation, skip: false };
+		}),
+	);
+	if (prepared.skip) return { removed: false, revokedGrantCount: 0 };
+	await waitForRelationshipMutations(prepared.relationshipId);
+
+	try {
+		return await db.transaction(async (tx) => {
+			return withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
+				if (state.status !== "removing" || state.generation !== prepared.generation) {
+					return { removed: false, revokedGrantCount: 0 };
+				}
+				const edges = await tx
+					.select({ id: schema.agentContact.id })
+					.from(schema.agentContact)
+					.where(
+						or(
+							and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+							and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+						),
+					)
+					.orderBy(schema.agentContact.id)
+					.for("update");
+
+				if (edges.length === 0) {
+					await tx
+						.update(schema.contactRelationship)
+						.set({ status: "removed", updatedAt: new Date() })
+						.where(eq(schema.contactRelationship.id, state.id));
+					return { removed: false, revokedGrantCount: 0 };
+				}
+
+				const [acceptedRequest] = await tx
+					.select({ id: schema.contactRequest.id })
+					.from(schema.contactRequest)
+					.where(
+						and(
+							eq(schema.contactRequest.status, "accepted"),
+							or(
+								and(
+									eq(schema.contactRequest.sourceAgentUserId, pair[0]),
+									eq(schema.contactRequest.targetAgentUserId, pair[1]),
+								),
+								and(
+									eq(schema.contactRequest.sourceAgentUserId, pair[1]),
+									eq(schema.contactRequest.targetAgentUserId, pair[0]),
+								),
+							),
+						),
+					)
+					.orderBy(desc(schema.contactRequest.createdAt), desc(schema.contactRequest.id))
+					.limit(1)
+					.for("update");
+
+				const now = new Date();
+				await tx.delete(schema.agentContact).where(
+					inArray(
+						schema.agentContact.id,
+						edges.map((edge) => edge.id),
+					),
+				);
+				if (acceptedRequest) {
+					await tx
+						.update(schema.contactRequest)
+						.set({
+							status: "removed",
+							removedAt: now,
+							removedByUserId: input.removedByUserId,
+						})
+						.where(
+							and(
+								eq(schema.contactRequest.id, acceptedRequest.id),
+								eq(schema.contactRequest.status, "accepted"),
+							),
+						);
+				}
+
+				const ownershipRows = await tx
+					.select({
+						agentUserId: schema.agentOwnership.agentUserId,
+						ownerType: schema.agentOwnership.ownerType,
+						ownerUserId: schema.agentOwnership.ownerUserId,
+						ownerOrgId: schema.agentOwnership.ownerOrgId,
+					})
+					.from(schema.agentOwnership)
+					.where(inArray(schema.agentOwnership.agentUserId, pair));
+				const leftOwner = ownershipRows.find((row) => row.agentUserId === pair[0]);
+				const rightOwner = ownershipRows.find((row) => row.agentUserId === pair[1]);
+				const isExternal = !leftOwner || !rightOwner || !agentOwnershipRowsShareOwner(leftOwner, rightOwner);
+				let revokedGrantCount = 0;
+				if (isExternal) {
+					const chatsBetweenPair = tx
+						.select({ id: schema.chat.id })
+						.from(schema.chat)
+						.where(
+							or(
+								and(eq(schema.chat.userAId, pair[0]), eq(schema.chat.userBId, pair[1])),
+								and(eq(schema.chat.userAId, pair[1]), eq(schema.chat.userBId, pair[0])),
+							),
+						);
+					const revoked = await tx
+						.update(schema.chatShareGrant)
+						.set({ encryptedValue: null, revokedAt: now })
+						.where(
+							and(
+								isNull(schema.chatShareGrant.revokedAt),
+								inArray(schema.chatShareGrant.chatId, chatsBetweenPair),
+							),
+						)
+						.returning({ id: schema.chatShareGrant.id });
+					revokedGrantCount = revoked.length;
+				}
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: "removed", updatedAt: now })
+					.where(eq(schema.contactRelationship.id, state.id));
+
+				return { removed: true, revokedGrantCount };
+			});
+		});
+	} catch (error) {
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "active", updatedAt: new Date() })
+			.where(
+				and(
+					eq(schema.contactRelationship.id, prepared.relationshipId),
+					eq(schema.contactRelationship.status, "removing"),
+				),
+			);
+		throw error;
+	}
+}

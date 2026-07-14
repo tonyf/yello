@@ -52,6 +52,7 @@ describe("startChatPresenceHeartbeat", () => {
 	});
 
 	test("keeps terminal chat usable when presence create fails", async () => {
+		const errors: string[] = [];
 		const api = {
 			async createPresenceSession() {
 				throw new Error("presence unavailable");
@@ -68,10 +69,12 @@ describe("startChatPresenceHeartbeat", () => {
 			chatId: "chat-1",
 			kind: "agent",
 			intervalMs: 60_000,
+			onError: (message) => errors.push(message),
 		});
 
 		await expect(heartbeat.beat()).resolves.toBeUndefined();
 		heartbeat.stop();
+		expect(errors).toEqual(["presence unavailable"]);
 	});
 
 	test("creates a fresh lease after a scoped token expires", async () => {

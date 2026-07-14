@@ -1,4 +1,4 @@
-import type { Agent } from "@yellobook/core";
+import type { OwnerScopeAgent } from "@yellobook/core";
 import { PaneHeader } from "../components/layout";
 import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
@@ -7,20 +7,20 @@ type AgentOption = {
 	name: string;
 	description: string;
 	value: string;
-	agent?: Agent;
+	agent?: OwnerScopeAgent;
 };
 
-function ownerKey(agent: Agent) {
+function ownerKey(agent: OwnerScopeAgent) {
 	return agent.owner?.type === "user" ? "personal" : (agent.ownerHandle ?? "unknown");
 }
 
-function ownerLabel(agent: Agent) {
+function ownerLabel(agent: OwnerScopeAgent) {
 	return agent.owner?.type === "user" ? "Personal" : (agent.ownerHandle ?? agent.owner?.name ?? "Unknown owner");
 }
 
-function groupedOptions(agents: Agent[], runtimeStatuses?: Record<string, string>): AgentOption[] {
+function groupedOptions(agents: OwnerScopeAgent[], runtimeStatuses?: Record<string, string>): AgentOption[] {
 	const personal = agents.filter((agent) => ownerKey(agent) === "personal");
-	const grouped = new Map<string, Agent[]>();
+	const grouped = new Map<string, OwnerScopeAgent[]>();
 	for (const agent of agents.filter((candidate) => ownerKey(candidate) !== "personal")) {
 		const key = ownerKey(agent);
 		grouped.set(key, [...(grouped.get(key) ?? []), agent]);
@@ -55,9 +55,9 @@ export function AgentsPane({
 	focused,
 	runtimeStatuses,
 }: {
-	agents: Agent[];
-	selectedAgent: Agent | null;
-	onSelect: (agent: Agent) => void;
+	agents: OwnerScopeAgent[];
+	selectedAgent: OwnerScopeAgent | null;
+	onSelect: (agent: OwnerScopeAgent) => void;
 	focused: boolean;
 	runtimeStatuses?: Record<string, string>;
 }) {

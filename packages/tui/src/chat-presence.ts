@@ -23,6 +23,7 @@ export function startChatPresenceHeartbeat(
 		kind: ChatPresenceKind;
 		getState?: () => ChatPresenceState;
 		intervalMs?: number;
+		onError?: (message: string) => void;
 	},
 ): ChatPresenceHeartbeat {
 	const clientId = `tui-${input.kind}-${crypto.randomUUID()}`;
@@ -32,6 +33,7 @@ export function startChatPresenceHeartbeat(
 	let lease: PresenceSession | null = null;
 	let token: string | null = null;
 	let inFlight: Promise<void> | null = null;
+	let lastError: string | null = null;
 
 	async function sendHeartbeat() {
 		if (inFlight) return inFlight;
@@ -57,11 +59,15 @@ export function startChatPresenceHeartbeat(
 				context: { chatId: input.chatId },
 			});
 			if (renewed.token) token = renewed.token;
+			lastError = null;
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 401) {
 				lease = null;
 				token = null;
 			}
+			const message = error instanceof Error ? error.message : "Presence update failed";
+			if (message !== lastError) input.onError?.(message);
+			lastError = message;
 			// Presence is advisory; terminal chat should still work if Redis/API presence is unavailable.
 		}
 	}

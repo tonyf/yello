@@ -27,20 +27,20 @@
 
 - [x] Add `requireAgentRuntime()` and `requireHumanRuntime()` helpers.
 - [x] Use `requireHumanRuntime()` in `agents create`.
-- [x] Use `requireAgentRuntime()` in `chats send` and `requests send`.
+- [x] Use `requireAgentRuntime()` in `chats send` and `contact-requests request`.
 - [x] Update error text to mention `yello login --agent` instead of broad env token setup.
 
 ### Task 3: Unified Login Command
 
 **Files:**
 - Modify: `packages/cli/src/commands/login.ts`
-- Modify: `packages/cli/src/commands/agents/register-runtime.ts`
+- Historical file: `packages/cli/src/commands/agents/register-runtime.ts` (removed after the flow moved to unified login)
 
 - [x] Add `--agent`, `--name`, `--capabilities`, `--reason`, `--host`, and `--open` flags to `yello login`.
 - [x] Keep default `yello login` as human device-code login.
 - [x] Move the register-runtime approval flow behind `yello login --agent`.
 - [x] Poll after registration until approval completes, then print linked agent/org details.
-- [x] Keep `agents register-runtime` as a compatibility alias or thin wrapper.
+- [x] Superseded: the compatibility alias was later removed; use `yello login --agent --name <runtime-name>`.
 
 ### Task 4: Docs And Verification
 

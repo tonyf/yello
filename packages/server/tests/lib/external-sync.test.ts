@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const poolQuery = vi.hoisted(() => vi.fn());
-const mockSyncPublicAgentSearchDocumentByUserId = vi.hoisted(() => vi.fn());
+const mockSyncAgentDirectorySearchDocumentByUserId = vi.hoisted(() => vi.fn());
 vi.mock("@/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
 vi.mock("@/db/schema", () => ({ agentOwnership: {} }));
 vi.mock("@/lib/billing", () => ({
@@ -9,7 +9,7 @@ vi.mock("@/lib/billing", () => ({
 	trackAgentBillingDifference: vi.fn(),
 }));
 vi.mock("@/lib/search", () => ({
-	syncPublicAgentSearchDocumentByUserId: mockSyncPublicAgentSearchDocumentByUserId,
+	syncAgentDirectorySearchDocumentByUserId: mockSyncAgentDirectorySearchDocumentByUserId,
 }));
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
@@ -84,7 +84,7 @@ describe("external sync worker", () => {
 	});
 
 	test("does not mark an unconfigured search provider as converged", async () => {
-		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
+		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValue({
 			ok: true,
 			action: "skipped",
 			reason: "Missing search index config",

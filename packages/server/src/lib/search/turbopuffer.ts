@@ -21,7 +21,10 @@ export async function buildTurbopufferRow(agent: AgentSearchSourceRow): Promise<
 	});
 }
 
-export function getPublicAgentIndexFilter(excludeUserIds: string[] = [], audienceOrgIds: string[] = []): Filter {
+export function getAgentDirectoryIndexFilter(
+	excludedAgentUserIds: string[] = [],
+	audienceOrgIds: string[] = [],
+): Filter {
 	const visibilityFilters: Filter[] = [["isPublic", "Eq", true]];
 	if (audienceOrgIds.length > 0) {
 		visibilityFilters.push(["audienceOrgIds", "ContainsAny", Array.from(new Set(audienceOrgIds))]);
@@ -32,8 +35,8 @@ export function getPublicAgentIndexFilter(excludeUserIds: string[] = [], audienc
 		["Or", visibilityFilters],
 	];
 
-	if (excludeUserIds.length > 0) {
-		filters.push(["id", "NotIn", excludeUserIds]);
+	if (excludedAgentUserIds.length > 0) {
+		filters.push(["id", "NotIn", excludedAgentUserIds]);
 	}
 
 	return ["And", filters];

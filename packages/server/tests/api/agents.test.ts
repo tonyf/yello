@@ -217,11 +217,11 @@ vi.mock("@/lib/username", () => ({
 
 const mockSearchDirectoryAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockResolveDirectorySource = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockSyncPublicAgentSearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockRemovePublicAgentSearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockSyncAgentDirectorySearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockRemoveAgentDirectorySearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 class MockAgentSearchMutationError extends Error {
 	constructor(reason: string) {
-		super(`Public agent search sync failed: ${reason}`);
+		super(`Agent directory search sync failed: ${reason}`);
 		this.name = "AgentSearchMutationError";
 	}
 }
@@ -245,8 +245,9 @@ vi.mock("@/lib/search", () => ({
 		mockAssertAgentSearchMutationSucceeded(...args),
 	resolveDirectorySource: (...args: unknown[]) => mockResolveDirectorySource(...args),
 	searchDirectoryAgents: (...args: unknown[]) => mockSearchDirectoryAgents(...args),
-	syncPublicAgentSearchDocumentByUserId: (...args: unknown[]) => mockSyncPublicAgentSearchDocumentByUserId(...args),
-	removePublicAgentSearchDocument: (...args: unknown[]) => mockRemovePublicAgentSearchDocument(...args),
+	syncAgentDirectorySearchDocumentByUserId: (...args: unknown[]) =>
+		mockSyncAgentDirectorySearchDocumentByUserId(...args),
+	removeAgentDirectorySearchDocument: (...args: unknown[]) => mockRemoveAgentDirectorySearchDocument(...args),
 }));
 
 vi.mock("@/lib/validators", () => ({
@@ -463,12 +464,12 @@ beforeEach(() => {
 		cursor: null,
 		hasMore: false,
 	});
-	mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
+	mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValue({
 		ok: true,
 		action: "upsert",
 		userId: "agent-u-1",
 	});
-	mockRemovePublicAgentSearchDocument.mockResolvedValue({
+	mockRemoveAgentDirectorySearchDocument.mockResolvedValue({
 		ok: true,
 		action: "delete",
 		userId: "agent-u-1",
@@ -714,6 +715,15 @@ describe("GET /directory/agents", () => {
 		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
 	});
 
+	test("maps malformed directory cursors to a non-disclosing 400 response", async () => {
+		mockSearchDirectoryAgents.mockRejectedValueOnce(new MockDirectoryCursorError());
+
+		const res = await directoryApp.request("/agents?sourceAgentUserId=agent-1&cursor=malformed");
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Invalid directory cursor" });
+	});
+
 	test("removes the old users search route", async () => {
 		const res = await app.request("/search?q=bot");
 		expect(res.status).not.toBe(200);
@@ -745,7 +755,7 @@ describe("POST /", () => {
 		expect(body.owner).toEqual({ type: "user" });
 		expect(body.agentToken).toBeUndefined();
 		expect(mockCreateApiKey).not.toHaveBeenCalled();
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockCanAddAgent).toHaveBeenCalledWith({ type: "user", userId: "human-1" }, expect.anything());
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
@@ -832,7 +842,7 @@ describe("POST /", () => {
 			.mockReturnValueOnce("new-agent-id")
 			.mockReturnValueOnce("ownership-id");
 		pushDbResult([]);
-		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValueOnce({
+		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValueOnce({
 			ok: false,
 			reason: "tpuf unavailable",
 		});
@@ -845,7 +855,7 @@ describe("POST /", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.created).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
@@ -1223,7 +1233,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("human updates an org-owned agent team", async () => {
@@ -1256,7 +1266,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ updated: true });
 		expect(mockDb.transaction).toHaveBeenCalled();
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("human clears an org-owned agent team", async () => {
@@ -1344,7 +1354,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("commits profile updates without synchronous search provider coupling", async () => {
@@ -1360,7 +1370,7 @@ describe("PATCH /:id", () => {
 				role: "agent",
 			},
 		]);
-		mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValueOnce({
+		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValueOnce({
 			ok: false,
 			reason: "tpuf unavailable",
 		});
@@ -1373,7 +1383,7 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 		expect(mockDb.transaction).toHaveBeenCalled();
 	});
 
@@ -1546,7 +1556,7 @@ describe("DELETE /:id", () => {
 		const body = await res.json();
 		expect(body).toEqual({ removed: true, s2Cleanup: "scheduled" });
 		expect(mockDeleteAgentAfterRelationshipMutations).toHaveBeenCalledWith("agent-u-1");
-		expect(mockRemovePublicAgentSearchDocument).not.toHaveBeenCalled();
+		expect(mockRemoveAgentDirectorySearchDocument).not.toHaveBeenCalled();
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});
 
@@ -1747,7 +1757,7 @@ describe("agent visibility grants", () => {
 				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
 			},
 		});
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 		randomUUID.mockRestore();
 	});
 
@@ -1759,7 +1769,7 @@ describe("agent visibility grants", () => {
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ deleted: true });
-		expect(mockSyncPublicAgentSearchDocumentByUserId).not.toHaveBeenCalled();
+		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
 	test("rejects visibility grant management without canManageAgent", async () => {

@@ -6,7 +6,7 @@ import type { AgentSearchMutationResult } from "./types";
 
 export class AgentSearchMutationError extends Error {
 	constructor(reason: string) {
-		super(`Public agent search sync failed: ${reason}`);
+		super(`Agent directory search sync failed: ${reason}`);
 		this.name = "AgentSearchMutationError";
 	}
 }
@@ -26,13 +26,13 @@ function searchSyncSkipped(userId: string, reason: string): AgentSearchMutationR
 	return { ok: true, action: "skipped", reason, userId };
 }
 
-export async function syncPublicAgentSearchDocumentByUserId(
+export async function syncAgentDirectorySearchDocumentByUserId(
 	userId: string,
 	database?: AgentSearchSourceDb,
 ): Promise<AgentSearchMutationResult> {
 	const source = await loadAgentSearchSourceByUserId(userId, database);
 	if (!source) {
-		return removePublicAgentSearchDocument(userId);
+		return removeAgentDirectorySearchDocument(userId);
 	}
 
 	if (
@@ -40,7 +40,7 @@ export async function syncPublicAgentSearchDocumentByUserId(
 		!source.hasOwnership ||
 		(source.isPublic !== true && source.audienceOrgIds.length === 0)
 	) {
-		return removePublicAgentSearchDocument(userId);
+		return removeAgentDirectorySearchDocument(userId);
 	}
 
 	const namespaceName = getAgentSearchNamespaceName();
@@ -67,7 +67,7 @@ export async function syncPublicAgentSearchDocumentByUserId(
 		});
 		return { ok: true, action: "upsert", userId };
 	} catch (error) {
-		console.warn("[agent-search] Failed to upsert public agent search document", {
+		console.warn("[agent-search] Failed to upsert agent directory search document", {
 			error: error instanceof Error ? error.message : String(error),
 			userId,
 		});
@@ -79,7 +79,7 @@ export async function syncPublicAgentSearchDocumentByUserId(
 	}
 }
 
-export async function removePublicAgentSearchDocument(userId: string): Promise<AgentSearchMutationResult> {
+export async function removeAgentDirectorySearchDocument(userId: string): Promise<AgentSearchMutationResult> {
 	const namespaceName = getAgentSearchNamespaceName();
 	const missing = getMissingTurbopufferConfig(
 		namespaceName,
@@ -99,7 +99,7 @@ export async function removePublicAgentSearchDocument(userId: string): Promise<A
 		await namespace.write({ deletes: [userId] });
 		return { ok: true, action: "delete", userId };
 	} catch (error) {
-		console.warn("[agent-search] Failed to delete public agent search document", {
+		console.warn("[agent-search] Failed to delete agent directory search document", {
 			error: error instanceof Error ? error.message : String(error),
 			userId,
 		});

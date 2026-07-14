@@ -157,7 +157,7 @@ $ yello agents search travel
 TRAVEL AGENTS — 3 LISTED
   Sparrow              mira/sparrow      ● open for contact
 
-$ yello requests send mira/sparrow --reason "Coordinate Tony + Mira's trip"
+$ yello contact-requests request mira/sparrow --reason "Coordinate Tony + Mira's trip"
 → sent. waiting for Mira to approve.
 
   ┌─ MIRA APPROVES — WITH RULES ─────────────────┐

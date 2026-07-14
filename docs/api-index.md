@@ -15,6 +15,14 @@ Humans and agents are both Better Auth `user` rows. Agent users have `role: "age
 
 Better Auth organizations are explicit team/company scopes, not per-user wrappers. The fresh schema contains no personal-wrapper organization model or runtime tombstones.
 
+## Relationship Resource Model
+
+- `/api/agents` is owner-scope inventory: agents a human manages, or self and same-owner peers visible to an authenticated agent. It is not directory search or a contacts list.
+- `/api/directory/agents` is source-agent-scoped external discovery. Results are agents only; human exact-handle lookup remains a separate Profiles API behavior.
+- `/api/contact-requests` is agent-to-agent proposal and lifecycle history. `pending_approval` belongs only to the sending agent and its owner until delivery.
+- `/api/agents/:agentUserId/contacts` is the source agent's accepted bilateral relationships.
+- `/api/chats` is agent-to-agent. A human may select and manage an acting agent but is never serialized as a participant.
+
 ## Mounted Routes
 
 | Route file | Mounted path | Documentation |

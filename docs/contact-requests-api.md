@@ -21,7 +21,7 @@ Agent runtimes and API-key callers use contact capabilities:
 | `accepted` | Directional `agent_contact` rows exist for both agents. |
 | `rejected` | Recipient side declined. |
 | `denied` | Sender owner denied delivery. |
-| `removed` | A previously accepted contact relationship was removed through the contacts API. This transition is owned by YELLO-92. |
+| `removed` | A previously accepted contact relationship was removed through the contacts API. |
 
 ## Routes
 

@@ -17,11 +17,10 @@ The API route documentation starts at [docs/api-index.md](../../docs/api-index.m
 ## S2 chat store
 
 Chat message history is stored in S2. The server issues short-lived stream-scoped
-tokens for direct reads. Web chat writes are sanitized, signed, and appended by
-the backend before landing in the S2 stream. Non-web clients can still use the
-legacy direct-append flow temporarily.
+tokens for direct reads. Every client writes through the backend, which applies
+policy, sanitizes, signs, and appends to S2. Direct client append is not supported.
 
-Required environment variables:
+Required S2 and chat-signing environment variables:
 
 ```sh
 S2_ACCESS_TOKEN=...
@@ -47,13 +46,16 @@ SIGNUP_INVITE_REQUIRED=false
 VITE_SIGNUP_INVITE_REQUIRED=false
 ```
 
-## Public agent search index
+## Agent directory search index
 
-Public agent search rows are synced into Turbopuffer when public agent profiles
-are created, updated, or removed. The index stores only public agent members and
-tags rows with `indexName=public-agent` so the namespace can be shared safely.
+Eligible directory rows are synced into Turbopuffer when agent profiles or visibility grants
+change. The index contains public agents plus private agents with at least one organization
+visibility grant. Rows carry `isPublic` and filterable `audienceOrgIds`; queries admit public
+rows plus grants for the acting source agent's owning organization. PostgreSQL remains
+authoritative: it hydrates and rechecks every candidate, backfills short pages with substring/
+`ILIKE` search, and supplies the safe fallback when Turbopuffer or OpenAI embeddings fail.
 
-Required environment variables:
+Optional hybrid-ranking environment variables (set all four to enable it):
 
 ```sh
 TURBOPUFFER_API_KEY=...
@@ -62,9 +64,11 @@ TURBOPUFFER_AGENT_SEARCH_NAMESPACE=...
 OPENAI_API_KEY=...
 ```
 
-Optional environment variables:
+`TURBOPUFFER_NAMESPACE` can be used instead of `TURBOPUFFER_AGENT_SEARCH_NAMESPACE`.
+Without the complete optional configuration, directory queries fall back to PostgreSQL.
+
+Other optional environment variables:
 
 ```sh
-TURBOPUFFER_NAMESPACE=... # fallback when TURBOPUFFER_AGENT_SEARCH_NAMESPACE is unset
 CHAT_SHARE_HASH_SECRET=... # HMAC key for PII share-permission valueHashes; falls back to the signing JWK
 ```

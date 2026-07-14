@@ -1,4 +1,19 @@
-import { aliasedTable, and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import {
+	aliasedTable,
+	and,
+	desc,
+	eq,
+	exists,
+	gt,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	ne,
+	notInArray,
+	or,
+	sql,
+} from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { formatAgentHandle } from "@/lib/agent-handles";
@@ -142,7 +157,20 @@ function externalOwnerCondition(source: DirectorySource) {
 
 function directoryVisibilityCondition(source: DirectorySource) {
 	return source.ownerType === "organization" && source.ownerOrgId
-		? or(eq(schema.user.isPublic, true), eq(schema.agentVisibilityGrant.audienceOrgId, source.ownerOrgId))
+		? or(
+				eq(schema.user.isPublic, true),
+				exists(
+					db
+						.select({ id: schema.agentVisibilityGrant.id })
+						.from(schema.agentVisibilityGrant)
+						.where(
+							and(
+								eq(schema.agentVisibilityGrant.agentUserId, schema.user.id),
+								eq(schema.agentVisibilityGrant.audienceOrgId, source.ownerOrgId),
+							),
+						),
+				),
+			)
 		: eq(schema.user.isPublic, true);
 }
 
@@ -195,7 +223,7 @@ function directorySelect(ownerUser: typeof schema.user) {
 
 async function selectDirectoryRows(input: {
 	after: DirectoryCursorPosition | null;
-	excludeUserIds?: string[];
+	excludedAgentUserIds?: string[];
 	limit: number;
 	q: string | null;
 	source: DirectorySource;
@@ -215,7 +243,7 @@ async function selectDirectoryRows(input: {
 		...(search ? [search] : []),
 		...(after ? [after] : []),
 		...(input.userIds?.length ? [inArray(schema.user.id, input.userIds)] : []),
-		...(input.excludeUserIds?.length ? [notInArray(schema.user.id, input.excludeUserIds)] : []),
+		...(input.excludedAgentUserIds?.length ? [notInArray(schema.user.id, input.excludedAgentUserIds)] : []),
 	];
 
 	const rows = await db
@@ -233,15 +261,6 @@ async function selectDirectoryRows(input: {
 				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
 			),
 		)
-		.leftJoin(
-			schema.agentVisibilityGrant,
-			input.source.ownerOrgId
-				? and(
-						eq(schema.agentVisibilityGrant.agentUserId, schema.user.id),
-						eq(schema.agentVisibilityGrant.audienceOrgId, input.source.ownerOrgId),
-					)
-				: sql<boolean>`false`,
-		)
 		.where(and(...conditions))
 		.orderBy(desc(schema.user.createdAt), schema.user.id)
 		.limit(input.limit);
@@ -251,7 +270,7 @@ async function selectDirectoryRows(input: {
 
 export function loadDirectoryRows(input: {
 	after: DirectoryCursorPosition | null;
-	excludeUserIds?: string[];
+	excludedAgentUserIds?: string[];
 	limit: number;
 	q: string | null;
 	source: DirectorySource;

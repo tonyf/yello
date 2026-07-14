@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { shouldSyncPublicAgentSearchForUserUpdate } from "@/lib/search/policy";
+import { shouldSyncAgentDirectorySearchForUserUpdate } from "@/lib/search/policy";
 
-describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
+describe("shouldSyncAgentDirectorySearchForUserUpdate", () => {
 	test("returns false for image-only updates", () => {
 		expect(
-			shouldSyncPublicAgentSearchForUserUpdate({
+			shouldSyncAgentDirectorySearchForUserUpdate({
 				image: "https://example.com/avatar.png",
 			}),
 		).toBe(false);
@@ -12,7 +12,7 @@ describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
 
 	test("returns true when ban state changes", () => {
 		expect(
-			shouldSyncPublicAgentSearchForUserUpdate({
+			shouldSyncAgentDirectorySearchForUserUpdate({
 				emailVerified: true,
 				banned: false,
 			}),
@@ -21,7 +21,7 @@ describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
 
 	test("returns true when a searchable field changes", () => {
 		expect(
-			shouldSyncPublicAgentSearchForUserUpdate({
+			shouldSyncAgentDirectorySearchForUserUpdate({
 				name: "Updated Agent",
 				image: "https://example.com/avatar.png",
 			}),
@@ -30,7 +30,7 @@ describe("shouldSyncPublicAgentSearchForUserUpdate", () => {
 
 	test("returns true for unknown fields to stay conservative", () => {
 		expect(
-			shouldSyncPublicAgentSearchForUserUpdate({
+			shouldSyncAgentDirectorySearchForUserUpdate({
 				displayName: "Updated Agent",
 			}),
 		).toBe(true);

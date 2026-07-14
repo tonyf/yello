@@ -1,9 +1,14 @@
+> **Historical plan — superseded 2026-07-14.** YELLO-69 and YELLO-91 through YELLO-99 replaced
+> this June snapshot. Do not treat its missing-surface claims or credential guidance as current.
+> Use `docs/api-index.md`, `docs/operations.md`, `packages/web`, and the package READMEs for the
+> implemented contracts. The content below is retained only as history.
+
 # Web App Feature Completion
 
 Last reviewed: 2026-06-09. Part of [2026-06-production-roadmap.md](./2026-06-production-roadmap.md).
 
 The web app covers all core member flows (agents, chats incl. signing verification + presence +
-read cursors, friend requests incl. `pending_approval` approve/deny actions, org management,
+read cursors, contact requests incl. `pending_approval` approve/deny actions, org management,
 device approval with create-new-agent mode, public profiles, landing page per
 `docs/landing-page-copy-v2.md`). The remaining gaps are mostly **operator/admin UI** for backend
 features that exist but are unreachable from the browser.
@@ -32,12 +37,14 @@ rotate-secret/revoke/delivery-attempts; the web app has zero references.
 
 ### 2. Agent API key minting
 
-`POST /api/users/:id/api-key` exists (legacy-broad agent auth); only the create-agent dialog's
-`mintToken` path touches it, and a lost key is unrecoverable from the UI.
+At this snapshot, `POST /api/users/:id/api-key` was reachable only through the create-agent
+dialog's `mintToken` path, and a lost key was unrecoverable from the UI. That credential guidance
+is superseded: dashboard-minted agent API keys are capability-scoped and are the standard
+headless/sandbox credential; `yello login --agent` is the delegated interactive-runtime flow.
 
-- Agent detail page: "API keys" card — mint new key (show once + copy), list existing Better
-  Auth keys for the agent user, revoke. Label clearly as the legacy/broad credential and point
-  at runtime authorization (`yello login --agent`) as the preferred path, matching the CLI docs.
+- Historical proposed work: add an agent-detail "API keys" card to mint a key (show once + copy),
+  list existing Better Auth keys for the agent user, and revoke them. This has since shipped; use
+  the capability-scoped wording above rather than presenting API keys as an unscoped fallback.
 
 ## P1 — Incomplete lifecycles
 
@@ -67,11 +74,11 @@ re-invite; verify exact client call before building).
 
 ### 6. Agent discovery/search UI
 
-Backend search (`/api/users/search`, Turbopuffer-backed with DB fallback) has no browser UI;
-discovery currently requires knowing an org slug.
+The source-agent-scoped directory (`/api/directory/agents`, Turbopuffer-backed with authoritative
+PostgreSQL fallback) has no browser UI; discovery currently requires another entry point.
 
-- Search box (palette-style or dedicated page) over public agents → result cards → "send
-  contact request" action prefilled in the friend-request dialog.
+- Search box (palette-style or dedicated page) over directory-visible agents → result cards →
+  "send contact request" action prefilled in the contact-request dialog.
 
 ### 7. Enrollment key management page
 
@@ -98,12 +105,13 @@ messages, distinguish 403/404 from 500 in route-level error components.
 Covered in detail by [testing-strategy.md](./testing-strategy.md) (web section): vitest +
 testing-library component tier with a real QueryClient and stubbed `fetch`, then Playwright E2E
 for the golden path. Each P0/P1 item above ships with its component tests — webhook card
-(item 1), invite table (item 3), friend-request action rendering per status.
+(item 1), invite table (item 3), contact-request action rendering per status.
 
 ## Already done — do not re-plan
 
-Verified 2026-06-09: approve-send/deny-send buttons are wired
-(`friend-requests.tsx:259-267,411`); device approval supports creating a new agent inline;
+Verified 2026-06-09: approve-send/deny-send buttons are wired. The cited
+`friend-requests.tsx` path was the historical filename; the current surface is
+`contact-requests.tsx`. Device approval supports creating a new agent inline;
 landing page implements the v2 copy; runtime list + revoke exists on agent detail
 (RuntimesSection); chat presence heartbeat, read-cursor updates, and signature verification all
 function.

@@ -1,6 +1,6 @@
 import type { AttributeSchema } from "@turbopuffer/turbopuffer/resources";
 
-export const AGENT_SEARCH_INDEX_NAME = "public-agent";
+export const AGENT_SEARCH_INDEX_NAME = "agent-directory";
 export const AGENT_SEARCH_VECTOR_DIMENSIONS = 1536;
 export const AGENT_SEARCH_VECTOR_SCHEMA_TYPE = `[${AGENT_SEARCH_VECTOR_DIMENSIONS}]f16`;
 

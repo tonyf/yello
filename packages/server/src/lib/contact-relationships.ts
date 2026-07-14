@@ -70,7 +70,7 @@ export class InvalidContactCursorError extends Error {
 	}
 }
 
-/** Relational, source-agent-scoped contact listing. Never uses the public search index. */
+/** Relational, source-agent-scoped contact listing. Never uses the external directory index. */
 export async function listAgentContacts(input: ListAgentContactsInput) {
 	const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
 	const cursor = decodeCursor(input.cursor);

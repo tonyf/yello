@@ -1,7 +1,7 @@
 # Operations Runbook
 
 Production deployment, incident response, and routine operational tasks for Yello.
-Last reviewed: 2026-07-11.
+Last reviewed: 2026-07-14.
 
 ## Topology
 
@@ -15,8 +15,9 @@ Last reviewed: 2026-07-11.
   `bun run --cwd packages/server worker:external-sync` as a dedicated long-lived service if reconciliation latency
   needs to drop below the cron interval.
 - **Postgres** (Railway), **Redis** (presence + rate limiting; optional — features degrade
-  without it), **S2** (chat message streams), **Turbopuffer** (agent search; falls back to
-  Postgres search), **Resend** (email), **OpenAI** (natural-language contact-policy review).
+  without it), **S2** (chat message streams), **Turbopuffer** (directory candidate ranking;
+  authoritative search falls back to Postgres `ILIKE`), **Resend** (email), **OpenAI**
+  (directory embeddings plus separately fail-closed natural-language contact-policy review).
 
 ## Deploys
 
@@ -125,10 +126,10 @@ command for bulk recovery.
 | Postgres | Hard down: `/api/ready` 503, requests fail. |
 | Redis | Presence reads `unknown`, never `offline`; writes/renewals are advisory and may fail while chat reads/sends continue; rate limits fall back to per-instance memory. Logs `presence degraded` / `[rate-limit]` warnings. |
 | S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. Agent deletion commits its durable stream-cleanup jobs, which retry after recovery. |
-| Turbopuffer | Agent search falls back to Postgres full-text; mutations remain queued and retry through external sync. |
+| Turbopuffer | Directory ranking falls back to authoritative PostgreSQL substring/`ILIKE` search. Index mutations remain queued and retry through external sync. |
 | Autumn | Plan gates fail open; agent-count reconciliation remains queued and converges after recovery. |
 | Resend | Emails fail; signup invite creation still succeeds (send errors are logged); contact-request notifications are fire-and-forget. |
-| OpenAI | Only natural-language conversation-rule review fails; sends under such policies are rejected closed (`ConversationPolicyUnavailableError`). |
+| OpenAI | Embedding failures degrade directory ranking to authoritative PostgreSQL substring/`ILIKE` search. Separately, natural-language conversation-rule review remains fail-closed and rejects sends under such policies (`ConversationPolicyUnavailableError`). |
 
 ### Recovering chat sends
 

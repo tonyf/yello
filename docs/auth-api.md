@@ -53,7 +53,7 @@ this public allowlist.
 - New human signup transactionally queues personal billing reconciliation keyed by `user.id`.
 - Signup no longer auto-creates a Better Auth organization.
 - Agent users are Better Auth users with `role: "agent"` and ownership in `agent_ownership`.
-- Agent profile changes transactionally queue public-search reconciliation.
+- Agent profile and visibility-grant changes transactionally queue directory-search index reconciliation. Eligible index rows are public agents and private agents with at least one organization visibility grant.
 - Better Auth organization creation is allowed for human users only; agent identities are rejected. A baseline trigger queues Autumn reconciliation keyed by `organization.id`.
 - Organization invitations and teams require the Org plan feature. Org-owned agent creation is also Org-plan-gated in `users.ts`.
 - Generic Better Auth administration cannot bypass Yello lifecycle policy. `POST /admin/remove-user` rejects managed

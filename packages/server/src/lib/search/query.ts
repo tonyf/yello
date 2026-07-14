@@ -4,7 +4,7 @@ import { getAgentSearchNamespaceName } from "./constants";
 import { DirectoryCursorError, decodeDirectoryCursor, encodeDirectoryCursor } from "./cursor";
 import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";
 import { hydrateDirectoryRows, loadDirectoryRows, toDirectoryAgents } from "./source";
-import { getPublicAgentIndexFilter } from "./turbopuffer";
+import { getAgentDirectoryIndexFilter } from "./turbopuffer";
 import type {
 	DirectoryAgentDbRow,
 	DirectoryAgentsResponse,
@@ -62,11 +62,11 @@ function fitProviderSnapshot(providerIds: string[], context: DirectoryCursorCont
 async function databasePage(
 	options: SearchDirectoryAgentsOptions,
 	state: DirectoryCursorState,
-	excludeUserIds: string[] = [],
+	excludedAgentUserIds: string[] = [],
 ): Promise<DirectoryAgentsResponse> {
 	const rows = await loadDirectoryRows({
 		after: state.after,
-		excludeUserIds,
+		excludedAgentUserIds,
 		limit: options.limit + 1,
 		q: options.q,
 		source: options.source,
@@ -173,7 +173,7 @@ export async function searchDirectoryAgents(options: SearchDirectoryAgentsOption
 	const remaining = options.limit - providerRows.length;
 	const databaseRows = await loadDirectoryRows({
 		after: state.after,
-		excludeUserIds: providerIds,
+		excludedAgentUserIds: providerIds,
 		limit: remaining + 1,
 		q: options.q,
 		source: options.source,
@@ -208,7 +208,7 @@ async function hybridSearchDirectoryIds(
 	audienceOrgIds: string[],
 ) {
 	const candidateLimit = Math.min(getHybridCandidateLimit(pageSize + 1), MAX_HYBRID_SNAPSHOT_CANDIDATES);
-	const filter = getPublicAgentIndexFilter([sourceAgentUserId], audienceOrgIds);
+	const filter = getAgentDirectoryIndexFilter([sourceAgentUserId], audienceOrgIds);
 	const queryVector = await createEmbedding(search);
 	const response = await namespace.multiQuery({
 		queries: [

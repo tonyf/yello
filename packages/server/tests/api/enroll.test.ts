@@ -51,7 +51,7 @@ vi.mock("@/lib/billing", () => ({
 vi.mock("@/lib/search", () => ({
 	AgentSearchMutationError: class AgentSearchMutationError extends Error {},
 	assertAgentSearchMutationSucceeded: vi.fn(),
-	syncPublicAgentSearchDocumentByUserId: vi.fn(async () => ({ ok: true, action: "upsert" })),
+	syncAgentDirectorySearchDocumentByUserId: vi.fn(async () => ({ ok: true, action: "upsert" })),
 }));
 vi.mock("@/lib/validators", () => ({
 	validationHook: (

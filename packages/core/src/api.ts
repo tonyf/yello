@@ -221,7 +221,7 @@ export type Agent = {
 	callerRelation?: "managed" | "self" | "same_owner";
 };
 
-export type PublicAgentSearchResult = {
+export type ProfileAgentSummary = {
 	userId: string;
 	name: string;
 	username: string | null;
@@ -271,7 +271,7 @@ export type Profile =
 
 export type ProfileResponse = {
 	profile: Profile;
-	agents: PublicAgentSearchResult[];
+	agents: ProfileAgentSummary[];
 };
 
 export type AgentProfile = {

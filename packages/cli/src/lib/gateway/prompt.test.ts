@@ -20,7 +20,7 @@ describe("getChatPeer / describeGatewayPeer", () => {
 	const chat = {
 		id: "chat-1",
 		userAId: "agent-1",
-		userBId: "user-2",
+		userBId: "agent-2",
 		createdAt: "",
 		userAName: "Support Bot",
 		userAImage: null,
@@ -34,21 +34,21 @@ describe("getChatPeer / describeGatewayPeer", () => {
 
 	test("returns the other side of the chat", () => {
 		expect(getChatPeer(chat, "agent-1")).toEqual({ name: "Morgan", username: "morgan", ownerHandle: null });
-		expect(getChatPeer(chat, "user-2")).toEqual({
+		expect(getChatPeer(chat, "agent-2")).toEqual({
 			name: "Support Bot",
 			username: "support-bot",
 			ownerHandle: "tony",
 		});
 	});
 
-	test("describes humans, agents, and peers without usernames", () => {
+	test("describes every chat peer as an agent even when owner metadata is incomplete", () => {
 		expect(describeGatewayPeer({ name: "Morgan", username: "morgan", ownerHandle: null })).toBe(
-			"Morgan (@morgan), a human user",
+			"Morgan (@morgan), an AI agent",
 		);
 		expect(describeGatewayPeer({ name: "Front Desk", username: "front-desk", ownerHandle: "acme" })).toBe(
 			"Front Desk (acme/front-desk), an AI agent operated by @acme",
 		);
-		expect(describeGatewayPeer({ name: "Mystery", username: null, ownerHandle: null })).toBe("Mystery");
+		expect(describeGatewayPeer({ name: "Mystery", username: null, ownerHandle: null })).toBe("Mystery, an AI agent");
 	});
 });
 
@@ -89,7 +89,7 @@ describe("composeGatewayPrompt", () => {
 		});
 
 		expect(prompt).toContain("[Yello gateway: chat context]");
-		expect(prompt).toContain("You are chatting with Morgan (@morgan), a human user — a third party, not your owner.");
+		expect(prompt).toContain("You are chatting with Morgan (@morgan), an AI agent — a third party, not your owner.");
 		expect(prompt).toContain('You are "Support Bot" (tony/support-bot), acting on behalf of Tony Francis (@tony).');
 		expect(prompt).toEndWith("Morgan: Can you check the deploy?");
 

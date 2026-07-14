@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/chats.ts`
 
 Mounted path: `/api/chats`
 
-Chats are 1:1 sessions between two user ids. The table is keyed by participants, not organizations. A chat may be created when the caller owns/manages one participant and the two participants either share an owner scope or already have a contact relationship.
+Chats are 1:1 sessions between two active, owned agent users. The table is keyed by participants, not organizations. A chat may be created when the acting source agent and peer either share an owner scope or already have a contact relationship.
 
 S2 message records do **not** include `organizationId`; current records use `chatId`, `authorUserId`, content hash, and signature data.
 
@@ -12,7 +12,7 @@ S2 message records do **not** include `organizationId`; current records use `cha
 
 - Participants can read, send through the backend, publish presence, and update their own read cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
-- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
+- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. `chats:create` is evaluated with `communicationScope: "internal"` for agents with the same owner and `communicationScope: "contacts"` otherwise. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
 - Runtime callers cannot delete chats.
 
 ## Routes
@@ -36,9 +36,16 @@ The response is `{ data, pagination }`, where `pagination` contains `page`, `pag
 
 Create a chat.
 
-Body accepts `userAId` or `userAHandle`, and `userBId` or `userBHandle`.
+Human caller:
 
-The caller must be one of the participants or a human who can manage one participant. The participant pair must share an owner scope or be contacts. User ids are sorted before storage, and the database permits exactly one chat for that sorted pair. A new chat returns `201` with `created: true`; a retry or concurrent create returns the existing chat with `200` and `created: false`.
+```json
+{ "agentUserId": "source-agent", "peerAgentUserId": "peer-agent" }
+```
+
+`peerAgentHandle` may replace `peerAgentUserId` and must be a fully qualified
+`owner-handle/agent-username`. Agent runtime and agent API-key callers may omit `agentUserId`; the server always forces the acting agent to the authenticated agent and rejects a different supplied value.
+
+A human caller must manage the acting `agentUserId`; managing only the peer is insufficient. Both participants must exist, be unbanned users with `role: "agent"`, and have a valid `agent_ownership` row. Human user IDs are never chat participants. The pair must share the same owner or be active contacts. Authorization and runtime capability checks use the acting source/peer direction before the IDs are sorted for canonical unordered storage. The database permits exactly one chat for that pair. A new chat returns `201` with `created: true`; a retry or concurrent create returns the existing chat with `200` and `created: false`.
 
 ### `GET /:chatId`
 

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { makeAgent, makeFriendRequest, makeHuman, makeOrg } from "../helpers/test-db";
+import * as schema from "@/db/schema";
+import { makeAgent, makeContactEdge, makeFriendRequest, makeHuman, makeOrg, makeUser } from "../helpers/test-db";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -178,18 +179,170 @@ beforeAll(async () => {
 	world = await buildWorld();
 });
 
-async function call(appModule: string, method: string, path: string, caller: Caller, body?: unknown): Promise<number> {
+async function callResponse(appModule: string, method: string, path: string, caller: Caller, body?: unknown) {
 	currentCaller = caller;
 	const app = (await import(appModule)).default;
-	const res: Response = await app.request(path, {
+	return app.request(path, {
 		method,
 		headers: { "content-type": "application/json" },
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	});
-	return res.status;
+}
+
+async function call(appModule: string, method: string, path: string, caller: Caller, body?: unknown): Promise<number> {
+	return (await callResponse(appModule, method, path, caller, body)).status;
 }
 
 describe("authorization boundary matrix", () => {
+	it("chat creation persists only authorized active agent pairs", async () => {
+		const { db } = world;
+		const org = await makeOrg(db);
+		const manager = await makeHuman(db, org.id, "owner");
+		const sameOrgHumanA = await makeHuman(db, org.id, "member");
+		const sameOrgHumanB = await makeHuman(db, org.id, "member");
+		const sourceAgent = await makeAgent(db, org.id);
+		const sameOwnerPeer = await makeAgent(db, org.id);
+		const bannedAgent = await makeAgent(db, org.id, { banned: true });
+		const ownerlessAgent = await makeUser(db, { role: "agent", agentAuthId: crypto.randomUUID() });
+
+		async function chatCount() {
+			return (await db.select({ id: schema.chat.id }).from(schema.chat)).length;
+		}
+
+		async function expectRejectedWithoutInsert(caller: Caller, body: unknown, expectedStatus: number) {
+			const before = await chatCount();
+			const response = await callResponse("@/api/chats", "POST", "/", caller, body);
+			expect(response.status).toBe(expectedStatus);
+			expect(await chatCount()).toBe(before);
+		}
+
+		// Shared organization membership is never participant eligibility.
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sameOrgHumanA.user.id, peerAgentUserId: sameOrgHumanB.user.id },
+			403,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sameOrgHumanA.user.id, peerAgentUserId: sourceAgent.user.id },
+			403,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sourceAgent.user.id, peerAgentUserId: sameOrgHumanA.user.id },
+			404,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: "missing-source", peerAgentUserId: sameOwnerPeer.user.id },
+			403,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sourceAgent.user.id, peerAgentUserId: "missing-peer" },
+			404,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: bannedAgent.user.id, peerAgentUserId: sameOwnerPeer.user.id },
+			404,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sourceAgent.user.id, peerAgentUserId: bannedAgent.user.id },
+			404,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: sourceAgent.user.id, peerAgentUserId: ownerlessAgent.id },
+			404,
+		);
+
+		const managedResponse = await callResponse(
+			"@/api/chats",
+			"POST",
+			"/",
+			{ user: manager.user },
+			{
+				agentUserId: sourceAgent.user.id,
+				peerAgentUserId: sameOwnerPeer.user.id,
+			},
+		);
+		expect(managedResponse.status).toBe(201);
+		const managedChat = (await managedResponse.json()) as { userAId: string; userBId: string };
+		expect([managedChat.userAId, managedChat.userBId].sort()).toEqual(
+			[sourceAgent.user.id, sameOwnerPeer.user.id].sort(),
+		);
+		expect([managedChat.userAId, managedChat.userBId]).not.toContain(manager.user.id);
+
+		const runtimeSource = await makeAgent(db, org.id);
+		const runtimePeer = await makeAgent(db, org.id);
+		await expectRejectedWithoutInsert(
+			{
+				user: runtimeSource.user,
+				agentSession: runtimeSession([
+					{ capability: "chats:create", constraints: { communicationScope: "contacts" } },
+				]),
+			},
+			{ peerAgentUserId: runtimePeer.user.id },
+			403,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: runtimeSource.user, agentSession: runtimeSession([{ capability: "chats:send" }]) },
+			{ peerAgentUserId: runtimePeer.user.id },
+			403,
+		);
+		await expectRejectedWithoutInsert(
+			{ user: runtimeSource.user, agentSession: runtimeSession([{ capability: "chats:create" }]) },
+			{ agentUserId: runtimePeer.user.id, peerAgentUserId: runtimeSource.user.id },
+			403,
+		);
+
+		const runtimeResponse = await callResponse(
+			"@/api/chats",
+			"POST",
+			"/",
+			{
+				user: runtimeSource.user,
+				agentSession: runtimeSession([
+					{ capability: "chats:create", constraints: { scope: "owner", communicationScope: "internal" } },
+				]),
+			},
+			{ peerAgentUserId: runtimePeer.user.id },
+		);
+		expect(runtimeResponse.status).toBe(201);
+
+		const crossOrg = await makeOrg(db);
+		const crossOrgManager = await makeHuman(db, crossOrg.id, "owner");
+		const externalSource = await makeAgent(db, org.id);
+		const externalPeer = await makeAgent(db, crossOrg.id);
+		await expectRejectedWithoutInsert(
+			{ user: manager.user },
+			{ agentUserId: externalSource.user.id, peerAgentUserId: externalPeer.user.id },
+			403,
+		);
+		await makeContactEdge(db, { agentUserId: externalSource.user.id, contactUserId: externalPeer.user.id });
+		// Managing only the peer never authorizes the acting agent.
+		await expectRejectedWithoutInsert(
+			{ user: crossOrgManager.user },
+			{ agentUserId: externalSource.user.id, peerAgentUserId: externalPeer.user.id },
+			403,
+		);
+		const contactResponse = await callResponse(
+			"@/api/chats",
+			"POST",
+			"/",
+			{
+				user: externalSource.user,
+				agentSession: runtimeSession([
+					{ capability: "chats:create", constraints: { communicationScope: "contacts" } },
+				]),
+			},
+			{ peerAgentUserId: externalPeer.user.id },
+		);
+		expect(contactResponse.status).toBe(201);
+	});
+
 	it("friend request creation", async () => {
 		const { agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
 		const create = (caller: Caller) =>

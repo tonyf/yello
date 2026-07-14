@@ -23,8 +23,8 @@ const createCommand = defineCommand({
 
 			const handle = getAgentHandle(agent);
 			const result = await runtime.api.createChat({
-				userAId: runtime.user.id,
-				...(handle ? { userBHandle: handle } : { userBId: agent.userId }),
+				agentUserId: runtime.user.id,
+				...(handle ? { peerAgentHandle: handle } : { peerAgentUserId: agent.userId }),
 			});
 
 			if (flags.json) {

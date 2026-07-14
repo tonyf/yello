@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 import {
+	type CreateChatRequest,
 	DEFAULT_AGENT_CAPABILITIES,
 	type PaginatedResponse,
 	type FriendRequest as SharedFriendRequest,
@@ -18,7 +19,7 @@ import {
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
 
-export type { PaginatedResponse, YelloAgentCapability } from "./contracts";
+export type { CreateChatRequest, PaginatedResponse, YelloAgentCapability } from "./contracts";
 export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
@@ -1499,12 +1500,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async createChat(body: {
-			userAId?: string;
-			userAHandle?: string;
-			userBId?: string;
-			userBHandle?: string;
-		}): Promise<Chat & { created?: boolean }> {
+		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {
 			return request<Chat & { created?: boolean }>("/api/chats", {
 				method: "POST",
 				capability: "chats:create",

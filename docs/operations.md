@@ -191,7 +191,34 @@ Rotation notes:
 ## Fresh database baseline
 
 The pre-launch YELLO-67 branch intentionally has one migration baseline and no upgrade path from
-older schemas. Before the first deployment of this baseline in every environment:
+older schemas. Before the first deployment of this baseline in every environment, inventory any
+populated database for chat rows that violate the agent-only participant invariant and attach the
+result to the rollout record:
+
+```sql
+SELECT c.id, c.user_a_id, c.user_b_id,
+       ua.role AS user_a_role, ua.banned AS user_a_banned,
+       ub.role AS user_b_role, ub.banned AS user_b_banned,
+       oa.agent_user_id IS NOT NULL AS user_a_owned,
+       ob.agent_user_id IS NOT NULL AS user_b_owned
+FROM chat c
+LEFT JOIN "user" ua ON ua.id = c.user_a_id
+LEFT JOIN "user" ub ON ub.id = c.user_b_id
+LEFT JOIN agent_ownership oa ON oa.agent_user_id = c.user_a_id
+LEFT JOIN agent_ownership ob ON ob.agent_user_id = c.user_b_id
+WHERE c.user_a_id = c.user_b_id
+   OR ua.id IS NULL OR ub.id IS NULL
+   OR ua.role IS DISTINCT FROM 'agent' OR ub.role IS DISTINCT FROM 'agent'
+   OR ua.banned IS TRUE OR ub.banned IS TRUE
+   OR oa.agent_user_id IS NULL OR ob.agent_user_id IS NULL
+ORDER BY c.id;
+```
+
+The rollout decision is the existing full database reset below, not an in-place SQL deletion.
+That reset removes all chat metadata, including any rows found by the inventory, and preserves the
+baseline's documented treatment of old, unreachable S2 records. Do not run a SQL-only chat cleanup
+against an environment that will not be reset; deleting chat rows without first deleting their S2
+streams would orphan addressable message data and is not a supported rollout path.
 
 1. Stop the API and webhook cron services so no process writes during the reset.
 2. Recreate the Postgres database, including local worktree databases and every hosted preview,

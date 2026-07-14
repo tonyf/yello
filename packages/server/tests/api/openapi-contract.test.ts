@@ -63,5 +63,34 @@ describe("OpenAPI contract", () => {
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
 		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");
 		expect(document.components.schemas.ChatCreateResponse).toHaveProperty("allOf");
+
+		const chatCreateSchema = (
+			document.paths["/chats"]?.post?.requestBody as {
+				content?: { "application/json"?: { schema?: Record<string, unknown> } };
+			}
+		)?.content?.["application/json"]?.schema as {
+			properties?: Record<string, unknown>;
+			anyOf?: unknown[];
+		};
+		expect(Object.keys(chatCreateSchema.properties ?? {}).sort()).toEqual([
+			"agentUserId",
+			"peerAgentHandle",
+			"peerAgentUserId",
+		]);
+		expect(chatCreateSchema.anyOf).toEqual([{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }]);
+
+		const { YELLO_AGENT_CAPABILITY_DEFS } = await import("@/lib/auth");
+		const chatCreateCapability = YELLO_AGENT_CAPABILITY_DEFS.find((definition) => definition.name === "chats:create");
+		expect(chatCreateCapability?.input).toMatchObject({
+			type: "object",
+			properties: {
+				agentUserId: { type: "string" },
+				peerAgentUserId: { type: "string" },
+				peerAgentHandle: { type: "string" },
+			},
+			anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
+		});
+		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userAId");
+		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userBId");
 	});
 });

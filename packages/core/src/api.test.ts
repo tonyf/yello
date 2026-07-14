@@ -3,12 +3,31 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
-import { type FriendRequest as ApiFriendRequest, createApiClient } from "./api";
-import type { FriendRequest as ContractFriendRequest } from "./contracts";
+import {
+	type CreateChatRequest as ApiCreateChatRequest,
+	type FriendRequest as ApiFriendRequest,
+	createApiClient,
+} from "./api";
+import type {
+	CreateChatRequest as ContractCreateChatRequest,
+	FriendRequest as ContractFriendRequest,
+} from "./contracts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const friendRequestContractMatches: Equal<ApiFriendRequest, ContractFriendRequest> = true;
 void friendRequestContractMatches;
+const createChatRequestContractMatches: Equal<ApiCreateChatRequest, ContractCreateChatRequest> = true;
+void createChatRequestContractMatches;
+const createChatById = { agentUserId: "agent-1", peerAgentUserId: "agent-2" } satisfies ApiCreateChatRequest;
+const createChatByHandle = { peerAgentHandle: "acme/agent-two" } satisfies ApiCreateChatRequest;
+void createChatById;
+void createChatByHandle;
+// @ts-expect-error The anonymous participant-pair request contract is retired.
+const legacyCreateChat = { userAId: "agent-1", userBId: "agent-2" } satisfies ApiCreateChatRequest;
+void legacyCreateChat;
+// @ts-expect-error A peer agent identifier or fully qualified handle is required.
+const missingCreateChatPeer = { agentUserId: "agent-1" } satisfies ApiCreateChatRequest;
+void missingCreateChatPeer;
 
 type CapturedRequest = { url: string; init: RequestInit };
 
@@ -160,6 +179,27 @@ describe("request error propagation", () => {
 
 		const client = createApiClient("http://server.test");
 		await expect(client.listOrganizations()).rejects.toThrow("HTTP 502");
+	});
+});
+
+describe("chat creation contract", () => {
+	test("sends acting-agent and peer-agent intent without legacy participant fields", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "agent-key";
+		const captured = stubFetch(() =>
+			jsonResponse({ id: "chat-1", userAId: "agent-1", userBId: "agent-2", createdAt: new Date().toISOString() }),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.createChat({ agentUserId: "agent-1", peerAgentHandle: "acme/agent-two" });
+
+		const request = capturedRequest(captured, 0);
+		expect(request.url).toBe("http://server.test/api/chats");
+		expect(request.init.method).toBe("POST");
+		expect(JSON.parse(String(request.init.body))).toEqual({
+			agentUserId: "agent-1",
+			peerAgentHandle: "acme/agent-two",
+		});
 	});
 });
 

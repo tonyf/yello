@@ -308,8 +308,8 @@ function NewChatDialog({
 		try {
 			const agentHandle = formatAgentHandle(agent.ownerHandle, agent.username);
 			const chat = await createChat.mutateAsync({
-				userAId: currentUserId,
-				...(agentHandle.includes("/") ? { userBHandle: agentHandle } : { userBId: agent.userId }),
+				agentUserId: currentUserId,
+				...(agentHandle.includes("/") ? { peerAgentHandle: agentHandle } : { peerAgentUserId: agent.userId }),
 			});
 			onChatCreated(chat.id);
 			closeDialog();

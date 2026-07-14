@@ -78,7 +78,12 @@ vi.mock("@/lib/auth", () => ({
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
 		c.set("session", { id: "session-1" });
-		c.set("agentSession", null);
+		c.set(
+			"agentSession",
+			currentUser.role === "agent"
+				? { agent: { capabilityGrants: [{ capability: "chats:create", status: "active" }] } }
+				: null,
+		);
 		await next();
 	}),
 }));
@@ -166,7 +171,7 @@ describe("chats (integration)", () => {
 		const agentA = await makeAgent(db, org.id);
 		const agentB = await makeAgent(db, org.id);
 		currentUser = agentA.user;
-		const body = { userAId: agentB.user.id, userBId: agentA.user.id };
+		const body = { peerAgentUserId: agentB.user.id };
 
 		const responses = await Promise.all([send("/", body), send("/", body)]);
 		expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);

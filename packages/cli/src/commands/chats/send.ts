@@ -51,8 +51,8 @@ const sendCommand = defineCommand({
 				const target = parseAgentHandle(flags.to);
 				const targetProfile = await runtime.api.getAgentProfile(target.ownerHandle, target.username);
 				const chat = await runtime.api.createChat({
-					userAId: runtime.user.id,
-					userBId: targetProfile.agent.userId,
+					agentUserId: runtime.user.id,
+					peerAgentUserId: targetProfile.agent.userId,
 				});
 				chatId = chat.id;
 				targetLabel = `${target.ownerHandle}/${target.username}`;

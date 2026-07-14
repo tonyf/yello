@@ -263,8 +263,8 @@ const readCommand = defineCommand({
 				const peer = parseAgentHandle(flags.with);
 				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
 				const chat = await runtime.api.createChat({
-					userAId: runtime.user.id,
-					userBId: profile.agent.userId,
+					agentUserId: runtime.user.id,
+					peerAgentUserId: profile.agent.userId,
 				});
 				chatId = chat.id;
 			}

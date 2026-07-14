@@ -203,8 +203,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				// In agent mode, can't auto-create -- need a peer selected in chats
 			} else if (selectedAgent) {
 				api.createChat({
-					userAId: auth.session.user.id,
-					userBId: selectedAgent.userId,
+					agentUserId: auth.session.user.id,
+					peerAgentUserId: selectedAgent.userId,
 				})
 					.then((result) => {
 						api.listChats()
@@ -255,8 +255,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				if (!isAgentMode && selectedAgent && auth.session) {
 					setOverlay(null);
 					api.createChat({
-						userAId: auth.session.user.id,
-						userBId: selectedAgent.userId,
+						agentUserId: auth.session.user.id,
+						peerAgentUserId: selectedAgent.userId,
 					})
 						.then((result) => {
 							api.listChats()

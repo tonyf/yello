@@ -12,10 +12,9 @@ export const ListChatRejectionsQuery = v.object({
 });
 
 export const CreateChatBody = v.object({
-	userAId: v.optional(v.string()),
-	userAHandle: v.optional(v.string()),
-	userBId: v.optional(v.string()),
-	userBHandle: v.optional(v.string()),
+	agentUserId: v.optional(v.string()),
+	peerAgentUserId: v.optional(v.string()),
+	peerAgentHandle: v.optional(v.string()),
 });
 
 export const ChatParams = v.object({

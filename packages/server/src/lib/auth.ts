@@ -110,7 +110,7 @@ function getSignupInviteReservation(context: object | null | undefined) {
 	return (context as AuthHookContext | null | undefined)?.yelloSignupInviteReservation ?? null;
 }
 
-const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
+export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
 		name: "profile:read",
 		description: "Read the linked Yello agent profile.",
@@ -185,10 +185,14 @@ const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				userAId: { type: "string" },
-				userBId: { type: "string" },
+				agentUserId: { type: "string", description: "Acting agent; runtimes may omit it and are forced to self" },
+				peerAgentUserId: { type: "string" },
+				peerAgentHandle: {
+					type: "string",
+					description: "Fully qualified peer handle as username/agent-username",
+				},
 			},
-			required: ["userAId", "userBId"],
+			anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
 		},
 	},
 	{

@@ -1,0 +1,318 @@
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+
+const testDbPromise = vi.hoisted(async () => {
+	const { createTestDb } = await import("../helpers/test-db");
+	return createTestDb();
+});
+
+vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+
+const { db } = await testDbPromise;
+const schema = await import("@/db/schema");
+const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@/lib/search");
+const { hydrateDirectoryRows } = await import("@/lib/search/source");
+const { makeAgent, makeContactEdge, makeFriendRequest, makeMember, makeOrg, makePersonalAgent, makeUser } =
+	await import("../helpers/test-db");
+
+type Fixture = Awaited<ReturnType<typeof setupFixture>>;
+let fixture: Fixture;
+
+async function setupFixture() {
+	const sourceOrg = await makeOrg(db, { id: "dir93-source-org", slug: "dir93-source-org" });
+	const sourceOwner = await makeUser(db, { id: "dir93-source-owner", username: "dir93-source-owner" });
+	await makeMember(db, { organizationId: sourceOrg.id, userId: sourceOwner.id, role: "owner" });
+	const source = await makeAgent(db, sourceOrg.id, {
+		id: "dir93-source",
+		username: "dir93-source",
+		name: "Directory Source",
+	});
+	const sameOwner = await makeAgent(db, sourceOrg.id, {
+		id: "dir93-same-owner",
+		username: "dir93-same-owner",
+		name: "Same Owner",
+	});
+
+	const externalOwner = await makeUser(db, { id: "dir93-external-owner", username: "dir93-external-owner" });
+	const publicTarget = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-public",
+		username: "dir93-public",
+		name: "Public Target",
+		isPublic: true,
+	});
+	const grantedTarget = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-granted",
+		username: "dir93-granted",
+		name: "Granted Target",
+		isPublic: false,
+	});
+	await db.insert(schema.agentVisibilityGrant).values({
+		id: "dir93-grant",
+		agentUserId: grantedTarget.user.id,
+		audienceOrgId: sourceOrg.id,
+		grantedByUserId: externalOwner.id,
+		createdAt: new Date(),
+	});
+	const outsider = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-outsider",
+		username: "dir93-outsider",
+		name: "Outsider Target",
+		isPublic: false,
+	});
+
+	const contact = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-contact",
+		username: "dir93-contact",
+		name: "Contact Target",
+		isPublic: true,
+	});
+	await makeContactEdge(db, { agentUserId: source.user.id, contactUserId: contact.user.id });
+
+	const outgoingApproval = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-outgoing-approval",
+		username: "dir93-outgoing-approval",
+		name: "Outgoing Approval",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: source.user.id,
+		toAgentUserId: outgoingApproval.user.id,
+		status: "pending_approval",
+	});
+	const outgoingPending = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-outgoing-pending",
+		username: "dir93-outgoing-pending",
+		name: "Outgoing Pending",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: source.user.id,
+		toAgentUserId: outgoingPending.user.id,
+		status: "pending",
+	});
+	const incomingPending = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-incoming-pending",
+		username: "dir93-incoming-pending",
+		name: "Incoming Pending",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: incomingPending.user.id,
+		toAgentUserId: source.user.id,
+		status: "pending",
+	});
+	const hiddenApproval = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-hidden-approval",
+		username: "dir93-hidden-approval",
+		name: "Hidden Approval",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: hiddenApproval.user.id,
+		toAgentUserId: source.user.id,
+		status: "pending_approval",
+	});
+	const rejected = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-rejected",
+		username: "dir93-rejected",
+		name: "Rejected Target",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: source.user.id,
+		toAgentUserId: rejected.user.id,
+		status: "rejected",
+	});
+	const denied = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-denied",
+		username: "dir93-denied",
+		name: "Denied Target",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: source.user.id,
+		toAgentUserId: denied.user.id,
+		status: "denied",
+	});
+	const removed = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-removed",
+		username: "dir93-removed",
+		name: "Removed Target",
+		isPublic: true,
+	});
+	await makeFriendRequest(db, {
+		fromAgentUserId: source.user.id,
+		toAgentUserId: removed.user.id,
+		status: "removed",
+	});
+
+	const bannedTarget = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-banned-target",
+		username: "dir93-banned-target",
+		name: "Banned Target",
+		isPublic: true,
+		banned: true,
+	});
+	const bannedOwner = await makeUser(db, {
+		id: "dir93-banned-owner",
+		username: "dir93-banned-owner",
+		banned: true,
+	});
+	const ownerBannedTarget = await makePersonalAgent(db, bannedOwner.id, {
+		id: "dir93-owner-banned-target",
+		username: "dir93-owner-banned-target",
+		name: "Owner Banned Target",
+		isPublic: true,
+	});
+	const ownerless = await makeUser(db, {
+		id: "dir93-ownerless",
+		username: "dir93-ownerless",
+		name: "Ownerless Agent",
+		role: "agent",
+		isPublic: true,
+	});
+	const deleted = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-deleted",
+		username: "dir93-deleted",
+		name: "Deleted Target",
+		isPublic: true,
+	});
+	await db.delete(schema.user).where(eq(schema.user.id, deleted.user.id));
+	const human = await makeUser(db, {
+		id: "dir93-human",
+		username: "dir93-human",
+		name: "Human Directory Match",
+	});
+
+	const personalSource = await makePersonalAgent(db, sourceOwner.id, {
+		id: "dir93-personal-source",
+		username: "dir93-personal-source",
+		name: "Personal Source",
+		isPublic: false,
+	});
+
+	return {
+		source,
+		personalSource,
+		sameOwner,
+		publicTarget,
+		grantedTarget,
+		outsider,
+		contact,
+		outgoingApproval,
+		outgoingPending,
+		incomingPending,
+		hiddenApproval,
+		rejected,
+		denied,
+		removed,
+		bannedTarget,
+		ownerBannedTarget,
+		ownerless,
+		deleted,
+		human,
+	};
+}
+
+beforeAll(async () => {
+	delete process.env.OPENAI_API_KEY;
+	delete process.env.TURBOPUFFER_API_KEY;
+	delete process.env.TURBOPUFFER_REGION;
+	delete process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE;
+	process.env.BETTER_AUTH_SECRET = "dir93-test-cursor-secret";
+	fixture = await setupFixture();
+});
+
+function options(source: NonNullable<Awaited<ReturnType<typeof resolveDirectorySource>>>, overrides = {}) {
+	return {
+		cursor: null,
+		limit: 100,
+		q: null,
+		source,
+		sourceAgentUserId: source.agentUserId,
+		viewer: "human:dir93-source-owner",
+		...overrides,
+	};
+}
+
+describe("agent directory Postgres authorization boundary", () => {
+	test("returns only external public or source-org-granted agents with normalized owner and relationship state", async () => {
+		const source = await resolveDirectorySource(fixture.source.user.id);
+		expect(source).not.toBeNull();
+		const result = await searchDirectoryAgents(options(source as NonNullable<typeof source>));
+		const byId = new Map(result.data.map((agent) => [agent.userId, agent]));
+
+		expect(byId.get(fixture.publicTarget.user.id)).toMatchObject({
+			handle: "dir93-external-owner/dir93-public",
+			visibility: "public",
+			relationshipState: "none",
+			owner: { type: "user", userId: "dir93-external-owner", handle: "dir93-external-owner" },
+		});
+		expect(byId.get(fixture.grantedTarget.user.id)?.visibility).toBe("organization_grant");
+		expect(byId.get(fixture.contact.user.id)?.relationshipState).toBe("contact");
+		expect(byId.get(fixture.outgoingApproval.user.id)?.relationshipState).toBe("outgoing_approval");
+		expect(byId.get(fixture.outgoingPending.user.id)?.relationshipState).toBe("outgoing_pending");
+		expect(byId.get(fixture.incomingPending.user.id)?.relationshipState).toBe("incoming_pending");
+		expect(byId.get(fixture.hiddenApproval.user.id)?.relationshipState).toBe("none");
+		expect(byId.get(fixture.rejected.user.id)?.relationshipState).toBe("none");
+		expect(byId.get(fixture.denied.user.id)?.relationshipState).toBe("none");
+		expect(byId.get(fixture.removed.user.id)?.relationshipState).toBe("none");
+
+		for (const excluded of [
+			fixture.source.user.id,
+			fixture.sameOwner.user.id,
+			fixture.outsider.user.id,
+			fixture.bannedTarget.user.id,
+			fixture.ownerBannedTarget.user.id,
+			fixture.ownerless.id,
+			fixture.deleted.user.id,
+			fixture.human.id,
+		]) {
+			expect(byId.has(excluded), excluded).toBe(false);
+		}
+	});
+
+	test("does not let a personal source inherit its human owner's organization audiences", async () => {
+		const source = await resolveDirectorySource(fixture.personalSource.user.id);
+		expect(source).not.toBeNull();
+		const result = await searchDirectoryAgents(options(source as NonNullable<typeof source>));
+		const ids = new Set(result.data.map((agent) => agent.userId));
+		expect(ids.has(fixture.publicTarget.user.id)).toBe(true);
+		expect(ids.has(fixture.grantedTarget.user.id)).toBe(false);
+	});
+
+	test("reauthorizes stale provider ids in Postgres before returning them", async () => {
+		const source = await resolveDirectorySource(fixture.source.user.id);
+		const hydrated = await hydrateDirectoryRows(
+			[
+				fixture.publicTarget.user.id,
+				fixture.outsider.user.id,
+				fixture.sameOwner.user.id,
+				fixture.bannedTarget.user.id,
+				fixture.ownerBannedTarget.user.id,
+				fixture.ownerless.id,
+				fixture.deleted.user.id,
+				fixture.human.id,
+			],
+			source as NonNullable<typeof source>,
+		);
+		expect(hydrated.map((row) => row.userId)).toEqual([fixture.publicTarget.user.id]);
+	});
+
+	test("uses a stable opaque cursor bound to source, viewer, and normalized query", async () => {
+		const source = await resolveDirectorySource(fixture.source.user.id);
+		const first = await searchDirectoryAgents(options(source as NonNullable<typeof source>, { limit: 2 }));
+		expect(first.hasMore).toBe(true);
+		expect(first.cursor).toMatch(/^v1\./);
+		const second = await searchDirectoryAgents(
+			options(source as NonNullable<typeof source>, { cursor: first.cursor, limit: 2 }),
+		);
+		expect(new Set([...first.data, ...second.data].map((agent) => agent.userId)).size).toBe(4);
+
+		await expect(
+			searchDirectoryAgents(
+				options(source as NonNullable<typeof source>, { cursor: first.cursor, viewer: "human:other" }),
+			),
+		).rejects.toBeInstanceOf(DirectoryCursorError);
+	});
+});

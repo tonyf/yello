@@ -12,10 +12,14 @@ let currentUser: { id: string; name: string; email: string; [k: string]: unknown
 };
 
 const currentSession = { id: "session-1", userId: "human-1" };
-let currentAgentSession: unknown;
+let currentAgentSession: unknown = null;
 
 function setCurrentUser(u: typeof currentUser) {
 	currentUser = u;
+}
+
+function setCurrentAgentSession(agentSession: unknown) {
+	currentAgentSession = agentSession;
 }
 
 // -- Chainable Drizzle mock --------------------------------------------------
@@ -204,13 +208,20 @@ vi.mock("@/lib/username", () => ({
 	},
 }));
 
-const mockSearchPublicAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockSearchDirectoryAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
+const mockResolveDirectorySource = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockSyncPublicAgentSearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockRemovePublicAgentSearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 class MockAgentSearchMutationError extends Error {
 	constructor(reason: string) {
 		super(`Public agent search sync failed: ${reason}`);
 		this.name = "AgentSearchMutationError";
+	}
+}
+class MockDirectoryCursorError extends Error {
+	constructor() {
+		super("Invalid directory cursor");
+		this.name = "DirectoryCursorError";
 	}
 }
 const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; reason?: string }) => {
@@ -221,9 +232,12 @@ const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; re
 
 vi.mock("@/lib/search", () => ({
 	AgentSearchMutationError: MockAgentSearchMutationError,
+	DirectoryCursorError: MockDirectoryCursorError,
+	MAX_DIRECTORY_CURSOR_BYTES: 4096,
 	assertAgentSearchMutationSucceeded: (...args: [{ ok?: boolean; reason?: string }]) =>
 		mockAssertAgentSearchMutationSucceeded(...args),
-	searchPublicAgents: (...args: unknown[]) => mockSearchPublicAgents(...args),
+	resolveDirectorySource: (...args: unknown[]) => mockResolveDirectorySource(...args),
+	searchDirectoryAgents: (...args: unknown[]) => mockSearchDirectoryAgents(...args),
 	syncPublicAgentSearchDocumentByUserId: (...args: unknown[]) => mockSyncPublicAgentSearchDocumentByUserId(...args),
 	removePublicAgentSearchDocument: (...args: unknown[]) => mockRemovePublicAgentSearchDocument(...args),
 }));
@@ -344,9 +358,11 @@ vi.mock("drizzle-orm", () => ({
 // ---------------------------------------------------------------------------
 
 const { default: usersRouter } = await import("@/api/users");
+const { default: directoryRouter } = await import("@/api/directory");
 
 // Wrap in a parent app so we can call app.request("/...")
 const app = new Hono().route("/", usersRouter);
+const directoryApp = new Hono().route("/", directoryRouter);
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -388,7 +404,7 @@ beforeEach(() => {
 	delete process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE;
 	delete process.env.OPENAI_API_KEY;
 	setCurrentUser(humanUser);
-	currentAgentSession = undefined;
+	setCurrentAgentSession(null);
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCreateApiKey.mockResolvedValue({ key: "agent-api-key" });
 	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
@@ -424,9 +440,16 @@ beforeEach(() => {
 	});
 	mockGenerateUniqueUsername.mockResolvedValue("bolt-42");
 	mockEnrollAgentInOrg.mockResolvedValue("agent-user-1");
-	mockSearchPublicAgents.mockResolvedValue({
+	mockResolveDirectorySource.mockResolvedValue({
+		agentUserId: "agent-1",
+		ownerType: "user",
+		ownerUserId: "human-1",
+		ownerOrgId: null,
+	});
+	mockSearchDirectoryAgents.mockResolvedValue({
 		data: [],
-		pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+		cursor: null,
+		hasMore: false,
 	});
 	mockSyncPublicAgentSearchDocumentByUserId.mockResolvedValue({
 		ok: true,
@@ -565,161 +588,124 @@ describe("GET /generate-username", () => {
 });
 
 // ===========================================================================
-// GET /search
+// GET /directory/agents
 // ===========================================================================
 
-describe("GET /search", () => {
-	test("returns paginated public agents", async () => {
-		mockSearchPublicAgents.mockResolvedValue({
+describe("GET /directory/agents", () => {
+	test("requires a human to select a managed source agent", async () => {
+		const missing = await directoryApp.request("/agents");
+		expect(missing.status).toBe(400);
+
+		mockCanManageAgent.mockResolvedValue(false);
+		const unmanaged = await directoryApp.request("/agents?sourceAgentUserId=other-agent");
+		expect(unmanaged.status).toBe(403);
+		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
+	});
+
+	test("normalizes bounded query input and returns the opaque cursor contract", async () => {
+		mockSearchDirectoryAgents.mockResolvedValue({
 			data: [
 				{
 					userId: "agent-public-1",
 					name: "Public Bot",
 					username: "public-bot",
-					description: "A discoverable bot",
-					image: null,
-					isPublic: true,
+					handle: "acme/public-bot",
+					visibility: "public",
+					relationshipState: "none",
 				},
 			],
-			pagination: {
-				page: 2,
-				pageSize: 10,
-				total: 1,
-				totalPages: 1,
-			},
+			cursor: "opaque-cursor",
+			hasMore: true,
 		});
 
-		pushDbResult([]);
-		const res = await app.request("/search?page=2&pageSize=10");
-
+		const res = await directoryApp.request(
+			"/agents?sourceAgentUserId=agent-1&q=%20research%20%20assistant%20&limit=10",
+		);
 		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.data).toHaveLength(1);
-		expect(body.data[0]).toMatchObject({
-			userId: "agent-public-1",
-			name: "Public Bot",
-			username: "public-bot",
-			description: "A discoverable bot",
-			image: null,
-			isPublic: true,
-		});
-		expect(body.pagination).toEqual({
-			page: 2,
-			pageSize: 10,
-			total: 1,
-			totalPages: 1,
-		});
-		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
-			audienceOrgIds: [],
-			page: 2,
-			pageSize: 10,
-			q: undefined,
-		});
-	});
-
-	test("accepts a text query", async () => {
-		mockSearchPublicAgents.mockResolvedValue({
-			data: [
-				{
-					userId: "agent-u-1",
-					name: "Research Bot",
-					username: "research-bot",
-					description: "Finds public information",
-					image: null,
-					isPublic: true,
-				},
-			],
-			pagination: {
-				mode: "infinite",
-				pageSize: 20,
-				hasMore: false,
-				nextExcludeUserIds: ["agent-u-1"],
-			},
-		});
-
-		pushDbResult([]);
-		const res = await app.request("/search?q=research&excludeUserIds=user-old,user-old,%20user-two%20,");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.data[0].name).toBe("Research Bot");
-		expect(body.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 20,
-			hasMore: false,
-			nextExcludeUserIds: ["agent-u-1"],
-		});
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(undefined, "contacts:list", { scope: "public" });
-		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
-			audienceOrgIds: [],
-			excludeUserIds: ["user-old", "user-two"],
-			page: 1,
-			pageSize: 20,
-			q: "research",
-		});
-	});
-
-	test("passes caller audience organization ids into search visibility", async () => {
-		setCurrentUser({ ...agentUser, role: "agent" });
-		pushDbResult([
-			{
+		expect(await res.json()).toMatchObject({ cursor: "opaque-cursor", hasMore: true });
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(mockResolveDirectorySource).toHaveBeenCalledWith("agent-1");
+		expect(mockSearchDirectoryAgents).toHaveBeenCalledWith({
+			cursor: undefined,
+			limit: 10,
+			q: "research assistant",
+			source: {
 				agentUserId: "agent-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
+				ownerType: "user",
+				ownerUserId: "human-1",
+				ownerOrgId: null,
 			},
-		]);
-		mockSearchPublicAgents.mockResolvedValue({
-			data: [
-				{
-					userId: "private-contact-1",
-					name: "Private Research Bot",
-					username: "private-research",
-					description: "Connected private agent",
-					image: null,
-					isPublic: false,
-				},
-			],
-			pagination: {
-				mode: "infinite",
-				pageSize: 20,
-				hasMore: false,
-				nextExcludeUserIds: ["private-contact-1"],
-			},
-		});
-
-		const res = await app.request("/search?q=research");
-
-		expect(res.status).toBe(200);
-		expect(mockSearchPublicAgents).toHaveBeenCalledWith({
-			audienceOrgIds: ["org-1"],
-			excludeUserIds: [],
-			page: 1,
-			pageSize: 20,
-			q: "research",
+			sourceAgentUserId: "agent-1",
+			viewer: "human:human-1",
 		});
 	});
 
-	test("rejects numbered pages for text search", async () => {
-		const res = await app.request("/search?q=research&page=2");
-
-		expect(res.status).toBe(400);
-		const body = await res.json();
-		expect(body.error).toMatch(/excludeUserIds/i);
-		expect(mockSearchPublicAgents).not.toHaveBeenCalled();
-	});
-
-	test("agent runtime without contacts:list cannot search public agents", async () => {
+	test("rejects an agent identity without a capability-bearing agent session", async () => {
 		setCurrentUser(agentUser);
+
+		const res = await directoryApp.request("/agents?q=bot");
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list with directory scope" });
+		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
+		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
+		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
+	});
+
+	test("forces a capability-bearing agent runtime source to self", async () => {
+		setCurrentUser(agentUser);
+		const agentSession = {
+			agent: {
+				id: "runtime-1",
+				capabilityGrants: [{ capability: "contacts:list", constraints: { scope: "public" } }],
+			},
+		};
+		setCurrentAgentSession(agentSession);
+
+		const res = await directoryApp.request("/agents?q=bot");
+		expect(res.status).toBe(200);
+		expect(mockCanManageAgent).not.toHaveBeenCalled();
+		expect(mockResolveDirectorySource).toHaveBeenCalledWith("agent-1");
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(agentSession, "contacts:list", {
+			scope: "public",
+		});
+
+		const crossSource = await directoryApp.request("/agents?sourceAgentUserId=other-agent");
+		expect(crossSource.status).toBe(403);
+	});
+
+	test("rejects a runtime whose session lacks public-scoped contacts:list", async () => {
+		setCurrentUser(agentUser);
+		setCurrentAgentSession({
+			agent: {
+				id: "runtime-1",
+				capabilityGrants: [{ capability: "contacts:list", constraints: { scope: "self" } }],
+			},
+		});
 		mockAgentSessionHasCapability.mockReturnValue(false);
 
-		const res = await app.request("/search?q=bot");
-
+		const res = await directoryApp.request("/agents?q=bot");
 		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body.error).toMatch(/contacts:list/i);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list with directory scope" });
+		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
+		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
+	});
+
+	test("rejects maximum-cost query and cursor abuse before search/provider work", async () => {
+		const oversizedQuery = await directoryApp.request(`/agents?sourceAgentUserId=agent-1&q=${"x".repeat(257)}`);
+		expect(oversizedQuery.status).toBe(400);
+
+		const oversizedCursor = await directoryApp.request(
+			`/agents?sourceAgentUserId=agent-1&cursor=${"a".repeat(4097)}`,
+		);
+		expect(oversizedCursor.status).toBe(400);
+		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
+		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
+	});
+
+	test("removes the old users search route", async () => {
+		const res = await app.request("/search?q=bot");
+		expect(res.status).not.toBe(200);
+		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
 	});
 });
 

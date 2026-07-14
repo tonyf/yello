@@ -82,10 +82,11 @@ vi.mock("@/db/schema", () => {
 			"isPublic",
 			"image",
 			"role",
+			"banned",
 			"createdAt",
 		]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
-		organization: makeTable("organization", ["id", "name", "slug"]),
+		organization: makeTable("organization", ["id", "name", "slug", "logo"]),
 		agentOwnership: makeTable("agentOwnership", [
 			"id",
 			"agentUserId",
@@ -151,6 +152,11 @@ vi.mock("drizzle-orm", () => ({
 	ilike: (...args: unknown[]) => ({ _op: "ilike", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),
+	isNotNull: (...args: unknown[]) => ({ _op: "isNotNull", args }),
+	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
+	ne: (...args: unknown[]) => ({ _op: "ne", args }),
+	gt: (...args: unknown[]) => ({ _op: "gt", args }),
+	lt: (...args: unknown[]) => ({ _op: "lt", args }),
 	count: () => ({ _op: "count" }),
 	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
@@ -160,7 +166,7 @@ vi.mock("drizzle-orm", () => ({
 	},
 }));
 
-const { removePublicAgentSearchDocument, searchPublicAgents, syncPublicAgentSearchDocumentByUserId } = await import(
+const { removePublicAgentSearchDocument, searchDirectoryAgents, syncPublicAgentSearchDocumentByUserId } = await import(
 	"@/lib/search"
 );
 
@@ -173,6 +179,12 @@ function publicAgent(overrides: Record<string, unknown> = {}) {
 		description: "Helpful agent",
 		image: null,
 		isPublic: true,
+		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		ownerType: "organization",
+		ownerUserId: null,
+		ownerOrgId: "external-org",
+		ownerName: "Acme",
+		ownerImage: null,
 		...overrides,
 	};
 }
@@ -205,214 +217,142 @@ beforeEach(() => {
 	mockNamespace.write.mockResolvedValue({});
 });
 
-describe("searchPublicAgents", () => {
-	test("uses the database path when no query is provided", async () => {
-		pushDbResult([{ count: 2 }]);
-		pushDbResult([
-			publicAgent({ userId: "user-2", name: "Second Bot", username: "second-bot" }),
-			publicAgent({ userId: "user-1", name: "First Bot", username: "first-bot" }),
-		]);
+const directorySource = {
+	agentUserId: "source-1",
+	ownerType: "organization" as const,
+	ownerUserId: null,
+	ownerOrgId: "org-1",
+};
 
-		const result = await searchPublicAgents({ page: 1, pageSize: 20 });
+function searchOptions(overrides: Record<string, unknown> = {}) {
+	return {
+		cursor: null,
+		limit: 20,
+		q: null,
+		source: directorySource,
+		sourceAgentUserId: directorySource.agentUserId,
+		viewer: "human:human-1",
+		...overrides,
+	};
+}
 
-		expect(result.pagination).toEqual({
-			page: 1,
-			pageSize: 20,
-			total: 2,
-			totalPages: 1,
-		});
+describe("searchDirectoryAgents", () => {
+	test("uses one cursor response shape for database browse", async () => {
+		pushDbResult(
+			[
+				publicAgent({ userId: "user-2", name: "Second Bot", username: "second-bot" }),
+				publicAgent({ userId: "user-1", name: "First Bot", username: "first-bot" }),
+			],
+			[],
+			[],
+		);
+
+		const result = await searchDirectoryAgents(searchOptions());
+
+		expect(result).toMatchObject({ hasMore: false, cursor: null });
 		expect(result.data.map((row) => row.userId)).toEqual(["user-2", "user-1"]);
-		expect(result.data[0]).not.toHaveProperty("memberId");
-		expect(result.data[0]).not.toHaveProperty("organizationName");
+		expect(result.data[0]).toMatchObject({
+			handle: "acme/second-bot",
+			visibility: "public",
+			relationshipState: "none",
+			owner: { type: "organization", organizationId: "external-org", handle: "acme" },
+		});
 		expect(mockNamespace.multiQuery).not.toHaveBeenCalled();
 	});
 
-	test("uses hybrid Turbopuffer retrieval and preserves fused order when hydrating rows", async () => {
+	test("uses bounded multi-query ANN plus BM25 and preserves fused order", async () => {
 		process.env.OPENAI_API_KEY = "test-openai-key";
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-
 		mockNamespace.multiQuery.mockResolvedValue({
 			results: [{ rows: [{ id: "user-2" }, { id: "user-1" }] }, { rows: [{ id: "user-1" }, { id: "user-3" }] }],
 		});
+		pushDbResult(
+			[
+				publicAgent({ userId: "user-3", name: "Third Bot" }),
+				publicAgent({ userId: "user-1", name: "First Bot" }),
+				publicAgent({ userId: "user-2", name: "Second Bot" }),
+			],
+			[],
+			[],
+		);
 
-		pushDbResult([
-			publicAgent({ userId: "user-3", name: "Third Bot" }),
-			publicAgent({ userId: "user-1", name: "First Bot" }),
-			publicAgent({ userId: "user-2", name: "Second Bot" }),
-		]);
-
-		const result = await searchPublicAgents({ q: "research", page: 1, pageSize: 2 });
+		const result = await searchDirectoryAgents(searchOptions({ q: "research", limit: 2 }));
 
 		expect(mockCreateEmbedding).toHaveBeenCalledWith("research");
-		expect(mockNamespace.multiQuery).toHaveBeenCalledWith(
-			expect.objectContaining({
-				queries: [
-					expect.objectContaining({
-						rank_by: ["vector", "ANN", [0.12, 0.34]],
-						limit: 40,
-					}),
-					expect.objectContaining({
-						rank_by: ["searchText", "BM25", "research", { last_as_prefix: true }],
-						limit: 40,
-					}),
-				],
-			}),
-		);
-		expect(result.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 2,
-			hasMore: true,
-			nextExcludeUserIds: ["user-1", "user-2"],
+		expect(mockNamespace.multiQuery).toHaveBeenCalledTimes(1);
+		expect(mockNamespace.multiQuery).toHaveBeenCalledWith({
+			queries: [
+				expect.objectContaining({
+					include_attributes: [],
+					limit: 40,
+					rank_by: ["vector", "ANN", [0.12, 0.34]],
+				}),
+				expect.objectContaining({
+					include_attributes: [],
+					limit: 40,
+					rank_by: ["searchText", "BM25", "research", { last_as_prefix: true }],
+				}),
+			],
 		});
 		expect(result.data.map((row) => row.userId)).toEqual(["user-1", "user-2"]);
+		expect(result.hasMore).toBe(true);
+		expect(result.cursor).toMatch(/^v1\./);
 	});
 
-	test("uses database search for granted private agents when search config is unavailable", async () => {
-		pushDbResult([publicAgent({ userId: "private-contact-1", name: "Private Research Bot", isPublic: false })]);
-
-		const result = await searchPublicAgents({
-			audienceOrgIds: ["org-1"],
-			q: "research",
-			page: 1,
-			pageSize: 20,
-		});
-
-		expect(mockNamespace.multiQuery).not.toHaveBeenCalled();
-		expect(result.data.map((row) => row.userId)).toEqual(["private-contact-1"]);
-		expect(result.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 20,
-			hasMore: false,
-			nextExcludeUserIds: ["private-contact-1"],
-		});
-	});
-
-	test("excludes already rendered user ids from both hybrid retrieval queries", async () => {
+	test("backfills stale provider candidates from Postgres without unbounded provider calls", async () => {
 		process.env.OPENAI_API_KEY = "test-openai-key";
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-
 		mockNamespace.multiQuery.mockResolvedValue({
-			results: [{ rows: [] }, { rows: [] }],
+			results: [{ rows: [{ id: "stale" }, { id: "user-1" }] }, { rows: [{ id: "stale" }] }],
 		});
-
-		const result = await searchPublicAgents({
-			excludeUserIds: ["user-rendered", "user-old"],
-			q: "research",
-			page: 1,
-			pageSize: 20,
-		});
-
-		expect(result.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 20,
-			hasMore: false,
-			nextExcludeUserIds: ["user-rendered", "user-old"],
-		});
-		expect(mockNamespace.multiQuery).toHaveBeenCalledWith(
-			expect.objectContaining({
-				queries: [
-					expect.objectContaining({
-						filters: [
-							"And",
-							[
-								["indexName", "Eq", "public-agent"],
-								["Or", [["isPublic", "Eq", true]]],
-								["id", "NotIn", ["user-rendered", "user-old"]],
-							],
-						],
-					}),
-					expect.objectContaining({
-						filters: [
-							"And",
-							[
-								["indexName", "Eq", "public-agent"],
-								["Or", [["isPublic", "Eq", true]]],
-								["id", "NotIn", ["user-rendered", "user-old"]],
-							],
-						],
-					}),
-				],
-			}),
+		pushDbResult(
+			[publicAgent({ userId: "user-1", name: "Indexed Bot" })],
+			[
+				publicAgent({ userId: "user-db-1", name: "Backfill Bot" }),
+				publicAgent({ userId: "user-db-2", name: "More Bot" }),
+			],
+			[],
+			[],
 		);
+
+		const result = await searchDirectoryAgents(searchOptions({ q: "research", limit: 2 }));
+
+		expect(result.data.map((row) => row.userId)).toEqual(["user-1", "user-db-1"]);
+		expect(result.hasMore).toBe(true);
+		expect(mockNamespace.multiQuery).toHaveBeenCalledTimes(1);
 	});
 
-	test("filters hybrid retrieval to public agents or grants for viewer orgs", async () => {
-		process.env.OPENAI_API_KEY = "test-openai-key";
-		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
-
-		mockNamespace.multiQuery.mockResolvedValue({
-			results: [{ rows: [] }, { rows: [] }],
-		});
-
-		await searchPublicAgents({
-			audienceOrgIds: ["org-1", "org-2"],
-			q: "research",
-			page: 1,
-			pageSize: 20,
-		});
-
-		expect(mockNamespace.multiQuery).toHaveBeenCalledWith(
-			expect.objectContaining({
-				queries: expect.arrayContaining([
-					expect.objectContaining({
-						filters: [
-							"And",
-							[
-								["indexName", "Eq", "public-agent"],
-								[
-									"Or",
-									[
-										["isPublic", "Eq", true],
-										["audienceOrgIds", "ContainsAny", ["org-1", "org-2"]],
-									],
-								],
-							],
-						],
-					}),
-				]),
-			}),
-		);
-	});
-
-	test("falls back to infinite database search when Turbopuffer config is unavailable", async () => {
+	test("falls back safely when provider config is absent or the provider fails", async () => {
 		mockGetMissingTurbopufferConfig.mockReturnValue(["TURBOPUFFER_API_KEY"]);
-
-		pushDbResult([publicAgent({ userId: "user-db-1", name: "Fallback Bot" })]);
-
-		const result = await searchPublicAgents({
-			excludeUserIds: ["user-rendered"],
-			q: "fallback",
-			page: 1,
-			pageSize: 20,
-		});
-
-		expect(result.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 20,
-			hasMore: false,
-			nextExcludeUserIds: ["user-rendered", "user-db-1"],
-		});
-		expect(result.data[0]?.userId).toBe("user-db-1");
+		pushDbResult([publicAgent({ userId: "user-db-1", name: "Fallback Bot" })], [], []);
+		const missingConfig = await searchDirectoryAgents(searchOptions({ q: "fallback" }));
+		expect(missingConfig.data[0]?.userId).toBe("user-db-1");
 		expect(mockNamespace.multiQuery).not.toHaveBeenCalled();
-	});
 
-	test("falls back to infinite database search when hybrid search throws", async () => {
+		resetDbResults();
+		mockGetMissingTurbopufferConfig.mockReturnValue([]);
 		process.env.OPENAI_API_KEY = "test-openai-key";
 		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
 		mockNamespace.multiQuery.mockRejectedValueOnce(new Error("tpuf unavailable"));
-
-		pushDbResult([publicAgent({ userId: "user-db-2", name: "Recovered Bot" })]);
-
-		const result = await searchPublicAgents({ q: "recover", page: 1, pageSize: 20 });
-
-		expect(result.pagination).toEqual({
-			mode: "infinite",
-			pageSize: 20,
-			hasMore: false,
-			nextExcludeUserIds: ["user-db-2"],
-		});
-		expect(result.data[0]?.userId).toBe("user-db-2");
+		pushDbResult([publicAgent({ userId: "user-db-2", name: "Recovered Bot" })], [], []);
+		const providerFailure = await searchDirectoryAgents(searchOptions({ q: "recover" }));
+		expect(providerFailure.data[0]?.userId).toBe("user-db-2");
 		expect(mockNamespace.multiQuery).toHaveBeenCalledTimes(1);
+	});
+
+	test("rejects tampered or context-mismatched cursors before embedding", async () => {
+		pushDbResult([publicAgent(), publicAgent({ userId: "user-2" })], [], []);
+		const first = await searchDirectoryAgents(searchOptions({ limit: 1 }));
+		expect(first.cursor).toBeTruthy();
+		mockCreateEmbedding.mockClear();
+
+		await expect(searchDirectoryAgents(searchOptions({ cursor: `${first.cursor}x`, limit: 1 }))).rejects.toThrow(
+			"Invalid directory cursor",
+		);
+		await expect(
+			searchDirectoryAgents(searchOptions({ cursor: first.cursor, limit: 1, q: "different" })),
+		).rejects.toThrow("Invalid directory cursor");
+		expect(mockCreateEmbedding).not.toHaveBeenCalled();
 	});
 });
 

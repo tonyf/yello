@@ -2,10 +2,10 @@ import type { Filter, Row } from "@turbopuffer/turbopuffer/resources";
 import { formatAgentHandle } from "@/lib/agent-handles";
 import { createEmbedding } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_INDEX_NAME } from "./constants";
-import type { PublicAgentSearchRow, PublicAgentSearchSourceRow } from "./types";
+import type { AgentSearchIndexRow, AgentSearchSourceRow } from "./types";
 
 export function buildAgentSearchText(
-	agent: Pick<PublicAgentSearchRow, "description" | "name" | "ownerHandle" | "username">,
+	agent: Pick<AgentSearchIndexRow, "description" | "name" | "ownerHandle" | "username">,
 ) {
 	const handle = formatAgentHandle(agent.ownerHandle, agent.username);
 	return [agent.name, handle, agent.username ? `@${agent.username}` : null, agent.description]
@@ -13,7 +13,7 @@ export function buildAgentSearchText(
 		.join("\n");
 }
 
-export async function buildTurbopufferRow(agent: PublicAgentSearchSourceRow): Promise<Row> {
+export async function buildTurbopufferRow(agent: AgentSearchSourceRow): Promise<Row> {
 	const searchText = buildAgentSearchText(agent);
 	return toTurbopufferRow(agent.userId, await createEmbedding(searchText), searchText, {
 		audienceOrgIds: agent.audienceOrgIds,

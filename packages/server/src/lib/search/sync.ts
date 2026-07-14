@@ -1,6 +1,6 @@
 import { getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
 import { AGENT_SEARCH_SCHEMA, getAgentSearchNamespaceName } from "./constants";
-import { loadPublicAgentSearchSourceByUserId, type PublicAgentSearchSourceDb } from "./source";
+import { type AgentSearchSourceDb, loadAgentSearchSourceByUserId } from "./source";
 import { buildTurbopufferRow } from "./turbopuffer";
 import type { AgentSearchMutationResult } from "./types";
 
@@ -28,9 +28,9 @@ function searchSyncSkipped(userId: string, reason: string): AgentSearchMutationR
 
 export async function syncPublicAgentSearchDocumentByUserId(
 	userId: string,
-	database?: PublicAgentSearchSourceDb,
+	database?: AgentSearchSourceDb,
 ): Promise<AgentSearchMutationResult> {
-	const source = await loadPublicAgentSearchSourceByUserId(userId, database);
+	const source = await loadAgentSearchSourceByUserId(userId, database);
 	if (!source) {
 		return removePublicAgentSearchDocument(userId);
 	}

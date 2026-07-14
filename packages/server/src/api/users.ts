@@ -5,7 +5,7 @@ import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { getAgentViewerAccess, listViewerAudienceOrgIds } from "@/lib/agent-access";
+import { getAgentViewerAccess } from "@/lib/agent-access";
 import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import {
 	type AgentOwner,
@@ -25,8 +25,6 @@ import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billi
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { parsePaginationParams } from "@/lib/pagination";
-import { rateLimit } from "@/lib/rate-limit";
-import { searchPublicAgents } from "@/lib/search";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -41,7 +39,6 @@ import {
 	CreateAgentUserBody,
 	CreateAgentVisibilityGrantBody,
 	ListUsersQuery,
-	SearchPublicUsersQuery,
 	UpdateUserBody,
 	UserIdParam,
 	UserScopesResponse,
@@ -69,21 +66,6 @@ type AgentUserRow = {
 type OwnerWithHandle = AgentOwner & { handle: string | null };
 
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
-
-function parseExcludeUserIds(value: string | undefined) {
-	if (!value) {
-		return [];
-	}
-
-	return Array.from(
-		new Set(
-			value
-				.split(",")
-				.map((id) => id.trim())
-				.filter(Boolean),
-		),
-	);
-}
 
 function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
 	return { ...owner, handle: getOwnerHandle(owner) };
@@ -294,34 +276,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const username = await generateUniqueUsername();
 		return c.json({ username });
 	})
-
-	/** GET /search - Search public and granted agents. */
-	.get(
-		"/search",
-		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
-		sValidator("query", SearchPublicUsersQuery, validationHook),
-		async (c) => {
-			const query = c.req.valid("query");
-			const { excludeUserIds: rawExcludeUserIds, q } = query;
-			const pagination = parsePaginationParams(query);
-			if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "public" })) {
-				return c.json({ error: "Agent runtime requires contacts:list" }, 403);
-			}
-			if (q?.trim() && pagination.page > 1) {
-				return c.json({ error: "Text search uses excludeUserIds for pagination instead of page numbers" }, 400);
-			}
-
-			const audienceOrgIds = await listViewerAudienceOrgIds(c.get("user"));
-			return c.json(
-				await searchPublicAgents({
-					audienceOrgIds,
-					q,
-					...pagination,
-					...(q?.trim() ? { excludeUserIds: parseExcludeUserIds(rawExcludeUserIds) } : {}),
-				}),
-			);
-		},
-	)
 
 	/** POST / - Create an agent user directly from the dashboard (humans only). */
 	.post("/", sValidator("json", CreateAgentUserBody, validationHook), async (c) => {

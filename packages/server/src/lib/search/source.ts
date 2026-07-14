@@ -1,19 +1,19 @@
-import { aliasedTable, and, countDistinct, desc, eq, ilike, inArray, notInArray, or, sql } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import type { PaginatedResponse } from "@/lib/pagination";
-import { buildPaginatedResponse } from "@/lib/pagination";
-import { buildInfiniteAgentSearchResponse } from "./response";
+import { formatAgentHandle } from "@/lib/agent-handles";
 import type {
-	InfiniteSearchResponse,
-	PublicAgentSearchRow,
-	PublicAgentSearchSourceRow,
-	SearchPublicAgentsOptions,
+	AgentSearchSourceRow,
+	DirectoryAgent,
+	DirectoryAgentDbRow,
+	DirectoryCursorPosition,
+	DirectoryRelationshipState,
+	DirectorySource,
 } from "./types";
 
-export type PublicAgentSearchSourceDb = Pick<typeof db, "select">;
+export type AgentSearchSourceDb = Pick<typeof db, "select">;
 
-const PUBLIC_AGENT_SEARCH_SELECT = {
+const AGENT_SEARCH_INDEX_SELECT = {
 	userId: schema.user.id,
 	name: schema.user.name,
 	username: schema.user.username,
@@ -22,18 +22,26 @@ const PUBLIC_AGENT_SEARCH_SELECT = {
 	isPublic: schema.user.isPublic,
 };
 
-function activeAgentAndOwnerCondition(ownerUser: typeof schema.user) {
-	return sql<boolean>`coalesce(${schema.user.banned}, false) = false and coalesce(${ownerUser.banned}, false) = false`;
+function activeUserCondition(user: typeof schema.user) {
+	return or(eq(user.banned, false), isNull(user.banned));
 }
 
-export async function loadPublicAgentSearchSourceByUserId(
+function activeHumanOwnerCondition(ownerUser: typeof schema.user) {
+	return and(
+		isNotNull(ownerUser.id),
+		activeUserCondition(ownerUser),
+		or(isNull(ownerUser.role), ne(ownerUser.role, "agent")),
+	);
+}
+
+export async function loadAgentSearchSourceByUserId(
 	userId: string,
-	database: PublicAgentSearchSourceDb = db,
-): Promise<PublicAgentSearchSourceRow | null> {
+	database: AgentSearchSourceDb = db,
+): Promise<AgentSearchSourceRow | null> {
 	const ownerUser = aliasedTable(schema.user, "owner_user");
 	const [row] = await database
 		.select({
-			...PUBLIC_AGENT_SEARCH_SELECT,
+			...AGENT_SEARCH_INDEX_SELECT,
 			ownerHandle: sql<string | null>`coalesce(${ownerUser.username}, ${schema.organization.slug})`,
 			hasOwnership: sql<boolean>`${schema.agentOwnership.agentUserId} is not null`,
 			role: schema.user.role,
@@ -51,15 +59,20 @@ export async function loadPublicAgentSearchSourceByUserId(
 				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
 			),
 		)
-		.where(and(eq(schema.user.id, userId), activeAgentAndOwnerCondition(ownerUser)))
+		.where(
+			and(
+				eq(schema.user.id, userId),
+				activeUserCondition(schema.user),
+				or(
+					and(eq(schema.agentOwnership.ownerType, "user"), activeHumanOwnerCondition(ownerUser)),
+					and(eq(schema.agentOwnership.ownerType, "organization"), isNotNull(schema.organization.id)),
+				),
+			),
+		)
 		.limit(1);
 
-	const sourceRow = row as
-		| (Omit<PublicAgentSearchSourceRow, "audienceOrgIds"> & { hasOwnership: boolean })
-		| undefined;
-	if (!sourceRow) {
-		return null;
-	}
+	const sourceRow = row as (Omit<AgentSearchSourceRow, "audienceOrgIds"> & { hasOwnership: boolean }) | undefined;
+	if (!sourceRow) return null;
 
 	const audienceRows = await database
 		.select({ audienceOrgId: schema.agentVisibilityGrant.audienceOrgId })
@@ -72,55 +85,14 @@ export async function loadPublicAgentSearchSourceByUserId(
 	};
 }
 
-export async function searchPublicAgentsFromDb({
-	audienceOrgIds = [],
-	q,
-	page,
-	pageSize,
-}: SearchPublicAgentsOptions): Promise<PaginatedResponse<PublicAgentSearchRow>> {
-	const ownerUser = aliasedTable(schema.user, "owner_user");
-	const ownerHandle = sql<string | null>`coalesce(${ownerUser.username}, ${schema.organization.slug})`;
-	const searchFilter = q
-		? or(
-				ilike(schema.user.name, `%${q}%`),
-				ilike(schema.user.username, `%${q}%`),
-				ilike(ownerHandle, `%${q}%`),
-				ilike(sql<string>`${ownerHandle} || '/' || ${schema.user.username}`, `%${q}%`),
-				ilike(schema.user.agentDescription, `%${q}%`),
-			)
-		: undefined;
-	const visibilityFilter = buildAgentSearchVisibilityFilter(audienceOrgIds);
-
-	const conditions = [
-		eq(schema.user.role, "agent"),
-		activeAgentAndOwnerCondition(ownerUser),
-		visibilityFilter,
-		...(searchFilter ? [searchFilter] : []),
-	];
-
-	// Annotated because drizzle's row inference collapses to `never` on this join stack.
-	const [totalRow]: Array<{ count: number }> = await db
-		.select({ count: countDistinct(schema.user.id) })
-		.from(schema.user)
-		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
-		.leftJoin(
-			ownerUser,
-			and(eq(schema.agentOwnership.ownerType, "user"), eq(ownerUser.id, schema.agentOwnership.ownerUserId)),
-		)
-		.leftJoin(
-			schema.organization,
-			and(
-				eq(schema.agentOwnership.ownerType, "organization"),
-				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
-			),
-		)
-		.leftJoin(schema.agentVisibilityGrant, eq(schema.agentVisibilityGrant.agentUserId, schema.user.id))
-		.where(and(...conditions));
-
-	const rows = await db
+export async function resolveDirectorySource(agentUserId: string): Promise<DirectorySource | null> {
+	const ownerUser = aliasedTable(schema.user, "source_owner_user");
+	const [row] = await db
 		.select({
-			...PUBLIC_AGENT_SEARCH_SELECT,
-			ownerHandle,
+			agentUserId: schema.user.id,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
 		})
 		.from(schema.user)
 		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
@@ -135,131 +107,246 @@ export async function searchPublicAgentsFromDb({
 				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
 			),
 		)
-		.leftJoin(schema.agentVisibilityGrant, eq(schema.agentVisibilityGrant.agentUserId, schema.user.id))
-		.where(and(...conditions))
-		.groupBy(...getPublicAgentUserGroupByColumns(ownerUser))
-		.orderBy(desc(schema.user.createdAt), schema.user.id)
-		.limit(pageSize)
-		.offset((page - 1) * pageSize);
-
-	return buildPaginatedResponse(rows, Number(totalRow?.count ?? 0), { page, pageSize });
-}
-
-export async function searchPublicAgentsFromDbInfinite({
-	audienceOrgIds = [],
-	excludeUserIds = [],
-	q,
-	pageSize,
-}: SearchPublicAgentsOptions): Promise<InfiniteSearchResponse<PublicAgentSearchRow>> {
-	const ownerUser = aliasedTable(schema.user, "owner_user");
-	const ownerHandle = sql<string | null>`coalesce(${ownerUser.username}, ${schema.organization.slug})`;
-	const searchFilter = q
-		? or(
-				ilike(schema.user.name, `%${q}%`),
-				ilike(schema.user.username, `%${q}%`),
-				ilike(ownerHandle, `%${q}%`),
-				ilike(sql<string>`${ownerHandle} || '/' || ${schema.user.username}`, `%${q}%`),
-				ilike(schema.user.agentDescription, `%${q}%`),
-			)
-		: undefined;
-	const visibilityFilter = buildAgentSearchVisibilityFilter(audienceOrgIds);
-
-	const conditions = [
-		eq(schema.user.role, "agent"),
-		activeAgentAndOwnerCondition(ownerUser),
-		visibilityFilter,
-		...(searchFilter ? [searchFilter] : []),
-		...(excludeUserIds.length > 0 ? [notInArray(schema.user.id, excludeUserIds)] : []),
-	];
-
-	const rows = await db
-		.select({
-			...PUBLIC_AGENT_SEARCH_SELECT,
-			ownerHandle,
-		})
-		.from(schema.user)
-		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
-		.leftJoin(
-			ownerUser,
-			and(eq(schema.agentOwnership.ownerType, "user"), eq(ownerUser.id, schema.agentOwnership.ownerUserId)),
-		)
-		.leftJoin(
-			schema.organization,
-			and(
-				eq(schema.agentOwnership.ownerType, "organization"),
-				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
-			),
-		)
-		.leftJoin(schema.agentVisibilityGrant, eq(schema.agentVisibilityGrant.agentUserId, schema.user.id))
-		.where(and(...conditions))
-		.groupBy(...getPublicAgentUserGroupByColumns(ownerUser))
-		.orderBy(desc(schema.user.createdAt), schema.user.id)
-		.limit(pageSize + 1);
-
-	return buildInfiniteAgentSearchResponse(rows.slice(0, pageSize), pageSize, excludeUserIds, rows.length > pageSize);
-}
-
-export async function hydratePublicAgentRows(
-	userIds: string[],
-	audienceOrgIds: string[] = [],
-): Promise<PublicAgentSearchRow[]> {
-	if (userIds.length === 0) {
-		return [];
-	}
-
-	const ownerUser = aliasedTable(schema.user, "owner_user");
-	const ownerHandle = sql<string | null>`coalesce(${ownerUser.username}, ${schema.organization.slug})`;
-	const visibilityFilter = buildAgentSearchVisibilityFilter(audienceOrgIds);
-
-	const rows = await db
-		.select({
-			...PUBLIC_AGENT_SEARCH_SELECT,
-			ownerHandle,
-		})
-		.from(schema.user)
-		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
-		.leftJoin(
-			ownerUser,
-			and(eq(schema.agentOwnership.ownerType, "user"), eq(ownerUser.id, schema.agentOwnership.ownerUserId)),
-		)
-		.leftJoin(
-			schema.organization,
-			and(
-				eq(schema.agentOwnership.ownerType, "organization"),
-				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
-			),
-		)
-		.leftJoin(schema.agentVisibilityGrant, eq(schema.agentVisibilityGrant.agentUserId, schema.user.id))
 		.where(
 			and(
+				eq(schema.user.id, agentUserId),
 				eq(schema.user.role, "agent"),
-				activeAgentAndOwnerCondition(ownerUser),
-				visibilityFilter,
-				inArray(schema.user.id, userIds),
+				activeUserCondition(schema.user),
+				or(
+					and(eq(schema.agentOwnership.ownerType, "user"), activeHumanOwnerCondition(ownerUser)),
+					and(eq(schema.agentOwnership.ownerType, "organization"), isNotNull(schema.organization.id)),
+				),
 			),
 		)
-		.groupBy(...getPublicAgentUserGroupByColumns(ownerUser));
-	return rows;
+		.limit(1);
+
+	return (row as DirectorySource | undefined) ?? null;
 }
 
-function buildAgentSearchVisibilityFilter(audienceOrgIds: string[]) {
-	const orgIds = Array.from(new Set(audienceOrgIds));
+function targetOwnerCondition(ownerUser: typeof schema.user) {
 	return or(
-		eq(schema.user.isPublic, true),
-		...(orgIds.length > 0 ? [inArray(schema.agentVisibilityGrant.audienceOrgId, orgIds)] : []),
+		and(eq(schema.agentOwnership.ownerType, "user"), activeHumanOwnerCondition(ownerUser)),
+		and(eq(schema.agentOwnership.ownerType, "organization"), isNotNull(schema.organization.id)),
 	);
 }
 
-function getPublicAgentUserGroupByColumns(ownerUser: typeof schema.user) {
-	return [
-		schema.user.id,
-		schema.user.name,
-		schema.user.username,
-		ownerUser.username,
-		schema.organization.slug,
-		schema.user.agentDescription,
-		schema.user.image,
-		schema.user.isPublic,
-		schema.user.createdAt,
+function externalOwnerCondition(source: DirectorySource) {
+	return source.ownerType === "user"
+		? sql<boolean>`not (${schema.agentOwnership.ownerType} = 'user' and ${schema.agentOwnership.ownerUserId} = ${source.ownerUserId as string})`
+		: sql<boolean>`not (${schema.agentOwnership.ownerType} = 'organization' and ${schema.agentOwnership.ownerOrgId} = ${source.ownerOrgId as string})`;
+}
+
+function directoryVisibilityCondition(source: DirectorySource) {
+	return source.ownerType === "organization" && source.ownerOrgId
+		? or(eq(schema.user.isPublic, true), eq(schema.agentVisibilityGrant.audienceOrgId, source.ownerOrgId))
+		: eq(schema.user.isPublic, true);
+}
+
+function escapeLikePattern(value: string) {
+	return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function substringCondition(column: ReturnType<typeof sql<string>>, q: string) {
+	return sql<boolean>`${column} ilike ${`%${escapeLikePattern(q)}%`} escape '\\'`;
+}
+
+function directorySearchCondition(ownerUser: typeof schema.user, q: string | null) {
+	if (!q) return undefined;
+	const ownerHandle = sql<string>`coalesce(${ownerUser.username}, ${schema.organization.slug})`;
+	return or(
+		substringCondition(sql<string>`${schema.user.name}`, q),
+		substringCondition(sql<string>`${schema.user.username}`, q),
+		substringCondition(ownerHandle, q),
+		substringCondition(sql<string>`${ownerHandle} || '/' || ${schema.user.username}`, q),
+		substringCondition(sql<string>`${schema.user.agentDescription}`, q),
+	);
+}
+
+function keysetCondition(after: DirectoryCursorPosition | null) {
+	if (!after) return undefined;
+	const createdAt = new Date(after.createdAt);
+	return or(
+		lt(schema.user.createdAt, createdAt),
+		and(eq(schema.user.createdAt, createdAt), gt(schema.user.id, after.userId)),
+	);
+}
+
+function directorySelect(ownerUser: typeof schema.user) {
+	return {
+		userId: schema.user.id,
+		name: schema.user.name,
+		username: schema.user.username,
+		description: schema.user.agentDescription,
+		image: schema.user.image,
+		isPublic: schema.user.isPublic,
+		createdAt: schema.user.createdAt,
+		ownerType: schema.agentOwnership.ownerType,
+		ownerUserId: schema.agentOwnership.ownerUserId,
+		ownerOrgId: schema.agentOwnership.ownerOrgId,
+		ownerName: sql<string>`coalesce(${ownerUser.name}, ${schema.organization.name})`,
+		ownerHandle: sql<string>`coalesce(${ownerUser.username}, ${schema.organization.slug})`,
+		ownerImage: sql<string | null>`coalesce(${ownerUser.image}, ${schema.organization.logo})`,
+	};
+}
+
+async function selectDirectoryRows(input: {
+	after: DirectoryCursorPosition | null;
+	excludeUserIds?: string[];
+	limit: number;
+	q: string | null;
+	source: DirectorySource;
+	userIds?: string[];
+}) {
+	const ownerUser = aliasedTable(schema.user, "directory_owner_user");
+	const search = directorySearchCondition(ownerUser, input.q);
+	const after = keysetCondition(input.after);
+	const conditions = [
+		eq(schema.user.role, "agent"),
+		activeUserCondition(schema.user),
+		isNotNull(schema.user.username),
+		ne(schema.user.id, input.source.agentUserId),
+		targetOwnerCondition(ownerUser),
+		externalOwnerCondition(input.source),
+		directoryVisibilityCondition(input.source),
+		...(search ? [search] : []),
+		...(after ? [after] : []),
+		...(input.userIds?.length ? [inArray(schema.user.id, input.userIds)] : []),
+		...(input.excludeUserIds?.length ? [notInArray(schema.user.id, input.excludeUserIds)] : []),
 	];
+
+	const rows = await db
+		.select(directorySelect(ownerUser))
+		.from(schema.user)
+		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
+		.leftJoin(
+			ownerUser,
+			and(eq(schema.agentOwnership.ownerType, "user"), eq(ownerUser.id, schema.agentOwnership.ownerUserId)),
+		)
+		.leftJoin(
+			schema.organization,
+			and(
+				eq(schema.agentOwnership.ownerType, "organization"),
+				eq(schema.organization.id, schema.agentOwnership.ownerOrgId),
+			),
+		)
+		.leftJoin(
+			schema.agentVisibilityGrant,
+			and(
+				eq(schema.agentVisibilityGrant.agentUserId, schema.user.id),
+				...(input.source.ownerOrgId
+					? [eq(schema.agentVisibilityGrant.audienceOrgId, input.source.ownerOrgId)]
+					: []),
+			),
+		)
+		.where(and(...conditions))
+		.orderBy(desc(schema.user.createdAt), schema.user.id)
+		.limit(input.limit);
+
+	return rows as DirectoryAgentDbRow[];
+}
+
+export function loadDirectoryRows(input: {
+	after: DirectoryCursorPosition | null;
+	excludeUserIds?: string[];
+	limit: number;
+	q: string | null;
+	source: DirectorySource;
+}) {
+	return selectDirectoryRows(input);
+}
+
+export async function hydrateDirectoryRows(userIds: string[], source: DirectorySource) {
+	if (userIds.length === 0) return [];
+	return selectDirectoryRows({ after: null, limit: userIds.length, q: null, source, userIds });
+}
+
+function counterpartId(sourceAgentUserId: string, pair: { agentUserId: string; contactUserId: string }) {
+	return pair.agentUserId === sourceAgentUserId ? pair.contactUserId : pair.agentUserId;
+}
+
+export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgentUserId: string) {
+	if (rows.length === 0) return [];
+	const targetIds = rows.map((row) => row.userId);
+	const pairFilter = (left: typeof schema.agentContact.agentUserId, right: typeof schema.agentContact.contactUserId) =>
+		or(
+			and(eq(left, sourceAgentUserId), inArray(right, targetIds)),
+			and(eq(right, sourceAgentUserId), inArray(left, targetIds)),
+		);
+
+	const [contacts, requests] = await Promise.all([
+		db
+			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+			.from(schema.agentContact)
+			.where(pairFilter(schema.agentContact.agentUserId, schema.agentContact.contactUserId)),
+		db
+			.select({
+				fromAgentUserId: schema.friendRequest.fromAgentUserId,
+				toAgentUserId: schema.friendRequest.toAgentUserId,
+				status: schema.friendRequest.status,
+			})
+			.from(schema.friendRequest)
+			.where(
+				or(
+					and(
+						eq(schema.friendRequest.fromAgentUserId, sourceAgentUserId),
+						inArray(schema.friendRequest.toAgentUserId, targetIds),
+					),
+					and(
+						eq(schema.friendRequest.toAgentUserId, sourceAgentUserId),
+						inArray(schema.friendRequest.fromAgentUserId, targetIds),
+					),
+				),
+			),
+	]);
+
+	const relationshipByTarget = new Map<string, DirectoryRelationshipState>();
+	for (const contact of contacts) {
+		relationshipByTarget.set(counterpartId(sourceAgentUserId, contact), "contact");
+	}
+	for (const request of requests) {
+		const targetId = request.fromAgentUserId === sourceAgentUserId ? request.toAgentUserId : request.fromAgentUserId;
+		if (relationshipByTarget.get(targetId) === "contact") continue;
+		if (request.status === "pending_approval" && request.fromAgentUserId === sourceAgentUserId) {
+			relationshipByTarget.set(targetId, "outgoing_approval");
+		} else if (request.status === "pending") {
+			relationshipByTarget.set(
+				targetId,
+				request.fromAgentUserId === sourceAgentUserId ? "outgoing_pending" : "incoming_pending",
+			);
+		}
+	}
+
+	return rows.map((row): DirectoryAgent => {
+		const handle = formatAgentHandle(row.ownerHandle, row.username);
+		if (!handle) throw new Error(`Directory row ${row.userId} has no fully qualified handle`);
+		const owner =
+			row.ownerType === "user"
+				? {
+						type: "user" as const,
+						userId: row.ownerUserId as string,
+						name: row.ownerName,
+						username: row.ownerHandle,
+						image: row.ownerImage,
+						handle: row.ownerHandle,
+					}
+				: {
+						type: "organization" as const,
+						organizationId: row.ownerOrgId as string,
+						name: row.ownerName,
+						slug: row.ownerHandle,
+						logo: row.ownerImage,
+						handle: row.ownerHandle,
+					};
+		return {
+			userId: row.userId,
+			name: row.name,
+			username: row.username,
+			handle,
+			description: row.description,
+			image: row.image,
+			owner,
+			visibility: row.isPublic === true ? "public" : "organization_grant",
+			relationshipState: relationshipByTarget.get(row.userId) ?? "none",
+		};
+	});
 }

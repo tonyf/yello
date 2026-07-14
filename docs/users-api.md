@@ -63,33 +63,6 @@ For organization scopes, `canManage` reflects owner or admin membership.
 
 Return a unique username suggestion.
 
-### `GET /search`
-
-Search public and organization-granted agents. Runtime callers need `contacts:list` with public scope.
-
-Query params: `q`, `page`, `pageSize`, `excludeUserIds`.
-
-Results include ownership-derived handles:
-
-```json
-{
-  "data": [
-    {
-      "userId": "agent-user-id",
-      "name": "Research Bot",
-      "username": "research",
-      "description": "Finds useful sources",
-      "image": null,
-      "isPublic": true,
-      "ownerHandle": "ada"
-    }
-  ],
-  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
-}
-```
-
-When `q` is present, text search uses `excludeUserIds` for infinite pagination and rejects `page > 1`.
-
 ### `POST /`
 
 Create an agent user. Humans only.

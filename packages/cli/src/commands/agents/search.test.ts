@@ -1,37 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { formatAgentSearchContinuation, formatAgentSearchPagination, resolveDirectorySourceAgent } from "./search";
+import type { DirectoryAgentResult } from "@yellobook/core";
+import { directoryResultMetadata, formatAgentSearchContinuation, formatAgentSearchPagination } from "./search";
 
-function runtime(
-	mode: "human" | "agent",
-	agents: Array<{ userId: string; handle: string; name: string; canManage: boolean }> = [],
-) {
-	return {
-		mode,
-		user: { id: mode === "agent" ? "agent-self" : "human-1" },
-		api: { listOwnerScopeAgents: async () => agents },
-	} as never;
-}
-
-describe("resolveDirectorySourceAgent", () => {
-	test("uses the only manageable agent for a human directory search", async () => {
-		await expect(
-			resolveDirectorySourceAgent(
-				runtime("human", [{ userId: "agent-1", handle: "owner/one", name: "One", canManage: true }]),
-			),
-		).resolves.toBe("agent-1");
-	});
-
-	test("requires --as when a human manages multiple agents", async () => {
-		const human = runtime("human", [
-			{ userId: "agent-1", handle: "owner/one", name: "One", canManage: true },
-			{ userId: "agent-2", handle: "owner/two", name: "Two", canManage: true },
-		]);
-		await expect(resolveDirectorySourceAgent(human)).rejects.toThrow("pass --as");
-		await expect(resolveDirectorySourceAgent(human, "owner/two")).resolves.toBe("agent-2");
-	});
-
-	test("keeps agent authentication self-scoped without loading inventory", async () => {
-		await expect(resolveDirectorySourceAgent(runtime("agent"))).resolves.toBe("agent-self");
+describe("agents search human-readable metadata", () => {
+	test("includes both visibility and relationship state", () => {
+		const result = {
+			visibility: "organization_grant",
+			relationshipState: "incoming_pending",
+		} as DirectoryAgentResult;
+		expect(directoryResultMetadata(result)).toBe("shared · incoming pending");
 	});
 });
 

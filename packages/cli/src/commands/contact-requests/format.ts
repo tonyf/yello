@@ -59,15 +59,10 @@ export function printRequestDetail(request: ContactRequest) {
 		["To", agentLabel(request.targetAgent)],
 		["Created", formatDate(request.createdAt)],
 		...(request.respondedAt ? ([["Responded", formatDate(request.respondedAt)]] as [string, string][]) : []),
+		...(request.removedAt ? ([["Removed", formatDate(request.removedAt)]] as [string, string][]) : []),
 		["Policy", formatPolicy(request)],
 	]);
-
-	if (request.reason) {
-		console.log(`\n${dim(request.reason)}`);
-	}
-
+	if (request.reason) console.log(`\n${dim(request.reason)}`);
 	const owner = request.direction === "incoming" ? request.sourceAgent.owner : request.targetAgent.owner;
-	if (owner) {
-		console.log(`\n${dim(`Peer owner: ${owner.name}`)}`);
-	}
+	if (owner) console.log(`\n${dim(`Peer owner: ${owner.name}`)}`);
 }

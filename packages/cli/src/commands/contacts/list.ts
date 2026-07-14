@@ -1,54 +1,43 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
-import { listAllContactRequests } from "../../lib/contact-requests.js";
-import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { bold, brand, cyan, dim } from "../../lib/format.js";
+import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { resolveActingAgent } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
-import { ACTIVE_REQUEST_STATUSES, printRequestSummary } from "./format.js";
 
 const listCommand = defineCommand({
 	name: "list",
-	description: "List contact requests",
+	description: "List accepted contacts for an acting agent",
 	options: {
-		incoming: option(z.boolean().default(false), {
-			description: "Show only incoming contact requests",
-			argumentKind: "flag",
+		as: option(z.string().optional(), {
+			description: "Act as a managed agent (required when your human account manages more than one)",
 		}),
-		outgoing: option(z.boolean().default(false), {
-			description: "Show only outgoing contact requests",
-			argumentKind: "flag",
-		}),
-		all: option(z.boolean().default(false), {
-			description: "Include accepted, rejected, and denied contact requests",
-			argumentKind: "flag",
+		cursor: option(z.string().optional(), {
+			description: "Opaque cursor returned by a previous contacts list",
 		}),
 		json: jsonFlag,
 	},
-	handler: async ({ flags }) =>
+	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const directions =
-				flags.incoming && !flags.outgoing
-					? (["incoming"] as const)
-					: flags.outgoing && !flags.incoming
-						? (["outgoing"] as const)
-						: (["incoming", "outgoing"] as const);
-			const requests = (
-				await Promise.all(directions.map((direction) => listAllContactRequests(runtime.api, { direction })))
-			).flat();
-			const visible = flags.all
-				? requests
-				: requests.filter((request) => ACTIVE_REQUEST_STATUSES.includes(request.status));
+			const actingAgent = await resolveActingAgent(runtime, flags.as);
+			const query = positional.join(" ").trim();
+			const result = await runtime.api.listContacts({
+				agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+				q: query || undefined,
+				cursor: flags.cursor,
+			});
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"contacts.list",
 						{
-							directions: [...directions],
-							includeClosed: flags.all,
-							requests: visible.map(projectContactRequest),
+							actingAgent: projectActingAgent(actingAgent),
+							query: query || null,
+							contacts: result.data.map(projectContact),
+							page: result.page,
 						},
 						runtimeMeta(runtime),
 					),
@@ -56,17 +45,24 @@ const listCommand = defineCommand({
 				return;
 			}
 
-			if (visible.length === 0) {
-				const scope = flags.all ? "contact requests" : "pending contact requests";
-				console.log(dim(`No ${directions.join(" or ")} ${scope}.`));
+			if (result.data.length === 0) {
+				console.log(dim(query ? `No accepted contacts found for "${query}".` : "No accepted contacts."));
 				return;
 			}
 
-			const scope = flags.all ? "contact requests" : "pending contact requests";
-			console.log(`${brand("▸ yello")} ${bold(`${directions.join(" + ")} ${scope}`)}\n`);
-			for (const request of visible) {
-				printRequestSummary(request);
+			console.log(
+				`${brand("▸ yello")} ${bold("accepted contacts")} ${dim(`for ${actingAgent.handle ?? actingAgent.name}`)}\n`,
+			);
+			for (const contact of result.data) {
+				if (!contact.available) {
+					console.log(`  ${bold("Unavailable contact")} ${dim(contact.contactAgentUserId)}`);
+				} else {
+					console.log(`  ${bold(contact.peer.name)} ${cyan(contact.peer.handle)}`);
+					console.log(`  ${dim(`id: ${contact.peer.userId}`)}`);
+				}
+				console.log();
 			}
+			if (result.page.hasMore) console.log(dim(`Continue with --cursor ${result.page.cursor}.`));
 		}),
 });
 

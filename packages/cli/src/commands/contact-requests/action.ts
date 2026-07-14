@@ -1,0 +1,97 @@
+import { defineCommand, option } from "@bunli/core";
+import type { ContactRequest } from "@yellobook/core";
+import { z } from "zod";
+import { bold, green } from "../../lib/format.js";
+import { jsonDocument, projectActingAgent, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import {
+	assertContactRequestAction,
+	contactRequestPeer,
+	findContactRequestById,
+	requestActingAgent,
+	resolveRequestScope,
+} from "../../lib/relationships.js";
+import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+
+export type ContactRequestAction = "accept" | "reject" | "approve-send" | "deny-send";
+
+const descriptions: Record<ContactRequestAction, string> = {
+	accept: "Accept an incoming contact request",
+	reject: "Reject an incoming contact request",
+	"approve-send": "Approve an owner-gated outgoing contact request",
+	"deny-send": "Deny an owner-gated outgoing contact request",
+};
+
+const verbs: Record<ContactRequestAction, string> = {
+	accept: "Accepted",
+	reject: "Rejected",
+	"approve-send": "Approved",
+	"deny-send": "Denied",
+};
+
+const resultingStatus: Record<ContactRequestAction, ContactRequest["status"]> = {
+	accept: "accepted",
+	reject: "rejected",
+	"approve-send": "pending",
+	"deny-send": "denied",
+};
+
+export function projectTransitionedContactRequest(request: ContactRequest, action: ContactRequestAction) {
+	return projectContactRequest({ ...request, status: resultingStatus[action] });
+}
+
+async function performAction(
+	action: ContactRequestAction,
+	runtime: Awaited<ReturnType<typeof requireAuthenticatedRuntime>>,
+	request: ContactRequest,
+) {
+	if (action === "accept") return runtime.api.acceptContactRequest(request.id);
+	if (action === "reject") return runtime.api.rejectContactRequest(request.id);
+	if (action === "approve-send") return runtime.api.approveContactRequestSend(request.id);
+	return runtime.api.denyContactRequestSend(request.id);
+}
+
+export function defineContactRequestAction(action: ContactRequestAction) {
+	return defineCommand({
+		name: action,
+		description: descriptions[action],
+		options: {
+			as: option(z.string().optional(), {
+				description: "Scope the action to a managed agent (agent authentication is always self-scoped)",
+			}),
+			json: jsonFlag,
+		},
+		handler: async ({ flags, positional }) =>
+			withJsonErrors(flags.json, async () => {
+				const requestId = positional[0];
+				if (!requestId) throw new Error("Specify a contact request ID.");
+				const runtime = await requireAuthenticatedRuntime();
+				const scope = await resolveRequestScope(runtime, flags.as);
+				const request = await findContactRequestById(runtime, scope, requestId);
+				assertContactRequestAction(request, action);
+				const actingAgent = requestActingAgent(runtime, scope, request, action);
+				const peer = contactRequestPeer(request);
+				const result = await performAction(action, runtime, request);
+
+				if (flags.json) {
+					printJson(
+						jsonDocument(
+							`contactRequests.${action}`,
+							{
+								actingAgent: projectActingAgent(actingAgent),
+								peer,
+								action,
+								status: resultingStatus[action],
+								request: projectTransitionedContactRequest(request, action),
+								result,
+							},
+							runtimeMeta(runtime),
+						),
+					);
+					return;
+				}
+
+				console.log(`${green("✓")} ${verbs[action]} contact request with ${bold(peer.handle ?? peer.name)}`);
+			}),
+	});
+}

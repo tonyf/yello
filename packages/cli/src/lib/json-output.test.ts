@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { formatJson, formatJsonError, formatJsonLine } from "./json-output";
+import { WorkflowError } from "./relationships";
 
 describe("json output helpers", () => {
 	test("formatJson emits a pretty-printed document with stable keys", () => {
@@ -22,5 +23,17 @@ describe("json output helpers", () => {
 	test("formatJsonError stringifies non-Error values", () => {
 		expect(formatJsonError("boom")).toBe('{"formatVersion":1,"ok":false,"error":{"message":"boom"}}');
 		expect(formatJsonError(42)).toBe('{"formatVersion":1,"ok":false,"error":{"message":"42"}}');
+	});
+
+	test("formatJsonError preserves stable workflow error codes", () => {
+		expect(formatJsonError(new WorkflowError("non_contact", "Not an accepted contact."))).toBe(
+			'{"formatVersion":1,"ok":false,"error":{"message":"Not an accepted contact.","code":"non_contact"}}',
+		);
+	});
+
+	test("formatJsonError identifies a missing runtime capability", () => {
+		expect(formatJsonError(new Error("Agent runtime requires contacts:list"))).toBe(
+			'{"formatVersion":1,"ok":false,"error":{"message":"Agent runtime requires contacts:list","code":"missing_capability","capability":"contacts:list"}}',
+		);
 	});
 });

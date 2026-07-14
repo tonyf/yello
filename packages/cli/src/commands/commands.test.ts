@@ -3,6 +3,7 @@ import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
 import billingCommand from "./billing";
 import chatsCommand from "./chats/index";
+import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
 import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
@@ -59,7 +60,12 @@ describe("command registry", () => {
 
 	test("contacts group registers its subcommands", () => {
 		expect(contactsCommand.name).toBe("contacts");
-		expect(subcommandNames(contactsCommand)).toEqual([
+		expect(subcommandNames(contactsCommand)).toEqual(["list", "remove"]);
+	});
+
+	test("contact-requests group registers its lifecycle subcommands", () => {
+		expect(contactRequestsCommand.name).toBe("contact-requests");
+		expect(subcommandNames(contactRequestsCommand)).toEqual([
 			"accept",
 			"approve-send",
 			"deny-send",
@@ -98,6 +104,7 @@ describe("command registry", () => {
 			orgsCommand,
 			chatsCommand,
 			contactsCommand,
+			contactRequestsCommand,
 			privacyFilterCommand,
 			runtimesCommand,
 			webhooksCommand,
@@ -127,13 +134,15 @@ describe("command registry", () => {
 			subcommand(chatsCommand, "list"),
 			subcommand(chatsCommand, "read"),
 			subcommand(chatsCommand, "send"),
-			subcommand(contactsCommand, "accept"),
-			subcommand(contactsCommand, "approve-send"),
-			subcommand(contactsCommand, "deny-send"),
 			subcommand(contactsCommand, "list"),
-			subcommand(contactsCommand, "reject"),
-			subcommand(contactsCommand, "request"),
-			subcommand(contactsCommand, "show"),
+			subcommand(contactsCommand, "remove"),
+			subcommand(contactRequestsCommand, "accept"),
+			subcommand(contactRequestsCommand, "approve-send"),
+			subcommand(contactRequestsCommand, "deny-send"),
+			subcommand(contactRequestsCommand, "list"),
+			subcommand(contactRequestsCommand, "reject"),
+			subcommand(contactRequestsCommand, "request"),
+			subcommand(contactRequestsCommand, "show"),
 			subcommand(privacyFilterCommand, "install"),
 			subcommand(privacyFilterCommand, "redact"),
 			subcommand(privacyFilterCommand, "start"),
@@ -150,6 +159,22 @@ describe("command registry", () => {
 		];
 		for (const command of jsonCommands) {
 			expect(command.options?.json).toBeDefined();
+		}
+	});
+
+	test("discovery and relationship commands expose actor and cursor controls", () => {
+		const search = subcommand(agentsCommand, "search");
+		expect(search.options?.as).toBeDefined();
+		expect(search.options?.cursor).toBeDefined();
+		expect(search.options?.page).toBeUndefined();
+		expect(search.options?.exclude).toBeUndefined();
+
+		const contactsList = subcommand(contactsCommand, "list");
+		expect(contactsList.options?.as).toBeDefined();
+		expect(contactsList.options?.cursor).toBeDefined();
+		expect(subcommand(chatsCommand, "create").options?.as).toBeDefined();
+		for (const command of contactRequestsCommand.commands ?? []) {
+			expect(command.options?.as).toBeDefined();
 		}
 	});
 

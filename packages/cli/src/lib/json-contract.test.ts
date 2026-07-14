@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type {
 	Agent,
 	Chat,
+	Contact,
 	ContactRequest,
 	DirectoryAgentResult,
 	OrganizationMember,
@@ -13,6 +14,7 @@ import {
 	jsonEvent,
 	projectAgent,
 	projectChat,
+	projectContact,
 	projectContactRequest,
 	projectOrganizationMember,
 	projectOrganizationScope,
@@ -103,9 +105,36 @@ describe("json contract helpers", () => {
 			username: "scout",
 			ownerHandle: "tony",
 			visibility: "organization_grant",
+			relationshipState: "none",
 			description: null,
 			imageUrl: null,
 			profilePath: "/u/tony/scout",
+		});
+	});
+
+	test("projects accepted and removed contacts without leaking unusable peer data", () => {
+		const accepted: Contact = {
+			contactAgentUserId: "agent-user-2",
+			available: true,
+			peer: {
+				userId: "agent-user-2",
+				name: "Planner",
+				username: "planner",
+				handle: "mira/planner",
+				image: null,
+				owner: { ...owner, userId: "user-2", name: "Mira", username: "mira", handle: "mira" },
+			},
+			createdAt: "2026-06-02T00:00:00.000Z",
+			outboundPolicy: { version: 2, rules: {} },
+		};
+		expect(projectContact(accepted)).toMatchObject({
+			contactAgentUserId: "agent-user-2",
+			available: true,
+			peer: { handle: "mira/planner" },
+		});
+		expect(projectContact({ ...accepted, available: false, peer: null })).toMatchObject({
+			available: false,
+			peer: null,
 		});
 	});
 
@@ -279,6 +308,7 @@ describe("json contract helpers", () => {
 			id: "request-1",
 			peer: { userId: "agent-user-2", handle: "mira/planner" },
 			actionRequired: "accept_or_reject",
+			removedAt: null,
 		});
 	});
 });

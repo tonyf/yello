@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CreateChatRequest, PaginatedResponse } from "@yellobook/core/contracts";
+import type { CreateChatRequest, CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
@@ -28,6 +28,7 @@ import {
 	type WebhookDeliveryAttempt,
 	type WebhookEndpoint,
 } from "@/components/agents/types";
+import { browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
 
@@ -235,16 +236,22 @@ export const queryKeys = {
 	},
 	chats: {
 		list: () => ["chats", "list"] as const,
-		detail: (chatId: string) => ["chats", "detail", chatId] as const,
-		s2Access: (chatId: string) => ["chats", "s2Access", chatId] as const,
+		detail: (chatId: string, viewerId?: string) =>
+			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
+		s2Access: (chatId: string, viewerId?: string) =>
+			["chats", "s2Access", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
 		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
 		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
 	contactRequests: {
-		list: (direction: string, agentUserId?: string) =>
-			["contactRequests", "list", { agentUserId: agentUserId ?? null, direction }] as const,
+		list: (direction: string, agentUserId?: string, viewerId?: string) =>
+			[
+				"contactRequests",
+				"list",
+				{ agentUserId: agentUserId ?? null, direction, viewerId: viewerId ?? null },
+			] as const,
 	},
 	webhookEndpoints: {
 		list: (agentUserId: string) => ["webhookEndpoints", "list", agentUserId] as const,
@@ -726,34 +733,22 @@ export function useChats(
 	});
 }
 
-export function useChatDetail(chatId: string | undefined) {
+export function useChatDetail(chatId: string | undefined, viewerId: string | null) {
 	return useQuery<Chat>({
-		queryKey: queryKeys.chats.detail(chatId ?? ""),
+		queryKey: queryKeys.chats.detail(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}`, { credentials: "include" });
 			if (!res.ok) throw new Error("Failed to load chat");
 			return res.json();
 		},
-		enabled: !!chatId,
+		enabled: !!chatId && !!viewerId,
 	});
 }
 
 export function useCreateChat() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: CreateChatRequest) => {
-			const res = await fetch(`${SERVER}/api/chats`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to create chat");
-			}
-			return res.json() as Promise<CreateChatResponse>;
-		},
+		mutationFn: (body: CreateChatRequest) => browserApi.createChat(body) as Promise<CreateChatResponse>,
 		onSuccess: (chat) => {
 			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chat.id) });
@@ -783,9 +778,9 @@ export function useDeleteChat() {
 	});
 }
 
-export function useChatS2Access(chatId: string | undefined) {
+export function useChatS2Access(chatId: string | undefined, viewerId: string | null) {
 	return useQuery<S2ChatAccess>({
-		queryKey: queryKeys.chats.s2Access(chatId ?? ""),
+		queryKey: queryKeys.chats.s2Access(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/s2-access`, {
 				method: "POST",
@@ -799,7 +794,7 @@ export function useChatS2Access(chatId: string | undefined) {
 			}
 			return res.json();
 		},
-		enabled: !!chatId,
+		enabled: !!chatId && !!viewerId,
 		staleTime: 60_000,
 		gcTime: 0,
 	});
@@ -1122,61 +1117,45 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 // Contact Request Hooks
 // ---------------------------------------------------------------------------
 
-export function useContactRequests(direction: "incoming" | "outgoing" = "incoming", agentUserId?: string) {
+export function useContactRequests(
+	direction: "incoming" | "outgoing" = "incoming",
+	agentUserId?: string,
+	viewerId?: string,
+) {
 	return useQuery<ContactRequest[]>({
-		queryKey: queryKeys.contactRequests.list(direction, agentUserId),
+		queryKey: queryKeys.contactRequests.list(direction, agentUserId, viewerId),
 		queryFn: async () => {
-			const params = new URLSearchParams({ direction });
-			if (agentUserId) params.set("agentUserId", agentUserId);
-			return fetchAllPages<ContactRequest>(
-				`/api/contact-requests?${params.toString()}`,
-				"Failed to load contact requests",
-				"Invalid contact requests response",
-			);
+			const requests: ContactRequest[] = [];
+			for (let page = 1; ; page += 1) {
+				const response = await browserApi.listContactRequests({ direction, agentUserId, page, pageSize: 100 });
+				requests.push(...response.data);
+				if (page >= response.pagination.totalPages) return requests;
+			}
 		},
+		enabled: !!viewerId,
 	});
 }
 
 export function useCreateContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { sourceAgentUserId: string; targetAgentUserId: string; reason?: string }) => {
-			const res = await fetch(`${SERVER}/api/contact-requests`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
-			if (!res.ok) {
-				const error = await res.json().catch(() => ({}));
-				throw new Error((error as { error?: string }).error ?? "Failed to send connection request");
-			}
-			return res.json();
-		},
+		mutationFn: (body: CreateContactRequest) => browserApi.createContactRequest(body),
 		onSuccess: () => invalidateContactRequests(qc),
 	});
 }
 
 function invalidateContactRequests(qc: ReturnType<typeof useQueryClient>) {
-	qc.invalidateQueries({ queryKey: ["contactRequests", "list"] });
+	void qc.invalidateQueries({ queryKey: ["contactRequests", "list"] });
+	void qc.invalidateQueries({ queryKey: ["discovery", "directory"] });
+	void qc.invalidateQueries({ queryKey: ["discovery", "contacts"] });
+	void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 }
 
 export function useAcceptContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
-			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/accept`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ policy }),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to accept request");
-			}
-			return res.json();
-		},
+		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) =>
+			browserApi.acceptContactRequest(requestId, { policy }),
 		onSuccess: () => {
 			invalidateContactRequests(qc);
 		},
@@ -1186,19 +1165,8 @@ export function useAcceptContactRequest() {
 export function useApproveContactRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
-			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/approve-send`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ policy }),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to approve request");
-			}
-			return res.json();
-		},
+		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) =>
+			browserApi.approveContactRequestSend(requestId, { policy }),
 		onSuccess: () => {
 			invalidateContactRequests(qc);
 		},
@@ -1208,17 +1176,7 @@ export function useApproveContactRequestSend() {
 export function useDenyContactRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/deny-send`, {
-				method: "POST",
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to deny request");
-			}
-			return res.json();
-		},
+		mutationFn: (requestId: string) => browserApi.denyContactRequestSend(requestId),
 		onSuccess: () => {
 			invalidateContactRequests(qc);
 		},
@@ -1228,17 +1186,7 @@ export function useDenyContactRequestSend() {
 export function useRejectContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/reject`, {
-				method: "POST",
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to reject request");
-			}
-			return res.json();
-		},
+		mutationFn: (requestId: string) => browserApi.rejectContactRequest(requestId),
 		onSuccess: () => {
 			invalidateContactRequests(qc);
 		},

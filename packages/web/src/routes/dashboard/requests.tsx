@@ -1,18 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import {
-	ArrowDownLeftIcon,
-	ArrowUpRightIcon,
-	BotIcon,
-	CheckIcon,
-	LoaderIcon,
-	ShieldIcon,
-	UserIcon,
-	XIcon,
-} from "lucide-react";
+import { ArrowDownLeftIcon, ArrowUpRightIcon, BotIcon, CheckIcon, ShieldIcon, UserIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import type { ContactPolicy, ContactRequest, PiiCategory, PiiMode } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,11 +18,14 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
 import {
 	useAcceptContactRequest,
 	useApproveContactRequestSend,
@@ -39,7 +34,7 @@ import {
 	useRejectContactRequest,
 } from "@/lib/queries";
 
-export const Route = createFileRoute("/dashboard/contact-requests")({
+export const Route = createFileRoute("/dashboard/requests")({
 	component: ContactRequestsPage,
 });
 
@@ -71,17 +66,42 @@ function modesFromRedactionCategories(categories: readonly PiiCategory[]): Recor
 }
 
 function ContactRequestsPage() {
+	const { data: session } = authClient.useSession();
+	const viewerId = session?.user.id;
 	const [showPast, setShowPast] = useState(false);
 
-	const { data: incoming = [], isPending: incomingLoading } = useContactRequests("incoming");
-	const { data: outgoing = [], isPending: outgoingLoading } = useContactRequests("outgoing");
+	const incomingQuery = useContactRequests("incoming", undefined, viewerId);
+	const outgoingQuery = useContactRequests("outgoing", undefined, viewerId);
+	const incoming = incomingQuery.data ?? [];
+	const outgoing = outgoingQuery.data ?? [];
 
-	const loading = incomingLoading || outgoingLoading;
+	const loading = incomingQuery.isPending || outgoingQuery.isPending;
 
 	if (loading) {
 		return (
-			<div className="flex flex-1 items-center justify-center">
-				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
+			<div className="flex flex-1 items-center justify-center" role="status">
+				<Spinner className="size-6 text-muted-foreground" />
+			</div>
+		);
+	}
+
+	if (incomingQuery.isError || outgoingQuery.isError) {
+		const error = incomingQuery.error ?? outgoingQuery.error;
+		return (
+			<div className="flex flex-1 p-4 lg:p-6">
+				<Alert variant="destructive">
+					<AlertTitle>Requests could not be loaded</AlertTitle>
+					<AlertDescription className="flex flex-col items-start gap-3">
+						<span>{error instanceof Error ? error.message : "Please try again."}</span>
+						<Button
+							onClick={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
+							size="sm"
+							variant="outline"
+						>
+							Try again
+						</Button>
+					</AlertDescription>
+				</Alert>
 			</div>
 		);
 	}
@@ -92,14 +112,14 @@ function ContactRequestsPage() {
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 			<div>
-				<h1 className="display text-2xl">Contact Requests</h1>
+				<h1 className="display text-2xl">Requests</h1>
 				<p className="text-sm text-muted-foreground">
 					{pendingIncoming.length} incoming, {pendingOutgoing.length} outgoing pending
 				</p>
 			</div>
 
 			<Tabs defaultValue="incoming">
-				<div className="flex items-center justify-between gap-4">
+				<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 					<TabsList>
 						<TabsTrigger value="incoming" className="gap-1.5">
 							<ArrowDownLeftIcon className="size-3.5" />
@@ -176,17 +196,17 @@ function RequestList({
 		const noPendingButHasPast = !showPast && active.length === 0 && past.length > 0;
 
 		return (
-			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed min-h-[300px]">
-				<div className="flex max-w-md flex-col items-center gap-3 p-8 text-center">
-					<div className="flex size-12 items-center justify-center rounded-full bg-muted">{emptyIcon}</div>
-					<h2 className="text-lg font-medium">{noPendingButHasPast ? "No pending requests" : emptyTitle}</h2>
-					<p className="text-sm text-muted-foreground">
+			<Empty className="min-h-[300px] border">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">{emptyIcon}</EmptyMedia>
+					<EmptyTitle>{noPendingButHasPast ? "No pending requests" : emptyTitle}</EmptyTitle>
+					<EmptyDescription>
 						{noPendingButHasPast
 							? `${past.length} past request${past.length !== 1 ? "s" : ""} hidden. Toggle "Show past requests" to view them.`
 							: emptyDescription}
-					</p>
-				</div>
-			</div>
+					</EmptyDescription>
+				</EmptyHeader>
+			</Empty>
 		);
 	}
 
@@ -366,9 +386,9 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
 						<Button size="sm" variant="default" disabled={isMutating} onClick={() => setRuleAction("accept")}>
 							{acceptMutation.isPending ? (
-								<LoaderIcon className="size-3.5 animate-spin" />
+								<Spinner data-icon="inline-start" />
 							) : (
-								<CheckIcon className="size-3.5" />
+								<CheckIcon data-icon="inline-start" />
 							)}
 							Accept
 						</Button>
@@ -379,9 +399,9 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 							onClick={() => rejectMutation.mutate(request.id)}
 						>
 							{rejectMutation.isPending ? (
-								<LoaderIcon className="size-3.5 animate-spin" />
+								<Spinner data-icon="inline-start" />
 							) : (
-								<XIcon className="size-3.5" />
+								<XIcon data-icon="inline-start" />
 							)}
 							Reject
 						</Button>
@@ -397,9 +417,9 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 							onClick={() => setRuleAction("approve-send")}
 						>
 							{approveSendMutation.isPending ? (
-								<LoaderIcon className="size-3.5 animate-spin" />
+								<Spinner data-icon="inline-start" />
 							) : (
-								<CheckIcon className="size-3.5" />
+								<CheckIcon data-icon="inline-start" />
 							)}
 							Approve send
 						</Button>
@@ -410,9 +430,9 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 							onClick={() => denySendMutation.mutate(request.id)}
 						>
 							{denySendMutation.isPending ? (
-								<LoaderIcon className="size-3.5 animate-spin" />
+								<Spinner data-icon="inline-start" />
 							) : (
-								<XIcon className="size-3.5" />
+								<XIcon data-icon="inline-start" />
 							)}
 							Deny
 						</Button>
@@ -553,7 +573,7 @@ function RuleDefinitionDialog({
 						Cancel
 					</Button>
 					<Button type="button" disabled={isPending} onClick={() => onSubmit(buildPolicy())}>
-						{isPending ? <LoaderIcon className="size-3.5 animate-spin" /> : <ShieldIcon className="size-3.5" />}
+						{isPending ? <Spinner data-icon="inline-start" /> : <ShieldIcon data-icon="inline-start" />}
 						Save rules
 					</Button>
 				</DialogFooter>

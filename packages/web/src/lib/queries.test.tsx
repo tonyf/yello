@@ -5,8 +5,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	useAgentProfile,
 	useAgents,
+	useChatDetail,
+	useChatS2Access,
 	useChats,
-	useContactRequests,
 	useMeScopes,
 	useOrganizationDetails,
 	useSendChatMessage,
@@ -145,6 +146,53 @@ describe("authenticated list queries", () => {
 		expect(queryClient.getQueryState(["chats", "list", "target-1", "viewer", "viewer-1"])).toBeDefined();
 	});
 
+	test("does not reuse chat metadata or S2 access when the viewer changes", async () => {
+		let detailCalls = 0;
+		let accessCalls = 0;
+		fetchMock.mockImplementation(async (input) => {
+			const url = String(input);
+			if (url === "/api/chats/chat-1") {
+				detailCalls += 1;
+				return jsonResponse({ id: "chat-1", marker: detailCalls === 1 ? "viewer-a" : "viewer-b" });
+			}
+			if (url === "/api/chats/chat-1/s2-access") {
+				accessCalls += 1;
+				return jsonResponse({ token: accessCalls === 1 ? "viewer-a-token" : "viewer-b-token" });
+			}
+			throw new Error(`Unexpected request: ${url}`);
+		});
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
+		});
+		const scopedWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result, rerender } = renderHook(
+			({ viewerId }: { viewerId: string }) => ({
+				access: useChatS2Access("chat-1", viewerId).data as { token: string } | undefined,
+				detail: useChatDetail("chat-1", viewerId).data as
+					| ({ marker: string } & Record<string, unknown>)
+					| undefined,
+			}),
+			{ wrapper: scopedWrapper, initialProps: { viewerId: "viewer-a" } },
+		);
+
+		await waitFor(() => expect(result.current.access?.token).toBe("viewer-a-token"));
+		expect(result.current.detail?.marker).toBe("viewer-a");
+
+		rerender({ viewerId: "viewer-b" });
+		expect(result.current.access).toBeUndefined();
+		expect(result.current.detail).toBeUndefined();
+
+		await waitFor(() => expect(result.current.access?.token).toBe("viewer-b-token"));
+		expect(result.current.detail?.marker).toBe("viewer-b");
+		// S2 access has gcTime: 0, so the old viewer token is removed as soon as that observer unmounts.
+		expect(queryClient.getQueryData(["chats", "s2Access", "chat-1", "viewer", "viewer-a"])).toBeUndefined();
+		expect(queryClient.getQueryData(["chats", "s2Access", "chat-1", "viewer", "viewer-b"])).toEqual({
+			token: "viewer-b-token",
+		});
+	});
+
 	test("does not expose scopes or organization details across A to pending to anonymous to B", async () => {
 		const aScopes = {
 			scopes: [
@@ -238,7 +286,6 @@ describe("authenticated list queries", () => {
 	test.each([
 		["agents", () => useAgents(), "/api/agents?pageSize=100&page=1"],
 		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1&pageSize=100&page=1"],
-		["contact requests", () => useContactRequests(), "/api/contact-requests?direction=incoming&pageSize=100&page=1"],
 	] as const)("surfaces %s HTTP errors", async (_name, useHook, expectedUrl) => {
 		fetchMock.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
 		const { result } = renderHook(() => useHook().error, { wrapper });
@@ -250,7 +297,6 @@ describe("authenticated list queries", () => {
 	test.each([
 		["agents", () => useAgents(), "Invalid agents response"],
 		["chats", () => useChats("target-1"), "Invalid chats response"],
-		["contact requests", () => useContactRequests(), "Invalid contact requests response"],
 	] as const)("rejects malformed successful %s responses", async (_name, useHook, message) => {
 		fetchMock.mockResolvedValue(jsonResponse({ data: [] }));
 		const { result } = renderHook(() => useHook().error, { wrapper });

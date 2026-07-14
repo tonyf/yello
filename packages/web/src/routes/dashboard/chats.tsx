@@ -2,12 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
 	AlertTriangleIcon,
+	ArrowLeftIcon,
 	CheckIcon,
 	CopyIcon,
 	LinkIcon,
 	LoaderIcon,
 	MessageSquareIcon,
-	PlusIcon,
 	SearchIcon,
 	SendIcon,
 	TrashIcon,
@@ -42,9 +42,10 @@ import {
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
+import { chatResponsiveVisibility, visibleSelectedChatId } from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
-import { buildNewChatCandidates, type NewChatCandidate } from "@/components/chats/new-chat-candidates";
+import { NewChatDialog } from "@/components/chats/new-chat-dialog";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -69,8 +70,6 @@ import {
 	DialogTitle,
 	DialogTrigger,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup } from "@/components/ui/field";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
 import {
@@ -82,7 +81,6 @@ import {
 	MessageScrollerViewport,
 	useMessageScrollerScrollable,
 } from "@/components/ui/message-scroller";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
 	Sidebar,
 	SidebarContent,
@@ -91,22 +89,19 @@ import {
 	SidebarHeader,
 	SidebarInput,
 } from "@/components/ui/sidebar";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
+import { useOwnerScopeAgents } from "@/lib/discovery-queries";
 import { chatPiiGuards } from "@/lib/pii-guard";
 import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapshots } from "@/lib/presence";
 import {
 	ChatSendError,
 	queryKeys,
-	useAgentDetail,
-	useAgents,
 	useChatDetail,
 	useChatRejections,
 	useChatS2Access,
 	useChats,
-	useCreateChat,
 	useDeleteChat,
 	useSendChatMessage,
 	useUpdateChatReadCursor,
@@ -142,10 +137,7 @@ function ChatsPage() {
 		enabled: !!session?.user.id,
 		viewerId: session?.user.id,
 	});
-	const { data: agents = [], isPending: agentsLoading } = useAgents({
-		enabled: !!session?.user.id,
-		viewerId: session?.user.id,
-	});
+	const { data: agents = [], isPending: agentsLoading } = useOwnerScopeAgents(currentUserId);
 	const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.userId, agent])), [agents]);
 
 	const { chat: chatParam } = Route.useSearch();
@@ -155,6 +147,7 @@ function ChatsPage() {
 	>({});
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
+	const previousViewerIdRef = useRef(currentUserId);
 
 	const filtered = useMemo(() => {
 		if (!search.trim()) return chats;
@@ -169,9 +162,29 @@ function ChatsPage() {
 	}, [chats, search]);
 
 	const hasAutoSelectedRef = useRef(false);
+	const activeSelectedChatId = visibleSelectedChatId(
+		selectedChatId,
+		chats.map((chat) => chat.id),
+	);
+	const selectedChatIsVisible = !!activeSelectedChatId;
+	const responsiveVisibility = chatResponsiveVisibility(!!activeSelectedChatId);
+	useEffect(() => {
+		if (previousViewerIdRef.current === currentUserId) return;
+		previousViewerIdRef.current = currentUserId;
+		hasAutoSelectedRef.current = false;
+		setSelectedChatId(null);
+		setChatToDelete(null);
+		setSearch("");
+	}, [currentUserId]);
 	useEffect(() => {
 		if (hasAutoSelectedRef.current) return;
-		if (selectedChatId || chatParam) {
+		if (chatsLoading) return;
+		if (selectedChatIsVisible) {
+			hasAutoSelectedRef.current = true;
+			return;
+		}
+		if (chatParam && chats.some((chat) => chat.id === chatParam)) {
+			setSelectedChatId(chatParam);
 			hasAutoSelectedRef.current = true;
 			return;
 		}
@@ -179,7 +192,7 @@ function ChatsPage() {
 		const latest = chats.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
 		setSelectedChatId(latest.id);
 		hasAutoSelectedRef.current = true;
-	}, [chats, selectedChatId, chatParam]);
+	}, [chatParam, chats, chatsLoading, selectedChatIsVisible]);
 
 	if (chatsLoading) {
 		return (
@@ -191,7 +204,7 @@ function ChatsPage() {
 
 	return (
 		<div className="flex flex-1 overflow-hidden">
-			<Sidebar collapsible="none" className="w-80! border-r bg-sidebar">
+			<Sidebar collapsible="none" className={cn("w-full border-r bg-sidebar md:w-80!", responsiveVisibility.list)}>
 				<SidebarHeader className="gap-3.5 border-b p-4">
 					<div className="flex items-center justify-between gap-2">
 						<span className="text-base font-medium text-foreground">Chats</span>
@@ -201,9 +214,10 @@ function ChatsPage() {
 							</Badge>
 							<NewChatDialog
 								agents={agents}
+								chats={chats}
+								viewerId={currentUserId}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
-								viewerId={currentUserId}
 								onChatCreated={({ chatId, actingAgentUserId }) => {
 									setSenderSelectionByChatId((current) => ({
 										...current,
@@ -233,7 +247,7 @@ function ChatsPage() {
 									<ChatItem
 										key={chat.id}
 										chat={chat}
-										isActive={selectedChatId === chat.id}
+										isActive={activeSelectedChatId === chat.id}
 										onDelete={() => setChatToDelete(chat)}
 										onSelect={() => setSelectedChatId(chat.id)}
 										agentsById={agentsById}
@@ -245,26 +259,35 @@ function ChatsPage() {
 				</SidebarContent>
 			</Sidebar>
 
-			<div className="flex flex-1 flex-col overflow-hidden">
-				{selectedChatId ? (
-					<ChatDetailPanel
-						agentsById={agentsById}
-						chatId={selectedChatId}
-						onDelete={setChatToDelete}
-						requiredSenderUserId={
-							senderSelectionByChatId[selectedChatId]?.locked
-								? (senderSelectionByChatId[selectedChatId]?.userId ?? null)
-								: null
-						}
-						selectedSenderUserId={senderSelectionByChatId[selectedChatId]?.userId ?? null}
-						onSenderSelected={(userId) =>
-							setSenderSelectionByChatId((current) => ({
-								...current,
-								[selectedChatId]: { userId, locked: false },
-							}))
-						}
-						viewerId={currentUserId}
-					/>
+			<div className={cn("flex flex-1 flex-col overflow-hidden", responsiveVisibility.detail)}>
+				{activeSelectedChatId ? (
+					<>
+						<div className="shrink-0 border-b p-2 md:hidden">
+							<Button onClick={() => setSelectedChatId(null)} size="sm" variant="ghost">
+								<ArrowLeftIcon data-icon="inline-start" />
+								Back to chats
+							</Button>
+						</div>
+						<ChatDetailPanel
+							agentsById={agentsById}
+							chatId={activeSelectedChatId}
+							key={`${currentUserId}:${activeSelectedChatId}`}
+							onDelete={setChatToDelete}
+							requiredSenderUserId={
+								senderSelectionByChatId[activeSelectedChatId]?.locked
+									? (senderSelectionByChatId[activeSelectedChatId]?.userId ?? null)
+									: null
+							}
+							selectedSenderUserId={senderSelectionByChatId[activeSelectedChatId]?.userId ?? null}
+							onSenderSelected={(userId) =>
+								setSenderSelectionByChatId((current) => ({
+									...current,
+									[activeSelectedChatId]: { userId, locked: false },
+								}))
+							}
+							viewerId={currentUserId}
+						/>
+					</>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -296,178 +319,6 @@ function ChatsPage() {
 				}}
 			/>
 		</div>
-	);
-}
-
-function NewChatDialog({
-	agents,
-	disabled,
-	isLoading,
-	onChatCreated,
-	viewerId,
-}: {
-	agents: Agent[];
-	disabled: boolean;
-	isLoading: boolean;
-	onChatCreated: (result: { chatId: string; actingAgentUserId: string }) => void;
-	viewerId: string | null;
-}) {
-	const [open, setOpen] = useState(false);
-	const [search, setSearch] = useState("");
-	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
-	const [creatingAgentUserId, setCreatingAgentUserId] = useState<string | null>(null);
-	const createChat = useCreateChat();
-	const { data: sourceAgentDetail, isPending: contactsLoading } = useAgentDetail(
-		sourceAgentUserId ?? undefined,
-		viewerId ?? undefined,
-	);
-
-	const availableAgents = useMemo(() => {
-		const q = search.trim().toLowerCase();
-		return buildNewChatCandidates(agents, sourceAgentUserId, sourceAgentDetail?.contacts ?? []).filter((agent) => {
-			if (!q) return true;
-			const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
-			return (
-				agent.name.toLowerCase().includes(q) ||
-				agent.username?.toLowerCase().includes(q) ||
-				handle.includes(q) ||
-				agent.description?.toLowerCase().includes(q)
-			);
-		});
-	}, [agents, search, sourceAgentDetail?.contacts, sourceAgentUserId]);
-
-	function closeDialog() {
-		setOpen(false);
-		setSearch("");
-		setSourceAgentUserId(null);
-	}
-
-	async function startChat(agent: NewChatCandidate) {
-		if (!sourceAgentUserId) return;
-		setCreatingAgentUserId(agent.userId);
-		try {
-			const agentHandle = formatAgentHandle(agent.ownerHandle, agent.username);
-			const chat = await createChat.mutateAsync({
-				agentUserId: sourceAgentUserId,
-				...(agentHandle.includes("/") ? { peerAgentHandle: agentHandle } : { peerAgentUserId: agent.userId }),
-			});
-			onChatCreated({ chatId: chat.id, actingAgentUserId: sourceAgentUserId });
-			closeDialog();
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "Failed to create chat");
-		} finally {
-			setCreatingAgentUserId(null);
-		}
-	}
-
-	return (
-		<Dialog
-			open={open}
-			onOpenChange={(nextOpen) => {
-				if (!createChat.isPending) {
-					setOpen(nextOpen);
-				}
-			}}
-		>
-			<DialogTrigger asChild>
-				<Button disabled={disabled} size="sm" type="button">
-					<PlusIcon data-icon="inline-start" />
-					New
-				</Button>
-			</DialogTrigger>
-			<DialogContent className="sm:max-w-md">
-				<DialogHeader>
-					<DialogTitle>New chat</DialogTitle>
-					<DialogDescription>
-						Choose which managed agent is speaking, then choose a same-owner agent or accepted contact.
-					</DialogDescription>
-				</DialogHeader>
-
-				<FieldGroup className="gap-3">
-					<Field>
-						<Select value={sourceAgentUserId ?? undefined} onValueChange={setSourceAgentUserId}>
-							<SelectTrigger aria-label="Acting agent">
-								<SelectValue placeholder="Choose an acting agent" />
-							</SelectTrigger>
-							<SelectContent>
-								{agents.map((agent) => (
-									<SelectItem key={agent.userId} value={agent.userId}>
-										{agent.name}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</Field>
-					<Field>
-						<InputGroup>
-							<InputGroupAddon align="inline-start">
-								<SearchIcon />
-							</InputGroupAddon>
-							<InputGroupInput
-								aria-label="Search agents"
-								disabled={!sourceAgentUserId}
-								onChange={(event) => setSearch(event.target.value)}
-								placeholder="Search agents..."
-								value={search}
-							/>
-						</InputGroup>
-					</Field>
-				</FieldGroup>
-
-				<div className="max-h-80 overflow-y-auto rounded-lg border">
-					{isLoading || (!!sourceAgentUserId && contactsLoading) ? (
-						<div className="flex flex-col gap-2 p-3">
-							<Skeleton className="h-12 w-full" />
-							<Skeleton className="h-12 w-full" />
-							<Skeleton className="h-12 w-full" />
-						</div>
-					) : !sourceAgentUserId ? (
-						<div className="px-4 py-8 text-center text-sm text-muted-foreground">
-							Choose an acting agent first.
-						</div>
-					) : availableAgents.length === 0 ? (
-						<div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-							<div className="flex size-10 items-center justify-center rounded-full bg-muted">
-								<MessageSquareIcon className="text-muted-foreground" />
-							</div>
-							<div className="flex flex-col gap-1">
-								<p className="text-sm font-medium">No agents found</p>
-								<p className="text-xs text-muted-foreground">Try a different search or add a contact first.</p>
-							</div>
-						</div>
-					) : (
-						availableAgents.map((agent) => {
-							const isCreating = creatingAgentUserId === agent.userId;
-							return (
-								<Button
-									className="h-auto w-full justify-start rounded-none border-b px-3 py-3 text-left last:border-b-0"
-									disabled={createChat.isPending}
-									key={agent.userId}
-									onClick={() => void startChat(agent)}
-									type="button"
-									variant="ghost"
-								>
-									<Avatar className="self-start">
-										<AvatarFallback className="text-[10px]">{getInitials(agent.name)}</AvatarFallback>
-									</Avatar>
-									<div className="min-w-0 flex-1">
-										<div className="truncate font-medium">{agent.name}</div>
-										<div className="truncate text-xs text-muted-foreground">
-											{agent.username
-												? formatAgentHandle(agent.ownerHandle, agent.username)
-												: agent.isContact
-													? "Contact"
-													: "Agent"}
-										</div>
-									</div>
-									<Badge variant="secondary">{isCreating ? "Creating" : "Start"}</Badge>
-								</Button>
-							);
-						})
-					)}
-				</div>
-			</DialogContent>
-		</Dialog>
 	);
 }
 
@@ -606,7 +457,7 @@ function ChatDetailPanel({
 	selectedSenderUserId: string | null;
 	onSenderSelected: (userId: string) => void;
 }) {
-	const { data: chat, isPending } = useChatDetail(chatId);
+	const { data: chat, isPending } = useChatDetail(chatId, viewerId);
 	const permissions = useChatPermissionsController({
 		chat,
 		currentUserId: viewerId,
@@ -622,7 +473,7 @@ function ChatDetailPanel({
 		() => snapshotsToChatParticipants(presenceSnapshots?.snapshots),
 		[presenceSnapshots?.snapshots],
 	);
-	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id);
+	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id, viewerId);
 	usePresenceContextChat(
 		chat?.id,
 		canPublishChatPresence({ authenticatedUserId: viewerId, canWrite, participantUserId: currentUserId }),

@@ -10,9 +10,9 @@ let currentUser: { id: string; name: string; email: string; [k: string]: unknown
 	name: "Human Admin",
 	email: "admin@example.com",
 };
+let currentAgentSession: unknown = null;
 
 const currentSession = { id: "session-1", userId: "human-1" };
-let currentAgentSession: unknown = null;
 
 function setCurrentUser(u: typeof currentUser) {
 	currentUser = u;
@@ -357,12 +357,16 @@ vi.mock("drizzle-orm", () => ({
 // Import the router AFTER mocks are in place
 // ---------------------------------------------------------------------------
 
-const { default: usersRouter } = await import("@/api/users");
-const { default: directoryRouter } = await import("@/api/directory");
+const [{ default: agentsRouter }, { default: directoryRouter }, { default: usersRouter }] = await Promise.all([
+	import("@/api/agents"),
+	import("@/api/directory"),
+	import("@/api/users"),
+]);
 
 // Wrap in a parent app so we can call app.request("/...")
 const app = new Hono().route("/", usersRouter);
 const directoryApp = new Hono().route("/", directoryRouter);
+const agentsApp = new Hono().route("/", agentsRouter);
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -906,10 +910,10 @@ describe("POST /", () => {
 });
 
 // ===========================================================================
-// GET /
+// GET /agents
 // ===========================================================================
 
-describe("GET /", () => {
+describe("GET /agents", () => {
 	test("human sees managed agents across owner scopes", async () => {
 		mockListManagedAgentUserIds.mockResolvedValue(["agent-u-1"]);
 
@@ -926,13 +930,19 @@ describe("GET /", () => {
 			},
 		];
 		pushDbResult(agents);
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.data).toHaveLength(1);
-		expect(body.data[0].name).toBe("Bot A");
-		expect(body.data[0].owner).toMatchObject({ type: "user", handle: "human-admin" });
+		expect(body.data[0]).toMatchObject({
+			name: "Bot A",
+			handle: "human-admin/bot-a",
+			canManage: true,
+			callerRelation: "managed",
+			ownerHandle: "human-admin",
+			owner: { type: "user", handle: "human-admin" },
+		});
 		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
@@ -964,7 +974,7 @@ describe("GET /", () => {
 			},
 		]);
 
-		const res = await app.request("/?page=1&pageSize=1");
+		const res = await agentsApp.request("/?page=1&pageSize=1");
 		const body = await res.json();
 
 		expect(res.status).toBe(200);
@@ -996,7 +1006,7 @@ describe("GET /", () => {
 			{ userId: "agent-missing", name: "Missing Bot", username: "missing", isPublic: true },
 		]);
 
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 		const body = await res.json();
 
 		expect(res.status).toBe(200);
@@ -1006,6 +1016,11 @@ describe("GET /", () => {
 			["agent-personal", "human-admin"],
 			["agent-org", "acme"],
 			["agent-missing", null],
+		]);
+		expect(body.data.map((agent: { handle: string | null }) => agent.handle)).toEqual([
+			"human-admin/personal",
+			"acme/org",
+			null,
 		]);
 	});
 
@@ -1034,7 +1049,7 @@ describe("GET /", () => {
 			},
 		]);
 
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({
@@ -1050,6 +1065,23 @@ describe("GET /", () => {
 
 	test("agent sees agents in the same owner scope", async () => {
 		setCurrentUser(agentUser);
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "contacts:list" }] } };
+		mockResolveAgentOwnersMap.mockResolvedValue({
+			"agent-1": {
+				type: "user",
+				userId: "human-1",
+				name: "Human Admin",
+				username: "human-admin",
+				image: null,
+			},
+			"agent-2": {
+				type: "user",
+				userId: "human-1",
+				name: "Human Admin",
+				username: "human-admin",
+				image: null,
+			},
+		});
 		pushDbResult([
 			{
 				agentUserId: "agent-1",
@@ -1063,6 +1095,16 @@ describe("GET /", () => {
 		pushDbResult([{ agentUserId: "agent-1" }, { agentUserId: "agent-2" }]);
 		pushDbResult([
 			{
+				userId: "agent-1",
+				name: "Agent Bot",
+				agentAuthId: "auth-1",
+				description: null,
+				username: "self",
+				isPublic: false,
+				image: null,
+				createdAt: new Date("2025-01-01"),
+			},
+			{
 				userId: "agent-2",
 				name: "Teammate Bot",
 				agentAuthId: "auth-2",
@@ -1070,24 +1112,62 @@ describe("GET /", () => {
 				username: "teammate",
 				isPublic: false,
 				image: null,
-				createdAt: new Date(),
+				createdAt: new Date("2025-01-02"),
 			},
 		]);
 
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.data).toHaveLength(1);
-		expect(body.data[0].name).toBe("Teammate Bot");
+		expect(body.data).toEqual([
+			expect.objectContaining({
+				userId: "agent-1",
+				handle: "human-admin/self",
+				canManage: false,
+				callerRelation: "self",
+			}),
+			expect.objectContaining({
+				userId: "agent-2",
+				handle: "human-admin/teammate",
+				canManage: false,
+				callerRelation: "same_owner",
+			}),
+		]);
+	});
+
+	test("requires contacts:list in owner scope for agent sessions", async () => {
+		setCurrentUser(agentUser);
+		currentAgentSession = { agent: { capabilityGrants: [] } };
+		mockAgentSessionHasCapability.mockReturnValue(false);
+
+		const res = await agentsApp.request("/");
+
+		expect(res.status).toBe(403);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "contacts:list", {
+			scope: "owner",
+		});
+		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
+	});
+
+	test("rejects an agent identity without an agent runtime session", async () => {
+		setCurrentUser(agentUser);
+
+		const res = await agentsApp.request("/");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list" });
+		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
+		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
 	});
 
 	test("agent with no ownership sees no agents", async () => {
 		setCurrentUser(agentUser);
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "contacts:list" }] } };
 
 		pushDbResult([]);
 
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
@@ -1096,7 +1176,7 @@ describe("GET /", () => {
 
 	test("does not require organizationId", async () => {
 		mockListManagedAgentUserIds.mockResolvedValue([]);
-		const res = await app.request("/");
+		const res = await agentsApp.request("/");
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });

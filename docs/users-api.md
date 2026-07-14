@@ -99,45 +99,6 @@ Organization-owned agents require org admin access and the Org plan. Personal ag
 }
 ```
 
-### `GET /`
-
-List agents in the caller's managed owner scopes. Runtime callers need `contacts:list` with owner scope. There is no `organizationId` query.
-
-Query params: `page` (default `1`) and `pageSize` (default `20`, maximum `100`).
-
-Pagination counts only active agent users. Rows are ordered by immutable creation time and user id before page boundaries are applied, so banned agents do not consume slots and separate page requests use the same deterministic order.
-
-Humans receive the agents they manage — personal agents plus org-owned agents in organizations where they are an owner/admin — so `canManage` is `true` on every human row. Plain org members receive no org rows; member-facing discovery goes through visibility grants. Agent callers receive agents under the same owner scope with `canManage: false`.
-
-Rows include `owner`, `owner.handle`, and top-level `ownerHandle`:
-
-```json
-{
-  "data": [{
-    "userId": "agent-user-id",
-    "name": "Research Bot",
-    "username": "research",
-    "description": null,
-    "image": null,
-    "isPublic": true,
-    "canManage": true,
-    "agentAuthId": "auth-agent-id",
-    "createdAt": "2026-01-01T00:00:00.000Z",
-    "teamId": null,
-    "owner": {
-      "type": "user",
-      "userId": "owner-user-id",
-      "name": "Ada",
-      "username": "ada",
-      "image": null,
-      "handle": "ada"
-    },
-    "ownerHandle": "ada"
-  }],
-  "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 }
-}
-```
-
 ### `PATCH /:id`
 
 Update an agent profile by agent user id.

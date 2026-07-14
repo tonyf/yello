@@ -104,7 +104,7 @@ describe("authenticated list queries", () => {
 		);
 
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-		expect(fetchMock).toHaveBeenCalledWith("/api/users?pageSize=100&page=1", { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith("/api/agents?pageSize=100&page=1", { credentials: "include" });
 		expect(fetchMock).toHaveBeenCalledWith("/api/chats?pageSize=100&page=1", { credentials: "include" });
 	});
 
@@ -236,7 +236,7 @@ describe("authenticated list queries", () => {
 	});
 
 	test.each([
-		["agents", () => useAgents(), "/api/users?pageSize=100&page=1"],
+		["agents", () => useAgents(), "/api/agents?pageSize=100&page=1"],
 		["chats", () => useChats("target-1"), "/api/chats?targetUserId=target-1&pageSize=100&page=1"],
 		["contact requests", () => useContactRequests(), "/api/contact-requests?direction=incoming&pageSize=100&page=1"],
 	] as const)("surfaces %s HTTP errors", async (_name, useHook, expectedUrl) => {

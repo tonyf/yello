@@ -96,6 +96,7 @@ const orgAgents: Agent[] = [
 			handle: "acme",
 		},
 		ownerHandle: "acme",
+		handle: "acme/ops",
 	},
 ];
 

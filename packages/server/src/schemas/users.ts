@@ -1,6 +1,5 @@
 import * as v from "valibot";
 import { YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
-import { PaginationQueryFields } from "@/schemas/pagination";
 
 export const EnrollAgentBody = v.object({
 	agentAuthId: v.pipe(v.string(), v.nonEmpty("agentAuthId is required")),
@@ -35,10 +34,6 @@ export const CreateAgentApiKeyBody = v.object({
 		v.array(v.picklist(YELLO_AGENT_CAPABILITIES, "Unknown capability")),
 		v.minLength(1, "At least one capability is required"),
 	),
-});
-
-export const ListUsersQuery = v.object({
-	...PaginationQueryFields,
 });
 
 export const UpdateUserBody = v.object({

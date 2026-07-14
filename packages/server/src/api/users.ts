@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { aliasedTable, and, asc, count, eq, inArray, isNull, or } from "drizzle-orm";
+import { aliasedTable, and, count, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
@@ -8,15 +8,12 @@ import * as schema from "@/db/schema";
 import { getAgentViewerAccess } from "@/lib/agent-access";
 import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import {
-	type AgentOwner,
 	type AgentOwnershipRow,
 	canManageAgent,
 	getOwnerHandle,
 	getUserScopes,
-	listManagedAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
-	resolveAgentOwnersMap,
 } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
@@ -24,7 +21,6 @@ import { requireOrgAdmin } from "@/lib/authorization";
 import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
-import { parsePaginationParams } from "@/lib/pagination";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -38,7 +34,6 @@ import {
 	CreateAgentApiKeyBody,
 	CreateAgentUserBody,
 	CreateAgentVisibilityGrantBody,
-	ListUsersQuery,
 	UpdateUserBody,
 	UserIdParam,
 	UserScopesResponse,
@@ -63,13 +58,7 @@ type AgentUserRow = {
 	createdAt: Date;
 };
 
-type OwnerWithHandle = AgentOwner & { handle: string | null };
-
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
-
-function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
-	return { ...owner, handle: getOwnerHandle(owner) };
-}
 
 function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
 	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
@@ -117,38 +106,6 @@ async function getAgentUser(agentUserId: string): Promise<AgentUserRow | null> {
 	return agentUser;
 }
 
-async function listAgentUserRows(agentUserIds: string[]) {
-	const uniqueIds = Array.from(new Set(agentUserIds));
-	if (uniqueIds.length === 0) {
-		return [];
-	}
-
-	const rows = await db
-		.select({
-			userId: schema.user.id,
-			name: schema.user.name,
-			username: schema.user.username,
-			description: schema.user.agentDescription,
-			image: schema.user.image,
-			isPublic: schema.user.isPublic,
-			agentAuthId: schema.user.agentAuthId,
-			createdAt: schema.user.createdAt,
-			teamId: schema.agentOwnership.teamId,
-		})
-		.from(schema.user)
-		.leftJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
-		.where(
-			and(
-				eq(schema.user.role, "agent"),
-				or(eq(schema.user.banned, false), isNull(schema.user.banned)),
-				inArray(schema.user.id, uniqueIds),
-			),
-		)
-		.orderBy(asc(schema.user.createdAt), asc(schema.user.id));
-
-	return rows;
-}
-
 async function teamBelongsToOrganization(teamId: string, organizationId: string) {
 	const [team] = await db
 		.select({ id: schema.team.id })
@@ -157,39 +114,6 @@ async function teamBelongsToOrganization(teamId: string, organizationId: string)
 		.limit(1);
 
 	return !!team;
-}
-
-async function listSameOwnerAgentUserIds(callerAgentUserId: string) {
-	const ownership = await getAgentOwnership(callerAgentUserId);
-	if (!ownership) {
-		return [];
-	}
-
-	const ownerCondition =
-		ownership.ownerType === "user"
-			? ownership.ownerUserId
-				? and(
-						eq(schema.agentOwnership.ownerType, "user"),
-						eq(schema.agentOwnership.ownerUserId, ownership.ownerUserId),
-					)
-				: null
-			: ownership.ownerOrgId
-				? and(
-						eq(schema.agentOwnership.ownerType, "organization"),
-						eq(schema.agentOwnership.ownerOrgId, ownership.ownerOrgId),
-					)
-				: null;
-
-	if (!ownerCondition) {
-		return [];
-	}
-
-	const rows = await db
-		.select({ agentUserId: schema.agentOwnership.agentUserId })
-		.from(schema.agentOwnership)
-		.where(ownerCondition);
-
-	return rows.map((row) => row.agentUserId);
 }
 
 async function createAgentUser(input: {
@@ -363,48 +287,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			agentAuthId,
 			owner,
 			created: true,
-		});
-	})
-
-	/** GET / - List agents in the caller's owned or managed scope. */
-	.get("/", sValidator("query", ListUsersQuery, validationHook), async (c) => {
-		const user = c.get("user");
-		const pagination = parsePaginationParams(c.req.valid("query"));
-		if (!agentSessionHasCapability(c.get("agentSession"), "contacts:list", { scope: "owner" })) {
-			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
-		}
-
-		const manageableAgentUserIds = user.role === "agent" ? [] : await listManagedAgentUserIds(user.id);
-		const agentUserIds = user.role === "agent" ? await listSameOwnerAgentUserIds(user.id) : manageableAgentUserIds;
-		const manageableAgentSet = new Set(manageableAgentUserIds);
-		const rows = await listAgentUserRows(agentUserIds);
-		const total = rows.length;
-		const pageRows = rows.slice((pagination.page - 1) * pagination.pageSize, pagination.page * pagination.pageSize);
-		const ownerMap = await resolveAgentOwnersMap(pageRows.map((row) => row.userId));
-
-		return c.json({
-			data: pageRows.map((row) => {
-				const owner = ownerMap[row.userId];
-				return {
-					userId: row.userId,
-					name: row.name,
-					username: row.username,
-					description: row.description,
-					image: row.image,
-					isPublic: row.isPublic,
-					canManage: manageableAgentSet.has(row.userId),
-					agentAuthId: row.agentAuthId,
-					createdAt: row.createdAt,
-					teamId: owner?.type === "organization" ? (row.teamId ?? null) : null,
-					owner: owner ? ownerWithHandle(owner) : null,
-					ownerHandle: owner ? getOwnerHandle(owner) : null,
-				};
-			}),
-			pagination: {
-				...pagination,
-				total,
-				totalPages: Math.ceil(total / pagination.pageSize),
-			},
 		});
 	})
 

@@ -16,6 +16,7 @@ function makeAgent(overrides: Partial<Agent>): Agent {
 		name: "Scout",
 		username: "scout",
 		ownerHandle: "acme",
+		handle: "acme/scout",
 		owner: {
 			type: "organization",
 			organizationId: "org-1",

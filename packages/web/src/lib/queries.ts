@@ -273,7 +273,7 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 	return useQuery<Agent[]>({
 		queryKey: viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list(),
 		queryFn: async () => {
-			const agents = await fetchAllPages<Agent>("/api/users", "Failed to load agents", "Invalid agents response");
+			const agents = await fetchAllPages<Agent>("/api/agents", "Failed to load agents", "Invalid agents response");
 			return agents.map((agent) => normalizeAgent(agent));
 		},
 		enabled,

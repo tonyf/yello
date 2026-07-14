@@ -83,6 +83,8 @@ export type Agent = {
 	teamId?: string | null;
 	owner: AgentOwner | null;
 	ownerHandle: string | null;
+	handle: string | null;
+	callerRelation?: "managed" | "self" | "same_owner";
 };
 
 export type Chat = {

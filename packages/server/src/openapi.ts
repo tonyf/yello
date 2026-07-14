@@ -23,6 +23,29 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 		description: "API for agent enrollment, delegated runtimes, chats, webhooks, and presence.",
 	},
 	paths: {
+		"/agents": {
+			get: {
+				tags: ["Agents"],
+				description:
+					"List active agents in the caller's owner scope. Human callers receive personal agents and organization agents they administer. Agent runtimes and capability-scoped API keys require contacts:list constrained to owner scope and receive only self and same-owner agents without management authority.",
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+					{
+						name: "pageSize",
+						in: "query",
+						schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+					},
+				],
+				responses: {
+					"200": jsonResponse("Paginated owner-scope agent inventory", {
+						$ref: "#/components/schemas/PaginatedOwnerScopeAgents",
+					}),
+					"401": errorResponse,
+					"403": errorResponse,
+				},
+			},
+		},
 		"/enroll": {
 			post: {
 				tags: ["Enrollment"],
@@ -320,6 +343,79 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 		},
 		schemas: {
 			Error: { type: "object", required: ["error"], properties: { error: { type: "string" } } },
+			AgentOwner: {
+				oneOf: [
+					{
+						type: "object",
+						required: ["type", "userId", "name", "username", "image", "handle"],
+						properties: {
+							type: { const: "user" },
+							userId: { type: "string" },
+							name: { type: "string" },
+							username: { type: ["string", "null"] },
+							image: { type: ["string", "null"] },
+							handle: { type: ["string", "null"] },
+						},
+					},
+					{
+						type: "object",
+						required: ["type", "organizationId", "name", "slug", "logo", "handle"],
+						properties: {
+							type: { const: "organization" },
+							organizationId: { type: "string" },
+							name: { type: "string" },
+							slug: { type: "string" },
+							logo: { type: ["string", "null"] },
+							handle: { type: ["string", "null"] },
+						},
+					},
+				],
+			},
+			OwnerScopeAgent: {
+				type: "object",
+				required: [
+					"userId",
+					"name",
+					"username",
+					"description",
+					"image",
+					"isPublic",
+					"canManage",
+					"callerRelation",
+					"handle",
+					"agentAuthId",
+					"createdAt",
+					"teamId",
+					"owner",
+					"ownerHandle",
+				],
+				properties: {
+					userId: { type: "string" },
+					name: { type: "string" },
+					username: { type: ["string", "null"] },
+					description: { type: ["string", "null"] },
+					image: { type: ["string", "null"] },
+					isPublic: { type: ["boolean", "null"] },
+					canManage: { type: "boolean" },
+					callerRelation: { type: "string", enum: ["managed", "self", "same_owner"] },
+					handle: { type: ["string", "null"] },
+					agentAuthId: { type: ["string", "null"] },
+					createdAt: { type: "string", format: "date-time" },
+					teamId: { type: ["string", "null"] },
+					owner: {
+						oneOf: [{ $ref: "#/components/schemas/AgentOwner" }, { type: "null" }],
+					},
+					ownerHandle: { type: ["string", "null"] },
+				},
+			},
+			PaginatedOwnerScopeAgents: {
+				type: "object",
+				required: ["data", "pagination"],
+				properties: {
+					data: { type: "array", items: { $ref: "#/components/schemas/OwnerScopeAgent" } },
+					pagination: { $ref: "#/components/schemas/Pagination" },
+				},
+			},
 			Pagination: {
 				type: "object",
 				required: ["page", "pageSize", "total", "totalPages"],

@@ -329,11 +329,11 @@ describe("paginated collection helpers", () => {
 		});
 
 		const client = createApiClient("http://server.test");
-		const agents = await client.listAgents();
+		const agents = await client.listOwnerScopeAgents();
 		expect(agents.map((agent) => agent.userId)).toEqual(["agent-1", "agent-2"]);
 		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/users?pageSize=100&page=1",
-			"http://server.test/api/users?pageSize=100&page=2",
+			"http://server.test/api/agents?pageSize=100&page=1",
+			"http://server.test/api/agents?pageSize=100&page=2",
 		]);
 	});
 

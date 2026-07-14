@@ -52,7 +52,7 @@ test("@smoke current ownership golden path", async ({ page, request }) => {
 		organizationId: organization?.id ?? "missing",
 	});
 
-	const agentPage = await apiGet<PaginatedResponse<Agent>>(page, "/api/users?page=1&pageSize=20");
+	const agentPage = await apiGet<PaginatedResponse<Agent>>(page, "/api/agents?page=1&pageSize=20");
 	expect(agentPage.pagination).toMatchObject({ page: 1, pageSize: 20, total: 3, totalPages: 1 });
 	expect(agentPage.data.find((agent) => agent.userId === personalA.agentUserId)?.owner?.type).toBe("user");
 	expect(agentPage.data.find((agent) => agent.userId === orgAgent.agentUserId)?.owner).toMatchObject({

@@ -42,7 +42,11 @@ import {
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
-import { chatResponsiveVisibility, visibleSelectedChatId } from "@/components/chats/chat-responsive-layout";
+import {
+	chatResponsiveVisibility,
+	shouldPreserveRequestedChat,
+	visibleSelectedChatId,
+} from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
 import { buildChatRouteSearch, parseChatRouteSearch } from "@/components/chats/chat-route-state";
@@ -134,7 +138,11 @@ function ChatsPage() {
 	const { data: session } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
 
-	const { data: chats = [], isPending: chatsLoading } = useChats(undefined, {
+	const {
+		data: chats = [],
+		isPending: chatsLoading,
+		isFetching: chatsFetching,
+	} = useChats(undefined, {
 		enabled: !!session?.user.id,
 		viewerId: session?.user.id,
 	});
@@ -178,6 +186,14 @@ function ChatsPage() {
 	useEffect(() => {
 		if (hasAutoSelectedRef.current) return;
 		if (chatsLoading) return;
+		if (
+			shouldPreserveRequestedChat(
+				chatParam ?? null,
+				chats.map((chat) => chat.id),
+				chatsFetching,
+			)
+		)
+			return;
 		if (selectedChatIsVisible) {
 			hasAutoSelectedRef.current = true;
 			return;
@@ -190,7 +206,7 @@ function ChatsPage() {
 		const latest = chats.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
 		hasAutoSelectedRef.current = true;
 		void navigate({ search: buildChatRouteSearch(latest.id), replace: true });
-	}, [chatParam, chats, chatsLoading, navigate, selectedChatIsVisible]);
+	}, [chatParam, chats, chatsFetching, chatsLoading, navigate, selectedChatIsVisible]);
 
 	if (chatsLoading) {
 		return (

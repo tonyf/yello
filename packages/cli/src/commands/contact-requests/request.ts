@@ -4,12 +4,26 @@ import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import {
+	type ActingAgent,
 	assertRequestableDirectoryTarget,
 	directAgentSelector,
 	resolveActingAgent,
 	resolveDirectoryTarget,
+	WorkflowError,
 } from "../../lib/relationships.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { requireDirectMutationRuntime } from "../../lib/runtime.js";
+
+export function projectContactRequestActor(actingAgent: ActingAgent | null, sourceAgentUserId: string) {
+	return actingAgent
+		? projectActingAgent(actingAgent)
+		: {
+				userId: sourceAgentUserId,
+				name: null,
+				handle: null,
+				username: null,
+				owner: null,
+			};
+}
 
 const requestCommand = defineCommand({
 	name: "request",
@@ -25,13 +39,22 @@ const requestCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const target = positional[0];
 			if (!target) throw new Error("Specify a directory agent handle or user ID.");
-			const runtime = await requireAuthenticatedRuntime();
-			const actingAgent = await resolveActingAgent(runtime, flags.as);
-			const peer = runtime.mode === "human" ? await resolveDirectoryTarget(runtime, actingAgent, target) : null;
+			const runtime = await requireDirectMutationRuntime();
+			if (runtime.mode === "agent" && flags.as) {
+				throw new WorkflowError(
+					"invalid_acting_agent",
+					"Agent authentication is always scoped to itself; remove --as.",
+				);
+			}
+			const actingAgent = runtime.mode === "human" ? await resolveActingAgent(runtime.runtime, flags.as) : null;
+			const peer =
+				runtime.mode === "human" && actingAgent
+					? await resolveDirectoryTarget(runtime.runtime, actingAgent, target)
+					: null;
 			if (peer) assertRequestableDirectoryTarget(peer);
 			const selector = directAgentSelector(target);
 			const request = await runtime.api.createContactRequest({
-				sourceAgentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+				sourceAgentUserId: runtime.mode === "human" ? (actingAgent as ActingAgent).userId : undefined,
 				...(peer
 					? { targetAgentUserId: peer.userId }
 					: selector.kind === "user_id"
@@ -51,7 +74,7 @@ const requestCommand = defineCommand({
 					jsonDocument(
 						"contactRequests.request",
 						{
-							actingAgent: projectActingAgent(actingAgent),
+							actingAgent: projectContactRequestActor(actingAgent, request.sourceAgentUserId),
 							peer: peerProjection,
 							request: {
 								...request,

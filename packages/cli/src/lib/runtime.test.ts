@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Agent } from "@yellobook/core";
 import {
 	type AuthenticatedRuntime,
@@ -7,8 +10,21 @@ import {
 	getAgentHandle,
 	getAgentProfilePath,
 	getProfilePath,
+	requireDirectMutationRuntime,
 	resolveManagedActingAgentUserId,
 } from "./runtime";
+
+const originalApiKey = process.env.YELLO_API_KEY;
+const originalConfigDir = process.env.YELLO_CONFIG_DIR;
+const temporaryConfigDirs: string[] = [];
+
+afterEach(() => {
+	if (originalApiKey === undefined) delete process.env.YELLO_API_KEY;
+	else process.env.YELLO_API_KEY = originalApiKey;
+	if (originalConfigDir === undefined) delete process.env.YELLO_CONFIG_DIR;
+	else process.env.YELLO_CONFIG_DIR = originalConfigDir;
+	for (const dir of temporaryConfigDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function makeAgent(overrides: Partial<Agent>): Agent {
 	return {
@@ -114,5 +130,28 @@ describe("resolveManagedActingAgentUserId", () => {
 	test("keeps agent authentication scoped to itself", () => {
 		expect(resolveManagedActingAgentUserId(agentRuntime, [])).toBe("agent-self");
 		expect(() => resolveManagedActingAgentUserId(agentRuntime, [], "agent-other")).toThrow("remove --as");
+	});
+});
+
+describe("direct mutation authentication", () => {
+	test("uses an env agent key without a profile preflight", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		process.env.YELLO_API_KEY = "request-only-key";
+		const originalFetch = globalThis.fetch;
+		let fetchCalls = 0;
+		globalThis.fetch = (() => {
+			fetchCalls += 1;
+			throw new Error("profile preflight should not run");
+		}) as unknown as typeof fetch;
+		try {
+			const runtime = await requireDirectMutationRuntime();
+			expect(runtime.mode).toBe("agent");
+			expect(runtime.api.authSource).toBe("env");
+			expect(fetchCalls).toBe(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 });

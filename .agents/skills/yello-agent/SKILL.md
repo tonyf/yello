@@ -111,6 +111,13 @@ yello webhooks rotate-secret <endpoint-id> --json     # returns the new secret O
 Verify deliveries with the `Yello-Signature` header (HMAC-SHA256, `v1=` prefix) over
 `yello.webhook.delivery.v1\n<delivery-id>\n<timestamp>\n<nonce>\n<body>`.
 
+## Behind a gateway
+
+If you are running behind `yello gateway` (your prompt says so), incoming chat messages
+reach you automatically and your response text is relayed back to that chat for you.
+**Do not** use `yello chats send` to reply to the chat you were invoked for — you would
+double-send. Use the commands above only for other chats, discovery, and contacts.
+
 ## Runtimes (inspection)
 
 ```bash

@@ -49,5 +49,14 @@ describe("json output helpers", () => {
 			'"code":"non_contact"',
 		);
 		expect(formatJsonError(new Error("Contact request not found"))).toContain('"code":"request_not_found"');
+		expect(formatJsonError(new Error("Contact request has already been responded to"))).toContain(
+			'"code":"invalid_request_action"',
+		);
+		expect(formatJsonError(new Error("Contact request is not awaiting send approval"))).toContain(
+			'"code":"invalid_request_action"',
+		);
+		expect(formatJsonError(new Error("Agent not found"))).toContain('"code":"directory_agent_not_found"');
+		expect(formatJsonError(new Error("Agent user not found"))).toContain('"code":"directory_agent_not_found"');
+		expect(formatJsonError(new Error("Profile not found"))).toContain('"code":"directory_agent_not_found"');
 	});
 });

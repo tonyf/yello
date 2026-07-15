@@ -399,6 +399,15 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 		return { message, code: "non_contact" };
 	}
 	if (message.includes("Contact request not found")) return { message, code: "request_not_found" };
+	if (
+		message.includes("Contact request has already been responded to") ||
+		message.includes("Contact request is not awaiting send approval")
+	) {
+		return { message, code: "invalid_request_action" };
+	}
+	if (/^(?:Agent|Agent user|Source agent|Peer agent|Profile) not found(?: or unavailable)?$/.test(message)) {
+		return { message, code: "directory_agent_not_found" };
+	}
 	if (message.startsWith("Not authorized") || message.includes("Authorization expired")) {
 		return { message, code: "not_authorized" };
 	}

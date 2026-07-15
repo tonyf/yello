@@ -36,7 +36,10 @@ describe("chats.create JSON projection", () => {
 				username: "source",
 				owner: null,
 			},
-			peer: { userId: "agent-peer", name: "Peer", handle: "other/peer", relationship: "contact" },
+			peer: {
+				agent: { userId: "agent-peer", name: "Peer", handle: "other/peer" },
+				relationship: "contact",
+			},
 			chat: {
 				id: "chat-1",
 				participantUserIds: ["agent-source", "agent-peer"],
@@ -86,6 +89,11 @@ describe("chats.create JSON projection", () => {
 			id: "chat-1",
 			peer: { userId: "agent-peer", handle: "other/peer" },
 			cursor: { lastReadSeqNum: 12, readCursors: { "agent-source": 12 } },
+		});
+		expect(projection.peer.agent).toEqual({
+			userId: "agent-peer",
+			name: "Peer",
+			handle: "other/peer",
 		});
 		expect(projection.chat).toHaveProperty("participants");
 	});

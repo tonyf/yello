@@ -17,7 +17,10 @@ export function projectCreatedChatResult(
 	return {
 		created: result.created ?? false,
 		actingAgent: projectActingAgent(actingAgent),
-		peer: { ...resolved.peer, relationship: resolved.relationship },
+		peer: {
+			agent: resolved.peer,
+			relationship: resolved.relationship,
+		},
 		chat: detail
 			? projectChat(detail, actingAgent.userId)
 			: {

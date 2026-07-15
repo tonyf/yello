@@ -388,6 +388,28 @@ export async function findContactRequestById(
 	return request;
 }
 
+/**
+ * Reload a request through the same agent and direction that selected it.
+ * Aggregate human views can contain both sides when one owner manages both
+ * agents; after a transition their dedupe priority can flip to the opposite
+ * side and turn the projected peer into the acting agent itself.
+ */
+export async function refreshContactRequestPerspective(
+	runtime: AuthenticatedRuntime,
+	request: ContactRequest,
+): Promise<ContactRequest> {
+	const agentUserId = request.direction === "outgoing" ? request.sourceAgent.userId : request.targetAgent.userId;
+	const requests = await listAllContactRequests(runtime, { actingAgent: null, agentUserId }, request.direction);
+	const refreshed = requests.find((candidate) => candidate.id === request.id);
+	if (!refreshed) {
+		throw new WorkflowError(
+			"request_not_found",
+			`Contact request "${request.id}" was not found in its original ${request.direction} scope.`,
+		);
+	}
+	return refreshed;
+}
+
 export function assertContactRequestAction(
 	request: ContactRequest,
 	action: "accept" | "reject" | "approve-send" | "deny-send",

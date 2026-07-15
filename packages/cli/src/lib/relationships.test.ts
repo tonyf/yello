@@ -5,6 +5,7 @@ import {
 	assertRequestableDirectoryTarget,
 	dedupeContactRequests,
 	directAgentSelector,
+	refreshContactRequestPerspective,
 	resolveActingAgent,
 	resolveChatPeer,
 	resolveContact,
@@ -319,5 +320,20 @@ describe("relationship resolution", () => {
 		const approval = { ...outgoing, status: "pending_approval" as const };
 		const nonActionableApproval = { ...approval, direction: "incoming" as const };
 		expect(dedupeContactRequests([nonActionableApproval, approval])).toEqual([approval]);
+	});
+
+	test("post-action refresh stays on the original agent and direction", async () => {
+		const original = { ...pendingRequest(), status: "pending_approval" as const };
+		const transitioned = { ...original, status: "pending" as const };
+		const calls: Array<{ agentUserId?: string; direction: string; page?: number; pageSize?: number }> = [];
+		const humanRuntime = runtime("human", {
+			listContactRequests: async (options: { agentUserId?: string; direction: string }) => {
+				calls.push(options);
+				return { ...emptyRequestPage(), data: [transitioned] };
+			},
+		});
+
+		await expect(refreshContactRequestPerspective(humanRuntime, original)).resolves.toEqual(transitioned);
+		expect(calls).toEqual([{ agentUserId: "agent-self", direction: "outgoing", page: 1, pageSize: 100 }]);
 	});
 });

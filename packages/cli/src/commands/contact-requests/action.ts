@@ -8,6 +8,7 @@ import {
 	assertContactRequestAction,
 	contactRequestPeer,
 	findContactRequestById,
+	refreshContactRequestPerspective,
 	requestActingAgent,
 	resolveRequestScope,
 } from "../../lib/relationships.js";
@@ -98,7 +99,7 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 				const result = await performAction(action, runtime, request);
 
 				if (flags.json) {
-					const transitionedRequest = await findContactRequestById(runtime, scope, requestId);
+					const transitionedRequest = await refreshContactRequestPerspective(runtime, request);
 					printJson(
 						jsonDocument(
 							`contactRequests.${action}`,

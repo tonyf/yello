@@ -8,6 +8,9 @@ let currentUser: { id: string; name: string; email: string; role?: string } = {
 	role: "agent",
 };
 const currentSession = { id: "session-1", userId: "agent-1" };
+let currentAgentSession: { agent: { id: string; capabilityGrants: never[] } } | null = {
+	agent: { id: "runtime-agent-1", capabilityGrants: [] },
+};
 
 type DbResult = unknown[];
 
@@ -97,7 +100,7 @@ vi.mock("@/lib/auth", () => ({
 		) => {
 			c.set("user", currentUser);
 			c.set("session", currentSession);
-			c.set("agentSession", null);
+			c.set("agentSession", currentAgentSession);
 			await next();
 		},
 	),
@@ -197,6 +200,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	resetDb();
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
+	currentAgentSession = { agent: { id: "runtime-agent-1", capabilityGrants: [] } };
 	mockCanManageAgent.mockResolvedValue(true);
 	mockCanAgentDiscoverAgent.mockResolvedValue(true);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
@@ -215,6 +219,18 @@ beforeEach(() => {
 });
 
 describe("contact request lifecycle", () => {
+	test.each([
+		["list", () => app.request("/?direction=incoming")],
+		["create", () => jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" })],
+	] as const)("rejects bare agent sessions that try to %s contact requests", async (_operation, request) => {
+		currentAgentSession = null;
+
+		const response = await request();
+
+		expect(response.status).toBe(403);
+		expect(dbOps).toEqual([]);
+	});
+
 	test("incoming lists disclose only the requesting agent's owner card", async () => {
 		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
 		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);

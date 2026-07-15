@@ -124,7 +124,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const caller = c.get("user");
 		const agentSession = c.get("agentSession");
 
-		if (agentSession && !agentHasContactCapability(agentSession, "contacts:list", caller.id, caller.id)) {
+		if (caller.role === "agent" && !agentHasContactCapability(agentSession, "contacts:list", caller.id, caller.id)) {
 			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 		}
 
@@ -262,10 +262,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						403,
 					);
 				}
-				if (
-					agentSession &&
-					!agentHasContactCapability(agentSession, "contacts:request", caller.id, sourceAgentUserId)
-				) {
+				if (!agentHasContactCapability(agentSession, "contacts:request", caller.id, sourceAgentUserId)) {
 					return c.json({ error: "Agent runtime requires contacts:request" }, 403);
 				}
 			} else if (!(await canManageAgent(caller.id, sourceAgentUserId))) {

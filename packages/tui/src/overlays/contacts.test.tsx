@@ -170,4 +170,52 @@ describe("ContactsOverlay", () => {
 		await act(result.renderOnce);
 		expect(started).toEqual(["agent-target"]);
 	});
+
+	test("ignores hidden contact actions while the resize fallback is visible", async () => {
+		let closes = 0;
+		let starts = 0;
+		let removes = 0;
+		const calls: ListContactsOptions[] = [];
+		const api = {
+			async listContacts(options: ListContactsOptions) {
+				calls.push(options);
+				return { data: [contact("agent-2", "Planner")], page: { cursor: "next", hasMore: true } };
+			},
+			async removeContact() {
+				removes++;
+				return { removed: true, revokedGrantCount: 0 };
+			},
+		};
+		const result = await testRender(
+			<ApiProvider value={api as never}>
+				<ContactsOverlay
+					source={source}
+					revision={0}
+					onClose={() => closes++}
+					onStartChat={() => starts++}
+					onChanged={() => {}}
+				/>
+			</ApiProvider>,
+			{ width: 30, height: 10 },
+		);
+		destroy = () => result.renderer.destroy();
+		await act(result.renderOnce);
+		await act(async () => Bun.sleep(275));
+		await act(result.renderOnce);
+		expect(result.captureCharFrame()).toContain("Resize the terminal");
+
+		await act(async () => result.mockInput.pressKeys(["TAB"]));
+		await act(async () => result.mockInput.typeText("xynl"));
+		await act(result.renderOnce);
+
+		expect(removes).toBe(0);
+		expect(starts).toBe(0);
+		expect(calls.some((call) => call.cursor === "next")).toBe(false);
+		expect(result.captureCharFrame()).not.toContain("Remove Planner?");
+
+		await act(async () => result.mockInput.pressKeys(["ESCAPE"]));
+		await act(async () => Bun.sleep(50));
+		await act(result.renderOnce);
+		expect(closes).toBe(1);
+	});
 });

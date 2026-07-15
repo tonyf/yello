@@ -148,6 +148,9 @@ export function ContactsOverlay({
 			else onClose();
 			return;
 		}
+		// ModalFrame hides every contact and confirmation control at this size.
+		// Do not let invisible keyboard state mutate or remove a contact.
+		if (size.tooSmall) return;
 		if (confirming) {
 			if (key.name === "y") void removeSelected();
 			return;

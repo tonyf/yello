@@ -338,7 +338,10 @@ export async function redactOutboundText(
 }
 
 export type ChatPermissionsSource = {
-	getChatPermissions(chatId: string, options?: { signal?: AbortSignal }): Promise<{ modes?: PiiModes | null }>;
+	getChatPermissions(
+		chatId: string,
+		options?: { senderUserId?: string; signal?: AbortSignal },
+	): Promise<{ modes?: PiiModes | null }>;
 };
 
 export const DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS = 1500;
@@ -352,6 +355,7 @@ export async function getChatPiiModesWithDeadline(
 	api: ChatPermissionsSource,
 	chatId: string,
 	timeoutMs = DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS,
+	senderUserId?: string,
 ): Promise<PiiModes | undefined> {
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -363,7 +367,7 @@ export async function getChatPiiModesWithDeadline(
 	});
 	try {
 		const request = api
-			.getChatPermissions(chatId, { signal: controller.signal })
+			.getChatPermissions(chatId, { senderUserId, signal: controller.signal })
 			.then((result) => result.modes ?? undefined)
 			.catch(() => undefined);
 		return await Promise.race([request, deadline]);

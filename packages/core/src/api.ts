@@ -1493,11 +1493,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getChatPermissions(chatId: string, options: { signal?: AbortSignal } = {}): Promise<ChatPermissions> {
-			return request<ChatPermissions>(`/api/chats/${encodeURIComponent(chatId)}/permissions`, {
-				capability: "data:request",
-				signal: options.signal,
-			});
+		async getChatPermissions(
+			chatId: string,
+			options: { senderUserId?: string; signal?: AbortSignal } = {},
+		): Promise<ChatPermissions> {
+			const params = new URLSearchParams();
+			if (options.senderUserId) params.set("senderUserId", options.senderUserId);
+			const query = params.toString();
+			return request<ChatPermissions>(
+				`/api/chats/${encodeURIComponent(chatId)}/permissions${query ? `?${query}` : ""}`,
+				{
+					capability: "data:request",
+					signal: options.signal,
+				},
+			);
 		},
 
 		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {

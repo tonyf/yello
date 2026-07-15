@@ -10,6 +10,7 @@ import {
 	chunkTextForDetection,
 	daemonCommandMatchesState,
 	ensurePrivacyFilterDaemon,
+	getChatPiiModesWithDeadline,
 	guardChatMessage,
 	PrivacyFilterClient,
 	type PrivacyFilterDaemonState,
@@ -391,6 +392,20 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 			modelActive: true,
 			regexActive: true,
 		});
+	});
+
+	test("fetches chat modes for an explicitly selected sender", async () => {
+		let requestedSenderUserId: string | undefined;
+		const api = {
+			getChatPermissions: async (_chatId: string, options?: { senderUserId?: string }) => {
+				requestedSenderUserId = options?.senderUserId;
+				return { modes: { email: "redact" as const } };
+			},
+		};
+
+		await getChatPiiModesWithDeadline(api, "chat-1", 100, "managed-agent-1");
+
+		expect(requestedSenderUserId).toBe("managed-agent-1");
 	});
 
 	test("guardChatMessage still applies regex when the daemon is down", async () => {

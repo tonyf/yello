@@ -219,7 +219,7 @@ describe("agent contacts", () => {
 		]);
 	});
 
-	test("requests both profile and contact-list capabilities for an agent runtime", async () => {
+	test("requests only the contact-list capability for an agent runtime", async () => {
 		const dir = useTempConfigDir();
 		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
 		const agentPrivateJwk = await exportJWK(privateKey);
@@ -239,12 +239,12 @@ describe("agent contacts", () => {
 				agentPublicJwk,
 				agentKid: "kid-agent-1",
 				hostKid: "kid-host-1",
-				grantedCapabilities: ["profile:read", "contacts:list"],
+				grantedCapabilities: ["contacts:list"],
 				createdAt: new Date().toISOString(),
 				updatedAt: new Date().toISOString(),
 			}),
 		);
-		const captured = stubFetch(() => jsonResponse({ contacts: [] }));
+		const captured = stubFetch(() => jsonResponse({ data: [], page: { cursor: null, hasMore: false } }));
 
 		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
 
@@ -253,7 +253,7 @@ describe("agent contacts", () => {
 		const payloadPart = header.slice("Bearer ".length).split(".")[1];
 		if (!payloadPart) throw new Error("Expected a signed agent JWT");
 		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
-		expect(payload.capabilities).toEqual(["profile:read", "contacts:list"]);
+		expect(payload.capabilities).toEqual(["contacts:list"]);
 	});
 });
 

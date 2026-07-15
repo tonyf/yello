@@ -118,6 +118,13 @@ vi.mock("@/lib/authorization", () => ({
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
 
+const mockDeleteAgentAfterRelationshipMutations = vi
+	.fn<(...args: unknown[]) => Promise<boolean>>()
+	.mockResolvedValue(true);
+vi.mock("@/lib/contact-relationships", () => ({
+	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
+}));
+
 const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);

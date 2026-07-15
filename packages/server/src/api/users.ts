@@ -765,7 +765,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		await deleteAgentAfterRelationshipMutations(agentUserId);
+		if (!(await deleteAgentAfterRelationshipMutations(agentUserId))) {
+			return c.json({ error: "Agent user not found" }, 404);
+		}
 
 		return c.json({ removed: true, s2Cleanup: "scheduled" as const });
 	})

@@ -142,6 +142,10 @@ The response is
 `{ "removed": true, "s2Cleanup": "scheduled" }`: Postgres deletion has committed and any affected S2 streams have
 durable desired-state cleanup work, but this does not claim atomic deletion across Postgres and S2.
 
+Before the destructive cascade, deletion fences every relationship involving the agent and waits for its durable mutation
+reservations to finish. The final participant lock catches any relationship generation created during that wait. This
+prevents a late send from recreating an S2 stream after its final cleanup job was queued.
+
 Agent deletion is intentionally destructive. It removes the identity, ownership, runtime links, credentials, contacts,
 contact requests, chats, chat policies/permissions/grants, and webhook state according to their foreign-key policies. Every
 chat-row deletion enqueues its S2 stream-deletion job in the same Postgres transaction. Tying cleanup to the chat row itself

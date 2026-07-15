@@ -108,6 +108,7 @@ describe("relationship workflow", () => {
 
 	test("only available contacts become chat peers", () => {
 		const available = {
+			contactId: "contact-2",
 			contactAgentUserId: "agent-2",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			outboundPolicy: { version: 2, rules: {} },

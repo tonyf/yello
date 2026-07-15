@@ -135,6 +135,7 @@ describe("MessengerScreen inventory refresh", () => {
 			userBUsername: "planner",
 		};
 		const contact: Contact = {
+			contactId: "contact-2",
 			contactAgentUserId: "agent-2",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			outboundPolicy: { version: 2, rules: {} },

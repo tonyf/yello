@@ -129,7 +129,9 @@ Supported commands:
 
 JSON fields are CLI-level projections, not raw endpoint DTOs. Agents should prefer handles, `data.*.id`, `data.message.seqNum`, `data.offset.seqNum`, `data.request.actionRequired`, and `data.endpoint.signingSecret` where present.
 
-Least-privilege direct mutations do not add `profile:read` just to decorate output. When an agent credential omits that capability, `data.actingAgent.userId` remains authoritative and its display fields are `null`.
+Least-privilege direct mutations do not add `profile:read` just to decorate output. A linked runtime reports its known
+`data.actingAgent.userId`; an API-key-only contact removal uses the server-resolved `me` source and may report that field as
+`null`. Display fields remain `null` when the credential cannot read the profile.
 
 Relationship workflow errors have stable codes: `missing_acting_agent`, `ambiguous_acting_agent`, `invalid_acting_agent`, `non_contact`, `already_contact`, `pending_contact_request`, `unavailable_contact`, `request_not_found`, `invalid_request_action`, `directory_agent_not_found`, and `missing_capability`. Cursors returned by directory/contact listing are opaque: pass the exact token back through `--cursor` and never parse or synthesize it.
 

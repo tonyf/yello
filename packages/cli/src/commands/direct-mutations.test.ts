@@ -85,6 +85,21 @@ describe("least-privilege direct mutation commands", () => {
 		expect(paths).toEqual(["DELETE /api/agents/agent-self/contacts/agent-peer"]);
 	});
 
+	test("remove uses the authenticated self alias with only YELLO_API_KEY", async () => {
+		useDirectAgentEnv();
+		delete process.env.YELLO_AGENT_USER_ID;
+		const paths: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
+			return jsonResponse({ removed: true, revokedGrantCount: 0 });
+		}) as typeof fetch;
+
+		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
+
+		expect(paths).toEqual(["DELETE /api/agents/me/contacts/agent-peer"]);
+	});
+
 	for (const peer of ["agent-peer", "other/peer"] as const) {
 		test(`create uses a chats:create credential with peer ${peer} without profile or contact listing`, async () => {
 			useDirectAgentEnv();

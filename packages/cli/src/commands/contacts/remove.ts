@@ -29,13 +29,8 @@ const removeCommand = defineCommand({
 
 			if (directRuntime.mode === "agent" && !target.includes("/")) {
 				const agentUserId = directMutationAgentUserId(directRuntime);
-				if (!agentUserId) {
-					throw new Error(
-						"The acting agent user ID is unavailable. Set YELLO_AGENT_USER_ID or use a linked agent runtime.",
-					);
-				}
 				const result = await directRuntime.api.removeContact({
-					agentUserId,
+					...(agentUserId ? { agentUserId } : {}),
 					contactAgentUserId: target,
 				});
 

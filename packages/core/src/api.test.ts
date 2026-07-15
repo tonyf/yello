@@ -501,7 +501,7 @@ describe("discovery and contact client contract", () => {
 		await client.searchDirectoryAgents();
 		await client.listContacts({ agentUserId: "agent-1" });
 		await client.removeContact({ agentUserId: "agent-1", contactAgentUserId: "agent-2" });
-		await client.listContactRequests({ direction: "incoming" });
+		await client.listContactRequestPage({ direction: "incoming" });
 		await client.createContactRequest({ targetAgentUserId: "agent-2" });
 		await client.acceptContactRequest("request-1");
 		await client.rejectContactRequest("request-1");
@@ -586,7 +586,7 @@ describe("discovery and contact client contract", () => {
 			revokedGrantCount: 2,
 		});
 		await expect(
-			client.listContactRequests({ agentUserId: "agent-1", direction: "outgoing", page: 2, pageSize: 10 }),
+			client.listContactRequestPage({ agentUserId: "agent-1", direction: "outgoing", page: 2, pageSize: 10 }),
 		).resolves.toEqual(requestFixture);
 		await client.createContactRequest({
 			sourceAgentUserId: "agent-1",
@@ -751,6 +751,26 @@ describe("paginated collection helpers", () => {
 		expect(url.searchParams.get("page")).toBe("1");
 	});
 
+	test("preserves the no-argument all-pages contact-request SDK contract", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch((url) => {
+			const page = Number(new URL(url).searchParams.get("page"));
+			return jsonResponse({
+				data: [{ id: `request-${page}` }],
+				scope: { type: "agent", agentUserId: "agent-self" },
+				pagination: { page, pageSize: 100, total: 2, totalPages: 2 },
+			});
+		});
+
+		const requests = await createApiClient("http://server.test").listContactRequests();
+		expect(requests.map((request) => request.id)).toEqual(["request-1", "request-2"]);
+		expect(captured.map((request) => new URL(request.url).searchParams.get("direction"))).toEqual([
+			"incoming",
+			"incoming",
+		]);
+	});
+
 	test("returns the documented contact-request owner card shape", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";
@@ -784,9 +804,7 @@ describe("paginated collection helpers", () => {
 			jsonResponse({ data: [request], pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 } }),
 		);
 
-		const {
-			data: [result],
-		} = await createApiClient("http://server.test").listContactRequests({
+		const [result] = await createApiClient("http://server.test").listContactRequests({
 			direction: "incoming",
 		});
 		expect(result?.sourceAgent.owner).toEqual({ name: "Owner", email: "owner@example.com", image: null });

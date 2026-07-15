@@ -241,7 +241,7 @@ export type CreateContactRequest = { sourceAgentUserId?: string; reason?: string
 
 export type ListContactRequestsOptions = {
 	agentUserId?: string;
-	direction: ContactRequestDirection;
+	direction?: ContactRequestDirection;
 	page?: number;
 	pageSize?: number;
 };

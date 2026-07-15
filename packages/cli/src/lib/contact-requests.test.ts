@@ -6,7 +6,7 @@ describe("listAllContactRequests", () => {
 		const pages: number[] = [];
 		const requests = await listAllContactRequests(
 			{
-				listContactRequests: async ({ page }: { page?: number }) => {
+				listContactRequestPage: async ({ page }: { page?: number }) => {
 					pages.push(page ?? 0);
 					return {
 						data: [{ id: `request-${page}` }],

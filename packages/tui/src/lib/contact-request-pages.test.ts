@@ -35,7 +35,7 @@ describe("listAllContactRequests", () => {
 	test("walks every page and preserves direction and source scope", async () => {
 		const calls: ListContactRequestsOptions[] = [];
 		const api = {
-			async listContactRequests(options: ListContactRequestsOptions) {
+			async listContactRequestPage(options: ListContactRequestsOptions) {
 				calls.push(options);
 				const page = options.page ?? 1;
 				return {
@@ -63,7 +63,7 @@ describe("listAllContactRequests", () => {
 		let calls = 0;
 		const result = await listAllContactRequests(
 			{
-				async listContactRequests(options) {
+				async listContactRequestPage(options) {
 					calls += 1;
 					return {
 						data: [],

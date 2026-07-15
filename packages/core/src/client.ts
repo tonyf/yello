@@ -3,6 +3,8 @@ import type {
 	ApproveContactRequestSendResult,
 	Chat,
 	Contact,
+	ContactRequest,
+	ContactRequestDirection,
 	ContactRequestListResponse,
 	ContactRequestPolicyUpdate,
 	ContactWire,
@@ -58,6 +60,17 @@ async function actingAgentUserId(options: { agentUserId?: string }, client: Shar
  */
 export function createSharedApiClient(client: SharedApiClientOptions) {
 	const { request } = client;
+	async function requestContactRequestPage(
+		options: ListContactRequestsOptions & { direction: ContactRequestDirection },
+	): Promise<ContactRequestListResponse> {
+		const params = new URLSearchParams({ direction: options.direction });
+		addOptionalQuery(params, "agentUserId", options.agentUserId);
+		addOptionalQuery(params, "page", options.page ?? 1);
+		addOptionalQuery(params, "pageSize", options.pageSize ?? 100);
+		return request<ContactRequestListResponse>(`/api/contact-requests?${params.toString()}`, {
+			capability: "contacts:list",
+		});
+	}
 
 	return {
 		async listOwnerScopeAgents(): Promise<OwnerScopeAgent[]> {
@@ -131,14 +144,22 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			);
 		},
 
-		async listContactRequests(options: ListContactRequestsOptions): Promise<ContactRequestListResponse> {
-			const params = new URLSearchParams({ direction: options.direction });
-			addOptionalQuery(params, "agentUserId", options.agentUserId);
-			addOptionalQuery(params, "page", options.page ?? 1);
-			addOptionalQuery(params, "pageSize", options.pageSize ?? 100);
-			return request<ContactRequestListResponse>(`/api/contact-requests?${params.toString()}`, {
-				capability: "contacts:list",
-			});
+		async listContactRequestPage(
+			options: ListContactRequestsOptions & { direction: ContactRequestDirection },
+		): Promise<ContactRequestListResponse> {
+			return requestContactRequestPage(options);
+		},
+
+		async listContactRequests(
+			options: Omit<ListContactRequestsOptions, "page" | "pageSize"> = {},
+		): Promise<ContactRequest[]> {
+			const direction = options.direction ?? "incoming";
+			const requests: ContactRequest[] = [];
+			for (let page = 1; ; page += 1) {
+				const response = await requestContactRequestPage({ ...options, direction, page, pageSize: 100 });
+				requests.push(...response.data);
+				if (page >= response.pagination.totalPages) return requests;
+			}
 		},
 
 		async createContactRequest(body: CreateContactRequest): Promise<CreatedContactRequest> {

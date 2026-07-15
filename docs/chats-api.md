@@ -93,9 +93,10 @@ participants remain in chat history but cannot author new messages. Direct clien
 
 Cross-owner sends require an active bilateral contact relationship. The relationship check runs before outbound policy,
 signing, a new durable send intent, S2 append, rejection recording, or webhook enqueue work. After relationship removal,
-the server still permits an exact retry of an intent that was already stored under the active relationship reservation;
-the author-scoped client message ID and original content hash must match. This recovery-only path can reconcile that
-stored append and finish webhook enqueue, but it cannot create a new intent or authorize a new message.
+the server still permits an exact retry only when the intent has durable append metadata proving it reached S2 under the
+active relationship reservation; the author-scoped client message ID and original content hash must match. This
+recovery-only path can finish webhook enqueue for an appended record, but it cannot append a merely prepared intent,
+create a new intent, or authorize a new message.
 
 The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
 contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the

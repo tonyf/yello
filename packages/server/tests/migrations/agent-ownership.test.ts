@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 const baselineFilename = "0000_initial.sql";
 const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
+const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -14,6 +15,10 @@ async function applyBaseline(pglite: PGlite) {
 
 async function applyContactRequestForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, contactRequestForwardMigrationFilename), "utf8"));
+}
+
+async function applyContactRelationshipForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, contactRelationshipForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -100,15 +105,19 @@ describe("database migrations", () => {
 		await pglite.close();
 	});
 
-	test("contains the baseline and contact-request forward migration with matching schema snapshots", () => {
+	test("contains the baseline and forward migrations with matching schema snapshots", () => {
 		const sqlFiles = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql"));
 		const snapshotFiles = readdirSync(join(migrationsDir, "meta")).filter((file) => file.endsWith("_snapshot.json"));
 		const journal = JSON.parse(readFileSync(join(migrationsDir, "meta/_journal.json"), "utf8")) as {
 			entries: Array<{ idx: number; tag: string }>;
 		};
 
-		expect(sqlFiles).toEqual([baselineFilename, contactRequestForwardMigrationFilename]);
-		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json"]);
+		expect(sqlFiles).toEqual([
+			baselineFilename,
+			contactRequestForwardMigrationFilename,
+			contactRelationshipForwardMigrationFilename,
+		]);
+		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json", "0002_snapshot.json"]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
 			{
@@ -116,6 +125,13 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0001_contact_request_forward_rename",
+				breakpoints: true,
+			},
+			{
+				idx: 2,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0002_contact_relationship_lifecycle",
 				breakpoints: true,
 			},
 		]);
@@ -157,6 +173,7 @@ describe("database migrations", () => {
 		`);
 
 		await applyContactRequestForwardMigration(pglite);
+		await applyContactRelationshipForwardMigration(pglite);
 
 		expect((await pglite.query(`SELECT to_regclass('public.friend_request') AS name`)).rows).toEqual([
 			{ name: null },
@@ -195,11 +212,31 @@ describe("database migrations", () => {
 				"contactRequest_active_pair_uidx",
 			]),
 		);
+		expect(
+			(
+				await pglite.query<{ table_name: string }>(
+					`SELECT table_name FROM information_schema.tables
+					 WHERE table_schema = 'public' AND table_name LIKE 'contact_relationship%'
+					 ORDER BY table_name`,
+				)
+			).rows,
+		).toEqual([{ table_name: "contact_relationship" }, { table_name: "contact_relationship_mutation" }]);
+		expect(
+			(
+				await pglite.query<{ column_name: string }>(
+					`SELECT column_name FROM information_schema.columns
+					 WHERE table_schema = 'public' AND table_name = 'contact_request'
+					   AND column_name IN ('removed_at', 'removed_by_user_id')
+					 ORDER BY column_name`,
+				)
+			).rows,
+		).toEqual([{ column_name: "removed_at" }, { column_name: "removed_by_user_id" }]);
 	});
 
 	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
 		await applyBaseline(pglite);
 		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(

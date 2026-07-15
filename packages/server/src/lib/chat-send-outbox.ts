@@ -60,8 +60,8 @@ export async function sendRecoverableChatMessage(input: {
  * Completes an exact durable send intent without creating a new one.
  *
  * This is the sole post-relationship-removal send path: the relationship gate
- * still rejects every new send, while an intent durably established under a
- * prior relationship reservation can finish append reconciliation and webhook
+ * still rejects every new send, while an intent with durable append metadata
+ * established under a prior relationship reservation can finish webhook
  * enqueue using its author-scoped idempotency key.
  */
 export async function recoverExistingChatMessage(input: {
@@ -73,6 +73,11 @@ export async function recoverExistingChatMessage(input: {
 	const intent = await findIntent(input);
 	if (!intent) return null;
 	assertSameContent(intent, input.originalContentHash);
+	// A prepared row proves only that policy evaluation reserved an idempotency
+	// key. After relationship removal it must not become authority to append a
+	// message that never reached S2. Appended/completed rows carry durable append
+	// metadata and may still finish webhook reconciliation safely.
+	if (intent.status === "prepared") return null;
 	return resumeRecoverableIntent(intent);
 }
 

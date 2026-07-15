@@ -437,6 +437,56 @@ describe("chats (integration)", () => {
 		).toEqual([]);
 	});
 
+	it("does not append a prepared intent after its external relationship is removed", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		currentUser = agentA.user;
+		failureInjection.appendBefore = 2;
+		const body = { content: "never append after removal", clientMessageId: "prepared-before-removal" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(503);
+		const [prepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(prepared?.status).toBe("prepared");
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+
+		const { removeAgentContact } = await relationshipServicePromise;
+		await expect(
+			removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: ownerA.user.id,
+			}),
+		).resolves.toMatchObject({ removed: true });
+
+		failureInjection.appendBefore = 0;
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(403);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+		const [stillPrepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.id, prepared?.id ?? "missing"));
+		expect(stillPrepared?.status).toBe("prepared");
+	});
+
 	it("replays completion after webhook enqueue committed without duplicating either side effect", async () => {
 		const { agentA, agentB, chat } = await setupChatPair();
 		const endpoint = await addEndpoint(agentB.user.id);

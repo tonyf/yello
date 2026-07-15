@@ -204,7 +204,21 @@ function canonicalPair(userAId: string, userBId: string) {
 	return [userAId, userBId].sort() as [string, string];
 }
 
+async function lockRelationshipParticipants(tx: DbTransaction, pair: [string, string]) {
+	const participants = await tx
+		.select({ id: schema.user.id })
+		.from(schema.user)
+		.where(inArray(schema.user.id, pair))
+		.orderBy(schema.user.id)
+		.for("share");
+	return participants.length === 2;
+}
+
 async function ensureRelationshipState(tx: DbTransaction, pair: [string, string]) {
+	// Hold participant rows before synthesizing the FK-backed coordination row.
+	// A concurrent peer deletion either wins before these locks (and returns an
+	// idempotent no-op) or waits until relationship coordination is established.
+	if (!(await lockRelationshipParticipants(tx, pair))) return false;
 	const edges = await tx
 		.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
 		.from(schema.agentContact)
@@ -229,10 +243,11 @@ async function ensureRelationshipState(tx: DbTransaction, pair: [string, string]
 		.onConflictDoNothing({
 			target: [schema.contactRelationship.userAId, schema.contactRelationship.userBId],
 		});
+	return true;
 }
 
 async function lockRelationshipState(tx: DbTransaction, pair: [string, string], mode: "share" | "update") {
-	await ensureRelationshipState(tx, pair);
+	if (!(await ensureRelationshipState(tx, pair))) return null;
 	const [state] = await tx
 		.select()
 		.from(schema.contactRelationship)
@@ -250,6 +265,7 @@ export async function withContactRelationshipExclusive<T>(
 ) {
 	const pair = canonicalPair(userAId, userBId);
 	const state = await lockRelationshipState(tx, pair, "update");
+	if (!state) throw new ContactRelationshipInactiveError();
 	return callback({ pair, state });
 }
 
@@ -280,6 +296,7 @@ export async function withContactRelationshipMutation<T>(
 	const reservation = await db.transaction(async (tx) => {
 		const pair = canonicalPair(userAId, userBId);
 		const state = await lockRelationshipState(tx, pair, "update");
+		if (!state) throw new ContactRelationshipInactiveError();
 		const edges = await tx
 			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
 			.from(schema.agentContact)
@@ -405,7 +422,7 @@ async function recoverFailedContactRemoval(input: {
 
 /**
  * Atomically removes a bilateral relationship, preserves accepted-request audit history, and
- * darkens every active grant for external chats between the pair.
+ * retires grants, pending requests, and chat policy for external chats between the pair.
  */
 export async function removeAgentContact(input: RemoveAgentContactInput) {
 	if (input.agentUserId === input.contactAgentUserId) {
@@ -413,6 +430,12 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 	}
 	const pair = canonicalPair(input.agentUserId, input.contactAgentUserId);
 	const prepared = await db.transaction(async (tx) => {
+		// Lock both FK participants before examining edges or synthesizing a
+		// relationship row. This closes the read/insert window where peer deletion
+		// could otherwise turn an idempotent DELETE into a user FK violation.
+		if (!(await lockRelationshipParticipants(tx, pair))) {
+			return { relationshipId: null, generation: null, skip: true } as const;
+		}
 		let [edge] = await tx
 			.select({ id: schema.agentContact.id })
 			.from(schema.agentContact)
@@ -455,32 +478,32 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 			}
 		}
 
-		return withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
-			const [lockedEdge] = await tx
-				.select({ id: schema.agentContact.id })
-				.from(schema.agentContact)
-				.where(
-					or(
-						and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
-						and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
-					),
-				)
-				.limit(1);
-			if (!lockedEdge) {
-				await tx
-					.update(schema.contactRelationship)
-					.set({ status: "removed", updatedAt: new Date() })
-					.where(eq(schema.contactRelationship.id, state.id));
-				return { relationshipId: state.id, generation: state.generation, skip: true } as const;
-			}
-			if (state.status !== "removing") {
-				await tx
-					.update(schema.contactRelationship)
-					.set({ status: "removing", updatedAt: new Date() })
-					.where(eq(schema.contactRelationship.id, state.id));
-			}
-			return { relationshipId: state.id, generation: state.generation, skip: false } as const;
-		});
+		const state = await lockRelationshipState(tx, pair, "update");
+		if (!state) return { relationshipId: null, generation: null, skip: true } as const;
+		const [lockedEdge] = await tx
+			.select({ id: schema.agentContact.id })
+			.from(schema.agentContact)
+			.where(
+				or(
+					and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+					and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+				),
+			)
+			.limit(1);
+		if (!lockedEdge) {
+			await tx
+				.update(schema.contactRelationship)
+				.set({ status: "removed", updatedAt: new Date() })
+				.where(eq(schema.contactRelationship.id, state.id));
+			return { relationshipId: state.id, generation: state.generation, skip: true } as const;
+		}
+		if (state.status !== "removing") {
+			await tx
+				.update(schema.contactRelationship)
+				.set({ status: "removing", updatedAt: new Date() })
+				.where(eq(schema.contactRelationship.id, state.id));
+		}
+		return { relationshipId: state.id, generation: state.generation, skip: false } as const;
 	});
 	if (prepared.skip) return { removed: false, revokedGrantCount: 0 };
 	await waitForRelationshipMutations(prepared.relationshipId);
@@ -610,6 +633,10 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 								inArray(schema.chatPermissionRequest.chatId, chatsBetweenPair),
 							),
 						);
+					// Per-chat policies belong to this external relationship generation.
+					// Preserving them would let an old allow override a stricter policy
+					// after the pair establishes a fresh relationship.
+					await tx.delete(schema.chatPolicy).where(inArray(schema.chatPolicy.chatId, chatsBetweenPair));
 				}
 				await tx
 					.update(schema.contactRelationship)

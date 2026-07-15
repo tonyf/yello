@@ -7,8 +7,10 @@ Mounted path: `/api` (routes are absolute: `/api/chats/:chatId/permissions`, `/a
 All routes require authentication. These routes implement **explicit, per-sender PII sharing permissions** (YELLO-58, variant 1). They let a sender's owner control, per PII category, whether outbound values are allowed, require per-value approval, or are forbidden — and let an agent request and wait for approval out of band.
 
 All permission mutations on cross-owner chats reserve an active bilateral relationship generation across every database and
-S2 control-event side effect. Reads and reveals remain available after contact removal. Relationship removal itself revokes
-and darkens every active grant between the pair in the same transaction that deletes the contact edges.
+S2 control-event side effect. Reads remain available after contact removal. Relationship removal itself revokes and darkens
+every active grant, terminally denies pending requests, and deletes both directions' per-chat policy rows for preserved chats
+between the pair in the same transaction that deletes the contact edges. A later relationship generation therefore starts
+from its new directional contact policies and built-in defaults rather than an old chat-level override.
 
 This is the human-in-the-loop counterpart to the silent outbound policy in [Chats API](./chats-api.md): instead of always silently redacting, a value can now be sent unredacted (`allow`), blocked pending approval (`ask`), or refused (`deny`).
 

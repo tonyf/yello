@@ -544,6 +544,42 @@ describe("contacts resource (integration)", () => {
 		).toEqual([]);
 	});
 
+	it("keeps removal idempotent when peer deletion wins before relationship synthesis", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		const { removeAgentContact } = await relationshipServicePromise;
+		let removal!: ReturnType<typeof removeAgentContact>;
+
+		await db.transaction(async (tx) => {
+			// Hold the peer exclusively so removal reaches its participant lock and
+			// cannot synthesize FK-backed coordination from a stale edge read.
+			await tx
+				.select({ id: schema.user.id })
+				.from(schema.user)
+				.where(eq(schema.user.id, agentB.user.id))
+				.for("update");
+			removal = removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: humanA.user.id,
+			});
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			await tx.delete(schema.user).where(eq(schema.user.id, agentB.user.id));
+		});
+
+		await expect(removal).resolves.toEqual({ removed: false, revokedGrantCount: 0 });
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+				),
+		).toEqual([]);
+	});
+
 	it("keeps a peer-deletion reservation durable until its external mutation finishes", async () => {
 		const { agentA, agentB, humanA } = await setupPair();
 		const { removeAgentContact, withContactRelationshipMutation } = await relationshipServicePromise;

@@ -248,6 +248,12 @@ describe("permission decision serialization", () => {
 			valueHash: crypto.randomUUID(),
 			grantedByUserId: ownerA.user.id,
 		});
+		await db.insert(schema.chatPolicy).values({
+			id: `removed-policy-${crypto.randomUUID()}`,
+			chatId: externalChatId,
+			senderUserId: agentA.user.id,
+			policy: '{"version":1,"pii":{"email":"allow"}}',
+		});
 		await removeAgentContact({
 			agentUserId: agentA.user.id,
 			contactAgentUserId: agentB.user.id,
@@ -263,6 +269,7 @@ describe("permission decision serialization", () => {
 				{ id: denyRequest.id, status: "denied" },
 			]),
 		);
+		expect(await db.select().from(schema.chatPolicy).where(eq(schema.chatPolicy.chatId, externalChatId))).toEqual([]);
 		// Seed an active row after removal so revoke reaches the relationship gate instead of the tombstone 404.
 		await db.update(schema.chatShareGrant).set({ revokedAt: null }).where(eq(schema.chatShareGrant.id, grantId));
 
@@ -317,6 +324,11 @@ describe("permission decision serialization", () => {
 			);
 		currentUser = ownerA.user;
 		expect((await decideExternal(approveRequest.id, "approve")).status).toBe(400);
+		const freshPermissions = await permissionsRouter.request(
+			`/chats/${externalChatId}/permissions?senderUserId=${agentA.user.id}`,
+		);
+		expect(freshPermissions.status).toBe(200);
+		expect(await freshPermissions.json()).toMatchObject({ policy: null, modes: { email: "redact" } });
 		expect(
 			await db
 				.select({ id: schema.chatShareGrant.id })

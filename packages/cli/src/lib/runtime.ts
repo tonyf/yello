@@ -83,13 +83,16 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 export async function requireDirectMutationRuntime(
 	options: DirectMutationRuntimeOptions = {},
 ): Promise<DirectMutationRuntime> {
+	if (options.preferHuman) {
+		const humanApi = createApiClient(SERVER_URL, { auth: "human" });
+		if (humanApi.humanSession) {
+			return { api: humanApi, mode: "human", runtime: await hydrateDirectHumanRuntime(humanApi) };
+		}
+	}
+
 	const defaultApi = createApiClient(SERVER_URL);
 	if (defaultApi.authSource === "env") {
 		return { api: createApiClient(SERVER_URL, { auth: "agent" }), mode: "agent" };
-	}
-
-	if (options.preferHuman && defaultApi.humanSession) {
-		return { api: defaultApi, mode: "human", runtime: await hydrateDirectHumanRuntime(defaultApi) };
 	}
 
 	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });

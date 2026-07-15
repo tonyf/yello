@@ -207,11 +207,11 @@ describe("direct mutation authentication", () => {
 		}
 	});
 
-	test("honors explicit human acting-agent selection when both credential types are stored", async () => {
+	test("honors explicit human acting-agent selection when env and stored agent credentials coexist", async () => {
 		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-human-"));
 		temporaryConfigDirs.push(configDir);
 		process.env.YELLO_CONFIG_DIR = configDir;
-		delete process.env.YELLO_API_KEY;
+		process.env.YELLO_API_KEY = "request-only-key";
 		writeFileSync(
 			join(configDir, "session.json"),
 			JSON.stringify({

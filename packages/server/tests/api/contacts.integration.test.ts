@@ -34,6 +34,7 @@ vi.mock("@/lib/auth", () => ({
 const appPromise = import("@/api/contacts").then((module) => module.default);
 const contactRequestsAppPromise = import("@/api/contact-requests").then((module) => module.default);
 const relationshipServicePromise = import("@/lib/contact-relationships");
+const presenceServicePromise = import("@/lib/presence");
 
 async function get(path: string) {
 	return (await appPromise).request(path);
@@ -170,13 +171,23 @@ describe("contacts resource (integration)", () => {
 		});
 
 		currentUser = humanA.user;
-		const results = await Promise.all([
-			remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
-			remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
-		]);
+		const authorizationInvalidations: string[] = [];
+		const stopListening = (await presenceServicePromise).addPresenceInvalidationListener((event) => {
+			if (event.authorizationChanged) authorizationInvalidations.push(event.userId);
+		});
+		let results: Response[];
+		try {
+			results = await Promise.all([
+				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+			]);
+		} finally {
+			stopListening();
+		}
 		expect(results.map((response) => response.status)).toEqual([200, 200]);
 		const bodies = await Promise.all(results.map((response) => response.json()));
 		expect(bodies.filter((body) => body.removed)).toHaveLength(1);
+		expect(authorizationInvalidations.sort()).toEqual([agentA.user.id, agentB.user.id].sort());
 
 		const edges = await db
 			.select()
@@ -533,9 +544,10 @@ describe("contacts resource (integration)", () => {
 		).toEqual([]);
 	});
 
-	it("finishes an in-flight removal as a no-op when the peer cascades during its reservation wait", async () => {
+	it("keeps a peer-deletion reservation durable until its external mutation finishes", async () => {
 		const { agentA, agentB, humanA } = await setupPair();
 		const { removeAgentContact, withContactRelationshipMutation } = await relationshipServicePromise;
+		const externalEffect = vi.fn();
 		let releaseMutation!: () => void;
 		const blockedMutation = new Promise<void>((resolve) => {
 			releaseMutation = resolve;
@@ -550,15 +562,28 @@ describe("contacts resource (integration)", () => {
 			async () => {
 				mutationStarted();
 				await blockedMutation;
+				externalEffect();
 			},
 			{ operation: "test.peer-cascade", operationRef: agentB.user.id },
 		);
 		await started;
+		const [reservation] = await db
+			.select({
+				id: schema.contactRelationshipMutation.id,
+				relationshipId: schema.contactRelationshipMutation.relationshipId,
+			})
+			.from(schema.contactRelationshipMutation)
+			.where(eq(schema.contactRelationshipMutation.operationRef, agentB.user.id));
+		expect(reservation).toBeDefined();
 
+		let removalFinished = false;
 		const removal = removeAgentContact({
 			agentUserId: agentA.user.id,
 			contactAgentUserId: agentB.user.id,
 			removedByUserId: humanA.user.id,
+		}).then((result) => {
+			removalFinished = true;
+			return result;
 		});
 		let removalWaiting = false;
 		for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -586,12 +611,26 @@ describe("contacts resource (integration)", () => {
 		expect(removalWaiting).toBe(true);
 
 		await db.delete(schema.user).where(eq(schema.user.id, agentB.user.id));
-		try {
-			await expect(removal).resolves.toEqual({ removed: false, revokedGrantCount: 0 });
-		} finally {
-			releaseMutation();
-			await mutation;
-		}
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationship)
+				.where(eq(schema.contactRelationship.id, reservation?.relationshipId ?? "missing")),
+		).toEqual([]);
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationshipMutation)
+				.where(eq(schema.contactRelationshipMutation.id, reservation?.id ?? "missing")),
+		).toHaveLength(1);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(removalFinished).toBe(false);
+		expect(externalEffect).not.toHaveBeenCalled();
+
+		releaseMutation();
+		await mutation;
+		await expect(removal).resolves.toEqual({ removed: false, revokedGrantCount: 0 });
+		expect(externalEffect).toHaveBeenCalledTimes(1);
 
 		expect(
 			await db
@@ -604,7 +643,12 @@ describe("contacts resource (integration)", () => {
 					),
 				),
 		).toEqual([]);
-		expect(await db.select().from(schema.contactRelationshipMutation)).toEqual([]);
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationshipMutation)
+				.where(eq(schema.contactRelationshipMutation.id, reservation?.id ?? "missing")),
+		).toEqual([]);
 	});
 
 	it("repairs a one-way edge drift by deleting the extant edge", async () => {

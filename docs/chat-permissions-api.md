@@ -121,7 +121,7 @@ Revoke a grant. Human callers must satisfy `canManageAgent(grant.agentUserId)`; 
 
 - `chat_policy` — per `(chatId, senderUserId)` directional policy JSON `{ pii: { <category>: mode }, topics?: [...] }`.
 - `chat_share_grant` — per-value grant, unique on active `(chatId, agentUserId, category, valueHash)` rows where `revokedAt IS NULL`; `agentUserId` records the disclosing side for ownership/revocation, `encryptedValue` stores the approved raw value encrypted at rest only once the tokenized message is durable, and `revokedAt` marks a permanent tombstone.
-- `chat_permission_request` — pending request, deduped on `(chatId, agentUserId, category, valueHash)`; stores masked `preview` + agent `context`, never raw PII.
+- `chat_permission_request` — request deduped on `(chatId, agentUserId, category, valueHash)`; stores masked `preview` + agent `context`, never raw PII. Removing an external contact transitions pending requests in chats between the pair to terminal `denied` decisions, preventing a later relationship generation from approving stale disclosure intent.
 
 Message signing covers the tokenized content, not the raw approved value. Revocation clears `encryptedValue`, so signatures over historical messages remain valid while the referenced value can no longer be revealed. Re-approval produces a different token because it creates a new grant id. If both sides approved the same normalized value, revoking one side's grant darkens only the tokens minted against that grant id; the counterpart's independently approved disclosure stays revealable.
 

@@ -4,6 +4,7 @@ import * as schema from "@/db/schema";
 import { formatAgentHandle } from "@/lib/agent-handles";
 import { agentOwnershipRowsShareOwner } from "@/lib/agent-ownership";
 import { parseContactPolicy } from "@/lib/contact-policy";
+import { invalidatePresenceAuthorization } from "@/lib/presence";
 
 const ownerUser = aliasedTable(schema.user, "contact_owner_user");
 const SERVER_PROCESS_BOOT_ID = crypto.randomUUID();
@@ -596,6 +597,19 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 						)
 						.returning({ id: schema.chatShareGrant.id });
 					revokedGrantCount = revoked.length;
+					await tx
+						.update(schema.chatPermissionRequest)
+						.set({
+							status: "denied",
+							decidedByUserId: input.removedByUserId,
+							decidedAt: now,
+						})
+						.where(
+							and(
+								eq(schema.chatPermissionRequest.status, "pending"),
+								inArray(schema.chatPermissionRequest.chatId, chatsBetweenPair),
+							),
+						);
 				}
 				await tx
 					.update(schema.contactRelationship)
@@ -606,6 +620,7 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 			});
 		});
 		if ("retry" in result) return removeAgentContact(input);
+		if (result.removed) await invalidatePresenceAuthorization(pair);
 		return result;
 	} catch (error) {
 		try {

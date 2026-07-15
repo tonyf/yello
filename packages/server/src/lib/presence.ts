@@ -111,6 +111,7 @@ type LocalPresenceEvent = {
 	revision?: number;
 	atMs: number;
 	source: "local" | "redis";
+	authorizationChanged?: boolean;
 };
 
 const DEFAULT_LEASE_TTL_SECONDS = 60;
@@ -604,6 +605,46 @@ export function addPresenceInvalidationListener(listener: (event: LocalPresenceE
 	return () => localPresenceTarget.removeEventListener("presence", wrapped);
 }
 
+/**
+ * Invalidates live presence subscriptions whose visibility may depend on one
+ * of these users. Local streams are notified synchronously; Redis fans the
+ * same authorization marker to other server replicas. Streams reauthorize
+ * before emitting their next snapshot, so a failed fanout cannot disclose a
+ * newly-hidden peer (the periodic reconciliation is a second safety net).
+ */
+export async function invalidatePresenceAuthorization(userIds: string[]) {
+	const uniqueUserIds = Array.from(new Set(userIds));
+	const atMs = Date.now();
+	for (const userId of uniqueUserIds) {
+		broadcastLocalPresenceInvalidation({
+			userId,
+			atMs,
+			source: "local",
+			authorizationChanged: true,
+		});
+	}
+
+	const commandClient = getRedisClient() as unknown as {
+		send?: (command: string, args: string[]) => Promise<unknown>;
+	};
+	if (typeof commandClient?.send !== "function") return;
+	try {
+		await Promise.all(
+			uniqueUserIds.map((userId) =>
+				commandClient.send?.("PUBLISH", [
+					PRESENCE_PUBSUB_CHANNEL,
+					JSON.stringify({ userId, atMs, authorizationChanged: true }),
+				]),
+			),
+		);
+	} catch (error) {
+		// Contact removal is authoritative in Postgres and must not fail because
+		// advisory Redis fanout is degraded. Each emitted SSE snapshot still
+		// reauthorizes, and periodic reconciliation closes idle stale streams.
+		logPresenceDegraded("authorization-invalidation", error);
+	}
+}
+
 export function incrementPresenceActiveStreams() {
 	metrics.activeStreams++;
 	logger.info("presence stream opened", { activeStreams: metrics.activeStreams });
@@ -797,7 +838,12 @@ function ensurePresenceFanout() {
 		if (typeof subscriberClient.subscribe !== "function") return;
 		void subscriberClient.subscribe(PRESENCE_PUBSUB_CHANNEL, (message) => {
 			try {
-				const parsed = JSON.parse(message) as { userId?: string; revision?: number; atMs?: number };
+				const parsed = JSON.parse(message) as {
+					userId?: string;
+					revision?: number;
+					atMs?: number;
+					authorizationChanged?: boolean;
+				};
 				if (!parsed.userId) return;
 				const nowMs = Date.now();
 				metrics.fanoutLagMs = typeof parsed.atMs === "number" ? Math.max(0, nowMs - parsed.atMs) : 0;
@@ -806,6 +852,7 @@ function ensurePresenceFanout() {
 					revision: parsed.revision,
 					atMs: parsed.atMs ?? nowMs,
 					source: "redis",
+					authorizationChanged: parsed.authorizationChanged === true,
 				});
 			} catch (error) {
 				logger.warn("presence fanout message ignored", serializeError(error));

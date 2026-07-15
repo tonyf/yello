@@ -211,6 +211,14 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 				chatId: parsed.chatId,
 				signal: c.req.raw.signal,
 				releaseStream,
+				reauthorize: async () =>
+					(
+						await authorizePresenceRequest(c, {
+							userIds: parsed.userIds,
+							chatId: parsed.chatId,
+							capability: "presence:read",
+						})
+					).ok,
 			});
 		} catch (error) {
 			releaseStream();
@@ -397,6 +405,7 @@ function createPresenceEventStream(input: {
 	chatId: string | null;
 	signal: AbortSignal;
 	releaseStream: () => void;
+	reauthorize: () => Promise<boolean>;
 }) {
 	const encoder = new TextEncoder();
 	const watched = new Set(input.userIds);
@@ -410,6 +419,8 @@ function createPresenceEventStream(input: {
 	let pendingSnapshotUserIds = new Set<string>();
 	const dirtyUserIds = new Set<string>();
 	let snapshotTask: Promise<void> | null = null;
+	let closeStream = () => {};
+	let authorizationRevision = 0;
 	let streamReleased = false;
 	const releaseStream = () => {
 		if (streamReleased) return;
@@ -428,31 +439,47 @@ function createPresenceEventStream(input: {
 				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 			};
 			const sendSnapshot = async (event: string, userIds: string[]) => {
-				let snapshot = await queryPresenceSnapshots({ userIds, chatId: input.chatId });
-				if (!snapshot.available && userIds.length < input.userIds.length) {
-					snapshot = {
-						...snapshot,
-						snapshots: input.userIds.map((userId) => ({
-							userId,
-							status: "unknown",
-							state: null,
-							kind: null,
-							...(input.chatId ? { chatStatus: "unknown" as const } : {}),
-						})),
-					};
-				} else if (lastAvailable === false && snapshot.available && userIds.length < input.userIds.length) {
-					// A partial invalidation detected recovery. Refresh the full subscription once so
-					// users marked unknown during the outage do not remain stale until reconciliation.
-					snapshot = await queryPresenceSnapshots({ userIds: input.userIds, chatId: input.chatId });
+				while (!stopped) {
+					const checkedRevision = authorizationRevision;
+					if (!(await input.reauthorize())) {
+						sendEvent("presence-revoked", {
+							userIds: input.userIds,
+							chatId: input.chatId,
+						});
+						closeStream();
+						return;
+					}
+					let snapshot = await queryPresenceSnapshots({ userIds, chatId: input.chatId });
+					if (!snapshot.available && userIds.length < input.userIds.length) {
+						snapshot = {
+							...snapshot,
+							snapshots: input.userIds.map((userId) => ({
+								userId,
+								status: "unknown",
+								state: null,
+								kind: null,
+								...(input.chatId ? { chatStatus: "unknown" as const } : {}),
+							})),
+						};
+					} else if (lastAvailable === false && snapshot.available && userIds.length < input.userIds.length) {
+						// A partial invalidation detected recovery. Refresh the full subscription once so
+						// users marked unknown during the outage do not remain stale until reconciliation.
+						snapshot = await queryPresenceSnapshots({ userIds: input.userIds, chatId: input.chatId });
+					}
+					// Contact removal dispatches this marker synchronously. If it landed
+					// during either async read, discard the snapshot and reauthorize it
+					// against the new relationship state before emitting any peer data.
+					if (checkedRevision !== authorizationRevision) continue;
+					if (lastAvailable !== null && lastAvailable !== snapshot.available) {
+						sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
+							available: snapshot.available,
+							asOf: snapshot.asOf,
+						});
+					}
+					lastAvailable = snapshot.available;
+					sendEvent(event, snapshot);
+					return;
 				}
-				if (lastAvailable !== null && lastAvailable !== snapshot.available) {
-					sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
-						available: snapshot.available,
-						asOf: snapshot.asOf,
-					});
-				}
-				lastAvailable = snapshot.available;
-				sendEvent(event, snapshot);
 			};
 			const queueSnapshot = (event: string, userIds: string[]) => {
 				if (stopped) return;
@@ -488,7 +515,7 @@ function createPresenceEventStream(input: {
 					}
 				});
 			};
-			const close = () => {
+			closeStream = () => {
 				if (stopped) return;
 				stopped = true;
 				cleanup?.();
@@ -502,6 +529,7 @@ function createPresenceEventStream(input: {
 
 			cleanup = addPresenceInvalidationListener((event) => {
 				if (!watched.has(event.userId)) return;
+				if (event.authorizationChanged) authorizationRevision += 1;
 				dirtyUserIds.add(event.userId);
 				if (invalidationBatch) return;
 				invalidationBatch = setTimeout(() => {
@@ -513,7 +541,7 @@ function createPresenceEventStream(input: {
 			});
 			keepalive = setInterval(() => write(": keepalive\n\n"), SSE_KEEPALIVE_MS);
 			reconcile = setInterval(() => queueSnapshot("presence-reconcile", input.userIds), SSE_RECONCILE_MS);
-			input.signal.addEventListener("abort", close, { once: true });
+			input.signal.addEventListener("abort", closeStream, { once: true });
 			queueSnapshot("presence-initial", input.userIds);
 		},
 		cancel() {

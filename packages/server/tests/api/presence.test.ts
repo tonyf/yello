@@ -96,10 +96,12 @@ vi.mock("@/lib/chats", () => ({
 
 const { presenceAuthenticatedRoutes, presenceLeaseRoutes } = await import("@/api/presence");
 const {
+	invalidatePresenceAuthorization,
 	setPresenceAdapterForTest,
 	signPresenceLeaseToken,
 	upsertPresenceSession,
 }: {
+	invalidatePresenceAuthorization: (userIds: string[]) => Promise<void>;
 	setPresenceAdapterForTest: (adapter: PresenceAdapter | null) => void;
 	signPresenceLeaseToken: (input: {
 		sessionId: string;
@@ -492,6 +494,44 @@ describe("presence routes", () => {
 
 		expect(delta).toContain('"userId":"human-1"');
 		expect(delta).not.toContain('"userId":"agent-2"');
+	});
+
+	test("closes a live SSE stream when contact removal revokes its only visibility", async () => {
+		pushDbResult(
+			[],
+			[{ agentUserId: "human-1", contactUserId: "agent-contact" }],
+			[],
+			[{ agentUserId: "human-1", contactUserId: "agent-contact" }],
+		);
+		const res = await authApp.request("/events?userIds=agent-contact");
+		const reader = res.body?.getReader();
+		if (!reader) throw new Error("Expected SSE response body");
+		await readUntil(reader, "event: presence-initial");
+
+		pushDbResult([], []);
+		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
+		const revoked = await readUntil(reader, "event: presence-revoked");
+		expect(revoked).toContain('"userIds":["agent-contact"]');
+		expect((await reader.read()).done).toBe(true);
+	});
+
+	test("keeps an invalidated SSE stream open when shared-chat visibility remains", async () => {
+		pushDbResult(
+			[],
+			[{ agentUserId: "human-1", contactUserId: "agent-contact" }],
+			[],
+			[{ agentUserId: "human-1", contactUserId: "agent-contact" }],
+		);
+		const res = await authApp.request("/events?userIds=agent-contact");
+		const reader = res.body?.getReader();
+		if (!reader) throw new Error("Expected SSE response body");
+		await readUntil(reader, "event: presence-initial");
+
+		pushDbResult([{ userAId: "human-1", userBId: "agent-contact" }]);
+		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
+		const refreshed = await readUntil(reader, "event: presence\n");
+		expect(refreshed).not.toContain("presence-revoked");
+		await reader.cancel();
 	});
 
 	test("rejects SSE subscriptions above the 100-user limit instead of truncating", async () => {

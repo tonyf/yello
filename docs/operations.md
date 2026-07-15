@@ -257,6 +257,8 @@ Removal blocks new reservations and waits for existing ones. Reservations never 
 remains fenced, and a crashed process can leave removal blocked indefinitely. Operators may clear a reservation only after
 proving its recorded server instance and process cannot resume and reconciling the named external operation. Clearing a
 reservation authorizes removal to return; a later external effect would violate the contact-removal invariant.
+Reservation rows intentionally survive deletion of their participant-bound relationship row, so a concurrent agent
+deletion cannot make a waiting removal return before the reserved callback finishes.
 
 ### Recovering a blocked contact removal
 
@@ -267,8 +269,8 @@ SELECT m.id, m.operation, m.operation_ref, m.generation, m.created_at,
        m.server_instance_id, m.process_id, m.process_boot_id, m.process_started_at,
        r.user_a_id, r.user_b_id, r.status
 FROM contact_relationship_mutation AS m
-JOIN contact_relationship AS r ON r.id = m.relationship_id
-WHERE r.status = 'removing'
+LEFT JOIN contact_relationship AS r ON r.id = m.relationship_id
+WHERE r.status = 'removing' OR r.id IS NULL
 ORDER BY m.created_at;
 ```
 
@@ -282,11 +284,11 @@ Only after those preconditions are satisfied, clear the specific reservation in 
 
 ```sql
 BEGIN;
-SELECT r.id, r.status, r.generation
-FROM contact_relationship AS r
-JOIN contact_relationship_mutation AS m ON m.relationship_id = r.id
+SELECT m.id, m.relationship_id, r.status, r.generation
+FROM contact_relationship_mutation AS m
+LEFT JOIN contact_relationship AS r ON r.id = m.relationship_id
 WHERE m.id = '<verified-reservation-id>'
-FOR UPDATE;
+FOR UPDATE OF m;
 DELETE FROM contact_relationship_mutation WHERE id = '<verified-reservation-id>';
 COMMIT;
 ```

@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
@@ -253,6 +253,16 @@ describe("permission decision serialization", () => {
 			contactAgentUserId: agentB.user.id,
 			removedByUserId: ownerA.user.id,
 		});
+		const terminalRequests = await db
+			.select({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status })
+			.from(schema.chatPermissionRequest)
+			.where(inArray(schema.chatPermissionRequest.id, [approveRequest.id, denyRequest.id]));
+		expect(terminalRequests).toEqual(
+			expect.arrayContaining([
+				{ id: approveRequest.id, status: "denied" },
+				{ id: denyRequest.id, status: "denied" },
+			]),
+		);
 		// Seed an active row after removal so revoke reaches the relationship gate instead of the tombstone 404.
 		await db.update(schema.chatShareGrant).set({ revokedAt: null }).where(eq(schema.chatShareGrant.id, grantId));
 
@@ -266,8 +276,8 @@ describe("permission decision serialization", () => {
 				})
 			).status,
 		).toBe(403);
-		expect((await decideExternal(approveRequest.id, "approve")).status).toBe(403);
-		expect((await decideExternal(denyRequest.id, "deny")).status).toBe(403);
+		expect((await decideExternal(approveRequest.id, "approve")).status).toBe(400);
+		expect((await decideExternal(denyRequest.id, "deny")).status).toBe(400);
 		expect(
 			(
 				await permissionsRouter.request(`/chats/${externalChatId}/permissions/grants/${grantId}`, {
@@ -287,23 +297,56 @@ describe("permission decision serialization", () => {
 			).status,
 		).toBe(403);
 		expect((await permissionsRouter.request(`/chats/${externalChatId}/permissions`)).status).toBe(200);
+
+		// Recontact starts a fresh relationship generation, but cannot make an old
+		// disclosure request pending or approvable again.
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await db
+			.update(schema.contactRelationship)
+			.set({
+				status: "active",
+				generation: sql`${schema.contactRelationship.generation} + 1`,
+				updatedAt: new Date(),
+			})
+			.where(
+				and(
+					inArray(schema.contactRelationship.userAId, [agentA.user.id, agentB.user.id]),
+					inArray(schema.contactRelationship.userBId, [agentA.user.id, agentB.user.id]),
+				),
+			);
+		currentUser = ownerA.user;
+		expect((await decideExternal(approveRequest.id, "approve")).status).toBe(400);
+		expect(
+			await db
+				.select({ id: schema.chatShareGrant.id })
+				.from(schema.chatShareGrant)
+				.where(
+					and(
+						eq(schema.chatShareGrant.chatId, externalChatId),
+						eq(schema.chatShareGrant.valueHash, approveRequest.valueHash),
+						isNull(schema.chatShareGrant.revokedAt),
+					),
+				),
+		).toEqual([]);
 	});
 });
 
 async function makePermissionRequest(chat: string, agent: string, contact: string, suffix: string) {
 	const id = `removed-request-${suffix}-${crypto.randomUUID()}`;
+	const valueHash = crypto.randomUUID();
 	await db.insert(schema.chatPermissionRequest).values({
 		id,
 		chatId: chat,
 		agentUserId: agent,
 		contactUserId: contact,
 		category: "email",
-		valueHash: crypto.randomUUID(),
+		valueHash,
 		preview: "a***@example.test",
 		status: "pending",
 		requestedByUserId: agent,
 	});
-	return { id };
+	return { id, valueHash };
 }
 
 async function decideExternal(requestId: string, decision: "approve" | "deny") {

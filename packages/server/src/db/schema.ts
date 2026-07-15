@@ -175,9 +175,10 @@ export const contactRelationshipMutation = pgTable(
 	"contact_relationship_mutation",
 	{
 		id: text("id").primaryKey(),
-		relationshipId: text("relationship_id")
-			.notNull()
-			.references(() => contactRelationship.id, { onDelete: "cascade" }),
+		// Intentionally not a foreign key: a participant deletion may cascade the
+		// relationship row, but an already-running external mutation must remain
+		// durably visible until its callback has finished and released this row.
+		relationshipId: text("relationship_id").notNull(),
 		generation: integer("generation").notNull(),
 		operation: text("operation").notNull(),
 		operationRef: text("operation_ref").notNull(),

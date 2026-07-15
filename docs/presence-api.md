@@ -30,6 +30,9 @@ context-free presence remains
 user-global.
 
 Visibility is authorized in batch: self, shared chat participants, accepted contacts, and owner/admin visibility within the owner account.
+Every SSE snapshot reauthorizes that visibility before emission. Contact removal invalidates affected streams locally and
+through Redis fanout; a stream authorized only by that contact edge emits `presence-revoked` and closes, while a stream
+that still has shared-chat or management authority remains open. Periodic reconciliation is a fallback for missed fanout.
 
 ## `POST /sessions`
 

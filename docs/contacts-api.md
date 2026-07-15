@@ -32,8 +32,10 @@ The response is `{ data, page: { cursor, hasMore } }`. `page.cursor` is null on 
 Removal is idempotent. It blocks new generation-bound mutation reservations, waits for current reservations, then in one
 transaction deletes both directional contact edges and transitions
 the current accepted request to `removed` with `removedAt` and `removedByUserId`, and revokes/darkens every active
-`chat_share_grant` in chats between the pair. It preserves chat history and all contact-request audit history. A later
-request and acceptance create a fresh relationship.
+`chat_share_grant` in chats between the pair. Pending `chat_permission_request` rows for those chats become terminal
+`denied` decisions by the remover; a later relationship generation cannot approve a disclosure request created under the
+removed relationship. It preserves chat history and all contact-request audit history. A later request and acceptance
+create a fresh relationship.
 
 Response: `{ "removed": true, "revokedGrantCount": 2 }`; a repeat returns `{ "removed": false,
 "revokedGrantCount": 0 }`. An unknown `contactAgentUserId` is the same idempotent no-op; it does not create a coordination
@@ -51,6 +53,10 @@ Reservations never expire automatically: elapsed time is not a correctness fence
 resume and emit a side effect after removal has returned. A failed final removal transaction locks and re-checks the
 generation plus current edges before restoring state, and retries transient recovery failures. A concurrent remover that
 observed the rolled-back generation retries removal instead of treating the restored active state as a completed delete.
+A mutation reservation intentionally has no foreign key to the participant-bound relationship row. If a participant is
+deleted while removal is waiting, the relationship may cascade but its reservation survives until the mutation callback
+finishes; removal continues waiting and then returns an idempotent no-op without recreating deleted users or relationship
+state.
 A crashed process can leave the relationship in `removing` indefinitely; an operator must prove that
 the originating process cannot resume before deleting the orphaned reservation. This intentionally sacrifices bounded
 removal availability to preserve the no-post-removal-side-effect guarantee.

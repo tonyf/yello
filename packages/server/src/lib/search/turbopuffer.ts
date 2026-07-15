@@ -1,7 +1,7 @@
 import type { Filter, Row } from "@turbopuffer/turbopuffer/resources";
 import { formatAgentHandle } from "@/lib/agent-handles";
 import { createEmbedding } from "@/lib/turbopuffer";
-import { AGENT_SEARCH_INDEX_NAME } from "./constants";
+import { AGENT_SEARCH_INDEX_NAME, AGENT_SEARCH_READ_INDEX_NAMES } from "./constants";
 import type { AgentSearchIndexRow, AgentSearchSourceRow } from "./types";
 
 export function buildAgentSearchText(
@@ -31,7 +31,7 @@ export function getAgentDirectoryIndexFilter(
 	}
 
 	const filters: Filter[] = [
-		["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
+		["indexName", "In", [...AGENT_SEARCH_READ_INDEX_NAMES]],
 		["Or", visibilityFilters],
 	];
 

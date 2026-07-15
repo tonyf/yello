@@ -282,7 +282,7 @@ describe("searchDirectoryAgents", () => {
 		const expectedFilter = [
 			"And",
 			[
-				["indexName", "Eq", "agent-directory"],
+				["indexName", "In", ["agent-directory", "public-agent"]],
 				[
 					"Or",
 					[

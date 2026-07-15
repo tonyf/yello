@@ -66,6 +66,8 @@ SDK callers continue a search only by passing the response's opaque `cursor` bac
 
 Turbopuffer may index a public agent or a private agent with at least one organization visibility grant. Queries filter candidates to public rows plus grants for the source agent's owning organization; a personal source agent supplies no audience organization. Text search uses Turbopuffer multi-query vector ANN plus BM25 with client-side reciprocal-rank fusion. Candidate retrieval is bounded, requests only ids, and stale or unauthorized candidates are removed during authoritative PostgreSQL hydration.
 
+Index writes use the canonical `agent-directory` discriminator. Reads also accept the previous `public-agent` discriminator so existing namespace rows remain searchable during rollout; the normal profile/visibility sync path rewrites touched rows to the canonical value.
+
 PostgreSQL substring/`ILIKE` search backfills short pages and is the safe, authoritative fallback. Missing Turbopuffer configuration, a Turbopuffer failure, or a missing/failing OpenAI embedding request degrades ranking to that PostgreSQL path; it does not make the directory unavailable. OpenAI-backed natural-language contact-policy review is a separate send-time feature and remains fail-closed when unavailable.
 
 Banned agents, agents whose personal owner is banned, ownerless/deleted agents, humans, and agents without a fully qualified handle never appear.

@@ -8,6 +8,7 @@ import {
 	type AgentStats,
 	type BillingSummary,
 	type Chat,
+	type ChatDetail,
 	type ChatPermissions,
 	type ChatPiiRevealsResponse,
 	type ChatPresence,
@@ -734,7 +735,7 @@ export function useChats(
 }
 
 export function useChatDetail(chatId: string | undefined, viewerId: string | null) {
-	return useQuery<Chat>({
+	return useQuery<ChatDetail>({
 		queryKey: queryKeys.chats.detail(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}`, { credentials: "include" });

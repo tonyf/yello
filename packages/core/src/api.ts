@@ -309,6 +309,12 @@ export type Chat = {
 	readCursors?: Record<string, number>;
 };
 
+export type ChatWriteEligibility =
+	| { allowed: true; scope: "internal" | "contacts"; reason: null }
+	| { allowed: false; scope: null; reason: "contact_inactive" };
+
+export type ChatDetail = Chat & { writeEligibility: ChatWriteEligibility };
+
 export type ChatPiiReveal = {
 	id: string;
 	category: string;
@@ -1465,8 +1471,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async getChatDetail(chatId: string): Promise<Chat> {
-			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`, { capability: "chats:read" });
+		async getChatDetail(chatId: string): Promise<ChatDetail> {
+			return request<ChatDetail>(`/api/chats/${encodeURIComponent(chatId)}`, { capability: "chats:read" });
 		},
 
 		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {

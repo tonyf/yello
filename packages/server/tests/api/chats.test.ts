@@ -196,6 +196,11 @@ const mockCanAccessChat = vi.fn(
 );
 const mockUsersAreContacts = vi.fn(async () => false);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => undefined);
+const mockGetChatWriteEligibility = vi.fn(async () => ({
+	allowed: true as const,
+	scope: "internal" as const,
+	reason: null,
+}));
 type MockActiveChatAgent = {
 	agentUserId: string;
 	role: string;
@@ -277,6 +282,7 @@ vi.mock("@/lib/chats", async (importOriginal) => {
 			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
 		getActiveChatAgent: (...args: unknown[]) => mockGetActiveChatAgent(...(args as [string])),
 		getAgentChatCommunicationScope: (...args: unknown[]) => mockGetAgentChatCommunicationScope(...(args as [])),
+		getChatWriteEligibility: (...args: unknown[]) => mockGetChatWriteEligibility(...(args as [])),
 		usersAreContacts: (...args: unknown[]) => mockUsersAreContacts(...(args as [])),
 	};
 });
@@ -425,6 +431,7 @@ const chatListResponse = {
 	userAOwnerHandle: null,
 	userBOwnerHandle: null,
 };
+const internalWriteEligibility = { allowed: true, scope: "internal", reason: null } as const;
 
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
@@ -553,6 +560,7 @@ beforeEach(() => {
 	mockUsersAreContacts.mockResolvedValue(false);
 	mockAssertChatMutationAllowed.mockResolvedValue("internal");
 	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
+	mockGetChatWriteEligibility.mockResolvedValue(internalWriteEligibility);
 });
 
 describe("GET /", () => {
@@ -658,7 +666,11 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
+		expect(await res.json()).toEqual({
+			...chatListResponse,
+			readCursors: {},
+			writeEligibility: internalWriteEligibility,
+		});
 	});
 
 	test("human managers can read chats for agents they manage", async () => {
@@ -668,7 +680,11 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
+		expect(await res.json()).toEqual({
+			...chatListResponse,
+			readCursors: {},
+			writeEligibility: internalWriteEligibility,
+		});
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
@@ -688,8 +704,27 @@ describe("GET /:chatId", () => {
 			userAOwnerHandle: "tony",
 			userBOwnerHandle: "acme",
 			readCursors: {},
+			writeEligibility: internalWriteEligibility,
 		});
 		expect(mockResolveAgentOwnersMap).toHaveBeenCalledWith(["agent-1", "agent-2"]);
+	});
+
+	test("reports inactive contact relationships as read-only", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockGetChatWriteEligibility.mockResolvedValueOnce({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
+		pushDbResult([chatRow], []);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			writeEligibility: { allowed: false, scope: null, reason: "contact_inactive" },
+		});
+		expect(mockGetChatWriteEligibility).toHaveBeenCalledWith(chatRow);
 	});
 });
 

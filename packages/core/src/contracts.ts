@@ -185,6 +185,12 @@ export type Chat = {
 	readCursors?: Record<string, number>;
 };
 
+export type ChatWriteEligibility =
+	| { allowed: true; scope: "internal" | "contacts"; reason: null }
+	| { allowed: false; scope: null; reason: "contact_inactive" };
+
+export type ChatDetail = Chat & { writeEligibility: ChatWriteEligibility };
+
 export type CreateChatRequest = { agentUserId?: string } & (
 	| { peerAgentUserId: string; peerAgentHandle?: never }
 	| { peerAgentUserId?: never; peerAgentHandle: string }

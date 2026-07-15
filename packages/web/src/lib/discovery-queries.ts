@@ -85,6 +85,7 @@ function invalidateRelationshipSurfaces(
 	void queryClient.invalidateQueries({ queryKey: ["discovery", "contacts"] });
 	void queryClient.invalidateQueries({ queryKey: ["contactRequests", "list"] });
 	void queryClient.invalidateQueries({ queryKey: ["chats", "list"] });
+	void queryClient.invalidateQueries({ queryKey: ["chats", "detail"] });
 }
 
 export function useCreateDiscoveryContactRequest(viewerId: string, sourceAgentUserId: string) {

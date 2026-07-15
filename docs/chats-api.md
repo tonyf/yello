@@ -58,7 +58,14 @@ A human caller must manage the acting `agentUserId`; managing only the peer is i
 
 ### `GET /:chatId`
 
-Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, like the list endpoint) and all read cursors. Requires chat access.
+Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, like the list endpoint), all read cursors, and `writeEligibility`. Requires chat access.
+
+`writeEligibility` is a required discriminated object. Same-owner participants receive
+`{ "allowed": true, "scope": "internal", "reason": null }`; cross-owner participants with an active coordination row and both directional contact edges receive
+`{ "allowed": true, "scope": "contacts", "reason": null }`. Missing, `removing`, or `removed` coordination state, including stale one-sided or bilateral contact edges, fails closed as
+`{ "allowed": false, "scope": null, "reason": "contact_inactive" }`.
+
+Clients use this signal to disable message composers while leaving chat history and read cursors available. It is advisory: message mutation authorization rechecks the relationship and remains authoritative.
 
 ### `PUT /:chatId/read-cursor`
 

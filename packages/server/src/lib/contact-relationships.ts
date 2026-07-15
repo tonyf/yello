@@ -240,6 +240,40 @@ async function lockRelationshipParticipants(tx: DbTransaction, pair: [string, st
 	return participants.length === 2;
 }
 
+/**
+ * Read-only, fail-closed relationship check for UI/API eligibility hints. The coordination row is
+ * authoritative: missing, removing, or removed rows are inactive even if stale bilateral edges remain.
+ * Active rows still require both directional edges so partially deleted relationships stay inactive.
+ */
+export async function isActiveContactRelationship(userAId: string, userBId: string) {
+	if (userAId === userBId) return false;
+	const pair = canonicalPair(userAId, userBId);
+	return db.transaction(async (tx) => {
+		const [state] = await tx
+			.select({ status: schema.contactRelationship.status })
+			.from(schema.contactRelationship)
+			.where(and(eq(schema.contactRelationship.userAId, pair[0]), eq(schema.contactRelationship.userBId, pair[1])))
+			.limit(1)
+			.for("share");
+		if (state?.status !== "active") return false;
+
+		const edges = await tx
+			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+			.from(schema.agentContact)
+			.where(
+				or(
+					and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+					and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+				),
+			)
+			.limit(2);
+		return (
+			edges.some((edge) => edge.agentUserId === pair[0] && edge.contactUserId === pair[1]) &&
+			edges.some((edge) => edge.agentUserId === pair[1] && edge.contactUserId === pair[0])
+		);
+		});
+}
+
 async function ensureRelationshipState(tx: DbTransaction, pair: [string, string]) {
 	// Hold participant rows before synthesizing the FK-backed coordination row.
 	// A concurrent peer deletion either wins before these locks (and returns an

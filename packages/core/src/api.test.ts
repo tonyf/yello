@@ -462,6 +462,25 @@ describe("chat creation contract", () => {
 });
 
 describe("chat read cursor contract", () => {
+	test("returns relationship-derived write eligibility with chat detail", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "agent-key";
+		const response = {
+			id: "chat-1",
+			userAId: "agent-1",
+			userBId: "agent-2",
+			createdAt: new Date().toISOString(),
+			writeEligibility: { allowed: false, scope: null, reason: "contact_inactive" } as const,
+		};
+		const captured = stubFetch(() => jsonResponse(response));
+
+		const client = createApiClient("http://server.test");
+		const detail = await client.getChatDetail("chat-1");
+
+		expect(capturedRequest(captured, 0).url).toBe("http://server.test/api/chats/chat-1");
+		expect(detail.writeEligibility).toEqual(response.writeEligibility);
+	});
+
 	test("serializes the managed participant selected as the reader", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "human-key";

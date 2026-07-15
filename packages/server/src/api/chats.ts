@@ -26,6 +26,7 @@ import {
 	getActiveChatAgent,
 	getAgentChatCommunicationScope,
 	getChatDetail,
+	getChatWriteEligibility,
 	isChatParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
@@ -670,7 +671,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
-		const [cursors, ownerMap] = await Promise.all([
+		const [cursors, ownerMap, writeEligibility] = await Promise.all([
 			db
 				.select({
 					userId: schema.chatReadCursor.userId,
@@ -679,6 +680,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.from(schema.chatReadCursor)
 				.where(eq(schema.chatReadCursor.chatId, chatId)),
 			resolveAgentOwnersMap([row.userAId, row.userBId]),
+			getChatWriteEligibility(row),
 		]);
 
 		const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
@@ -688,6 +690,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
 			userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
 			readCursors,
+			writeEligibility,
 		});
 	})
 

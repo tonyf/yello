@@ -45,6 +45,7 @@ import { canPublishChatPresence } from "@/components/chats/chat-presence-access"
 import { chatResponsiveVisibility, visibleSelectedChatId } from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
+import { type ChatComposerAvailability, getChatComposerAvailability } from "@/components/chats/chat-write-eligibility";
 import { NewChatDialog } from "@/components/chats/new-chat-dialog";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -468,7 +469,8 @@ function ChatDetailPanel({
 		selectedSenderUserId,
 	});
 	const currentUserId = permissions.senderUserId;
-	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
+	const composerAvailability = getChatComposerAvailability(chat, currentUserId);
+	const canWrite = composerAvailability.allowed;
 	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
 	const { data: presenceSnapshots } = usePresenceSnapshots(presenceUserIds, chat?.id, !!chat);
 	const presenceParticipants = useMemo(
@@ -544,6 +546,7 @@ function ChatDetailPanel({
 				currentUserId={currentUserId}
 				key={senderScopedChatRuntimeKey(chat.id, currentUserId)}
 				messages={messages}
+				writeBlockedReason={composerAvailability.reason}
 			/>
 			<ChatPermissionsDialog controller={permissions} />
 		</>
@@ -557,6 +560,7 @@ function S2ChatRuntimeSection({
 	controller,
 	currentUserId,
 	messages,
+	writeBlockedReason,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
@@ -564,6 +568,7 @@ function S2ChatRuntimeSection({
 	controller: ChatPermissionsController;
 	currentUserId: string | null;
 	messages: VerifiedChatMessage[];
+	writeBlockedReason: ChatComposerAvailability["reason"];
 }) {
 	const sendMessage = useSendChatMessage(chat.id);
 	const queryClient = useQueryClient();
@@ -744,6 +749,7 @@ function S2ChatRuntimeSection({
 				onSend={sendText}
 				permissionRequests={controller.permissions?.requests ?? []}
 				requiresSenderSelection={controller.candidates.length > 1 && !controller.senderUserId}
+				writeBlockedReason={writeBlockedReason}
 			/>
 		</ChatRevealsProvider>
 	);
@@ -763,6 +769,7 @@ function ChatThread({
 	onSend,
 	permissionRequests,
 	requiresSenderSelection,
+	writeBlockedReason,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
@@ -777,6 +784,7 @@ function ChatThread({
 	onSend: (content: string) => Promise<void>;
 	permissionRequests: ChatPermissionRequest[];
 	requiresSenderSelection: boolean;
+	writeBlockedReason: ChatComposerAvailability["reason"];
 }) {
 	const latestValidSeqNum = useMemo(() => {
 		for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -830,13 +838,15 @@ function ChatThread({
 															name={currentUserId ? getParticipant(chat, currentUserId).name : "You"}
 														/>
 													}
-													onRetry={() => onRetryPending(item.pending)}
+													onRetry={canWrite ? () => onRetryPending(item.pending) : undefined}
 													pending={item.pending}
 												/>
 											) : (
 												<ChatBlockedMessage
 													compact={!liveBlockedKeys.has(item.key)}
-													onResend={item.kind === "blocked" ? () => onResend(item.blocked) : undefined}
+													onResend={
+														canWrite && item.kind === "blocked" ? () => onResend(item.blocked) : undefined
+													}
 													onReview={onReview}
 													requests={permissionRequests}
 													view={toBlockedView(item.kind === "blocked" ? item.blocked : item.rejection)}
@@ -850,7 +860,7 @@ function ChatThread({
 					</MessageScrollerViewport>
 					<MessageScrollerButton />
 					<ChatReadCursor
-						canWrite={canWrite}
+						canMarkRead={!!currentUserId && isParticipant(chat, currentUserId)}
 						chatId={chat.id}
 						latestValidSeqNum={latestValidSeqNum}
 						readerUserId={currentUserId}
@@ -862,7 +872,11 @@ function ChatThread({
 					{canWrite && access ? (
 						<ChatComposerContent isSending={isSending} onSend={onSend} />
 					) : (
-						<ReadonlyComposerNotice canWrite={canWrite} requiresSenderSelection={requiresSenderSelection} />
+						<ReadonlyComposerNotice
+							canWrite={canWrite}
+							reason={writeBlockedReason}
+							requiresSenderSelection={requiresSenderSelection}
+						/>
 					)}
 				</div>
 			</div>
@@ -871,12 +885,12 @@ function ChatThread({
 }
 
 function ChatReadCursor({
-	canWrite,
+	canMarkRead,
 	chatId,
 	latestValidSeqNum,
 	readerUserId,
 }: {
-	canWrite: boolean;
+	canMarkRead: boolean;
 	chatId: string;
 	latestValidSeqNum: number | null;
 	readerUserId: string | null;
@@ -886,7 +900,7 @@ function ChatReadCursor({
 	const { mutate: updateReadCursor } = useUpdateChatReadCursor(chatId);
 
 	useEffect(() => {
-		if (canScrollToEnd || !canWrite || latestValidSeqNum === null || !readerUserId) return;
+		if (canScrollToEnd || !canMarkRead || latestValidSeqNum === null || !readerUserId) return;
 		if (!progressRef.current.begin(readerUserId, latestValidSeqNum)) return;
 		const requestedSeqNum = latestValidSeqNum;
 		updateReadCursor(
@@ -900,7 +914,7 @@ function ChatReadCursor({
 				},
 			},
 		);
-	}, [canScrollToEnd, canWrite, latestValidSeqNum, readerUserId, updateReadCursor]);
+	}, [canMarkRead, canScrollToEnd, latestValidSeqNum, readerUserId, updateReadCursor]);
 
 	return null;
 }
@@ -1089,9 +1103,11 @@ function ThreadEmptyState({ canWrite }: { canWrite: boolean }) {
 function ReadonlyComposerNotice({
 	canWrite,
 	requiresSenderSelection,
+	reason,
 }: {
 	canWrite: boolean;
 	requiresSenderSelection: boolean;
+	reason: ChatComposerAvailability["reason"];
 }) {
 	return (
 		<Alert>
@@ -1104,7 +1120,9 @@ function ReadonlyComposerNotice({
 					? "Select which managed agent is speaking before writing a message."
 					: canWrite
 						? "You can send a message once access is ready."
-						: "Only chat participants can send messages."}
+						: reason === "contact_inactive"
+							? "This contact is no longer active. Chat history remains available, but new messages are disabled."
+							: "Only chat participants can send messages."}
 			</AlertDescription>
 		</Alert>
 	);

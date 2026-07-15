@@ -51,11 +51,29 @@ export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITI
 type OwnedAgentOwner = { type: "user"; id: string } | { type: "organization"; id: string };
 
 export type OwnedAgentDeletionDependencies = {
+	beginDeletion: (owner: OwnedAgentOwner) => Promise<void>;
 	listOwnedAgentUserIds: (owner: OwnedAgentOwner) => Promise<string[]>;
 	deleteAgent: (agentUserId: string) => Promise<unknown>;
+	markDeletionReady: (owner: OwnedAgentOwner) => Promise<void>;
+	markDeletionFailed: (owner: OwnedAgentOwner, error: unknown) => Promise<void>;
 };
 
 const defaultOwnedAgentDeletionDependencies: OwnedAgentDeletionDependencies = {
+	beginDeletion: async (owner) => {
+		await db
+			.insert(schema.parentAgentDeletion)
+			.values({
+				id: `${owner.type}:${owner.id}`,
+				ownerType: owner.type,
+				ownerId: owner.id,
+				status: "draining",
+				lastError: null,
+			})
+			.onConflictDoUpdate({
+				target: [schema.parentAgentDeletion.ownerType, schema.parentAgentDeletion.ownerId],
+				set: { status: "draining", lastError: null, updatedAt: new Date() },
+			});
+	},
 	listOwnedAgentUserIds: async (owner) => {
 		const ownedAgents = await db
 			.select({ agentUserId: schema.agentOwnership.agentUserId })
@@ -72,6 +90,23 @@ const defaultOwnedAgentDeletionDependencies: OwnedAgentDeletionDependencies = {
 		return ownedAgents.map(({ agentUserId }) => agentUserId);
 	},
 	deleteAgent: deleteAgentAfterRelationshipMutations,
+	markDeletionReady: async (owner) => {
+		await db
+			.update(schema.parentAgentDeletion)
+			.set({ status: "ready", lastError: null, updatedAt: new Date() })
+			.where(
+				and(eq(schema.parentAgentDeletion.ownerType, owner.type), eq(schema.parentAgentDeletion.ownerId, owner.id)),
+			);
+	},
+	markDeletionFailed: async (owner, error) => {
+		const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+		await db
+			.update(schema.parentAgentDeletion)
+			.set({ status: "draining", lastError: message.slice(0, 2_000), updatedAt: new Date() })
+			.where(
+				and(eq(schema.parentAgentDeletion.ownerType, owner.type), eq(schema.parentAgentDeletion.ownerId, owner.id)),
+			);
+	},
 };
 
 /**
@@ -83,13 +118,20 @@ export async function deleteOwnedAgentsAfterRelationshipMutations(
 	owner: OwnedAgentOwner,
 	dependencies: OwnedAgentDeletionDependencies = defaultOwnedAgentDeletionDependencies,
 ) {
-	for (;;) {
-		const ownedAgentUserIds = await dependencies.listOwnedAgentUserIds(owner);
-		if (ownedAgentUserIds.length === 0) return;
+	await dependencies.beginDeletion(owner);
+	try {
+		for (;;) {
+			const ownedAgentUserIds = await dependencies.listOwnedAgentUserIds(owner);
+			if (ownedAgentUserIds.length === 0) break;
 
-		for (const agentUserId of ownedAgentUserIds) {
-			await dependencies.deleteAgent(agentUserId);
+			for (const agentUserId of ownedAgentUserIds) {
+				await dependencies.deleteAgent(agentUserId);
+			}
 		}
+		await dependencies.markDeletionReady(owner);
+	} catch (error) {
+		await dependencies.markDeletionFailed(owner, error);
+		throw error;
 	}
 }
 

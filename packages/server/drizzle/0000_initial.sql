@@ -495,6 +495,18 @@ CREATE TABLE "external_sync_job" (
 	CONSTRAINT "externalSyncJob_claim_check" CHECK (("external_sync_job"."status" = 'processing') = ("external_sync_job"."claim_token" IS NOT NULL AND "external_sync_job"."claimed_at" IS NOT NULL AND "external_sync_job"."claim_expires_at" IS NOT NULL))
 );
 --> statement-breakpoint
+CREATE TABLE "parent_agent_deletion" (
+	"id" text PRIMARY KEY NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_id" text NOT NULL,
+	"status" text DEFAULT 'draining' NOT NULL,
+	"last_error" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "parentAgentDeletion_owner_type_check" CHECK ("parent_agent_deletion"."owner_type" IN ('user', 'organization')),
+	CONSTRAINT "parentAgentDeletion_status_check" CHECK ("parent_agent_deletion"."status" IN ('draining', 'ready'))
+);
+--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent" ADD CONSTRAINT "agent_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent" ADD CONSTRAINT "agent_host_id_agent_host_id_fk" FOREIGN KEY ("host_id") REFERENCES "public"."agent_host"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -651,6 +663,7 @@ CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" USING
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "externalSyncJob_kind_subject_uidx" ON "external_sync_job" USING btree ("kind","subject_id");--> statement-breakpoint
 CREATE INDEX "externalSyncJob_due_idx" ON "external_sync_job" USING btree ("status","available_at","claim_expires_at");--> statement-breakpoint
+CREATE UNIQUE INDEX "parentAgentDeletion_owner_uidx" ON "parent_agent_deletion" USING btree ("owner_type","owner_id");--> statement-breakpoint
 -- Yello's managed-agent invariants and Agent Auth lifecycle bridge are intentionally
 -- custom baseline SQL and are covered by the PGlite migration suite rather than the
 -- Drizzle snapshot.
@@ -689,6 +702,48 @@ CREATE TRIGGER "yello_require_agent_role_for_ownership"
 BEFORE INSERT OR UPDATE ON "agent_ownership"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_require_agent_role_for_ownership"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_block_agent_ownership_during_parent_deletion"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF EXISTS (
+		SELECT 1
+		FROM "parent_agent_deletion" deletion
+		WHERE (NEW."owner_type" = 'user'
+				AND deletion."owner_type" = 'user'
+				AND deletion."owner_id" = NEW."owner_user_id")
+			OR (NEW."owner_type" = 'organization'
+				AND deletion."owner_type" = 'organization'
+				AND deletion."owner_id" = NEW."owner_org_id")
+	) THEN
+		RAISE EXCEPTION 'parent deletion is already draining owned agents' USING ERRCODE = '55000';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_block_agent_ownership_during_parent_deletion"
+BEFORE INSERT OR UPDATE OF "owner_type", "owner_user_id", "owner_org_id" ON "agent_ownership"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_block_agent_ownership_during_parent_deletion"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_clear_parent_agent_deletion"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	DELETE FROM "parent_agent_deletion"
+	WHERE "owner_type" = TG_ARGV[0] AND "owner_id" = OLD."id";
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_clear_user_agent_deletion"
+AFTER DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_clear_parent_agent_deletion"('user');--> statement-breakpoint
+CREATE TRIGGER "yello_clear_organization_agent_deletion"
+AFTER DELETE ON "organization"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_clear_parent_agent_deletion"('organization');--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_preserve_agent_org_manager"()
 RETURNS trigger
 LANGUAGE plpgsql

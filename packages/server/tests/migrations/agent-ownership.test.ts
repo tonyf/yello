@@ -9,6 +9,7 @@ const baselineFilename = "0000_initial.sql";
 const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
 const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
 const agentDeletionForwardMigrationFilename = "0003_agent_deletion_cleanup.sql";
+const parentDeletionForwardMigrationFilename = "0004_first_lenny_balinger.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -24,6 +25,10 @@ async function applyContactRelationshipForwardMigration(pglite: PGlite) {
 
 async function applyAgentDeletionForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, agentDeletionForwardMigrationFilename), "utf8"));
+}
+
+async function applyParentDeletionForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, parentDeletionForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -122,12 +127,14 @@ describe("database migrations", () => {
 			contactRequestForwardMigrationFilename,
 			contactRelationshipForwardMigrationFilename,
 			agentDeletionForwardMigrationFilename,
+			parentDeletionForwardMigrationFilename,
 		]);
 		expect(snapshotFiles).toEqual([
 			"0000_snapshot.json",
 			"0001_snapshot.json",
 			"0002_snapshot.json",
 			"0003_snapshot.json",
+			"0004_snapshot.json",
 		]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
@@ -150,6 +157,13 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0003_agent_deletion_cleanup",
+				breakpoints: true,
+			},
+			{
+				idx: 4,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0004_first_lenny_balinger",
 				breakpoints: true,
 			},
 		]);
@@ -277,6 +291,7 @@ describe("database migrations", () => {
 		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyAgentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyParentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(
@@ -639,6 +654,31 @@ describe("database migrations", () => {
 		]);
 		expect(claims.filter((claim) => claim.status === "fulfilled")).toHaveLength(1);
 		expect(claims.filter((claim) => claim.status === "rejected")).toHaveLength(1);
+	});
+
+	test("blocks new owned agents while durable parent deletion is draining", async () => {
+		await applyBaseline(pglite);
+		await insertOrganization(pglite, "deleting-org", "deleting-org");
+		await insertUser(pglite, "late-agent", "late-agent", "agent");
+		await pglite.query(
+			`INSERT INTO "parent_agent_deletion" ("id", "owner_type", "owner_id")
+			 VALUES ('organization:deleting-org', 'organization', 'deleting-org')`,
+		);
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+				 VALUES ('late-ownership', 'late-agent', 'organization', 'deleting-org')`,
+			),
+		).rejects.toThrow(/parent deletion is already draining/);
+
+		await pglite.query(`DELETE FROM "parent_agent_deletion" WHERE "id" = 'organization:deleting-org'`);
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+				 VALUES ('late-ownership', 'late-agent', 'organization', 'deleting-org')`,
+			),
+		).resolves.toBeDefined();
 	});
 
 	test("atomically deletes personal and organization-owned agents with their owner", async () => {

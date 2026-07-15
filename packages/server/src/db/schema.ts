@@ -77,6 +77,25 @@ export const externalSyncJob = pgTable(
 	],
 );
 
+/** Durable marker that makes parent-owned agent cleanup resumable across request failures. */
+export const parentAgentDeletion = pgTable(
+	"parent_agent_deletion",
+	{
+		id: text("id").primaryKey(),
+		ownerType: text("owner_type").$type<"user" | "organization">().notNull(),
+		ownerId: text("owner_id").notNull(),
+		status: text("status").$type<"draining" | "ready">().default("draining").notNull(),
+		lastError: text("last_error"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("parentAgentDeletion_owner_uidx").on(table.ownerType, table.ownerId),
+		check("parentAgentDeletion_owner_type_check", sql`${table.ownerType} IN ('user', 'organization')`),
+		check("parentAgentDeletion_status_check", sql`${table.status} IN ('draining', 'ready')`),
+	],
+);
+
 /**
  * Single source of truth for which personal user or organization owns an agent user.
  */

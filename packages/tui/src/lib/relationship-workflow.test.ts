@@ -98,6 +98,14 @@ describe("relationship workflow", () => {
 		]);
 	});
 
+	test("same-owner peers without handles remain chatable by user id", () => {
+		const source = agent();
+		const peer = agent({ userId: "agent-id-only", name: "Pending Profile", handle: null, username: null });
+		expect(sameOwnerChatPeers(source, [source, peer])).toEqual([
+			{ kind: "same_owner", userId: "agent-id-only", name: "Pending Profile", handle: "agent-id-only" },
+		]);
+	});
+
 	test("only available contacts become chat peers", () => {
 		const available = {
 			contactAgentUserId: "agent-2",

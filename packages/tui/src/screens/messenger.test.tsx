@@ -115,7 +115,8 @@ describe("MessengerScreen inventory refresh", () => {
 		await act(result.renderOnce);
 
 		const frame = result.captureCharFrame();
-		expect(frame).toContain("Launch Team Runtimes");
+		expect(frame).not.toContain("Launch Team Runtimes");
+		expect(frame).not.toContain("Stop Team Runtimes");
 		expect(frame).not.toContain("Stale");
 	});
 

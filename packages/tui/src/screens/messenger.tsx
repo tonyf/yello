@@ -53,6 +53,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const isAgentMode = !!auth.actingAsAgent;
 
 	const [agents, setAgents] = useState<OwnerScopeAgent[]>([]);
+	// Team runtime controls are an owner-management surface. Agent mode only exposes
+	// the authenticated identity, so it must not act on the hidden owner inventory.
+	const teamRuntimeAgents = isAgentMode ? [] : agents;
 	const [chats, setChats] = useState<Chat[]>([]);
 	const [selectedAgent, setSelectedAgent] = useState<OwnerScopeAgent | null>(null);
 	const actingSource = resolveActingSource({ actingAsAgent: auth.actingAsAgent, selectedAgent });
@@ -485,7 +488,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	function launchTeamRuntimes() {
-		for (const agent of agents) {
+		for (const agent of teamRuntimeAgents) {
 			launchAgentRuntime(agent);
 		}
 	}
@@ -550,7 +553,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						isActingAsAgent={isAgentMode}
 						hasActingSource={!!actingSource}
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
-						agentCount={agents.length}
+						agentCount={teamRuntimeAgents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
 						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>

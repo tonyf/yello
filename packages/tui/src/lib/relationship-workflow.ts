@@ -33,8 +33,8 @@ export function sameOwner(left: OwnerScopeAgent, right: OwnerScopeAgent): boolea
 
 export function sameOwnerChatPeers(source: OwnerScopeAgent, agents: OwnerScopeAgent[]): ChatPeer[] {
 	return agents.flatMap((agent) => {
-		if (agent.userId === source.userId || !agent.handle || !sameOwner(source, agent)) return [];
-		return [{ kind: "same_owner", userId: agent.userId, name: agent.name, handle: agent.handle } as const];
+		if (agent.userId === source.userId || !sameOwner(source, agent)) return [];
+		return [{ kind: "same_owner", userId: agent.userId, name: agent.name, handle: agent.handle ?? agent.userId } as const];
 	});
 }
 

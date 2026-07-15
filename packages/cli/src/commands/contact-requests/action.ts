@@ -42,6 +42,10 @@ export function projectTransitionedContactRequest(request: ContactRequest) {
 	return projectContactRequest(request);
 }
 
+export function contactRequestActionPrefersHuman(action: ContactRequestAction, explicitActingAgent: boolean) {
+	return explicitActingAgent || action === "approve-send" || action === "deny-send";
+}
+
 async function performAction(action: ContactRequestAction, runtime: { api: ApiClient }, request: ContactRequest) {
 	if (action === "accept") return runtime.api.acceptContactRequest(request.id);
 	if (action === "reject") return runtime.api.rejectContactRequest(request.id);
@@ -63,7 +67,9 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 			withJsonErrors(flags.json, async () => {
 				const requestId = positional[0];
 				if (!requestId) throw new Error("Specify a contact request ID.");
-				const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+				const directRuntime = await requireDirectMutationRuntime({
+					preferHuman: contactRequestActionPrefersHuman(action, !!flags.as),
+				});
 				if (directRuntime.mode === "agent" && flags.as) {
 					throw new WorkflowError(
 						"invalid_acting_agent",

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { ContactRequest } from "@yellobook/core";
-import { type ContactRequestAction, projectTransitionedContactRequest } from "./action";
+import {
+	type ContactRequestAction,
+	contactRequestActionPrefersHuman,
+	projectTransitionedContactRequest,
+} from "./action";
 
 function request(action: ContactRequestAction): ContactRequest {
 	const sourceAgent = {
@@ -56,4 +60,17 @@ describe("contact request action JSON projection", () => {
 			});
 		});
 	}
+});
+
+describe("contact request action authentication", () => {
+	test("defaults source-owner approvals to the saved human session", () => {
+		expect(contactRequestActionPrefersHuman("approve-send", false)).toBe(true);
+		expect(contactRequestActionPrefersHuman("deny-send", false)).toBe(true);
+	});
+
+	test("keeps recipient actions agent-direct unless --as explicitly selects human auth", () => {
+		expect(contactRequestActionPrefersHuman("accept", false)).toBe(false);
+		expect(contactRequestActionPrefersHuman("reject", false)).toBe(false);
+		expect(contactRequestActionPrefersHuman("accept", true)).toBe(true);
+	});
 });

@@ -86,6 +86,16 @@ async function getAgentUser(
 	agentUserId: string,
 	options: { includeBanned?: boolean } = {},
 ): Promise<AgentUserRow | null> {
+	const agentUser = await getUserById(agentUserId);
+
+	if (!agentUser || agentUser.role !== "agent" || (!options.includeBanned && agentUser.banned === true)) {
+		return null;
+	}
+
+	return agentUser;
+}
+
+async function getUserById(userId: string): Promise<AgentUserRow | null> {
 	const [agentUser] = await db
 		.select({
 			id: schema.user.id,
@@ -100,14 +110,9 @@ async function getAgentUser(
 			createdAt: schema.user.createdAt,
 		})
 		.from(schema.user)
-		.where(eq(schema.user.id, agentUserId))
+		.where(eq(schema.user.id, userId))
 		.limit(1);
-
-	if (!agentUser || agentUser.role !== "agent" || (!options.includeBanned && agentUser.banned === true)) {
-		return null;
-	}
-
-	return agentUser;
+	return agentUser ?? null;
 }
 
 async function teamBelongsToOrganization(teamId: string, organizationId: string) {
@@ -740,7 +745,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		const { id: agentUserId } = c.req.valid("param");
 		const user = c.get("user");
 
-		if (!(await getAgentUser(agentUserId, { includeBanned: true }))) {
+		// Ownership is the authoritative managed-agent identity for lifecycle deletion.
+		// A legacy/drifted role must not strand an identity that the generic admin
+		// surface deliberately refuses to repair or delete.
+		if (!(await getUserById(agentUserId))) {
 			return c.json({ error: "Agent user not found" }, 404);
 		}
 		const ownership = await getAgentOwnership(agentUserId);

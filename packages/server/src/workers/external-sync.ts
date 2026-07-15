@@ -1,7 +1,10 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
 import { dbPool } from "@/db";
+import { validateEnv } from "@/lib/env";
 import { reconcileExternalSyncJobs } from "@/lib/external-sync";
+
+validateEnv({ profile: "external-sync-worker" });
 
 if (process.env.SENTRY_DSN) {
 	Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV ?? "development" });

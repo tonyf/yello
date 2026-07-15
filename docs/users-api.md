@@ -136,7 +136,9 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. An unrelated manager
 cannot delete an agent outside their management scope. Owners may delete a banned agent without reactivating it or making
-it discoverable again. The response is
+it discoverable again. Lifecycle deletion classifies the target from its authoritative `agent_ownership` row, so a
+legacy role-drifted managed agent is still removable even though generic admin role repair and deletion remain blocked.
+The response is
 `{ "removed": true, "s2Cleanup": "scheduled" }`: Postgres deletion has committed and any affected S2 streams have
 durable desired-state cleanup work, but this does not claim atomic deletion across Postgres and S2.
 

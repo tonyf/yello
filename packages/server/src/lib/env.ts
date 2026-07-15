@@ -28,8 +28,9 @@ const SERVER_RECOMMENDED = [
 ] as const;
 
 const WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "SECRETS_ENCRYPTION_KEY"] as const;
+const EXTERNAL_SYNC_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "S2_BASIN", "S2_ACCESS_TOKEN"] as const;
 
-export type EnvValidationProfile = "server" | "webhook-worker";
+export type EnvValidationProfile = "server" | "webhook-worker" | "external-sync-worker";
 
 const VALIDATION_PROFILES = {
 	server: {
@@ -38,6 +39,10 @@ const VALIDATION_PROFILES = {
 	},
 	"webhook-worker": {
 		required: WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION,
+		recommended: [],
+	},
+	"external-sync-worker": {
+		required: EXTERNAL_SYNC_WORKER_REQUIRED_IN_PRODUCTION,
 		recommended: [],
 	},
 } as const satisfies Record<EnvValidationProfile, { required: readonly string[]; recommended: readonly string[] }>;

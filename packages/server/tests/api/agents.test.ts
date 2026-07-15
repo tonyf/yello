@@ -1583,6 +1583,38 @@ describe("DELETE /:id", () => {
 		expect(await res.json()).toEqual({ removed: true, s2Cleanup: "scheduled" });
 	});
 
+	test("ownership-backed role drift does not strand managed-agent deletion", async () => {
+		pushDbResult([
+			{
+				...agentUser,
+				id: "agent-u-1",
+				username: "bot-a",
+				agentAuthId: "auth-1",
+				isPublic: false,
+				banned: false,
+				image: null,
+				createdAt: new Date(),
+				role: "user",
+			},
+		]);
+		pushDbResult([
+			{
+				agentUserId: "agent-u-1",
+				ownerType: "organization",
+				ownerUserId: null,
+				ownerOrgId: "org-1",
+				teamId: null,
+				createdAt: new Date(),
+			},
+		]);
+		pushDbResult([]);
+
+		const res = await app.request("/agent-u-1", { method: "DELETE" });
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ removed: true, s2Cleanup: "scheduled" });
+	});
+
 	test("agent cannot remove agents", async () => {
 		setCurrentUser(agentUser);
 		pushDbResult([

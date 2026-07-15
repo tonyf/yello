@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { VerifiedChatMessage } from "@yellobook/core";
 import { cyan, dim } from "../../lib/format";
+import type { AuthenticatedRuntime } from "../../lib/runtime";
 import {
 	createHumanReadablePiiResolver,
 	readCursorForChatViewer,
 	readCursorUpdateForViewer,
+	resolveDirectChatViewerUserId,
 	resolveHumanReadableMessageContent,
 } from "./read";
 
@@ -57,6 +59,35 @@ describe("chats read PII reveal output", () => {
 });
 
 describe("chats read acting-agent cursor", () => {
+	const humanRuntime = { mode: "human", user: { id: "human-1" } } as AuthenticatedRuntime;
+	const agentRuntime = { mode: "agent", user: { id: "agent-1" } } as AuthenticatedRuntime;
+	const agents = [
+		{ userId: "agent-1", name: "One", canManage: true },
+		{ userId: "agent-2", name: "Two", canManage: true },
+		{ userId: "agent-3", name: "Other", canManage: true },
+	] as Awaited<ReturnType<AuthenticatedRuntime["api"]["listAgents"]>>;
+
+	test("resolves a managed participant for a human direct-chat read", () => {
+		expect(resolveDirectChatViewerUserId(humanRuntime, agents, { userAId: "agent-1", userBId: "agent-peer" })).toBe(
+			"agent-1",
+		);
+	});
+
+	test("requires --as when a human manages both direct-chat participants", () => {
+		expect(() =>
+			resolveDirectChatViewerUserId(humanRuntime, agents, { userAId: "agent-1", userBId: "agent-2" }),
+		).toThrow("More than one managed agent is available");
+		expect(
+			resolveDirectChatViewerUserId(humanRuntime, agents, { userAId: "agent-1", userBId: "agent-2" }, "agent-2"),
+		).toBe("agent-2");
+	});
+
+	test("keeps direct-chat reads self-scoped in agent mode", () => {
+		expect(resolveDirectChatViewerUserId(agentRuntime, [], { userAId: "agent-1", userBId: "agent-2" })).toBe(
+			"agent-1",
+		);
+	});
+
 	test("uses the managed acting agent cursor instead of the authenticated human", () => {
 		const chat = { readCursors: { "human-1": 2, "agent-1": 11 } };
 		expect(readCursorForChatViewer(chat, "agent-1")).toBe(11);

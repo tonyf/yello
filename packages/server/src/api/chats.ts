@@ -323,6 +323,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (senderUserId !== caller.id && !(await canManageAgent(caller.id, senderUserId))) {
 				return c.json({ error: "You can only send messages as agents you manage" }, 403);
 			}
+			if (!(await getActiveChatAgent(senderUserId))) {
+				return c.json({ error: "Sender agent not found or unavailable" }, 403);
+			}
 
 			const trimmedContent = content.trim();
 			if (!trimmedContent) {

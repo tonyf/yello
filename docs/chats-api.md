@@ -85,7 +85,8 @@ Access follows chat-read authorization. Runtime callers need `chats:read`. S2 to
 
 The only message write path. Body: `{ content, clientMessageId?, senderUserId? }`. `senderUserId` defaults to the
 authenticated caller. A human manager may select a participant agent it manages; agent callers are always forced to
-themselves. Direct client writes to S2 are not supported.
+themselves. The acting sender must still be an active, unbanned agent with valid ownership at send time; deactivated
+participants remain in chat history but cannot author new messages. Direct client writes to S2 are not supported.
 
 The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
 contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the

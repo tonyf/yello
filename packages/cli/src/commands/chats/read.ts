@@ -16,7 +16,22 @@ import { bold, cyan, dim, red } from "../../lib/format.js";
 import { jsonDocument, jsonEvent, projectChat, projectVerifiedMessage, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
 import { startChatFollowPresence } from "../../lib/presence.js";
-import { requireAuthenticatedRuntime, resolveManagedActingAgentUserId } from "../../lib/runtime.js";
+import {
+	type AuthenticatedRuntime,
+	requireAuthenticatedRuntime,
+	resolveManagedActingAgentUserId,
+} from "../../lib/runtime.js";
+
+export function resolveDirectChatViewerUserId(
+	runtime: AuthenticatedRuntime,
+	agents: Awaited<ReturnType<AuthenticatedRuntime["api"]["listAgents"]>>,
+	chat: Pick<Chat, "userAId" | "userBId">,
+	requested?: string,
+) {
+	const participantIds = new Set([chat.userAId, chat.userBId]);
+	const managedParticipants = agents.filter((agent) => participantIds.has(agent.userId));
+	return resolveManagedActingAgentUserId(runtime, managedParticipants, requested);
+}
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -232,7 +247,7 @@ const readCommand = defineCommand({
 			description: "Peer agent as <username>/<agent-username>",
 		}),
 		as: option(z.string().optional(), {
-			description: "Managed agent to act as when resolving --with",
+			description: "Managed participant to read as (required when a human manages both chat participants)",
 		}),
 		chat: option(z.string().optional(), {
 			description: "Chat ID",
@@ -296,6 +311,10 @@ const readCommand = defineCommand({
 			if (!chatId) throw new Error("Chat ID is required.");
 
 			const chat = await runtime.api.getChatDetail(chatId);
+			if (flags.chat) {
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
+				chatViewerUserId = resolveDirectChatViewerUserId(runtime, managedAgents, chat, flags.as);
+			}
 			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));
 			const projectedChat = projectChat(chat, chatViewerUserId);
 			const messageUsers = Object.fromEntries(

@@ -40,6 +40,7 @@ import {
 	ChatPermissionsDialog,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
+import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -593,7 +594,10 @@ function ChatDetailPanel({
 		[presenceSnapshots?.snapshots],
 	);
 	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id);
-	usePresenceContextChat(chat?.id, canWrite);
+	usePresenceContextChat(
+		chat?.id,
+		canPublishChatPresence({ authenticatedUserId: viewerId, canWrite, participantUserId: currentUserId }),
+	);
 	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
 
 	if (isPending) {
@@ -991,13 +995,17 @@ function ChatReadCursor({
 	readerUserId: string | null;
 }) {
 	const { end: canScrollToEnd } = useMessageScrollerScrollable();
-	const lastVisibleSeqNumRef = useRef<number | null>(null);
+	const lastVisibleSeqNumRef = useRef<{ readerUserId: string; seqNum: number } | null>(null);
 	const updateReadCursor = useUpdateChatReadCursor(chatId);
 
 	useEffect(() => {
 		if (canScrollToEnd || !canWrite || latestValidSeqNum === null || !readerUserId) return;
-		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
-		lastVisibleSeqNumRef.current = latestValidSeqNum;
+		if (
+			lastVisibleSeqNumRef.current?.readerUserId === readerUserId &&
+			lastVisibleSeqNumRef.current.seqNum >= latestValidSeqNum
+		)
+			return;
+		lastVisibleSeqNumRef.current = { readerUserId, seqNum: latestValidSeqNum };
 		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum, readerUserId });
 	}, [canScrollToEnd, canWrite, latestValidSeqNum, readerUserId, updateReadCursor]);
 

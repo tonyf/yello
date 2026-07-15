@@ -204,7 +204,11 @@ type MockActiveChatAgent = {
 	ownerOrgId: string | null;
 };
 const activeChatAgents = new Map<string, MockActiveChatAgent>();
-const mockGetActiveChatAgent = vi.fn(async (agentUserId: string) => activeChatAgents.get(agentUserId) ?? null);
+const mockGetActiveChatAgent = vi.fn(async (agentUserId: string) => {
+	const agent = activeChatAgents.get(agentUserId);
+	if (!agent || agent.role !== "agent" || agent.banned) return null;
+	return agent;
+});
 function setMockAgentOwnerOrg(agentUserId: string, ownerOrgId: string) {
 	const agent = activeChatAgents.get(agentUserId);
 	if (!agent) throw new Error(`Missing mock active agent ${agentUserId}`);
@@ -911,6 +915,7 @@ describe("POST /:chatId/messages", () => {
 
 		expect(res.status).toBe(201);
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(mockGetActiveChatAgent).toHaveBeenCalledWith("agent-1");
 		expect(mockSignChatMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: "chat-1",
@@ -921,6 +926,27 @@ describe("POST /:chatId/messages", () => {
 		expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ targetAgentUserId: "agent-2" }),
 		);
+	});
+
+	test("rejects a banned managed sender before starting durable send work", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		const sender = activeChatAgents.get("agent-1");
+		if (!sender) throw new Error("missing sender fixture");
+		sender.banned = true;
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello from a deactivated sender",
+			senderUserId: "agent-1",
+		});
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Sender agent not found or unavailable" });
+		expect(mockGetActiveChatAgent).toHaveBeenCalledWith("agent-1");
+		expect(mockSendRecoverableChatMessage).not.toHaveBeenCalled();
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+		expect(mockEnqueueWebhookDeliveriesForMessage).not.toHaveBeenCalled();
 	});
 
 	test("rejects a managed sender the human does not manage", async () => {

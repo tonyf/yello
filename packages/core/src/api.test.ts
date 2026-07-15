@@ -528,6 +528,22 @@ describe("discovery and contact client contract", () => {
 		expect(JSON.parse(calls[11]?.body ?? "null")).toEqual({ peerAgentUserId: "agent-2" });
 	});
 
+	test("uses the authenticated self alias when contact removal has no local agent id", async () => {
+		const calls: string[] = [];
+		const client = createSharedApiClient({
+			request: async <T>(path: string) => {
+				calls.push(path);
+				return { removed: true, revokedGrantCount: 0 } as T;
+			},
+		});
+
+		await expect(client.removeContact({ contactAgentUserId: "agent-2" })).resolves.toEqual({
+			removed: true,
+			revokedGrantCount: 0,
+		});
+		expect(calls).toEqual(["/api/agents/me/contacts/agent-2"]);
+	});
+
 	test("serializes every discovery, contact, request, and chat method", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "agent-key";

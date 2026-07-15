@@ -61,6 +61,7 @@ function runtime(mode: "human" | "agent", methods: Record<string, unknown> = {})
 
 function contact(userId = "peer-1", handle = "peer/scout"): Contact {
 	return {
+		contactId: `contact-${userId}`,
 		contactAgentUserId: userId,
 		available: true,
 		peer: {

@@ -114,6 +114,7 @@ describe("json contract helpers", () => {
 
 	test("projects accepted and removed contacts without leaking unusable peer data", () => {
 		const accepted: Contact = {
+			contactId: "contact-2",
 			contactAgentUserId: "agent-user-2",
 			available: true,
 			peer: {

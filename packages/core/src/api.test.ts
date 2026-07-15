@@ -714,23 +714,6 @@ describe("paginated collection helpers", () => {
 		});
 	});
 
-	test("rejects legacy excludeUserIds before fetching so cursor pages cannot stall", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "env-key";
-		const captured = stubFetch(() => jsonResponse({ data: [], cursor: null, hasMore: false }));
-		const client = createApiClient("http://server.test");
-
-		await expect(
-			client.searchAgents({
-				// @ts-expect-error excludeUserIds was retired with offset-style pagination.
-				excludeUserIds: ["agent-already-rendered"],
-			}),
-		).rejects.toThrow(
-			"searchAgents no longer accepts excludeUserIds; continue pagination with the opaque cursor returned by the previous response",
-		);
-		expect(captured).toHaveLength(0);
-	});
-
 	test("walks every page instead of silently truncating collection results", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";

@@ -113,9 +113,10 @@ export function NewChatOverlay({
 			setError(null);
 			try {
 				const result = await api.createChat(buildCreateChatRequest({ mode, source, peer, humanUserId }));
-				onCreated(result, result.created ? "Chat created" : "Opened existing chat");
+				const chat = await api.getChatDetail(result.id);
+				onCreated(chat, result.created ? "Chat created" : "Opened existing chat");
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Failed to create chat");
+				setError(err instanceof Error ? err.message : "Failed to open chat");
 				setCreating(false);
 			}
 		},

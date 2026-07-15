@@ -42,8 +42,19 @@ describe("readCursorForViewer", () => {
 	});
 
 	test("falls back to lastReadSeqNum (chat list shape)", () => {
-		expect(readCursorForViewer({ lastReadSeqNum: 7 }, "user-1")).toBe(7);
-		expect(readCursorForViewer({ readCursors: { "user-2": 9 }, lastReadSeqNum: 7 }, "user-1")).toBe(7);
+		expect(readCursorForViewer({ lastReadSeqNum: 7 }, "user-1", "user-1")).toBe(7);
+		expect(readCursorForViewer({ readCursors: { "user-2": 9 }, lastReadSeqNum: 7 }, "user-1", "user-1")).toBe(7);
+	});
+
+	test("does not use a list cursor belonging to a different authenticated caller", () => {
+		expect(readCursorForViewer({ lastReadSeqNum: 7 }, "managed-agent", "human-owner")).toBeNull();
+		expect(
+			readCursorForViewer(
+				{ readCursors: { "managed-agent": 4 }, lastReadSeqNum: 7 },
+				"managed-agent",
+				"human-owner",
+			),
+		).toBe(4);
 	});
 
 	test("does not reuse the authenticated human cursor for a managed viewer", () => {

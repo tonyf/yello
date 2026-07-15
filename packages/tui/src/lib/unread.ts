@@ -22,7 +22,8 @@ export function computeUnread(
 /**
  * Extracts the viewer's read cursor from either chat response shape:
  * chat detail carries a `readCursors` map (userId -> lastReadSeqNum), the chat list
- * carries the caller's own `lastReadSeqNum`.
+ * carries the authenticated caller's own `lastReadSeqNum`. The list cursor must not
+ * be reused when an owner is viewing a managed agent's inbox.
  */
 export function readCursorForViewer(
 	chat: { readCursors?: Record<string, number>; lastReadSeqNum?: number | null },

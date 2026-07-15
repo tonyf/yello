@@ -7,7 +7,7 @@ import {
 	startPrivacyFilterDaemon,
 	stopPrivacyFilterDaemon,
 } from "@yellobook/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
@@ -68,6 +68,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [relationshipRevision, setRelationshipRevision] = useState(0);
 	const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
 	const [workflowError, setWorkflowError] = useState<string | null>(null);
+	const dataGenerationRef = useRef(0);
+
+	useEffect(
+		() => () => {
+			dataGenerationRef.current += 1;
+		},
+		[],
+	);
 
 	// The privacy filter daemon is shared and externally managed (yello privacy-filter
 	// start/stop can race this TUI), so its state is polled, not tracked.
@@ -130,21 +138,31 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, []);
 
 	const refreshData = useCallback(() => {
+		const generation = ++dataGenerationRef.current;
+		const isCurrent = () => dataGenerationRef.current === generation;
 		setWorkflowError(null);
 		if (isAgentMode && auth.actingAsAgent) {
 			api.listChats()
-				.then(setChats)
+				.then((result) => {
+					if (isCurrent()) setChats(result);
+				})
 				.catch((error: unknown) => {
+					if (!isCurrent()) return;
 					setWorkflowError(error instanceof Error ? error.message : "Failed to load chats");
 				});
 			api.listOwnerScopeAgents()
-				.then(setAgents)
+				.then((result) => {
+					if (isCurrent()) setAgents(result);
+				})
 				.catch((error: unknown) => {
+					if (!isCurrent()) return;
 					setWorkflowError(error instanceof Error ? error.message : "Failed to load owner agents");
 				});
 		} else {
-			api.listOwnerScopeAgents()
-				.then(async (result) => {
+			void (async () => {
+				try {
+					const result = await api.listOwnerScopeAgents();
+					if (!isCurrent()) return;
 					const manageable = result.filter((agent) => agent.canManage);
 					setAgents(manageable);
 					const source =
@@ -153,14 +171,16 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 							: (manageable[0] ?? null);
 					setSelectedAgent(source);
 					const listedChats = await api.listChats();
-					return source
+					const hydratedChats = source
 						? hydrateReadCursorsForViewer(listedChats, source.userId, (chatId) => api.getChatDetail(chatId))
 						: listedChats;
-				})
-				.then(setChats)
-				.catch((error: unknown) => {
+					const resolvedChats = await hydratedChats;
+					if (isCurrent()) setChats(resolvedChats);
+				} catch (error) {
+					if (!isCurrent()) return;
 					setWorkflowError(error instanceof Error ? error.message : "Failed to load owned agents");
-				});
+				}
+			})();
 		}
 	}, [auth.actingAsAgent, api, isAgentMode, selectedAgent]);
 
@@ -187,6 +207,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, [isAgentMode, chats, selectedAgent]);
 
 	function returnToSelf() {
+		dataGenerationRef.current += 1;
 		api.restoreUserToken();
 		auth.setActingAsAgent(null);
 		api.getSession()
@@ -194,7 +215,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				if (session) auth.setSession(session);
 			})
 			.catch(() => {});
-		refreshData();
 	}
 
 	useKeyboard((key) => {
@@ -455,12 +475,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	function handleAgentBecame() {
+		dataGenerationRef.current += 1;
 		setOverlay(null);
 		setSelectedAgent(null);
 		setSelectedChat(null);
 		setAgents([]);
 		setChats([]);
-		refreshData();
 	}
 
 	function handleChatCreated(chat: Chat, notice: string) {

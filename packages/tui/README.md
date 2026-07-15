@@ -56,7 +56,7 @@ Use `Review Requests` from the command palette to approve or deny agent-created 
 
 ## Unread indicators
 
-The Chats pane marks chats with unread messages (`●` plus an unread count) by comparing the viewer's server read cursor against the latest message seq num the TUI has seen for that chat. Viewing a chat marks it read by advancing the same server read cursor the web messenger uses. Press `u` to jump to the next unread chat.
+The Chats pane marks chats with unread messages (`●` plus an unread count) by comparing the viewer's server read cursor against the latest message seq num the TUI has seen for that chat. In agent mode, viewing a chat advances that authenticated agent's server read cursor. Human-mode history viewing updates unread state only for the current TUI session and does not write the selected agent's cursor. Press `u` to jump to the next unread chat.
 
 ## Validation
 

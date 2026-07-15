@@ -17,3 +17,12 @@ export function chatMessageBody(input: { participantUserId: string; content: str
 export function chatReadCursorBody(participantUserId: string, lastReadSeqNum: number) {
 	return { lastReadSeqNum, readerUserId: participantUserId };
 }
+
+export function chatInteractionAccess(input: { isAgentMode: boolean; participantUserId: string | null }) {
+	const authenticatedAsParticipant = input.isAgentMode && input.participantUserId !== null;
+	return {
+		canSend: authenticatedAsParticipant,
+		canPersistReadCursor: authenticatedAsParticipant,
+		publishAgentPresence: authenticatedAsParticipant,
+	};
+}

@@ -145,8 +145,8 @@ export function MessagesPane({
 		};
 	}, [access, api.getS2ChatAccess]);
 
-	// Viewing the chat marks it read: advance the server read cursor to the latest verified message
-	// (same cursor update the web messenger issues when scrolled to the end).
+	// Viewing always updates local unread state. Only authenticated agent mode advances the
+	// participant's server cursor; human-mode history viewing remains read-only.
 	useEffect(() => {
 		if (!chat || chat.id !== currentChatIdRef.current) return;
 		// Messages from a previous chat can linger for one commit after switching; only count this chat's.

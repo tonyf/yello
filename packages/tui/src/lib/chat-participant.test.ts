@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { chatMessageBody, chatReadCursorBody, resolveChatParticipantUserId } from "./chat-participant";
+import {
+	chatInteractionAccess,
+	chatMessageBody,
+	chatReadCursorBody,
+	resolveChatParticipantUserId,
+} from "./chat-participant";
 
 describe("managed chat participant identity", () => {
 	test("uses the selected managed agent instead of the authenticated human", () => {
@@ -25,5 +30,26 @@ describe("managed chat participant identity", () => {
 			{ content: "hello", clientMessageId: "message-1", senderUserId: "agent-1" },
 		);
 		expect(chatReadCursorBody("agent-1", 12)).toEqual({ lastReadSeqNum: 12, readerUserId: "agent-1" });
+	});
+
+	test("keeps a selected managed-agent inbox read-only in human mode", () => {
+		expect(chatInteractionAccess({ isAgentMode: false, participantUserId: "agent-1" })).toEqual({
+			canSend: false,
+			canPersistReadCursor: false,
+			publishAgentPresence: false,
+		});
+	});
+
+	test("enables chat writes only after authenticating as the participant agent", () => {
+		expect(chatInteractionAccess({ isAgentMode: true, participantUserId: "agent-1" })).toEqual({
+			canSend: true,
+			canPersistReadCursor: true,
+			publishAgentPresence: true,
+		});
+		expect(chatInteractionAccess({ isAgentMode: true, participantUserId: null })).toEqual({
+			canSend: false,
+			canPersistReadCursor: false,
+			publishAgentPresence: false,
+		});
 	});
 });

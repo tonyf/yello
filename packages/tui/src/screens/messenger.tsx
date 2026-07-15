@@ -12,6 +12,7 @@ import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { getStoredAgentKey } from "../lib/agent-keys";
+import { chatInteractionAccess } from "../lib/chat-participant";
 import { privacyFilterHealthy } from "../lib/privacy-filter";
 import { type ChatPeer, resolveActingSource } from "../lib/relationship-workflow";
 import {
@@ -55,6 +56,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [selectedAgent, setSelectedAgent] = useState<OwnerScopeAgent | null>(null);
 	const actingSource = resolveActingSource({ actingAsAgent: auth.actingAsAgent, selectedAgent });
 	const myUserId = actingSource?.userId ?? "";
+	const chatAccess = chatInteractionAccess({ isAgentMode, participantUserId: actingSource?.userId ?? null });
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
@@ -609,9 +611,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				<MessagesPane
 					chat={selectedChat}
 					focused={!overlay && focusedPane === "messages"}
-					publishAgentPresence={isAgentMode}
-					canSend={!!actingSource}
-					canPersistReadCursor={!!actingSource}
+					publishAgentPresence={chatAccess.publishAgentPresence}
+					canSend={chatAccess.canSend}
+					canPersistReadCursor={chatAccess.canPersistReadCursor}
 					myUserId={myUserId}
 					onRead={handleChatRead}
 					onError={setWorkflowError}

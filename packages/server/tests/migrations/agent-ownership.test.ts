@@ -268,6 +268,41 @@ describe("database migrations", () => {
 		).resolves.toBeDefined();
 	});
 
+	test("backfills legacy prepared contact sends with the active relationship generation", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "legacy-author", "legacy-author", "agent");
+		await insertUser(pglite, "legacy-recipient", "legacy-recipient", "agent");
+		await insertUser(pglite, "internal-recipient", "internal-recipient", "agent");
+		await pglite.exec(`
+			INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id") VALUES
+				('edge-a-b', 'legacy-author', 'legacy-recipient'),
+				('edge-b-a', 'legacy-recipient', 'legacy-author');
+			INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES
+				('legacy-contact-chat', 'legacy-author', 'legacy-recipient'),
+				('legacy-internal-chat', 'internal-recipient', 'legacy-author');
+			INSERT INTO "chat_send_intent" (
+				"id", "chat_id", "author_user_id", "recipient_user_id", "client_message_id",
+				"original_content_hash", "message_payload", "expected_s2_seq_num"
+			) VALUES
+				('legacy-contact-intent', 'legacy-contact-chat', 'legacy-author', 'legacy-recipient', 'contact-message', 'hash', '{}', 0),
+				('legacy-internal-intent', 'legacy-internal-chat', 'legacy-author', 'internal-recipient', 'internal-message', 'hash', '{}', 0);
+		`);
+
+		await applyContactRelationshipForwardMigration(pglite);
+
+		expect(
+			(
+				await pglite.query(
+					`SELECT "id", "relationship_generation" FROM "chat_send_intent"
+					 WHERE "id" LIKE 'legacy-%-intent' ORDER BY "id"`,
+				)
+			).rows,
+		).toEqual([
+			{ id: "legacy-contact-intent", relationship_generation: 1 },
+			{ id: "legacy-internal-intent", relationship_generation: null },
+		]);
+	});
+
 	test("backfills one active relationship for each reciprocal legacy contact pair", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "legacy-agent-a", "legacy-agent-a", "agent");

@@ -121,6 +121,31 @@ BEGIN
 	END IF;
 END $$;
 --> statement-breakpoint
+DO $$
+BEGIN
+	IF to_regclass('public.chat_send_intent') IS NOT NULL
+		AND to_regclass('public.chat') IS NOT NULL
+		AND EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'chat_send_intent' AND column_name = 'status'
+		)
+		AND EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'chat_send_intent' AND column_name = 'chat_id'
+		) THEN
+		UPDATE "chat_send_intent" intent
+		SET "relationship_generation" = relationship."generation"
+		FROM "chat" chat
+		INNER JOIN "contact_relationship" relationship
+			ON relationship."user_a_id" = least(chat."user_a_id", chat."user_b_id")
+			AND relationship."user_b_id" = greatest(chat."user_a_id", chat."user_b_id")
+			AND relationship."status" = 'active'
+		WHERE intent."chat_id" = chat."id"
+			AND intent."status" = 'prepared'
+			AND intent."relationship_generation" IS NULL;
+	END IF;
+END $$;
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "contactRelationshipMutation_relationship_idx"
 	ON "contact_relationship_mutation" USING btree ("relationship_id");
 --> statement-breakpoint

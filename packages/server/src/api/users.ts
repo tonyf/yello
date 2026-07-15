@@ -21,6 +21,7 @@ import { requireOrgAdmin } from "@/lib/authorization";
 import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
 import { isYelloAgentCapability } from "@/lib/capabilities";
 import { parseContactPolicy } from "@/lib/contact-policy";
+import { deleteAgentAfterRelationshipMutations } from "@/lib/contact-relationships";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -753,7 +754,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			);
 		}
 
-		await db.delete(schema.user).where(eq(schema.user.id, agentUserId));
+		await deleteAgentAfterRelationshipMutations(agentUserId);
 
 		return c.json({ removed: true });
 	})

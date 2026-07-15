@@ -129,6 +129,14 @@ vi.mock("@/lib/billing", () => ({
 	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
 }));
 
+const mockDeleteAgentAfterRelationshipMutations = vi
+	.fn<(...args: unknown[]) => Promise<boolean>>()
+	.mockResolvedValue(true);
+
+vi.mock("@/lib/contact-relationships", () => ({
+	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
+}));
+
 const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockGetOwnerHandle = vi.fn((owner: Record<string, unknown>) =>
 	owner.type === "user" ? owner.username : owner.slug,
@@ -416,6 +424,7 @@ beforeEach(() => {
 	mockCanAddAgent.mockResolvedValue(true);
 	mockHasOrganizationPlan.mockResolvedValue(true);
 	mockTrackAgentDelta.mockResolvedValue(undefined);
+	mockDeleteAgentAfterRelationshipMutations.mockResolvedValue(true);
 	mockCanManageAgent.mockResolvedValue(true);
 	mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
 	mockListManagedAgentUserIds.mockResolvedValue([]);
@@ -1537,6 +1546,7 @@ describe("DELETE /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.removed).toBe(true);
+		expect(mockDeleteAgentAfterRelationshipMutations).toHaveBeenCalledWith("agent-u-1");
 		expect(mockRemovePublicAgentSearchDocument).not.toHaveBeenCalled();
 		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
 	});

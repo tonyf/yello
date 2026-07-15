@@ -8,7 +8,7 @@ const testDbPromise = vi.hoisted(async () => {
 
 vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 
-const { db } = await testDbPromise;
+const { db, pglite } = await testDbPromise;
 const schema = await import("@/db/schema");
 const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@/lib/search");
 const { hydrateDirectoryRows, toDirectoryAgents } = await import("@/lib/search/source");
@@ -310,7 +310,7 @@ describe("agent directory Postgres authorization boundary", () => {
 					description: null,
 					image: null,
 					isPublic: true,
-					createdAt: new Date(),
+					createdAtCursor: "2026-01-01T00:00:00.000000",
 					ownerType: "user",
 					ownerUserId: "dir93-handleless-owner",
 					ownerOrgId: null,
@@ -358,5 +358,49 @@ describe("agent directory Postgres authorization boundary", () => {
 				options(source as NonNullable<typeof source>, { cursor: first.cursor, viewer: "human:other" }),
 			),
 		).rejects.toBeInstanceOf(DirectoryCursorError);
+	});
+
+	test("paginates same-millisecond rows with distinct PostgreSQL microseconds without omissions or duplicates", async () => {
+		const source = await resolveDirectorySource(fixture.source.user.id);
+		expect(source).not.toBeNull();
+		const owner = await makeUser(db, {
+			id: "dir93-microsecond-owner",
+			username: "dir93-microsecond-owner",
+		});
+		const targets = [];
+		for (const suffix of ["newest", "middle", "oldest"]) {
+			targets.push(
+				await makePersonalAgent(db, owner.id, {
+					id: `dir93-microsecond-${suffix}`,
+					username: `dir93-microsecond-${suffix}`,
+					name: `Microsecond Keyset ${suffix}`,
+					isPublic: true,
+				}),
+			);
+		}
+		const timestamps = ["2031-01-01 00:00:00.000900", "2031-01-01 00:00:00.000500", "2031-01-01 00:00:00.000100"];
+		for (const [index, target] of targets.entries()) {
+			await pglite.query('update "user" set "created_at" = $1::timestamp where "id" = $2', [
+				timestamps[index] as string,
+				target.user.id,
+			]);
+		}
+
+		const seen: string[] = [];
+		let cursor: string | null = null;
+		do {
+			const page = await searchDirectoryAgents(
+				options(source as NonNullable<typeof source>, {
+					cursor,
+					limit: 1,
+					q: "microsecond keyset",
+				}),
+			);
+			seen.push(...page.data.map((agent) => agent.userId));
+			cursor = page.cursor;
+		} while (cursor);
+
+		expect(seen).toEqual(targets.map((target) => target.user.id));
+		expect(new Set(seen).size).toBe(3);
 	});
 });

@@ -169,6 +169,7 @@ vi.mock("drizzle-orm", () => ({
 const { removePublicAgentSearchDocument, searchDirectoryAgents, syncPublicAgentSearchDocumentByUserId } = await import(
 	"@/lib/search"
 );
+const { decodeDirectoryCursor } = await import("@/lib/search/cursor");
 
 function publicAgent(overrides: Record<string, unknown> = {}) {
 	return {
@@ -179,7 +180,7 @@ function publicAgent(overrides: Record<string, unknown> = {}) {
 		description: "Helpful agent",
 		image: null,
 		isPublic: true,
-		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		createdAtCursor: "2026-01-01T00:00:00.000000",
 		ownerType: "organization",
 		ownerUserId: null,
 		ownerOrgId: "external-org",
@@ -319,6 +320,49 @@ describe("searchDirectoryAgents", () => {
 
 		expect(result.data.map((row) => row.userId)).toEqual(["user-1", "user-db-1"]);
 		expect(result.hasMore).toBe(true);
+		expect(mockNamespace.multiQuery).toHaveBeenCalledTimes(1);
+		expect(
+			decodeDirectoryCursor(result.cursor, {
+				q: "research",
+				sourceAgentUserId: directorySource.agentUserId,
+				viewer: "human:human-1",
+			})?.providerIds,
+		).toEqual(["user-1"]);
+	});
+
+	test("keeps authorized provider paging stable after removing stale ids from the cursor", async () => {
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE = "agents-test";
+		mockNamespace.multiQuery.mockResolvedValue({
+			results: [
+				{ rows: [{ id: "stale" }, { id: "user-1" }, { id: "user-2" }, { id: "user-3" }] },
+				{ rows: [{ id: "stale" }] },
+			],
+		});
+		const authorizedRows = [
+			publicAgent({ userId: "user-1", name: "First Bot" }),
+			publicAgent({ userId: "user-2", name: "Second Bot" }),
+			publicAgent({ userId: "user-3", name: "Third Bot" }),
+		];
+		pushDbResult(authorizedRows, [], []);
+
+		const first = await searchDirectoryAgents(searchOptions({ q: "research", limit: 2 }));
+
+		expect(first.data.map((row) => row.userId)).toEqual(["user-1", "user-2"]);
+		expect(first.hasMore).toBe(true);
+		expect(
+			decodeDirectoryCursor(first.cursor, {
+				q: "research",
+				sourceAgentUserId: directorySource.agentUserId,
+				viewer: "human:human-1",
+			}),
+		).toMatchObject({ providerIds: ["user-1", "user-2", "user-3"], providerOffset: 2 });
+
+		pushDbResult(authorizedRows, [], [], []);
+		const second = await searchDirectoryAgents(searchOptions({ cursor: first.cursor, q: "research", limit: 2 }));
+
+		expect(second.data.map((row) => row.userId)).toEqual(["user-3"]);
+		expect(second).toMatchObject({ cursor: null, hasMore: false });
 		expect(mockNamespace.multiQuery).toHaveBeenCalledTimes(1);
 	});
 

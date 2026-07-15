@@ -51,7 +51,7 @@ export type DirectoryAgentDbRow = {
 	description: string | null;
 	image: string | null;
 	isPublic: boolean | null;
-	createdAt: Date;
+	createdAtCursor: string;
 	ownerType: "user" | "organization";
 	ownerUserId: string | null;
 	ownerOrgId: string | null;

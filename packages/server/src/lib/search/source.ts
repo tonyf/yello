@@ -168,7 +168,7 @@ function directorySearchCondition(ownerUser: typeof schema.user, q: string | nul
 
 function keysetCondition(after: DirectoryCursorPosition | null) {
 	if (!after) return undefined;
-	const createdAt = new Date(after.createdAt);
+	const createdAt = sql<Date>`cast(${after.createdAt} as timestamp without time zone)`;
 	return or(
 		lt(schema.user.createdAt, createdAt),
 		and(eq(schema.user.createdAt, createdAt), gt(schema.user.id, after.userId)),
@@ -183,7 +183,7 @@ function directorySelect(ownerUser: typeof schema.user) {
 		description: schema.user.agentDescription,
 		image: schema.user.image,
 		isPublic: schema.user.isPublic,
-		createdAt: schema.user.createdAt,
+		createdAtCursor: sql<string>`to_char(${schema.user.createdAt}, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
 		ownerType: schema.agentOwnership.ownerType,
 		ownerUserId: schema.agentOwnership.ownerUserId,
 		ownerOrgId: schema.agentOwnership.ownerOrgId,

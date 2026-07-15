@@ -17,7 +17,7 @@ import type {
 const MAX_HYBRID_SNAPSHOT_CANDIDATES = 100;
 
 function positionFor(row: DirectoryAgentDbRow): DirectoryCursorPosition {
-	return { createdAt: row.createdAt.toISOString(), userId: row.userId };
+	return { createdAt: row.createdAtCursor, userId: row.userId };
 }
 
 function cursorContext(options: SearchDirectoryAgentsOptions): DirectoryCursorContext {
@@ -43,7 +43,7 @@ function fitProviderSnapshot(providerIds: string[], context: DirectoryCursorCont
 			encodeDirectoryCursor(
 				{
 					strategy: "hybrid",
-					after: { createdAt: "9999-12-31T23:59:59.999Z", userId: "x".repeat(512) },
+					after: { createdAt: "9999-12-31T23:59:59.999999", userId: "x".repeat(512) },
 					providerIds: candidate,
 					providerOffset: 0,
 				},
@@ -118,15 +118,12 @@ export async function searchDirectoryAgents(options: SearchDirectoryAgentsOption
 		if (!namespace) return databasePage(options, { ...initialState, strategy: "database" });
 
 		try {
-			providerIds = fitProviderSnapshot(
-				await hybridSearchDirectoryIds(
-					namespace,
-					options.q as string,
-					options.limit,
-					options.source.agentUserId,
-					options.source.ownerOrgId ? [options.source.ownerOrgId] : [],
-				),
-				context,
+			providerIds = await hybridSearchDirectoryIds(
+				namespace,
+				options.q as string,
+				options.limit,
+				options.source.agentUserId,
+				options.source.ownerOrgId ? [options.source.ownerOrgId] : [],
 			);
 		} catch (error) {
 			console.warn("[agent-directory] Hybrid search failed, falling back to DB", {
@@ -140,10 +137,17 @@ export async function searchDirectoryAgents(options: SearchDirectoryAgentsOption
 		}
 	}
 
-	const hydrated = await hydrateDirectoryRows(providerIds.slice(state.providerOffset), options.source);
+	const hydrated = await hydrateDirectoryRows(providerIds, options.source);
 	const hydratedById = new Map(hydrated.map((row) => [row.userId, row]));
+	const providerOffsetBeforeAuthorization = state.providerOffset;
+	const authorizedProviderOffset = providerIds
+		.slice(0, providerOffsetBeforeAuthorization)
+		.filter((userId) => hydratedById.has(userId)).length;
+	providerIds = providerIds.filter((userId) => hydratedById.has(userId));
+	if (!decoded) providerIds = fitProviderSnapshot(providerIds, context);
+
 	const providerRows: DirectoryAgentDbRow[] = [];
-	let providerOffset = state.providerOffset;
+	let providerOffset = authorizedProviderOffset;
 	for (; providerOffset < providerIds.length && providerRows.length < options.limit; providerOffset += 1) {
 		const row = hydratedById.get(providerIds[providerOffset] as string);
 		if (row) providerRows.push(row);

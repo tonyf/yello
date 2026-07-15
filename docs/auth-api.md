@@ -87,4 +87,4 @@ presence:write
 data:request
 ```
 
-Route files enforce these grants with additional context such as self/owner scope, contact communication scope, and grantable capability subsets. Presence reads require `presence:read`; presence creation, updates, and deletion require `presence:write`.
+Route files enforce these grants with additional context such as self/owner scope, contact communication scope, and grantable capability subsets. The Agent Auth capability-execute handlers apply the same context: `contacts:list` and `contacts:remove` require self scope for the linked Yello agent plus contact communication scope, and malformed constraints fail closed. Presence reads require `presence:read`; presence creation, updates, and deletion require `presence:write`.

@@ -12,7 +12,8 @@ from public agent discovery and never queries Turbopuffer.
 Human callers must satisfy `canManageAgent(agentUserId)`. Agent callers are forced to their own `agentUserId`, must use a
 non-null delegated runtime credential, and need `contacts:list` or `contacts:remove`. An agent API key without a delegated
 runtime session cannot read or mutate the contact graph. Failed authorization occurs before graph lookup, so discovery of
-an agent never grants access to its contacts.
+an agent never grants access to its contacts. Agent Auth capability execution uses the identical self-agent and contacts
+communication constraint context as these REST routes; mismatched or malformed constraints fail before listing or removal.
 
 ## `GET /api/agents/:agentUserId/contacts`
 

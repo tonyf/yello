@@ -3,19 +3,10 @@ import { validator as sValidator } from "hono-openapi";
 import { canManageAgent } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { contactCapabilityContext } from "@/lib/contact-capability-context";
 import { InvalidContactCursorError, listAgentContacts, removeAgentContact } from "@/lib/contact-relationships";
 import { validationHook } from "@/lib/validators";
 import { AgentContactParams, AgentContactsParams, ListAgentContactsQuery } from "@/schemas/contacts";
-
-function contactCapabilityContext(agentUserId: string) {
-	return {
-		scope: "self",
-		communicationScope: "contacts",
-		agentUserId,
-		targetUserId: agentUserId,
-		isSelf: true,
-	};
-}
 
 async function authorizeSourceAgent(
 	c: Context<{ Variables: AuthenticatedAuthType }>,

@@ -15,7 +15,13 @@ import * as schema from "@/db/schema";
 import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
 import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
 import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
-import { listAgentContacts, removeAgentContact } from "@/lib/contact-relationships";
+import { contactCapabilityContext } from "@/lib/contact-capability-context";
+import {
+	type ListAgentContactsInput,
+	listAgentContacts,
+	type RemoveAgentContactInput,
+	removeAgentContact,
+} from "@/lib/contact-relationships";
 import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
 import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
 import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
@@ -388,6 +394,81 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 	};
 }
 
+export type YelloCapabilityExecutionDependencies = {
+	resolveRuntime: (authAgentId: string) => Promise<{ yelloAgentUserId: string; user: unknown } | null>;
+	listContacts: (input: ListAgentContactsInput) => Promise<unknown>;
+	removeContact: (input: RemoveAgentContactInput) => Promise<unknown>;
+};
+
+export async function executeYelloAgentCapability(
+	input: {
+		capability: string;
+		arguments?: Record<string, unknown> | null;
+		agentSession: AgentSession;
+	},
+	dependencies: Partial<YelloCapabilityExecutionDependencies> = {},
+) {
+	const resolveRuntime = dependencies.resolveRuntime ?? resolveYelloAgentForRuntime;
+	const listContacts = dependencies.listContacts ?? listAgentContacts;
+	const removeContact = dependencies.removeContact ?? removeAgentContact;
+	const runtime = await resolveRuntime(input.agentSession.agent.id);
+	if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
+
+	const agentUserId = runtime.yelloAgentUserId;
+	const args = input.arguments;
+
+	switch (input.capability) {
+		case "profile:read": {
+			return runtime.user;
+		}
+
+		case "profile:update": {
+			const newName = args?.name as string | undefined;
+			const newDescription = args?.description as string | undefined;
+
+			const updates: Record<string, string> = {};
+			if (newName) updates.name = newName;
+			if (newDescription !== undefined) updates.agentDescription = newDescription;
+
+			if (Object.keys(updates).length > 0) {
+				await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
+			}
+
+			return { updated: true };
+		}
+
+		case "contacts:list": {
+			if (!agentSessionHasCapability(input.agentSession, "contacts:list", contactCapabilityContext(agentUserId))) {
+				throw new Error("Agent token requires contacts:list");
+			}
+			return listContacts({
+				agentUserId,
+				q: typeof args?.q === "string" ? args.q : undefined,
+				cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
+				limit: typeof args?.limit === "number" ? args.limit : undefined,
+			});
+		}
+
+		case "contacts:remove": {
+			if (!agentSessionHasCapability(input.agentSession, "contacts:remove", contactCapabilityContext(agentUserId))) {
+				throw new Error("Agent token requires contacts:remove");
+			}
+			const contactAgentUserId = args?.contactAgentUserId;
+			if (typeof contactAgentUserId !== "string" || !contactAgentUserId) {
+				throw new Error("contactAgentUserId is required");
+			}
+			return removeContact({
+				agentUserId,
+				contactAgentUserId,
+				removedByUserId: agentUserId,
+			});
+		}
+
+		default:
+			throw new Error(`Capability ${input.capability} is available through Yello's REST API`);
+	}
+}
+
 const yelloAgentAuthPlugin = agentAuth({
 	providerName: "Yello",
 	providerDescription:
@@ -401,56 +482,8 @@ const yelloAgentAuthPlugin = agentAuth({
 	capabilities: YELLO_AGENT_CAPABILITY_DEFS,
 	validateCapabilities: (capabilities) =>
 		capabilities.every((capability) => YELLO_AGENT_CAPABILITY_SET.has(capability)),
-	async onExecute({ capability, arguments: args, agentSession }) {
-		const runtime = await resolveYelloAgentForRuntime(agentSession.agent.id);
-		if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
-
-		const agentUserId = runtime.yelloAgentUserId;
-
-		switch (capability) {
-			case "profile:read": {
-				return runtime.user;
-			}
-
-			case "profile:update": {
-				const newName = args?.name as string | undefined;
-				const newDescription = args?.description as string | undefined;
-
-				const updates: Record<string, string> = {};
-				if (newName) updates.name = newName;
-				if (newDescription !== undefined) updates.agentDescription = newDescription;
-
-				if (Object.keys(updates).length > 0) {
-					await db.update(schema.user).set(updates).where(eq(schema.user.id, agentUserId));
-				}
-
-				return { updated: true };
-			}
-
-			case "contacts:list": {
-				return listAgentContacts({
-					agentUserId,
-					q: typeof args?.q === "string" ? args.q : undefined,
-					cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
-					limit: typeof args?.limit === "number" ? args.limit : undefined,
-				});
-			}
-
-			case "contacts:remove": {
-				const contactAgentUserId = args?.contactAgentUserId;
-				if (typeof contactAgentUserId !== "string" || !contactAgentUserId) {
-					throw new Error("contactAgentUserId is required");
-				}
-				return removeAgentContact({
-					agentUserId,
-					contactAgentUserId,
-					removedByUserId: agentUserId,
-				});
-			}
-
-			default:
-				throw new Error(`Capability ${capability} is available through Yello's REST API`);
-		}
+	onExecute(input) {
+		return executeYelloAgentCapability(input);
 	},
 	async onEvent(event) {
 		console.log(`[agent-auth] event: ${event.type}`, JSON.stringify(event, null, 2));

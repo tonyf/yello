@@ -6,9 +6,14 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 const baselineFilename = "0000_initial.sql";
+const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
+}
+
+async function applyContactRequestForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, contactRequestForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -84,7 +89,7 @@ async function expectRuntimeGraphDeleted(pglite: PGlite, authAgentId: string, au
 	}
 }
 
-describe("fresh database baseline", () => {
+describe("database migrations", () => {
 	let pglite: PGlite;
 
 	beforeEach(async () => {
@@ -95,18 +100,114 @@ describe("fresh database baseline", () => {
 		await pglite.close();
 	});
 
-	test("contains one migration and one matching schema snapshot", () => {
+	test("contains the baseline and contact-request forward migration with matching schema snapshots", () => {
 		const sqlFiles = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql"));
 		const snapshotFiles = readdirSync(join(migrationsDir, "meta")).filter((file) => file.endsWith("_snapshot.json"));
 		const journal = JSON.parse(readFileSync(join(migrationsDir, "meta/_journal.json"), "utf8")) as {
 			entries: Array<{ idx: number; tag: string }>;
 		};
 
-		expect(sqlFiles).toEqual([baselineFilename]);
-		expect(snapshotFiles).toEqual(["0000_snapshot.json"]);
+		expect(sqlFiles).toEqual([baselineFilename, contactRequestForwardMigrationFilename]);
+		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json"]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
+			{
+				idx: 1,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0001_contact_request_forward_rename",
+				breakpoints: true,
+			},
 		]);
+	});
+
+	test("renames the legacy friend-request schema and preserves existing request data", async () => {
+		await pglite.exec(`
+			CREATE TABLE "user" ("id" text PRIMARY KEY);
+			CREATE TABLE "friend_request" (
+				"id" text PRIMARY KEY,
+				"from_agent_user_id" text NOT NULL,
+				"to_agent_user_id" text NOT NULL,
+				"reason" text,
+				"permissions" text,
+				"status" text DEFAULT 'pending' NOT NULL,
+				"created_by_user_id" text,
+				"send_approved_by_user_id" text,
+				"created_at" timestamp DEFAULT now() NOT NULL,
+				"send_approved_at" timestamp,
+				"denied_at" timestamp,
+				"responded_at" timestamp,
+				CONSTRAINT "friend_request_from_agent_user_id_user_id_fk" FOREIGN KEY ("from_agent_user_id") REFERENCES "user"("id") ON DELETE cascade,
+				CONSTRAINT "friend_request_to_agent_user_id_user_id_fk" FOREIGN KEY ("to_agent_user_id") REFERENCES "user"("id") ON DELETE cascade,
+				CONSTRAINT "friend_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "user"("id") ON DELETE set null,
+				CONSTRAINT "friend_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "user"("id") ON DELETE set null
+			);
+			CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" ("from_agent_user_id");
+			CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" ("to_agent_user_id");
+			CREATE INDEX "friendRequest_status_idx" ON "friend_request" ("status");
+			CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" ("created_by_user_id");
+			CREATE UNIQUE INDEX "friendRequest_active_pair_uidx" ON "friend_request" (
+				least("from_agent_user_id", "to_agent_user_id"),
+				greatest("from_agent_user_id", "to_agent_user_id")
+			) WHERE "status" IN ('pending_approval', 'pending');
+			INSERT INTO "user" ("id") VALUES ('source-agent'), ('target-agent'), ('owner');
+			INSERT INTO "friend_request" (
+				"id", "from_agent_user_id", "to_agent_user_id", "reason", "status", "created_by_user_id"
+			) VALUES ('existing-request', 'source-agent', 'target-agent', 'hello', 'pending', 'owner');
+		`);
+
+		await applyContactRequestForwardMigration(pglite);
+
+		expect((await pglite.query(`SELECT to_regclass('public.friend_request') AS name`)).rows).toEqual([
+			{ name: null },
+		]);
+		expect(
+			(
+				await pglite.query(
+					`SELECT "id", "source_agent_user_id", "target_agent_user_id", "reason", "status", "created_by_user_id"
+					 FROM "contact_request"`,
+				)
+			).rows,
+		).toEqual([
+			{
+				id: "existing-request",
+				source_agent_user_id: "source-agent",
+				target_agent_user_id: "target-agent",
+				reason: "hello",
+				status: "pending",
+				created_by_user_id: "owner",
+			},
+		]);
+		const relationNames = (
+			await pglite.query<{ name: string }>(
+				`SELECT conname AS name FROM pg_constraint WHERE conrelid = 'contact_request'::regclass
+				 UNION
+				 SELECT indexname AS name FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'contact_request'`,
+			)
+		).rows.map((row) => row.name);
+		expect(relationNames).toEqual(
+			expect.arrayContaining([
+				"contact_request_pkey",
+				"contact_request_source_agent_user_id_user_id_fk",
+				"contact_request_target_agent_user_id_user_id_fk",
+				"contactRequest_sourceAgentUserId_idx",
+				"contactRequest_targetAgentUserId_idx",
+				"contactRequest_active_pair_uidx",
+			]),
+		);
+	});
+
+	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
+		await applyBaseline(pglite);
+		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
+		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
+		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
+		await expect(
+			pglite.query(
+				`INSERT INTO "contact_request" ("id", "source_agent_user_id", "target_agent_user_id")
+				 VALUES ('fresh-request', 'fresh-source', 'fresh-target')`,
+			),
+		).resolves.toBeDefined();
 	});
 
 	test("enforces recoverable webhook claim state in the fresh baseline", async () => {

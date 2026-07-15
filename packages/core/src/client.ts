@@ -137,7 +137,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {
-			const agentUserId = options.agentUserId ?? (await client.resolveRuntimeAgentUserId?.()) ?? "me";
+			const agentUserId = options.agentUserId ?? "me";
 			return request<RemoveContactResult>(
 				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
 				{ method: "DELETE", capability: "contacts:remove" },

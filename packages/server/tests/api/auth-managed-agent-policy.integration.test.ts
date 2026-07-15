@@ -151,6 +151,114 @@ describe("mounted Better Auth managed-agent policy", () => {
 		);
 	});
 
+	test.each([
+		["/admin/set-role", { role: "agent" }, "role"],
+		["/admin/set-role", { role: "agent,user" }, "composite-role"],
+		["/admin/update-user", { data: { role: "agent" } }, "role"],
+		["/admin/ban-user", { banReason: "test" }, "ban"],
+		["/admin/update-user", { data: { banned: true } }, "ban"],
+	] as const)("rejects %s when it would disable the final manager of an agent-owning organization", async (path, payload, mutation) => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `transition-org-${suffix}`, slug: `transition-org-${suffix}` });
+		const owner = await makeUser(db, { id: `transition-owner-${suffix}`, username: `transition-owner-${suffix}` });
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+		await makeAgent(db, organization.id, {
+			id: `transition-agent-${suffix}`,
+			username: `transition-agent-${suffix}`,
+		});
+		mockAuthHandler.mockImplementation(async () => {
+			await db
+				.update(schema.user)
+				.set(
+					mutation === "role"
+						? { role: "agent" }
+						: mutation === "composite-role"
+							? { role: "agent,user" }
+							: { banned: true },
+				)
+				.where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request(`/api/auth${path}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id, ...payload }),
+		});
+
+		expect(response.status).toBe(403);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+		expect(
+			await db
+				.select({ role: schema.user.role, banned: schema.user.banned })
+				.from(schema.user)
+				.where(eq(schema.user.id, owner.id)),
+		).toEqual([{ role: owner.role, banned: owner.banned }]);
+	});
+
+	test.each([
+		["agent role assignment", "/admin/set-role", { role: "agent,user" }, "role"],
+		["ban", "/admin/ban-user", { banReason: "test" }, "ban"],
+	] as const)("allows a replaceable organization manager's %s", async (_label, path, payload, mutation) => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `safe-org-${suffix}`, slug: `safe-org-${suffix}` });
+		const owner = await makeUser(db, { id: `safe-owner-${suffix}`, username: `safe-owner-${suffix}` });
+		const replacement = await makeUser(db, { id: `safe-admin-${suffix}`, username: `safe-admin-${suffix}` });
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+		await makeMember(db, { organizationId: organization.id, userId: replacement.id, role: "admin" });
+		await makeAgent(db, organization.id, { id: `safe-agent-${suffix}`, username: `safe-agent-${suffix}` });
+		mockAuthHandler.mockImplementation(async () => {
+			await db
+				.update(schema.user)
+				.set(mutation === "role" ? { role: "agent,user" } : { banned: true })
+				.where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request(`/api/auth${path}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id, ...payload }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(
+			await db
+				.select({ role: schema.user.role, banned: schema.user.banned })
+				.from(schema.user)
+				.where(eq(schema.user.id, owner.id)),
+		).toEqual([
+			mutation === "role" ? { role: "agent,user", banned: owner.banned } : { role: owner.role, banned: true },
+		]);
+	});
+
+	test("allows banning the final organization manager when the organization owns no agents", async () => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `ban-empty-org-${suffix}`, slug: `ban-empty-org-${suffix}` });
+		const owner = await makeUser(db, { id: `ban-empty-owner-${suffix}`, username: `ban-empty-owner-${suffix}` });
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+		mockAuthHandler.mockImplementation(async () => {
+			await db.update(schema.user).set({ banned: true }).where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request("/api/auth/admin/ban-user", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id, banReason: "test" }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(
+			await db.select({ banned: schema.user.banned }).from(schema.user).where(eq(schema.user.id, owner.id)),
+		).toEqual([{ banned: true }]);
+	});
+
 	test("rejects deleting the final live manager of an agent-owning organization", async () => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();

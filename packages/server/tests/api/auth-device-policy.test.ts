@@ -10,6 +10,7 @@ const {
 	mockCanCreateOrResendInvitation,
 	mockIsManagedAgentUser,
 	mockIsPersonalAgentOwnerUser,
+	mockIsRequiredAgentOrganizationManager,
 	mockIsYelloLifecycleProtectedUser,
 	mockRequireOrgAdmin,
 } = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ const {
 	mockCanCreateOrResendInvitation: vi.fn(),
 	mockIsManagedAgentUser: vi.fn(),
 	mockIsPersonalAgentOwnerUser: vi.fn(),
+	mockIsRequiredAgentOrganizationManager: vi.fn(),
 	mockIsYelloLifecycleProtectedUser: vi.fn(),
 	mockRequireOrgAdmin: vi.fn(),
 }));
@@ -41,6 +43,7 @@ vi.mock("@/lib/authorization", () => ({
 vi.mock("@/lib/agent-ownership", () => ({
 	isManagedAgentUser: (...args: unknown[]) => mockIsManagedAgentUser(...args),
 	isPersonalAgentOwnerUser: (...args: unknown[]) => mockIsPersonalAgentOwnerUser(...args),
+	isRequiredAgentOrganizationManager: (...args: unknown[]) => mockIsRequiredAgentOrganizationManager(...args),
 	isYelloLifecycleProtectedUser: (...args: unknown[]) => mockIsYelloLifecycleProtectedUser(...args),
 }));
 vi.mock("dotenv/config", () => ({}));
@@ -81,6 +84,8 @@ beforeEach(() => {
 	mockIsManagedAgentUser.mockResolvedValue(false);
 	mockIsPersonalAgentOwnerUser.mockReset();
 	mockIsPersonalAgentOwnerUser.mockResolvedValue(false);
+	mockIsRequiredAgentOrganizationManager.mockReset();
+	mockIsRequiredAgentOrganizationManager.mockResolvedValue(false);
 	mockIsYelloLifecycleProtectedUser.mockReset();
 	mockIsYelloLifecycleProtectedUser.mockResolvedValue(false);
 	mockRequireOrgAdmin.mockReset();
@@ -112,6 +117,64 @@ describe("Better Auth device policy", () => {
 		expect(res.status).toBe(403);
 		expect(mockIsYelloLifecycleProtectedUser).toHaveBeenCalledWith(userId);
 		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["/admin/set-role", { userId: "org-owner-1", role: "agent" }],
+		["/admin/set-role", { userId: "org-owner-1", role: "agent,user" }],
+		["/admin/update-user", { userId: "org-owner-1", data: { role: "agent" } }],
+	] as const)("rejects assigning the agent role to a required organization manager through %s", async (path, body) => {
+		mockIsRequiredAgentOrganizationManager.mockResolvedValue(true);
+		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
+			authPath(path),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			},
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockIsRequiredAgentOrganizationManager).toHaveBeenCalledWith(body.userId);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["/admin/ban-user", { userId: "org-owner-1", banReason: "test" }],
+		["/admin/update-user", { userId: "org-owner-1", data: { banned: true } }],
+	] as const)("rejects disabling a required organization manager through %s before Better Auth", async (path, body) => {
+		mockIsRequiredAgentOrganizationManager.mockResolvedValue(true);
+		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
+			authPath(path),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			},
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockIsRequiredAgentOrganizationManager).toHaveBeenCalledWith(body.userId);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("preserves safe agent role assignments and bans when an organization manager is replaceable", async () => {
+		const app = appFor({ user: globalAdmin, session: adminSession, agentSession: null });
+		for (const [path, body] of [
+			["/admin/set-role", { userId: "replaceable-owner", role: "agent" }],
+			["/admin/ban-user", { userId: "replaceable-owner", banReason: "test" }],
+		] as const) {
+			expect(
+				(
+					await app.request(authPath(path), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(body),
+					})
+				).status,
+			).toBe(200);
+		}
+		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
 	});
 
 	test("does not classify admin removal targets for non-admin callers", async () => {

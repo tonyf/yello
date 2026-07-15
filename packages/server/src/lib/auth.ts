@@ -17,6 +17,7 @@ import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/au
 import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { contactCapabilityContext } from "@/lib/contact-capability-context";
 import {
+	deleteAgentAfterRelationshipMutations,
 	type ListAgentContactsInput,
 	listAgentContacts,
 	type RemoveAgentContactInput,
@@ -46,6 +47,51 @@ export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capab
 import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
+
+type OwnedAgentOwner = { type: "user"; id: string } | { type: "organization"; id: string };
+
+export type OwnedAgentDeletionDependencies = {
+	listOwnedAgentUserIds: (owner: OwnedAgentOwner) => Promise<string[]>;
+	deleteAgent: (agentUserId: string) => Promise<unknown>;
+};
+
+const defaultOwnedAgentDeletionDependencies: OwnedAgentDeletionDependencies = {
+	listOwnedAgentUserIds: async (owner) => {
+		const ownedAgents = await db
+			.select({ agentUserId: schema.agentOwnership.agentUserId })
+			.from(schema.agentOwnership)
+			.where(
+				owner.type === "user"
+					? and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, owner.id))
+					: and(
+							eq(schema.agentOwnership.ownerType, "organization"),
+							eq(schema.agentOwnership.ownerOrgId, owner.id),
+						),
+			)
+			.orderBy(schema.agentOwnership.agentUserId);
+		return ownedAgents.map(({ agentUserId }) => agentUserId);
+	},
+	deleteAgent: deleteAgentAfterRelationshipMutations,
+};
+
+/**
+ * Parent identities must not rely on the ownership cascade to remove agents:
+ * the application-level coordinator is what fences chat mutations and drains
+ * external side effects before each agent row disappears.
+ */
+export async function deleteOwnedAgentsAfterRelationshipMutations(
+	owner: OwnedAgentOwner,
+	dependencies: OwnedAgentDeletionDependencies = defaultOwnedAgentDeletionDependencies,
+) {
+	for (;;) {
+		const ownedAgentUserIds = await dependencies.listOwnedAgentUserIds(owner);
+		if (ownedAgentUserIds.length === 0) return;
+
+		for (const agentUserId of ownedAgentUserIds) {
+			await dependencies.deleteAgent(agentUserId);
+		}
+	}
+}
 
 type AgentEnrollmentDb = Pick<typeof db, "insert">;
 
@@ -563,6 +609,15 @@ export const auth = betterAuth({
 		},
 	},
 	user: {
+		// Account deletion is currently disabled. Keep the coordinator attached so
+		// enabling the Better Auth surface cannot silently reintroduce owner-cascade
+		// races for personal agents.
+		deleteUser: {
+			enabled: false,
+			beforeDelete: async (user) => {
+				await deleteOwnedAgentsAfterRelationshipMutations({ type: "user", id: user.id });
+			},
+		},
 		additionalFields: {
 			agentAuthId: {
 				type: "string",
@@ -688,6 +743,9 @@ export const auth = betterAuth({
 				});
 			},
 			organizationHooks: {
+				beforeDeleteOrganization: async ({ organization }) => {
+					await deleteOwnedAgentsAfterRelationshipMutations({ type: "organization", id: organization.id });
+				},
 				beforeCreateOrganization: async ({ organization }) => {
 					const slug = await validateOrganizationSlug(organization.slug);
 					return { data: { ...organization, slug } };

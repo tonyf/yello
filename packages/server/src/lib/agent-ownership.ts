@@ -46,6 +46,10 @@ export function agentOwnershipRowsShareOwner(left: AgentOwnershipRow, right: Age
 		: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId;
 }
 
+function hasGlobalUserRole(role: string | null, expectedRole: string): boolean {
+	return role?.split(",").some((candidate) => candidate.trim() === expectedRole) ?? false;
+}
+
 /**
  * Whether the user is either a managed agent or the personal owner of one.
  * Both roles are authoritative Yello identity state: a managed agent must retain
@@ -67,11 +71,11 @@ export async function isYelloManagedIdentityUser(userId: string): Promise<boolea
 }
 
 /**
- * Whether deleting a human would leave an agent-owning organization without a
- * live human owner or admin. The membership and user rows are read together so
- * banned users and agent-role identities do not count as replacement managers.
+ * Whether making a human unavailable would leave an agent-owning organization
+ * without a live human owner or admin. The membership and user rows are read
+ * together so banned users and agent-role identities do not count as replacements.
  */
-async function wouldDeleteLastAgentOrganizationManager(userId: string): Promise<boolean> {
+export async function isRequiredAgentOrganizationManager(userId: string): Promise<boolean> {
 	const targetMemberships = await db
 		.select({ organizationId: schema.member.organizationId, role: schema.member.role })
 		.from(schema.member)
@@ -111,7 +115,7 @@ async function wouldDeleteLastAgentOrganizationManager(userId: string): Promise<
 			.filter(
 				(membership) =>
 					membership.userId !== userId &&
-					membership.userRole !== "agent" &&
+					!hasGlobalUserRole(membership.userRole, "agent") &&
 					membership.userBanned !== true &&
 					isOrgAdmin(membership.role),
 			)
@@ -127,7 +131,7 @@ async function wouldDeleteLastAgentOrganizationManager(userId: string): Promise<
  * deleting them would strand organization-owned agents without a live manager.
  */
 export async function isYelloLifecycleProtectedUser(userId: string): Promise<boolean> {
-	return (await isYelloManagedIdentityUser(userId)) || (await wouldDeleteLastAgentOrganizationManager(userId));
+	return (await isYelloManagedIdentityUser(userId)) || (await isRequiredAgentOrganizationManager(userId));
 }
 
 /** Whether the user is the agent side of an authoritative ownership row. */

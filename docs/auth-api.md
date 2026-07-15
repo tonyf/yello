@@ -59,10 +59,11 @@ this public allowlist.
 - Generic Better Auth administration cannot bypass Yello lifecycle policy. `POST /admin/remove-user` rejects managed
   agents, personal owners whose deletion would cascade managed agents, and organization managers whose deletion would
   leave an agent-owning organization without another live human owner or admin. Use `DELETE /api/users/:agentUserId` for
-  the owner-scoped, peer-history-disclosing agent lifecycle. `/admin/set-role` and role-bearing `/admin/update-user`
-  requests reject all managed-agent role changes and reject assigning the `agent` role to a personal agent owner. Other
-  ordinary human role administration remains available. Yello performs this target classification only after the caller
-  is already a global admin;
+  the owner-scoped, peer-history-disclosing agent lifecycle. `/admin/ban-user` and a ban through `/admin/update-user`
+  reject a manager required by an agent-owning organization. `/admin/set-role` and role-bearing `/admin/update-user`
+  reject all managed-agent role changes and reject assigning the `agent` role to either a personal agent owner or a
+  manager required by an agent-owning organization. Other human bans and role administration remain available. Yello
+  performs this target classification only after the caller is already a global admin;
   non-admin callers receive Better Auth's ordinary authorization response without a protected-target existence oracle.
   Ordinary human administration remains available.
 
@@ -70,7 +71,7 @@ this public allowlist.
 
 Better Auth owns `/api/auth/organization/*`. These endpoints manage real organizations: create org, members, invitations, teams, and active organization plugin state. Yello server routes do not read `session.activeOrganizationId` for app scoping.
 
-Human org creation itself is free, but without the Org plan the organization is inert for teams, invites, and org-owned agents. Yello enforces owner-role transitions at the mounted auth boundary: only an existing organization owner can assign any exact, whitespace-normalized role set containing `owner`. Accepted string, comma-separated, and array role inputs are stored in canonical comma-separated form. Ordinary `admin` and `member` changes remain available to organization administrators.
+Human org creation itself is free, but without the Org plan the organization is inert for teams, invites, and org-owned agents. Yello enforces owner-role transitions at the mounted auth boundary: only an existing organization owner can assign any exact, whitespace-normalized role set containing `owner`. Accepted string, comma-separated, and array role inputs are stored in canonical comma-separated form. Ordinary `admin` and `member` changes remain available to organization administrators, but the database rejects a role downgrade that would leave an agent-owning organization without a live human owner or admin.
 
 Invitation records are manager-only data. `get-full-organization` returns an empty `invitations` array to ordinary
 members, and `list-invitations` rejects non-managers. Owners and admins may manage ordinary invitations, while creating,

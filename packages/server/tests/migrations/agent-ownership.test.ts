@@ -292,6 +292,8 @@ describe("database migrations", () => {
 					'yello_require_managed_agent_role',
 					'yello_require_agent_role_for_ownership',
 					'yello_preserve_agent_org_manager',
+					'yello_preserve_agent_org_manager_role',
+					'yello_preserve_agent_org_manager_user',
 					'yello_10_agent_runtime_graph_delete',
 					'yello_external_sync_chat_delete'
 				 )
@@ -302,6 +304,8 @@ describe("database migrations", () => {
 			"yello_10_agent_runtime_graph_delete",
 			"yello_external_sync_chat_delete",
 			"yello_preserve_agent_org_manager",
+			"yello_preserve_agent_org_manager_role",
+			"yello_preserve_agent_org_manager_user",
 			"yello_require_agent_role_for_ownership",
 			"yello_require_managed_agent_role",
 		]);
@@ -712,21 +716,50 @@ describe("database migrations", () => {
 		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
 			/agent-owning organization must retain a live human owner or admin|check constraint/,
 		);
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'agent' WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-owner'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
+		await expect(pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "member" SET "role" = 'member' WHERE "id" = 'managed-owner-member'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
 		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'managed-org-owner'`)).rows).toHaveLength(1);
 
 		await pglite.query(
 			`INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
 			 VALUES ('managed-admin-member', 'managed-org', 'managed-org-admin', 'admin', now())`,
 		);
+		await pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-admin'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await pglite.query(`UPDATE "user" SET "role" = NULL WHERE "id" = 'managed-org-admin'`);
 		await pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-admin'`);
 		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
 			/agent-owning organization must retain a live human owner or admin|check constraint/,
 		);
 		await pglite.query(`UPDATE "user" SET "banned" = false WHERE "id" = 'managed-org-admin'`);
+		await expect(
+			pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-owner'`),
+		).resolves.toBeDefined();
 		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).resolves.toBeDefined();
 		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
 			/agent-owning organization must retain a live human owner or admin|check constraint/,
 		);
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'agent' WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "member" SET "role" = 'member' WHERE "id" = 'managed-admin-member'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
 
 		await pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-agent'`);
 		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).resolves.toBeDefined();

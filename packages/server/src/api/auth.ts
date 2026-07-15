@@ -2,7 +2,12 @@ import { auth } from "@/lib/auth";
 import "dotenv/config";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { isManagedAgentUser, isPersonalAgentOwnerUser, isYelloLifecycleProtectedUser } from "@/lib/agent-ownership";
+import {
+	isManagedAgentUser,
+	isPersonalAgentOwnerUser,
+	isRequiredAgentOrganizationManager,
+	isYelloLifecycleProtectedUser,
+} from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import {
 	canAssignOrganizationRoles,
@@ -190,7 +195,9 @@ const requireMemberRoleAuthority = createMiddleware<{ Variables: AuthType }>(asy
 	await next();
 });
 
-function readAdminTarget(body: unknown): { userId: string; changesRole: boolean; assignsAgentRole: boolean } | null {
+function readAdminTarget(
+	body: unknown,
+): { userId: string; changesRole: boolean; assignsAgentRole: boolean; bansUser: boolean } | null {
 	if (!body || typeof body !== "object") return null;
 	const record = body as Record<string, unknown>;
 	if (typeof record.userId !== "string") return null;
@@ -209,6 +216,9 @@ function readAdminTarget(body: unknown): { userId: string; changesRole: boolean;
 		userId: record.userId,
 		changesRole: hasTopLevelRole || hasNestedRole,
 		assignsAgentRole: requestedRoles.includes("agent"),
+		bansUser:
+			record.banned === true ||
+			(!!data && typeof data === "object" && (data as Record<string, unknown>).banned === true),
 	};
 }
 
@@ -250,12 +260,24 @@ const protectYelloManagedUsersFromGenericAdmin = createMiddleware<{ Variables: A
 			403,
 		);
 	}
+	if (
+		(localPath === "/admin/ban-user" || (localPath === "/admin/update-user" && target.bansUser)) &&
+		(await isRequiredAgentOrganizationManager(target.userId))
+	) {
+		return c.json({ error: "Required managers of agent-owning organizations cannot be banned" }, 403);
+	}
 	if ((localPath === "/admin/set-role" || localPath === "/admin/update-user") && target.changesRole) {
 		if (await isManagedAgentUser(target.userId)) {
 			return c.json({ error: "Managed agent roles cannot be changed" }, 403);
 		}
-		if (target.assignsAgentRole && (await isPersonalAgentOwnerUser(target.userId))) {
-			return c.json({ error: "Personal agent owners cannot be assigned the agent role" }, 403);
+		if (
+			target.assignsAgentRole &&
+			((await isPersonalAgentOwnerUser(target.userId)) || (await isRequiredAgentOrganizationManager(target.userId)))
+		) {
+			return c.json(
+				{ error: "Personal agent owners and required organization managers cannot be assigned the agent role" },
+				403,
+			);
 		}
 	}
 	await next();
@@ -271,6 +293,7 @@ const app = new Hono<{ Variables: AuthType }>()
 	.use("/organization/cancel-invitation", requireHumanSession, requireInvitationCancelAuthority)
 	.use("/organization/update-member-role", requireHumanSession, requireMemberRoleAuthority)
 	.use("/admin/remove-user", protectYelloManagedUsersFromGenericAdmin)
+	.use("/admin/ban-user", protectYelloManagedUsersFromGenericAdmin)
 	.use("/admin/set-role", protectYelloManagedUsersFromGenericAdmin)
 	.use("/admin/update-user", protectYelloManagedUsersFromGenericAdmin)
 	.use("/device", requireHumanSession)

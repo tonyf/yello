@@ -55,7 +55,7 @@ const searchCommand = defineCommand({
 			const runtime = await requireAuthenticatedRuntime();
 			const sourceAgentUserId =
 				runtime.mode === "human"
-					? resolveManagedActingAgentUserId(runtime, await runtime.api.listAgents(), flags.as)
+					? resolveManagedActingAgentUserId(runtime, await runtime.api.listOwnerScopeAgents(), flags.as)
 					: undefined;
 			const query = positional.join(" ").trim();
 			const result = await runtime.api.searchAgents({

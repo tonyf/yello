@@ -293,7 +293,7 @@ const readCommand = defineCommand({
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
 				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
-				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listOwnerScopeAgents() : [];
 				const actingAgentUserId = resolveManagedActingAgentUserId(
 					runtime,
 					managedAgents,

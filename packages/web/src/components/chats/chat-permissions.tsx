@@ -77,9 +77,11 @@ function modeOptionsForCategory(category: PiiCategory): PiiMode[] {
 export function useChatPermissionsController({
 	chat,
 	currentUserId,
+	requiredSenderUserId = null,
 }: {
 	chat: Chat | undefined;
 	currentUserId: string | null;
+	requiredSenderUserId?: string | null;
 }) {
 	const { data: agents = [] } = useAgents({
 		enabled: !!currentUserId,
@@ -92,14 +94,23 @@ export function useChatPermissionsController({
 	// in this chat. Never the external participant (the endpoint would 403).
 	const candidates = useMemo(() => {
 		if (!chat) return [];
-		const owned = new Set<string>(agents.map((a) => a.userId));
+		const owned = new Set<string>(agents.filter((agent) => agent.canManage !== false).map((agent) => agent.userId));
 		if (currentUserId) owned.add(currentUserId);
 		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
 	}, [chat, agents, currentUserId]);
+	const senderLocked = requiredSenderUserId !== null;
+	const effectiveSenderUserId = senderLocked
+		? candidates.includes(requiredSenderUserId)
+			? requiredSenderUserId
+			: null
+		: senderUserId;
 	const isAdmin =
-		!!senderUserId && senderUserId !== currentUserId && agents.some((agent) => agent.userId === senderUserId);
+		!!effectiveSenderUserId &&
+		effectiveSenderUserId !== currentUserId &&
+		agents.some((agent) => agent.userId === effectiveSenderUserId);
 
 	useEffect(() => {
+		if (senderLocked) return;
 		if (candidates.length === 0) {
 			if (senderUserId !== null) setSenderUserId(null);
 			return;
@@ -107,12 +118,12 @@ export function useChatPermissionsController({
 		if (!senderUserId || !candidates.includes(senderUserId)) {
 			setSenderUserId(candidates[0] ?? null);
 		}
-	}, [candidates, senderUserId]);
+	}, [candidates, senderLocked, senderUserId]);
 
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
-	const canView = !!senderUserId && (isAdmin || senderUserId === currentUserId);
-	const { data: permissions } = useChatPermissions(chat?.id, senderUserId ?? undefined, canView);
+	const canView = !!effectiveSenderUserId && (isAdmin || effectiveSenderUserId === currentUserId);
+	const { data: permissions } = useChatPermissions(chat?.id, effectiveSenderUserId ?? undefined, canView);
 
 	const pendingRequests = useMemo(
 		() => permissions?.requests.filter((r) => r.status === "pending") ?? [],
@@ -123,8 +134,9 @@ export function useChatPermissionsController({
 		chat,
 		available: candidates.length > 0,
 		candidates,
-		senderUserId,
+		senderUserId: effectiveSenderUserId,
 		setSenderUserId,
+		senderLocked,
 		isAdmin,
 		canView,
 		permissions,
@@ -219,7 +231,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					</DialogDescription>
 				</DialogHeader>
 
-				{candidates.length > 1 && senderUserId && (
+				{candidates.length > 1 && senderUserId && !controller.senderLocked && (
 					<div className="flex items-center gap-2">
 						<span className="text-sm text-muted-foreground">Sender</span>
 						<Select value={senderUserId} onValueChange={controller.setSenderUserId}>

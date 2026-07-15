@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -13,13 +13,15 @@ import {
 	ChatPermissionsButton,
 	type ChatPermissionsController,
 	ChatPermissionsDialog,
+	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
 // approve/deny/revoke calls. useAgents/useChatPermissions are only used by the controller hook, which
 // these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
-const { approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+	agentsState: { data: [] as Array<{ userId: string; canManage?: boolean }> },
 	approveMutate: vi.fn(),
 	denyMutate: vi.fn(),
 	setPolicyMutate: vi.fn(),
@@ -27,7 +29,7 @@ const { approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useAgents: () => ({ data: [] }),
+	useAgents: () => ({ data: agentsState.data }),
 	useChatPermissions: () => ({ data: undefined }),
 	useApprovePermissionRequest: () => ({ mutateAsync: approveMutate, isPending: false, variables: undefined }),
 	useDenyPermissionRequest: () => ({ mutateAsync: denyMutate, isPending: false, variables: undefined }),
@@ -93,6 +95,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		candidates: [SENDER_ID],
 		senderUserId: SENDER_ID,
 		setSenderUserId: vi.fn(),
+		senderLocked: false,
 		isAdmin: true,
 		canView: true,
 		permissions: PERMISSIONS,
@@ -104,10 +107,44 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 }
 
 afterEach(() => {
+	agentsState.data = [];
 	approveMutate.mockReset();
 	denyMutate.mockReset();
 	setPolicyMutate.mockReset();
 	revokeMutate.mockReset();
+});
+
+describe("useChatPermissionsController", () => {
+	test("locks the sender to the managed agent selected when the chat was opened", () => {
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				requiredSenderUserId: RECIPIENT_ID,
+			}),
+		);
+
+		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
+		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		expect(result.current.senderLocked).toBe(true);
+	});
+
+	test("does not fall back when the required managed sender is unavailable", () => {
+		agentsState.data = [{ userId: SENDER_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				requiredSenderUserId: RECIPIENT_ID,
+			}),
+		);
+
+		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderLocked).toBe(true);
+	});
 });
 
 describe("ChatPermissionsButton", () => {

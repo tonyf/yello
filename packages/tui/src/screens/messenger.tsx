@@ -20,7 +20,13 @@ import {
 	type RuntimeStatusState,
 	transitionRuntimeStatus,
 } from "../lib/runtime-status";
-import { computeUnread, nextUnreadChatId, readCursorForViewer, type UnreadState } from "../lib/unread";
+import {
+	computeUnread,
+	hydrateReadCursorsForViewer,
+	nextUnreadChatId,
+	readCursorForViewer,
+	type UnreadState,
+} from "../lib/unread";
 import { BecomeAgentOverlay } from "../overlays/become-agent";
 import { CommandPalette } from "../overlays/command-palette";
 import { CreateAgentOverlay } from "../overlays/create-agent";
@@ -106,12 +112,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const unreadByChatId = useMemo(() => {
 		const result: Record<string, UnreadState> = {};
 		for (const chat of chats) {
-			const serverCursor = readCursorForViewer(chat, chatParticipantUserId);
+			const serverCursor = readCursorForViewer(chat, chatParticipantUserId, auth.session?.user.id ?? null);
 			const cursor = Math.max(serverCursor ?? -1, localReadCursors[chat.id] ?? -1);
 			result[chat.id] = computeUnread(latestSeqNums[chat.id], cursor >= 0 ? cursor : null);
 		}
 		return result;
-	}, [chats, latestSeqNums, localReadCursors, chatParticipantUserId]);
+	}, [auth.session?.user.id, chats, latestSeqNums, localReadCursors, chatParticipantUserId]);
 
 	const handleChatRead = useCallback((chatId: string, seqNum: number) => {
 		setLatestSeqNums((current) => ((current[chatId] ?? -1) >= seqNum ? current : { ...current, [chatId]: seqNum }));
@@ -121,22 +127,28 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, []);
 
 	const refreshData = useCallback(() => {
-		api.listChats()
-			.then(setChats)
-			.catch(() => {});
-
 		if (isAgentMode && auth.actingAsAgent) {
+			api.listChats()
+				.then(setChats)
+				.catch(() => {});
 			api.listAgents()
 				.then(setAgents)
 				.catch(() => {});
 		} else {
 			api.listAgents()
-				.then((result) => {
+				.then(async (result) => {
 					setAgents(result);
-					if (result.length > 0 && !selectedAgent) {
-						setSelectedAgent(result[0] ?? null);
-					}
+					const source =
+						selectedAgent && result.some((agent) => agent.userId === selectedAgent.userId)
+							? selectedAgent
+							: (result[0] ?? null);
+					setSelectedAgent(source);
+					const listedChats = await api.listChats();
+					return source
+						? hydrateReadCursorsForViewer(listedChats, source.userId, (chatId) => api.getChatDetail(chatId))
+						: listedChats;
 				})
+				.then(setChats)
 				.catch(() => {});
 		}
 	}, [auth.actingAsAgent, api, selectedAgent, isAgentMode]);

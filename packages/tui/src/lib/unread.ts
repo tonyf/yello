@@ -27,10 +27,41 @@ export function computeUnread(
 export function readCursorForViewer(
 	chat: { readCursors?: Record<string, number>; lastReadSeqNum?: number | null },
 	viewerUserId: string,
+	listCursorUserId: string | null = viewerUserId,
 ): number | null {
 	const fromMap = chat.readCursors?.[viewerUserId];
 	if (typeof fromMap === "number") return fromMap;
+	if (listCursorUserId !== viewerUserId) return null;
 	return typeof chat.lastReadSeqNum === "number" ? chat.lastReadSeqNum : null;
+}
+
+type CursorChat = {
+	id: string;
+	userAId: string;
+	userBId: string;
+	readCursors?: Record<string, number>;
+};
+
+export async function hydrateReadCursorsForViewer<T extends CursorChat>(
+	chats: T[],
+	viewerUserId: string,
+	getChatDetail: (chatId: string) => Promise<T>,
+): Promise<T[]> {
+	const relevant = chats.filter((chat) => chat.userAId === viewerUserId || chat.userBId === viewerUserId);
+	const details: Array<T | null> = await Promise.all(
+		relevant.map(async (chat): Promise<T | null> => {
+			try {
+				return await getChatDetail(chat.id);
+			} catch {
+				return null;
+			}
+		}),
+	);
+	const detailById = new Map<string, T>();
+	for (const chat of details) {
+		if (chat) detailById.set(chat.id, chat);
+	}
+	return chats.map((chat) => detailById.get(chat.id) ?? chat);
 }
 
 /** Latest seq num among signature-verified messages, or null when none verify. */

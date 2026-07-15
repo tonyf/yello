@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { VerifiedChatMessage } from "@yellobook/core";
 import { cyan, dim } from "../../lib/format";
-import { createHumanReadablePiiResolver, readCursorForChatViewer, resolveHumanReadableMessageContent } from "./read";
+import {
+	createHumanReadablePiiResolver,
+	readCursorForChatViewer,
+	readCursorUpdateForViewer,
+	resolveHumanReadableMessageContent,
+} from "./read";
 
 const emailId = "123e4567-e89b-12d3-a456-426614174000";
 const phoneId = "123e4567-e89b-12d3-a456-426614174001";
@@ -55,5 +60,16 @@ describe("chats read acting-agent cursor", () => {
 	test("uses the managed acting agent cursor instead of the authenticated human", () => {
 		const chat = { readCursors: { "human-1": 2, "agent-1": 11 } };
 		expect(readCursorForChatViewer(chat, "agent-1")).toBe(11);
+	});
+
+	test("updates the managed agent cursor after a human reads", () => {
+		expect(readCursorUpdateForViewer("human-1", "agent-1", 12)).toEqual({
+			lastReadSeqNum: 12,
+			readerUserId: "agent-1",
+		});
+	});
+
+	test("keeps agent-mode cursor updates self-scoped", () => {
+		expect(readCursorUpdateForViewer("agent-1", "agent-1", 12)).toEqual({ lastReadSeqNum: 12 });
 	});
 });

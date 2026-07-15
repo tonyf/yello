@@ -62,6 +62,13 @@ export function readCursorForChatViewer(chat: Pick<Chat, "readCursors">, viewerU
 	return chat.readCursors?.[viewerUserId] ?? null;
 }
 
+export function readCursorUpdateForViewer(authenticatedUserId: string, viewerUserId: string, lastReadSeqNum: number) {
+	return {
+		lastReadSeqNum,
+		...(viewerUserId === authenticatedUserId ? {} : { readerUserId: viewerUserId }),
+	};
+}
+
 function printMessage(
 	message: VerifiedChatMessage,
 	labels: {
@@ -271,9 +278,10 @@ const readCommand = defineCommand({
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
 				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
 				const actingAgentUserId = resolveManagedActingAgentUserId(
 					runtime,
-					await runtime.api.listAgents(),
+					managedAgents,
 					flags.as,
 					profile.agent.userId,
 				);
@@ -305,6 +313,7 @@ const readCommand = defineCommand({
 			const jsonMeta = runtimeMeta(runtime, { chatId: chat.id });
 			const access = await runtime.api.getS2ChatAccess(chatId);
 			const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
+			const serverCursorEnabled = flags.checkpoint || flags.unread;
 			const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
 			const serverCursor = flags.unread ? readCursorForChatViewer(chat, chatViewerUserId) : null;
 			const resumeOffset =
@@ -320,9 +329,14 @@ const readCommand = defineCommand({
 			let maxProcessedSeqNum = checkpoint ?? -1;
 
 			async function recordCheckpoint(seqNum: number) {
-				if (!checkpointEnabled || seqNum <= maxProcessedSeqNum) return;
-				maxProcessedSeqNum = updateChatOffset(chat.id, runtime.user.id, seqNum);
-				await runtime.api.updateChatReadCursor(chat.id, { lastReadSeqNum: maxProcessedSeqNum }).catch(() => {});
+				if (!serverCursorEnabled || seqNum <= maxProcessedSeqNum) return;
+				maxProcessedSeqNum = checkpointEnabled ? updateChatOffset(chat.id, runtime.user.id, seqNum) : seqNum;
+				await runtime.api
+					.updateChatReadCursor(
+						chat.id,
+						readCursorUpdateForViewer(runtime.user.id, chatViewerUserId, maxProcessedSeqNum),
+					)
+					.catch(() => {});
 			}
 
 			if (flags.json) {

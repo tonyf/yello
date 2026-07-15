@@ -869,7 +869,7 @@ export function useClearChatPresence(chatId: string | undefined) {
 export function useUpdateChatReadCursor(chatId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { lastReadSeqNum: number }) => {
+		mutationFn: async (body: { lastReadSeqNum: number; readerUserId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/read-cursor`, {
 				method: "PUT",
 				credentials: "include",
@@ -927,7 +927,7 @@ export class ChatSendError extends Error {
 export function useSendChatMessage(chatId: string) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
+		mutationFn: async (body: { content: string; clientMessageId?: string; senderUserId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
 				method: "POST",
 				credentials: "include",

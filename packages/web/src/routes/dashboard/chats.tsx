@@ -145,6 +145,7 @@ function ChatsPage() {
 
 	const { chat: chatParam } = Route.useSearch();
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
+	const [requiredSenderByChatId, setRequiredSenderByChatId] = useState<Record<string, string>>({});
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
 
@@ -195,7 +196,8 @@ function ChatsPage() {
 								agents={agents}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
-								onChatCreated={(chatId) => {
+								onChatCreated={({ chatId, actingAgentUserId }) => {
+									setRequiredSenderByChatId((current) => ({ ...current, [chatId]: actingAgentUserId }));
 									setSelectedChatId(chatId);
 									setSearch("");
 								}}
@@ -234,7 +236,13 @@ function ChatsPage() {
 
 			<div className="flex flex-1 flex-col overflow-hidden">
 				{selectedChatId ? (
-					<ChatDetailPanel chatId={selectedChatId} onDelete={setChatToDelete} agentsById={agentsById} />
+					<ChatDetailPanel
+						agentsById={agentsById}
+						chatId={selectedChatId}
+						onDelete={setChatToDelete}
+						requiredSenderUserId={requiredSenderByChatId[selectedChatId] ?? null}
+						viewerId={currentUserId}
+					/>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -254,6 +262,12 @@ function ChatsPage() {
 				onClose={() => setChatToDelete(null)}
 				onDeleted={(chatId) => {
 					setChatToDelete(null);
+					setRequiredSenderByChatId((current) => {
+						if (!(chatId in current)) return current;
+						const next = { ...current };
+						delete next[chatId];
+						return next;
+					});
 					if (selectedChatId === chatId) {
 						setSelectedChatId(null);
 					}
@@ -272,7 +286,7 @@ function NewChatDialog({
 	agents: Agent[];
 	disabled: boolean;
 	isLoading: boolean;
-	onChatCreated: (chatId: string) => void;
+	onChatCreated: (result: { chatId: string; actingAgentUserId: string }) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
@@ -314,7 +328,7 @@ function NewChatDialog({
 				agentUserId: sourceAgentUserId,
 				...(agentHandle.includes("/") ? { peerAgentHandle: agentHandle } : { peerAgentUserId: agent.userId }),
 			});
-			onChatCreated(chat.id);
+			onChatCreated({ chatId: chat.id, actingAgentUserId: sourceAgentUserId });
 			closeDialog();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to create chat");
@@ -559,14 +573,18 @@ function ChatDetailPanel({
 	chatId,
 	onDelete,
 	agentsById,
+	viewerId,
+	requiredSenderUserId,
 }: {
 	chatId: string;
 	onDelete: (chat: Chat) => void;
 	agentsById: Map<string, Agent>;
+	viewerId: string | null;
+	requiredSenderUserId: string | null;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId);
-	const { data: session } = authClient.useSession();
-	const currentUserId = session?.user.id ?? null;
+	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId, requiredSenderUserId });
+	const currentUserId = permissions.senderUserId;
 	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
 	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
 	const { data: presenceSnapshots } = usePresenceSnapshots(presenceUserIds, chat?.id, !!chat);
@@ -577,7 +595,6 @@ function ChatDetailPanel({
 	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id);
 	usePresenceContextChat(chat?.id, canWrite);
 	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
-	const permissions = useChatPermissionsController({ chat, currentUserId });
 
 	if (isPending) {
 		return (
@@ -734,7 +751,7 @@ function S2ChatRuntimeSection({
 					content = guarded.text;
 					patchPending(clientMessageId, { content, redacted: true });
 				}
-				await sendMessage.mutateAsync({ clientMessageId, content });
+				await sendMessage.mutateAsync({ clientMessageId, content, senderUserId: currentUserId ?? undefined });
 				// Leave the echo in place; it drops when the delivered message arrives.
 				return true;
 			} catch (err) {
@@ -773,7 +790,16 @@ function S2ChatRuntimeSection({
 				setIsSending(false);
 			}
 		},
-		[chat.id, controller.senderUserId, patchPending, piiModes, queryClient, sendMessage, upsertPending],
+		[
+			chat.id,
+			controller.senderUserId,
+			currentUserId,
+			patchPending,
+			piiModes,
+			queryClient,
+			sendMessage,
+			upsertPending,
+		],
 	);
 
 	const sendText = useCallback(
@@ -932,7 +958,12 @@ function ChatThread({
 						</MessageScrollerContent>
 					</MessageScrollerViewport>
 					<MessageScrollerButton />
-					<ChatReadCursor canWrite={canWrite} chatId={chat.id} latestValidSeqNum={latestValidSeqNum} />
+					<ChatReadCursor
+						canWrite={canWrite}
+						chatId={chat.id}
+						latestValidSeqNum={latestValidSeqNum}
+						readerUserId={currentUserId}
+					/>
 				</MessageScroller>
 			</MessageScrollerProvider>
 			<div className="shrink-0 border-t bg-background">
@@ -952,21 +983,23 @@ function ChatReadCursor({
 	canWrite,
 	chatId,
 	latestValidSeqNum,
+	readerUserId,
 }: {
 	canWrite: boolean;
 	chatId: string;
 	latestValidSeqNum: number | null;
+	readerUserId: string | null;
 }) {
 	const { end: canScrollToEnd } = useMessageScrollerScrollable();
 	const lastVisibleSeqNumRef = useRef<number | null>(null);
 	const updateReadCursor = useUpdateChatReadCursor(chatId);
 
 	useEffect(() => {
-		if (canScrollToEnd || !canWrite || latestValidSeqNum === null) return;
+		if (canScrollToEnd || !canWrite || latestValidSeqNum === null || !readerUserId) return;
 		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
 		lastVisibleSeqNumRef.current = latestValidSeqNum;
-		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
-	}, [canScrollToEnd, canWrite, latestValidSeqNum, updateReadCursor]);
+		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum, readerUserId });
+	}, [canScrollToEnd, canWrite, latestValidSeqNum, readerUserId, updateReadCursor]);
 
 	return null;
 }

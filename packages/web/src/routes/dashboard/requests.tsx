@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowDownLeftIcon, ArrowUpRightIcon, BotIcon, CheckIcon, ShieldIcon, UserIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import type { ContactPolicy, ContactRequest, PiiCategory, PiiMode } from "@/components/agents/types";
+import type { ContactPolicy, ContactRequest, PiiCategory } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
+import { mergeRedactionCategories } from "@/lib/contact-policy-editor";
 import {
 	useAcceptContactRequest,
 	useApproveContactRequestSend,
@@ -58,13 +59,6 @@ function redactionCategoriesFromPolicy(policy: ContactPolicy): PiiCategory[] {
 	const modes = policy.rules.communication?.pii?.modes;
 	if (!modes) return [];
 	return PII_CATEGORIES.filter((category) => modes[category] === "redact");
-}
-
-function modesFromRedactionCategories(categories: readonly PiiCategory[]): Record<PiiCategory, PiiMode> {
-	const redactCategories = new Set(categories);
-	return Object.fromEntries(
-		PII_CATEGORIES.map((category) => [category, redactCategories.has(category) ? "redact" : "allow"]),
-	) as Record<PiiCategory, PiiMode>;
 }
 
 function ContactRequestsPage() {
@@ -513,7 +507,7 @@ function RuleDefinitionDialog({
 			rules: {
 				communication: {
 					pii: {
-						modes: modesFromRedactionCategories(categories),
+						modes: mergeRedactionCategories(categories, request.policy.rules.communication?.pii?.modes),
 					},
 					...(trimmedInstructions
 						? {

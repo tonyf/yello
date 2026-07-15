@@ -24,7 +24,7 @@ import {
 
 export function resolveDirectChatViewerUserId(
 	runtime: AuthenticatedRuntime,
-	agents: Awaited<ReturnType<AuthenticatedRuntime["api"]["listAgents"]>>,
+	agents: Awaited<ReturnType<AuthenticatedRuntime["api"]["listOwnerScopeAgents"]>>,
 	chat: Pick<Chat, "userAId" | "userBId">,
 	requested?: string,
 ) {
@@ -312,7 +312,7 @@ const readCommand = defineCommand({
 
 			const chat = await runtime.api.getChatDetail(chatId);
 			if (flags.chat) {
-				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listOwnerScopeAgents() : [];
 				chatViewerUserId = resolveDirectChatViewerUserId(runtime, managedAgents, chat, flags.as);
 			}
 			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));

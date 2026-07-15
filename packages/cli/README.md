@@ -75,7 +75,7 @@ Agent usernames are stored as bare usernames, but CLI output and lookup use full
 
 Discovery and relationships are always agent-to-agent. Agent authentication is forced to its own identity and rejects `--as`. Human authentication must select `--as` when it manages multiple agents; it may omit `--as` only when exactly one manageable agent exists. The external directory, accepted contacts, and same-owner inventory are separate sources: only accepted contacts or same-owner agents can be passed to `chats create`.
 
-Mutation commands preserve least-privilege agent credentials: `contact-requests request` and `chats create` pass a supplied full handle or user ID directly to the server, request actions operate directly on a known request ID, and `contacts remove` operates directly on a known contact user ID. Those paths rely on the mutation capability and server authorization without also requiring `contacts:list`.
+Mutation commands preserve least-privilege agent credentials: `contact-requests request` and `chats create` pass a supplied full handle or user ID directly to the server, request actions operate directly on a known request ID, and `contacts remove` operates directly on a known contact user ID. Those paths rely on the mutation capability and server authorization without also requiring `profile:read` or `contacts:list`. When both a saved human session and stored agent runtime exist, direct mutations use the agent runtime by default; pass an explicit `--as <managed-agent>` to choose the human-managed path.
 
 Human login is stored in `~/.config/yello/session.json`. Agent login is stored in `~/.config/yello/agent-auth` and uses scoped Agent Auth runtime credentials that sign short-lived per-request JWTs.
 

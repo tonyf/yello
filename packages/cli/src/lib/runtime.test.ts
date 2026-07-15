@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent } from "@yellobook/core";
@@ -150,6 +150,97 @@ describe("direct mutation authentication", () => {
 			expect(runtime.mode).toBe("agent");
 			expect(runtime.api.authSource).toBe("env");
 			expect(fetchCalls).toBe(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("prefers a stored agent runtime over a coexisting saved human session without a profile preflight", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-precedence-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		delete process.env.YELLO_API_KEY;
+		writeFileSync(
+			join(configDir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "human-session-token",
+				user: { id: "human-1", name: "Human", email: "human@example.test", role: "user" },
+				createdAt: "2026-07-15T00:00:00.000Z",
+				updatedAt: "2026-07-15T00:00:00.000Z",
+			}),
+		);
+		const agentsDir = join(configDir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "runtime-agent.json"),
+			JSON.stringify({
+				version: 1,
+				baseUrl: "http://localhost:3000",
+				issuer: "http://localhost:3000",
+				authAgentId: "runtime-agent",
+				authHostId: "host-1",
+				name: "Stored Agent",
+				agentPrivateJwk: {},
+				agentPublicJwk: {},
+				agentKid: "agent-kid",
+				hostKid: "host-kid",
+				grantedCapabilities: ["contacts:request"],
+				linkedYelloAgentUserId: "agent-self",
+				createdAt: "2026-07-15T00:00:00.000Z",
+				updatedAt: "2026-07-15T00:00:00.000Z",
+			}),
+		);
+		const originalFetch = globalThis.fetch;
+		let fetchCalls = 0;
+		globalThis.fetch = (() => {
+			fetchCalls += 1;
+			throw new Error("profile preflight should not run");
+		}) as unknown as typeof fetch;
+		try {
+			const runtime = await requireDirectMutationRuntime();
+			expect(runtime.mode).toBe("agent");
+			expect(runtime.api.agentConnection?.linkedYelloAgentUserId).toBe("agent-self");
+			expect(fetchCalls).toBe(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("honors explicit human acting-agent selection when both credential types are stored", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-human-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		delete process.env.YELLO_API_KEY;
+		writeFileSync(
+			join(configDir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "human-session-token",
+				createdAt: "2026-07-15T00:00:00.000Z",
+				updatedAt: "2026-07-15T00:00:00.000Z",
+			}),
+		);
+		const agentsDir = join(configDir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "runtime-agent.json"),
+			JSON.stringify({ version: 1, authAgentId: "runtime-agent", name: "Stored Agent" }),
+		);
+		const originalFetch = globalThis.fetch;
+		const paths: string[] = [];
+		globalThis.fetch = (async (input) => {
+			paths.push(new URL(String(input)).pathname);
+			return new Response(
+				JSON.stringify({ id: "human-1", name: "Human", email: "human@example.test", role: "user" }),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		}) as typeof fetch;
+		try {
+			const runtime = await requireDirectMutationRuntime({ preferHuman: true });
+			expect(runtime.mode).toBe("human");
+			expect(runtime.mode === "human" ? runtime.runtime.user.id : null).toBe("human-1");
+			expect(paths).toEqual(["/api/users/me"]);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}

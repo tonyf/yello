@@ -39,7 +39,7 @@ const requestCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const target = positional[0];
 			if (!target) throw new Error("Specify a directory agent handle or user ID.");
-			const runtime = await requireDirectMutationRuntime();
+			const runtime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
 			if (runtime.mode === "agent" && flags.as) {
 				throw new WorkflowError(
 					"invalid_acting_agent",

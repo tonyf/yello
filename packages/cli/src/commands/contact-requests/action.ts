@@ -11,8 +11,9 @@ import {
 	refreshContactRequestPerspective,
 	requestActingAgent,
 	resolveRequestScope,
+	WorkflowError,
 } from "../../lib/relationships.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { type ApiClient, directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 export type ContactRequestAction = "accept" | "reject" | "approve-send" | "deny-send";
 
@@ -41,11 +42,7 @@ export function projectTransitionedContactRequest(request: ContactRequest) {
 	return projectContactRequest(request);
 }
 
-async function performAction(
-	action: ContactRequestAction,
-	runtime: Awaited<ReturnType<typeof requireAuthenticatedRuntime>>,
-	request: ContactRequest,
-) {
+async function performAction(action: ContactRequestAction, runtime: { api: ApiClient }, request: ContactRequest) {
 	if (action === "accept") return runtime.api.acceptContactRequest(request.id);
 	if (action === "reject") return runtime.api.rejectContactRequest(request.id);
 	if (action === "approve-send") return runtime.api.approveContactRequestSend(request.id);
@@ -66,24 +63,35 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 			withJsonErrors(flags.json, async () => {
 				const requestId = positional[0];
 				if (!requestId) throw new Error("Specify a contact request ID.");
-				const runtime = await requireAuthenticatedRuntime();
-				const scope = await resolveRequestScope(runtime, flags.as);
-				if (runtime.mode === "agent") {
-					const result = await performAction(action, runtime, { id: requestId } as ContactRequest);
-					const actingAgent = scope.actingAgent;
-					if (!actingAgent) throw new Error("Agent action scope is unavailable.");
+				const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+				if (directRuntime.mode === "agent" && flags.as) {
+					throw new WorkflowError(
+						"invalid_acting_agent",
+						"Agent authentication is always scoped to itself; remove --as.",
+					);
+				}
+
+				if (directRuntime.mode === "agent") {
+					const result = await performAction(action, directRuntime, { id: requestId } as ContactRequest);
+					const actingAgentUserId = directMutationAgentUserId(directRuntime);
 
 					if (flags.json) {
 						printJson(
 							jsonDocument(
 								`contactRequests.${action}`,
 								{
-									actingAgent: projectActingAgent(actingAgent),
+									actingAgent: {
+										userId: actingAgentUserId,
+										name: directRuntime.api.agentConnection?.name ?? null,
+										handle: null,
+										username: null,
+										owner: null,
+									},
 									action,
 									request: { id: requestId, status: resultingStatus[action] },
 									result,
 								},
-								runtimeMeta(runtime),
+								runtimeMeta(directRuntime),
 							),
 						);
 						return;
@@ -92,6 +100,9 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 					console.log(`${green("✓")} ${verbs[action]} contact request ${bold(requestId)}`);
 					return;
 				}
+
+				const runtime = directRuntime.runtime;
+				const scope = await resolveRequestScope(runtime, flags.as);
 				const request = await findContactRequestById(runtime, scope, requestId);
 				assertContactRequestAction(request, action);
 				const actingAgent = requestActingAgent(runtime, scope, request, action);

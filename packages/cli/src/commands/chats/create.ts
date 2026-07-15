@@ -2,21 +2,36 @@ import { defineCommand, option } from "@bunli/core";
 import type { Chat } from "@yellobook/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, projectActingAgent, projectChat, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectChat, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import type { ActingAgent, ResolvedChatPeer } from "../../lib/relationships.js";
-import { directAgentSelector, resolveActingAgent, resolveChatPeer } from "../../lib/relationships.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { directAgentSelector, resolveActingAgent, resolveChatPeer, WorkflowError } from "../../lib/relationships.js";
+import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+
+type CreatedChatActingAgent = Omit<ActingAgent, "userId" | "name"> & {
+	userId: string | null;
+	name: string | null;
+};
+
+type CreatedChatPeer = Omit<ResolvedChatPeer, "peer"> & {
+	peer: Omit<ResolvedChatPeer["peer"], "userId"> & { userId: string | null };
+};
 
 export function projectCreatedChatResult(
 	result: Chat & { created?: boolean },
-	actingAgent: ActingAgent,
-	resolved: ResolvedChatPeer,
+	actingAgent: CreatedChatActingAgent,
+	resolved: CreatedChatPeer,
 	detail?: Chat | null,
 ) {
 	return {
 		created: result.created ?? false,
-		actingAgent: projectActingAgent(actingAgent),
+		actingAgent: {
+			userId: actingAgent.userId,
+			name: actingAgent.name,
+			handle: actingAgent.handle,
+			username: actingAgent.username,
+			owner: actingAgent.owner,
+		},
 		peer: {
 			agent: resolved.peer,
 			relationship: resolved.relationship,
@@ -45,28 +60,58 @@ const createCommand = defineCommand({
 	},
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
-			const actingAgent = await resolveActingAgent(runtime, flags.as);
-			const resolved = runtime.mode === "human" ? await resolveChatPeer(runtime, actingAgent, flags.with) : null;
+			const runtime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+			if (runtime.mode === "agent" && flags.as) {
+				throw new WorkflowError(
+					"invalid_acting_agent",
+					"Agent authentication is always scoped to itself; remove --as.",
+				);
+			}
+			const actingAgent = runtime.mode === "human" ? await resolveActingAgent(runtime.runtime, flags.as) : null;
+			const resolved =
+				runtime.mode === "human" && actingAgent
+					? await resolveChatPeer(runtime.runtime, actingAgent, flags.with)
+					: null;
 			const selector = directAgentSelector(flags.with);
 			const result = await runtime.api.createChat({
-				agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+				agentUserId: runtime.mode === "human" ? (actingAgent as ActingAgent).userId : undefined,
 				...(resolved
 					? { peerAgentUserId: resolved.peer.userId }
 					: selector.kind === "user_id"
 						? { peerAgentUserId: selector.value }
 						: { peerAgentHandle: selector.value }),
 			});
+			const knownAgentUserId =
+				runtime.mode === "agent"
+					? (directMutationAgentUserId(runtime) ??
+						(selector.kind === "user_id"
+							? result.userAId === selector.value
+								? result.userBId
+								: result.userAId
+							: null))
+					: (actingAgent as ActingAgent).userId;
+			const projectedActingAgent: CreatedChatActingAgent = actingAgent ?? {
+				userId: knownAgentUserId,
+				name: runtime.api.agentConnection?.name ?? process.env.YELLO_AGENT_NAME?.trim() ?? null,
+				username: process.env.YELLO_AGENT_USERNAME?.trim() || null,
+				handle: null,
+				owner: null,
+			};
+			const directPeerUserId = knownAgentUserId
+				? result.userAId === knownAgentUserId
+					? result.userBId
+					: result.userAId
+				: null;
 			const projectedPeer =
 				resolved ??
 				({
 					peer: {
-						userId: result.userAId === actingAgent.userId ? result.userBId : result.userAId,
+						userId: selector.kind === "user_id" ? selector.value : directPeerUserId,
 						name: selector.value,
 						handle: selector.kind === "handle" ? selector.value : null,
 					},
 					relationship: "contact_or_same_owner",
-				} satisfies ResolvedChatPeer);
+				} satisfies CreatedChatPeer);
 
 			if (flags.json) {
 				// Preserve the v1 projected chat shape whenever the caller can read the
@@ -75,7 +120,7 @@ const createCommand = defineCommand({
 				printJson(
 					jsonDocument(
 						"chats.create",
-						projectCreatedChatResult(result, actingAgent, projectedPeer, detail),
+						projectCreatedChatResult(result, projectedActingAgent, projectedPeer, detail),
 						runtimeMeta(runtime),
 					),
 				);

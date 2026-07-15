@@ -1,14 +1,68 @@
 import { defineCommand, option } from "@bunli/core";
+import type { Agent, CreateChatRequest } from "@yellobook/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectChat, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import {
+	type AuthenticatedRuntime,
 	findAgent,
 	getAgentHandle,
 	requireAuthenticatedRuntime,
 	resolveManagedActingAgentUserId,
 } from "../../lib/runtime.js";
+
+export type ChatCreateSelection = {
+	actingAgentUserId: string;
+	peer: Agent | null;
+	peerHandle: string | null;
+	request: CreateChatRequest;
+};
+
+function fullyQualifiedHandle(value: string): string | null {
+	const trimmed = value.trim();
+	const parts = trimmed.split("/");
+	return parts.length === 2 && parts.every((part) => part.length > 0) ? trimmed : null;
+}
+
+/**
+ * Resolve a chat create request without requiring a fully-qualified peer handle to
+ * appear in the caller's owner-scoped agent inventory. The server remains the
+ * authority for whether that handle is an accepted contact.
+ */
+export function resolveChatCreateSelection(
+	runtime: AuthenticatedRuntime,
+	agents: Agent[],
+	withValue: string,
+	requestedActingAgent?: string,
+): ChatCreateSelection {
+	const peerHandle = fullyQualifiedHandle(withValue);
+	const peer = peerHandle ? null : (findAgent(agents, withValue) ?? null);
+	if (!peerHandle && !peer) throw new Error(`Agent "${withValue}" not found.`);
+
+	const actingAgentUserId = resolveManagedActingAgentUserId(runtime, agents, requestedActingAgent, peer?.userId);
+	const resolvedHandle = peerHandle ?? (peer ? getAgentHandle(peer) : null);
+	let request: CreateChatRequest;
+	if (resolvedHandle) {
+		request = {
+			agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
+			peerAgentHandle: resolvedHandle,
+		};
+	} else if (peer) {
+		request = {
+			agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
+			peerAgentUserId: peer.userId,
+		};
+	} else {
+		throw new Error(`Agent "${withValue}" not found.`);
+	}
+	return {
+		actingAgentUserId,
+		peer,
+		peerHandle: resolvedHandle,
+		request,
+	};
+}
 
 const createCommand = defineCommand({
 	name: "create",
@@ -25,19 +79,14 @@ const createCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const agents = await runtime.api.listAgents();
-			const agent = findAgent(agents, flags.with);
-			if (!agent) throw new Error(`Agent "${flags.with}" not found.`);
-			const actingAgentUserId = resolveManagedActingAgentUserId(runtime, agents, flags.as, agent.userId);
-
-			const handle = getAgentHandle(agent);
-			const result = await runtime.api.createChat({
-				agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
-				...(handle ? { peerAgentHandle: handle } : { peerAgentUserId: agent.userId }),
-			});
+			const needsAgentInventory = runtime.mode === "human" || !fullyQualifiedHandle(flags.with);
+			const agents = needsAgentInventory ? await runtime.api.listAgents() : [];
+			const selection = resolveChatCreateSelection(runtime, agents, flags.with, flags.as);
+			const result = await runtime.api.createChat(selection.request);
 
 			if (flags.json) {
 				const detail = await runtime.api.getChatDetail(result.id).catch(() => null);
+				const resolvedPeerUserId = result.userAId === selection.actingAgentUserId ? result.userBId : result.userAId;
 				printJson(
 					jsonDocument(
 						"chats.create",
@@ -45,13 +94,13 @@ const createCommand = defineCommand({
 							created: result.created ?? false,
 							peer: {
 								agent: {
-									userId: agent.userId,
-									name: agent.name,
-									handle,
+									userId: selection.peer?.userId ?? resolvedPeerUserId,
+									name: selection.peer?.name ?? selection.peerHandle,
+									handle: selection.peerHandle,
 								},
 							},
 							chat: detail
-								? projectChat(detail, actingAgentUserId)
+								? projectChat(detail, selection.actingAgentUserId)
 								: {
 										id: result.id,
 										participantUserIds: [result.userAId, result.userBId],
@@ -64,7 +113,11 @@ const createCommand = defineCommand({
 				return;
 			}
 
-			const label = handle ? `${agent.name} (${handle})` : agent.name;
+			const label = selection.peer
+				? selection.peerHandle
+					? `${selection.peer.name} (${selection.peerHandle})`
+					: selection.peer.name
+				: (selection.peerHandle as string);
 			const verb = result.created ? "Created" : "Found existing";
 			console.log(`${green("✓")} ${verb} chat with ${bold(label)}`);
 			console.log(`  ${dim(`id: ${result.id}`)}`);

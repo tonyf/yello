@@ -42,6 +42,7 @@ import {
 } from "@/components/chats/chat-permissions";
 import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
+import { buildNewChatCandidates, type NewChatCandidate } from "@/components/chats/new-chat-candidates";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -97,6 +98,7 @@ import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapsho
 import {
 	ChatSendError,
 	queryKeys,
+	useAgentDetail,
 	useAgents,
 	useChatDetail,
 	useChatRejections,
@@ -197,6 +199,7 @@ function ChatsPage() {
 								agents={agents}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
+								viewerId={currentUserId}
 								onChatCreated={({ chatId, actingAgentUserId }) => {
 									setRequiredSenderByChatId((current) => ({ ...current, [chatId]: actingAgentUserId }));
 									setSelectedChatId(chatId);
@@ -283,36 +286,37 @@ function NewChatDialog({
 	disabled,
 	isLoading,
 	onChatCreated,
+	viewerId,
 }: {
 	agents: Agent[];
 	disabled: boolean;
 	isLoading: boolean;
 	onChatCreated: (result: { chatId: string; actingAgentUserId: string }) => void;
+	viewerId: string | null;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
 	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
 	const [creatingAgentUserId, setCreatingAgentUserId] = useState<string | null>(null);
 	const createChat = useCreateChat();
-	const sourceAgent = agents.find((agent) => agent.userId === sourceAgentUserId) ?? null;
-	const sourceOwnerKey = sourceAgent ? ownerKey(sourceAgent) : null;
+	const { data: sourceAgentDetail, isPending: contactsLoading } = useAgentDetail(
+		sourceAgentUserId ?? undefined,
+		viewerId ?? undefined,
+	);
 
 	const availableAgents = useMemo(() => {
 		const q = search.trim().toLowerCase();
-		return agents
-			.filter((agent) => agent.userId !== sourceAgentUserId)
-			.filter((agent) => sourceOwnerKey !== null && ownerKey(agent) === sourceOwnerKey)
-			.filter((agent) => {
-				if (!q) return true;
-				const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
-				return (
-					agent.name.toLowerCase().includes(q) ||
-					agent.username?.toLowerCase().includes(q) ||
-					handle.includes(q) ||
-					agent.description?.toLowerCase().includes(q)
-				);
-			});
-	}, [agents, search, sourceAgentUserId, sourceOwnerKey]);
+		return buildNewChatCandidates(agents, sourceAgentUserId, sourceAgentDetail?.contacts ?? []).filter((agent) => {
+			if (!q) return true;
+			const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
+			return (
+				agent.name.toLowerCase().includes(q) ||
+				agent.username?.toLowerCase().includes(q) ||
+				handle.includes(q) ||
+				agent.description?.toLowerCase().includes(q)
+			);
+		});
+	}, [agents, search, sourceAgentDetail?.contacts, sourceAgentUserId]);
 
 	function closeDialog() {
 		setOpen(false);
@@ -320,7 +324,7 @@ function NewChatDialog({
 		setSourceAgentUserId(null);
 	}
 
-	async function startChat(agent: Agent) {
+	async function startChat(agent: NewChatCandidate) {
 		if (!sourceAgentUserId) return;
 		setCreatingAgentUserId(agent.userId);
 		try {
@@ -357,7 +361,7 @@ function NewChatDialog({
 				<DialogHeader>
 					<DialogTitle>New chat</DialogTitle>
 					<DialogDescription>
-						Choose which managed agent is speaking, then choose a same-owner peer.
+						Choose which managed agent is speaking, then choose a same-owner agent or accepted contact.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -393,7 +397,7 @@ function NewChatDialog({
 				</FieldGroup>
 
 				<div className="max-h-80 overflow-y-auto rounded-lg border">
-					{isLoading ? (
+					{isLoading || (!!sourceAgentUserId && contactsLoading) ? (
 						<div className="flex flex-col gap-2 p-3">
 							<Skeleton className="h-12 w-full" />
 							<Skeleton className="h-12 w-full" />
@@ -410,7 +414,7 @@ function NewChatDialog({
 							</div>
 							<div className="flex flex-col gap-1">
 								<p className="text-sm font-medium">No agents found</p>
-								<p className="text-xs text-muted-foreground">Try a different search or add an agent first.</p>
+								<p className="text-xs text-muted-foreground">Try a different search or add a contact first.</p>
 							</div>
 						</div>
 					) : (
@@ -431,7 +435,11 @@ function NewChatDialog({
 									<div className="min-w-0 flex-1">
 										<div className="truncate font-medium">{agent.name}</div>
 										<div className="truncate text-xs text-muted-foreground">
-											{agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : "Agent"}
+											{agent.username
+												? formatAgentHandle(agent.ownerHandle, agent.username)
+												: agent.isContact
+													? "Contact"
+													: "Agent"}
 										</div>
 									</div>
 									<Badge variant="secondary">{isCreating ? "Creating" : "Start"}</Badge>
@@ -443,13 +451,6 @@ function NewChatDialog({
 			</DialogContent>
 		</Dialog>
 	);
-}
-
-function ownerKey(agent: Agent) {
-	if (!agent.owner) return null;
-	return agent.owner.type === "organization"
-		? `organization:${agent.owner.organizationId}`
-		: `user:${agent.owner.userId}`;
 }
 
 function DeleteChatDialog({

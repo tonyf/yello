@@ -238,6 +238,15 @@ export type ContactPolicy = {
 	};
 };
 
+export type AgentContact = {
+	contactId: string;
+	contactUserId: string;
+	contactName: string;
+	contactImage: string | null;
+	policy: ContactPolicy;
+	addedAt: string;
+};
+
 export type FriendRequestStatus = SharedFriendRequestStatus;
 export type FriendRequestDirection = SharedFriendRequestDirection;
 export type FriendRequestAgent = SharedFriendRequestAgent;
@@ -1370,6 +1379,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return requestAllPages<Agent>("/api/users", {
 				capability: "contacts:list",
 			});
+		},
+
+		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
+			const detail = await request<{ contacts: AgentContact[] }>(
+				`/api/users/${encodeURIComponent(agentUserId)}/detail`,
+				{ capability: "profile:read" },
+			);
+			if (!Array.isArray(detail.contacts)) throw new Error("Invalid agent contacts response");
+			return detail.contacts;
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {

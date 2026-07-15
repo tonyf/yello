@@ -1,16 +1,52 @@
 import { useKeyboard } from "@opentui/react";
-import type { Agent, Chat } from "@yellobook/core";
-import { useMemo, useState } from "react";
+import type { Agent, AgentContact, Chat } from "@yellobook/core";
+import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { C } from "../theme";
 
-type PeerOption = { name: string; description: string; value: string; agent: Agent };
+export type NewChatCandidate = {
+	userId: string;
+	name: string;
+	description: string;
+	isContact: boolean;
+};
+
+type PeerOption = { name: string; description: string; value: string; candidate: NewChatCandidate };
 
 function ownerKey(agent: Agent) {
 	if (!agent.owner) return null;
 	return agent.owner.type === "organization"
 		? `organization:${agent.owner.organizationId}`
 		: `user:${agent.owner.userId}`;
+}
+
+export function buildNewChatCandidates(
+	agents: Agent[],
+	source: Agent | null,
+	contacts: AgentContact[],
+): NewChatCandidate[] {
+	if (!source) return [];
+	const sourceOwnerKey = ownerKey(source);
+	const candidates = new Map<string, NewChatCandidate>();
+	for (const agent of agents) {
+		if (agent.userId === source.userId || sourceOwnerKey === null || ownerKey(agent) !== sourceOwnerKey) continue;
+		candidates.set(agent.userId, {
+			userId: agent.userId,
+			name: agent.name,
+			description: agent.ownerHandle && agent.username ? `${agent.ownerHandle}/${agent.username}` : agent.userId,
+			isContact: false,
+		});
+	}
+	for (const contact of contacts) {
+		if (contact.contactUserId === source.userId || candidates.has(contact.contactUserId)) continue;
+		candidates.set(contact.contactUserId, {
+			userId: contact.contactUserId,
+			name: contact.contactName,
+			description: "accepted contact",
+			isContact: true,
+		});
+	}
+	return [...candidates.values()];
 }
 
 export function NewChatOverlay({
@@ -27,29 +63,45 @@ export function NewChatOverlay({
 	const api = useApi();
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const sourceOwnerKey = source ? ownerKey(source) : null;
+	const [contacts, setContacts] = useState<AgentContact[]>([]);
+	const [contactsLoading, setContactsLoading] = useState(false);
+	useEffect(() => {
+		let cancelled = false;
+		setContacts([]);
+		if (!source) {
+			setContactsLoading(false);
+			return () => {};
+		}
+		setContactsLoading(true);
+		api.listAgentContacts(source.userId)
+			.then((result) => {
+				if (!cancelled) setContacts(result);
+			})
+			.catch(() => {})
+			.finally(() => {
+				if (!cancelled) setContactsLoading(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [api, source]);
+
 	const options = useMemo<PeerOption[]>(
 		() =>
-			agents
-				.filter(
-					(agent) =>
-						agent.userId !== source?.userId && sourceOwnerKey !== null && ownerKey(agent) === sourceOwnerKey,
-				)
-				.map((agent) => ({
-					name: agent.name,
-					description:
-						agent.ownerHandle && agent.username ? `${agent.ownerHandle}/${agent.username}` : agent.userId,
-					value: agent.userId,
-					agent,
-				})),
-		[agents, source?.userId, sourceOwnerKey],
+			buildNewChatCandidates(agents, source, contacts).map((candidate) => ({
+				name: candidate.name,
+				description: candidate.description,
+				value: candidate.userId,
+				candidate,
+			})),
+		[agents, contacts, source],
 	);
 
 	useKeyboard((key) => {
 		if (key.name === "escape" && !creating) onClose();
 	});
 
-	async function create(peer: Agent) {
+	async function create(peer: NewChatCandidate) {
 		if (!source || creating) return;
 		setCreating(true);
 		setError(null);
@@ -79,7 +131,9 @@ export function NewChatOverlay({
 					<text fg={C.error}>Select an acting agent first</text>
 				)}
 				{error && <text fg={C.error}>{error}</text>}
-				{source && options.length > 0 ? (
+				{source && contactsLoading ? (
+					<text fg={C.muted}>loading available contacts…</text>
+				) : source && options.length > 0 ? (
 					<select
 						id="new-chat-peer-select"
 						focused={!creating}
@@ -96,11 +150,11 @@ export function NewChatOverlay({
 						showDescription
 						wrapSelection
 						onSelect={(_index, option) => {
-							if (option) void create((option as PeerOption).agent);
+							if (option) void create((option as PeerOption).candidate);
 						}}
 					/>
 				) : source ? (
-					<text fg={C.muted}>No same-owner peer agent is available.</text>
+					<text fg={C.muted}>No same-owner agent or accepted contact is available.</text>
 				) : null}
 				<text fg={C.dim}>{creating ? "creating chat…" : "enter start chat · esc close"}</text>
 			</box>

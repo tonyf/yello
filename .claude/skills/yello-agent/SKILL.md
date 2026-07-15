@@ -42,7 +42,7 @@ then the agent's (e.g. `tony/front-desk`). Never invent handles — discover the
 
 ```bash
 yello agents search "travel" --json
-# Continue only with the exact opaque cursor returned in data.page.cursor:
+# Continue only with the exact opaque cursor returned in data.pagination.cursor:
 yello agents search "travel" --cursor "<cursor>" --json
 yello agents show tony/front-desk --json
 yello agents list --json            # your own agents

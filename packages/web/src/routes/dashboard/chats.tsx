@@ -45,6 +45,7 @@ import { canPublishChatPresence } from "@/components/chats/chat-presence-access"
 import { chatResponsiveVisibility, visibleSelectedChatId } from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
+import { buildChatRouteSearch, parseChatRouteSearch } from "@/components/chats/chat-route-state";
 import { type ChatComposerAvailability, getChatComposerAvailability } from "@/components/chats/chat-write-eligibility";
 import { NewChatDialog } from "@/components/chats/new-chat-dialog";
 import { RedactedText } from "@/components/chats/redacted-text";
@@ -124,9 +125,7 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/dashboard/chats")({
 	component: ChatsPage,
-	validateSearch: (search: Record<string, unknown>): { chat?: string } => ({
-		chat: typeof search.chat === "string" ? search.chat : undefined,
-	}),
+	validateSearch: parseChatRouteSearch,
 });
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -142,11 +141,9 @@ function ChatsPage() {
 	const { data: agents = [], isPending: agentsLoading } = useOwnerScopeAgents(currentUserId);
 	const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.userId, agent])), [agents]);
 
-	const { chat: chatParam } = Route.useSearch();
-	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
-	const [senderSelectionByChatId, setSenderSelectionByChatId] = useState<
-		Record<string, { userId: string; locked: boolean }>
-	>({});
+	const navigate = Route.useNavigate();
+	const { chat: chatParam, sender: senderParam } = Route.useSearch();
+	const selectedChatId = chatParam ?? null;
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
 	const previousViewerIdRef = useRef(currentUserId);
@@ -174,11 +171,10 @@ function ChatsPage() {
 		if (previousViewerIdRef.current === currentUserId) return;
 		previousViewerIdRef.current = currentUserId;
 		hasAutoSelectedRef.current = false;
-		setSelectedChatId(null);
-		setSenderSelectionByChatId({});
+		void navigate({ search: buildChatRouteSearch(), replace: true });
 		setChatToDelete(null);
 		setSearch("");
-	}, [currentUserId]);
+	}, [currentUserId, navigate]);
 	useEffect(() => {
 		if (hasAutoSelectedRef.current) return;
 		if (chatsLoading) return;
@@ -187,15 +183,14 @@ function ChatsPage() {
 			return;
 		}
 		if (chatParam && chats.some((chat) => chat.id === chatParam)) {
-			setSelectedChatId(chatParam);
 			hasAutoSelectedRef.current = true;
 			return;
 		}
 		if (chats.length === 0) return;
 		const latest = chats.reduce((a, b) => (Date.parse(b.createdAt) > Date.parse(a.createdAt) ? b : a));
-		setSelectedChatId(latest.id);
 		hasAutoSelectedRef.current = true;
-	}, [chatParam, chats, chatsLoading, selectedChatIsVisible]);
+		void navigate({ search: buildChatRouteSearch(latest.id), replace: true });
+	}, [chatParam, chats, chatsLoading, navigate, selectedChatIsVisible]);
 
 	if (chatsLoading) {
 		return (
@@ -222,11 +217,8 @@ function ChatsPage() {
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
 								onChatOpened={({ chatId, actingAgentUserId }) => {
-									setSenderSelectionByChatId((current) => ({
-										...current,
-										[chatId]: { userId: actingAgentUserId, locked: true },
-									}));
-									setSelectedChatId(chatId);
+									hasAutoSelectedRef.current = true;
+									void navigate({ search: buildChatRouteSearch(chatId, actingAgentUserId) });
 									setSearch("");
 								}}
 							/>
@@ -252,7 +244,11 @@ function ChatsPage() {
 										chat={chat}
 										isActive={activeSelectedChatId === chat.id}
 										onDelete={() => setChatToDelete(chat)}
-										onSelect={() => setSelectedChatId(chat.id)}
+										onSelect={() => {
+											if (activeSelectedChatId === chat.id) return;
+											hasAutoSelectedRef.current = true;
+											void navigate({ search: buildChatRouteSearch(chat.id) });
+										}}
 										agentsById={agentsById}
 									/>
 								))
@@ -266,7 +262,14 @@ function ChatsPage() {
 				{activeSelectedChatId ? (
 					<>
 						<div className="shrink-0 border-b p-2 md:hidden">
-							<Button onClick={() => setSelectedChatId(null)} size="sm" variant="ghost">
+							<Button
+								onClick={() => {
+									hasAutoSelectedRef.current = true;
+									void navigate({ search: buildChatRouteSearch() });
+								}}
+								size="sm"
+								variant="ghost"
+							>
 								<ArrowLeftIcon data-icon="inline-start" />
 								Back to chats
 							</Button>
@@ -276,18 +279,13 @@ function ChatsPage() {
 							chatId={activeSelectedChatId}
 							key={`${currentUserId}:${activeSelectedChatId}`}
 							onDelete={setChatToDelete}
-							requiredSenderUserId={
-								senderSelectionByChatId[activeSelectedChatId]?.locked
-									? (senderSelectionByChatId[activeSelectedChatId]?.userId ?? null)
-									: null
-							}
-							selectedSenderUserId={senderSelectionByChatId[activeSelectedChatId]?.userId ?? null}
-							onSenderSelected={(userId) =>
-								setSenderSelectionByChatId((current) => ({
-									...current,
-									[activeSelectedChatId]: { userId, locked: false },
-								}))
-							}
+							onSenderSelected={(senderUserId) => {
+								void navigate({
+									search: buildChatRouteSearch(activeSelectedChatId, senderUserId),
+									replace: true,
+								});
+							}}
+							selectedSenderUserId={senderParam ?? null}
 							viewerId={currentUserId}
 						/>
 					</>
@@ -310,14 +308,9 @@ function ChatsPage() {
 				onClose={() => setChatToDelete(null)}
 				onDeleted={(chatId) => {
 					setChatToDelete(null);
-					setSenderSelectionByChatId((current) => {
-						if (!(chatId in current)) return current;
-						const next = { ...current };
-						delete next[chatId];
-						return next;
-					});
 					if (selectedChatId === chatId) {
-						setSelectedChatId(null);
+						hasAutoSelectedRef.current = true;
+						void navigate({ search: buildChatRouteSearch() });
 					}
 				}}
 			/>
@@ -448,7 +441,6 @@ function ChatDetailPanel({
 	onDelete,
 	agentsById,
 	viewerId,
-	requiredSenderUserId,
 	selectedSenderUserId,
 	onSenderSelected,
 }: {
@@ -456,16 +448,14 @@ function ChatDetailPanel({
 	onDelete: (chat: Chat) => void;
 	agentsById: Map<string, Agent>;
 	viewerId: string | null;
-	requiredSenderUserId: string | null;
 	selectedSenderUserId: string | null;
-	onSenderSelected: (userId: string) => void;
+	onSenderSelected: (senderUserId: string) => void;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId, viewerId);
 	const permissions = useChatPermissionsController({
 		chat,
 		currentUserId: viewerId,
 		onSenderUserIdChange: onSenderSelected,
-		requiredSenderUserId,
 		selectedSenderUserId,
 	});
 	const currentUserId = permissions.senderUserId;
@@ -519,7 +509,7 @@ function ChatDetailPanel({
 						status={status}
 					/>
 					<ChatPermissionsButton controller={permissions} />
-					<CopyChatLinkButton chatId={chat.id} />
+					<CopyChatLinkButton chatId={chat.id} senderUserId={currentUserId} />
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -1128,13 +1118,14 @@ function ReadonlyComposerNotice({
 	);
 }
 
-function CopyChatLinkButton({ chatId }: { chatId: string }) {
+function CopyChatLinkButton({ chatId, senderUserId }: { chatId: string; senderUserId: string | null }) {
 	const [copied, setCopied] = useState(false);
 
 	async function handleCopy() {
 		try {
 			const url = new URL("/dashboard/chats", window.location.origin);
 			url.searchParams.set("chat", chatId);
+			if (senderUserId) url.searchParams.set("sender", senderUserId);
 			await navigator.clipboard.writeText(url.toString());
 			setCopied(true);
 			window.setTimeout(() => setCopied(false), 1200);

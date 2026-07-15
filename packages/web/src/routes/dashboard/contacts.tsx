@@ -3,6 +3,7 @@ import type { Contact } from "@yellobook/core/contracts";
 import { MessageSquareIcon, SearchIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { buildChatRouteSearch } from "@/components/chats/chat-route-state";
 import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
 import { AgentIdentityView } from "@/components/discovery/agent-identity";
 import { ContactPolicySummary } from "@/components/discovery/contact-policy-summary";
@@ -179,7 +180,10 @@ function ContactCard({
 		if (!contact.available) return;
 		try {
 			const chat = await createChat.mutateAsync({ peerAgentUserId: contact.peer.userId });
-			await navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
+			await navigate({
+				to: "/dashboard/chats",
+				search: buildChatRouteSearch(chat.id, sourceAgentUserId),
+			});
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
 		}

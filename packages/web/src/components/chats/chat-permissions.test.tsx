@@ -1,4 +1,4 @@
-import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -97,6 +97,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		senderUserId: SENDER_ID,
 		setSenderUserId: vi.fn(),
 		senderLocked: false,
+		requiredSenderIsInvalid: false,
 		isAdmin: true,
 		canView: true,
 		permissions: PERMISSIONS,
@@ -185,7 +186,56 @@ describe("useChatPermissionsController", () => {
 		);
 
 		expect(result.current.senderUserId).toBeNull();
-		expect(result.current.senderLocked).toBe(true);
+		expect(result.current.senderLocked).toBe(false);
+		expect(result.current.requiredSenderIsInvalid).toBe(true);
+	});
+
+	test("fails closed for an ambiguous same-owner deep link", () => {
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+			}),
+		);
+
+		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
+		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderLocked).toBe(false);
+	});
+
+	test("persists the only valid sender for an unambiguous deep link", () => {
+		agentsState.data = [{ userId: SENDER_ID }];
+		const onSenderUserIdChange = vi.fn();
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				onSenderUserIdChange,
+			}),
+		);
+
+		expect(result.current.senderUserId).toBe(SENDER_ID);
+		expect(onSenderUserIdChange).toHaveBeenCalledWith(SENDER_ID);
+	});
+
+	test("persists an explicit ambiguous sender through the route callback", () => {
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+		const onSenderUserIdChange = vi.fn();
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				onSenderUserIdChange,
+			}),
+		);
+
+		act(() => result.current.setSenderUserId(RECIPIENT_ID));
+
+		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		expect(onSenderUserIdChange).toHaveBeenCalledWith(RECIPIENT_ID);
 	});
 });
 

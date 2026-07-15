@@ -49,8 +49,12 @@ export type ResolvedChatPeer = {
 		name: string;
 		handle: string | null;
 	};
-	relationship: "contact" | "same_owner";
+	relationship: "contact" | "same_owner" | "contact_or_same_owner";
 };
+
+export function directAgentSelector(target: string): { kind: "user_id" | "handle"; value: string } {
+	return target.includes("/") ? { kind: "handle", value: target } : { kind: "user_id", value: target };
+}
 
 function normalized(value: string) {
 	return value.trim().toLowerCase();

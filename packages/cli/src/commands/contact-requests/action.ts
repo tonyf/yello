@@ -67,6 +67,30 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 				if (!requestId) throw new Error("Specify a contact request ID.");
 				const runtime = await requireAuthenticatedRuntime();
 				const scope = await resolveRequestScope(runtime, flags.as);
+				if (runtime.mode === "agent") {
+					const result = await performAction(action, runtime, { id: requestId } as ContactRequest);
+					const actingAgent = scope.actingAgent;
+					if (!actingAgent) throw new Error("Agent action scope is unavailable.");
+
+					if (flags.json) {
+						printJson(
+							jsonDocument(
+								`contactRequests.${action}`,
+								{
+									actingAgent: projectActingAgent(actingAgent),
+									action,
+									request: { id: requestId, status: resultingStatus[action] },
+									result,
+								},
+								runtimeMeta(runtime),
+							),
+						);
+						return;
+					}
+
+					console.log(`${green("✓")} ${verbs[action]} contact request ${bold(requestId)}`);
+					return;
+				}
 				const request = await findContactRequestById(runtime, scope, requestId);
 				assertContactRequestAction(request, action);
 				const actingAgent = requestActingAgent(runtime, scope, request, action);

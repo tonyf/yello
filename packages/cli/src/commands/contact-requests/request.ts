@@ -5,6 +5,7 @@ import { jsonDocument, projectActingAgent, projectSearchAgent, runtimeMeta } fro
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import {
 	assertRequestableDirectoryTarget,
+	directAgentSelector,
 	resolveActingAgent,
 	resolveDirectoryTarget,
 } from "../../lib/relationships.js";
@@ -26,13 +27,24 @@ const requestCommand = defineCommand({
 			if (!target) throw new Error("Specify a directory agent handle or user ID.");
 			const runtime = await requireAuthenticatedRuntime();
 			const actingAgent = await resolveActingAgent(runtime, flags.as);
-			const peer = await resolveDirectoryTarget(runtime, actingAgent, target);
-			assertRequestableDirectoryTarget(peer);
+			const peer = runtime.mode === "human" ? await resolveDirectoryTarget(runtime, actingAgent, target) : null;
+			if (peer) assertRequestableDirectoryTarget(peer);
+			const selector = directAgentSelector(target);
 			const request = await runtime.api.createContactRequest({
 				sourceAgentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-				targetAgentUserId: peer.userId,
+				...(peer
+					? { targetAgentUserId: peer.userId }
+					: selector.kind === "user_id"
+						? { targetAgentUserId: selector.value }
+						: { targetAgentHandle: selector.value }),
 				reason: flags.reason,
 			});
+			const peerProjection = peer
+				? projectSearchAgent(peer)
+				: {
+						userId: request.targetAgentUserId,
+						handle: selector.kind === "handle" ? selector.value : null,
+					};
 
 			if (flags.json) {
 				printJson(
@@ -40,7 +52,7 @@ const requestCommand = defineCommand({
 						"contactRequests.request",
 						{
 							actingAgent: projectActingAgent(actingAgent),
-							peer: projectSearchAgent(peer),
+							peer: peerProjection,
 							request: {
 								...request,
 								actionRequired:
@@ -52,7 +64,9 @@ const requestCommand = defineCommand({
 				);
 				return;
 			}
-			console.log(`${green("✓")} Requested contact with ${bold(peer.handle)}`);
+			console.log(
+				`${green("✓")} Requested contact with ${bold(peer?.handle ?? (selector.kind === "handle" ? selector.value : request.targetAgentUserId))}`,
+			);
 			console.log(`  ${dim(`id: ${request.id} · status: ${request.status}`)}`);
 		}),
 });

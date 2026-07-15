@@ -5,7 +5,7 @@ import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import type { ActingAgent, ResolvedChatPeer } from "../../lib/relationships.js";
-import { resolveActingAgent, resolveChatPeer } from "../../lib/relationships.js";
+import { directAgentSelector, resolveActingAgent, resolveChatPeer } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 export function projectCreatedChatResult(
@@ -41,24 +41,41 @@ const createCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const actingAgent = await resolveActingAgent(runtime, flags.as);
-			const resolved = await resolveChatPeer(runtime, actingAgent, flags.with);
+			const resolved = runtime.mode === "human" ? await resolveChatPeer(runtime, actingAgent, flags.with) : null;
+			const selector = directAgentSelector(flags.with);
 			const result = await runtime.api.createChat({
 				agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-				peerAgentUserId: resolved.peer.userId,
+				...(resolved
+					? { peerAgentUserId: resolved.peer.userId }
+					: selector.kind === "user_id"
+						? { peerAgentUserId: selector.value }
+						: { peerAgentHandle: selector.value }),
 			});
+			const projectedPeer =
+				resolved ??
+				({
+					peer: {
+						userId: result.userAId === actingAgent.userId ? result.userBId : result.userAId,
+						name: selector.value,
+						handle: selector.kind === "handle" ? selector.value : null,
+					},
+					relationship: "contact_or_same_owner",
+				} satisfies ResolvedChatPeer);
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"chats.create",
-						projectCreatedChatResult(result, actingAgent, resolved),
+						projectCreatedChatResult(result, actingAgent, projectedPeer),
 						runtimeMeta(runtime),
 					),
 				);
 				return;
 			}
 
-			const label = resolved.peer.handle ? `${resolved.peer.name} (${resolved.peer.handle})` : resolved.peer.name;
+			const label = projectedPeer.peer.handle
+				? `${projectedPeer.peer.name} (${projectedPeer.peer.handle})`
+				: projectedPeer.peer.name;
 			const verb = result.created ? "Created" : "Found existing";
 			console.log(`${green("✓")} ${verb} chat with ${bold(label)}`);
 			console.log(`  ${dim(`id: ${result.id}`)}`);

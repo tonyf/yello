@@ -21,10 +21,13 @@ const removeCommand = defineCommand({
 			if (!target) throw new Error("Specify a contact handle or user ID.");
 			const runtime = await requireAuthenticatedRuntime();
 			const actingAgent = await resolveActingAgent(runtime, flags.as);
-			const contact = await resolveContact(runtime, actingAgent, target);
+			const directAgentUserId = runtime.mode === "agent" && !target.includes("/") ? target : null;
+			const contact = directAgentUserId ? null : await resolveContact(runtime, actingAgent, target);
+			const contactAgentUserId = contact?.contactAgentUserId ?? directAgentUserId;
+			if (!contactAgentUserId) throw new Error("Unable to resolve the contact agent user ID.");
 			const result = await runtime.api.removeContact({
 				agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-				contactAgentUserId: contact.contactAgentUserId,
+				contactAgentUserId,
 			});
 
 			if (flags.json) {
@@ -33,7 +36,9 @@ const removeCommand = defineCommand({
 						"contacts.remove",
 						{
 							actingAgent: projectActingAgent(actingAgent),
-							contact: projectContact(contact),
+							contact: contact
+								? projectContact(contact)
+								: { contactAgentUserId: directAgentUserId, available: false, peer: null },
 							removed: result.removed,
 							revokedGrantCount: result.revokedGrantCount,
 						},
@@ -43,7 +48,7 @@ const removeCommand = defineCommand({
 				return;
 			}
 
-			const label = contact.available ? contact.peer.handle : contact.contactAgentUserId;
+			const label = contact?.available ? contact.peer.handle : contactAgentUserId;
 			console.log(`${green("✓")} ${result.removed ? "Removed" : "Already removed"} contact ${bold(label)}`);
 		}),
 });

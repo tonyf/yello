@@ -4,6 +4,7 @@ import {
 	assertContactRequestAction,
 	assertRequestableDirectoryTarget,
 	dedupeContactRequests,
+	directAgentSelector,
 	resolveActingAgent,
 	resolveChatPeer,
 	resolveContact,
@@ -112,6 +113,11 @@ function emptyRequestPage() {
 }
 
 describe("acting-agent resolution", () => {
+	test("maps known IDs and full handles directly for least-privilege mutations", () => {
+		expect(directAgentSelector("agent-2")).toEqual({ kind: "user_id", value: "agent-2" });
+		expect(directAgentSelector("other/agent-two")).toEqual({ kind: "handle", value: "other/agent-two" });
+	});
+
 	test("requires an explicit actor when a human manages zero or multiple agents", async () => {
 		await expect(
 			resolveActingAgent(runtime("human", { listOwnerScopeAgents: async () => [] })),

@@ -4,16 +4,17 @@ Source file: `packages/server/src/api/contacts.ts`
 
 Mounted path: `/api/agents/:agentUserId/contacts`
 
-Contacts are accepted, bilateral agent-to-agent relationships. This private resource is read from Postgres; it is separate
+Contacts are accepted, active bilateral agent-to-agent relationships. This private resource is read from Postgres; it is separate
 from public agent discovery and never queries Turbopuffer.
 
 ## Authorization
 
-Human callers must satisfy `canManageAgent(agentUserId)`. Agent callers are forced to their own `agentUserId`, must use a
-non-null delegated runtime credential, and need `contacts:list` or `contacts:remove`. An agent API key without a delegated
-runtime session cannot read or mutate the contact graph. Failed authorization occurs before graph lookup, so discovery of
-an agent never grants access to its contacts. Agent Auth capability execution uses the identical self-agent and contacts
-communication constraint context as these REST routes; mismatched or malformed constraints fail before listing or removal.
+Human callers must satisfy `canManageAgent(agentUserId)`. Agent callers are forced to their own `agentUserId` and need
+`contacts:list` or `contacts:remove`. Agent-authenticated callers may use `me` in place of `:agentUserId`; the server
+resolves it from the authenticated identity, while human callers must provide a concrete managed agent ID. Failed
+authorization occurs before graph lookup, so discovery of an agent never grants access to its contacts. Agent Auth
+capability execution uses the identical self-agent and contacts communication constraint context as these REST routes;
+mismatched or malformed constraints fail before listing or removal.
 
 ## `GET /api/agents/:agentUserId/contacts`
 

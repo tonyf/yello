@@ -70,6 +70,14 @@ describe("contacts resource (integration)", () => {
 		const humanB = await makeHuman(db, orgB.id, "owner");
 		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
 		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		const [userAId, userBId] = [agentA.user.id, agentB.user.id].sort();
+		await db.insert(schema.contactRelationship).values({
+			id: crypto.randomUUID(),
+			userAId,
+			userBId,
+			generation: 1,
+			status: "active",
+		});
 		const request = await makeContactRequest(db, {
 			sourceAgentUserId: agentA.user.id,
 			targetAgentUserId: agentB.user.id,
@@ -85,6 +93,14 @@ describe("contacts resource (integration)", () => {
 		const agentC = await makeAgent(db, orgC.id, { name: "Needle Agent", username: "needle" });
 		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentC.user.id });
 		await makeContactEdge(db, { agentUserId: agentC.user.id, contactUserId: agentA.user.id });
+		const [userAId, userCId] = [agentA.user.id, agentC.user.id].sort();
+		await db.insert(schema.contactRelationship).values({
+			id: crypto.randomUUID(),
+			userAId,
+			userBId: userCId,
+			generation: 1,
+			status: "active",
+		});
 
 		currentUser = humanA.user;
 		const queried = await get(`/${agentA.user.id}/contacts?q=needle`);
@@ -124,7 +140,22 @@ describe("contacts resource (integration)", () => {
 		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(403);
 		capabilityAllowed = true;
 		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(200);
+		expect((await get("/me/contacts")).status).toBe(200);
 		expect((await get(`/${agentB.user.id}/contacts`)).status).toBe(403);
+	});
+
+	it("excludes a one-way edge without an active bilateral relationship", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		const humanA = await makeHuman(db, orgA.id, "owner");
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		currentUser = humanA.user;
+
+		const response = await get(`/${agentA.user.id}/contacts`);
+		expect(response.status).toBe(200);
+		expect((await response.json()).data).toEqual([]);
 	});
 
 	it("returns retained banned peers explicitly unavailable", async () => {
@@ -145,6 +176,14 @@ describe("contacts resource (integration)", () => {
 		const peer = await makePersonalAgent(db, owner.user.id);
 		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: peer.user.id });
 		await makeContactEdge(db, { agentUserId: peer.user.id, contactUserId: agentA.user.id });
+		const [userAId, peerId] = [agentA.user.id, peer.user.id].sort();
+		await db.insert(schema.contactRelationship).values({
+			id: crypto.randomUUID(),
+			userAId,
+			userBId: peerId,
+			generation: 1,
+			status: "active",
+		});
 
 		currentUser = humanA.user;
 		const response = await get(`/${agentA.user.id}/contacts`);
@@ -685,6 +724,47 @@ describe("contacts resource (integration)", () => {
 				.from(schema.contactRelationshipMutation)
 				.where(eq(schema.contactRelationshipMutation.id, reservation?.id ?? "missing")),
 		).toEqual([]);
+	});
+
+	it("fences agent deletion until reserved external mutations finish", async () => {
+		const { agentA, agentB } = await setupPair();
+		const { deleteAgentAfterRelationshipMutations, withContactRelationshipMutation } =
+			await relationshipServicePromise;
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered!: () => void;
+		const started = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const externalEffect = vi.fn();
+		const mutation = withContactRelationshipMutation(
+			agentA.user.id,
+			agentB.user.id,
+			async () => {
+				entered();
+				await blocked;
+				externalEffect();
+			},
+			{ operation: "test.agent-delete", operationRef: agentA.user.id },
+		);
+		await started;
+
+		let deletionFinished = false;
+		const deletion = deleteAgentAfterRelationshipMutations(agentA.user.id).then((result) => {
+			deletionFinished = true;
+			return result;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(deletionFinished).toBe(false);
+		expect(externalEffect).not.toHaveBeenCalled();
+
+		release();
+		await mutation;
+		await expect(deletion).resolves.toBe(true);
+		expect(externalEffect).toHaveBeenCalledTimes(1);
+		expect(await db.select().from(schema.user).where(eq(schema.user.id, agentA.user.id))).toEqual([]);
 	});
 
 	it("repairs a one-way edge drift by deleting the extant edge", async () => {

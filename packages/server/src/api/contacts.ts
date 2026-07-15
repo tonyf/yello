@@ -25,6 +25,12 @@ async function authorizeSourceAgent(
 	return canManageAgent(caller.id, agentUserId);
 }
 
+function resolveSourceAgent(c: Context<{ Variables: AuthenticatedAuthType }>, requestedAgentUserId: string) {
+	if (requestedAgentUserId !== "me") return requestedAgentUserId;
+	const caller = c.get("user");
+	return caller.role === "agent" ? caller.id : null;
+}
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(
@@ -32,7 +38,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("param", AgentContactsParams, validationHook),
 		sValidator("query", ListAgentContactsQuery, validationHook),
 		async (c) => {
-			const { agentUserId } = c.req.valid("param");
+			const { agentUserId: requestedAgentUserId } = c.req.valid("param");
+			const agentUserId = resolveSourceAgent(c, requestedAgentUserId);
+			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
 			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
 				return c.json({ error: "You do not have permission to list contacts for this agent" }, 403);
 			}
@@ -56,7 +64,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:agentUserId/contacts/:contactAgentUserId",
 		sValidator("param", AgentContactParams, validationHook),
 		async (c) => {
-			const { agentUserId, contactAgentUserId } = c.req.valid("param");
+			const { agentUserId: requestedAgentUserId, contactAgentUserId } = c.req.valid("param");
+			const agentUserId = resolveSourceAgent(c, requestedAgentUserId);
+			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
 			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:remove"))) {
 				return c.json({ error: "You do not have permission to remove contacts for this agent" }, 403);
 			}

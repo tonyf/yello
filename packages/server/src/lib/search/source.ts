@@ -280,11 +280,30 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 			and(eq(right, sourceAgentUserId), inArray(left, targetIds)),
 		);
 
-	const [contacts, requests] = await Promise.all([
+	const [contacts, relationships, requests] = await Promise.all([
 		db
 			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
 			.from(schema.agentContact)
 			.where(pairFilter(schema.agentContact.agentUserId, schema.agentContact.contactUserId)),
+		db
+			.select({
+				userAId: schema.contactRelationship.userAId,
+				userBId: schema.contactRelationship.userBId,
+				status: schema.contactRelationship.status,
+			})
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, sourceAgentUserId),
+						inArray(schema.contactRelationship.userBId, targetIds),
+					),
+					and(
+						eq(schema.contactRelationship.userBId, sourceAgentUserId),
+						inArray(schema.contactRelationship.userAId, targetIds),
+					),
+				),
+			),
 		db
 			.select({
 				sourceAgentUserId: schema.contactRequest.sourceAgentUserId,
@@ -307,8 +326,20 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 	]);
 
 	const relationshipByTarget = new Map<string, DirectoryRelationshipState>();
+	const contactDirections = new Map<string, Set<string>>();
 	for (const contact of contacts) {
-		relationshipByTarget.set(counterpartId(sourceAgentUserId, contact), "contact");
+		const targetId = counterpartId(sourceAgentUserId, contact);
+		const directions = contactDirections.get(targetId) ?? new Set<string>();
+		directions.add(`${contact.agentUserId}:${contact.contactUserId}`);
+		contactDirections.set(targetId, directions);
+	}
+	for (const relationship of relationships) {
+		if (relationship.status !== "active") continue;
+		const targetId = relationship.userAId === sourceAgentUserId ? relationship.userBId : relationship.userAId;
+		const directions = contactDirections.get(targetId);
+		if (directions?.has(`${sourceAgentUserId}:${targetId}`) && directions.has(`${targetId}:${sourceAgentUserId}`)) {
+			relationshipByTarget.set(targetId, "contact");
+		}
 	}
 	for (const request of requests) {
 		const targetId =

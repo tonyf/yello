@@ -85,6 +85,21 @@ async function setupFixture() {
 		isPublic: true,
 	});
 	await makeContactEdge(db, { agentUserId: source.user.id, contactUserId: contact.user.id });
+	await makeContactEdge(db, { agentUserId: contact.user.id, contactUserId: source.user.id });
+	await db.insert(schema.contactRelationship).values({
+		id: "dir93-contact-relationship",
+		userAId: [source.user.id, contact.user.id].sort()[0] as string,
+		userBId: [source.user.id, contact.user.id].sort()[1] as string,
+		generation: 1,
+		status: "active",
+	});
+	const oneWayContact = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-one-way-contact",
+		username: "dir93-one-way-contact",
+		name: "One Way Contact",
+		isPublic: true,
+	});
+	await makeContactEdge(db, { agentUserId: source.user.id, contactUserId: oneWayContact.user.id });
 
 	const outgoingApproval = await makePersonalAgent(db, externalOwner.id, {
 		id: "dir93-outgoing-approval",
@@ -217,6 +232,7 @@ async function setupFixture() {
 		grantedTarget,
 		outsider,
 		contact,
+		oneWayContact,
 		outgoingApproval,
 		outgoingPending,
 		incomingPending,
@@ -268,6 +284,7 @@ describe("agent directory Postgres authorization boundary", () => {
 		});
 		expect(byId.get(fixture.grantedTarget.user.id)?.visibility).toBe("organization_grant");
 		expect(byId.get(fixture.contact.user.id)?.relationshipState).toBe("contact");
+		expect(byId.get(fixture.oneWayContact.user.id)?.relationshipState).toBe("none");
 		expect(byId.get(fixture.outgoingApproval.user.id)?.relationshipState).toBe("outgoing_approval");
 		expect(byId.get(fixture.outgoingPending.user.id)?.relationshipState).toBe("outgoing_pending");
 		expect(byId.get(fixture.incomingPending.user.id)?.relationshipState).toBe("incoming_pending");

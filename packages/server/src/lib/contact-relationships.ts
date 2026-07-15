@@ -7,6 +7,7 @@ import { parseContactPolicy } from "@/lib/contact-policy";
 import { invalidatePresenceAuthorization } from "@/lib/presence";
 
 const ownerUser = aliasedTable(schema.user, "contact_owner_user");
+const reciprocalContact = aliasedTable(schema.agentContact, "reciprocal_contact");
 const SERVER_PROCESS_BOOT_ID = crypto.randomUUID();
 const SERVER_PROCESS_STARTED_AT = new Date();
 
@@ -126,6 +127,29 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			ownerOrgLogo: schema.organization.logo,
 		})
 		.from(schema.agentContact)
+		.innerJoin(
+			reciprocalContact,
+			and(
+				eq(reciprocalContact.agentUserId, schema.agentContact.contactUserId),
+				eq(reciprocalContact.contactUserId, input.agentUserId),
+			),
+		)
+		.innerJoin(
+			schema.contactRelationship,
+			and(
+				eq(schema.contactRelationship.status, "active"),
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, input.agentUserId),
+						eq(schema.contactRelationship.userBId, schema.agentContact.contactUserId),
+					),
+					and(
+						eq(schema.contactRelationship.userBId, input.agentUserId),
+						eq(schema.contactRelationship.userAId, schema.agentContact.contactUserId),
+					),
+				),
+			),
+		)
 		.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
 		.leftJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.agentContact.contactUserId))
 		.leftJoin(
@@ -351,6 +375,87 @@ async function waitForRelationshipMutations(relationshipId: string) {
 			.limit(1);
 		if (!active) return;
 		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+/**
+ * Deletes an agent only after fencing every relationship that can authorize an
+ * external side effect and draining the reservations created before that fence.
+ * The participant row lock prevents acceptance from creating a new generation
+ * while deletion is waiting.
+ */
+export async function deleteAgentAfterRelationshipMutations(agentUserId: string) {
+	for (;;) {
+		const relationshipIds = await db.transaction(async (tx) => {
+			const [agent] = await tx
+				.select({ id: schema.user.id })
+				.from(schema.user)
+				.where(eq(schema.user.id, agentUserId))
+				.for("update");
+			if (!agent) return null;
+			const relationships = await tx
+				.select({ id: schema.contactRelationship.id })
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						eq(schema.contactRelationship.userAId, agentUserId),
+						eq(schema.contactRelationship.userBId, agentUserId),
+					),
+				)
+				.orderBy(schema.contactRelationship.id)
+				.for("update");
+			const ids = relationships.map((relationship) => relationship.id);
+			if (ids.length > 0) {
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: "removing", updatedAt: new Date() })
+					.where(inArray(schema.contactRelationship.id, ids));
+			}
+			return ids;
+		});
+		if (!relationshipIds) return false;
+		await Promise.all(relationshipIds.map((relationshipId) => waitForRelationshipMutations(relationshipId)));
+
+		const result = await db.transaction(async (tx) => {
+			const [agent] = await tx
+				.select({ id: schema.user.id })
+				.from(schema.user)
+				.where(eq(schema.user.id, agentUserId))
+				.for("update");
+			if (!agent) return "missing" as const;
+			const relationships = await tx
+				.select({ id: schema.contactRelationship.id, status: schema.contactRelationship.status })
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						eq(schema.contactRelationship.userAId, agentUserId),
+						eq(schema.contactRelationship.userBId, agentUserId),
+					),
+				)
+				.orderBy(schema.contactRelationship.id)
+				.for("update");
+			const currentIds = relationships.map((relationship) => relationship.id);
+			const [activeMutation] = currentIds.length
+				? await tx
+						.select({ id: schema.contactRelationshipMutation.id })
+						.from(schema.contactRelationshipMutation)
+						.where(inArray(schema.contactRelationshipMutation.relationshipId, currentIds))
+						.limit(1)
+				: [];
+			if (activeMutation || relationships.some((relationship) => relationship.status !== "removing")) {
+				if (currentIds.length > 0) {
+					await tx
+						.update(schema.contactRelationship)
+						.set({ status: "removing", updatedAt: new Date() })
+						.where(inArray(schema.contactRelationship.id, currentIds));
+				}
+				return "retry" as const;
+			}
+			await tx.delete(schema.user).where(eq(schema.user.id, agentUserId));
+			return "deleted" as const;
+		});
+		if (result === "deleted") return true;
+		if (result === "missing") return false;
 	}
 }
 

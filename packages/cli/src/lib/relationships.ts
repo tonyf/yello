@@ -196,7 +196,7 @@ export async function listAllContactRequests(
 ): Promise<ContactRequest[]> {
 	const requests: ContactRequest[] = [];
 	for (let page = 1; ; page += 1) {
-		const response = await runtime.api.listContactRequests({
+		const response = await runtime.api.listContactRequestPage({
 			direction,
 			agentUserId: scope.agentUserId,
 			page,

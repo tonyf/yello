@@ -251,7 +251,7 @@ describe("relationship resolution", () => {
 
 		const pendingRuntime = runtime("agent", {
 			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
-			listContactRequests: async ({ direction }: { direction: string }) =>
+			listContactRequestPage: async ({ direction }: { direction: string }) =>
 				direction === "outgoing" ? { ...emptyRequestPage(), data: [pendingRequest()] } : emptyRequestPage(),
 		});
 		await expect(resolveContact(pendingRuntime, actor, "peer/scout")).rejects.toMatchObject({
@@ -260,7 +260,7 @@ describe("relationship resolution", () => {
 
 		const missingRuntime = runtime("agent", {
 			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
-			listContactRequests: async () => emptyRequestPage(),
+			listContactRequestPage: async () => emptyRequestPage(),
 		});
 		await expect(resolveContact(missingRuntime, actor, "peer/scout")).rejects.toMatchObject({ code: "non_contact" });
 	});
@@ -293,7 +293,7 @@ describe("relationship resolution", () => {
 		const missingRuntime = runtime("agent", {
 			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
 			listOwnerScopeAgents: async () => [],
-			listContactRequests: async () => emptyRequestPage(),
+			listContactRequestPage: async () => emptyRequestPage(),
 			searchDirectoryAgents: async () => {
 				throw new Error("directory must not be consulted for chat creation");
 			},
@@ -327,7 +327,7 @@ describe("relationship resolution", () => {
 		const transitioned = { ...original, status: "pending" as const };
 		const calls: Array<{ agentUserId?: string; direction: string; page?: number; pageSize?: number }> = [];
 		const humanRuntime = runtime("human", {
-			listContactRequests: async (options: { agentUserId?: string; direction: string }) => {
+			listContactRequestPage: async (options: { agentUserId?: string; direction: string }) => {
 				calls.push(options);
 				return { ...emptyRequestPage(), data: [transitioned] };
 			},

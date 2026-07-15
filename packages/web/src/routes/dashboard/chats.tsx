@@ -43,6 +43,7 @@ import {
 } from "@/components/chats/chat-permissions";
 import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
+import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
 import { buildNewChatCandidates, type NewChatCandidate } from "@/components/chats/new-chat-candidates";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -688,6 +689,7 @@ function ChatDetailPanel({
 				chat={chat}
 				controller={permissions}
 				currentUserId={currentUserId}
+				key={senderScopedChatRuntimeKey(chat.id, currentUserId)}
 				messages={messages}
 			/>
 			<ChatPermissionsDialog controller={permissions} />

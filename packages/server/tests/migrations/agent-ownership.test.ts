@@ -291,6 +291,7 @@ describe("database migrations", () => {
 				 WHERE trigger_name IN (
 					'yello_require_managed_agent_role',
 					'yello_require_agent_role_for_ownership',
+					'yello_preserve_agent_org_manager',
 					'yello_10_agent_runtime_graph_delete',
 					'yello_external_sync_chat_delete'
 				 )
@@ -300,6 +301,7 @@ describe("database migrations", () => {
 		expect(triggerNames).toEqual([
 			"yello_10_agent_runtime_graph_delete",
 			"yello_external_sync_chat_delete",
+			"yello_preserve_agent_org_manager",
 			"yello_require_agent_role_for_ownership",
 			"yello_require_managed_agent_role",
 		]);
@@ -527,6 +529,10 @@ describe("database migrations", () => {
 		const agentLock = sql.indexOf('FROM "agent" a\n\tWHERE a."id" = ANY(candidate_auth_agent_ids)');
 		const hostLock = sql.indexOf('FROM "agent_host" ah\n\tWHERE ah."id" = ANY(candidate_auth_host_ids)');
 		const agentDelete = sql.indexOf('DELETE FROM "agent" a');
+		const organizationManagerLock = sql.indexOf(
+			'FROM "organization" o\n\tWHERE o."id" = OLD."organization_id"\n\tFOR UPDATE',
+		);
+		const replacementManagerCheck = sql.indexOf('FROM "member" replacement', organizationManagerLock);
 		expect(linkLock).toBeGreaterThan(-1);
 		expect(agentLock).toBeGreaterThan(linkLock);
 		expect(hostLock).toBeGreaterThan(agentLock);
@@ -534,6 +540,8 @@ describe("database migrations", () => {
 		expect(sql.slice(linkLock, agentLock)).toContain('ORDER BY arl."id"\n\tFOR UPDATE');
 		expect(sql.slice(agentLock, hostLock)).toContain('ORDER BY a."id"\n\tFOR UPDATE');
 		expect(sql.slice(hostLock, agentDelete)).toContain('ORDER BY ah."id"\n\tFOR UPDATE');
+		expect(organizationManagerLock).toBeGreaterThan(-1);
+		expect(replacementManagerCheck).toBeGreaterThan(organizationManagerLock);
 
 		await applyBaseline(pglite);
 
@@ -686,6 +694,54 @@ describe("database migrations", () => {
 		await pglite.query(`DELETE FROM "organization" WHERE "id" = 'owned-org'`);
 		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'org-agent'`)).rows).toHaveLength(0);
 		await expectRuntimeGraphDeleted(pglite, "org-auth-agent", "org-auth-host");
+	});
+
+	test("preserves a live manager for agent-owning organizations without blocking safe deletions", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "managed-org-owner", "managed-org-owner");
+		await insertUser(pglite, "managed-org-admin", "managed-org-admin");
+		await insertUser(pglite, "managed-org-agent", "managed-org-agent", "agent");
+		await insertOrganization(pglite, "managed-org", "managed-org");
+		await pglite.exec(`
+			INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			VALUES ('managed-owner-member', 'managed-org', 'managed-org-owner', ' owner ', now());
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+			VALUES ('managed-org-ownership', 'managed-org-agent', 'organization', 'managed-org');
+		`);
+
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'managed-org-owner'`)).rows).toHaveLength(1);
+
+		await pglite.query(
+			`INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			 VALUES ('managed-admin-member', 'managed-org', 'managed-org-admin', 'admin', now())`,
+		);
+		await pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-admin'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await pglite.query(`UPDATE "user" SET "banned" = false WHERE "id" = 'managed-org-admin'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).resolves.toBeDefined();
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-agent'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).resolves.toBeDefined();
+
+		await insertUser(pglite, "deleted-org-owner", "deleted-org-owner");
+		await insertUser(pglite, "deleted-org-agent", "deleted-org-agent", "agent");
+		await insertOrganization(pglite, "deleted-org", "deleted-org");
+		await pglite.exec(`
+			INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			VALUES ('deleted-org-member', 'deleted-org', 'deleted-org-owner', 'owner', now());
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+			VALUES ('deleted-org-ownership', 'deleted-org-agent', 'organization', 'deleted-org');
+		`);
+		await expect(pglite.query(`DELETE FROM "organization" WHERE "id" = 'deleted-org'`)).resolves.toBeDefined();
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'deleted-org-agent'`)).rows).toHaveLength(0);
 	});
 
 	test("rejects managed-agent role drift and still cleans direct, personal-owner, and org-owner deletion after simulated legacy drift", async () => {

@@ -9,6 +9,7 @@ const {
 	mockCanCancelInvitation,
 	mockCanCreateOrResendInvitation,
 	mockIsManagedAgentUser,
+	mockIsPersonalAgentOwnerUser,
 	mockIsYelloLifecycleProtectedUser,
 	mockRequireOrgAdmin,
 } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const {
 	mockCanCancelInvitation: vi.fn(),
 	mockCanCreateOrResendInvitation: vi.fn(),
 	mockIsManagedAgentUser: vi.fn(),
+	mockIsPersonalAgentOwnerUser: vi.fn(),
 	mockIsYelloLifecycleProtectedUser: vi.fn(),
 	mockRequireOrgAdmin: vi.fn(),
 }));
@@ -38,6 +40,7 @@ vi.mock("@/lib/authorization", () => ({
 }));
 vi.mock("@/lib/agent-ownership", () => ({
 	isManagedAgentUser: (...args: unknown[]) => mockIsManagedAgentUser(...args),
+	isPersonalAgentOwnerUser: (...args: unknown[]) => mockIsPersonalAgentOwnerUser(...args),
 	isYelloLifecycleProtectedUser: (...args: unknown[]) => mockIsYelloLifecycleProtectedUser(...args),
 }));
 vi.mock("dotenv/config", () => ({}));
@@ -76,6 +79,8 @@ beforeEach(() => {
 	mockCanCreateOrResendInvitation.mockResolvedValue(true);
 	mockIsManagedAgentUser.mockReset();
 	mockIsManagedAgentUser.mockResolvedValue(false);
+	mockIsPersonalAgentOwnerUser.mockReset();
+	mockIsPersonalAgentOwnerUser.mockResolvedValue(false);
 	mockIsYelloLifecycleProtectedUser.mockReset();
 	mockIsYelloLifecycleProtectedUser.mockResolvedValue(false);
 	mockRequireOrgAdmin.mockReset();
@@ -154,8 +159,44 @@ describe("Better Auth device policy", () => {
 		);
 
 		expect(res.status).toBe(403);
-		expect(mockIsManagedAgentUser).toHaveBeenCalledWith("agent-1");
+		expect(mockIsManagedAgentUser).toHaveBeenCalledWith(body.userId);
 		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test.each([
+		["/admin/set-role", { userId: "owner-1", role: "agent" }],
+		["/admin/update-user", { userId: "owner-1", data: { role: "agent" } }],
+		["/admin/update-user", { userId: "owner-1", role: "admin", data: { role: "agent" } }],
+	] as const)("rejects assigning the agent role to a personal agent owner through %s", async (path, body) => {
+		mockIsPersonalAgentOwnerUser.mockResolvedValue(true);
+		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
+			authPath(path),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			},
+		);
+
+		expect(res.status).toBe(403);
+		expect(mockIsPersonalAgentOwnerUser).toHaveBeenCalledWith(body.userId);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+	});
+
+	test("allows a personal agent owner's non-agent global role change", async () => {
+		mockIsPersonalAgentOwnerUser.mockResolvedValue(true);
+		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
+			authPath("/admin/set-role"),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ userId: "owner-1", role: "admin" }),
+			},
+		);
+
+		expect(res.status).toBe(200);
+		expect(mockIsPersonalAgentOwnerUser).not.toHaveBeenCalled();
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
 	});
 
 	test("preserves safe Better Auth admin operations for ordinary humans", async () => {

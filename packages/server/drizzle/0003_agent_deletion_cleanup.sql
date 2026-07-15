@@ -37,6 +37,64 @@ CREATE TRIGGER "yello_require_agent_role_for_ownership"
 BEFORE INSERT OR UPDATE ON "agent_ownership"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_require_agent_role_for_ownership"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_preserve_agent_org_manager"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF NOT EXISTS (
+		SELECT 1
+		FROM regexp_split_to_table(OLD."role", ',') AS role_token
+		WHERE btrim(role_token) IN ('owner', 'admin')
+	) OR NOT EXISTS (
+		SELECT 1
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization'
+			AND ao."owner_org_id" = OLD."organization_id"
+	) THEN
+		RETURN OLD;
+	END IF;
+
+	-- Serialize manager removals per organization before checking the final
+	-- reference so concurrent user deletions cannot both observe each other.
+	PERFORM 1
+	FROM "organization" o
+	WHERE o."id" = OLD."organization_id"
+	FOR UPDATE;
+	IF NOT FOUND THEN
+		RETURN OLD;
+	END IF;
+
+	IF EXISTS (
+		SELECT 1
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization'
+			AND ao."owner_org_id" = OLD."organization_id"
+	) AND NOT EXISTS (
+		SELECT 1
+		FROM "member" replacement
+		INNER JOIN "user" replacement_user ON replacement_user."id" = replacement."user_id"
+		WHERE replacement."organization_id" = OLD."organization_id"
+			AND replacement."id" <> OLD."id"
+			AND replacement_user."role" IS DISTINCT FROM 'agent'
+			AND replacement_user."banned" IS NOT TRUE
+			AND EXISTS (
+				SELECT 1
+				FROM regexp_split_to_table(replacement."role", ',') AS replacement_role
+				WHERE btrim(replacement_role) IN ('owner', 'admin')
+			)
+	) THEN
+		RAISE EXCEPTION 'agent-owning organization must retain a live human owner or admin' USING ERRCODE = '23514';
+	END IF;
+
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+DROP TRIGGER IF EXISTS "yello_preserve_agent_org_manager" ON "member";--> statement-breakpoint
+CREATE TRIGGER "yello_preserve_agent_org_manager"
+BEFORE DELETE ON "member"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_preserve_agent_org_manager"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_delete_agent_runtime_graph"()
 RETURNS trigger
 LANGUAGE plpgsql

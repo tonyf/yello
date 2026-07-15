@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import "dotenv/config";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { isManagedAgentUser, isYelloLifecycleProtectedUser } from "@/lib/agent-ownership";
+import { isManagedAgentUser, isPersonalAgentOwnerUser, isYelloLifecycleProtectedUser } from "@/lib/agent-ownership";
 import type { AuthType } from "@/lib/auth";
 import {
 	canAssignOrganizationRoles,
@@ -190,14 +190,25 @@ const requireMemberRoleAuthority = createMiddleware<{ Variables: AuthType }>(asy
 	await next();
 });
 
-function readAdminTarget(body: unknown): { userId: string; changesRole: boolean } | null {
+function readAdminTarget(body: unknown): { userId: string; changesRole: boolean; assignsAgentRole: boolean } | null {
 	if (!body || typeof body !== "object") return null;
 	const record = body as Record<string, unknown>;
 	if (typeof record.userId !== "string") return null;
 	const data = record.data;
+	const hasTopLevelRole = Object.hasOwn(record, "role");
+	const hasNestedRole = !!data && typeof data === "object" && Object.hasOwn(data, "role");
+	const requestedRoleValues = [
+		...(hasTopLevelRole ? [record.role] : []),
+		...(hasNestedRole ? [(data as Record<string, unknown>).role] : []),
+	].flatMap((role) => (Array.isArray(role) ? role : [role]));
+	const requestedRoles = requestedRoleValues
+		.filter((role): role is string => typeof role === "string")
+		.flatMap((role) => role.split(","))
+		.map((role) => role.trim());
 	return {
 		userId: record.userId,
-		changesRole: Object.hasOwn(record, "role") || (!!data && typeof data === "object" && Object.hasOwn(data, "role")),
+		changesRole: hasTopLevelRole || hasNestedRole,
+		assignsAgentRole: requestedRoles.includes("agent"),
 	};
 }
 
@@ -233,16 +244,19 @@ const protectYelloManagedUsersFromGenericAdmin = createMiddleware<{ Variables: A
 
 	if (localPath === "/admin/remove-user" && (await isYelloLifecycleProtectedUser(target.userId))) {
 		return c.json(
-			{ error: "Managed agents and their personal owners must be deleted through the Yello lifecycle API" },
+			{
+				error: "Managed agents, personal agent owners, and required managers of agent-owning organizations cannot be deleted through generic administration",
+			},
 			403,
 		);
 	}
-	if (
-		(localPath === "/admin/set-role" || localPath === "/admin/update-user") &&
-		target.changesRole &&
-		(await isManagedAgentUser(target.userId))
-	) {
-		return c.json({ error: "Managed agent roles cannot be changed" }, 403);
+	if ((localPath === "/admin/set-role" || localPath === "/admin/update-user") && target.changesRole) {
+		if (await isManagedAgentUser(target.userId)) {
+			return c.json({ error: "Managed agent roles cannot be changed" }, 403);
+		}
+		if (target.assignsAgentRole && (await isPersonalAgentOwnerUser(target.userId))) {
+			return c.json({ error: "Personal agent owners cannot be assigned the agent role" }, 403);
+		}
 	}
 	await next();
 });

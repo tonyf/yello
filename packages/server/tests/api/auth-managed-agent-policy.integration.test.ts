@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import * as schema from "@/db/schema";
 import type { AuthType } from "@/lib/auth";
-import { makePersonalAgent, makeUser } from "../helpers/test-db";
+import { makeAgent, makeMember, makeOrg, makePersonalAgent, makeUser } from "../helpers/test-db";
 
 const { mockAuthHandler, testDbPromise } = vi.hoisted(() => ({
 	mockAuthHandler: vi.fn(),
@@ -92,9 +92,11 @@ describe("mounted Better Auth managed-agent policy", () => {
 	});
 
 	test.each([
-		["/admin/set-role", { role: "user" }],
-		["/admin/update-user", { data: { role: "user" } }],
-	] as const)("rejects role drift through %s without changing the managed agent", async (path, payload) => {
+		["managed agent", "/admin/set-role", "agent", { role: "user" }],
+		["managed agent", "/admin/update-user", "agent", { data: { role: "user" } }],
+		["personal agent owner", "/admin/set-role", "owner", { role: "agent" }],
+		["personal agent owner", "/admin/update-user", "owner", { data: { role: "agent" } }],
+	] as const)("rejects role drift for a %s through %s", async (_label, path, targetKind, payload) => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const owner = await makeUser(db, { id: `role-owner-${suffix}`, username: `role-owner-${suffix}` });
@@ -102,21 +104,140 @@ describe("mounted Better Auth managed-agent policy", () => {
 			id: `role-agent-${suffix}`,
 			username: `role-agent-${suffix}`,
 		});
+		const targetId = targetKind === "agent" ? agent.user.id : owner.id;
+		const originalRole = targetKind === "agent" ? agent.user.role : owner.role;
+		const attemptedRole = targetKind === "agent" ? "user" : "agent";
 		mockAuthHandler.mockImplementation(async () => {
-			await db.update(schema.user).set({ role: "user" }).where(eq(schema.user.id, agent.user.id));
+			await db.update(schema.user).set({ role: attemptedRole }).where(eq(schema.user.id, targetId));
 			return new Response(JSON.stringify({ success: true }), { status: 200 });
 		});
 
 		const response = await app.request(`/api/auth${path}`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ userId: agent.user.id, ...payload }),
+			body: JSON.stringify({ userId: targetId, ...payload }),
 		});
 
 		expect(response.status).toBe(403);
 		expect(mockAuthHandler).not.toHaveBeenCalled();
+		expect(await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, targetId))).toEqual(
+			[{ role: originalRole }],
+		);
+	});
+
+	test("allows a personal agent owner's non-agent global role change", async () => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const owner = await makeUser(db, { id: `admin-owner-${suffix}`, username: `admin-owner-${suffix}` });
+		await makePersonalAgent(db, owner.id, {
+			id: `admin-agent-${suffix}`,
+			username: `admin-agent-${suffix}`,
+		});
+		mockAuthHandler.mockImplementation(async () => {
+			await db.update(schema.user).set({ role: "admin" }).where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request("/api/auth/admin/set-role", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id, role: "admin" }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual(
+			[{ role: "admin" }],
+		);
+	});
+
+	test("rejects deleting the final live manager of an agent-owning organization", async () => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `managed-org-${suffix}`, slug: `managed-org-${suffix}` });
+		const owner = await makeUser(db, { id: `org-owner-${suffix}`, username: `org-owner-${suffix}` });
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+		const agent = await makeAgent(db, organization.id, {
+			id: `org-agent-${suffix}`,
+			username: `org-agent-${suffix}`,
+		});
+
+		mockAuthHandler.mockImplementation(async () => {
+			await db.delete(schema.user).where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request("/api/auth/admin/remove-user", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id }),
+		});
+
+		expect(response.status).toBe(403);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([
+			{ id: owner.id },
+		]);
 		expect(
-			await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, agent.user.id)),
-		).toEqual([{ role: "agent" }]);
+			await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, agent.user.id)),
+		).toEqual([{ id: agent.user.id }]);
+	});
+
+	test("allows deleting an organization manager when another live human manager remains", async () => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `shared-org-${suffix}`, slug: `shared-org-${suffix}` });
+		const owner = await makeUser(db, { id: `shared-owner-${suffix}`, username: `shared-owner-${suffix}` });
+		const replacement = await makeUser(db, {
+			id: `shared-admin-${suffix}`,
+			username: `shared-admin-${suffix}`,
+		});
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+		await makeMember(db, { organizationId: organization.id, userId: replacement.id, role: "admin" });
+		const agent = await makeAgent(db, organization.id, {
+			id: `shared-agent-${suffix}`,
+			username: `shared-agent-${suffix}`,
+		});
+
+		mockAuthHandler.mockImplementation(async () => {
+			await db.delete(schema.user).where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request("/api/auth/admin/remove-user", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([]);
+		expect(
+			await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, agent.user.id)),
+		).toEqual([{ id: agent.user.id }]);
+	});
+
+	test("allows deleting the final organization manager when the organization owns no agents", async () => {
+		const { db } = await testDbPromise;
+		const suffix = crypto.randomUUID();
+		const organization = await makeOrg(db, { id: `empty-org-${suffix}`, slug: `empty-org-${suffix}` });
+		const owner = await makeUser(db, { id: `empty-owner-${suffix}`, username: `empty-owner-${suffix}` });
+		await makeMember(db, { organizationId: organization.id, userId: owner.id, role: "owner" });
+
+		mockAuthHandler.mockImplementation(async () => {
+			await db.delete(schema.user).where(eq(schema.user.id, owner.id));
+			return new Response(JSON.stringify({ success: true }), { status: 200 });
+		});
+
+		const response = await app.request("/api/auth/admin/remove-user", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ userId: owner.id }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([]);
 	});
 });

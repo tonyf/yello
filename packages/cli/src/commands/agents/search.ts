@@ -4,11 +4,7 @@ import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import {
-	formatAgentHandle,
-	requireAuthenticatedRuntime,
-	resolveManagedActingAgentUserId,
-} from "../../lib/runtime.js";
+import { formatAgentHandle, requireAuthenticatedRuntime, resolveManagedActingAgentUserId } from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: PublicAgentSearchResult) {
 	const username = agent.username ? cyan(formatAgentHandle(agent.ownerHandle, agent.username) ?? agent.username) : "";

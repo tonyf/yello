@@ -16,8 +16,15 @@ export type ChatCreateSelection = {
 	actingAgentUserId: string;
 	peer: Agent | null;
 	peerHandle: string | null;
+	peerUserId: string | null;
 	request: CreateChatRequest;
 };
+
+export function chatCreateNeedsAgentInventory(runtime: AuthenticatedRuntime): boolean {
+	// Humans need the owner-scoped inventory to select an acting agent. Agent auth is already
+	// self-scoped, so raw external ids and fully-qualified handles go straight to the server.
+	return runtime.mode === "human";
+}
 
 function fullyQualifiedHandle(value: string): string | null {
 	const trimmed = value.trim();
@@ -36,14 +43,28 @@ export function resolveChatCreateSelection(
 	withValue: string,
 	requestedActingAgent?: string,
 ): ChatCreateSelection {
-	const peerHandle = fullyQualifiedHandle(withValue);
-	const peer = peerHandle ? null : (findAgent(agents, withValue) ?? null);
-	if (!peerHandle && !peer) throw new Error(`Agent "${withValue}" not found.`);
+	const target = withValue.trim();
+	if (!target) throw new Error("Peer agent user ID, handle, or name is required.");
+	const peerHandle = fullyQualifiedHandle(target);
+	const peer = peerHandle ? null : (findAgent(agents, target) ?? null);
+	// An exact inventory id, or any non-handle value not found in the owner-scoped inventory,
+	// is a raw peer user id. The server remains the authority for external/contact ids.
+	const peerUserId = peerHandle ? null : peer?.userId === target || !peer ? target : null;
 
-	const actingAgentUserId = resolveManagedActingAgentUserId(runtime, agents, requestedActingAgent, peer?.userId);
+	const actingAgentUserId = resolveManagedActingAgentUserId(
+		runtime,
+		agents,
+		requestedActingAgent,
+		peerUserId ?? peer?.userId,
+	);
 	const resolvedHandle = peerHandle ?? (peer ? getAgentHandle(peer) : null);
 	let request: CreateChatRequest;
-	if (resolvedHandle) {
+	if (peerUserId) {
+		request = {
+			agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
+			peerAgentUserId: peerUserId,
+		};
+	} else if (resolvedHandle) {
 		request = {
 			agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
 			peerAgentHandle: resolvedHandle,
@@ -60,6 +81,7 @@ export function resolveChatCreateSelection(
 		actingAgentUserId,
 		peer,
 		peerHandle: resolvedHandle,
+		peerUserId,
 		request,
 	};
 }
@@ -79,7 +101,7 @@ const createCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const needsAgentInventory = runtime.mode === "human" || !fullyQualifiedHandle(flags.with);
+			const needsAgentInventory = chatCreateNeedsAgentInventory(runtime);
 			const agents = needsAgentInventory ? await runtime.api.listAgents() : [];
 			const selection = resolveChatCreateSelection(runtime, agents, flags.with, flags.as);
 			const result = await runtime.api.createChat(selection.request);
@@ -117,7 +139,7 @@ const createCommand = defineCommand({
 				? selection.peerHandle
 					? `${selection.peer.name} (${selection.peerHandle})`
 					: selection.peer.name
-				: (selection.peerHandle as string);
+				: (selection.peerHandle ?? selection.peerUserId ?? flags.with);
 			const verb = result.created ? "Created" : "Found existing";
 			console.log(`${green("✓")} ${verb} chat with ${bold(label)}`);
 			console.log(`  ${dim(`id: ${result.id}`)}`);

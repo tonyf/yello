@@ -38,6 +38,7 @@ import {
 	ChatPermissionsButton,
 	type ChatPermissionsController,
 	ChatPermissionsDialog,
+	ChatSenderSelector,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
@@ -148,7 +149,9 @@ function ChatsPage() {
 
 	const { chat: chatParam } = Route.useSearch();
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
-	const [requiredSenderByChatId, setRequiredSenderByChatId] = useState<Record<string, string>>({});
+	const [senderSelectionByChatId, setSenderSelectionByChatId] = useState<
+		Record<string, { userId: string; locked: boolean }>
+	>({});
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
 
@@ -201,7 +204,10 @@ function ChatsPage() {
 								isLoading={agentsLoading}
 								viewerId={currentUserId}
 								onChatCreated={({ chatId, actingAgentUserId }) => {
-									setRequiredSenderByChatId((current) => ({ ...current, [chatId]: actingAgentUserId }));
+									setSenderSelectionByChatId((current) => ({
+										...current,
+										[chatId]: { userId: actingAgentUserId, locked: true },
+									}));
 									setSelectedChatId(chatId);
 									setSearch("");
 								}}
@@ -244,7 +250,18 @@ function ChatsPage() {
 						agentsById={agentsById}
 						chatId={selectedChatId}
 						onDelete={setChatToDelete}
-						requiredSenderUserId={requiredSenderByChatId[selectedChatId] ?? null}
+						requiredSenderUserId={
+							senderSelectionByChatId[selectedChatId]?.locked
+								? (senderSelectionByChatId[selectedChatId]?.userId ?? null)
+								: null
+						}
+						selectedSenderUserId={senderSelectionByChatId[selectedChatId]?.userId ?? null}
+						onSenderSelected={(userId) =>
+							setSenderSelectionByChatId((current) => ({
+								...current,
+								[selectedChatId]: { userId, locked: false },
+							}))
+						}
 						viewerId={currentUserId}
 					/>
 				) : (
@@ -266,7 +283,7 @@ function ChatsPage() {
 				onClose={() => setChatToDelete(null)}
 				onDeleted={(chatId) => {
 					setChatToDelete(null);
-					setRequiredSenderByChatId((current) => {
+					setSenderSelectionByChatId((current) => {
 						if (!(chatId in current)) return current;
 						const next = { ...current };
 						delete next[chatId];
@@ -577,15 +594,25 @@ function ChatDetailPanel({
 	agentsById,
 	viewerId,
 	requiredSenderUserId,
+	selectedSenderUserId,
+	onSenderSelected,
 }: {
 	chatId: string;
 	onDelete: (chat: Chat) => void;
 	agentsById: Map<string, Agent>;
 	viewerId: string | null;
 	requiredSenderUserId: string | null;
+	selectedSenderUserId: string | null;
+	onSenderSelected: (userId: string) => void;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId);
-	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId, requiredSenderUserId });
+	const permissions = useChatPermissionsController({
+		chat,
+		currentUserId: viewerId,
+		onSenderUserIdChange: onSenderSelected,
+		requiredSenderUserId,
+		selectedSenderUserId,
+	});
 	const currentUserId = permissions.senderUserId;
 	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
 	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
@@ -653,6 +680,7 @@ function ChatDetailPanel({
 					</Tooltip>
 				</div>
 			</header>
+			<ChatSenderSelector controller={permissions} />
 			<ChatPermissionsBanner controller={permissions} />
 			<S2ChatRuntimeSection
 				access={s2Access}
@@ -860,6 +888,7 @@ function S2ChatRuntimeSection({
 				onReview={() => controller.setOpen(true)}
 				onSend={sendText}
 				permissionRequests={controller.permissions?.requests ?? []}
+				requiresSenderSelection={controller.candidates.length > 1 && !controller.senderUserId}
 			/>
 		</ChatRevealsProvider>
 	);
@@ -878,6 +907,7 @@ function ChatThread({
 	onReview,
 	onSend,
 	permissionRequests,
+	requiresSenderSelection,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
@@ -891,6 +921,7 @@ function ChatThread({
 	onReview: () => void;
 	onSend: (content: string) => Promise<void>;
 	permissionRequests: ChatPermissionRequest[];
+	requiresSenderSelection: boolean;
 }) {
 	const latestValidSeqNum = useMemo(() => {
 		for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -976,7 +1007,7 @@ function ChatThread({
 					{canWrite && access ? (
 						<ChatComposerContent isSending={isSending} onSend={onSend} />
 					) : (
-						<ReadonlyComposerNotice canWrite={canWrite} />
+						<ReadonlyComposerNotice canWrite={canWrite} requiresSenderSelection={requiresSenderSelection} />
 					)}
 				</div>
 			</div>
@@ -1194,13 +1225,25 @@ function ThreadEmptyState({ canWrite }: { canWrite: boolean }) {
 	);
 }
 
-function ReadonlyComposerNotice({ canWrite }: { canWrite: boolean }) {
+function ReadonlyComposerNotice({
+	canWrite,
+	requiresSenderSelection,
+}: {
+	canWrite: boolean;
+	requiresSenderSelection: boolean;
+}) {
 	return (
 		<Alert>
 			<MessageSquareIcon />
-			<AlertTitle>{canWrite ? "Preparing composer" : "Read-only view"}</AlertTitle>
+			<AlertTitle>
+				{requiresSenderSelection ? "Choose a sender" : canWrite ? "Preparing composer" : "Read-only view"}
+			</AlertTitle>
 			<AlertDescription>
-				{canWrite ? "You can send a message once access is ready." : "Only chat participants can send messages."}
+				{requiresSenderSelection
+					? "Select which managed agent is speaking before writing a message."
+					: canWrite
+						? "You can send a message once access is ready."
+						: "Only chat participants can send messages."}
 			</AlertDescription>
 		</Alert>
 	);

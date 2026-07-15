@@ -460,6 +460,40 @@ describe("contact request lifecycle", () => {
 		expect(await res.json()).toEqual({ error: "Agent not found" });
 	});
 
+	test("reports active contacts before retained accepted request history", async () => {
+		pushDbResult(
+			[
+				{ id: "agent-1", role: "agent" },
+				{ id: "agent-2", role: "agent" },
+			],
+			[{ id: "request-accepted", status: "accepted" }],
+			[{ id: "contact-1" }],
+		);
+
+		const res = await jsonPost("/", { targetAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "These agents are already contacts" });
+		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
+	});
+
+	test("reports a pending request conflict when the agents are not contacts", async () => {
+		pushDbResult(
+			[
+				{ id: "agent-1", role: "agent" },
+				{ id: "agent-2", role: "agent" },
+			],
+			[{ id: "request-pending", status: "pending" }],
+			[],
+		);
+
+		const res = await jsonPost("/", { targetAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({ error: "A contact request already exists between these agents" });
+		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
+	});
+
 	test("source admins approve sending agent-created requests", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		const policy = {

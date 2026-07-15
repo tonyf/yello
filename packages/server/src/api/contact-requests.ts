@@ -319,10 +319,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					),
 				);
 
-			if (existingRequests.some((request) => !reusableTerminalStatuses.has(request.status))) {
-				return c.json({ error: "A contact request already exists between these agents" }, 409);
-			}
-
 			const [existingContact] = await db
 				.select({ id: schema.agentContact.id })
 				.from(schema.agentContact)
@@ -341,6 +337,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (existingContact) {
 				return c.json({ error: "These agents are already contacts" }, 409);
+			}
+			if (existingRequests.some((request) => !reusableTerminalStatuses.has(request.status))) {
+				return c.json({ error: "A contact request already exists between these agents" }, 409);
 			}
 
 			const now = new Date();

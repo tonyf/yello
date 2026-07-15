@@ -48,12 +48,12 @@ import {
 	visibleSelectedChatId,
 } from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
-import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
 import {
 	buildChatRouteSearch,
 	parseChatRouteSearch,
 	shouldResetChatRouteForViewer,
 } from "@/components/chats/chat-route-state";
+import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
 import { type ChatComposerAvailability, getChatComposerAvailability } from "@/components/chats/chat-write-eligibility";
 import { NewChatDialog } from "@/components/chats/new-chat-dialog";
 import { RedactedText } from "@/components/chats/redacted-text";

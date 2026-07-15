@@ -271,7 +271,7 @@ export async function isActiveContactRelationship(userAId: string, userBId: stri
 			edges.some((edge) => edge.agentUserId === pair[0] && edge.contactUserId === pair[1]) &&
 			edges.some((edge) => edge.agentUserId === pair[1] && edge.contactUserId === pair[0])
 		);
-		});
+	});
 }
 
 async function ensureRelationshipState(tx: DbTransaction, pair: [string, string]) {

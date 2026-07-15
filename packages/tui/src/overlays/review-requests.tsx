@@ -3,6 +3,7 @@ import type { ContactRequest, ContactRequestAgent } from "@yellobook/core";
 import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { formatAgentHandle } from "../lib/agent-handle";
+import { listAllContactRequests } from "../lib/contact-request-pages";
 import { C } from "../theme";
 
 type RequestAction = "approve-send" | "deny-send" | "accept" | "reject";
@@ -52,10 +53,10 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 			setError(null);
 			try {
 				const [incoming, outgoing] = await Promise.all([
-					api.listContactRequests({ direction: "incoming" }),
-					api.listContactRequests({ direction: "outgoing" }),
+					listAllContactRequests(api, { direction: "incoming" }),
+					listAllContactRequests(api, { direction: "outgoing" }),
 				]);
-				setRequests([...incoming.data, ...outgoing.data]);
+				setRequests([...incoming, ...outgoing]);
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Failed to load requests");
 			} finally {

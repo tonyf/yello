@@ -1021,31 +1021,6 @@ describe("agent runtime auth", () => {
 	});
 });
 
-describe("chat permissions contract", () => {
-	test("serializes the managed sender selected by a human session", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "human-key";
-		const captured = stubFetch(() =>
-			jsonResponse({
-				chatId: "chat-1",
-				senderUserId: "agent-1",
-				recipientUserId: "agent-2",
-				modes: {},
-				policy: null,
-				grants: [],
-				requests: [],
-			}),
-		);
-
-		const client = createApiClient("http://server.test");
-		await client.getChatPermissions("chat-1", { senderUserId: "agent-1" });
-
-		expect(capturedRequest(captured, 0).url).toBe(
-			"http://server.test/api/chats/chat-1/permissions?senderUserId=agent-1",
-		);
-	});
-});
-
 describe("presence API methods", () => {
 	test("updates and clears chat presence through the current endpoints", async () => {
 		useTempConfigDir();

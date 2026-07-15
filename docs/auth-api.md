@@ -59,7 +59,9 @@ this public allowlist.
 - Generic Better Auth administration cannot bypass Yello lifecycle policy. `POST /admin/remove-user` rejects managed
   agents and personal owners whose deletion would cascade managed agents; use `DELETE /api/users/:agentUserId` for the
   owner-scoped, peer-history-disclosing agent lifecycle. `/admin/set-role` and role-bearing `/admin/update-user` requests
-  reject managed-agent targets. Ordinary human administration remains available.
+  reject managed-agent targets. Yello performs this target classification only after the caller is already a global admin;
+  non-admin callers receive Better Auth's ordinary authorization response without a protected-target existence oracle.
+  Ordinary human administration remains available.
 
 ## Better Auth Organization Endpoints
 

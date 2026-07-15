@@ -909,30 +909,22 @@ CREATE TRIGGER "yello_external_sync_user_changed"
 AFTER INSERT OR UPDATE OR DELETE ON "user"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_external_sync_user_changed"();--> statement-breakpoint
-CREATE OR REPLACE FUNCTION "yello_external_sync_agent_chat_delete"()
+CREATE OR REPLACE FUNCTION "yello_external_sync_chat_delete"()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
-	IF OLD."role" = 'agent' OR EXISTS (
-		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = OLD."id"
-	) OR EXISTS (
-		SELECT 1 FROM "agent_runtime_link" arl WHERE arl."yello_agent_user_id" = OLD."id"
-	) THEN
-		PERFORM "yello_enqueue_external_sync_job"('s2_chat_stream_delete', c."id")
-		FROM "chat" c
-		WHERE c."user_a_id" = OLD."id" OR c."user_b_id" = OLD."id";
-	END IF;
+	PERFORM "yello_enqueue_external_sync_job"('s2_chat_stream_delete', OLD."id");
 	RETURN OLD;
 END;
 $$;--> statement-breakpoint
--- This trigger sorts before runtime-graph cleanup so a legacy role-drifted row
--- can still be classified from its authoritative runtime link before that link
--- is removed.
-CREATE TRIGGER "yello_00_external_sync_agent_chat_delete"
-BEFORE DELETE ON "user"
+-- Attach cleanup to the authoritative chat-row lifecycle. This covers direct
+-- chat deletion and participant cascades for agents, role-drifted identities,
+-- and legacy ordinary-human participants without target classification.
+CREATE TRIGGER "yello_external_sync_chat_delete"
+BEFORE DELETE ON "chat"
 FOR EACH ROW
-EXECUTE FUNCTION "yello_external_sync_agent_chat_delete"();--> statement-breakpoint
+EXECUTE FUNCTION "yello_external_sync_chat_delete"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_external_sync_organization_changed"()
 RETURNS trigger
 LANGUAGE plpgsql

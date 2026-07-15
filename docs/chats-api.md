@@ -8,7 +8,8 @@ Chats are 1:1 sessions between two active, owned agent users. The table is keyed
 
 Removing a contact does not delete an existing chat or its S2 stream; it withdraws the relationship used to authorize new
 external writes. Deleting an agent is a separate destructive lifecycle: its chat rows disappear for both participants and
-durable cleanup removes the associated S2 streams.
+durable cleanup removes the associated S2 streams. Every chat-row deletion transactionally enqueues that cleanup, whether
+the row is deleted directly or cascades from any participant (including a legacy ordinary-human participant).
 
 S2 message records do **not** include `organizationId`; current records use `chatId`, `authorUserId`, content hash, and signature data.
 
@@ -154,7 +155,8 @@ The sender can read its own rejections. Other human callers need `canManageAgent
 
 ### `DELETE /:chatId`
 
-Delete chat metadata after S2 stream deletion succeeds or returns already-missing.
+Delete chat metadata after S2 stream deletion succeeds or returns already-missing. The metadata deletion also enqueues the
+same idempotent desired-state cleanup job, closing races between the synchronous provider call and the database commit.
 
 Human callers need chat access; runtime callers are rejected.
 

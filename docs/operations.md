@@ -88,9 +88,10 @@ eight attempts, and one-second base retry. Override with `EXTERNAL_SYNC_BATCH_SI
 `EXTERNAL_SYNC_LEASE_MS`, `EXTERNAL_SYNC_MAX_ATTEMPTS`, and `EXTERNAL_SYNC_BASE_RETRY_MS`.
 
 Search derives upsert versus delete from current Postgres truth. Billing reads current Autumn usage and applies only the
-difference to the absolute owned-agent count using a stable idempotency key. Agent deletion enqueues
-`s2_chat_stream_delete` work before chat cascades erase the ids; S2 `404` is converged success. Postgres and S2 are not
-atomic: a successful agent-deletion response means the Postgres mutation and cleanup enqueue committed, while the worker
+difference to the absolute owned-agent count using a stable idempotency key. Every chat-row deletion enqueues
+`s2_chat_stream_delete` work before the row is erased, including direct deletion and cascades from agent, owner,
+organization, or legacy human-participant deletion; S2 `404` is converged success. Postgres and S2 are not atomic: a
+successful agent-deletion response means the Postgres mutation and cleanup enqueue committed, while the worker
 may still be retrying S2.
 
 Managed-agent role drift is rejected by the database, not just by the mounted auth API. Deletion cleanup additionally

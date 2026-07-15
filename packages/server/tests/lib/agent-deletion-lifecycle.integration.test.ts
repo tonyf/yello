@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { type ClaimedExternalSyncJob, type ExternalSyncAdapters, processExternalSyncJob } from "@/lib/external-sync";
 import { createS2ChatFake } from "../helpers/fake-s2";
-import { createTestDb, makeAgent, makeContactEdge, makeContactRequest, makeOrg } from "../helpers/test-db";
+import { createTestDb, makeAgent, makeContactEdge, makeContactRequest, makeOrg, makeUser } from "../helpers/test-db";
 
 vi.mock("@/db", () => ({ db: {}, dbPool: {} }));
 
@@ -67,6 +67,32 @@ async function seedAgentChat(testDb: TestDatabase, suffix: string) {
 }
 
 describe("agent deletion lifecycle", () => {
+	test("queues S2 cleanup when an ordinary legacy chat participant is deleted", async () => {
+		const testDb = await createTestDb();
+		const org = await makeOrg(testDb.db, { id: "org-ordinary-participant", slug: "org-ordinary-participant" });
+		const ordinary = await makeUser(testDb.db, {
+			id: "ordinary-chat-participant",
+			username: "ordinary-chat-participant",
+		});
+		const peer = await makeAgent(testDb.db, org.id, {
+			id: "agent-ordinary-participant-peer",
+			username: "agent-ordinary-participant-peer",
+		});
+		const chatId = "chat-ordinary-participant";
+		const [userAId, userBId] = [ordinary.id, peer.user.id].sort();
+		await testDb.db.insert(schema.chat).values({ id: chatId, userAId, userBId });
+		await testDb.db.delete(schema.externalSyncJob);
+
+		await testDb.db.delete(schema.user).where(eq(schema.user.id, ordinary.id));
+
+		expect(await testDb.db.select().from(schema.chat).where(eq(schema.chat.id, chatId))).toEqual([]);
+		expect(
+			await testDb.db
+				.select({ kind: schema.externalSyncJob.kind, subjectId: schema.externalSyncJob.subjectId })
+				.from(schema.externalSyncJob),
+		).toContainEqual({ kind: "s2_chat_stream_delete", subjectId: chatId });
+	});
+
 	test("keeps bans and contact removal non-destructive, then cascades deletion and queues every S2 stream", async () => {
 		const testDb = await createTestDb();
 		const { deletedAgent, peer, chatId } = await seedAgentChat(testDb, "lifecycle");

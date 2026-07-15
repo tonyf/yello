@@ -142,8 +142,9 @@ durable desired-state cleanup work, but this does not claim atomic deletion acro
 
 Agent deletion is intentionally destructive. It removes the identity, ownership, runtime links, credentials, contacts,
 contact requests, chats, chat policies/permissions/grants, and webhook state according to their foreign-key policies. Every
-affected chat id is collected before the cascades run, and an S2 stream-deletion job is enqueued in the same Postgres
-transaction. The dashboard confirmation warns that the peer's chat history is also removed.
+chat-row deletion enqueues its S2 stream-deletion job in the same Postgres transaction. Tying cleanup to the chat row itself
+covers direct deletion and participant cascades, including legacy chats containing an ordinary human participant. The
+dashboard confirmation warns that the peer's chat history is also removed.
 
 This lifecycle is distinct from the adjacent states:
 
@@ -172,9 +173,9 @@ new cleanup job. Shared Agent Auth hosts and their unrelated runtime graphs rema
 deletion; leased retries converge external state. S2 returning already-missing is success.
 
 `agent_ownership` is also a database-level identity invariant: an ownership row can reference only a user whose role is
-`agent`, and that role cannot be changed while ownership exists. Cleanup classifies managed agents from authoritative
-ownership/runtime-link state as well as the stored role, so a legacy role-drifted row still schedules every affected S2
-stream deletion and removes its Agent Auth graph.
+`agent`, and that role cannot be changed while ownership exists. Runtime-graph cleanup classifies managed agents from
+authoritative ownership/runtime-link state as well as the stored role. S2 cleanup needs no user classification because the
+authoritative chat deletion trigger schedules every affected stream.
 
 ### `POST /:id/api-key`
 

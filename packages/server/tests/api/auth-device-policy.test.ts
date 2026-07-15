@@ -45,9 +45,12 @@ vi.mock("dotenv/config", () => ({}));
 const { AGENT_AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
 
 const human = { id: "human-1", role: "user" } as NonNullable<AuthType["user"]>;
+const globalAdmin = { id: "global-admin", role: "admin" } as NonNullable<AuthType["user"]>;
+const compositeGlobalAdmin = { id: "composite-global-admin", role: "admin,user" } as NonNullable<AuthType["user"]>;
 const memberHuman = { id: "human-member", role: "user" } as NonNullable<AuthType["user"]>;
 const agent = { id: "agent-1", role: "agent" } as NonNullable<AuthType["user"]>;
 const session = { id: "session-1", userId: human.id } as NonNullable<AuthType["session"]>;
+const adminSession = { id: "admin-session", userId: globalAdmin.id } as NonNullable<AuthType["session"]>;
 const runtimeSession = { agent: { id: "auth-agent-1", capabilityGrants: [] } } as NonNullable<AuthType["agentSession"]>;
 
 function appFor(caller: Pick<AuthType, "user" | "session" | "agentSession">) {
@@ -86,11 +89,16 @@ beforeEach(() => {
 
 describe("Better Auth device policy", () => {
 	test.each([
-		["managed agent", "agent-1"],
-		["personal agent owner", "owner-1"],
-	] as const)("rejects generic admin deletion of a %s before Better Auth", async (_label, userId) => {
+		["managed agent", globalAdmin, "agent-1"],
+		["personal agent owner", globalAdmin, "owner-1"],
+		["managed agent for a composite-role admin", compositeGlobalAdmin, "agent-1"],
+	] as const)("rejects generic admin deletion of a %s before Better Auth", async (_label, caller, userId) => {
 		mockIsYelloLifecycleProtectedUser.mockResolvedValue(true);
-		const res = await appFor({ user: human, session, agentSession: null }).request(authPath("/admin/remove-user"), {
+		const res = await appFor({
+			user: caller,
+			session: { ...adminSession, userId: caller.id },
+			agentSession: null,
+		}).request(authPath("/admin/remove-user"), {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ userId }),
@@ -101,16 +109,49 @@ describe("Better Auth device policy", () => {
 		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
+	test("does not classify admin removal targets for non-admin callers", async () => {
+		mockAuthHandler.mockImplementation(
+			async () =>
+				new Response(JSON.stringify({ error: "FORBIDDEN" }), {
+					status: 403,
+					headers: { "content-type": "application/json" },
+				}),
+		);
+		const app = appFor({ user: human, session, agentSession: null });
+		const responses = [];
+		for (const targetProtected of [false, true]) {
+			mockIsYelloLifecycleProtectedUser.mockResolvedValue(targetProtected);
+			responses.push(
+				await app.request(authPath("/admin/remove-user"), {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ userId: targetProtected ? "managed-agent" : "ordinary-user" }),
+				}),
+			);
+		}
+
+		expect(responses.map((response) => response.status)).toEqual([403, 403]);
+		expect(await Promise.all(responses.map((response) => response.json()))).toEqual([
+			{ error: "FORBIDDEN" },
+			{ error: "FORBIDDEN" },
+		]);
+		expect(mockIsYelloLifecycleProtectedUser).not.toHaveBeenCalled();
+		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
+	});
+
 	test.each([
 		["/admin/set-role", { userId: "agent-1", role: "user" }],
 		["/admin/update-user", { userId: "agent-1", data: { role: "user", name: "Changed" } }],
 	] as const)("rejects managed-agent role mutation through %s", async (path, body) => {
 		mockIsManagedAgentUser.mockResolvedValue(true);
-		const res = await appFor({ user: human, session, agentSession: null }).request(authPath(path), {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(body),
-		});
+		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
+			authPath(path),
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			},
+		);
 
 		expect(res.status).toBe(403);
 		expect(mockIsManagedAgentUser).toHaveBeenCalledWith("agent-1");
@@ -118,7 +159,7 @@ describe("Better Auth device policy", () => {
 	});
 
 	test("preserves safe Better Auth admin operations for ordinary humans", async () => {
-		const app = appFor({ user: human, session, agentSession: null });
+		const app = appFor({ user: globalAdmin, session: adminSession, agentSession: null });
 		for (const [path, body] of [
 			["/admin/remove-user", { userId: "ordinary-human" }],
 			["/admin/set-role", { userId: "ordinary-human", role: "admin" }],

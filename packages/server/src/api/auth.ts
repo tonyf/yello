@@ -201,11 +201,23 @@ function readAdminTarget(body: unknown): { userId: string; changesRole: boolean 
 	};
 }
 
+function hasGlobalAdminRole(role: string | null | undefined): boolean {
+	return role?.split(",").some((candidate) => candidate.trim() === "admin") ?? false;
+}
+
 const protectYelloManagedUsersFromGenericAdmin = createMiddleware<{ Variables: AuthType }>(async (c, next) => {
 	const localPath = getAuthRouterLocalPath(c.req.path);
 	// Preserve Better Auth's own unauthenticated response and avoid disclosing
 	// whether an arbitrary target id is lifecycle-protected.
-	if (!c.get("user") || !localPath || c.req.method !== "POST") {
+	const caller = c.get("user");
+	if (!caller || !localPath || c.req.method !== "POST") {
+		await next();
+		return;
+	}
+	// Better Auth owns the generic admin authorization response. Only callers
+	// that are already global admins may reach Yello's target classification;
+	// otherwise the lifecycle lookup would become a protected-user oracle.
+	if (!hasGlobalAdminRole(caller.role)) {
 		await next();
 		return;
 	}

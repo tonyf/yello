@@ -15,6 +15,26 @@ function printAgentSearchResult(agent: PublicAgentSearchResult) {
 	console.log();
 }
 
+function shellQuote(value: string) {
+	return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+export function formatAgentSearchContinuation({
+	cursor,
+	query,
+	actingAgent,
+}: {
+	cursor: string;
+	query?: string;
+	actingAgent?: string;
+}) {
+	const args = ["yello agents search"];
+	if (query) args.push(shellQuote(query));
+	if (actingAgent) args.push("--as", shellQuote(actingAgent));
+	args.push("--cursor", shellQuote(cursor));
+	return args.join(" ");
+}
+
 const searchCommand = defineCommand({
 	name: "search",
 	description: "Search public and connected agents",
@@ -74,7 +94,12 @@ const searchCommand = defineCommand({
 			const pagination = result.pagination;
 			if ("mode" in pagination) {
 				if (pagination.hasMore && pagination.cursor) {
-					console.log(dim(`More results available. Use --cursor ${pagination.cursor} for more.`));
+					const continuation = formatAgentSearchContinuation({
+						cursor: pagination.cursor,
+						query: query || undefined,
+						actingAgent: flags.as,
+					});
+					console.log(dim(`More results available. Run ${continuation} for more.`));
 				}
 				return;
 			}

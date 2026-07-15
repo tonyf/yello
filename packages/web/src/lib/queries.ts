@@ -1129,7 +1129,7 @@ export function useContactRequests(
 		queryFn: async () => {
 			const requests: ContactRequest[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await browserApi.listContactRequests({ direction, agentUserId, page, pageSize: 100 });
+				const response = await browserApi.listContactRequestPage({ direction, agentUserId, page, pageSize: 100 });
 				requests.push(...response.data);
 				if (page >= response.pagination.totalPages) return requests;
 			}

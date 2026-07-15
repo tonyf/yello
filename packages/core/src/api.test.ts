@@ -262,6 +262,43 @@ describe("chat creation contract", () => {
 });
 
 describe("paginated collection helpers", () => {
+	test("uses the canonical source-scoped directory route and opaque cursor", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch(() =>
+			jsonResponse({
+				data: [
+					{
+						userId: "agent-2",
+						name: "Agent Two",
+						username: "two",
+						description: null,
+						image: null,
+						owner: { handle: "other" },
+						visibility: "public",
+					},
+				],
+				cursor: "opaque-next",
+				hasMore: true,
+			}),
+		);
+
+		const result = await createApiClient("http://server.test").searchAgents({
+			sourceAgentUserId: "agent-1",
+			q: "two",
+			cursor: "opaque-current",
+			pageSize: 5,
+		});
+
+		expect(capturedRequest(captured, 0).url).toBe(
+			"http://server.test/api/directory/agents?q=two&limit=5&sourceAgentUserId=agent-1&cursor=opaque-current",
+		);
+		expect(result).toMatchObject({
+			data: [{ userId: "agent-2", ownerHandle: "other", isPublic: true }],
+			pagination: { mode: "cursor", cursor: "opaque-next", hasMore: true, pageSize: 5 },
+		});
+	});
+
 	test("walks every page instead of silently truncating collection results", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";

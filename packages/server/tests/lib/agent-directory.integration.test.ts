@@ -40,6 +40,24 @@ async function setupFixture() {
 		name: "Public Target",
 		isPublic: true,
 	});
+	const unrelatedAudienceA = await makeOrg(db, { id: "dir93-unrelated-a", slug: "dir93-unrelated-a" });
+	const unrelatedAudienceB = await makeOrg(db, { id: "dir93-unrelated-b", slug: "dir93-unrelated-b" });
+	await db.insert(schema.agentVisibilityGrant).values([
+		{
+			id: "dir93-public-grant-a",
+			agentUserId: publicTarget.user.id,
+			audienceOrgId: unrelatedAudienceA.id,
+			grantedByUserId: externalOwner.id,
+			createdAt: new Date(),
+		},
+		{
+			id: "dir93-public-grant-b",
+			agentUserId: publicTarget.user.id,
+			audienceOrgId: unrelatedAudienceB.id,
+			grantedByUserId: externalOwner.id,
+			createdAt: new Date(),
+		},
+	]);
 	const grantedTarget = await makePersonalAgent(db, externalOwner.id, {
 		id: "dir93-granted",
 		username: "dir93-granted",
@@ -279,6 +297,7 @@ describe("agent directory Postgres authorization boundary", () => {
 		const ids = new Set(result.data.map((agent) => agent.userId));
 		expect(ids.has(fixture.publicTarget.user.id)).toBe(true);
 		expect(ids.has(fixture.grantedTarget.user.id)).toBe(false);
+		expect(result.data.filter((agent) => agent.userId === fixture.publicTarget.user.id)).toHaveLength(1);
 	});
 
 	test("reauthorizes stale provider ids in Postgres before returning them", async () => {

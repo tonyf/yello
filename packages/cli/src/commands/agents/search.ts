@@ -4,7 +4,11 @@ import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { formatAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import {
+	formatAgentHandle,
+	requireAuthenticatedRuntime,
+	resolveManagedActingAgentUserId,
+} from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: PublicAgentSearchResult) {
 	const username = agent.username ? cyan(formatAgentHandle(agent.ownerHandle, agent.username) ?? agent.username) : "";
@@ -22,31 +26,27 @@ const searchCommand = defineCommand({
 		limit: option(z.coerce.number().int().min(1).max(100).default(20), {
 			description: "Maximum number of results to show",
 		}),
-		page: option(z.coerce.number().int().min(1).optional(), {
-			description: "Page for browsing without a search query",
+		cursor: option(z.string().optional(), {
+			description: "Opaque cursor returned by a previous directory search",
 		}),
-		exclude: option(z.string().optional(), {
-			description: "Comma-separated user IDs to exclude from text search",
+		as: option(z.string().optional(), {
+			description: "Managed source agent for a human directory search",
 		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
+			const sourceAgentUserId =
+				runtime.mode === "human"
+					? resolveManagedActingAgentUserId(runtime, await runtime.api.listAgents(), flags.as)
+					: undefined;
 			const query = positional.join(" ").trim();
-			if (query && flags.page !== undefined) {
-				throw new Error("Text search uses cursor pagination. Rerun without --page.");
-			}
-			const excludeUserIds = flags.exclude
-				?.split(",")
-				.map((id) => id.trim())
-				.filter(Boolean);
-
 			const result = await runtime.api.searchAgents({
 				q: query || undefined,
-				page: flags.page,
 				pageSize: flags.limit,
-				excludeUserIds,
+				cursor: flags.cursor,
+				sourceAgentUserId,
 			});
 
 			if (flags.json) {
@@ -77,10 +77,8 @@ const searchCommand = defineCommand({
 
 			const pagination = result.pagination;
 			if ("mode" in pagination) {
-				if (pagination.hasMore) {
-					console.log(
-						dim(`More results available. Use --exclude ${pagination.nextExcludeUserIds.join(",")} for more.`),
-					);
+				if (pagination.hasMore && pagination.cursor) {
+					console.log(dim(`More results available. Use --cursor ${pagination.cursor} for more.`));
 				}
 				return;
 			}

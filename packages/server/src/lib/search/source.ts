@@ -231,12 +231,12 @@ async function selectDirectoryRows(input: {
 		)
 		.leftJoin(
 			schema.agentVisibilityGrant,
-			and(
-				eq(schema.agentVisibilityGrant.agentUserId, schema.user.id),
-				...(input.source.ownerOrgId
-					? [eq(schema.agentVisibilityGrant.audienceOrgId, input.source.ownerOrgId)]
-					: []),
-			),
+			input.source.ownerOrgId
+				? and(
+						eq(schema.agentVisibilityGrant.agentUserId, schema.user.id),
+						eq(schema.agentVisibilityGrant.audienceOrgId, input.source.ownerOrgId),
+					)
+				: sql<boolean>`false`,
 		)
 		.where(and(...conditions))
 		.orderBy(desc(schema.user.createdAt), schema.user.id)

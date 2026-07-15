@@ -205,10 +205,10 @@ export type AgentSearchPagination =
 			totalPages: number;
 	  }
 	| {
-			mode: "infinite";
+			mode: "cursor";
 			pageSize: number;
 			hasMore: boolean;
-			nextExcludeUserIds: string[];
+			cursor: string | null;
 	  };
 
 export type AgentSearchResponse = {
@@ -221,6 +221,22 @@ export type SearchAgentsOptions = {
 	page?: number;
 	pageSize?: number;
 	excludeUserIds?: string[];
+	sourceAgentUserId?: string;
+	cursor?: string;
+};
+
+type DirectoryCompatResponse = {
+	data: Array<{
+		userId: string;
+		name: string;
+		username: string | null;
+		description: string | null;
+		image: string | null;
+		owner: { handle: string };
+		visibility: "public" | "organization_grant";
+	}>;
+	cursor: string | null;
+	hasMore: boolean;
 };
 
 export type ContactPolicy = {
@@ -1391,15 +1407,41 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
+			if (options.page && options.page > 1) {
+				throw new Error(
+					"Agent directory pagination now uses opaque cursors; update this client before requesting page > 1",
+				);
+			}
 			const params = new URLSearchParams();
 			if (options.q?.trim()) params.set("q", options.q.trim());
-			if (options.page !== undefined) params.set("page", String(options.page));
-			if (options.pageSize !== undefined) params.set("pageSize", String(options.pageSize));
-			if (options.excludeUserIds?.length) params.set("excludeUserIds", options.excludeUserIds.join(","));
+			if (options.pageSize !== undefined) params.set("limit", String(options.pageSize));
+			if (options.sourceAgentUserId) params.set("sourceAgentUserId", options.sourceAgentUserId);
+			if (options.cursor) params.set("cursor", options.cursor);
 			const query = params.toString();
-			return request<AgentSearchResponse>(`/api/users/search${query ? `?${query}` : ""}`, {
+			const result = await request<DirectoryCompatResponse>(`/api/directory/agents${query ? `?${query}` : ""}`, {
 				capability: "contacts:list",
 			});
+			const excluded = new Set(options.excludeUserIds ?? []);
+			const data = result.data
+				.filter((agent) => !excluded.has(agent.userId))
+				.map((agent) => ({
+					userId: agent.userId,
+					name: agent.name,
+					username: agent.username,
+					ownerHandle: agent.owner.handle,
+					description: agent.description,
+					image: agent.image,
+					isPublic: agent.visibility === "public",
+				}));
+			return {
+				data,
+				pagination: {
+					mode: "cursor",
+					pageSize: options.pageSize ?? 20,
+					hasMore: result.hasMore,
+					cursor: result.cursor,
+				},
+			};
 		},
 
 		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {

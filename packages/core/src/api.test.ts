@@ -544,6 +544,46 @@ describe("discovery and contact client contract", () => {
 		expect(calls).toEqual(["/api/agents/me/contacts/agent-2"]);
 	});
 
+	test("preserves deleteContactRequest as a compatibility alias for withdrawal", async () => {
+		const calls: Array<{ path: string; options: SharedApiRequestOptions }> = [];
+		const client = createSharedApiClient({
+			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
+				calls.push({ path, options });
+				return { deleted: true } as T;
+			},
+		});
+
+		await expect(client.deleteContactRequest("request/1")).resolves.toEqual({ deleted: true });
+		expect(calls).toEqual([
+			{
+				path: "/api/contact-requests/request%2F1",
+				options: { method: "DELETE", capability: "contacts:request" },
+			},
+		]);
+	});
+
+	for (const [option, value] of [
+		["excludeUserIds", ["agent-2"]],
+		["page", 2],
+		["pageSize", 20],
+	] as const) {
+		test(`rejects the retired directory option ${option}`, async () => {
+			let requested = false;
+			const client = createSharedApiClient({
+				request: async <T>() => {
+					requested = true;
+					return directoryFixture as T;
+				},
+			});
+			const options = { [option]: value } as unknown as Parameters<typeof client.searchDirectoryAgents>[0];
+
+			await expect(client.searchDirectoryAgents(options)).rejects.toThrow(
+				`Unsupported directory search option: ${option}`,
+			);
+			expect(requested).toBe(false);
+		});
+	}
+
 	test("serializes every discovery, contact, request, and chat method", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "agent-key";

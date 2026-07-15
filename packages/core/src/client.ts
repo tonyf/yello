@@ -47,6 +47,16 @@ function addOptionalQuery(params: URLSearchParams, key: string, value: string | 
 	if (value !== undefined && value !== "") params.set(key, String(value));
 }
 
+const RETIRED_DIRECTORY_OPTIONS = ["excludeUserIds", "page", "pageSize"] as const;
+
+function rejectRetiredDirectoryOptions(options: ListDirectoryAgentsOptions): void {
+	const retiredOptions = RETIRED_DIRECTORY_OPTIONS.filter((key) => Object.hasOwn(options, key));
+	if (retiredOptions.length === 0) return;
+	throw new Error(
+		`Unsupported directory search option${retiredOptions.length === 1 ? "" : "s"}: ${retiredOptions.join(", ")}`,
+	);
+}
+
 async function actingAgentUserId(options: { agentUserId?: string }, client: SharedApiClientOptions) {
 	if (options.agentUserId) return options.agentUserId;
 	const runtimeAgentUserId = await client.resolveRuntimeAgentUserId?.();
@@ -60,6 +70,13 @@ async function actingAgentUserId(options: { agentUserId?: string }, client: Shar
  */
 export function createSharedApiClient(client: SharedApiClientOptions) {
 	const { request } = client;
+	async function withdrawContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
+		return request<WithdrawContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+			method: "DELETE",
+			capability: "contacts:request",
+		});
+	}
+
 	async function requestContactRequestPage(
 		options: ListContactRequestsOptions & { direction: ContactRequestDirection },
 	): Promise<ContactRequestListResponse> {
@@ -94,6 +111,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		async searchDirectoryAgents(options: ListDirectoryAgentsOptions = {}): Promise<CursorPage<DirectoryAgentResult>> {
+			rejectRetiredDirectoryOptions(options);
 			const params = new URLSearchParams();
 			addOptionalQuery(params, "sourceAgentUserId", options.sourceAgentUserId);
 			addOptionalQuery(params, "q", options.q?.trim());
@@ -205,11 +223,11 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			);
 		},
 
-		async withdrawContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
-			return request<WithdrawContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
-				method: "DELETE",
-				capability: "contacts:request",
-			});
+		withdrawContactRequest,
+
+		/** @deprecated Use withdrawContactRequest. */
+		async deleteContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
+			return withdrawContactRequest(requestId);
 		},
 
 		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {

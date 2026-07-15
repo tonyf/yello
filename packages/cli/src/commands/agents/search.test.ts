@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatAgentSearchContinuation, resolveDirectorySourceAgent } from "./search";
+import { formatAgentSearchContinuation, formatAgentSearchPagination, resolveDirectorySourceAgent } from "./search";
 
 function runtime(
 	mode: "human" | "agent",
@@ -50,5 +50,16 @@ describe("formatAgentSearchContinuation", () => {
 				actingAgent: "acme/search bot",
 			}),
 		).toBe("yello agents search 'Tony'\\''s agents' --as 'acme/search bot' --cursor 'next token'");
+	});
+});
+
+describe("formatAgentSearchPagination", () => {
+	test("preserves the formatVersion 1 cursor pagination wrapper", () => {
+		expect(formatAgentSearchPagination({ cursor: "next-token", hasMore: true }, 25)).toEqual({
+			mode: "cursor",
+			pageSize: 25,
+			hasMore: true,
+			cursor: "next-token",
+		});
 	});
 });

@@ -172,6 +172,7 @@ const directoryFixture = {
 } satisfies DirectoryAgentsWireResponse;
 
 const availableContactFixture = {
+	contactId: "contact-1",
 	contactAgentUserId: "agent-2",
 	available: true,
 	peer: directoryAgentFixture,
@@ -180,6 +181,7 @@ const availableContactFixture = {
 } satisfies Contact;
 
 const unavailableContactFixture = {
+	contactId: "contact-removed",
 	contactAgentUserId: "agent-removed",
 	available: false,
 	peer: null,

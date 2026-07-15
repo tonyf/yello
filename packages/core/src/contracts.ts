@@ -261,6 +261,7 @@ export type CreatedContactRequest = CreatedContactRequestBase &
 export type AvailableContactPeer = AgentIdentity;
 
 type ContactRelationship = {
+	contactId: string;
 	contactAgentUserId: string;
 	createdAt: string;
 	outboundPolicy: ContactPolicy;

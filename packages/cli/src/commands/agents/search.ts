@@ -1,5 +1,5 @@
 import { defineCommand, option } from "@bunli/core";
-import type { DirectoryAgentResult } from "@yellobook/core";
+import type { CursorPage, DirectoryAgentResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
@@ -61,6 +61,15 @@ export function formatAgentSearchContinuation({
 	return args.join(" ");
 }
 
+export function formatAgentSearchPagination(page: CursorPage<unknown>["page"], pageSize: number) {
+	return {
+		mode: "cursor" as const,
+		pageSize,
+		hasMore: page.hasMore,
+		cursor: page.cursor,
+	};
+}
+
 const searchCommand = defineCommand({
 	name: "search",
 	description: "Search public and connected agents",
@@ -95,7 +104,7 @@ const searchCommand = defineCommand({
 						{
 							query: query || null,
 							agents: result.data.map(projectSearchAgent),
-							pagination: result.page,
+							pagination: formatAgentSearchPagination(result.page, flags.limit),
 						},
 						runtimeMeta(runtime),
 					),

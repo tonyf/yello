@@ -22,7 +22,6 @@ import {
 	getChatDetail,
 	isChatParticipant,
 	prepareOutboundMessage,
-	usersAreContacts,
 	withChatMutationRelationship,
 } from "@/lib/chats";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
@@ -231,31 +230,47 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
 			return c.json(capabilityError("chats:create"), 403);
 		}
-		const contactExists = sameOwnerScope ? false : await usersAreContacts(agentUserId, peerAgentUserId);
-		if (!sameOwnerScope && !contactExists) {
-			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-				return c.json(capabilityError("chats:create"), 403);
-			}
-			return c.json({ error: "Participants must share an owner scope or be contacts" }, 403);
-		}
 
 		const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
-		const id = crypto.randomUUID();
-		const [created] = await db
-			.insert(schema.chat)
-			.values({ id, userAId: sortedA, userBId: sortedB })
-			.onConflictDoNothing()
-			.returning();
-		if (!created) {
-			const [existing] = await db
-				.select()
-				.from(schema.chat)
-				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
-			if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
-			return c.json({ ...existing, created: false }, 200);
-		}
+		try {
+			return await withChatMutationRelationship(
+				{ userAId: agentUserId, userBId: peerAgentUserId },
+				async (communicationScope) => {
+					if (
+						callerIsAgent &&
+						!(communicationScope === "internal" ? canCreateInternalChat : canCreateContactChat)
+					) {
+						return c.json(capabilityError("chats:create"), 403);
+					}
+					const id = crypto.randomUUID();
+					const [created] = await db
+						.insert(schema.chat)
+						.values({ id, userAId: sortedA, userBId: sortedB })
+						.onConflictDoNothing()
+						.returning();
+					if (!created) {
+						const [existing] = await db
+							.select()
+							.from(schema.chat)
+							.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
+						if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
+						return c.json({ ...existing, created: false }, 200);
+					}
 
-		return c.json({ ...created, created: true }, 201);
+					return c.json({ ...created, created: true }, 201);
+				},
+				"chats.create",
+				`pair:${sortedA}:${sortedB}`,
+			);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) {
+				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+					return c.json(capabilityError("chats:create"), 403);
+				}
+				return c.json({ error: "Participants must share an owner scope or be active contacts" }, 403);
+			}
+			throw error;
+		}
 	})
 
 	.post(

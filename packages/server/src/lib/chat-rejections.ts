@@ -88,7 +88,7 @@ export async function recordChatMessageRejection(input: {
 			redactedContent: sanitizedContent,
 			expiresAt: new Date(Date.now() + CHAT_MESSAGE_REJECTION_TTL_MS),
 		});
-		void appendChatControlEvent({
+		await appendChatControlEvent({
 			chatId: input.chat.id,
 			event: "rejection.recorded",
 			senderUserId: input.authorUserId,

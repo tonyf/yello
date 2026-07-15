@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { hashShareValueForCategory } from "@/lib/chat-permissions";
@@ -185,6 +185,50 @@ describe("chats (integration)", () => {
 			.from(schema.chat)
 			.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
 		expect(chats).toHaveLength(1);
+	});
+
+	it("rejects cross-owner chat creation when bilateral edges outlive an inactive relationship", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		const { withContactRelationshipMutation } = await relationshipServicePromise;
+		await withContactRelationshipMutation(agentA.user.id, agentB.user.id, async () => undefined, {
+			operation: "test.seed-relationship",
+			operationRef: "inactive-chat-create",
+		});
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "removed" })
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		currentUser = agentA.user;
+
+		const response = await send("/", { peerAgentUserId: agentB.user.id });
+
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			error: "Participants must share an owner scope or be active contacts",
+		});
+		const [sortedA, sortedB] = [agentA.user.id, agentB.user.id].sort();
+		expect(
+			await db
+				.select()
+				.from(schema.chat)
+				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB))),
+		).toEqual([]);
 	});
 
 	it("resumes the same content for the same author-scoped client message id", async () => {

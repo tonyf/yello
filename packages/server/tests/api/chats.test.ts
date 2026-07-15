@@ -780,7 +780,7 @@ describe("POST /", () => {
 	test("creates a chat session between contacts", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		setMockAgentOwnerOrg("agent-2", "org-2");
-		mockUsersAreContacts.mockResolvedValueOnce(true);
+		mockAssertChatMutationAllowed.mockResolvedValueOnce("contacts");
 		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
@@ -862,14 +862,14 @@ describe("POST /", () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
 		setMockAgentOwnerOrg("agent-2", "org-2");
-		mockUsersAreContacts.mockResolvedValueOnce(false);
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new ContactRelationshipRequiredError());
 
 		const res = await jsonPost("/", {
 			peerAgentUserId: "agent-2",
 		});
 
 		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Participants must share an owner scope or be contacts" });
+		expect(await res.json()).toEqual({ error: "Participants must share an owner scope or be active contacts" });
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
@@ -1216,6 +1216,33 @@ describe("POST /:chatId/messages", () => {
 		expect(body.retryable).toBe(false);
 		expect(body.categories).toEqual(["ssn"]);
 		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("keeps a rejected-send control append inside the relationship reservation", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockDetectPiiSpans.mockReturnValueOnce([{ category: "ssn", value: "123-45-6789", maskedPreview: "***6789" }]);
+		pushDbResult([chatRow], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
+		let releaseAppend: (() => void) | undefined;
+		mockAppendChatControlEvent.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					releaseAppend = resolve;
+				}),
+		);
+
+		let responseSettled = false;
+		const responsePromise = jsonPost("/chat-1/messages", { content: "my ssn is 123-45-6789" }).then((response) => {
+			responseSettled = true;
+			return response;
+		});
+		await vi.waitFor(() => expect(mockAppendChatControlEvent).toHaveBeenCalledTimes(1));
+		await Promise.resolve();
+		expect(responseSettled).toBe(false);
+
+		releaseAppend?.();
+		const response = await responsePromise;
+		expect(response.status).toBe(403);
+		expect(responseSettled).toBe(true);
 	});
 });
 

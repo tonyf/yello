@@ -221,6 +221,16 @@ describe("contacts resource (integration)", () => {
 		expect(pending).toHaveLength(1);
 	});
 
+	it("keeps DELETE idempotent for an unknown contact user id", async () => {
+		const { agentA, humanA } = await setupPair();
+		currentUser = humanA.user;
+
+		const response = await remove(`/${agentA.user.id}/contacts/unknown-${crypto.randomUUID()}`);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ removed: false, revokedGrantCount: 0 });
+	});
+
 	it("keeps same-owner chat grants because the relationship gate treats those chats as internal", async () => {
 		const org = await makeOrg(db);
 		const agentA = await makeAgent(db, org.id);
@@ -325,6 +335,23 @@ describe("contacts resource (integration)", () => {
 
 	it("restores the active generation when the final removal transaction rolls back", async () => {
 		const { agentA, agentB, humanA } = await setupPair();
+		await db.execute(sql.raw("CREATE SEQUENCE yello_test_contact_recovery_attempt_seq START 1"));
+		await db.execute(
+			sql.raw(`CREATE FUNCTION yello_test_fail_first_contact_recovery() RETURNS trigger AS $$
+				BEGIN
+					IF OLD.status = 'removing' AND NEW.status = 'active'
+						AND nextval('yello_test_contact_recovery_attempt_seq') = 1 THEN
+						RAISE EXCEPTION 'forced first recovery failure';
+					END IF;
+					RETURN NEW;
+				END;
+				$$ LANGUAGE plpgsql`),
+		);
+		await db.execute(
+			sql.raw(`CREATE TRIGGER yello_test_fail_first_contact_recovery
+				BEFORE UPDATE ON contact_relationship FOR EACH ROW
+				EXECUTE FUNCTION yello_test_fail_first_contact_recovery()`),
+		);
 		await db.execute(
 			sql.raw(`CREATE FUNCTION yello_test_fail_contact_delete() RETURNS trigger AS $$
 				BEGIN RAISE EXCEPTION 'forced removal failure'; END;
@@ -341,6 +368,11 @@ describe("contacts resource (integration)", () => {
 		} finally {
 			await db.execute(sql.raw("DROP TRIGGER IF EXISTS yello_test_fail_contact_delete ON agent_contact"));
 			await db.execute(sql.raw("DROP FUNCTION IF EXISTS yello_test_fail_contact_delete()"));
+			await db.execute(
+				sql.raw("DROP TRIGGER IF EXISTS yello_test_fail_first_contact_recovery ON contact_relationship"),
+			);
+			await db.execute(sql.raw("DROP FUNCTION IF EXISTS yello_test_fail_first_contact_recovery()"));
+			await db.execute(sql.raw("DROP SEQUENCE IF EXISTS yello_test_contact_recovery_attempt_seq"));
 		}
 		const [left, right] = await Promise.all([
 			db
@@ -380,6 +412,61 @@ describe("contacts resource (integration)", () => {
 				),
 			);
 		expect(state?.status).toBe("active");
+	});
+
+	it("retries a concurrent remover after the leading removal rolls back", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		await db.execute(sql.raw("CREATE SEQUENCE yello_test_contact_delete_attempt_seq START 1"));
+		await db.execute(
+			sql.raw(`CREATE FUNCTION yello_test_fail_first_contact_delete() RETURNS trigger AS $$
+				BEGIN
+					IF nextval('yello_test_contact_delete_attempt_seq') = 1 THEN
+						RAISE EXCEPTION 'forced first removal failure';
+					END IF;
+					RETURN OLD;
+				END;
+				$$ LANGUAGE plpgsql`),
+		);
+		await db.execute(
+			sql.raw(`CREATE TRIGGER yello_test_fail_first_contact_delete
+				BEFORE DELETE ON agent_contact FOR EACH STATEMENT
+				EXECUTE FUNCTION yello_test_fail_first_contact_delete()`),
+		);
+		currentUser = humanA.user;
+		try {
+			const responses = await Promise.all([
+				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
+			]);
+			expect(responses.map((response) => response.status).sort()).toEqual([200, 500]);
+		} finally {
+			await db.execute(sql.raw("DROP TRIGGER IF EXISTS yello_test_fail_first_contact_delete ON agent_contact"));
+			await db.execute(sql.raw("DROP FUNCTION IF EXISTS yello_test_fail_first_contact_delete()"));
+			await db.execute(sql.raw("DROP SEQUENCE IF EXISTS yello_test_contact_delete_attempt_seq"));
+		}
+
+		expect(
+			await db
+				.select()
+				.from(schema.agentContact)
+				.where(inArray(schema.agentContact.agentUserId, [agentA.user.id, agentB.user.id])),
+		).toEqual([]);
+		const [state] = await db
+			.select()
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		expect(state?.status).toBe("removed");
 	});
 
 	it("supports remove, fresh request, and route acceptance as a new generation", async () => {

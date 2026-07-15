@@ -321,6 +321,73 @@ async function waitForRelationshipMutations(relationshipId: string) {
 	}
 }
 
+const REMOVAL_RECOVERY_ATTEMPTS = 5;
+
+/**
+ * A failed final removal transaction must not strand the coordination row in
+ * `removing`. Recovery takes the row lock again, re-checks the current
+ * generation and edges, and retries transient failures. A concurrent remover
+ * or a newly accepted generation wins; recovery never overwrites its state.
+ */
+async function recoverFailedContactRemoval(input: {
+	relationshipId: string;
+	generation: number;
+	pair: [string, string];
+}) {
+	let lastError: unknown;
+	for (let attempt = 1; attempt <= REMOVAL_RECOVERY_ATTEMPTS; attempt += 1) {
+		try {
+			await db.transaction(async (tx) => {
+				const [state] = await tx
+					.select()
+					.from(schema.contactRelationship)
+					.where(eq(schema.contactRelationship.id, input.relationshipId))
+					.for("update");
+				if (!state || state.generation !== input.generation || state.status !== "removing") return;
+
+				const edges = await tx
+					.select({
+						agentUserId: schema.agentContact.agentUserId,
+						contactUserId: schema.agentContact.contactUserId,
+					})
+					.from(schema.agentContact)
+					.where(
+						or(
+							and(
+								eq(schema.agentContact.agentUserId, input.pair[0]),
+								eq(schema.agentContact.contactUserId, input.pair[1]),
+							),
+							and(
+								eq(schema.agentContact.agentUserId, input.pair[1]),
+								eq(schema.agentContact.contactUserId, input.pair[0]),
+							),
+						),
+					);
+				const bilateral =
+					edges.some((edge) => edge.agentUserId === input.pair[0] && edge.contactUserId === input.pair[1]) &&
+					edges.some((edge) => edge.agentUserId === input.pair[1] && edge.contactUserId === input.pair[0]);
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: bilateral ? "active" : "removed", updatedAt: new Date() })
+					.where(
+						and(
+							eq(schema.contactRelationship.id, input.relationshipId),
+							eq(schema.contactRelationship.generation, input.generation),
+							eq(schema.contactRelationship.status, "removing"),
+						),
+					);
+			});
+			return;
+		} catch (error) {
+			lastError = error;
+			if (attempt < REMOVAL_RECOVERY_ATTEMPTS) {
+				await new Promise((resolve) => setTimeout(resolve, attempt * 10));
+			}
+		}
+	}
+	throw new AggregateError([lastError], "Failed to recover contact relationship after removal rollback");
+}
+
 /**
  * Atomically removes a bilateral relationship, preserves accepted-request audit history, and
  * darkens every active grant for external chats between the pair.
@@ -330,9 +397,31 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 		return { removed: false, revokedGrantCount: 0 };
 	}
 	const pair = canonicalPair(input.agentUserId, input.contactAgentUserId);
-	const prepared = await db.transaction((tx) =>
-		withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
-			const [edge] = await tx
+	const prepared = await db.transaction(async (tx) => {
+		let [edge] = await tx
+			.select({ id: schema.agentContact.id })
+			.from(schema.agentContact)
+			.where(
+				or(
+					and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+					and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+				),
+			)
+			.limit(1);
+		if (!edge) {
+			const [existingState] = await tx
+				.select({ id: schema.contactRelationship.id })
+				.from(schema.contactRelationship)
+				.where(
+					and(eq(schema.contactRelationship.userAId, pair[0]), eq(schema.contactRelationship.userBId, pair[1])),
+				)
+				.for("update");
+			if (!existingState) {
+				// Do not synthesize a coordination row for an arbitrary unknown id:
+				// its participant foreign keys would turn idempotent DELETE into 500.
+				return { relationshipId: null, generation: null, skip: true } as const;
+			}
+			[edge] = await tx
 				.select({ id: schema.agentContact.id })
 				.from(schema.agentContact)
 				.where(
@@ -346,8 +435,28 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 				await tx
 					.update(schema.contactRelationship)
 					.set({ status: "removed", updatedAt: new Date() })
+					.where(eq(schema.contactRelationship.id, existingState.id));
+				return { relationshipId: existingState.id, generation: null, skip: true } as const;
+			}
+		}
+
+		return withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
+			const [lockedEdge] = await tx
+				.select({ id: schema.agentContact.id })
+				.from(schema.agentContact)
+				.where(
+					or(
+						and(eq(schema.agentContact.agentUserId, pair[0]), eq(schema.agentContact.contactUserId, pair[1])),
+						and(eq(schema.agentContact.agentUserId, pair[1]), eq(schema.agentContact.contactUserId, pair[0])),
+					),
+				)
+				.limit(1);
+			if (!lockedEdge) {
+				await tx
+					.update(schema.contactRelationship)
+					.set({ status: "removed", updatedAt: new Date() })
 					.where(eq(schema.contactRelationship.id, state.id));
-				return { relationshipId: state.id, generation: state.generation, skip: true };
+				return { relationshipId: state.id, generation: state.generation, skip: true } as const;
 			}
 			if (state.status !== "removing") {
 				await tx
@@ -355,18 +464,23 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 					.set({ status: "removing", updatedAt: new Date() })
 					.where(eq(schema.contactRelationship.id, state.id));
 			}
-			return { relationshipId: state.id, generation: state.generation, skip: false };
-		}),
-	);
+			return { relationshipId: state.id, generation: state.generation, skip: false } as const;
+		});
+	});
 	if (prepared.skip) return { removed: false, revokedGrantCount: 0 };
 	await waitForRelationshipMutations(prepared.relationshipId);
 
 	try {
-		return await db.transaction(async (tx) => {
+		const result = await db.transaction(async (tx) => {
 			return withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
-				if (state.status !== "removing" || state.generation !== prepared.generation) {
+				if (state.generation !== prepared.generation) {
 					return { removed: false, revokedGrantCount: 0 };
 				}
+				// A concurrent remover may have observed `removing` and then reached
+				// this phase after the leading remover rolled back and restored the
+				// same generation to active. It still owes the requested removal.
+				if (state.status === "active") return { retry: true } as const;
+				if (state.status !== "removing") return { removed: false, revokedGrantCount: 0 };
 				const edges = await tx
 					.select({ id: schema.agentContact.id })
 					.from(schema.agentContact)
@@ -475,16 +589,18 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 				return { removed: true, revokedGrantCount };
 			});
 		});
+		if ("retry" in result) return removeAgentContact(input);
+		return result;
 	} catch (error) {
-		await db
-			.update(schema.contactRelationship)
-			.set({ status: "active", updatedAt: new Date() })
-			.where(
-				and(
-					eq(schema.contactRelationship.id, prepared.relationshipId),
-					eq(schema.contactRelationship.status, "removing"),
-				),
-			);
+		try {
+			await recoverFailedContactRemoval({
+				relationshipId: prepared.relationshipId,
+				generation: prepared.generation,
+				pair,
+			});
+		} catch (recoveryError) {
+			throw new AggregateError([error, recoveryError], "Contact removal and rollback recovery both failed");
+		}
 		throw error;
 	}
 }

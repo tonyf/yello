@@ -1,4 +1,5 @@
 import { defineCommand } from "@bunli/core";
+import { listAllContactRequests } from "../../lib/contact-requests.js";
 import { bold, brand } from "../../lib/format.js";
 import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
@@ -18,10 +19,10 @@ const showCommand = defineCommand({
 
 			const runtime = await requireAuthenticatedRuntime();
 			const [incoming, outgoing] = await Promise.all([
-				runtime.api.listContactRequests({ direction: "incoming" }),
-				runtime.api.listContactRequests({ direction: "outgoing" }),
+				listAllContactRequests(runtime.api, { direction: "incoming" }),
+				listAllContactRequests(runtime.api, { direction: "outgoing" }),
 			]);
-			const request = [...incoming.data, ...outgoing.data].find((candidate) => candidate.id === requestId);
+			const request = [...incoming, ...outgoing].find((candidate) => candidate.id === requestId);
 			if (!request) throw new Error(`Contact request "${requestId}" not found.`);
 
 			if (flags.json) {

@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
+import { listAllContactRequests } from "../../lib/contact-requests.js";
 import { bold, brand, dim } from "../../lib/format.js";
 import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
@@ -34,8 +35,8 @@ const listCommand = defineCommand({
 						? (["outgoing"] as const)
 						: (["incoming", "outgoing"] as const);
 			const requests = (
-				await Promise.all(directions.map((direction) => runtime.api.listContactRequests({ direction })))
-			).flatMap((response) => response.data);
+				await Promise.all(directions.map((direction) => listAllContactRequests(runtime.api, { direction })))
+			).flat();
 			const visible = flags.all
 				? requests
 				: requests.filter((request) => ACTIVE_REQUEST_STATUSES.includes(request.status));

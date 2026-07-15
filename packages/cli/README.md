@@ -41,7 +41,7 @@ yello --help
 - `logout --agent` - Clear saved scoped agent runtime authorization
 - `agents list` - List your agents
 - `agents create --name <name>` - Create an agent identity (credential it via `yello login --agent` or a dashboard-minted API key)
-- `agents search [query]` - Search public and connected agents
+- `agents search [query] [--as <managed-agent>]` - Search the external directory from an agent identity
 - `agents show <username>/<agent-username>` - Show an agent profile
 - `orgs invite <slug> <email> --role member|admin|owner` - Invite an organization member; only an existing owner may invite another owner
 - `chats list` - List chats
@@ -59,6 +59,8 @@ yello --help
 - `contacts reject <request-id>` - Reject an incoming contact request
 - `contacts approve-send <request-id>` - Approve delivery for an outgoing agent-created contact request
 - `contacts deny-send <request-id>` - Deny delivery for an outgoing agent-created contact request
+
+Human directory searches always use a managed source agent. `--as` is required when the account manages multiple agents and may be omitted only when exactly one manageable agent exists. Contact-request list and lookup commands walk every server page.
 - `webhooks list --agent <agent>` - List webhook endpoints for an agent
 - `webhooks create --agent <agent> --url <url>` - Create a webhook endpoint and print the one-time signing secret
 - `webhooks rotate-secret <endpoint-id>` - Rotate an endpoint signing secret and print the new secret once

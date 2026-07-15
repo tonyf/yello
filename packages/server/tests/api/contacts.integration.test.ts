@@ -767,6 +767,60 @@ describe("contacts resource (integration)", () => {
 		expect(await db.select().from(schema.user).where(eq(schema.user.id, agentA.user.id))).toEqual([]);
 	});
 
+	it("fences agent deletion until reserved same-owner mutations finish", async () => {
+		const org = await makeOrg(db);
+		const agentA = await makeAgent(db, org.id);
+		const agentB = await makeAgent(db, org.id);
+		const { deleteAgentAfterRelationshipMutations, withChatParticipantMutation } =
+			await relationshipServicePromise;
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered!: () => void;
+		const started = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const externalEffect = vi.fn();
+		const mutation = withChatParticipantMutation(
+			agentA.user.id,
+			agentB.user.id,
+			async () => {
+				entered();
+				await blocked;
+				externalEffect();
+			},
+			{ operation: "test.internal-agent-delete", operationRef: agentA.user.id },
+		);
+		await started;
+
+		let deletionFinished = false;
+		const deletion = deleteAgentAfterRelationshipMutations(agentA.user.id).then((result) => {
+			deletionFinished = true;
+			return result;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(deletionFinished).toBe(false);
+		expect(externalEffect).not.toHaveBeenCalled();
+
+		release();
+		await mutation;
+		await expect(deletion).resolves.toBe(true);
+		expect(externalEffect).toHaveBeenCalledTimes(1);
+		expect(await db.select().from(schema.user).where(eq(schema.user.id, agentA.user.id))).toEqual([]);
+		expect(
+			await db
+				.select()
+				.from(schema.chatParticipantMutation)
+				.where(
+					or(
+						eq(schema.chatParticipantMutation.userAId, agentA.user.id),
+						eq(schema.chatParticipantMutation.userBId, agentA.user.id),
+					),
+				),
+		).toEqual([]);
+	});
+
 	it("repairs a one-way edge drift by deleting the extant edge", async () => {
 		const orgA = await makeOrg(db);
 		const orgB = await makeOrg(db);

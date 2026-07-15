@@ -9,7 +9,11 @@ import {
 } from "@/lib/agent-ownership";
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
-import { ContactRelationshipInactiveError, withContactRelationshipMutation } from "@/lib/contact-relationships";
+import {
+	ContactRelationshipInactiveError,
+	withChatParticipantMutation,
+	withContactRelationshipMutation,
+} from "@/lib/contact-relationships";
 import {
 	applyOutboundConversationPolicy,
 	ConversationPolicyRejectedError,
@@ -193,8 +197,15 @@ export async function withChatMutationRelationship<T>(
 	operation: string,
 	operationRef: string,
 ) {
-	if (await usersShareOwnerScope(chat.userAId, chat.userBId)) return callback("internal", null);
 	try {
+		if (await usersShareOwnerScope(chat.userAId, chat.userBId)) {
+			return await withChatParticipantMutation(
+				chat.userAId,
+				chat.userBId,
+				() => callback("internal", null),
+				{ operation, operationRef },
+			);
+		}
 		return await withContactRelationshipMutation(
 			chat.userAId,
 			chat.userBId,

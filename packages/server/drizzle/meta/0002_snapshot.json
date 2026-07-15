@@ -3514,6 +3514,116 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.chat_participant_mutation": {
+      "name": "chat_participant_mutation",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_a_id": {
+          "name": "user_a_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_b_id": {
+          "name": "user_b_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_ref": {
+          "name": "operation_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "process_boot_id": {
+          "name": "process_boot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "process_id": {
+          "name": "process_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "process_started_at": {
+          "name": "process_started_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "server_instance_id": {
+          "name": "server_instance_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "chatParticipantMutation_userA_idx": {
+          "name": "chatParticipantMutation_userA_idx",
+          "columns": [
+            {
+              "expression": "user_a_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "chatParticipantMutation_userB_idx": {
+          "name": "chatParticipantMutation_userB_idx",
+          "columns": [
+            {
+              "expression": "user_b_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "chatParticipantMutation_sorted_pair_check": {
+          "name": "chatParticipantMutation_sorted_pair_check",
+          "value": "\"chat_participant_mutation\".\"user_a_id\" < \"chat_participant_mutation\".\"user_b_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.chat_permission_request": {
       "name": "chat_permission_request",
       "schema": "",

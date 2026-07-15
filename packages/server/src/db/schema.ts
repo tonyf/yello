@@ -194,6 +194,30 @@ export const contactRelationshipMutation = pgTable(
 	],
 );
 
+/** Durable participant-scoped reservation for same-owner chat mutations. */
+export const chatParticipantMutation = pgTable(
+	"chat_participant_mutation",
+	{
+		id: text("id").primaryKey(),
+		// Deliberately no foreign keys: deletion must still observe an in-flight
+		// reservation after participant-owned rows begin cascading.
+		userAId: text("user_a_id").notNull(),
+		userBId: text("user_b_id").notNull(),
+		operation: text("operation").notNull(),
+		operationRef: text("operation_ref").notNull(),
+		processBootId: text("process_boot_id").notNull(),
+		processId: text("process_id").notNull(),
+		processStartedAt: timestamp("process_started_at").notNull(),
+		serverInstanceId: text("server_instance_id").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("chatParticipantMutation_userA_idx").on(table.userAId),
+		index("chatParticipantMutation_userB_idx").on(table.userBId),
+		check("chatParticipantMutation_sorted_pair_check", sql`${table.userAId} < ${table.userBId}`),
+	],
+);
+
 export const agentRuntimeLink = pgTable(
 	"agent_runtime_link",
 	{

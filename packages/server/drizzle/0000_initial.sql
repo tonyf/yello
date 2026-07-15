@@ -262,6 +262,20 @@ CREATE TABLE "contact_relationship_mutation" (
 	CONSTRAINT "contactRelationshipMutation_generation_check" CHECK ("contact_relationship_mutation"."generation" > 0)
 );
 --> statement-breakpoint
+CREATE TABLE "chat_participant_mutation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"operation" text NOT NULL,
+	"operation_ref" text NOT NULL,
+	"process_boot_id" text NOT NULL,
+	"process_id" text NOT NULL,
+	"process_started_at" timestamp NOT NULL,
+	"server_instance_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "chatParticipantMutation_sorted_pair_check" CHECK ("chat_participant_mutation"."user_a_id" < "chat_participant_mutation"."user_b_id")
+);
+--> statement-breakpoint
 CREATE TABLE "agent_ownership" (
 	"id" text PRIMARY KEY NOT NULL,
 	"agent_user_id" text NOT NULL,
@@ -589,6 +603,8 @@ CREATE INDEX "agentContact_agentUserId_idx" ON "agent_contact" USING btree ("age
 CREATE INDEX "agentContact_contactUserId_idx" ON "agent_contact" USING btree ("contact_user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "contactRelationship_user_pair_uidx" ON "contact_relationship" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
 CREATE INDEX "contactRelationshipMutation_relationship_idx" ON "contact_relationship_mutation" USING btree ("relationship_id");--> statement-breakpoint
+CREATE INDEX "chatParticipantMutation_userA_idx" ON "chat_participant_mutation" USING btree ("user_a_id");--> statement-breakpoint
+CREATE INDEX "chatParticipantMutation_userB_idx" ON "chat_participant_mutation" USING btree ("user_b_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentOwnership_agentUserId_uidx" ON "agent_ownership" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerUserId_idx" ON "agent_ownership" USING btree ("owner_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerOrgId_idx" ON "agent_ownership" USING btree ("owner_org_id");--> statement-breakpoint

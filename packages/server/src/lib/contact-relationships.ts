@@ -359,6 +359,50 @@ export async function withContactRelationshipMutation<T>(
 	}
 }
 
+/**
+ * Same-owner chat mutations do not have a contact relationship generation to
+ * reserve. Locking both participant rows before inserting this durable row
+ * serializes reservation creation with agent deletion: deletion either sees
+ * and drains the reservation, or wins the row lock and makes this fail closed.
+ */
+export async function withChatParticipantMutation<T>(
+	userAId: string,
+	userBId: string,
+	callback: () => Promise<T>,
+	metadata: { operation: string; operationRef: string },
+) {
+	const reservationId = await db.transaction(async (tx) => {
+		const pair = canonicalPair(userAId, userBId);
+		const participants = await tx
+			.select({ id: schema.user.id })
+			.from(schema.user)
+			.where(inArray(schema.user.id, pair))
+			.orderBy(schema.user.id)
+			.for("key share");
+		if (participants.length !== 2) throw new ContactRelationshipInactiveError();
+
+		const id = crypto.randomUUID();
+		await tx.insert(schema.chatParticipantMutation).values({
+			id,
+			userAId: pair[0],
+			userBId: pair[1],
+			operation: metadata.operation,
+			operationRef: metadata.operationRef,
+			processBootId: SERVER_PROCESS_BOOT_ID,
+			processId: String(process.pid),
+			processStartedAt: SERVER_PROCESS_STARTED_AT,
+			serverInstanceId:
+				process.env.RAILWAY_REPLICA_ID ?? process.env.HOSTNAME ?? process.env.RAILWAY_DEPLOYMENT_ID ?? "local",
+		});
+		return id;
+	});
+	try {
+		return await callback();
+	} finally {
+		await db.delete(schema.chatParticipantMutation).where(eq(schema.chatParticipantMutation.id, reservationId));
+	}
+}
+
 export class ContactRelationshipInactiveError extends Error {
 	constructor() {
 		super("External chat mutations require an active bilateral contact relationship");
@@ -372,6 +416,18 @@ async function waitForRelationshipMutations(relationshipId: string) {
 			.select({ id: schema.contactRelationshipMutation.id })
 			.from(schema.contactRelationshipMutation)
 			.where(eq(schema.contactRelationshipMutation.relationshipId, relationshipId))
+			.limit(1);
+		if (!active) return;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+async function waitForParticipantMutations(userId: string) {
+	for (;;) {
+		const [active] = await db
+			.select({ id: schema.chatParticipantMutation.id })
+			.from(schema.chatParticipantMutation)
+			.where(or(eq(schema.chatParticipantMutation.userAId, userId), eq(schema.chatParticipantMutation.userBId, userId)))
 			.limit(1);
 		if (!active) return;
 		await new Promise((resolve) => setTimeout(resolve, 25));
@@ -414,7 +470,10 @@ export async function deleteAgentAfterRelationshipMutations(agentUserId: string)
 			return ids;
 		});
 		if (!relationshipIds) return false;
-		await Promise.all(relationshipIds.map((relationshipId) => waitForRelationshipMutations(relationshipId)));
+		await Promise.all([
+			...relationshipIds.map((relationshipId) => waitForRelationshipMutations(relationshipId)),
+			waitForParticipantMutations(agentUserId),
+		]);
 
 		const result = await db.transaction(async (tx) => {
 			const [agent] = await tx
@@ -442,7 +501,17 @@ export async function deleteAgentAfterRelationshipMutations(agentUserId: string)
 						.where(inArray(schema.contactRelationshipMutation.relationshipId, currentIds))
 						.limit(1)
 				: [];
-			if (activeMutation || relationships.some((relationship) => relationship.status !== "removing")) {
+			const [activeParticipantMutation] = await tx
+				.select({ id: schema.chatParticipantMutation.id })
+				.from(schema.chatParticipantMutation)
+				.where(
+					or(
+						eq(schema.chatParticipantMutation.userAId, agentUserId),
+						eq(schema.chatParticipantMutation.userBId, agentUserId),
+					),
+				)
+				.limit(1);
+			if (activeMutation || activeParticipantMutation || relationships.some((relationship) => relationship.status !== "removing")) {
 				if (currentIds.length > 0) {
 					await tx
 						.update(schema.contactRelationship)

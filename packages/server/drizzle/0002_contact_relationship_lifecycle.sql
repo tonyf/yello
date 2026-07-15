@@ -25,6 +25,20 @@ CREATE TABLE IF NOT EXISTS "contact_relationship_mutation" (
 	CONSTRAINT "contactRelationshipMutation_generation_check" CHECK ("contact_relationship_mutation"."generation" > 0)
 );
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "chat_participant_mutation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"operation" text NOT NULL,
+	"operation_ref" text NOT NULL,
+	"process_boot_id" text NOT NULL,
+	"process_id" text NOT NULL,
+	"process_started_at" timestamp NOT NULL,
+	"server_instance_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "chatParticipantMutation_sorted_pair_check" CHECK ("chat_participant_mutation"."user_a_id" < "chat_participant_mutation"."user_b_id")
+);
+--> statement-breakpoint
 ALTER TABLE "contact_request" ADD COLUMN IF NOT EXISTS "removed_at" timestamp;
 --> statement-breakpoint
 ALTER TABLE "contact_request" ADD COLUMN IF NOT EXISTS "removed_by_user_id" text;
@@ -109,3 +123,9 @@ END $$;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "contactRelationshipMutation_relationship_idx"
 	ON "contact_relationship_mutation" USING btree ("relationship_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "chatParticipantMutation_userA_idx"
+	ON "chat_participant_mutation" USING btree ("user_a_id");
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "chatParticipantMutation_userB_idx"
+	ON "chat_participant_mutation" USING btree ("user_b_id");

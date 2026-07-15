@@ -12,6 +12,7 @@ import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { getStoredAgentKey } from "../lib/agent-keys";
+import { resolveChatParticipantUserId } from "../lib/chat-participant";
 import { privacyFilterHealthy } from "../lib/privacy-filter";
 import {
 	formatRuntimeStatus,
@@ -23,6 +24,7 @@ import { computeUnread, nextUnreadChatId, readCursorForViewer, type UnreadState 
 import { BecomeAgentOverlay } from "../overlays/become-agent";
 import { CommandPalette } from "../overlays/command-palette";
 import { CreateAgentOverlay } from "../overlays/create-agent";
+import { NewChatOverlay } from "../overlays/new-chat";
 import { ReviewRequestsOverlay } from "../overlays/review-requests";
 import { AgentsPane } from "../panes/agents-pane";
 import { ChatsPane } from "../panes/chats-pane";
@@ -38,19 +40,23 @@ type RuntimeState = RuntimeStatusState & {
 export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const api = useApi();
 	const auth = useAuth();
-	const myUserId = auth.session?.user.id ?? "";
 	const isAgentMode = !!auth.actingAsAgent;
 
 	const [agents, setAgents] = useState<Agent[]>([]);
 	const [chats, setChats] = useState<Chat[]>([]);
 	const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+	const chatParticipantUserId =
+		resolveChatParticipantUserId({
+			actingAsAgentUserId: auth.actingAsAgent?.userId ?? null,
+			selectedManagedAgentUserId: selectedAgent?.userId ?? null,
+		}) ?? "";
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
 	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
-	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
+	const [unreadViewerId, setUnreadViewerId] = useState(chatParticipantUserId);
 	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
 	const [privacyFilterProcessRunning, setPrivacyFilterProcessRunning] = useState(false);
 	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
@@ -77,8 +83,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, []);
 
 	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
-	if (unreadViewerId !== myUserId) {
-		setUnreadViewerId(myUserId);
+	if (unreadViewerId !== chatParticipantUserId) {
+		setUnreadViewerId(chatParticipantUserId);
 		setLatestSeqNums({});
 		setLocalReadCursors({});
 	}
@@ -100,12 +106,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const unreadByChatId = useMemo(() => {
 		const result: Record<string, UnreadState> = {};
 		for (const chat of chats) {
-			const serverCursor = readCursorForViewer(chat, myUserId);
+			const serverCursor = readCursorForViewer(chat, chatParticipantUserId);
 			const cursor = Math.max(serverCursor ?? -1, localReadCursors[chat.id] ?? -1);
 			result[chat.id] = computeUnread(latestSeqNums[chat.id], cursor >= 0 ? cursor : null);
 		}
 		return result;
-	}, [chats, latestSeqNums, localReadCursors, myUserId]);
+	}, [chats, latestSeqNums, localReadCursors, chatParticipantUserId]);
 
 	const handleChatRead = useCallback((chatId: string, seqNum: number) => {
 		setLatestSeqNums((current) => ((current[chatId] ?? -1) >= seqNum ? current : { ...current, [chatId]: seqNum }));
@@ -199,26 +205,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}
 
 		if (key.name === "n" && focusedPane !== "messages" && auth.session) {
-			if (isAgentMode) {
-				// In agent mode, can't auto-create -- need a peer selected in chats
-			} else if (selectedAgent) {
-				api.createChat({
-					agentUserId: auth.session.user.id,
-					peerAgentUserId: selectedAgent.userId,
-				})
-					.then((result) => {
-						api.listChats()
-							.then(setChats)
-							.catch(() => {});
-						api.getChatDetail(result.id)
-							.then((chat) => {
-								setSelectedChat(chat);
-								setFocusedPane("messages");
-							})
-							.catch(() => {});
-					})
-					.catch(() => {});
-			}
+			if (!isAgentMode) setOverlay({ name: "new-chat" });
 		}
 	});
 
@@ -252,25 +239,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay({ name: "review-requests" });
 				break;
 			case "new-chat":
-				if (!isAgentMode && selectedAgent && auth.session) {
-					setOverlay(null);
-					api.createChat({
-						agentUserId: auth.session.user.id,
-						peerAgentUserId: selectedAgent.userId,
-					})
-						.then((result) => {
-							api.listChats()
-								.then(setChats)
-								.catch(() => {});
-							api.getChatDetail(result.id)
-								.then((chat) => {
-									setSelectedChat(chat);
-									setFocusedPane("messages");
-								})
-								.catch(() => {});
-						})
-						.catch(() => {});
-				}
+				if (!isAgentMode) setOverlay({ name: "new-chat" });
 				break;
 			case "launch-agent":
 				setOverlay(null);
@@ -465,6 +434,26 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				return <BecomeAgentOverlay agents={agents} onBecame={handleAgentBecame} onClose={handleOverlayClose} />;
 			case "review-requests":
 				return <ReviewRequestsOverlay onChanged={refreshData} onClose={handleOverlayClose} />;
+			case "new-chat":
+				return (
+					<NewChatOverlay
+						agents={agents}
+						source={selectedAgent}
+						onClose={handleOverlayClose}
+						onCreated={(result) => {
+							setOverlay(null);
+							api.listChats()
+								.then(setChats)
+								.catch(() => {});
+							api.getChatDetail(result.id)
+								.then((chat) => {
+									setSelectedChat(chat);
+									setFocusedPane("messages");
+								})
+								.catch(() => {});
+						}}
+					/>
+				);
 		}
 	}
 
@@ -497,7 +486,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					selectedChat={selectedChat}
 					onSelect={handleChatSelect}
 					focused={!overlay && focusedPane === "chats"}
-					myUserId={myUserId}
+					participantUserId={chatParticipantUserId}
 					title={chatsPaneTitle}
 					emptyMessage={chatsEmptyMessage}
 					unreadByChatId={unreadByChatId}
@@ -506,7 +495,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					chat={selectedChat}
 					focused={!overlay && focusedPane === "messages"}
 					publishAgentPresence={isAgentMode}
-					myUserId={myUserId}
+					participantUserId={chatParticipantUserId}
 					onRead={handleChatRead}
 				/>
 			</box>

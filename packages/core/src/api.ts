@@ -1521,6 +1521,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			body: {
 				content: string;
 				clientMessageId?: string;
+				senderUserId?: string;
 			},
 		): Promise<SendChatMessageResult> {
 			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
@@ -1534,6 +1535,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			chatId: string,
 			body: {
 				lastReadSeqNum: number;
+				readerUserId?: string;
 			},
 		): Promise<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }> {
 			return request<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }>(

@@ -79,6 +79,13 @@ describe("OpenAPI contract", () => {
 		]);
 		expect(chatCreateSchema.anyOf).toEqual([{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }]);
 
+		const chatMessageSchema = (
+			document.paths["/chats/{chatId}/messages"]?.post?.requestBody as {
+				content?: { "application/json"?: { schema?: { properties?: Record<string, unknown> } } };
+			}
+		)?.content?.["application/json"]?.schema;
+		expect(chatMessageSchema?.properties).toHaveProperty("senderUserId");
+
 		const { YELLO_AGENT_CAPABILITY_DEFS } = await import("@/lib/auth");
 		const chatCreateCapability = YELLO_AGENT_CAPABILITY_DEFS.find((definition) => definition.name === "chats:create");
 		expect(chatCreateCapability?.input).toMatchObject({

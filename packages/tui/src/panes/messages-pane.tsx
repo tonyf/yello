@@ -13,6 +13,7 @@ import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
+import { chatMessageBody, chatReadCursorBody } from "../lib/chat-participant";
 import { getOrCreatePendingChatSend, type PendingChatSend } from "../lib/pending-send";
 import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
 import { runResilientS2Stream } from "../lib/s2-stream";
@@ -22,13 +23,13 @@ import { C } from "../theme";
 export function MessagesPane({
 	chat,
 	focused,
-	myUserId,
+	participantUserId,
 	publishAgentPresence,
 	onRead,
 }: {
 	chat: Chat | null;
 	focused: boolean;
-	myUserId: string;
+	participantUserId: string;
 	publishAgentPresence: boolean;
 	onRead?: (chatId: string, seqNum: number) => void;
 }) {
@@ -136,9 +137,9 @@ export function MessagesPane({
 		if (latest === null) return;
 		if (lastMarkedReadSeqRef.current !== null && lastMarkedReadSeqRef.current >= latest) return;
 		lastMarkedReadSeqRef.current = latest;
-		api.updateChatReadCursor(chat.id, { lastReadSeqNum: latest }).catch(() => {});
+		api.updateChatReadCursor(chat.id, chatReadCursorBody(participantUserId, latest)).catch(() => {});
 		onRead?.(chat.id, latest);
-	}, [chat, messages, api, onRead]);
+	}, [chat, messages, api, onRead, participantUserId]);
 
 	useEffect(() => {
 		if (!chat || !access || !publishAgentPresence) return;
@@ -169,8 +170,8 @@ export function MessagesPane({
 		);
 	}
 
-	const peerName = chat.userAId === myUserId ? chat.userBName : chat.userAName;
-	const peerUsername = chat.userAId === myUserId ? chat.userBUsername : chat.userAUsername;
+	const peerName = chat.userAId === participantUserId ? chat.userBName : chat.userAName;
+	const peerUsername = chat.userAId === participantUserId ? chat.userBUsername : chat.userAUsername;
 	const peerLabel = peerUsername ? `${peerName} (@${peerUsername})` : peerName;
 
 	async function handleSend(text: string) {
@@ -185,13 +186,17 @@ export function MessagesPane({
 				sourceContent: trimmed,
 				// On-device PII redaction (redact-mode categories): model stage when
 				// the daemon is running, then local regexes for structured values.
-				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, myUserId, content)).text,
+				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, participantUserId, content)).text,
 			});
 			pendingSendsRef.current.set(chat.id, pending);
-			await api.sendChatMessage(chat.id, {
-				content: pending.content,
-				clientMessageId: pending.clientMessageId,
-			});
+			await api.sendChatMessage(
+				chat.id,
+				chatMessageBody({
+					participantUserId,
+					content: pending.content,
+					clientMessageId: pending.clientMessageId,
+				}),
+			);
 			if (pendingSendsRef.current.get(chat.id) === pending) pendingSendsRef.current.delete(chat.id);
 			reveals.refresh();
 			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
@@ -221,7 +226,7 @@ export function MessagesPane({
 			<PaneHeader title={`Chat with ${peerLabel}`} active={focused} />
 			<box flexGrow={1} paddingLeft={1} paddingRight={1} flexDirection="column" gap={0}>
 				{visibleMessages.map((m) => {
-					const isMe = m.authorUserId === myUserId;
+					const isMe = m.authorUserId === participantUserId;
 					const name = isMe ? "You" : peerLabel;
 					const time = new Date(m.createdAt).toLocaleTimeString([], {
 						hour: "2-digit",

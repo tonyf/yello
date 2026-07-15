@@ -5,6 +5,7 @@ export type Overlay =
 	| { name: "command-palette" }
 	| { name: "create-agent" }
 	| { name: "become-agent" }
+	| { name: "new-chat" }
 	| { name: "review-requests" };
 
 export type FocusedPane = "agents" | "chats" | "messages";

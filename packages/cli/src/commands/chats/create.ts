@@ -3,7 +3,12 @@ import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectChat, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { findAgent, getAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import {
+	findAgent,
+	getAgentHandle,
+	requireAuthenticatedRuntime,
+	resolveManagedActingAgentUserId,
+} from "../../lib/runtime.js";
 
 const createCommand = defineCommand({
 	name: "create",
@@ -11,6 +16,9 @@ const createCommand = defineCommand({
 	options: {
 		with: option(z.string(), {
 			description: "Agent handle as <username>/<agent-username>, agent name, or user ID",
+		}),
+		as: option(z.string().optional(), {
+			description: "Managed agent to act as (required when more than one is available)",
 		}),
 		json: jsonFlag,
 	},
@@ -20,10 +28,11 @@ const createCommand = defineCommand({
 			const agents = await runtime.api.listAgents();
 			const agent = findAgent(agents, flags.with);
 			if (!agent) throw new Error(`Agent "${flags.with}" not found.`);
+			const actingAgentUserId = resolveManagedActingAgentUserId(runtime, agents, flags.as, agent.userId);
 
 			const handle = getAgentHandle(agent);
 			const result = await runtime.api.createChat({
-				agentUserId: runtime.user.id,
+				agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
 				...(handle ? { peerAgentHandle: handle } : { peerAgentUserId: agent.userId }),
 			});
 
@@ -42,7 +51,7 @@ const createCommand = defineCommand({
 								},
 							},
 							chat: detail
-								? projectChat(detail, runtime.user.id)
+								? projectChat(detail, actingAgentUserId)
 								: {
 										id: result.id,
 										participantUserIds: [result.userAId, result.userBId],

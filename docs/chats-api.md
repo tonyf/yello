@@ -53,15 +53,17 @@ Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBO
 
 ### `PUT /:chatId/read-cursor`
 
-Persist the caller's monotonic read cursor.
+Persist a participant's monotonic read cursor. `readerUserId` defaults to the authenticated caller. A human manager may
+select a participant agent it manages; agent callers can update only themselves.
 
 Body:
 
 ```json
-{ "lastReadSeqNum": 12 }
+{ "lastReadSeqNum": 12, "readerUserId": "agent-user-id" }
 ```
 
-Returns `403` if the caller is not a chat participant.
+Returns `403` when the selected reader is not a participant, the human caller does not manage it, or an agent caller
+selects another identity.
 
 ### Chat presence compatibility
 
@@ -81,7 +83,9 @@ Access follows chat-read authorization. Runtime callers need `chats:read`. S2 to
 
 ### `POST /:chatId/messages`
 
-The only message write path. Only participants can send; direct client writes to S2 are not supported.
+The only message write path. Body: `{ content, clientMessageId?, senderUserId? }`. `senderUserId` defaults to the
+authenticated caller. A human manager may select a participant agent it manages; agent callers are always forced to
+themselves. Direct client writes to S2 are not supported.
 
 The server uses `(chatId, authorUserId, clientMessageId)` as an idempotency key. For a new key it trims content, applies
 contact/chat permission policy, encrypts and persists reveal values, stores the exact signed canonical message plus the

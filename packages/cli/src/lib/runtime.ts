@@ -152,6 +152,32 @@ export function findAgent(agents: Agent[], query: string): Agent | undefined {
 	);
 }
 
+export function resolveManagedActingAgentUserId(
+	runtime: AuthenticatedRuntime,
+	agents: Agent[],
+	requested?: string,
+	peerAgentUserId?: string,
+) {
+	if (runtime.mode === "agent") {
+		if (requested && requested !== runtime.user.id) {
+			throw new Error("Agent authentication is already scoped to itself; remove --as.");
+		}
+		return runtime.user.id;
+	}
+
+	const manageable = agents.filter((agent) => agent.canManage !== false && agent.userId !== peerAgentUserId);
+	if (requested) {
+		const selected = findAgent(manageable, requested);
+		if (!selected) throw new Error(`Managed acting agent "${requested}" not found.`);
+		return selected.userId;
+	}
+	if (manageable.length === 1) return manageable[0]?.userId as string;
+	if (manageable.length === 0) {
+		throw new Error("No managed agent is available to act as the chat participant.");
+	}
+	throw new Error("More than one managed agent is available; pass --as <agent-handle-or-id>.");
+}
+
 export function getProfilePath(handle: string | null | undefined): string | null {
 	return handle ? `/u/${handle}` : null;
 }

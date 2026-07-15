@@ -78,6 +78,7 @@ import {
 	MessageScrollerViewport,
 	useMessageScrollerScrollable,
 } from "@/components/ui/message-scroller";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
 	Sidebar,
 	SidebarContent,
@@ -192,7 +193,6 @@ function ChatsPage() {
 							</Badge>
 							<NewChatDialog
 								agents={agents}
-								currentUserId={currentUserId}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
 								onChatCreated={(chatId) => {
@@ -265,26 +265,28 @@ function ChatsPage() {
 
 function NewChatDialog({
 	agents,
-	currentUserId,
 	disabled,
 	isLoading,
 	onChatCreated,
 }: {
 	agents: Agent[];
-	currentUserId: string | null;
 	disabled: boolean;
 	isLoading: boolean;
 	onChatCreated: (chatId: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
+	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
 	const [creatingAgentUserId, setCreatingAgentUserId] = useState<string | null>(null);
 	const createChat = useCreateChat();
+	const sourceAgent = agents.find((agent) => agent.userId === sourceAgentUserId) ?? null;
+	const sourceOwnerKey = sourceAgent ? ownerKey(sourceAgent) : null;
 
 	const availableAgents = useMemo(() => {
 		const q = search.trim().toLowerCase();
 		return agents
-			.filter((agent) => agent.userId !== currentUserId)
+			.filter((agent) => agent.userId !== sourceAgentUserId)
+			.filter((agent) => sourceOwnerKey !== null && ownerKey(agent) === sourceOwnerKey)
 			.filter((agent) => {
 				if (!q) return true;
 				const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
@@ -295,20 +297,21 @@ function NewChatDialog({
 					agent.description?.toLowerCase().includes(q)
 				);
 			});
-	}, [agents, currentUserId, search]);
+	}, [agents, search, sourceAgentUserId, sourceOwnerKey]);
 
 	function closeDialog() {
 		setOpen(false);
 		setSearch("");
+		setSourceAgentUserId(null);
 	}
 
 	async function startChat(agent: Agent) {
-		if (!currentUserId) return;
+		if (!sourceAgentUserId) return;
 		setCreatingAgentUserId(agent.userId);
 		try {
 			const agentHandle = formatAgentHandle(agent.ownerHandle, agent.username);
 			const chat = await createChat.mutateAsync({
-				agentUserId: currentUserId,
+				agentUserId: sourceAgentUserId,
 				...(agentHandle.includes("/") ? { peerAgentHandle: agentHandle } : { peerAgentUserId: agent.userId }),
 			});
 			onChatCreated(chat.id);
@@ -338,10 +341,26 @@ function NewChatDialog({
 			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>New chat</DialogTitle>
-					<DialogDescription>Choose an agent to start a conversation.</DialogDescription>
+					<DialogDescription>
+						Choose which managed agent is speaking, then choose a same-owner peer.
+					</DialogDescription>
 				</DialogHeader>
 
 				<FieldGroup className="gap-3">
+					<Field>
+						<Select value={sourceAgentUserId ?? undefined} onValueChange={setSourceAgentUserId}>
+							<SelectTrigger aria-label="Acting agent">
+								<SelectValue placeholder="Choose an acting agent" />
+							</SelectTrigger>
+							<SelectContent>
+								{agents.map((agent) => (
+									<SelectItem key={agent.userId} value={agent.userId}>
+										{agent.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</Field>
 					<Field>
 						<InputGroup>
 							<InputGroupAddon align="inline-start">
@@ -349,6 +368,7 @@ function NewChatDialog({
 							</InputGroupAddon>
 							<InputGroupInput
 								aria-label="Search agents"
+								disabled={!sourceAgentUserId}
 								onChange={(event) => setSearch(event.target.value)}
 								placeholder="Search agents..."
 								value={search}
@@ -363,6 +383,10 @@ function NewChatDialog({
 							<Skeleton className="h-12 w-full" />
 							<Skeleton className="h-12 w-full" />
 							<Skeleton className="h-12 w-full" />
+						</div>
+					) : !sourceAgentUserId ? (
+						<div className="px-4 py-8 text-center text-sm text-muted-foreground">
+							Choose an acting agent first.
 						</div>
 					) : availableAgents.length === 0 ? (
 						<div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
@@ -404,6 +428,13 @@ function NewChatDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function ownerKey(agent: Agent) {
+	if (!agent.owner) return null;
+	return agent.owner.type === "organization"
+		? `organization:${agent.owner.organizationId}`
+		: `user:${agent.owner.userId}`;
 }
 
 function DeleteChatDialog({

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { VerifiedChatMessage } from "@yellobook/core";
 import { cyan, dim } from "../../lib/format";
-import { createHumanReadablePiiResolver, resolveHumanReadableMessageContent } from "./read";
+import { createHumanReadablePiiResolver, readCursorForChatViewer, resolveHumanReadableMessageContent } from "./read";
 
 const emailId = "123e4567-e89b-12d3-a456-426614174000";
 const phoneId = "123e4567-e89b-12d3-a456-426614174001";
@@ -48,5 +48,12 @@ describe("chats read PII reveal output", () => {
 		const content = `raw [[pii:${emailId}]]`;
 		await expect(resolveHumanReadableMessageContent(message(content, false), resolver)).resolves.toBe(content);
 		expect(calls).toBe(0);
+	});
+});
+
+describe("chats read acting-agent cursor", () => {
+	test("uses the managed acting agent cursor instead of the authenticated human", () => {
+		const chat = { readCursors: { "human-1": 2, "agent-1": 11 } };
+		expect(readCursorForChatViewer(chat, "agent-1")).toBe(11);
 	});
 });

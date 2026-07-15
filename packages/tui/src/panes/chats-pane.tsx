@@ -8,7 +8,7 @@ export function ChatsPane({
 	selectedChat,
 	onSelect,
 	focused,
-	myUserId,
+	participantUserId,
 	title,
 	emptyMessage,
 	unreadByChatId,
@@ -17,7 +17,7 @@ export function ChatsPane({
 	selectedChat: Chat | null;
 	onSelect: (chat: Chat) => void;
 	focused: boolean;
-	myUserId: string;
+	participantUserId: string;
 	title?: string;
 	emptyMessage?: string;
 	unreadByChatId?: Record<string, UnreadState | undefined>;
@@ -35,8 +35,8 @@ export function ChatsPane({
 	}
 
 	const options = chats.map((c) => {
-		const peerName = c.userAId === myUserId ? c.userBName : c.userAName;
-		const peerUsername = c.userAId === myUserId ? c.userBUsername : c.userAUsername;
+		const peerName = c.userAId === participantUserId ? c.userBName : c.userAName;
+		const peerUsername = c.userAId === participantUserId ? c.userBUsername : c.userAUsername;
 		const date = new Date(c.createdAt).toLocaleDateString();
 		const label = peerUsername ? `${peerName} @${peerUsername}` : peerName;
 		const unread = unreadByChatId?.[c.id];

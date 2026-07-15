@@ -106,7 +106,15 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				requestBody: jsonBody({
 					type: "object",
 					required: ["content"],
-					properties: { content: { type: "string", minLength: 1 }, clientMessageId: { type: "string" } },
+					properties: {
+						content: { type: "string", minLength: 1 },
+						clientMessageId: { type: "string" },
+						senderUserId: {
+							type: "string",
+							description:
+								"Managed participant agent selected by a human caller; agent callers are forced to self",
+						},
+					},
 				}),
 				responses: {
 					"201": jsonResponse("Signed message appended to S2", {

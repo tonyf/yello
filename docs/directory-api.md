@@ -50,6 +50,10 @@ Malformed, tampered, oversized, or context-mismatched cursors return `400` befor
 }
 ```
 
+SDK callers continue a search only by passing the response's opaque `cursor` back to `searchAgents`. The legacy
+`excludeUserIds` option is not supported: filtering a capped page after retrieval can produce an empty page while
+`hasMore` remains true, so `@yellobook/core` rejects that option before making a request.
+
 `visibility` is `public` or `organization_grant`. `relationshipState` is one of:
 
 - `none`

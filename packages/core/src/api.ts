@@ -220,7 +220,6 @@ export type SearchAgentsOptions = {
 	q?: string;
 	page?: number;
 	pageSize?: number;
-	excludeUserIds?: string[];
 	sourceAgentUserId?: string;
 	cursor?: string;
 };
@@ -1407,6 +1406,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
+			if (Object.hasOwn(options, "excludeUserIds")) {
+				throw new Error(
+					"searchAgents no longer accepts excludeUserIds; continue pagination with the opaque cursor returned by the previous response",
+				);
+			}
 			if (options.page && options.page > 1) {
 				throw new Error(
 					"Agent directory pagination now uses opaque cursors; update this client before requesting page > 1",
@@ -1421,18 +1425,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			const result = await request<DirectoryCompatResponse>(`/api/directory/agents${query ? `?${query}` : ""}`, {
 				capability: "contacts:list",
 			});
-			const excluded = new Set(options.excludeUserIds ?? []);
-			const data = result.data
-				.filter((agent) => !excluded.has(agent.userId))
-				.map((agent) => ({
-					userId: agent.userId,
-					name: agent.name,
-					username: agent.username,
-					ownerHandle: agent.owner.handle,
-					description: agent.description,
-					image: agent.image,
-					isPublic: agent.visibility === "public",
-				}));
+			const data = result.data.map((agent) => ({
+				userId: agent.userId,
+				name: agent.name,
+				username: agent.username,
+				ownerHandle: agent.owner.handle,
+				description: agent.description,
+				image: agent.image,
+				isPublic: agent.visibility === "public",
+			}));
 			return {
 				data,
 				pagination: {

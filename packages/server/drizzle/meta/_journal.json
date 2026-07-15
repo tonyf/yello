@@ -22,6 +22,13 @@
 			"when": 1784132095181,
 			"tag": "0002_contact_relationship_lifecycle",
 			"breakpoints": true
+		},
+		{
+			"idx": 3,
+			"version": "7",
+			"when": 1784132217593,
+			"tag": "0003_agent_deletion_cleanup",
+			"breakpoints": true
 		}
 	]
 }

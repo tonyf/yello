@@ -20,8 +20,8 @@ describe("external-sync worker startup validation", () => {
 	test.each([
 		["long-lived worker", "@/workers/external-sync"],
 		["one-shot cron", "@/workers/external-sync-once"],
-	])("%s fails before claiming work without S2 configuration", async (_name, entrypoint) => {
-		vi.stubEnv("NODE_ENV", "production");
+	])("%s fails before claiming work without S2 configuration when NODE_ENV is unset", async (_name, entrypoint) => {
+		vi.stubEnv("NODE_ENV", "");
 		vi.stubEnv("DATABASE_URL", "postgres://localhost/yello");
 		vi.stubEnv("S2_BASIN", "");
 		vi.stubEnv("S2_ACCESS_TOKEN", "");
@@ -33,7 +33,7 @@ describe("external-sync worker startup validation", () => {
 	});
 
 	test("one-shot cron starts with the external-sync worker profile configured", async () => {
-		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("NODE_ENV", "");
 		vi.stubEnv("DATABASE_URL", "postgres://localhost/yello");
 		vi.stubEnv("S2_BASIN", "test-basin");
 		vi.stubEnv("S2_ACCESS_TOKEN", "test-token");

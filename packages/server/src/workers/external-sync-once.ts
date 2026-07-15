@@ -4,7 +4,7 @@ import { dbPool } from "@/db";
 import { validateEnv } from "@/lib/env";
 import { reconcileExternalSyncJobs } from "@/lib/external-sync";
 
-validateEnv({ profile: "external-sync-worker" });
+validateEnv({ profile: "external-sync-worker", requireAll: true });
 
 if (process.env.SENTRY_DSN) {
 	Sentry.init({ dsn: process.env.SENTRY_DSN, environment: process.env.NODE_ENV ?? "development" });

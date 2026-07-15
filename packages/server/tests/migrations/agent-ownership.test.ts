@@ -8,6 +8,7 @@ const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizz
 const baselineFilename = "0000_initial.sql";
 const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
 const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
+const agentDeletionForwardMigrationFilename = "0003_agent_deletion_cleanup.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -19,6 +20,10 @@ async function applyContactRequestForwardMigration(pglite: PGlite) {
 
 async function applyContactRelationshipForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, contactRelationshipForwardMigrationFilename), "utf8"));
+}
+
+async function applyAgentDeletionForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, agentDeletionForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -116,8 +121,14 @@ describe("database migrations", () => {
 			baselineFilename,
 			contactRequestForwardMigrationFilename,
 			contactRelationshipForwardMigrationFilename,
+			agentDeletionForwardMigrationFilename,
 		]);
-		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json", "0002_snapshot.json"]);
+		expect(snapshotFiles).toEqual([
+			"0000_snapshot.json",
+			"0001_snapshot.json",
+			"0002_snapshot.json",
+			"0003_snapshot.json",
+		]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
 			{
@@ -132,6 +143,13 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0002_contact_relationship_lifecycle",
+				breakpoints: true,
+			},
+			{
+				idx: 3,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0003_agent_deletion_cleanup",
 				breakpoints: true,
 			},
 		]);
@@ -254,10 +272,11 @@ describe("database migrations", () => {
 		).rejects.toThrow(/chatSendIntent_relationship_generation_check|check constraint/);
 	});
 
-	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
+	test("keeps the final baseline intact when every forward migration runs on a fresh database", async () => {
 		await applyBaseline(pglite);
 		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyAgentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(
@@ -266,6 +285,31 @@ describe("database migrations", () => {
 				 VALUES ('fresh-request', 'fresh-source', 'fresh-target')`,
 			),
 		).resolves.toBeDefined();
+		const triggerNames = (
+			await pglite.query<{ trigger_name: string }>(
+				`SELECT DISTINCT trigger_name FROM information_schema.triggers
+				 WHERE trigger_name IN (
+					'yello_require_managed_agent_role',
+					'yello_require_agent_role_for_ownership',
+					'yello_10_agent_runtime_graph_delete',
+					'yello_external_sync_chat_delete'
+				 )
+				 ORDER BY trigger_name`,
+			)
+		).rows.map((row) => row.trigger_name);
+		expect(triggerNames).toEqual([
+			"yello_10_agent_runtime_graph_delete",
+			"yello_external_sync_chat_delete",
+			"yello_require_agent_role_for_ownership",
+			"yello_require_managed_agent_role",
+		]);
+		const [kindConstraint] = (
+			await pglite.query<{ definition: string }>(
+				`SELECT pg_get_constraintdef(oid) AS definition
+				 FROM pg_constraint WHERE conname = 'externalSyncJob_kind_check'`,
+			)
+		).rows;
+		expect(kindConstraint?.definition).toContain("s2_chat_stream_delete");
 	});
 
 	test("backfills legacy prepared contact sends with the active relationship generation", async () => {

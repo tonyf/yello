@@ -196,7 +196,8 @@ files are gitignored and untracked; verified 2026-06-09). The API server fails f
 unless all of these are configured: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
 `S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`, and
 `SECRETS_ENCRYPTION_KEY`. The webhook worker and one-shot webhook cron require only
-`DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`.
+`DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`. The external-sync worker and one-shot cron
+always require `DATABASE_URL`, `S2_BASIN`, and `S2_ACCESS_TOKEN`, even when `NODE_ENV` is unset.
 
 Rotation notes:
 

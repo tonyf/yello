@@ -3,8 +3,8 @@ import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { resolveActingAgent } from "../../lib/relationships.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { resolveActingAgent, WorkflowError } from "../../lib/relationships.js";
+import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 export const ACCEPTED_CONTACTS_JSON_COMMAND = "contacts.accepted.list";
 
@@ -22,26 +22,44 @@ const listCommand = defineCommand({
 	},
 	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
-			const actingAgent = await resolveActingAgent(runtime, flags.as);
+			const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+			if (directRuntime.mode === "agent" && flags.as) {
+				throw new WorkflowError(
+					"invalid_acting_agent",
+					"Agent authentication is always scoped to itself; remove --as.",
+				);
+			}
+			const runtime = directRuntime.mode === "human" ? directRuntime.runtime : null;
+			const agentRuntime = directRuntime.mode === "agent" ? directRuntime : null;
+			const directAgentUserId = agentRuntime ? directMutationAgentUserId(agentRuntime) : null;
+			const actingAgent = runtime ? await resolveActingAgent(runtime, flags.as) : null;
 			const query = positional.join(" ").trim();
-			const result = await runtime.api.listContacts({
-				agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+			const result = await directRuntime.api.listContacts({
+				agentUserId: actingAgent?.userId ?? directAgentUserId ?? "me",
 				q: query || undefined,
 				cursor: flags.cursor,
 			});
+			const projectedAgent = actingAgent
+				? projectActingAgent(actingAgent)
+				: {
+						userId: directAgentUserId,
+						name: directRuntime.api.agentConnection?.name ?? process.env.YELLO_AGENT_NAME?.trim() ?? null,
+						handle: null,
+						username: process.env.YELLO_AGENT_USERNAME?.trim() || null,
+						owner: null,
+					};
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						ACCEPTED_CONTACTS_JSON_COMMAND,
 						{
-							actingAgent: projectActingAgent(actingAgent),
+							actingAgent: projectedAgent,
 							query: query || null,
 							contacts: result.data.map(projectContact),
 							page: result.page,
 						},
-						runtimeMeta(runtime),
+						runtimeMeta(runtime ?? directRuntime),
 					),
 				);
 				return;
@@ -53,7 +71,7 @@ const listCommand = defineCommand({
 			}
 
 			console.log(
-				`${brand("▸ yello")} ${bold("accepted contacts")} ${dim(`for ${actingAgent.handle ?? actingAgent.name}`)}\n`,
+				`${brand("▸ yello")} ${bold("accepted contacts")} ${dim(`for ${actingAgent?.handle ?? actingAgent?.name ?? "authenticated agent"}`)}\n`,
 			);
 			for (const contact of result.data) {
 				if (!contact.available) {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import createChatCommand from "./chats/create";
 import { defineContactRequestAction } from "./contact-requests/action";
+import listContactsCommand from "./contacts/list";
 import removeContactCommand from "./contacts/remove";
 
 const originalFetch = globalThis.fetch;
@@ -98,6 +99,60 @@ describe("least-privilege direct mutation commands", () => {
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
 
 		expect(paths).toEqual(["DELETE /api/agents/me/contacts/agent-peer"]);
+	});
+
+	test("remove resolves a handle with contacts:list without a profile preflight", async () => {
+		useDirectAgentEnv();
+		const paths: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
+			if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
+			if ((init?.method ?? "GET") === "GET") {
+				return jsonResponse({
+					data: [
+						{
+							contactAgentUserId: "agent-peer",
+							createdAt: "2026-07-15T00:00:00.000Z",
+							outboundPolicy: { version: 2, rules: {} },
+							available: true,
+							peer: {
+								userId: "agent-peer",
+								name: "Peer",
+								username: "peer",
+								handle: "other/peer",
+								image: null,
+								owner: { type: "user", userId: "owner-1", name: "Other", username: "other", image: null },
+							},
+						},
+					],
+					page: { cursor: null, hasMore: false },
+				});
+			}
+			return jsonResponse({ removed: true, revokedGrantCount: 0 });
+		}) as typeof fetch;
+
+		await invoke(removeContactCommand, { as: undefined, json: false }, ["other/peer"]);
+
+		expect(paths).toEqual([
+			"GET /api/agents/agent-self/contacts",
+			"DELETE /api/agents/agent-self/contacts/agent-peer",
+		]);
+	});
+
+	test("list uses contacts:list without a profile preflight", async () => {
+		useDirectAgentEnv();
+		const paths: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
+			if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
+			return jsonResponse({ data: [], page: { cursor: null, hasMore: false } });
+		}) as typeof fetch;
+
+		await invoke(listContactsCommand, { as: undefined, cursor: undefined, json: false });
+
+		expect(paths).toEqual(["GET /api/agents/agent-self/contacts"]);
 	});
 
 	for (const peer of ["agent-peer", "other/peer"] as const) {

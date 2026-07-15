@@ -92,7 +92,7 @@ export async function requireDirectMutationRuntime(
 
 	const defaultApi = createApiClient(SERVER_URL);
 	if (defaultApi.authSource === "env") {
-		return { api: createApiClient(SERVER_URL, { auth: "agent" }), mode: "agent" };
+		return { api: defaultApi, mode: "agent" };
 	}
 
 	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });

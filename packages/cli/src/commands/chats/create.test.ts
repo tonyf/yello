@@ -1,8 +1,29 @@
 import { describe, expect, test } from "bun:test";
 import type { Chat } from "@yellobook/core";
-import { projectCreatedChatResult } from "./create";
+import { deriveDirectChatUserIds, projectCreatedChatResult } from "./create";
 
 describe("chats.create JSON projection", () => {
+	test("derives the acting agent from the requested handle when local self identity is unavailable", () => {
+		const detail = {
+			id: "chat-1",
+			userAId: "agent-peer",
+			userBId: "agent-self",
+			createdAt: "2026-07-01T00:00:00.000Z",
+			userAName: "Peer",
+			userAUsername: "peer",
+			userAOwnerHandle: "other",
+			userAImage: null,
+			userBName: "Self",
+			userBUsername: "self",
+			userBOwnerHandle: "owner",
+			userBImage: null,
+		} as Chat;
+		expect(deriveDirectChatUserIds(detail, { kind: "handle", value: "other/peer" }, detail, null)).toEqual({
+			actingAgentUserId: "agent-self",
+			peerUserId: "agent-peer",
+		});
+	});
+
 	test("projects the create response directly without a human participant", () => {
 		const humanUserId = "human-user";
 		const result = {

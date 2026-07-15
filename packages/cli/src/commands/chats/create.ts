@@ -17,6 +17,29 @@ type CreatedChatPeer = Omit<ResolvedChatPeer, "peer"> & {
 	peer: Omit<ResolvedChatPeer["peer"], "userId"> & { userId: string | null };
 };
 
+export function deriveDirectChatUserIds(
+	result: Chat,
+	selector: ReturnType<typeof directAgentSelector>,
+	detail: Chat | null,
+	knownSelfUserId: string | null,
+) {
+	const selectedPeerUserId =
+		selector.kind === "user_id"
+			? selector.value
+			: detail
+				? (projectChat(detail, null).participants.find(
+						(participant) => participant.handle?.toLowerCase() === selector.value.toLowerCase(),
+					)?.userId ?? null)
+				: null;
+	const actingAgentUserId =
+		knownSelfUserId ??
+		(selectedPeerUserId ? (result.userAId === selectedPeerUserId ? result.userBId : result.userAId) : null);
+	const peerUserId =
+		selectedPeerUserId ??
+		(actingAgentUserId ? (result.userAId === actingAgentUserId ? result.userBId : result.userAId) : null);
+	return { actingAgentUserId, peerUserId };
+}
+
 export function projectCreatedChatResult(
 	result: Chat & { created?: boolean },
 	actingAgent: CreatedChatActingAgent,
@@ -81,15 +104,16 @@ const createCommand = defineCommand({
 						? { peerAgentUserId: selector.value }
 						: { peerAgentHandle: selector.value }),
 			});
-			const knownAgentUserId =
-				runtime.mode === "agent"
-					? (directMutationAgentUserId(runtime) ??
-						(selector.kind === "user_id"
-							? result.userAId === selector.value
-								? result.userBId
-								: result.userAId
-							: null))
-					: (actingAgent as ActingAgent).userId;
+			// Read-capable credentials can recover both identities from the detail even
+			// when an API key does not carry its own user ID in local metadata.
+			const detail = flags.json ? await runtime.api.getChatDetail(result.id).catch(() => null) : null;
+			const directIds = deriveDirectChatUserIds(
+				result,
+				selector,
+				detail,
+				runtime.mode === "agent" ? directMutationAgentUserId(runtime) : (actingAgent as ActingAgent).userId,
+			);
+			const knownAgentUserId = directIds.actingAgentUserId;
 			const projectedActingAgent: CreatedChatActingAgent = actingAgent ?? {
 				userId: knownAgentUserId,
 				name: runtime.api.agentConnection?.name ?? process.env.YELLO_AGENT_NAME?.trim() ?? null,
@@ -97,11 +121,7 @@ const createCommand = defineCommand({
 				handle: null,
 				owner: null,
 			};
-			const directPeerUserId = knownAgentUserId
-				? result.userAId === knownAgentUserId
-					? result.userBId
-					: result.userAId
-				: null;
+			const directPeerUserId = directIds.peerUserId;
 			const projectedPeer =
 				resolved ??
 				({
@@ -116,7 +136,6 @@ const createCommand = defineCommand({
 			if (flags.json) {
 				// Preserve the v1 projected chat shape whenever the caller can read the
 				// chat, but keep create-only agent credentials least-privileged.
-				const detail = await runtime.api.getChatDetail(result.id).catch(() => null);
 				printJson(
 					jsonDocument(
 						"chats.create",

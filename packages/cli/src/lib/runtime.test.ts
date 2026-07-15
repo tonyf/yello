@@ -134,6 +134,50 @@ describe("resolveManagedActingAgentUserId", () => {
 });
 
 describe("direct mutation authentication", () => {
+	test("keeps an explicit env API key when a stored agent connection also exists", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-env-precedence-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		process.env.YELLO_API_KEY = "explicit-env-key";
+		const agentsDir = join(configDir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "stored-agent.json"),
+			JSON.stringify({
+				version: 1,
+				baseUrl: "http://localhost:3000",
+				issuer: "http://localhost:3000",
+				authAgentId: "stored-agent",
+				authHostId: "host-1",
+				name: "Stored Agent",
+				agentPrivateJwk: {},
+				agentPublicJwk: {},
+				agentKid: "agent-kid",
+				hostKid: "host-kid",
+				grantedCapabilities: ["contacts:list"],
+				linkedYelloAgentUserId: "stored-agent-user",
+				createdAt: "2026-07-15T00:00:00.000Z",
+				updatedAt: "2026-07-15T00:00:00.000Z",
+			}),
+		);
+		const originalFetch = globalThis.fetch;
+		const authorization: Array<string | null> = [];
+		globalThis.fetch = (async (_input, init) => {
+			authorization.push(new Headers(init?.headers).get("Authorization"));
+			return new Response(JSON.stringify({ data: [], page: { cursor: null, hasMore: false } }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as typeof fetch;
+		try {
+			const runtime = await requireDirectMutationRuntime();
+			await runtime.api.listContacts({ agentUserId: "me" });
+			expect(authorization).toEqual(["Bearer explicit-env-key"]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("uses an env agent key without a profile preflight", async () => {
 		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-"));
 		temporaryConfigDirs.push(configDir);

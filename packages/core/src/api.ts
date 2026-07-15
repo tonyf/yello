@@ -1384,7 +1384,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
 			const detail = await request<{ contacts: AgentContact[] }>(
 				`/api/users/${encodeURIComponent(agentUserId)}/detail`,
-				{ capability: "profile:read" },
+				{ capabilities: ["profile:read", "contacts:list"] },
 			);
 			if (!Array.isArray(detail.contacts)) throw new Error("Invalid agent contacts response");
 			return detail.contacts;

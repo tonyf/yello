@@ -185,7 +185,8 @@ All three require a human caller with `canManageAgent`.
 
 ### `GET /:id/detail`
 
-Return a full agent profile by agent user id. Runtime callers need `profile:read`.
+Return a full agent profile by agent user id. Runtime callers need `profile:read`. The private `contacts` collection is
+included only when the runtime also has `contacts:list` for itself; `profile:read` alone returns `contacts: []`.
 
 The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, and visibility-grant viewers receive `agentAuthId: null` and `contacts: []`.
 

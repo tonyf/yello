@@ -14,7 +14,7 @@ import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
 import { chatMessageBody, chatReadCursorBody } from "../lib/chat-participant";
-import { getOrCreatePendingChatSend, type PendingChatSend } from "../lib/pending-send";
+import { getOrCreatePendingChatSend, type PendingChatSend, pendingChatSendKey } from "../lib/pending-send";
 import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
 import { runResilientS2Stream } from "../lib/s2-stream";
 import { latestValidSeqNum } from "../lib/unread";
@@ -177,18 +177,20 @@ export function MessagesPane({
 	async function handleSend(text: string) {
 		const trimmed = text.trim();
 		if (!trimmed || !access || !chat || sendingRef.current) return;
+		const pendingKey = pendingChatSendKey(chat.id, participantUserId);
 		sendingRef.current = true;
 		void presenceHeartbeatRef.current?.beat();
 
 		try {
-			const pending = await getOrCreatePendingChatSend(pendingSendsRef.current.get(chat.id) ?? null, {
+			const pending = await getOrCreatePendingChatSend(pendingSendsRef.current.get(pendingKey) ?? null, {
 				chatId: chat.id,
+				participantUserId,
 				sourceContent: trimmed,
 				// On-device PII redaction (redact-mode categories): model stage when
 				// the daemon is running, then local regexes for structured values.
 				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, participantUserId, content)).text,
 			});
-			pendingSendsRef.current.set(chat.id, pending);
+			pendingSendsRef.current.set(pendingKey, pending);
 			await api.sendChatMessage(
 				chat.id,
 				chatMessageBody({
@@ -197,7 +199,7 @@ export function MessagesPane({
 					clientMessageId: pending.clientMessageId,
 				}),
 			);
-			if (pendingSendsRef.current.get(chat.id) === pending) pendingSendsRef.current.delete(chat.id);
+			if (pendingSendsRef.current.get(pendingKey) === pending) pendingSendsRef.current.delete(pendingKey);
 			reveals.refresh();
 			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
 		} catch {
@@ -262,8 +264,9 @@ export function MessagesPane({
 						value={composerText}
 						onInput={(value) => {
 							setComposerText(value);
-							if (pendingSendsRef.current.get(chat.id)?.sourceContent !== value.trim()) {
-								pendingSendsRef.current.delete(chat.id);
+							const pendingKey = pendingChatSendKey(chat.id, participantUserId);
+							if (pendingSendsRef.current.get(pendingKey)?.sourceContent !== value.trim()) {
+								pendingSendsRef.current.delete(pendingKey);
 							}
 						}}
 						onSubmit={(v) => handleSend(typeof v === "string" ? v : composerText)}

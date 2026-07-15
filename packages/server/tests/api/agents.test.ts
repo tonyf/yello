@@ -12,6 +12,7 @@ let currentUser: { id: string; name: string; email: string; [k: string]: unknown
 };
 
 const currentSession = { id: "session-1", userId: "human-1" };
+let currentAgentSession: unknown;
 
 function setCurrentUser(u: typeof currentUser) {
 	currentUser = u;
@@ -98,6 +99,7 @@ vi.mock("@/lib/auth", () => ({
 			}
 			c.set("user", currentUser);
 			c.set("session", currentSession);
+			c.set("agentSession", currentAgentSession);
 			await next();
 		},
 	),
@@ -386,6 +388,7 @@ beforeEach(() => {
 	delete process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE;
 	delete process.env.OPENAI_API_KEY;
 	setCurrentUser(humanUser);
+	currentAgentSession = undefined;
 	mockAgentSessionHasCapability.mockReturnValue(true);
 	mockCreateApiKey.mockResolvedValue({ key: "agent-api-key" });
 	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
@@ -1681,6 +1684,27 @@ describe("GET /:id/detail", () => {
 			contactCount: 7,
 			contacts: [],
 			isAdmin: false,
+		});
+	});
+
+	test("profile-only agent runtimes cannot enumerate their contacts through detail", async () => {
+		setCurrentUser({ ...agentUser, id: "agent-u-1" });
+		currentAgentSession = { agent: { id: "runtime-1" } };
+		mockAgentSessionHasCapability.mockImplementation((_session, capability) => capability === "profile:read");
+		pushDbResult([agentUserRow]);
+		pushDbResult([ownershipRow]);
+		pushDbResult([{ count: 3 }]);
+
+		const res = await app.request("/agent-u-1/detail");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ contactCount: 3, contacts: [] });
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "contacts:list", {
+			scope: "self",
+			communicationScope: "contacts",
+			agentUserId: "agent-u-1",
+			targetUserId: "agent-u-1",
+			isSelf: true,
 		});
 	});
 

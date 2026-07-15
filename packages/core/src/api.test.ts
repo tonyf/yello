@@ -201,6 +201,43 @@ describe("agent contacts", () => {
 		]);
 		expect(captured[0]?.url).toBe("http://server.test/api/users/source%2Fwith%20slash/detail");
 	});
+
+	test("requests both profile and contact-list capabilities for an agent runtime", async () => {
+		const dir = useTempConfigDir();
+		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
+		const agentPrivateJwk = await exportJWK(privateKey);
+		const agentPublicJwk = await exportJWK(publicKey);
+		const agentsDir = join(dir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "agent-1.json"),
+			JSON.stringify({
+				version: 1,
+				baseUrl: "http://server.test",
+				issuer: "http://server.test",
+				authAgentId: "agent-1",
+				authHostId: "host-1",
+				name: "Test Agent",
+				agentPrivateJwk,
+				agentPublicJwk,
+				agentKid: "kid-agent-1",
+				hostKid: "kid-host-1",
+				grantedCapabilities: ["profile:read", "contacts:list"],
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ contacts: [] }));
+
+		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
+
+		const header = authHeader(capturedRequest(captured, 0));
+		if (!header) throw new Error("Expected Authorization header");
+		const payloadPart = header.slice("Bearer ".length).split(".")[1];
+		if (!payloadPart) throw new Error("Expected a signed agent JWT");
+		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
+		expect(payload.capabilities).toEqual(["profile:read", "contacts:list"]);
+	});
 });
 
 describe("chat creation contract", () => {

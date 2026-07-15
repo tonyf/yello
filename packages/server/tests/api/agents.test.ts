@@ -136,14 +136,6 @@ vi.mock("@/lib/billing", () => ({
 	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
 }));
 
-const mockDeleteAgentAfterRelationshipMutations = vi
-	.fn<(...args: unknown[]) => Promise<boolean>>()
-	.mockResolvedValue(true);
-
-vi.mock("@/lib/contact-relationships", () => ({
-	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
-}));
-
 const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockGetOwnerHandle = vi.fn((owner: Record<string, unknown>) =>
 	owner.type === "user" ? owner.username : owner.slug,

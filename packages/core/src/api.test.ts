@@ -604,6 +604,9 @@ describe("presence API methods", () => {
 						"event: presence",
 						'data: {"available":true,"asOf":"later","chatId":null,"snapshots":[{"userId":"user-1","status":"online","state":"active","kind":"agent"}]}',
 						"",
+						"event: presence-revoked",
+						'data: {"userIds":["user-1","user-2"],"chatId":null}',
+						"",
 					].join("\n"),
 					{ headers: { "content-type": "text/event-stream" } },
 				),
@@ -613,7 +616,11 @@ describe("presence API methods", () => {
 		const events = [];
 		for await (const event of client.subscribePresence({ userIds: ["user-1", "user-2"] })) events.push(event);
 
-		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence"]);
+		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence", "presence-revoked"]);
+		expect(events.at(-1)).toEqual({
+			event: "presence-revoked",
+			data: { userIds: ["user-1", "user-2"], chatId: null },
+		});
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/events?userIds=user-1%2Cuser-2");
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key");
 		expect((captured[0]?.init.headers as Record<string, string>).Accept).toBe("text/event-stream");

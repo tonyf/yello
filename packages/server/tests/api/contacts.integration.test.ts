@@ -18,6 +18,7 @@ const testDbPromise = vi.hoisted(async () => {
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 let currentAgentSession: unknown = null;
 let capabilityAllowed = true;
+const mockAppendChatControlEvent = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
@@ -29,6 +30,9 @@ vi.mock("@/lib/auth", () => ({
 		c.set("agentSession", currentAgentSession);
 		await next();
 	}),
+}));
+vi.mock("@/lib/s2-chat", () => ({
+	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...(args as [])),
 }));
 
 const appPromise = import("@/api/contacts").then((module) => module.default);
@@ -59,6 +63,7 @@ describe("contacts resource (integration)", () => {
 		db = (await testDbPromise).db;
 		currentAgentSession = null;
 		capabilityAllowed = true;
+		mockAppendChatControlEvent.mockClear();
 	});
 
 	async function setupPair() {
@@ -197,9 +202,10 @@ describe("contacts resource (integration)", () => {
 		const { agentA, agentB, humanA, request } = await setupPair();
 		const [sortedA, sortedB] = [agentA.user.id, agentB.user.id].sort();
 		const chatId = crypto.randomUUID();
+		const grantId = crypto.randomUUID();
 		await db.insert(schema.chat).values({ id: chatId, userAId: sortedA, userBId: sortedB });
 		await db.insert(schema.chatShareGrant).values({
-			id: crypto.randomUUID(),
+			id: grantId,
 			chatId,
 			agentUserId: agentA.user.id,
 			contactUserId: agentB.user.id,
@@ -210,16 +216,30 @@ describe("contacts resource (integration)", () => {
 		});
 
 		currentUser = humanA.user;
+		let releaseControlEvent!: () => void;
+		const controlEventBlocked = new Promise<void>((resolve) => {
+			releaseControlEvent = resolve;
+		});
+		mockAppendChatControlEvent.mockImplementationOnce(() => controlEventBlocked);
 		const authorizationInvalidations: string[] = [];
 		const stopListening = (await presenceServicePromise).addPresenceInvalidationListener((event) => {
 			if (event.authorizationChanged) authorizationInvalidations.push(event.userId);
 		});
 		let results: Response[];
 		try {
-			results = await Promise.all([
+			let removalsFinished = false;
+			const removals = Promise.all([
 				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
 				remove(`/${agentA.user.id}/contacts/${agentB.user.id}`),
-			]);
+			]).then((responses) => {
+				removalsFinished = true;
+				return responses;
+			});
+			await vi.waitFor(() => expect(mockAppendChatControlEvent).toHaveBeenCalledTimes(1));
+			expect(removalsFinished).toBe(false);
+			expect(authorizationInvalidations).toEqual([]);
+			releaseControlEvent();
+			results = await removals;
 		} finally {
 			stopListening();
 		}
@@ -252,6 +272,13 @@ describe("contacts resource (integration)", () => {
 			.from(schema.chatShareGrant)
 			.where(and(eq(schema.chatShareGrant.chatId, chatId), isNull(schema.chatShareGrant.encryptedValue)));
 		expect(grant?.revokedAt).toBeInstanceOf(Date);
+		expect(mockAppendChatControlEvent).toHaveBeenCalledTimes(1);
+		expect(mockAppendChatControlEvent).toHaveBeenCalledWith({
+			chatId,
+			event: "permission.grant.revoked",
+			senderUserId: agentA.user.id,
+			refId: grantId,
+		});
 
 		await db.insert(schema.contactRequest).values({
 			id: crypto.randomUUID(),
@@ -767,12 +794,52 @@ describe("contacts resource (integration)", () => {
 		expect(await db.select().from(schema.user).where(eq(schema.user.id, agentA.user.id))).toEqual([]);
 	});
 
+	it("recovers fenced relationships when agent deletion is interrupted and resumes cleanly", async () => {
+		const { agentA, agentB } = await setupPair();
+		const { deleteAgentAfterRelationshipMutations } = await relationshipServicePromise;
+		await db.execute(
+			sql.raw(`CREATE FUNCTION yello_test_interrupt_agent_delete() RETURNS trigger AS $$
+				BEGIN RAISE EXCEPTION 'forced agent deletion interruption'; END;
+				$$ LANGUAGE plpgsql`),
+		);
+		await db.execute(
+			sql.raw(`CREATE TRIGGER yello_test_interrupt_agent_delete
+				BEFORE DELETE ON "user" FOR EACH STATEMENT
+				EXECUTE FUNCTION yello_test_interrupt_agent_delete()`),
+		);
+
+		try {
+			await expect(deleteAgentAfterRelationshipMutations(agentA.user.id)).rejects.toThrow('delete from "user"');
+		} finally {
+			await db.execute(sql.raw('DROP TRIGGER IF EXISTS yello_test_interrupt_agent_delete ON "user"'));
+			await db.execute(sql.raw("DROP FUNCTION IF EXISTS yello_test_interrupt_agent_delete()"));
+		}
+
+		const [recovered] = await db
+			.select({ status: schema.contactRelationship.status, generation: schema.contactRelationship.generation })
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		expect(recovered).toEqual({ status: "active", generation: 1 });
+		await expect(deleteAgentAfterRelationshipMutations(agentA.user.id)).resolves.toBe(true);
+		expect(await db.select().from(schema.user).where(eq(schema.user.id, agentA.user.id))).toEqual([]);
+	});
+
 	it("fences agent deletion until reserved same-owner mutations finish", async () => {
 		const org = await makeOrg(db);
 		const agentA = await makeAgent(db, org.id);
 		const agentB = await makeAgent(db, org.id);
-		const { deleteAgentAfterRelationshipMutations, withChatParticipantMutation } =
-			await relationshipServicePromise;
+		const { deleteAgentAfterRelationshipMutations, withChatParticipantMutation } = await relationshipServicePromise;
 		let release!: () => void;
 		const blocked = new Promise<void>((resolve) => {
 			release = resolve;

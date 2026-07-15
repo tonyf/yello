@@ -49,6 +49,8 @@ relationship generation before
 side effects. Sends, webhook-producing sends, presence publish/renew/clear, policy edits, permission requests and decisions,
 and grant revocation fail with `403` after removal. Chat reads, read cursors, read-only S2 access, reveals, and independently
 authorized chat deletion remain available.
+Removal appends and awaits a `permission.grant.revoked` chat control event for every grant it retires before returning, so
+connected clients invalidate cached reveal values immediately rather than waiting for periodic reconciliation.
 
 Reservations never expire automatically: elapsed time is not a correctness fence. A suspended process therefore cannot
 resume and emit a side effect after removal has returned. A failed final removal transaction locks and re-checks the

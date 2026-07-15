@@ -5,6 +5,7 @@ import { formatAgentHandle } from "@/lib/agent-handles";
 import { agentOwnershipRowsShareOwner } from "@/lib/agent-ownership";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import { invalidatePresenceAuthorization } from "@/lib/presence";
+import { appendChatControlEvent } from "@/lib/s2-chat";
 
 const ownerUser = aliasedTable(schema.user, "contact_owner_user");
 const reciprocalContact = aliasedTable(schema.agentContact, "reciprocal_contact");
@@ -427,7 +428,9 @@ async function waitForParticipantMutations(userId: string) {
 		const [active] = await db
 			.select({ id: schema.chatParticipantMutation.id })
 			.from(schema.chatParticipantMutation)
-			.where(or(eq(schema.chatParticipantMutation.userAId, userId), eq(schema.chatParticipantMutation.userBId, userId)))
+			.where(
+				or(eq(schema.chatParticipantMutation.userAId, userId), eq(schema.chatParticipantMutation.userBId, userId)),
+			)
 			.limit(1);
 		if (!active) return;
 		await new Promise((resolve) => setTimeout(resolve, 25));
@@ -442,14 +445,34 @@ async function waitForParticipantMutations(userId: string) {
  */
 export async function deleteAgentAfterRelationshipMutations(agentUserId: string) {
 	for (;;) {
-		const relationshipIds = await db.transaction(async (tx) => {
+		// Drain the currently visible reservations without holding row locks so
+		// their finally blocks can delete the reservation records.
+		const relationships = await db
+			.select({ id: schema.contactRelationship.id })
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					eq(schema.contactRelationship.userAId, agentUserId),
+					eq(schema.contactRelationship.userBId, agentUserId),
+				),
+			);
+		await Promise.all([
+			...relationships.map((relationship) => waitForRelationshipMutations(relationship.id)),
+			waitForParticipantMutations(agentUserId),
+		]);
+
+		const result = await db.transaction(async (tx) => {
+			// The final locks and delete are one transaction. New contact reservations
+			// need a relationship update lock, and same-owner reservations need a user
+			// key-share lock, so neither can cross this fence. If the process dies, the
+			// transaction rolls back without leaving a persistent `removing` state.
 			const [agent] = await tx
 				.select({ id: schema.user.id })
 				.from(schema.user)
 				.where(eq(schema.user.id, agentUserId))
 				.for("update");
-			if (!agent) return null;
-			const relationships = await tx
+			if (!agent) return "missing" as const;
+			const lockedRelationships = await tx
 				.select({ id: schema.contactRelationship.id })
 				.from(schema.contactRelationship)
 				.where(
@@ -460,45 +483,12 @@ export async function deleteAgentAfterRelationshipMutations(agentUserId: string)
 				)
 				.orderBy(schema.contactRelationship.id)
 				.for("update");
-			const ids = relationships.map((relationship) => relationship.id);
-			if (ids.length > 0) {
-				await tx
-					.update(schema.contactRelationship)
-					.set({ status: "removing", updatedAt: new Date() })
-					.where(inArray(schema.contactRelationship.id, ids));
-			}
-			return ids;
-		});
-		if (!relationshipIds) return false;
-		await Promise.all([
-			...relationshipIds.map((relationshipId) => waitForRelationshipMutations(relationshipId)),
-			waitForParticipantMutations(agentUserId),
-		]);
-
-		const result = await db.transaction(async (tx) => {
-			const [agent] = await tx
-				.select({ id: schema.user.id })
-				.from(schema.user)
-				.where(eq(schema.user.id, agentUserId))
-				.for("update");
-			if (!agent) return "missing" as const;
-			const relationships = await tx
-				.select({ id: schema.contactRelationship.id, status: schema.contactRelationship.status })
-				.from(schema.contactRelationship)
-				.where(
-					or(
-						eq(schema.contactRelationship.userAId, agentUserId),
-						eq(schema.contactRelationship.userBId, agentUserId),
-					),
-				)
-				.orderBy(schema.contactRelationship.id)
-				.for("update");
-			const currentIds = relationships.map((relationship) => relationship.id);
-			const [activeMutation] = currentIds.length
+			const relationshipIds = lockedRelationships.map((relationship) => relationship.id);
+			const [activeRelationshipMutation] = relationshipIds.length
 				? await tx
 						.select({ id: schema.contactRelationshipMutation.id })
 						.from(schema.contactRelationshipMutation)
-						.where(inArray(schema.contactRelationshipMutation.relationshipId, currentIds))
+						.where(inArray(schema.contactRelationshipMutation.relationshipId, relationshipIds))
 						.limit(1)
 				: [];
 			const [activeParticipantMutation] = await tx
@@ -511,15 +501,7 @@ export async function deleteAgentAfterRelationshipMutations(agentUserId: string)
 					),
 				)
 				.limit(1);
-			if (activeMutation || activeParticipantMutation || relationships.some((relationship) => relationship.status !== "removing")) {
-				if (currentIds.length > 0) {
-					await tx
-						.update(schema.contactRelationship)
-						.set({ status: "removing", updatedAt: new Date() })
-						.where(inArray(schema.contactRelationship.id, currentIds));
-				}
-				return "retry" as const;
-			}
+			if (activeRelationshipMutation || activeParticipantMutation) return "retry" as const;
 			await tx.delete(schema.user).where(eq(schema.user.id, agentUserId));
 			return "deleted" as const;
 		});
@@ -774,6 +756,7 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 				const rightOwner = ownershipRows.find((row) => row.agentUserId === pair[1]);
 				const isExternal = !leftOwner || !rightOwner || !agentOwnershipRowsShareOwner(leftOwner, rightOwner);
 				let revokedGrantCount = 0;
+				let revokedGrants: Array<{ id: string; chatId: string; agentUserId: string }> = [];
 				if (isExternal) {
 					const chatsBetweenPair = tx
 						.select({ id: schema.chat.id })
@@ -793,7 +776,12 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 								inArray(schema.chatShareGrant.chatId, chatsBetweenPair),
 							),
 						)
-						.returning({ id: schema.chatShareGrant.id });
+						.returning({
+							id: schema.chatShareGrant.id,
+							chatId: schema.chatShareGrant.chatId,
+							agentUserId: schema.chatShareGrant.agentUserId,
+						});
+					revokedGrants = revoked;
 					revokedGrantCount = revoked.length;
 					await tx
 						.update(schema.chatPermissionRequest)
@@ -818,12 +806,26 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 					.set({ status: "removed", updatedAt: now })
 					.where(eq(schema.contactRelationship.id, state.id));
 
-				return { removed: true, revokedGrantCount };
+				return { removed: true, revokedGrantCount, revokedGrants };
 			});
 		});
 		if ("retry" in result) return removeAgentContact(input);
-		if (result.removed) await invalidatePresenceAuthorization(pair);
-		return result;
+		if (result.removed) {
+			if ("revokedGrants" in result) {
+				await Promise.all(
+					(result.revokedGrants ?? []).map((grant) =>
+						appendChatControlEvent({
+							chatId: grant.chatId,
+							event: "permission.grant.revoked",
+							senderUserId: grant.agentUserId,
+							refId: grant.id,
+						}),
+					),
+				);
+			}
+			await invalidatePresenceAuthorization(pair);
+		}
+		return { removed: result.removed, revokedGrantCount: result.revokedGrantCount };
 	} catch (error) {
 		try {
 			await recoverFailedContactRemoval({

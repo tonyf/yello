@@ -526,6 +526,10 @@ export type PresenceStreamEvent =
 	| {
 			event: "presence-degraded" | "presence-recovered";
 			data: { available: boolean; asOf?: string; error?: string };
+	  }
+	| {
+			event: "presence-revoked";
+			data: { userIds: string[]; chatId: string | null };
 	  };
 
 export type S2ChatAccess = {
@@ -909,7 +913,8 @@ function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 		eventName !== "presence" &&
 		eventName !== "presence-reconcile" &&
 		eventName !== "presence-degraded" &&
-		eventName !== "presence-recovered"
+		eventName !== "presence-recovered" &&
+		eventName !== "presence-revoked"
 	) {
 		return null;
 	}

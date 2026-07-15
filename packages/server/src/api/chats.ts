@@ -9,7 +9,12 @@ import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
-import { ChatSendConflictError, ChatSendRecoveringError, sendRecoverableChatMessage } from "@/lib/chat-send-outbox";
+import {
+	ChatSendConflictError,
+	ChatSendRecoveringError,
+	recoverExistingChatMessage,
+	sendRecoverableChatMessage,
+} from "@/lib/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
 	ContactRelationshipRequiredError,
@@ -348,14 +353,27 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!trimmedContent) {
 				return c.json({ error: "Message content is required" }, 400);
 			}
+			const recipientUserId = otherParticipant(chat, senderUserId);
+			const id = clientMessageId ?? crypto.randomUUID();
+			const originalContentHash = await hashOriginalMessageContent(trimmedContent);
+			const successResponse = (result: Awaited<ReturnType<typeof sendRecoverableChatMessage>>) =>
+				c.json(
+					{
+						message: result.message,
+						webhookDelivery: result.webhookDelivery,
+						append: {
+							start: result.append.start,
+							end: result.append.end,
+							tail: result.append.tail,
+						},
+					},
+					201,
+				);
 			try {
 				return await withChatMutationRelationship(
 					chat,
 					async () => {
 						try {
-							const recipientUserId = otherParticipant(chat, senderUserId);
-							const id = clientMessageId ?? crypto.randomUUID();
-							const originalContentHash = await hashOriginalMessageContent(trimmedContent);
 							const result = await sendRecoverableChatMessage({
 								chatId: chat.id,
 								authorUserId: senderUserId,
@@ -393,22 +411,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									return { message, pendingReveals };
 								},
 							});
-							return c.json(
-								{
-									message: result.message,
-									webhookDelivery: result.webhookDelivery,
-									append: {
-										start: result.append.start,
-										end: result.append.end,
-										tail: result.append.tail,
-									},
-								},
-								201,
-							);
+							return successResponse(result);
 						} catch (error) {
 							if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
 							if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
-							const recipientUserId = otherParticipant(chat, senderUserId);
 							await recordChatMessageRejection({
 								chat,
 								authorUserId: senderUserId,
@@ -429,7 +435,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					`chat:${chat.id}`,
 				);
 			} catch (error) {
-				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				if (error instanceof ContactRelationshipRequiredError) {
+					try {
+						const recovered = await recoverExistingChatMessage({
+							chatId: chat.id,
+							authorUserId: senderUserId,
+							clientMessageId: id,
+							originalContentHash,
+						});
+						if (!recovered) return c.json({ error: error.message }, 403);
+						return successResponse(recovered);
+					} catch (recoveryError) {
+						if (recoveryError instanceof ChatSendConflictError) {
+							return c.json({ error: recoveryError.message }, 409);
+						}
+						if (recoveryError instanceof ChatSendRecoveringError) {
+							return c.json({ error: recoveryError.message }, 503);
+						}
+						return c.json(
+							{
+								error:
+									recoveryError instanceof Error ? recoveryError.message : "Failed to recover chat message",
+							},
+							503,
+						);
+					}
+				}
 				throw error;
 			}
 		},

@@ -374,6 +374,69 @@ describe("chats (integration)", () => {
 		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
 	});
 
+	it("recovers an exact durable send after contact removal while rejecting every new send", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.webhookBefore = 1;
+		const body = { content: "finish this durable send", clientMessageId: "remove-during-recovery" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(503);
+		const [intentBeforeRemoval] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(intentBeforeRemoval?.status).toBe("appended");
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(1);
+
+		const { removeAgentContact } = await relationshipServicePromise;
+		await expect(
+			removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: ownerA.user.id,
+			}),
+		).resolves.toMatchObject({ removed: true });
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+		const [completedIntent] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(completedIntent?.status).toBe("completed");
+
+		const fresh = await send(`/${chat.id}/messages`, {
+			content: "must stay blocked",
+			clientMessageId: "post-removal-fresh-send",
+		});
+		expect(fresh.status).toBe(403);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(1);
+		expect(
+			await db
+				.select()
+				.from(schema.chatSendIntent)
+				.where(eq(schema.chatSendIntent.clientMessageId, "post-removal-fresh-send")),
+		).toEqual([]);
+	});
+
 	it("replays completion after webhook enqueue committed without duplicating either side effect", async () => {
 		const { agentA, agentB, chat } = await setupChatPair();
 		const endpoint = await addEndpoint(agentB.user.id);

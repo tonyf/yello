@@ -138,6 +138,7 @@ const mockAppendChatMessage = vi.fn().mockResolvedValue({
 });
 const mockEnqueueWebhookDeliveriesForMessage = vi.fn().mockResolvedValue({ enqueued: 1 });
 const mockSendRecoverableChatMessage = vi.fn();
+const mockRecoverExistingChatMessage = vi.fn();
 const mockDeleteS2ChatStream = vi.fn().mockResolvedValue({
 	stream: "chats/chat-1",
 	deleted: true,
@@ -314,6 +315,7 @@ vi.mock("@/lib/chat-send-outbox", () => {
 	return {
 		ChatSendConflictError,
 		ChatSendRecoveringError,
+		recoverExistingChatMessage: (...args: unknown[]) => mockRecoverExistingChatMessage(...args),
 		sendRecoverableChatMessage: (...args: unknown[]) => mockSendRecoverableChatMessage(...args),
 	};
 });
@@ -476,6 +478,7 @@ beforeEach(() => {
 		tail: { seq_num: 8, timestamp: 1_776_513_600_000 },
 	});
 	mockEnqueueWebhookDeliveriesForMessage.mockResolvedValue({ enqueued: 1 });
+	mockRecoverExistingChatMessage.mockResolvedValue(null);
 	mockSendRecoverableChatMessage.mockImplementation(async (input) => {
 		const prepared = await input.prepare();
 		const append = await mockAppendChatMessage({ record: prepared.message });
@@ -991,6 +994,13 @@ describe("POST /:chatId/messages", () => {
 		const res = await jsonPost("/chat-1/messages", { content: "hello", clientMessageId: "blocked-1" });
 
 		expect(res.status).toBe(403);
+		expect(mockRecoverExistingChatMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: "chat-1",
+				authorUserId: "agent-1",
+				clientMessageId: "blocked-1",
+			}),
+		);
 		expect(mockSanitizeChatMessageContent).not.toHaveBeenCalled();
 		expect(mockSignChatMessage).not.toHaveBeenCalled();
 		expect(mockAppendChatMessage).not.toHaveBeenCalled();

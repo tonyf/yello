@@ -252,6 +252,20 @@ export async function withContactRelationshipExclusive<T>(
 	return callback({ pair, state });
 }
 
+async function withLockedRelationshipForRemoval<T>(
+	tx: DbTransaction,
+	relationshipId: string,
+	callback: (input: { state: typeof schema.contactRelationship.$inferSelect }) => Promise<T>,
+) {
+	const [state] = await tx
+		.select()
+		.from(schema.contactRelationship)
+		.where(eq(schema.contactRelationship.id, relationshipId))
+		.for("update");
+	if (!state) return { removed: false, revokedGrantCount: 0 } as const;
+	return callback({ state });
+}
+
 /**
  * Creates a non-expiring, generation-bound reservation before the external mutation callback.
  * Removal blocks new reservations and cannot return until every prior reservation is released.
@@ -472,7 +486,9 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 
 	try {
 		const result = await db.transaction(async (tx) => {
-			return withContactRelationshipExclusive(tx, pair[0], pair[1], async ({ state }) => {
+			// Do not recreate coordination if either participant cascaded while this
+			// remover waited. Only the exact prepared relationship may be finalized.
+			return withLockedRelationshipForRemoval(tx, prepared.relationshipId, async ({ state }) => {
 				if (state.generation !== prepared.generation) {
 					return { removed: false, revokedGrantCount: 0 };
 				}

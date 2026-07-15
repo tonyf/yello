@@ -53,6 +53,30 @@ export async function sendRecoverableChatMessage(input: {
 		assertSameContent(intent, input.originalContentHash);
 	}
 
+	return resumeRecoverableIntent(intent);
+}
+
+/**
+ * Completes an exact durable send intent without creating a new one.
+ *
+ * This is the sole post-relationship-removal send path: the relationship gate
+ * still rejects every new send, while an intent durably established under a
+ * prior relationship reservation can finish append reconciliation and webhook
+ * enqueue using its author-scoped idempotency key.
+ */
+export async function recoverExistingChatMessage(input: {
+	chatId: string;
+	authorUserId: string;
+	clientMessageId: string;
+	originalContentHash: string;
+}): Promise<CompletedChatSend | null> {
+	const intent = await findIntent(input);
+	if (!intent) return null;
+	assertSameContent(intent, input.originalContentHash);
+	return resumeRecoverableIntent(intent);
+}
+
+async function resumeRecoverableIntent(intent: ChatSendIntent) {
 	try {
 		return await resumeIntent(intent);
 	} catch (error) {

@@ -533,6 +533,80 @@ describe("contacts resource (integration)", () => {
 		).toEqual([]);
 	});
 
+	it("finishes an in-flight removal as a no-op when the peer cascades during its reservation wait", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		const { removeAgentContact, withContactRelationshipMutation } = await relationshipServicePromise;
+		let releaseMutation!: () => void;
+		const blockedMutation = new Promise<void>((resolve) => {
+			releaseMutation = resolve;
+		});
+		let mutationStarted!: () => void;
+		const started = new Promise<void>((resolve) => {
+			mutationStarted = resolve;
+		});
+		const mutation = withContactRelationshipMutation(
+			agentA.user.id,
+			agentB.user.id,
+			async () => {
+				mutationStarted();
+				await blockedMutation;
+			},
+			{ operation: "test.peer-cascade", operationRef: agentB.user.id },
+		);
+		await started;
+
+		const removal = removeAgentContact({
+			agentUserId: agentA.user.id,
+			contactAgentUserId: agentB.user.id,
+			removedByUserId: humanA.user.id,
+		});
+		let removalWaiting = false;
+		for (let attempt = 0; attempt < 50; attempt += 1) {
+			const [state] = await db
+				.select({ status: schema.contactRelationship.status })
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						and(
+							eq(schema.contactRelationship.userAId, agentA.user.id),
+							eq(schema.contactRelationship.userBId, agentB.user.id),
+						),
+						and(
+							eq(schema.contactRelationship.userAId, agentB.user.id),
+							eq(schema.contactRelationship.userBId, agentA.user.id),
+						),
+					),
+				);
+			if (state?.status === "removing") {
+				removalWaiting = true;
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		expect(removalWaiting).toBe(true);
+
+		await db.delete(schema.user).where(eq(schema.user.id, agentB.user.id));
+		try {
+			await expect(removal).resolves.toEqual({ removed: false, revokedGrantCount: 0 });
+		} finally {
+			releaseMutation();
+			await mutation;
+		}
+
+		expect(
+			await db
+				.select()
+				.from(schema.contactRelationship)
+				.where(
+					or(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+				),
+		).toEqual([]);
+		expect(await db.select().from(schema.contactRelationshipMutation)).toEqual([]);
+	});
+
 	it("repairs a one-way edge drift by deleting the extant edge", async () => {
 		const orgA = await makeOrg(db);
 		const orgB = await makeOrg(db);

@@ -36,8 +36,8 @@ const resultingStatus: Record<ContactRequestAction, ContactRequest["status"]> = 
 	"deny-send": "denied",
 };
 
-export function projectTransitionedContactRequest(request: ContactRequest, action: ContactRequestAction) {
-	return projectContactRequest({ ...request, status: resultingStatus[action] });
+export function projectTransitionedContactRequest(request: ContactRequest) {
+	return projectContactRequest(request);
 }
 
 async function performAction(
@@ -98,6 +98,7 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 				const result = await performAction(action, runtime, request);
 
 				if (flags.json) {
+					const transitionedRequest = await findContactRequestById(runtime, scope, requestId);
 					printJson(
 						jsonDocument(
 							`contactRequests.${action}`,
@@ -105,8 +106,8 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 								actingAgent: projectActingAgent(actingAgent),
 								peer,
 								action,
-								status: resultingStatus[action],
-								request: projectTransitionedContactRequest(request, action),
+								status: transitionedRequest.status,
+								request: projectTransitionedContactRequest(transitionedRequest),
 								result,
 							},
 							runtimeMeta(runtime),

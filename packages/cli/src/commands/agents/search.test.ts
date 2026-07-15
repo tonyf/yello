@@ -1,8 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { DirectoryAgentResult } from "@yellobook/core";
-import { directoryResultMetadata, formatAgentSearchContinuation, formatAgentSearchPagination } from "./search";
+import {
+	AGENT_SEARCH_JSON_COMMAND,
+	directoryResultMetadata,
+	formatAgentSearchContinuation,
+	formatAgentSearchPagination,
+} from "./search";
 
 describe("agents search human-readable metadata", () => {
+	test("preserves the v1 JSON command name", () => {
+		expect(AGENT_SEARCH_JSON_COMMAND).toBe("agents.search");
+	});
+
 	test("includes both visibility and relationship state", () => {
 		const result = {
 			visibility: "organization_grant",

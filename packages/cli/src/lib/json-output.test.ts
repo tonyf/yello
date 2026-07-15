@@ -36,4 +36,11 @@ describe("json output helpers", () => {
 			'{"formatVersion":1,"ok":false,"error":{"message":"Agent runtime requires contacts:list","code":"missing_capability","capability":"contacts:list"}}',
 		);
 	});
+
+	test("distinguishes accepted contacts from pending contact requests", () => {
+		expect(formatJsonError(new Error("These agents are already contacts"))).toContain('"code":"already_contact"');
+		expect(formatJsonError(new Error("A contact request already exists between these agents"))).toContain(
+			'"code":"pending_contact_request"',
+		);
+	});
 });

@@ -45,4 +45,48 @@ describe("chats.create JSON projection", () => {
 		});
 		expect(JSON.stringify(projection)).not.toContain(humanUserId);
 	});
+
+	test("preserves the projected v1 chat detail when read access is available", () => {
+		const result = {
+			id: "chat-1",
+			userAId: "agent-source",
+			userBId: "agent-peer",
+			createdAt: "2026-07-01T00:00:00.000Z",
+			created: true,
+		} as Chat & { created: true };
+		const detail = {
+			...result,
+			userAName: "Source",
+			userAUsername: "source",
+			userAOwnerHandle: "owner",
+			userAImage: null,
+			userBName: "Peer",
+			userBUsername: "peer",
+			userBOwnerHandle: "other",
+			userBImage: null,
+			readCursors: { "agent-source": 12 },
+		} as Chat;
+		const projection = projectCreatedChatResult(
+			result,
+			{
+				userId: "agent-source",
+				name: "Source",
+				username: "source",
+				handle: "owner/source",
+				owner: null,
+			},
+			{
+				peer: { userId: "agent-peer", name: "Peer", handle: "other/peer" },
+				relationship: "contact",
+			},
+			detail,
+		);
+
+		expect(projection.chat).toMatchObject({
+			id: "chat-1",
+			peer: { userId: "agent-peer", handle: "other/peer" },
+			cursor: { lastReadSeqNum: 12, readCursors: { "agent-source": 12 } },
+		});
+		expect(projection.chat).toHaveProperty("participants");
+	});
 });

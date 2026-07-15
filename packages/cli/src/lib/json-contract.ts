@@ -393,6 +393,7 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 		return { message, code: "missing_capability", capability: capabilityMatch[1] };
 	}
 	if (explicitCode) return { message, code: explicitCode };
+	if (message.includes("These agents are already contacts")) return { message, code: "already_contact" };
 	if (message.includes("contact request already exists")) return { message, code: "pending_contact_request" };
 	if (message.startsWith("Not authorized") || message.includes("Authorization expired")) {
 		return { message, code: "not_authorized" };

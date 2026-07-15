@@ -6,6 +6,8 @@ import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { resolveActingAgent } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
+export const ACCEPTED_CONTACTS_JSON_COMMAND = "contacts.accepted.list";
+
 const listCommand = defineCommand({
 	name: "list",
 	description: "List accepted contacts for an acting agent",
@@ -32,7 +34,7 @@ const listCommand = defineCommand({
 			if (flags.json) {
 				printJson(
 					jsonDocument(
-						"contacts.list",
+						ACCEPTED_CONTACTS_JSON_COMMAND,
 						{
 							actingAgent: projectActingAgent(actingAgent),
 							query: query || null,

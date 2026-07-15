@@ -50,6 +50,8 @@ export function directoryResultMetadata(agent: DirectoryAgentResult) {
 	return `${visibility} · ${agent.relationshipState.replaceAll("_", " ")}`;
 }
 
+export const AGENT_SEARCH_JSON_COMMAND = "agents.search";
+
 const searchCommand = defineCommand({
 	name: "search",
 	description: "Search the external agent directory",
@@ -81,7 +83,7 @@ const searchCommand = defineCommand({
 			if (flags.json) {
 				printJson(
 					jsonDocument(
-						"directory.search",
+						AGENT_SEARCH_JSON_COMMAND,
 						{
 							actingAgent: projectActingAgent(actingAgent),
 							query: query || null,

@@ -36,19 +36,23 @@ function request(action: ContactRequestAction): ContactRequest {
 
 describe("contact request action JSON projection", () => {
 	const cases = [
-		["accept", "accepted", null],
-		["reject", "rejected", null],
-		["approve-send", "pending", "wait_for_recipient"],
-		["deny-send", "denied", null],
-	] as const satisfies ReadonlyArray<readonly [ContactRequestAction, ContactRequest["status"], string | null]>;
+		["accept", "accepted", null, "2026-07-02T00:00:00.000Z"],
+		["reject", "rejected", null, "2026-07-02T00:00:00.000Z"],
+		["approve-send", "pending", "wait_for_recipient", null],
+		["deny-send", "denied", null, "2026-07-02T00:00:00.000Z"],
+	] as const satisfies ReadonlyArray<
+		readonly [ContactRequestAction, ContactRequest["status"], string | null, string | null]
+	>;
 
-	for (const [action, status, actionRequired] of cases) {
-		test(`${action} reports the post-transition request state`, () => {
-			const projection = projectTransitionedContactRequest(request(action), action);
+	for (const [action, status, actionRequired, respondedAt] of cases) {
+		test(`${action} reports the refreshed post-transition request state`, () => {
+			const transitioned = { ...request(action), status, respondedAt };
+			const projection = projectTransitionedContactRequest(transitioned);
 			expect(projection).toMatchObject({
 				id: `request-${action}`,
 				status,
 				actionRequired,
+				respondedAt,
 			});
 		});
 	}

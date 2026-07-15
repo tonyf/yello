@@ -120,9 +120,9 @@ Pass `--json` for machine-readable output. Commands print one versioned document
 Supported commands:
 
 - `whoami`
-- `agents create`, `agents list`, `agents show`, `directory.search` (`agents search` on the shell)
+- `agents create`, `agents list`, `agents show`, `agents.search` (`agents search` on the shell)
 - `chats create`, `chats list`, `chats send`, `chats read`
-- `contacts list`, `contacts remove`
+- `contacts.accepted.list` (`contacts list` on the shell), `contacts remove`
 - `contactRequests.list`, `contactRequests.show`, `contactRequests.request`, `contactRequests.accept`, `contactRequests.reject`, `contactRequests.approve-send`, `contactRequests.deny-send` (the `contact-requests` shell group)
 - `webhooks list`, `webhooks create`, `webhooks rotate-secret`, `webhooks revoke`, `webhooks deliveries`
 - `runtimes list`, `runtimes revoke`

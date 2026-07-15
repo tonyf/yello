@@ -2,7 +2,7 @@ import { defineCommand, option } from "@bunli/core";
 import type { Chat } from "@yellobook/core";
 import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, projectActingAgent, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectActingAgent, projectChat, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import type { ActingAgent, ResolvedChatPeer } from "../../lib/relationships.js";
 import { directAgentSelector, resolveActingAgent, resolveChatPeer } from "../../lib/relationships.js";
@@ -12,16 +12,19 @@ export function projectCreatedChatResult(
 	result: Chat & { created?: boolean },
 	actingAgent: ActingAgent,
 	resolved: ResolvedChatPeer,
+	detail?: Chat | null,
 ) {
 	return {
 		created: result.created ?? false,
 		actingAgent: projectActingAgent(actingAgent),
 		peer: { ...resolved.peer, relationship: resolved.relationship },
-		chat: {
-			id: result.id,
-			participantUserIds: [result.userAId, result.userBId],
-			createdAt: result.createdAt,
-		},
+		chat: detail
+			? projectChat(detail, actingAgent.userId)
+			: {
+					id: result.id,
+					participantUserIds: [result.userAId, result.userBId],
+					createdAt: result.createdAt,
+				},
 	};
 }
 
@@ -63,10 +66,13 @@ const createCommand = defineCommand({
 				} satisfies ResolvedChatPeer);
 
 			if (flags.json) {
+				// Preserve the v1 projected chat shape whenever the caller can read the
+				// chat, but keep create-only agent credentials least-privileged.
+				const detail = await runtime.api.getChatDetail(result.id).catch(() => null);
 				printJson(
 					jsonDocument(
 						"chats.create",
-						projectCreatedChatResult(result, actingAgent, projectedPeer),
+						projectCreatedChatResult(result, actingAgent, projectedPeer, detail),
 						runtimeMeta(runtime),
 					),
 				);

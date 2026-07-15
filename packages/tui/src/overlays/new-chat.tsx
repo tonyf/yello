@@ -1,5 +1,5 @@
 import { useKeyboard } from "@opentui/react";
-import type { Chat, Contact, OwnerScopeAgent } from "@yellobook/core";
+import type { ChatDetail, Contact, OwnerScopeAgent } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModalFrame, useModalSize } from "../components/modal-frame";
 import { useApi } from "../hooks/use-api";
@@ -27,7 +27,7 @@ export function NewChatOverlay({
 	mode: "human" | "agent";
 	humanUserId: string | null;
 	initialPeer?: ChatPeer;
-	onCreated: (chat: Chat, notice: string) => void;
+	onCreated: (chat: ChatDetail, notice: string) => void;
 	onClose: () => void;
 }) {
 	const api = useApi();

@@ -33,20 +33,50 @@ describe("managed chat participant identity", () => {
 	});
 
 	test("keeps a selected managed-agent inbox read-only in human mode", () => {
-		expect(chatInteractionAccess({ isAgentMode: false, participantUserId: "agent-1" })).toEqual({
+		expect(
+			chatInteractionAccess({
+				isAgentMode: false,
+				participantUserId: "agent-1",
+				writeEligibility: { allowed: true, scope: "contacts", reason: null },
+			}),
+		).toEqual({
 			canSend: false,
 			canPersistReadCursor: false,
 			publishAgentPresence: false,
 		});
 	});
 
-	test("enables chat writes only after authenticating as the participant agent", () => {
-		expect(chatInteractionAccess({ isAgentMode: true, participantUserId: "agent-1" })).toEqual({
+	test("enables chat writes only for an authenticated participant with current write eligibility", () => {
+		expect(
+			chatInteractionAccess({
+				isAgentMode: true,
+				participantUserId: "agent-1",
+				writeEligibility: { allowed: true, scope: "contacts", reason: null },
+			}),
+		).toEqual({
 			canSend: true,
 			canPersistReadCursor: true,
 			publishAgentPresence: true,
 		});
-		expect(chatInteractionAccess({ isAgentMode: true, participantUserId: null })).toEqual({
+		expect(
+			chatInteractionAccess({
+				isAgentMode: true,
+				participantUserId: "agent-1",
+				writeEligibility: { allowed: false, scope: null, reason: "contact_inactive" },
+			}),
+		).toEqual({
+			canSend: false,
+			canPersistReadCursor: true,
+			publishAgentPresence: false,
+		});
+		expect(
+			chatInteractionAccess({ isAgentMode: true, participantUserId: "agent-1", writeEligibility: null }),
+		).toEqual({
+			canSend: false,
+			canPersistReadCursor: true,
+			publishAgentPresence: false,
+		});
+		expect(chatInteractionAccess({ isAgentMode: true, participantUserId: null, writeEligibility: null })).toEqual({
 			canSend: false,
 			canPersistReadCursor: false,
 			publishAgentPresence: false,

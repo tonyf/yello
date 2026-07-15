@@ -1,3 +1,5 @@
+import type { ChatWriteEligibility } from "@yellobook/core";
+
 export function resolveChatParticipantUserId(input: {
 	actingAsAgentUserId: string | null;
 	selectedManagedAgentUserId: string | null;
@@ -18,11 +20,16 @@ export function chatReadCursorBody(participantUserId: string, lastReadSeqNum: nu
 	return { lastReadSeqNum, readerUserId: participantUserId };
 }
 
-export function chatInteractionAccess(input: { isAgentMode: boolean; participantUserId: string | null }) {
+export function chatInteractionAccess(input: {
+	isAgentMode: boolean;
+	participantUserId: string | null;
+	writeEligibility: ChatWriteEligibility | null;
+}) {
 	const authenticatedAsParticipant = input.isAgentMode && input.participantUserId !== null;
+	const canWrite = authenticatedAsParticipant && input.writeEligibility?.allowed === true;
 	return {
-		canSend: authenticatedAsParticipant,
+		canSend: canWrite,
 		canPersistReadCursor: authenticatedAsParticipant,
-		publishAgentPresence: authenticatedAsParticipant,
+		publishAgentPresence: canWrite,
 	};
 }

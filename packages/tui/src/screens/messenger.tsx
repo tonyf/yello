@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
 import {
 	type Chat,
+	type ChatDetail,
 	getPrivacyFilterStatus,
 	type OwnerScopeAgent,
 	startPrivacyFilterDaemon,
@@ -56,8 +57,15 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [selectedAgent, setSelectedAgent] = useState<OwnerScopeAgent | null>(null);
 	const actingSource = resolveActingSource({ actingAsAgent: auth.actingAsAgent, selectedAgent });
 	const myUserId = actingSource?.userId ?? "";
-	const chatAccess = chatInteractionAccess({ isAgentMode, participantUserId: actingSource?.userId ?? null });
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+	const [selectedChatDetail, setSelectedChatDetail] = useState<ChatDetail | null>(null);
+	const selectedWriteEligibility =
+		selectedChatDetail && selectedChatDetail.id === selectedChat?.id ? selectedChatDetail.writeEligibility : null;
+	const chatAccess = chatInteractionAccess({
+		isAgentMode,
+		participantUserId: actingSource?.userId ?? null,
+		writeEligibility: selectedWriteEligibility,
+	});
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
@@ -71,10 +79,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
 	const [workflowError, setWorkflowError] = useState<string | null>(null);
 	const dataGenerationRef = useRef(0);
+	const chatDetailGenerationRef = useRef(0);
 
 	useEffect(
 		() => () => {
 			dataGenerationRef.current += 1;
+			chatDetailGenerationRef.current += 1;
 		},
 		[],
 	);
@@ -139,6 +149,24 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		);
 	}, []);
 
+	const refreshSelectedChatDetail = useCallback(
+		(chatId: string) => {
+			const generation = ++chatDetailGenerationRef.current;
+			setSelectedChatDetail(null);
+			api.getChatDetail(chatId)
+				.then((detail) => {
+					if (chatDetailGenerationRef.current !== generation) return;
+					setSelectedChat((current) => (current?.id === chatId ? detail : current));
+					setSelectedChatDetail(detail);
+				})
+				.catch((error: unknown) => {
+					if (chatDetailGenerationRef.current !== generation) return;
+					setWorkflowError(error instanceof Error ? error.message : "Failed to refresh chat access");
+				});
+		},
+		[api],
+	);
+
 	const refreshData = useCallback(() => {
 		const generation = ++dataGenerationRef.current;
 		const isCurrent = () => dataGenerationRef.current === generation;
@@ -192,8 +220,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			setWorkflowError(null);
 			setRelationshipRevision((current) => current + 1);
 			refreshData();
+			if (selectedChat) refreshSelectedChatDetail(selectedChat.id);
 		},
-		[refreshData],
+		[refreshData, refreshSelectedChatDetail, selectedChat],
 	);
 
 	useEffect(() => {
@@ -210,6 +239,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function returnToSelf() {
 		dataGenerationRef.current += 1;
+		chatDetailGenerationRef.current += 1;
+		setSelectedChatDetail(null);
 		api.restoreUserToken();
 		auth.setActingAsAgent(null);
 		api.getSession()
@@ -276,8 +307,10 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function handleAgentSelect(agent: OwnerScopeAgent) {
 		if (isAgentMode) return;
+		chatDetailGenerationRef.current += 1;
 		setSelectedAgent(agent);
 		setSelectedChat(null);
+		setSelectedChatDetail(null);
 		setWorkflowNotice(null);
 		setWorkflowError(null);
 	}
@@ -285,6 +318,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	function handleChatSelect(chat: Chat) {
 		setSelectedChat(chat);
 		setFocusedPane("messages");
+		refreshSelectedChatDetail(chat.id);
 	}
 
 	function handleOverlayClose() {
@@ -478,18 +512,25 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function handleAgentBecame() {
 		dataGenerationRef.current += 1;
+		chatDetailGenerationRef.current += 1;
 		setOverlay(null);
 		setSelectedAgent(null);
 		setSelectedChat(null);
+		setSelectedChatDetail(null);
 		setAgents([]);
 		setChats([]);
 	}
 
-	function handleChatCreated(chat: Chat, notice: string) {
+	function handleChatCreated(chat: ChatDetail, notice: string) {
+		chatDetailGenerationRef.current += 1;
 		setSelectedChat(chat);
+		setSelectedChatDetail(chat);
 		setFocusedPane("messages");
 		setOverlay(null);
-		refreshRelationshipData(notice);
+		setWorkflowNotice(notice);
+		setWorkflowError(null);
+		setRelationshipRevision((current) => current + 1);
+		refreshData();
 	}
 
 	function openNewChat(peer?: ChatPeer) {
@@ -575,6 +616,11 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const chatsEmptyMessage = isAgentMode ? "No chats yet" : selectedAgent ? "No chats yet" : "Select an agent";
 
 	const privacyFilterHint = privacyFilterNotice ?? (privacyFilterOn ? "pii filter on" : null);
+	const readOnlyMessage = !isAgentMode
+		? "Read-only in human mode · Become Agent to send"
+		: selectedWriteEligibility?.allowed === false
+			? "Read-only · contact inactive"
+			: "Checking message access…";
 	const navigationHint =
 		(actingAs
 			? `acting as ${actingAs.name} · c contacts · d discover · n new chat · q return to self`
@@ -613,6 +659,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					focused={!overlay && focusedPane === "messages"}
 					publishAgentPresence={chatAccess.publishAgentPresence}
 					canSend={chatAccess.canSend}
+					readOnlyMessage={readOnlyMessage}
 					canPersistReadCursor={chatAccess.canPersistReadCursor}
 					myUserId={myUserId}
 					onRead={handleChatRead}

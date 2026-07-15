@@ -26,6 +26,7 @@ export function MessagesPane({
 	myUserId,
 	publishAgentPresence,
 	canSend,
+	readOnlyMessage,
 	canPersistReadCursor,
 	onRead,
 	onError,
@@ -35,6 +36,7 @@ export function MessagesPane({
 	myUserId: string;
 	publishAgentPresence: boolean;
 	canSend: boolean;
+	readOnlyMessage: string;
 	canPersistReadCursor: boolean;
 	onRead?: (chatId: string, seqNum: number) => void;
 	onError?: (message: string | null) => void;
@@ -199,7 +201,7 @@ export function MessagesPane({
 	async function handleSend(text: string) {
 		const trimmed = text.trim();
 		if (!canSend) {
-			setSendError("Become Agent to send messages from this identity");
+			setSendError(readOnlyMessage);
 			return;
 		}
 		if (!trimmed || !access || !chat || sendingRef.current) return;
@@ -306,7 +308,7 @@ export function MessagesPane({
 						/>
 					</box>
 				) : (
-					<text fg={C.dim}>Read-only in human mode · Become Agent to send</text>
+					<text fg={C.dim}>{readOnlyMessage}</text>
 				)}
 			</box>
 		</box>

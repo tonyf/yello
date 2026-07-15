@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
-import type { Chat, Contact, OwnerScopeAgent } from "@yellobook/core";
+import type { ChatDetail, Contact, OwnerScopeAgent } from "@yellobook/core";
 import { act } from "react";
 import { ApiProvider } from "../hooks/use-api";
 import { NewChatOverlay } from "./new-chat";
@@ -51,7 +51,7 @@ const peer: Contact = {
 	},
 };
 
-const chatDetail: Chat = {
+const chatDetail: ChatDetail = {
 	id: "chat-1",
 	userAId: "agent-1",
 	userBId: "agent-2",
@@ -63,12 +63,13 @@ const chatDetail: Chat = {
 	userBImage: null,
 	userBUsername: "planner",
 	readCursors: { "agent-1": 3 },
+	writeEligibility: { allowed: true, scope: "contacts", reason: null },
 };
 
 describe("NewChatOverlay", () => {
 	test("fetches authoritative chat detail before selecting a newly created chat", async () => {
 		const calls: string[] = [];
-		const created: Array<{ chat: Chat; notice: string }> = [];
+		const created: Array<{ chat: ChatDetail; notice: string }> = [];
 		const api = {
 			async listContacts() {
 				return { data: [peer], page: { cursor: null, hasMore: false } };

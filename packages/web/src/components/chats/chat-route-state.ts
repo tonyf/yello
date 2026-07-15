@@ -14,3 +14,12 @@ export function buildChatRouteSearch(chat?: string | null, sender?: string | nul
 	if (!chat) return {};
 	return { chat, sender: sender || undefined };
 }
+
+/** Initial session hydration establishes the viewer; only a later identity change resets route state. */
+export function shouldResetChatRouteForViewer(
+	previousViewerId: string | null | undefined,
+	currentViewerId: string | null,
+	sessionPending: boolean,
+) {
+	return !sessionPending && previousViewerId !== undefined && previousViewerId !== currentViewerId;
+}

@@ -49,7 +49,11 @@ import {
 } from "@/components/chats/chat-responsive-layout";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
-import { buildChatRouteSearch, parseChatRouteSearch } from "@/components/chats/chat-route-state";
+import {
+	buildChatRouteSearch,
+	parseChatRouteSearch,
+	shouldResetChatRouteForViewer,
+} from "@/components/chats/chat-route-state";
 import { type ChatComposerAvailability, getChatComposerAvailability } from "@/components/chats/chat-write-eligibility";
 import { NewChatDialog } from "@/components/chats/new-chat-dialog";
 import { RedactedText } from "@/components/chats/redacted-text";
@@ -135,7 +139,7 @@ export const Route = createFileRoute("/dashboard/chats")({
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 function ChatsPage() {
-	const { data: session } = authClient.useSession();
+	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const currentUserId = session?.user.id ?? null;
 
 	const {
@@ -154,7 +158,7 @@ function ChatsPage() {
 	const selectedChatId = chatParam ?? null;
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
-	const previousViewerIdRef = useRef(currentUserId);
+	const previousViewerIdRef = useRef<string | null | undefined>(undefined);
 
 	const filtered = useMemo(() => {
 		if (!search.trim()) return chats;
@@ -176,13 +180,18 @@ function ChatsPage() {
 	const selectedChatIsVisible = !!activeSelectedChatId;
 	const responsiveVisibility = chatResponsiveVisibility(!!activeSelectedChatId);
 	useEffect(() => {
-		if (previousViewerIdRef.current === currentUserId) return;
+		if (sessionPending) return;
+		if (previousViewerIdRef.current === undefined) {
+			previousViewerIdRef.current = currentUserId;
+			return;
+		}
+		if (!shouldResetChatRouteForViewer(previousViewerIdRef.current, currentUserId, sessionPending)) return;
 		previousViewerIdRef.current = currentUserId;
 		hasAutoSelectedRef.current = false;
 		void navigate({ search: buildChatRouteSearch(), replace: true });
 		setChatToDelete(null);
 		setSearch("");
-	}, [currentUserId, navigate]);
+	}, [currentUserId, navigate, sessionPending]);
 	useEffect(() => {
 		if (hasAutoSelectedRef.current) return;
 		if (chatsLoading) return;

@@ -201,6 +201,7 @@ vi.mock("@/lib/webhook-delivery", () => ({
 vi.mock("@/lib/chat-send-outbox", () => ({
 	ChatSendConflictError: class ChatSendConflictError extends Error {},
 	ChatSendRecoveringError: class ChatSendRecoveringError extends Error {},
+	ChatSendRelationshipGenerationError: class ChatSendRelationshipGenerationError extends Error {},
 	sendRecoverableChatMessage: async (input: { prepare: () => Promise<unknown> }) => input.prepare(),
 }));
 vi.mock("@/lib/presence", () => ({
@@ -211,8 +212,10 @@ vi.mock("@/lib/presence", () => ({
 vi.mock("@/lib/chats", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/chats")>()),
 	assertChatMutationAllowed: vi.fn(async () => "contacts"),
-	withChatMutationRelationship: async (_chat: unknown, callback: (scope: "contacts") => unknown) =>
-		callback("contacts"),
+	withChatMutationRelationship: async (
+		_chat: unknown,
+		callback: (scope: "contacts", relationshipGeneration: number) => unknown,
+	) => callback("contacts", 1),
 }));
 
 const { PermissionDeniedError } = await import("@/lib/chat-permissions");

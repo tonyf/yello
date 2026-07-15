@@ -4078,6 +4078,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "relationship_generation": {
+          "name": "relationship_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "append_start_seq_num": {
           "name": "append_start_seq_num",
           "type": "integer",
@@ -4245,6 +4251,10 @@
         "chatSendIntent_status_check": {
           "name": "chatSendIntent_status_check",
           "value": "\"chat_send_intent\".\"status\" in ('prepared', 'appended', 'completed')"
+        },
+        "chatSendIntent_relationship_generation_check": {
+          "name": "chatSendIntent_relationship_generation_check",
+          "value": "\"chat_send_intent\".\"relationship_generation\" is null or \"chat_send_intent\".\"relationship_generation\" > 0"
         },
         "chatSendIntent_append_state_check": {
           "name": "chatSendIntent_append_state_check",

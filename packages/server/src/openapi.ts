@@ -578,8 +578,9 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 			ContactListItem: {
 				type: "object",
-				required: ["contactAgentUserId", "available", "peer", "createdAt", "outboundPolicy"],
+				required: ["contactId", "contactAgentUserId", "available", "peer", "createdAt", "outboundPolicy"],
 				properties: {
+					contactId: { type: "string" },
 					contactAgentUserId: { type: "string" },
 					available: { type: "boolean" },
 					peer: {

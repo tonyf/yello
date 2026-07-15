@@ -169,6 +169,7 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			const ownerHandle = owner?.type === "user" ? owner.username : owner?.slug;
 			const available = row.banned !== true && !!row.username && !!owner && !!ownerHandle;
 			return {
+				contactId: row.id,
 				contactAgentUserId: row.contactAgentUserId,
 				available,
 				peer: available
@@ -290,7 +291,7 @@ async function withLockedRelationshipForRemoval<T>(
 export async function withContactRelationshipMutation<T>(
 	userAId: string,
 	userBId: string,
-	callback: () => Promise<T>,
+	callback: (reservation: { generation: number }) => Promise<T>,
 	metadata: { operation: string; operationRef: string },
 ) {
 	const reservation = await db.transaction(async (tx) => {
@@ -323,10 +324,10 @@ export async function withContactRelationshipMutation<T>(
 			serverInstanceId:
 				process.env.RAILWAY_REPLICA_ID ?? process.env.HOSTNAME ?? process.env.RAILWAY_DEPLOYMENT_ID ?? "local",
 		});
-		return { id };
+		return { id, generation: state.generation };
 	});
 	try {
-		return await callback();
+		return await callback({ generation: reservation.generation });
 	} finally {
 		await db
 			.delete(schema.contactRelationshipMutation)

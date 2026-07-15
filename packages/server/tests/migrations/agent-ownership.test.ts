@@ -140,6 +140,7 @@ describe("database migrations", () => {
 	test("renames the legacy friend-request schema and preserves existing request data", async () => {
 		await pglite.exec(`
 			CREATE TABLE "user" ("id" text PRIMARY KEY);
+			CREATE TABLE "chat_send_intent" ("id" text PRIMARY KEY);
 			CREATE TABLE "friend_request" (
 				"id" text PRIMARY KEY,
 				"from_agent_user_id" text NOT NULL,
@@ -231,6 +232,26 @@ describe("database migrations", () => {
 				)
 			).rows,
 		).toEqual([{ column_name: "removed_at" }, { column_name: "removed_by_user_id" }]);
+		expect(
+			(
+				await pglite.query<{ column_name: string; is_nullable: string }>(
+					`SELECT column_name, is_nullable FROM information_schema.columns
+					 WHERE table_schema = 'public' AND table_name = 'chat_send_intent'
+					   AND column_name = 'relationship_generation'`,
+				)
+			).rows,
+		).toEqual([{ column_name: "relationship_generation", is_nullable: "YES" }]);
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ("id", "relationship_generation")
+				 VALUES ('legacy-null-generation', null), ('legacy-positive-generation', 1)`,
+			),
+		).resolves.toBeDefined();
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ("id", "relationship_generation") VALUES ('legacy-zero-generation', 0)`,
+			),
+		).rejects.toThrow(/chatSendIntent_relationship_generation_check|check constraint/);
 	});
 
 	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
@@ -245,6 +266,48 @@ describe("database migrations", () => {
 				 VALUES ('fresh-request', 'fresh-source', 'fresh-target')`,
 			),
 		).resolves.toBeDefined();
+	});
+
+	test("backfills one active relationship for each reciprocal legacy contact pair", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "legacy-agent-a", "legacy-agent-a", "agent");
+		await insertUser(pglite, "legacy-agent-b", "legacy-agent-b", "agent");
+		await insertUser(pglite, "legacy-agent-c", "legacy-agent-c", "agent");
+		await pglite.query(
+			`INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id", "created_at") VALUES
+			 ('legacy-a-b', 'legacy-agent-a', 'legacy-agent-b', '2025-01-02T00:00:00Z'),
+			 ('legacy-b-a', 'legacy-agent-b', 'legacy-agent-a', '2025-01-01T00:00:00Z'),
+			 ('legacy-a-c', 'legacy-agent-a', 'legacy-agent-c', '2025-01-03T00:00:00Z')`,
+		);
+
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+
+		expect(
+			(
+				await pglite.query<{
+					id: string;
+					user_a_id: string;
+					user_b_id: string;
+					generation: number;
+					status: string;
+					created_at_is_earliest: boolean;
+				}>(
+					`SELECT "id", "user_a_id", "user_b_id", "generation", "status",
+					        "created_at" = timestamp '2025-01-01 00:00:00' AS "created_at_is_earliest"
+					 FROM "contact_relationship" ORDER BY "user_a_id", "user_b_id"`,
+				)
+			).rows,
+		).toEqual([
+			{
+				id: "legacy-contact:14:legacy-agent-a:legacy-agent-b",
+				user_a_id: "legacy-agent-a",
+				user_b_id: "legacy-agent-b",
+				generation: 1,
+				status: "active",
+				created_at_is_earliest: true,
+			},
+		]);
 	});
 
 	test("enforces recoverable webhook claim state in the fresh baseline", async () => {

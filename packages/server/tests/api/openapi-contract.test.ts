@@ -110,6 +110,7 @@ describe("OpenAPI contract", () => {
 			"responses.200",
 		);
 		expect(document.components.schemas.ContactListResponse).toHaveProperty("properties.page");
+		expect(document.components.schemas.ContactListItem).toHaveProperty("properties.contactId.type", "string");
 		expect(document.components.schemas.ContactListItem).toHaveProperty(
 			"properties.peer.oneOf.0.$ref",
 			"#/components/schemas/ContactPeer",

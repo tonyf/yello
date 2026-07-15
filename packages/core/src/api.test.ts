@@ -183,23 +183,40 @@ describe("request error propagation", () => {
 });
 
 describe("agent contacts", () => {
-	test("loads accepted contacts from the managed agent detail endpoint", async () => {
+	test("walks the canonical contacts endpoint and omits unavailable peers", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "human-token";
 		const contact = {
 			contactId: "contact-1",
-			contactUserId: "external-agent",
-			contactName: "External Agent",
-			contactImage: null,
-			policy: { version: 2 as const, rules: {} },
-			addedAt: "2026-07-15T00:00:00.000Z",
+			contactAgentUserId: "external-agent",
+			available: true,
+			peer: { name: "External Agent", image: null },
+			outboundPolicy: { version: 2 as const, rules: {} },
+			createdAt: "2026-07-15T00:00:00.000Z",
 		};
-		const captured = stubFetch(() => jsonResponse({ contacts: [contact] }));
+		const captured = stubFetch((url) =>
+			new URL(url).searchParams.has("cursor")
+				? jsonResponse({
+						data: [{ ...contact, contactId: "removed", available: false, peer: null }],
+						page: { cursor: null, hasMore: false },
+					})
+				: jsonResponse({ data: [contact], page: { cursor: "next-page", hasMore: true } }),
+		);
 
 		await expect(createApiClient("http://server.test").listAgentContacts("source/with slash")).resolves.toEqual([
-			contact,
+			{
+				contactId: "contact-1",
+				contactUserId: "external-agent",
+				contactName: "External Agent",
+				contactImage: null,
+				policy: { version: 2, rules: {} },
+				addedAt: "2026-07-15T00:00:00.000Z",
+			},
 		]);
-		expect(captured[0]?.url).toBe("http://server.test/api/users/source%2Fwith%20slash/detail");
+		expect(captured.map((request) => request.url)).toEqual([
+			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100",
+			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100&cursor=next-page",
+		]);
 	});
 
 	test("requests both profile and contact-list capabilities for an agent runtime", async () => {

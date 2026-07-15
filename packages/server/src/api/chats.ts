@@ -12,6 +12,7 @@ import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/cha
 import {
 	ChatSendConflictError,
 	ChatSendRecoveringError,
+	ChatSendRelationshipGenerationError,
 	recoverExistingChatMessage,
 	sendRecoverableChatMessage,
 } from "@/lib/chat-send-outbox";
@@ -372,7 +373,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				return await withChatMutationRelationship(
 					chat,
-					async () => {
+					async (_scope, relationshipGeneration) => {
 						try {
 							const result = await sendRecoverableChatMessage({
 								chatId: chat.id,
@@ -380,6 +381,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								recipientUserId,
 								clientMessageId: id,
 								originalContentHash,
+								relationshipGeneration,
 								prepare: async () => {
 									const { storedContent, pendingReveals } = await prepareOutboundMessage({
 										chatId: chat.id,
@@ -414,6 +416,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							return successResponse(result);
 						} catch (error) {
 							if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
+							if (error instanceof ChatSendRelationshipGenerationError) {
+								return c.json({ error: error.message }, 409);
+							}
 							if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
 							await recordChatMessageRejection({
 								chat,
@@ -432,7 +437,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						}
 					},
 					"chat.message.send",
-					`chat:${chat.id}`,
+					`chat:${chat.id}:author:${senderUserId}:client:${id}`,
 				);
 			} catch (error) {
 				if (error instanceof ContactRelationshipRequiredError) {

@@ -223,6 +223,14 @@ const mockActiveChatAgentsShareOwner = vi.fn(
 			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
 );
 const mockAssertChatMutationAllowed = vi.fn(async () => "internal" as const);
+const mockWithChatMutationRelationship = vi.fn(
+	async (
+		chat: unknown,
+		callback: (scope: "internal" | "contacts", relationshipGeneration: number | null) => unknown,
+		_operation: string,
+		_operationRef: string,
+	) => callback(await mockAssertChatMutationAllowed(chat), null),
+);
 const mockResolveAgentIdentifier = vi.fn(
 	async (input: { userId?: string; handle?: string; userIdField: string; handleField: string }) => {
 		if (!input.handle) return { userId: input.userId, handle: null };
@@ -262,12 +270,8 @@ vi.mock("@/lib/chats", async (importOriginal) => {
 		...actual,
 		activeChatAgentsShareOwner: (...args: unknown[]) => mockActiveChatAgentsShareOwner(...(args as [])),
 		assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
-		withChatMutationRelationship: async (
-			chat: unknown,
-			callback: (scope: "internal" | "contacts") => unknown,
-			_operation: string,
-			_operationRef: string,
-		) => callback(await mockAssertChatMutationAllowed(chat)),
+		withChatMutationRelationship: (...args: Parameters<typeof mockWithChatMutationRelationship>) =>
+			mockWithChatMutationRelationship(...args),
 		canAccessChat: (...args: unknown[]) => mockCanAccessChat(...(args as [])),
 		getAccessibleChatParticipantIds: async (caller: { id: string; role?: string | null }) =>
 			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
@@ -312,9 +316,11 @@ vi.mock("@/lib/webhook-delivery", () => ({
 vi.mock("@/lib/chat-send-outbox", () => {
 	class ChatSendConflictError extends Error {}
 	class ChatSendRecoveringError extends Error {}
+	class ChatSendRelationshipGenerationError extends Error {}
 	return {
 		ChatSendConflictError,
 		ChatSendRecoveringError,
+		ChatSendRelationshipGenerationError,
 		recoverExistingChatMessage: (...args: unknown[]) => mockRecoverExistingChatMessage(...args),
 		sendRecoverableChatMessage: (...args: unknown[]) => mockSendRecoverableChatMessage(...args),
 	};
@@ -935,6 +941,12 @@ describe("POST /:chatId/messages", () => {
 				authorUserId: "agent-1",
 				clientMessageId: "managed-message-1",
 			}),
+		);
+		expect(mockWithChatMutationRelationship).toHaveBeenCalledWith(
+			chatRow,
+			expect.any(Function),
+			"chat.message.send",
+			"chat:chat-1:author:agent-1:client:managed-message-1",
 		);
 		expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ targetAgentUserId: "agent-2" }),

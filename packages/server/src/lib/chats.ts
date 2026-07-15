@@ -189,16 +189,21 @@ export async function assertChatMutationAllowed(chat: { userAId: string; userBId
  */
 export async function withChatMutationRelationship<T>(
 	chat: { userAId: string; userBId: string },
-	callback: (scope: "internal" | "contacts") => Promise<T>,
+	callback: (scope: "internal" | "contacts", relationshipGeneration: number | null) => Promise<T>,
 	operation: string,
 	operationRef: string,
 ) {
-	if (await usersShareOwnerScope(chat.userAId, chat.userBId)) return callback("internal");
+	if (await usersShareOwnerScope(chat.userAId, chat.userBId)) return callback("internal", null);
 	try {
-		return await withContactRelationshipMutation(chat.userAId, chat.userBId, () => callback("contacts"), {
-			operation,
-			operationRef,
-		});
+		return await withContactRelationshipMutation(
+			chat.userAId,
+			chat.userBId,
+			({ generation }) => callback("contacts", generation),
+			{
+				operation,
+				operationRef,
+			},
+		);
 	} catch (error) {
 		if (error instanceof ContactRelationshipInactiveError) throw new ContactRelationshipRequiredError();
 		throw error;

@@ -1404,12 +1404,49 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
-			const detail = await request<{ contacts: AgentContact[] }>(
-				`/api/users/${encodeURIComponent(agentUserId)}/detail`,
-				{ capabilities: ["profile:read", "contacts:list"] },
-			);
-			if (!Array.isArray(detail.contacts)) throw new Error("Invalid agent contacts response");
-			return detail.contacts;
+			type ContactPage = {
+				data: Array<{
+					contactId: string;
+					contactAgentUserId: string;
+					available: boolean;
+					peer: { name: string; image: string | null } | null;
+					createdAt: string;
+					outboundPolicy: AgentContact["policy"];
+				}>;
+				page: { cursor: string | null; hasMore: boolean };
+			};
+			const contacts: AgentContact[] = [];
+			let cursor: string | null = null;
+			do {
+				const params = new URLSearchParams({ limit: "100" });
+				if (cursor) params.set("cursor", cursor);
+				const response = await request<ContactPage>(
+					`/api/agents/${encodeURIComponent(agentUserId)}/contacts?${params.toString()}`,
+					{ capability: "contacts:list" },
+				);
+				if (!Array.isArray(response.data) || !response.page) {
+					throw new Error("Invalid agent contacts response");
+				}
+				contacts.push(
+					...response.data.flatMap((contact) =>
+						contact.available && contact.peer
+							? [
+									{
+										contactId: contact.contactId,
+										contactUserId: contact.contactAgentUserId,
+										contactName: contact.peer.name,
+										contactImage: contact.peer.image,
+										policy: contact.outboundPolicy,
+										addedAt: contact.createdAt,
+									},
+								]
+							: [],
+					),
+				);
+				cursor = response.page.hasMore ? response.page.cursor : null;
+				if (response.page.hasMore && !cursor) throw new Error("Invalid agent contacts cursor response");
+			} while (cursor);
+			return contacts;
 		},
 
 		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {

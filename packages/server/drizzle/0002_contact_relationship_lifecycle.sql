@@ -29,6 +29,8 @@ ALTER TABLE "contact_request" ADD COLUMN IF NOT EXISTS "removed_at" timestamp;
 --> statement-breakpoint
 ALTER TABLE "contact_request" ADD COLUMN IF NOT EXISTS "removed_by_user_id" text;
 --> statement-breakpoint
+ALTER TABLE IF EXISTS "chat_send_intent" ADD COLUMN IF NOT EXISTS "relationship_generation" integer;
+--> statement-breakpoint
 DO $$
 BEGIN
 	IF NOT EXISTS (
@@ -51,8 +53,59 @@ BEGIN
 	END IF;
 END $$;
 --> statement-breakpoint
+DO $$
+BEGIN
+	IF to_regclass('public.chat_send_intent') IS NOT NULL AND NOT EXISTS (
+		SELECT 1
+		FROM pg_constraint
+		WHERE conname = 'chatSendIntent_relationship_generation_check'
+			AND conrelid = to_regclass('public.chat_send_intent')
+	) THEN
+		ALTER TABLE "chat_send_intent" ADD CONSTRAINT "chatSendIntent_relationship_generation_check"
+			CHECK ("relationship_generation" is null or "relationship_generation" > 0);
+	END IF;
+END $$;
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "contactRelationship_user_pair_uidx"
 	ON "contact_relationship" USING btree ("user_a_id", "user_b_id");
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF to_regclass('public.agent_contact') IS NOT NULL THEN
+		INSERT INTO "contact_relationship" (
+			"id",
+			"user_a_id",
+			"user_b_id",
+			"generation",
+			"status",
+			"created_at",
+			"updated_at"
+		)
+		SELECT
+			'legacy-contact:' || length(pair."user_a_id") || ':' || pair."user_a_id" || ':' || pair."user_b_id",
+			pair."user_a_id",
+			pair."user_b_id",
+			1,
+			'active',
+			pair."created_at",
+			now()
+		FROM (
+			SELECT
+				least(outbound."agent_user_id", outbound."contact_user_id") AS "user_a_id",
+				greatest(outbound."agent_user_id", outbound."contact_user_id") AS "user_b_id",
+				min(outbound."created_at") AS "created_at"
+			FROM "agent_contact" outbound
+			INNER JOIN "agent_contact" reciprocal
+				ON reciprocal."agent_user_id" = outbound."contact_user_id"
+				AND reciprocal."contact_user_id" = outbound."agent_user_id"
+			WHERE outbound."agent_user_id" <> outbound."contact_user_id"
+			GROUP BY
+				least(outbound."agent_user_id", outbound."contact_user_id"),
+				greatest(outbound."agent_user_id", outbound."contact_user_id")
+		) pair
+		ON CONFLICT DO NOTHING;
+	END IF;
+END $$;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "contactRelationshipMutation_relationship_idx"
 	ON "contact_relationship_mutation" USING btree ("relationship_id");

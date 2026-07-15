@@ -122,6 +122,11 @@ accepts a byte-identical canonical record as the recovered append. A different r
 that position, so the server compare-and-set advances the durable expected sequence and retries conditionally; it never
 blindly appends after ambiguity. Webhook enqueue and completion are then replayed idempotently.
 
+Cross-owner prepared intents also store the contact relationship generation. A stale prepared key cannot resume after
+recontact; callers receive `409` and must use a new key so current policy is applied. After removal, recovery never writes
+to S2: an appended intent may finish from durable metadata, while a prepared intent is promoted only when a read-only
+lookup finds its byte-identical record at the reserved sequence. Otherwise the request remains blocked.
+
 ## Rate limits
 
 Fixed-window per user (falls back to client IP), Redis-backed, per-instance memory without

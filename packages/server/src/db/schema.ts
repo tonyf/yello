@@ -544,6 +544,7 @@ export const chatSendIntent = pgTable(
 		messagePayload: text("message_payload").notNull(),
 		status: text("status").$type<"prepared" | "appended" | "completed">().default("prepared").notNull(),
 		expectedS2SeqNum: integer("expected_s2_seq_num").notNull(),
+		relationshipGeneration: integer("relationship_generation"),
 		appendStartSeqNum: integer("append_start_seq_num"),
 		appendStartTimestamp: timestamp("append_start_timestamp"),
 		appendEndSeqNum: integer("append_end_seq_num"),
@@ -561,6 +562,10 @@ export const chatSendIntent = pgTable(
 		uniqueIndex("chatSendIntent_chat_author_client_uidx").on(table.chatId, table.authorUserId, table.clientMessageId),
 		index("chatSendIntent_status_idx").on(table.status),
 		check("chatSendIntent_status_check", sql`${table.status} in ('prepared', 'appended', 'completed')`),
+		check(
+			"chatSendIntent_relationship_generation_check",
+			sql`${table.relationshipGeneration} is null or ${table.relationshipGeneration} > 0`,
+		),
 		check(
 			"chatSendIntent_append_state_check",
 			sql`(${table.status} = 'prepared' and ${table.appendStartSeqNum} is null and ${table.appendStartTimestamp} is null and ${table.appendEndSeqNum} is null and ${table.appendEndTimestamp} is null and ${table.appendTailSeqNum} is null and ${table.appendTailTimestamp} is null) or (${table.status} in ('appended', 'completed') and ${table.appendStartSeqNum} is not null and ${table.appendStartTimestamp} is not null and ${table.appendEndSeqNum} is not null and ${table.appendEndTimestamp} is not null and ${table.appendTailSeqNum} is not null and ${table.appendTailTimestamp} is not null)`,

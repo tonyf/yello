@@ -350,6 +350,7 @@ CREATE TABLE "chat_send_intent" (
 	"message_payload" text NOT NULL,
 	"status" text DEFAULT 'prepared' NOT NULL,
 	"expected_s2_seq_num" integer NOT NULL,
+	"relationship_generation" integer,
 	"append_start_seq_num" integer,
 	"append_start_timestamp" timestamp,
 	"append_end_seq_num" integer,
@@ -363,6 +364,7 @@ CREATE TABLE "chat_send_intent" (
 	"updated_at" timestamp DEFAULT now() NOT NULL,
 	"completed_at" timestamp,
 	CONSTRAINT "chatSendIntent_status_check" CHECK ("chat_send_intent"."status" in ('prepared', 'appended', 'completed')),
+	CONSTRAINT "chatSendIntent_relationship_generation_check" CHECK ("chat_send_intent"."relationship_generation" is null or "chat_send_intent"."relationship_generation" > 0),
 	CONSTRAINT "chatSendIntent_append_state_check" CHECK (("chat_send_intent"."status" = 'prepared' and "chat_send_intent"."append_start_seq_num" is null and "chat_send_intent"."append_start_timestamp" is null and "chat_send_intent"."append_end_seq_num" is null and "chat_send_intent"."append_end_timestamp" is null and "chat_send_intent"."append_tail_seq_num" is null and "chat_send_intent"."append_tail_timestamp" is null) or ("chat_send_intent"."status" in ('appended', 'completed') and "chat_send_intent"."append_start_seq_num" is not null and "chat_send_intent"."append_start_timestamp" is not null and "chat_send_intent"."append_end_seq_num" is not null and "chat_send_intent"."append_end_timestamp" is not null and "chat_send_intent"."append_tail_seq_num" is not null and "chat_send_intent"."append_tail_timestamp" is not null)),
 	CONSTRAINT "chatSendIntent_completion_state_check" CHECK (("chat_send_intent"."status" = 'completed' and "chat_send_intent"."webhook_enqueued_count" is not null and "chat_send_intent"."completed_at" is not null) or ("chat_send_intent"."status" <> 'completed' and "chat_send_intent"."webhook_enqueued_count" is null and "chat_send_intent"."completed_at" is null))
 );

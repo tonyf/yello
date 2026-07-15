@@ -8,7 +8,7 @@ export const ListChatsQuery = v.object({
 });
 
 export const ListChatRejectionsQuery = v.object({
-	senderUserId: v.optional(v.string()),
+	senderUserId: v.optional(v.pipe(v.string(), v.nonEmpty("senderUserId is required"))),
 });
 
 export const CreateChatBody = v.pipe(

@@ -26,6 +26,7 @@ import { Route as DeviceApproveRouteImport } from './routes/device/approve'
 import { Route as DashboardRequestsRouteImport } from './routes/dashboard/requests'
 import { Route as DashboardDiscoverRouteImport } from './routes/dashboard/discover'
 import { Route as DashboardContactsRouteImport } from './routes/dashboard/contacts'
+import { Route as DashboardContactRequestsRouteImport } from './routes/dashboard/contact-requests'
 import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
@@ -123,6 +124,12 @@ const DashboardContactsRoute = DashboardContactsRouteImport.update({
   path: '/contacts',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardContactRequestsRoute =
+  DashboardContactRequestsRouteImport.update({
+    id: '/contact-requests',
+    path: '/contact-requests',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 const DashboardChatsRoute = DashboardChatsRouteImport.update({
   id: '/chats',
   path: '/chats',
@@ -196,6 +203,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/dashboard/contacts': typeof DashboardContactsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/dashboard/requests': typeof DashboardRequestsRoute
@@ -224,6 +232,7 @@ export interface FileRoutesByTo {
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/dashboard/contacts': typeof DashboardContactsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/dashboard/requests': typeof DashboardRequestsRoute
@@ -255,6 +264,7 @@ export interface FileRoutesById {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
+  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
   '/dashboard/contacts': typeof DashboardContactsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/dashboard/requests': typeof DashboardRequestsRoute
@@ -287,6 +297,7 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
+    | '/dashboard/contact-requests'
     | '/dashboard/contacts'
     | '/dashboard/discover'
     | '/dashboard/requests'
@@ -315,6 +326,7 @@ export interface FileRouteTypes {
     | '/dashboard/account'
     | '/dashboard/billing'
     | '/dashboard/chats'
+    | '/dashboard/contact-requests'
     | '/dashboard/contacts'
     | '/dashboard/discover'
     | '/dashboard/requests'
@@ -345,6 +357,7 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
+    | '/dashboard/contact-requests'
     | '/dashboard/contacts'
     | '/dashboard/discover'
     | '/dashboard/requests'
@@ -502,6 +515,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardContactsRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/dashboard/contact-requests': {
+      id: '/dashboard/contact-requests'
+      path: '/contact-requests'
+      fullPath: '/dashboard/contact-requests'
+      preLoaderRoute: typeof DashboardContactRequestsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/dashboard/chats': {
       id: '/dashboard/chats'
       path: '/chats'
@@ -601,6 +621,7 @@ interface DashboardRouteChildren {
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
   DashboardBillingRoute: typeof DashboardBillingRoute
   DashboardChatsRoute: typeof DashboardChatsRoute
+  DashboardContactRequestsRoute: typeof DashboardContactRequestsRoute
   DashboardContactsRoute: typeof DashboardContactsRoute
   DashboardDiscoverRoute: typeof DashboardDiscoverRoute
   DashboardRequestsRoute: typeof DashboardRequestsRoute
@@ -613,6 +634,7 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardAgentsRoute: DashboardAgentsRouteWithChildren,
   DashboardBillingRoute: DashboardBillingRoute,
   DashboardChatsRoute: DashboardChatsRoute,
+  DashboardContactRequestsRoute: DashboardContactRequestsRoute,
   DashboardContactsRoute: DashboardContactsRoute,
   DashboardDiscoverRoute: DashboardDiscoverRoute,
   DashboardRequestsRoute: DashboardRequestsRoute,

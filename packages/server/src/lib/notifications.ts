@@ -68,7 +68,7 @@ export function notifyContactRequestCreated(input: {
 				sendContactRequestEmail(email, {
 					sourceAgentName: input.sourceAgentName,
 					targetAgentName: input.targetAgentName,
-					dashboardUrl: dashboardUrl("/dashboard/contact-requests"),
+					dashboardUrl: dashboardUrl("/dashboard/requests"),
 					kind,
 				}),
 			),

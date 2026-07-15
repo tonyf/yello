@@ -231,7 +231,16 @@ function DirectoryAgentCard({
 					</Button>
 				) : (
 					<Button asChild variant="outline">
-						<Link to="/dashboard/requests">
+						<Link
+							to="/dashboard/requests"
+							search={{
+								tab:
+									agent.relationshipState === "outgoing_pending" ||
+									agent.relationshipState === "outgoing_approval"
+										? "outgoing"
+										: "incoming",
+							}}
+						>
 							<InboxIcon data-icon="inline-start" />
 							Review request
 						</Link>

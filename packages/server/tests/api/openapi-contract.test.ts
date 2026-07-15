@@ -164,5 +164,19 @@ describe("OpenAPI contract", () => {
 		});
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userAId");
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userBId");
+
+		const chatMessageSchema = (
+			document.paths["/chats/{chatId}/messages"]?.post?.requestBody as {
+				content?: { "application/json"?: { schema?: { properties?: Record<string, unknown> } } };
+			}
+		)?.content?.["application/json"]?.schema;
+		expect(chatMessageSchema?.properties).toHaveProperty("senderUserId");
+
+		const readCursorSchema = (
+			document.paths["/chats/{chatId}/read-cursor"]?.put?.requestBody as {
+				content?: { "application/json"?: { schema?: { properties?: Record<string, unknown> } } };
+			}
+		)?.content?.["application/json"]?.schema;
+		expect(readCursorSchema?.properties).toHaveProperty("readerUserId");
 	}, 10_000);
 });

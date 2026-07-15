@@ -878,6 +878,7 @@ export function useUpdateChatReadCursor(chatId: string | undefined) {
 			}
 			return res.json() as Promise<{ chatId: string; userId: string; lastReadSeqNum: number }>;
 		},
+		retry: 2,
 		onSuccess: () => {
 			if (chatId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chatId) });

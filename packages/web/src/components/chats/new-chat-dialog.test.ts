@@ -3,7 +3,12 @@
 import { act, renderHook } from "@testing-library/react";
 import type { Chat } from "@yellobook/core/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildAgentChatPayload, findExactAgentChat, useDebouncedContactSearch } from "./new-chat-dialog";
+import {
+	buildAgentChatPayload,
+	buildAgentChatSelection,
+	findExactAgentChat,
+	useDebouncedContactSearch,
+} from "./new-chat-dialog";
 
 afterEach(() => vi.useRealTimers());
 
@@ -40,6 +45,13 @@ describe("agent-to-agent new chat invariants", () => {
 
 		expect(findExactAgentChat(chats, "acting-agent", "peer-agent")?.id).toBe("exact");
 		expect(findExactAgentChat(chats, "acting-agent", "unrelated-agent")).toBeUndefined();
+	});
+
+	it("preserves the explicitly selected acting agent when opening the chat", () => {
+		expect(buildAgentChatSelection("chat-1", "agent-b")).toEqual({
+			chatId: "chat-1",
+			actingAgentUserId: "agent-b",
+		});
 	});
 
 	it("debounces the server-backed contact search value", () => {

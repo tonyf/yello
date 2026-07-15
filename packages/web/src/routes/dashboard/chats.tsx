@@ -92,6 +92,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
+import { createChatReadCursorProgress } from "@/lib/chat-read-cursor";
 import { useOwnerScopeAgents } from "@/lib/discovery-queries";
 import { chatPiiGuards } from "@/lib/pii-guard";
 import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapshots } from "@/lib/presence";
@@ -173,6 +174,7 @@ function ChatsPage() {
 		previousViewerIdRef.current = currentUserId;
 		hasAutoSelectedRef.current = false;
 		setSelectedChatId(null);
+		setSenderSelectionByChatId({});
 		setChatToDelete(null);
 		setSearch("");
 	}, [currentUserId]);
@@ -218,7 +220,7 @@ function ChatsPage() {
 								viewerId={currentUserId}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
-								onChatCreated={({ chatId, actingAgentUserId }) => {
+								onChatOpened={({ chatId, actingAgentUserId }) => {
 									setSenderSelectionByChatId((current) => ({
 										...current,
 										[chatId]: { userId: actingAgentUserId, locked: true },
@@ -880,18 +882,24 @@ function ChatReadCursor({
 	readerUserId: string | null;
 }) {
 	const { end: canScrollToEnd } = useMessageScrollerScrollable();
-	const lastVisibleSeqNumRef = useRef<{ readerUserId: string; seqNum: number } | null>(null);
-	const updateReadCursor = useUpdateChatReadCursor(chatId);
+	const progressRef = useRef(createChatReadCursorProgress());
+	const { mutate: updateReadCursor } = useUpdateChatReadCursor(chatId);
 
 	useEffect(() => {
 		if (canScrollToEnd || !canWrite || latestValidSeqNum === null || !readerUserId) return;
-		if (
-			lastVisibleSeqNumRef.current?.readerUserId === readerUserId &&
-			lastVisibleSeqNumRef.current.seqNum >= latestValidSeqNum
-		)
-			return;
-		lastVisibleSeqNumRef.current = { readerUserId, seqNum: latestValidSeqNum };
-		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum, readerUserId });
+		if (!progressRef.current.begin(readerUserId, latestValidSeqNum)) return;
+		const requestedSeqNum = latestValidSeqNum;
+		updateReadCursor(
+			{ lastReadSeqNum: requestedSeqNum, readerUserId },
+			{
+				onSuccess: (cursor) => {
+					progressRef.current.succeed(readerUserId, requestedSeqNum, cursor.lastReadSeqNum);
+				},
+				onError: () => {
+					progressRef.current.fail(readerUserId, requestedSeqNum);
+				},
+			},
+		);
 	}, [canScrollToEnd, canWrite, latestValidSeqNum, readerUserId, updateReadCursor]);
 
 	return null;

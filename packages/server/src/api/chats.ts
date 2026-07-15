@@ -714,14 +714,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				requestedReaderUserId !== caller.id &&
 				(agentSession || caller.role === "agent")
 			) {
-				return c.json({ error: "Agent callers can only update their own read cursor" }, 403);
+				return c.json({ error: "Agent callers can only update read cursors as themselves" }, 403);
 			}
 			const readerUserId = requestedReaderUserId ?? caller.id;
 			if (!isChatParticipant(chat, readerUserId)) {
 				return c.json({ error: "Only chat participants can update read cursors" }, 403);
 			}
 			if (readerUserId !== caller.id && !(await canManageAgent(caller.id, readerUserId))) {
-				return c.json({ error: "You can only update read cursors for agents you manage" }, 403);
+				return c.json({ error: "You can only update read cursors as agents you manage" }, 403);
 			}
 
 			const id = crypto.randomUUID();

@@ -36,6 +36,8 @@ import {
 
 export const Route = createFileRoute("/dashboard/requests")({
 	component: ContactRequestsPage,
+	validateSearch: (search: Record<string, unknown>): { tab?: "incoming" | "outgoing" } =>
+		search.tab === "incoming" || search.tab === "outgoing" ? { tab: search.tab } : {},
 });
 
 const PII_CATEGORY_OPTIONS: Array<{ value: PiiCategory; label: string }> = [
@@ -68,6 +70,8 @@ function modesFromRedactionCategories(categories: readonly PiiCategory[]): Recor
 function ContactRequestsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id;
+	const { tab = "incoming" } = Route.useSearch();
+	const navigate = Route.useNavigate();
 	const [showPast, setShowPast] = useState(false);
 
 	const incomingQuery = useContactRequests("incoming", undefined, viewerId);
@@ -118,7 +122,12 @@ function ContactRequestsPage() {
 				</p>
 			</div>
 
-			<Tabs defaultValue="incoming">
+			<Tabs
+				value={tab}
+				onValueChange={(value) =>
+					void navigate({ search: { tab: value === "outgoing" ? "outgoing" : "incoming" }, replace: true })
+				}
+			>
 				<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 					<TabsList>
 						<TabsTrigger value="incoming" className="gap-1.5">

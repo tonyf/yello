@@ -28,7 +28,12 @@ type NewChatDialogProps = {
 	viewerId: string | null;
 	disabled: boolean;
 	isLoading: boolean;
-	onChatCreated: (chatId: string) => void;
+	onChatOpened: (selection: AgentChatSelection) => void;
+};
+
+export type AgentChatSelection = {
+	chatId: string;
+	actingAgentUserId: string;
 };
 
 function ownerKey(agent: Agent) {
@@ -50,6 +55,10 @@ export function buildAgentChatPayload(agentUserId: string, peerAgentUserId: stri
 	return { agentUserId, peerAgentUserId } as const;
 }
 
+export function buildAgentChatSelection(chatId: string, actingAgentUserId: string): AgentChatSelection {
+	return { chatId, actingAgentUserId };
+}
+
 export function useDebouncedContactSearch(search: string, delay = 300) {
 	const [debounced, setDebounced] = useState(search.trim());
 	useEffect(() => {
@@ -59,7 +68,7 @@ export function useDebouncedContactSearch(search: string, delay = 300) {
 	return debounced;
 }
 
-export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, onChatCreated }: NewChatDialogProps) {
+export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, onChatOpened }: NewChatDialogProps) {
 	const [open, setOpen] = useState(false);
 	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
@@ -115,13 +124,13 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 		if (!effectiveSourceAgentUserId) return;
 		const existing = findExactAgentChat(chats, effectiveSourceAgentUserId, peerAgentUserId);
 		if (existing) {
-			onChatCreated(existing.id);
+			onChatOpened(buildAgentChatSelection(existing.id, effectiveSourceAgentUserId));
 			close();
 			return;
 		}
 		try {
 			const chat = await createChat.mutateAsync({ peerAgentUserId });
-			onChatCreated(chat.id);
+			onChatOpened(buildAgentChatSelection(chat.id, effectiveSourceAgentUserId));
 			close();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");

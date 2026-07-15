@@ -603,9 +603,14 @@ export function useCreateAgent() {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			invalidateOwnedAgentInventories(qc);
 		},
 	});
+}
+
+function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) {
+	void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+	void qc.invalidateQueries({ queryKey: ["discovery", "owner-agents"] });
 }
 
 export function useUpdateAgent() {
@@ -636,7 +641,7 @@ export function useUpdateAgent() {
 			}
 		},
 		onSuccess: (_data, variables) => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			invalidateOwnedAgentInventories(qc);
 			qc.invalidateQueries({
 				queryKey: queryKeys.agents.detail(variables.userId),
 			});
@@ -659,7 +664,7 @@ export function useRemoveAgent() {
 			return userId;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+			invalidateOwnedAgentInventories(qc);
 		},
 	});
 }
@@ -1151,6 +1156,7 @@ function invalidateContactRequests(qc: ReturnType<typeof useQueryClient>) {
 	void qc.invalidateQueries({ queryKey: ["discovery", "directory"] });
 	void qc.invalidateQueries({ queryKey: ["discovery", "contacts"] });
 	void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
+	void qc.invalidateQueries({ queryKey: ["chats", "detail"] });
 }
 
 export function useAcceptContactRequest() {

@@ -3,19 +3,33 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+	useAcceptContactRequest,
 	useAgentProfile,
 	useAgents,
 	useChatDetail,
 	useChatS2Access,
 	useChats,
+	useCreateAgent,
 	useMeScopes,
 	useOrganizationDetails,
+	useRejectContactRequest,
+	useRemoveAgent,
 	useSendChatMessage,
+	useUpdateAgent,
 	useUpdateChatReadCursor,
 } from "@/lib/queries";
 
 const authMocks = vi.hoisted(() => ({
 	getFullOrganization: vi.fn(),
+}));
+
+const apiMocks = vi.hoisted(() => ({
+	acceptContactRequest: vi.fn(),
+	rejectContactRequest: vi.fn(),
+}));
+
+vi.mock("@/lib/api-client", () => ({
+	browserApi: apiMocks,
 }));
 
 vi.mock("@/lib/auth-client", () => ({
@@ -32,6 +46,12 @@ function wrapper({ children }: { children: ReactNode }) {
 	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
+function wrapperFor(queryClient: QueryClient) {
+	return function QueryWrapper({ children }: { children: ReactNode }) {
+		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+	};
+}
+
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -46,6 +66,8 @@ function page(data: unknown[] = []) {
 afterEach(() => {
 	fetchMock.mockReset();
 	authMocks.getFullOrganization.mockReset();
+	apiMocks.acceptContactRequest.mockReset();
+	apiMocks.rejectContactRequest.mockReset();
 });
 
 describe("authenticated list queries", () => {
@@ -302,5 +324,59 @@ describe("authenticated list queries", () => {
 		const { result } = renderHook(() => useHook().error, { wrapper });
 
 		await waitFor(() => expect(result.current).toEqual(new Error(message)));
+	});
+});
+
+describe("mutation cache invalidation", () => {
+	test("contact relationship decisions invalidate every cached chat detail", async () => {
+		apiMocks.acceptContactRequest.mockResolvedValue({ id: "request-1", status: "accepted" });
+		apiMocks.rejectContactRequest.mockResolvedValue({ id: "request-2", status: "rejected" });
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(
+			() => ({
+				accept: useAcceptContactRequest(),
+				reject: useRejectContactRequest(),
+			}),
+			{ wrapper: wrapperFor(queryClient) },
+		);
+
+		await result.current.accept.mutateAsync({ requestId: "request-1" });
+		await result.current.reject.mutateAsync("request-2");
+
+		expect(
+			invalidateQueries.mock.calls.filter(([filters]) => {
+				const queryKey = filters?.queryKey;
+				return Array.isArray(queryKey) && queryKey[0] === "chats" && queryKey[1] === "detail";
+			}),
+		).toHaveLength(2);
+	});
+
+	test("agent create, update, and removal invalidate owner-agent selector inventories", async () => {
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1" }, 201))
+			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1" }))
+			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1", deleted: true }));
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(
+			() => ({
+				create: useCreateAgent(),
+				update: useUpdateAgent(),
+				remove: useRemoveAgent(),
+			}),
+			{ wrapper: wrapperFor(queryClient) },
+		);
+
+		await result.current.create.mutateAsync({ agentName: "Helper", owner: { type: "user" } });
+		await result.current.update.mutateAsync({ userId: "agent-1", patch: { name: "Updated Helper" } });
+		await result.current.remove.mutateAsync("agent-1");
+
+		expect(
+			invalidateQueries.mock.calls.filter(([filters]) => {
+				const queryKey = filters?.queryKey;
+				return Array.isArray(queryKey) && queryKey[0] === "discovery" && queryKey[1] === "owner-agents";
+			}),
+		).toHaveLength(3);
 	});
 });

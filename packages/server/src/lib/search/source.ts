@@ -125,7 +125,11 @@ export async function resolveDirectorySource(agentUserId: string): Promise<Direc
 
 function targetOwnerCondition(ownerUser: typeof schema.user) {
 	return or(
-		and(eq(schema.agentOwnership.ownerType, "user"), activeHumanOwnerCondition(ownerUser)),
+		and(
+			eq(schema.agentOwnership.ownerType, "user"),
+			activeHumanOwnerCondition(ownerUser),
+			isNotNull(ownerUser.username),
+		),
 		and(eq(schema.agentOwnership.ownerType, "organization"), isNotNull(schema.organization.id)),
 	);
 }
@@ -265,8 +269,11 @@ function counterpartId(sourceAgentUserId: string, pair: { agentUserId: string; c
 }
 
 export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgentUserId: string) {
-	if (rows.length === 0) return [];
-	const targetIds = rows.map((row) => row.userId);
+	const handleableRows = rows.filter(
+		(row): row is DirectoryAgentDbRow & { ownerHandle: string } => row.ownerHandle !== null,
+	);
+	if (handleableRows.length === 0) return [];
+	const targetIds = handleableRows.map((row) => row.userId);
 	const pairFilter = (left: typeof schema.agentContact.agentUserId, right: typeof schema.agentContact.contactUserId) =>
 		or(
 			and(eq(left, sourceAgentUserId), inArray(right, targetIds)),
@@ -316,7 +323,7 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 		}
 	}
 
-	return rows.map((row): DirectoryAgent => {
+	return handleableRows.map((row): DirectoryAgent => {
 		const handle = formatAgentHandle(row.ownerHandle, row.username);
 		if (!handle) throw new Error(`Directory row ${row.userId} has no fully qualified handle`);
 		const owner =

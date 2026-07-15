@@ -56,7 +56,7 @@ export type DirectoryAgentDbRow = {
 	ownerUserId: string | null;
 	ownerOrgId: string | null;
 	ownerName: string;
-	ownerHandle: string;
+	ownerHandle: string | null;
 	ownerImage: string | null;
 };
 

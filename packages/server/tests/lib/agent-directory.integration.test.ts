@@ -11,7 +11,7 @@ vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 const { db } = await testDbPromise;
 const schema = await import("@/db/schema");
 const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@/lib/search");
-const { hydrateDirectoryRows } = await import("@/lib/search/source");
+const { hydrateDirectoryRows, toDirectoryAgents } = await import("@/lib/search/source");
 const { makeAgent, makeContactEdge, makeFriendRequest, makeMember, makeOrg, makePersonalAgent, makeUser } =
 	await import("../helpers/test-db");
 
@@ -298,6 +298,31 @@ describe("agent directory Postgres authorization boundary", () => {
 		expect(ids.has(fixture.publicTarget.user.id)).toBe(true);
 		expect(ids.has(fixture.grantedTarget.user.id)).toBe(false);
 		expect(result.data.filter((agent) => agent.userId === fixture.publicTarget.user.id)).toHaveLength(1);
+	});
+
+	test("omits personal agents whose human owner has no directory handle", async () => {
+		const result = await toDirectoryAgents(
+			[
+				{
+					userId: "dir93-handleless-owner-target",
+					name: "Handleless Owner Target",
+					username: "dir93-handleless-owner-target",
+					description: null,
+					image: null,
+					isPublic: true,
+					createdAt: new Date(),
+					ownerType: "user",
+					ownerUserId: "dir93-handleless-owner",
+					ownerOrgId: null,
+					ownerName: "Handleless Owner",
+					ownerHandle: null,
+					ownerImage: null,
+				},
+			],
+			fixture.source.user.id,
+		);
+
+		expect(result).toEqual([]);
 	});
 
 	test("reauthorizes stale provider ids in Postgres before returning them", async () => {

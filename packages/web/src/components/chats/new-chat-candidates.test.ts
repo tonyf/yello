@@ -9,6 +9,7 @@ function agent(userId: string, ownerId: string): Agent {
 		name: userId,
 		createdAt: "2026-07-15T00:00:00.000Z",
 		username: userId,
+		handle: `${ownerId}/${userId}`,
 		ownerHandle: ownerId,
 		owner: { type: "organization", organizationId: ownerId, name: ownerId, slug: ownerId, logo: null },
 		agentAuthId: `auth-${userId}`,

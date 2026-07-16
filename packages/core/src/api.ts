@@ -7,19 +7,51 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
+import { ApiError, createSharedApiClient } from "./client";
 import {
-	type CreateChatRequest,
+	type CreateContactRequest,
 	DEFAULT_AGENT_CAPABILITIES,
 	type PaginatedResponse,
+	type ContactPolicy as SharedContactPolicy,
 	type ContactRequest as SharedContactRequest,
 	type ContactRequestAgent as SharedContactRequestAgent,
 	type ContactRequestDirection as SharedContactRequestDirection,
 	type ContactRequestStatus as SharedContactRequestStatus,
+	type CreatedContactRequest as SharedCreatedContactRequest,
+	type ListContactRequestsOptions as SharedListContactRequestsOptions,
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
 
-export type { CreateChatRequest, PaginatedResponse, YelloAgentCapability } from "./contracts";
+export { ApiError } from "./client";
+export type {
+	AcceptContactRequestResult,
+	AgentIdentity,
+	AgentOwnerSummary,
+	ApproveContactRequestSendResult,
+	AvailableContactPeer,
+	Contact,
+	ContactPolicyInput,
+	ContactPolicyRules,
+	ContactRequestListResponse,
+	ContactRequestPolicyUpdate,
+	ContactRequestScope,
+	CreateChatRequest,
+	CreateContactRequest,
+	CursorPage,
+	DenyContactRequestSendResult,
+	DirectoryAgentResult,
+	DirectoryRelationshipState,
+	ListContactsOptions,
+	ListDirectoryAgentsOptions,
+	OwnerScopeAgent,
+	PaginatedResponse,
+	RejectContactRequestResult,
+	RemoveContactOptions,
+	RemoveContactResult,
+	WithdrawContactRequestResult,
+	YelloAgentCapability,
+} from "./contracts";
 export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
@@ -126,7 +158,7 @@ export type AgentOwner =
 			name: string;
 			username: string | null;
 			image: string | null;
-			handle?: string;
+			handle?: string | null;
 	  }
 	| {
 			type: "organization";
@@ -134,7 +166,7 @@ export type AgentOwner =
 			name: string;
 			slug: string;
 			logo: string | null;
-			handle?: string;
+			handle?: string | null;
 	  };
 
 export function formatAgentHandle(
@@ -179,7 +211,7 @@ export type Agent = {
 	agentAuthId: string | null;
 	description: string | null;
 	username: string | null;
-	owner: (AgentOwner & { handle?: string }) | null;
+	owner: (AgentOwner & { handle?: string | null }) | null;
 	ownerHandle: string | null;
 	handle: string | null;
 	isPublic: boolean | null;
@@ -199,61 +231,7 @@ export type PublicAgentSearchResult = {
 	isPublic: boolean | null;
 };
 
-export type AgentSearchPagination =
-	| {
-			page: number;
-			pageSize: number;
-			total: number;
-			totalPages: number;
-	  }
-	| {
-			mode: "cursor";
-			pageSize: number;
-			hasMore: boolean;
-			cursor: string | null;
-	  };
-
-export type AgentSearchResponse = {
-	data: PublicAgentSearchResult[];
-	pagination: AgentSearchPagination;
-};
-
-export type SearchAgentsOptions = {
-	q?: string;
-	page?: number;
-	pageSize?: number;
-	sourceAgentUserId?: string;
-	cursor?: string;
-};
-
-type DirectoryCompatResponse = {
-	data: Array<{
-		userId: string;
-		name: string;
-		username: string | null;
-		description: string | null;
-		image: string | null;
-		owner: { handle: string };
-		visibility: "public" | "organization_grant";
-	}>;
-	cursor: string | null;
-	hasMore: boolean;
-};
-
-export type ContactPolicy = {
-	version: 2;
-	rules?: {
-		communication?: {
-			pii?: {
-				modes: PiiModes;
-			};
-			instructions?: {
-				mode: "review";
-				text: string;
-			};
-		};
-	};
-};
+export type ContactPolicy = SharedContactPolicy;
 
 export type AgentContact = {
 	contactId: string;
@@ -269,29 +247,11 @@ export type ContactRequestDirection = SharedContactRequestDirection;
 export type ContactRequestAgent = SharedContactRequestAgent;
 export type ContactRequest = SharedContactRequest;
 
-export type CreateContactRequestOptions = {
-	sourceAgentUserId?: string;
-	targetAgentUserId?: string;
-	targetAgentHandle?: string;
-	reason?: string;
-	policy?: ContactPolicy;
-};
+export type CreateContactRequestOptions = CreateContactRequest;
 
-export type ListContactRequestsOptions = {
-	agentUserId?: string;
-	direction?: ContactRequestDirection;
-};
+export type ListContactRequestsOptions = SharedListContactRequestsOptions;
 
-export type CreatedContactRequest = {
-	id: string;
-	sourceAgentUserId: string;
-	targetAgentUserId: string;
-	reason: string | null;
-	policy: ContactPolicy;
-	status: ContactRequestStatus;
-	createdAt: string;
-	sendApprovedAt: string | null;
-};
+export type CreatedContactRequest = SharedCreatedContactRequest;
 
 export type Profile =
 	| {
@@ -888,17 +848,6 @@ function unwrapData<T>(result: T | { data?: T }): T {
 	return result as T;
 }
 
-/** Error thrown by the API client for non-2xx responses, carrying the HTTP status
- *  so callers can branch on it (e.g. 402 for plan limits). */
-export class ApiError extends Error {
-	readonly status: number;
-	constructor(message: string, status: number) {
-		super(message);
-		this.name = "ApiError";
-		this.status = status;
-	}
-}
-
 function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 	let eventName = "";
 	const dataLines: string[] = [];
@@ -1014,6 +963,23 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		}
 	}
 
+	const sharedApi = createSharedApiClient({
+		request,
+		resolveRuntimeAgentUserId: async () => {
+			const linkedAgentUserId = agentConnection?.linkedYelloAgentUserId;
+			if (linkedAgentUserId) return linkedAgentUserId;
+			if (authSource === "env" && accessToken) {
+				const current = await request<Session["user"]>("/api/users/me", { capability: "profile:read" });
+				if (current.role === "agent") return current.id;
+				throw new Error("The configured API key does not authenticate an agent identity");
+			}
+			if (clientOptions.auth !== "agent") return null;
+			throw new Error(
+				"The agent runtime is not linked to a Yello agent user; refresh runtime approval or pass agentUserId",
+			);
+		},
+	});
+
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
 		if (!agentConnection) return null;
 		let current: CurrentAgentRuntimeResponse | null = null;
@@ -1043,6 +1009,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 	let savedUserToken: string | null = null;
 
 	return {
+		...sharedApi,
 		get hasStoredToken(): boolean {
 			return !!accessToken;
 		},
@@ -1402,12 +1369,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrapData(result);
 		},
 
-		async listOwnerScopeAgents(): Promise<Agent[]> {
-			return requestAllPages<Agent>("/api/agents", {
-				capability: "contacts:list",
-			});
-		},
-
 		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
 			type ContactPage = {
 				data: Array<{
@@ -1453,106 +1414,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			} while (cursor);
 			return contacts;
 		},
-
-		async searchAgents(options: SearchAgentsOptions = {}): Promise<AgentSearchResponse> {
-			if (Object.hasOwn(options, "excludeUserIds")) {
-				throw new Error(
-					"searchAgents no longer accepts excludeUserIds; continue pagination with the opaque cursor returned by the previous response",
-				);
-			}
-			if (options.page && options.page > 1) {
-				throw new Error(
-					"Agent directory pagination now uses opaque cursors; update this client before requesting page > 1",
-				);
-			}
-			const params = new URLSearchParams();
-			if (options.q?.trim()) params.set("q", options.q.trim());
-			if (options.pageSize !== undefined) params.set("limit", String(options.pageSize));
-			if (options.sourceAgentUserId) params.set("sourceAgentUserId", options.sourceAgentUserId);
-			if (options.cursor) params.set("cursor", options.cursor);
-			const query = params.toString();
-			const result = await request<DirectoryCompatResponse>(`/api/directory/agents${query ? `?${query}` : ""}`, {
-				capability: "contacts:list",
-			});
-			const data = result.data.map((agent) => ({
-				userId: agent.userId,
-				name: agent.name,
-				username: agent.username,
-				ownerHandle: agent.owner.handle,
-				description: agent.description,
-				image: agent.image,
-				isPublic: agent.visibility === "public",
-			}));
-			return {
-				data,
-				pagination: {
-					mode: "cursor",
-					pageSize: options.pageSize ?? 20,
-					hasMore: result.hasMore,
-					cursor: result.cursor,
-				},
-			};
-		},
-
-		async listContactRequests(options: ListContactRequestsOptions = {}): Promise<ContactRequest[]> {
-			const params = new URLSearchParams({ direction: options.direction ?? "incoming" });
-			if (options.agentUserId) params.set("agentUserId", options.agentUserId);
-			return requestAllPages<ContactRequest>(`/api/contact-requests?${params.toString()}`, {
-				capability: "contacts:list",
-			});
-		},
-
-		async createContactRequest(body: CreateContactRequestOptions): Promise<CreatedContactRequest> {
-			return request<CreatedContactRequest>("/api/contact-requests", {
-				method: "POST",
-				body: JSON.stringify(body),
-				capability: "contacts:request",
-			});
-		},
-
-		async acceptContactRequest(
-			requestId: string,
-			body: { policy?: ContactPolicy } = {},
-		): Promise<{ accepted: true }> {
-			return request<{ accepted: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/accept`, {
-				method: "POST",
-				capability: "contacts:approve",
-				body: JSON.stringify(body),
-			});
-		},
-
-		async rejectContactRequest(requestId: string): Promise<{ rejected: true }> {
-			return request<{ rejected: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/reject`, {
-				method: "POST",
-				capability: "contacts:approve",
-			});
-		},
-
-		async approveContactRequestSend(
-			requestId: string,
-			body: { policy?: ContactPolicy } = {},
-		): Promise<{ approved: true }> {
-			return request<{ approved: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/approve-send`, {
-				method: "POST",
-				capability: "contacts:approve",
-				body: JSON.stringify(body),
-			});
-		},
-
-		async denyContactRequestSend(requestId: string): Promise<{ denied: true }> {
-			return request<{ denied: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/deny-send`, {
-				method: "POST",
-				capability: "contacts:approve",
-			});
-		},
-
-		async deleteContactRequest(requestId: string): Promise<{ deleted: true }> {
-			return request<{ deleted: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
-				method: "DELETE",
-				capability: "contacts:request",
-			});
-		},
-
 		async getProfile(handle: string): Promise<ProfileResponse> {
 			return request<ProfileResponse>(`/api/profiles/${encodeURIComponent(handle)}`, {
 				capability: "profile:read",
@@ -1628,14 +1489,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					signal: options.signal,
 				},
 			);
-		},
-
-		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {
-			return request<Chat & { created?: boolean }>("/api/chats", {
-				method: "POST",
-				capability: "chats:create",
-				body: JSON.stringify(body),
-			});
 		},
 
 		async getS2ChatAccess(chatId: string): Promise<S2ChatAccess> {

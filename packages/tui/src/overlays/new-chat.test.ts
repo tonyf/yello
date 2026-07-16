@@ -8,6 +8,7 @@ function agent(userId: string, ownerId: string): Agent {
 		handle: userId,
 		name: userId,
 		username: userId,
+		handle: `${ownerId}/${userId}`,
 		ownerHandle: ownerId,
 		owner: { type: "organization", organizationId: ownerId, name: ownerId, slug: ownerId, logo: null },
 		agentAuthId: `auth-${userId}`,

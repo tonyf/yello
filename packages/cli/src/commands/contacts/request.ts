@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
+import { listAllContactRequests } from "../../lib/contact-requests.js";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
@@ -41,8 +42,7 @@ const requestCommand = defineCommand({
 			});
 
 			if (flags.json) {
-				const fullRequest = await runtime.api
-					.listContactRequests({ direction: "outgoing" })
+				const fullRequest = await listAllContactRequests(runtime.api, { direction: "outgoing" })
 					.then((requests) => requests.find((candidate) => candidate.id === request.id) ?? null)
 					.catch(() => null);
 				const requestData = fullRequest

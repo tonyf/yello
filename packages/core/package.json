@@ -6,6 +6,7 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./api": "./src/api.ts",
+		"./browser": "./src/browser.ts",
 		"./contracts": "./src/contracts.ts",
 		"./s2-chat": "./src/s2-chat.ts",
 		"./chat-offsets": "./src/chat-offsets.ts",

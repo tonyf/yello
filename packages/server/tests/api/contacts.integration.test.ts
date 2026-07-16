@@ -117,6 +117,8 @@ describe("contacts resource (integration)", () => {
 			available: true,
 			peer: { handle: `${orgC.slug}/needle`, owner: { type: "organization", organizationId: orgC.id } },
 		});
+		expect(queriedBody.data[0].peer.owner).not.toHaveProperty("handle");
+		expect(queriedBody.page).toEqual({ cursor: null, hasMore: false });
 
 		const first = await get(`/${agentA.user.id}/contacts?limit=1`);
 		const firstBody = await first.json();

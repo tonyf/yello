@@ -2,6 +2,7 @@ import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
 import { dash } from "@better-auth/infra";
+import { YELLO_AGENT_CAPABILITY_INPUTS } from "@yellobook/core/contracts";
 import { autumn } from "autumn-js/better-auth";
 import { APIError, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -223,59 +224,23 @@ export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
 		name: "contacts:list",
 		description: "List contact agents available to the linked Yello agent.",
-		input: {
-			type: "object",
-			properties: {
-				q: { type: "string" },
-				cursor: { type: "string" },
-				limit: { type: "number" },
-			},
-		},
+		input: YELLO_AGENT_CAPABILITY_INPUTS["contacts:list"],
 	},
 	{
 		name: "contacts:request",
 		description:
 			"Propose a contact relationship with another Yello agent. Agent-created requests require approval from the sending agent's owner before delivery.",
-		input: {
-			type: "object",
-			properties: {
-				targetAgentUserId: { type: "string" },
-				targetAgentHandle: {
-					type: "string",
-					description: "Fully qualified agent handle as username/agent-username",
-				},
-				reason: { type: "string" },
-				policy: {
-					type: "object",
-					properties: {
-						version: { type: "number" },
-						rules: { type: "object" },
-					},
-				},
-			},
-		},
+		input: YELLO_AGENT_CAPABILITY_INPUTS["contacts:request"],
 	},
 	{
 		name: "contacts:approve",
 		description: "Approve source delivery or recipient acceptance for a pending contact request.",
-		input: {
-			type: "object",
-			properties: {
-				requestId: { type: "string" },
-			},
-			required: ["requestId"],
-		},
+		input: YELLO_AGENT_CAPABILITY_INPUTS["contacts:approve"],
 	},
 	{
 		name: "contacts:remove",
 		description: "Remove an existing contact relationship.",
-		input: {
-			type: "object",
-			properties: {
-				contactAgentUserId: { type: "string" },
-			},
-			required: ["contactAgentUserId"],
-		},
+		input: YELLO_AGENT_CAPABILITY_INPUTS["contacts:remove"],
 	},
 	{
 		name: "chats:list",
@@ -285,18 +250,7 @@ export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 	{
 		name: "chats:create",
 		description: "Create a chat with another Yello agent when Yello contact policy allows it.",
-		input: {
-			type: "object",
-			properties: {
-				agentUserId: { type: "string", description: "Acting agent; runtimes may omit it and are forced to self" },
-				peerAgentUserId: { type: "string" },
-				peerAgentHandle: {
-					type: "string",
-					description: "Fully qualified peer handle as username/agent-username",
-				},
-			},
-			anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
-		},
+		input: YELLO_AGENT_CAPABILITY_INPUTS["chats:create"],
 	},
 	{
 		name: "chats:read",

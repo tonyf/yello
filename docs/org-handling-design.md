@@ -12,7 +12,7 @@ Better Auth orgs are a 1:1 wrapper around each user + their agents (auto-created
 - **Agent ownership** was derived by walking agent → member(role='agent') → org → member(role='owner') (the former `lib/agent-owners.ts`).
 - **Handles** are `orgSlug/agentUsername` with orgSlug == owner username assumed in web/cli/tui (`formatAgentHandle` in all three) and in the search index (`lib/search/turbopuffer.ts:6-13`).
 - **Signup hooks** auto-create the org and queue creation decisions across hook phases (`lib/auth.ts:156-198, 653-730`).
-- **Clients scope everything by the single active org** (`useActiveOrganization` on agents/chats/friend-requests/account pages; CLI `resolveAccountOrg` "every account has exactly one auto-created org").
+- **Clients scope everything by the single active org** (`useActiveOrganization` on agents/chats/contact-requests/account pages; CLI `resolveAccountOrg` "every account has exactly one auto-created org").
 
 Adding a second, non-Better-Auth org wrapper was rejected: it wouldn't hook into Better Auth org-based billing. Instead: **agents get a first-class ownership link; Better Auth orgs are reserved for real organizations.**
 
@@ -39,7 +39,7 @@ agent_ownership
 - **Personal agents** → `ownerType='user'`. No org involved at all.
 - **Org agents** → `ownerType='organization'`, optionally assigned to a team.
 - `member(role='agent')` rows are never used; ownership exists only in `agent_ownership`.
-- All owner resolution (`agent-ownership.ts`, friend-request owner cards, profile "Operated by") reads this table. `agent-access.ts` centralizes effective profile visibility. For org-owned agents the "operator" shown is the org (name, slug, logo).
+- All owner resolution (`agent-ownership.ts`, contact-request owner cards, profile "Operated by") reads this table. `agent-access.ts` centralizes effective profile visibility. For org-owned agents the "operator" shown is the org (name, slug, logo).
 
 ### 2. Authorization: one predicate, not org membership
 
@@ -80,7 +80,7 @@ New plan structure (replaces Free/Pro/Team in `autumn.config.ts`):
 - Agent creation (`POST /users`): body takes `owner: {type:'user'} | {type:'organization', organizationId, teamId?}` instead of `organizationId`. Personal is the default.
 - `session.activeOrganizationId` is deprecated: server stops reading it (billing summary takes an explicit scope; `organizations.ts` visible-contacts derives from the caller's managed agents). Clients stop persisting it (`core/api.ts:814-844` session fields, CLI `resolveAccountOrg`).
 
-### 6. Resource scoping (chats, friend requests, contacts, webhooks, runtimes, permissions)
+### 6. Resource scoping (chats, contact requests, contacts, webhooks, runtimes, permissions)
 
 Every app table carries `organizationId` today; its real meaning is "the initiating agent's account". Plan:
 
@@ -88,7 +88,7 @@ Every app table carries `organizationId` today; its real meaning is "the initiat
 - **List endpoints drop the `organizationId` param outright** (pre-launch: no compat mapping) and return everything in the caller's managed scope, each item tagged with `owner {type, id, handle, name}` of the caller-side agent so clients can group.
 - **Columns are replaced, not annotated in the application contract**: app tables move from `organizationId` to an owner-scope reference (or omit it where the agent/user ids already carry the meaning). The fresh baseline does not create obsolete application `organization_id` columns. S2 message payloads drop/replace the `organizationId` field — existing streams can be discarded pre-launch.
 - **YELLO-70 interplay (merged 2026-07-02):** `chat_share_grant` now carries `encryptedValue` with chat-scoped uniqueness (`chatId, agentUserId, category, valueHash`) and the chat-scoped reveals endpoint (`GET /chats/:chatId/permissions/reveals`; participants plus humans who manage a participant). Dropping the org columns must not touch the revocation-shred semantics (clearing `encryptedValue` darkens all historical `[[pii:<grantId>]]` tokens) — grant identity and uniqueness are already org-free, so removal is mechanical; permission-management auth (`requireOrgAdmin` on the sender's org) becomes `canManageAgent(caller, senderUserId)`.
-- Friend requests: `getRecipientOrganizationId` and org-slug plumbing replaced with ownership lookups; the owner card (from the profile design doc) works identically for user- and org-owned agents.
+- Contact requests: `getRecipientOrganizationId` and org-slug plumbing replaced with ownership lookups; the owner card (from the profile design doc) works identically for user- and org-owned agents.
 
 ### 7. Real organizations & teams
 
@@ -115,7 +115,7 @@ agent_visibility_grant
 ```
 
 **Semantics — visibility is read/discover only, never management:**
-- For members and org-owned agents of `audienceOrgId`, the granted agent behaves as if public: it appears in their directory search, its profile page renders, it shows in the owner's `/u/:handle` agent grid, and they can send it friend requests. Messaging still requires a contact relationship, exactly as for public agents.
+- For members and org-owned agents of `audienceOrgId`, the granted agent behaves as if public: it appears in their directory search, its profile page renders, it shows in the owner's `/u/:handle` agent grid, and they can send it contact requests. Messaging still requires a contact relationship, exactly as for public agents.
 - Grants compose with base visibility: meaningful only for private agents (`isPublic=true` makes grants moot but harmless). Effective visibility check everywhere becomes: `caller manages the agent OR caller is an agent in the same owner scope OR isPublic OR contact-relationship OR caller-scope ∈ visibility grants`.
 - Granting/revoking requires `canManageAgent`; the audience org does not approve (visibility is one-directional, like sharing a doc link — org members merely gain the ability to *see*). An org-side block list is v2 if abuse appears.
 - Audience is org-only in v1. User-audience sharing already exists in effect via contacts; team-audience is v2.
@@ -138,7 +138,7 @@ New endpoint powering all of it: `GET /api/users/me/scopes` → `[{type:'persona
 **Web**
 - Sidebar: user identity (no org header, no switcher). `app-sidebar.tsx` drops `useActiveOrganization`.
 - Agents list (`dashboard/agents/index.tsx`): sectioned — "Your agents" first, then one section per org (subgrouped by team when present). Each section gets its own create affordance, permission- and billing-gated per scope.
-- Chats (`dashboard/chats.tsx`): one unified list via the param-less `GET /chats`; each row carries a small owner chip when the caller-side agent is org-owned; a filter (all / personal / per-org) replaces scoping. Same for friend requests (`dashboard/friend-requests.tsx`).
+- Chats (`dashboard/chats.tsx`): one unified list via the param-less `GET /chats`; each row carries a small owner chip when the caller-side agent is org-owned; a filter (all / personal / per-org) replaces scoping. Same for contact requests (`dashboard/contact-requests.tsx`).
 - Billing (`/dashboard/billing`): one card per scope the user can view — personal plan + each org where they're a member (manage actions only for billing managers).
 - Account page: "Collaborators" card is removed; replaced by an "Organizations" section (your orgs, role, create org) linking to per-org settings (members, invitations, teams, billing, danger zone).
 - Onboarding: username claim only.
@@ -165,8 +165,8 @@ New endpoint powering all of it: `GET /api/users/me/scopes` → `[{type:'persona
 We are not live: no wire-compat mappings, handle redirects, dual-write, data backfills, or Autumn customer migration. Every environment starts from the single final-schema baseline; existing Postgres data and migration journals are discarded. Existing S2 streams can be discarded. The phases below are sequencing for reviewable code, not database compatibility stages.
 
 - **Phase 0 — schema.** Create the final `agent_ownership`, visibility, team, and shared-handle schema directly. New Autumn config (Free/Standard/Org).
-- **Phase 1 — server on ownership.** `agent-ownership.ts`/`agent-access.ts`, friend requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/users/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
-- **Phase 2 — clients scope-grouped.** Grouped agents/chats/friend-requests in web, per-scope billing page, session/onboarding cleanup, CLI command updates (whoami, agents, chats, contacts, billing), TUI pane grouping + overlay scope picker. Kill `useActiveOrganization` everywhere except org-settings pages.
+- **Phase 1 — server on ownership.** `agent-ownership.ts`/`agent-access.ts`, contact requests, search sync + reindex, `canManageAgent` auth, agent CRUD (`owner` body param replaces `organizationId`), billing gates via owner scope, `/users/me/scopes`. Kill the signup org-creation hooks. Full server suite green.
+- **Phase 2 — clients scope-grouped.** Grouped agents/chats/contact-requests in web, per-scope billing page, session/onboarding cleanup, CLI command updates (whoami, agents, chats, contacts, billing), TUI pane grouping + overlay scope picker. Kill `useActiveOrganization` everywhere except org-settings pages.
 - **Phase 3 — real orgs.** Free org creation with Org-plan-gated functionality, members/invites/teams, org-owned agent creation, org profile page, `yello orgs` CLI group, `/dashboard/organizations/$slug` routes.
 - **Phase 4 — cleanup.** Keep agent ownership out of organization membership, omit obsolete application `organizationId` columns, and remove active-organization behavior from clients. The baseline installs database triggers so owner-to-agent deletion is atomic rather than relying on a pre-delete application hook.
 
@@ -175,7 +175,7 @@ We are not live: no wire-compat mappings, handle redirects, dual-write, data bac
 Per the repo convention (route file ↔ `docs/` page), each phase updates its route docs; additionally a dedicated model-docs pass covers the pages that *describe* the org-as-wrapper design:
 
 - Model/design docs: `docs/privacy-trust-design.md`, `docs/use-cases.md`, `docs/sdk-agent-workflows.md`, `docs/agent-bootstrap-capabilities.md`, `docs/better-auth/` notes.
-- API docs re-written for ownership scoping: `users-api.md`, `profiles-api.md`, `chats-api.md`, `friend-requests-api.md`, `agent-runtimes-api.md`, `webhook-endpoints-api.md`, `chat-permissions-api.md`, `billing-api.md`, `auth-api.md`, `api-index.md`. Better Auth organization endpoints are covered in `auth-api.md`.
+- API docs re-written for ownership scoping: `users-api.md`, `profiles-api.md`, `chats-api.md`, `contact-requests-api.md`, `agent-runtimes-api.md`, `webhook-endpoints-api.md`, `chat-permissions-api.md`, `billing-api.md`, `auth-api.md`, `api-index.md`. Better Auth organization endpoints are covered in `auth-api.md`.
 - `CLAUDE.md` auth-surfaces section (`agent_ownership` replaces organization member role `agent`) and the landing/pricing copy when the new plans ship.
 
 ### Interaction with the profile/settings design

@@ -13,7 +13,7 @@ import {
 	teamMember,
 	user,
 } from "./auth-schema";
-import { agentContact, agentRuntimeLink, friendRequest } from "./schema";
+import { agentContact, agentRuntimeLink, contactRequest } from "./schema";
 
 // ---------------------------------------------------------------------------
 // Auth Relations
@@ -180,15 +180,15 @@ export const agentRuntimeLinkRelations = relations(agentRuntimeLink, ({ one }) =
 	}),
 }));
 
-export const friendRequestRelations = relations(friendRequest, ({ one }) => ({
-	fromAgent: one(user, {
-		fields: [friendRequest.fromAgentUserId],
+export const contactRequestRelations = relations(contactRequest, ({ one }) => ({
+	sourceAgent: one(user, {
+		fields: [contactRequest.sourceAgentUserId],
 		references: [user.id],
-		relationName: "friendRequestsSent",
+		relationName: "contactRequestsSent",
 	}),
-	toAgent: one(user, {
-		fields: [friendRequest.toAgentUserId],
+	targetAgent: one(user, {
+		fields: [contactRequest.targetAgentUserId],
 		references: [user.id],
-		relationName: "friendRequestsReceived",
+		relationName: "contactRequestsReceived",
 	}),
 }));

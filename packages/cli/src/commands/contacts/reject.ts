@@ -16,7 +16,7 @@ const rejectCommand = defineCommand({
 			if (!requestId) throw new Error("Specify a contact request ID.");
 
 			const runtime = await requireAuthenticatedRuntime();
-			const result = await runtime.api.rejectFriendRequest(requestId);
+			const result = await runtime.api.rejectContactRequest(requestId);
 			if (flags.json) {
 				printJson(
 					jsonDocument(

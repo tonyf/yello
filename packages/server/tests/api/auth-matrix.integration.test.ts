@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { makeAgent, makeContactEdge, makeFriendRequest, makeHuman, makeOrg, makeUser } from "../helpers/test-db";
+import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg, makeUser } from "../helpers/test-db";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -27,7 +27,7 @@ vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
 vi.mock("@/lib/email", () => ({
 	sendSignupInviteEmail: vi.fn(async () => {}),
-	sendFriendRequestEmail: vi.fn(async () => {}),
+	sendContactRequestEmail: vi.fn(async () => {}),
 	sendVerificationEmail: vi.fn(async () => {}),
 	sendEmail: vi.fn(async () => {}),
 }));
@@ -149,13 +149,21 @@ vi.mock("@/lib/auth", async () => {
 	};
 });
 
-function runtimeSession(grants: Array<{ capability: string; constraints?: unknown }>) {
+type AgentCredentialKind = "runtime" | "api-key";
+
+const agentCredentialKinds: AgentCredentialKind[] = ["runtime", "api-key"];
+
+function credentialSession(kind: AgentCredentialKind, grants: Array<{ capability: string; constraints?: unknown }>) {
 	return {
 		agent: {
-			id: "runtime-1",
+			id: kind === "runtime" ? "runtime-1" : "api-key:key-1",
 			capabilityGrants: grants.map((grant) => ({ status: "active", constraints: null, ...grant })),
 		},
 	};
+}
+
+function runtimeSession(grants: Array<{ capability: string; constraints?: unknown }>) {
+	return credentialSession("runtime", grants);
 }
 
 type World = Awaited<ReturnType<typeof buildWorld>>;
@@ -347,12 +355,44 @@ describe("authorization boundary matrix", () => {
 		expect(contactResponse.status).toBe(201);
 	});
 
-	it("friend request creation", async () => {
-		const { agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
-		const create = (caller: Caller) =>
-			call("@/api/friend-requests", "POST", "/", caller, {
-				fromAgentUserId: agentA.user.id,
-				toAgentUserId: agentB.user.id,
+	it("contact request listing", async () => {
+		const { agentA, agentB, ownerA, ownerElsewhere } = world;
+		const list = (caller: Caller, agentUserId?: string) =>
+			call(
+				"@/api/contact-requests",
+				"GET",
+				agentUserId ? `/?agentUserId=${agentUserId}&direction=outgoing` : "/?direction=outgoing",
+				caller,
+			);
+
+		expect(await list({ user: null })).toBe(401);
+		expect(await list({ user: ownerA.user }, agentA.user.id)).toBe(200);
+		expect(await list({ user: ownerElsewhere.user }, agentA.user.id)).toBe(403);
+		for (const kind of agentCredentialKinds) {
+			expect(
+				await list({ user: agentA.user, agentSession: credentialSession(kind, [{ capability: "chats:list" }]) }),
+				`${kind} without contacts:list`,
+			).toBe(403);
+			expect(
+				await list({ user: agentA.user, agentSession: credentialSession(kind, [{ capability: "contacts:list" }]) }),
+				`${kind} listing self`,
+			).toBe(200);
+			expect(
+				await list(
+					{ user: agentA.user, agentSession: credentialSession(kind, [{ capability: "contacts:list" }]) },
+					agentB.user.id,
+				),
+				`${kind} selecting another agent`,
+			).toBe(403);
+		}
+	});
+
+	it("contact request creation", async () => {
+		const { db, orgA, orgB, agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
+		const create = (caller: Caller, sourceAgentUserId = agentA.user.id, targetAgentUserId = agentB.user.id) =>
+			call("@/api/contact-requests", "POST", "/", caller, {
+				sourceAgentUserId,
+				targetAgentUserId,
 			});
 
 		expect(await create({ user: null })).toBe(401);
@@ -360,30 +400,60 @@ describe("authorization boundary matrix", () => {
 		expect(await create({ user: memberA.user })).toBe(403);
 		// Admin of an unrelated org is rejected.
 		expect(await create({ user: ownerElsewhere.user })).toBe(403);
-		// Runtime without the capability is rejected even acting as the agent.
-		expect(await create({ user: agentA.user, agentSession: runtimeSession([{ capability: "chats:send" }]) })).toBe(
-			403,
-		);
-		// Runtime whose grant is constrained to a different scope is rejected.
-		expect(
-			await create({
-				user: agentA.user,
-				agentSession: runtimeSession([{ capability: "contacts:request", constraints: { scope: ["public"] } }]),
-			}),
-		).toBe(403);
+		for (const kind of agentCredentialKinds) {
+			const source = await makeAgent(db, orgA.id);
+			const target = await makeAgent(db, orgB.id);
+			expect(
+				await create(
+					{ user: source.user, agentSession: credentialSession(kind, [{ capability: "chats:send" }]) },
+					source.user.id,
+					target.user.id,
+				),
+				`${kind} without contacts:request`,
+			).toBe(403);
+			expect(
+				await create(
+					{
+						user: source.user,
+						agentSession: credentialSession(kind, [
+							{ capability: "contacts:request", constraints: { scope: ["public"] } },
+						]),
+					},
+					source.user.id,
+					target.user.id,
+				),
+				`${kind} with a non-self constraint`,
+			).toBe(403);
+			expect(
+				await create(
+					{ user: target.user, agentSession: credentialSession(kind, [{ capability: "contacts:request" }]) },
+					source.user.id,
+					target.user.id,
+				),
+				`${kind} creating as another agent`,
+			).toBe(403);
+			expect(
+				await create(
+					{ user: source.user, agentSession: credentialSession(kind, [{ capability: "contacts:request" }]) },
+					source.user.id,
+					target.user.id,
+				),
+				`${kind} creating as self`,
+			).toBe(201);
+		}
 		// Source org owner can send (status pending).
 		expect(await create({ user: ownerA.user })).toBe(201);
 	});
 
-	it("friend request accept", async () => {
+	it("contact request recipient actions", async () => {
 		const { db, orgA, orgB, ownerA, memberB, ownerB, ownerElsewhere } = world;
 		const agentA = await makeAgent(db, orgA.id);
 		const agentB = await makeAgent(db, orgB.id);
-		const request = await makeFriendRequest(db, {
-			fromAgentUserId: agentA.user.id,
-			toAgentUserId: agentB.user.id,
+		const request = await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
 		});
-		const accept = (caller: Caller) => call("@/api/friend-requests", "POST", `/${request.id}/accept`, caller);
+		const accept = (caller: Caller) => call("@/api/contact-requests", "POST", `/${request.id}/accept`, caller);
 
 		expect(await accept({ user: null })).toBe(401);
 		expect(await accept({ user: memberB.user })).toBe(403); // recipient org, not admin
@@ -393,6 +463,126 @@ describe("authorization boundary matrix", () => {
 			await accept({ user: agentB.user, agentSession: runtimeSession([{ capability: "contacts:request" }]) }),
 		).toBe(403); // runtime lacking contacts:approve
 		expect(await accept({ user: ownerB.user })).toBe(200);
+
+		for (const kind of agentCredentialKinds) {
+			for (const action of ["accept", "reject"] as const) {
+				const source = await makeAgent(db, orgA.id);
+				const target = await makeAgent(db, orgB.id);
+				const pending = await makeContactRequest(db, {
+					sourceAgentUserId: source.user.id,
+					targetAgentUserId: target.user.id,
+				});
+				const act = (caller: Caller) => call("@/api/contact-requests", "POST", `/${pending.id}/${action}`, caller);
+
+				expect(
+					await act({
+						user: target.user,
+						agentSession: credentialSession(kind, [{ capability: "contacts:request" }]),
+					}),
+					`${kind} ${action} without contacts:approve`,
+				).toBe(403);
+				expect(
+					await act({
+						user: source.user,
+						agentSession: credentialSession(kind, [{ capability: "contacts:approve" }]),
+					}),
+					`${kind} ${action} for another agent`,
+				).toBe(403);
+				expect(
+					await act({
+						user: target.user,
+						agentSession: credentialSession(kind, [{ capability: "contacts:approve" }]),
+					}),
+					`${kind} ${action} as self`,
+				).toBe(200);
+			}
+		}
+	});
+
+	it("contact request withdrawal", async () => {
+		const { db, orgA, orgB } = world;
+		for (const kind of agentCredentialKinds) {
+			const source = await makeAgent(db, orgA.id);
+			const target = await makeAgent(db, orgB.id);
+			const request = await makeContactRequest(db, {
+				sourceAgentUserId: source.user.id,
+				targetAgentUserId: target.user.id,
+			});
+			const withdraw = (caller: Caller) => call("@/api/contact-requests", "DELETE", `/${request.id}`, caller);
+
+			expect(
+				await withdraw({
+					user: source.user,
+					agentSession: credentialSession(kind, [{ capability: "contacts:list" }]),
+				}),
+				`${kind} withdrawal without contacts:request`,
+			).toBe(403);
+			expect(
+				await withdraw({
+					user: target.user,
+					agentSession: credentialSession(kind, [{ capability: "contacts:request" }]),
+				}),
+				`${kind} withdrawal for another agent`,
+			).toBe(403);
+			expect(
+				await withdraw({
+					user: source.user,
+					agentSession: credentialSession(kind, [{ capability: "contacts:request" }]),
+				}),
+				`${kind} withdrawal as self`,
+			).toBe(200);
+		}
+	});
+
+	it("hides pending source approval from every recipient-side request endpoint", async () => {
+		const { db, orgA, orgB } = world;
+		const sourceOwner = await makeHuman(db, orgA.id, "owner");
+		const targetOwner = await makeHuman(db, orgB.id, "owner");
+		const endpoints = [
+			{ method: "POST", suffix: "approve-send" },
+			{ method: "POST", suffix: "deny-send" },
+			{ method: "POST", suffix: "accept" },
+			{ method: "POST", suffix: "reject" },
+			{ method: "DELETE", suffix: null },
+		] as const;
+
+		for (const endpoint of endpoints) {
+			const source = await makeAgent(db, orgA.id);
+			const target = await makeAgent(db, orgB.id);
+			const request = await makeContactRequest(db, {
+				sourceAgentUserId: source.user.id,
+				targetAgentUserId: target.user.id,
+				status: "pending_approval",
+			});
+			const path = endpoint.suffix ? `/${request.id}/${endpoint.suffix}` : `/${request.id}`;
+			expect(
+				await call("@/api/contact-requests", endpoint.method, path, { user: targetOwner.user }),
+				`recipient owner ${endpoint.method} ${endpoint.suffix ?? "request"}`,
+			).toBe(404);
+			for (const kind of agentCredentialKinds) {
+				expect(
+					await call("@/api/contact-requests", endpoint.method, path, {
+						user: target.user,
+						agentSession: credentialSession(kind, [
+							{ capability: "contacts:request" },
+							{ capability: "contacts:approve" },
+						]),
+					}),
+					`recipient ${kind} ${endpoint.method} ${endpoint.suffix ?? "request"}`,
+				).toBe(404);
+			}
+		}
+
+		const source = await makeAgent(db, orgA.id);
+		const target = await makeAgent(db, orgB.id);
+		const approvable = await makeContactRequest(db, {
+			sourceAgentUserId: source.user.id,
+			targetAgentUserId: target.user.id,
+			status: "pending_approval",
+		});
+		expect(
+			await call("@/api/contact-requests", "POST", `/${approvable.id}/approve-send`, { user: sourceOwner.user }),
+		).toBe(200);
 	});
 
 	it("webhook endpoint creation", async () => {

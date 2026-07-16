@@ -16,7 +16,7 @@ const denySendCommand = defineCommand({
 			if (!requestId) throw new Error("Specify a contact request ID.");
 
 			const runtime = await requireAuthenticatedRuntime();
-			const result = await runtime.api.denyFriendRequestSend(requestId);
+			const result = await runtime.api.denyContactRequestSend(requestId);
 			if (flags.json) {
 				printJson(
 					jsonDocument(

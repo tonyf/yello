@@ -16,7 +16,7 @@ const acceptCommand = defineCommand({
 			if (!requestId) throw new Error("Specify a contact request ID.");
 
 			const runtime = await requireAuthenticatedRuntime();
-			const result = await runtime.api.acceptFriendRequest(requestId);
+			const result = await runtime.api.acceptContactRequest(requestId);
 			if (flags.json) {
 				printJson(
 					jsonDocument(

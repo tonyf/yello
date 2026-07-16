@@ -3,7 +3,7 @@ import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { type AgentOwner, resolveAgentOwner } from "@/lib/agent-ownership";
 import { isOrgAdmin } from "@/lib/authorization";
-import { sendFriendRequestEmail, sendPiiShareEmail } from "@/lib/email";
+import { sendContactRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
 import { getWebUrl } from "@/lib/portless";
 
@@ -45,14 +45,14 @@ function dashboardUrl(path: string) {
 }
 
 /**
- * Notify the relevant org admins about a new friend request:
+ * Notify the relevant org admins about a new contact request:
  * - pending: the recipient org reviews accept/reject.
  * - pending_approval: the source org must approve sending first.
  */
-export function notifyFriendRequestCreated(input: {
+export function notifyContactRequestCreated(input: {
 	status: string;
-	fromAgentName: string;
-	toAgentName: string;
+	sourceAgentName: string;
+	targetAgentName: string;
 	sourceOwner: AgentOwner | null;
 	recipientOwner: AgentOwner | null;
 }) {
@@ -65,16 +65,16 @@ export function notifyFriendRequestCreated(input: {
 		const emails = await listOwnerEmails(owner);
 		await Promise.all(
 			emails.map((email) =>
-				sendFriendRequestEmail(email, {
-					fromAgentName: input.fromAgentName,
-					toAgentName: input.toAgentName,
-					dashboardUrl: dashboardUrl("/dashboard/friend-requests"),
+				sendContactRequestEmail(email, {
+					sourceAgentName: input.sourceAgentName,
+					targetAgentName: input.targetAgentName,
+					dashboardUrl: dashboardUrl("/dashboard/contact-requests"),
 					kind,
 				}),
 			),
 		);
 	})().catch((error) => {
-		logger.warn("friend request notification failed", serializeError(error));
+		logger.warn("contact request notification failed", serializeError(error));
 	});
 }
 

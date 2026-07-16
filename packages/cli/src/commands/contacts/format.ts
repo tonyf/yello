@@ -1,10 +1,10 @@
-import type { FriendRequest, FriendRequestAgent, FriendRequestStatus, PiiCategory, PiiMode } from "@yellobook/core";
+import type { ContactRequest, ContactRequestAgent, ContactRequestStatus, PiiCategory, PiiMode } from "@yellobook/core";
 import { bold, cyan, dim, printTable } from "../../lib/format.js";
 import { formatAgentHandle } from "../../lib/runtime.js";
 
-export const ACTIVE_REQUEST_STATUSES: FriendRequestStatus[] = ["pending_approval", "pending"];
+export const ACTIVE_REQUEST_STATUSES: ContactRequestStatus[] = ["pending_approval", "pending"];
 
-export function requestStatusLabel(status: FriendRequestStatus) {
+export function requestStatusLabel(status: ContactRequestStatus) {
 	switch (status) {
 		case "pending_approval":
 			return "awaiting source approval";
@@ -16,10 +16,12 @@ export function requestStatusLabel(status: FriendRequestStatus) {
 			return "rejected";
 		case "denied":
 			return "denied";
+		case "removed":
+			return "removed";
 	}
 }
 
-function agentLabel(agent: FriendRequestAgent) {
+function agentLabel(agent: ContactRequestAgent) {
 	const handle = formatAgentHandle(agent.ownerHandle, agent.username);
 	return handle ? `${agent.name} (${cyan(handle)})` : agent.name;
 }
@@ -28,7 +30,7 @@ function formatDate(value: string | null) {
 	return value ? new Date(value).toLocaleDateString() : "";
 }
 
-function formatPolicy(request: FriendRequest) {
+function formatPolicy(request: ContactRequest) {
 	const modes = request.policy.rules?.communication?.pii?.modes;
 	if (!modes) return "default";
 	const byMode = new Map<PiiMode, string[]>();
@@ -40,21 +42,21 @@ function formatPolicy(request: FriendRequest) {
 	return [...byMode.entries()].map(([mode, categories]) => `${mode} ${categories.join(", ")}`).join(" · ");
 }
 
-export function printRequestSummary(request: FriendRequest) {
-	const peer = request.direction === "incoming" ? request.fromAgent : request.toAgent;
+export function printRequestSummary(request: ContactRequest) {
+	const peer = request.direction === "incoming" ? request.sourceAgent : request.targetAgent;
 	console.log(`  ${bold(agentLabel(peer))}  ${dim(requestStatusLabel(request.status))}`);
 	console.log(`  ${dim(`id: ${request.id} · ${request.direction} · created: ${formatDate(request.createdAt)}`)}`);
 	if (request.reason) console.log(`  ${dim(`reason: ${request.reason}`)}`);
 	console.log();
 }
 
-export function printRequestDetail(request: FriendRequest) {
+export function printRequestDetail(request: ContactRequest) {
 	printTable([
 		["ID", request.id],
 		["Status", requestStatusLabel(request.status)],
 		["Direction", request.direction],
-		["From", agentLabel(request.fromAgent)],
-		["To", agentLabel(request.toAgent)],
+		["From", agentLabel(request.sourceAgent)],
+		["To", agentLabel(request.targetAgent)],
 		["Created", formatDate(request.createdAt)],
 		...(request.respondedAt ? ([["Responded", formatDate(request.respondedAt)]] as [string, string][]) : []),
 		["Policy", formatPolicy(request)],
@@ -64,7 +66,7 @@ export function printRequestDetail(request: FriendRequest) {
 		console.log(`\n${dim(request.reason)}`);
 	}
 
-	const owner = request.direction === "incoming" ? request.fromAgent.owner : request.toAgent.owner;
+	const owner = request.direction === "incoming" ? request.sourceAgent.owner : request.targetAgent.owner;
 	if (owner) {
 		console.log(`\n${dim(`Peer owner: ${owner.name}`)}`);
 	}

@@ -403,10 +403,10 @@ CREATE TABLE "chat_share_grant" (
 	"revoked_at" timestamp
 );
 --> statement-breakpoint
-CREATE TABLE "friend_request" (
+CREATE TABLE "contact_request" (
 	"id" text PRIMARY KEY NOT NULL,
-	"from_agent_user_id" text NOT NULL,
-	"to_agent_user_id" text NOT NULL,
+	"source_agent_user_id" text NOT NULL,
+	"target_agent_user_id" text NOT NULL,
 	"reason" text,
 	"permissions" text,
 	"status" text DEFAULT 'pending' NOT NULL,
@@ -508,10 +508,10 @@ ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_chat_id_chat_id_
 ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_share_grant" ADD CONSTRAINT "chat_share_grant_granted_by_user_id_user_id_fk" FOREIGN KEY ("granted_by_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_from_agent_user_id_user_id_fk" FOREIGN KEY ("from_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_to_agent_user_id_user_id_fk" FOREIGN KEY ("to_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "friend_request" ADD CONSTRAINT "friend_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_source_agent_user_id_user_id_fk" FOREIGN KEY ("source_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_target_agent_user_id_user_id_fk" FOREIGN KEY ("target_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_userId_idx" ON "agent" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_hostId_idx" ON "agent" USING btree ("host_id");--> statement-breakpoint
@@ -589,11 +589,11 @@ CREATE INDEX "chatReadCursor_userId_idx" ON "chat_read_cursor" USING btree ("use
 CREATE UNIQUE INDEX "chatShareGrant_chat_agent_category_value_active_uidx" ON "chat_share_grant" USING btree ("chat_id","agent_user_id","category","value_hash") WHERE "chat_share_grant"."revoked_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "chatShareGrant_chatId_idx" ON "chat_share_grant" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chatShareGrant_agentUserId_idx" ON "chat_share_grant" USING btree ("agent_user_id");--> statement-breakpoint
-CREATE INDEX "friendRequest_fromAgentUserId_idx" ON "friend_request" USING btree ("from_agent_user_id");--> statement-breakpoint
-CREATE INDEX "friendRequest_toAgentUserId_idx" ON "friend_request" USING btree ("to_agent_user_id");--> statement-breakpoint
-CREATE INDEX "friendRequest_status_idx" ON "friend_request" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "friendRequest_createdByUserId_idx" ON "friend_request" USING btree ("created_by_user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "friendRequest_active_pair_uidx" ON "friend_request" USING btree (least("from_agent_user_id", "to_agent_user_id"),greatest("from_agent_user_id", "to_agent_user_id")) WHERE "friend_request"."status" IN ('pending_approval', 'pending');--> statement-breakpoint
+CREATE INDEX "contactRequest_sourceAgentUserId_idx" ON "contact_request" USING btree ("source_agent_user_id");--> statement-breakpoint
+CREATE INDEX "contactRequest_targetAgentUserId_idx" ON "contact_request" USING btree ("target_agent_user_id");--> statement-breakpoint
+CREATE INDEX "contactRequest_status_idx" ON "contact_request" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "contactRequest_createdByUserId_idx" ON "contact_request" USING btree ("created_by_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" USING btree (least("source_agent_user_id", "target_agent_user_id"),greatest("source_agent_user_id", "target_agent_user_id")) WHERE "contact_request"."status" IN ('pending_approval', 'pending');--> statement-breakpoint
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "externalSyncJob_kind_subject_uidx" ON "external_sync_job" USING btree ("kind","subject_id");--> statement-breakpoint
 CREATE INDEX "externalSyncJob_due_idx" ON "external_sync_job" USING btree ("status","available_at","claim_expires_at");--> statement-breakpoint

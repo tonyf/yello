@@ -43,19 +43,20 @@ export const ContactPolicySchema = v.object({
 	),
 });
 
-export const ListFriendRequestsQuery = v.object({
+export const ListContactRequestsQuery = v.object({
+	agentUserId: v.optional(v.string()),
 	direction: v.optional(v.picklist(["incoming", "outgoing"]), "incoming"),
 	...PaginationQueryFields,
 });
 
-export const CreateFriendRequestBody = v.object({
-	fromAgentUserId: v.optional(v.string()),
-	toAgentUserId: v.optional(v.string()),
-	toAgentHandle: v.optional(v.string()),
+export const CreateContactRequestBody = v.object({
+	sourceAgentUserId: v.optional(v.string()),
+	targetAgentUserId: v.optional(v.string()),
+	targetAgentHandle: v.optional(v.string()),
 	reason: v.optional(v.string()),
 	policy: v.optional(ContactPolicySchema),
 });
 
-export const FriendRequestPolicyBody = v.object({
+export const ContactRequestPolicyBody = v.object({
 	policy: v.optional(ContactPolicySchema),
 });

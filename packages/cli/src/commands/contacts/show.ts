@@ -1,6 +1,6 @@
 import { defineCommand } from "@bunli/core";
 import { bold, brand } from "../../lib/format.js";
-import { jsonDocument, projectFriendRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { printRequestDetail } from "./format.js";
@@ -18,8 +18,8 @@ const showCommand = defineCommand({
 
 			const runtime = await requireAuthenticatedRuntime();
 			const [incoming, outgoing] = await Promise.all([
-				runtime.api.listFriendRequests("incoming"),
-				runtime.api.listFriendRequests("outgoing"),
+				runtime.api.listContactRequests({ direction: "incoming" }),
+				runtime.api.listContactRequests({ direction: "outgoing" }),
 			]);
 			const request = [...incoming, ...outgoing].find((candidate) => candidate.id === requestId);
 			if (!request) throw new Error(`Contact request "${requestId}" not found.`);
@@ -29,7 +29,7 @@ const showCommand = defineCommand({
 					jsonDocument(
 						"contacts.show",
 						{
-							request: projectFriendRequest(request),
+							request: projectContactRequest(request),
 						},
 						runtimeMeta(runtime),
 					),

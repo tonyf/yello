@@ -37,7 +37,7 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 	return {
 		...actual,
 		useAgentProfile: () => mocks.profile,
-		useCreateFriendRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
+		useCreateContactRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	};
 });
 

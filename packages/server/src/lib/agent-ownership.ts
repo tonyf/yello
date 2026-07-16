@@ -135,7 +135,7 @@ export async function resolveAgentOwner(agentUserId: string): Promise<AgentOwner
 }
 
 /**
- * Legacy "Owned by {name} ({email})" card shape rendered on friend requests.
+ * Legacy "Owned by {name} ({email})" card shape rendered on contact requests.
  * Kept separate from {@link AgentOwner} so owner emails never ride along in
  * the responses that serialize the owner object itself.
  */

@@ -4197,8 +4197,8 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
-		"public.friend_request": {
-			"name": "friend_request",
+		"public.contact_request": {
+			"name": "contact_request",
 			"schema": "",
 			"columns": {
 				"id": {
@@ -4207,14 +4207,14 @@
 					"primaryKey": true,
 					"notNull": true
 				},
-				"from_agent_user_id": {
-					"name": "from_agent_user_id",
+				"source_agent_user_id": {
+					"name": "source_agent_user_id",
 					"type": "text",
 					"primaryKey": false,
 					"notNull": true
 				},
-				"to_agent_user_id": {
-					"name": "to_agent_user_id",
+				"target_agent_user_id": {
+					"name": "target_agent_user_id",
 					"type": "text",
 					"primaryKey": false,
 					"notNull": true
@@ -4277,17 +4277,17 @@
 				}
 			},
 			"indexes": {
-				"friendRequest_active_pair_uidx": {
-					"name": "friendRequest_active_pair_uidx",
+				"contactRequest_active_pair_uidx": {
+					"name": "contactRequest_active_pair_uidx",
 					"columns": [
 						{
-							"expression": "least(\"from_agent_user_id\", \"to_agent_user_id\")",
+							"expression": "least(\"source_agent_user_id\", \"target_agent_user_id\")",
 							"isExpression": true,
 							"asc": true,
 							"nulls": "last"
 						},
 						{
-							"expression": "greatest(\"from_agent_user_id\", \"to_agent_user_id\")",
+							"expression": "greatest(\"source_agent_user_id\", \"target_agent_user_id\")",
 							"isExpression": true,
 							"asc": true,
 							"nulls": "last"
@@ -4297,13 +4297,13 @@
 					"concurrently": false,
 					"method": "btree",
 					"with": {},
-					"where": "\"friend_request\".\"status\" IN ('pending_approval', 'pending')"
+					"where": "\"contact_request\".\"status\" IN ('pending_approval', 'pending')"
 				},
-				"friendRequest_fromAgentUserId_idx": {
-					"name": "friendRequest_fromAgentUserId_idx",
+				"contactRequest_sourceAgentUserId_idx": {
+					"name": "contactRequest_sourceAgentUserId_idx",
 					"columns": [
 						{
-							"expression": "from_agent_user_id",
+							"expression": "source_agent_user_id",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -4314,11 +4314,11 @@
 					"method": "btree",
 					"with": {}
 				},
-				"friendRequest_toAgentUserId_idx": {
-					"name": "friendRequest_toAgentUserId_idx",
+				"contactRequest_targetAgentUserId_idx": {
+					"name": "contactRequest_targetAgentUserId_idx",
 					"columns": [
 						{
-							"expression": "to_agent_user_id",
+							"expression": "target_agent_user_id",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -4329,8 +4329,8 @@
 					"method": "btree",
 					"with": {}
 				},
-				"friendRequest_status_idx": {
-					"name": "friendRequest_status_idx",
+				"contactRequest_status_idx": {
+					"name": "contactRequest_status_idx",
 					"columns": [
 						{
 							"expression": "status",
@@ -4344,8 +4344,8 @@
 					"method": "btree",
 					"with": {}
 				},
-				"friendRequest_createdByUserId_idx": {
-					"name": "friendRequest_createdByUserId_idx",
+				"contactRequest_createdByUserId_idx": {
+					"name": "contactRequest_createdByUserId_idx",
 					"columns": [
 						{
 							"expression": "created_by_user_id",
@@ -4361,36 +4361,36 @@
 				}
 			},
 			"foreignKeys": {
-				"friend_request_from_agent_user_id_user_id_fk": {
-					"name": "friend_request_from_agent_user_id_user_id_fk",
-					"tableFrom": "friend_request",
+				"contact_request_source_agent_user_id_user_id_fk": {
+					"name": "contact_request_source_agent_user_id_user_id_fk",
+					"tableFrom": "contact_request",
 					"tableTo": "user",
-					"columnsFrom": ["from_agent_user_id"],
+					"columnsFrom": ["source_agent_user_id"],
 					"columnsTo": ["id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				},
-				"friend_request_to_agent_user_id_user_id_fk": {
-					"name": "friend_request_to_agent_user_id_user_id_fk",
-					"tableFrom": "friend_request",
+				"contact_request_target_agent_user_id_user_id_fk": {
+					"name": "contact_request_target_agent_user_id_user_id_fk",
+					"tableFrom": "contact_request",
 					"tableTo": "user",
-					"columnsFrom": ["to_agent_user_id"],
+					"columnsFrom": ["target_agent_user_id"],
 					"columnsTo": ["id"],
 					"onDelete": "cascade",
 					"onUpdate": "no action"
 				},
-				"friend_request_created_by_user_id_user_id_fk": {
-					"name": "friend_request_created_by_user_id_user_id_fk",
-					"tableFrom": "friend_request",
+				"contact_request_created_by_user_id_user_id_fk": {
+					"name": "contact_request_created_by_user_id_user_id_fk",
+					"tableFrom": "contact_request",
 					"tableTo": "user",
 					"columnsFrom": ["created_by_user_id"],
 					"columnsTo": ["id"],
 					"onDelete": "set null",
 					"onUpdate": "no action"
 				},
-				"friend_request_send_approved_by_user_id_user_id_fk": {
-					"name": "friend_request_send_approved_by_user_id_user_id_fk",
-					"tableFrom": "friend_request",
+				"contact_request_send_approved_by_user_id_user_id_fk": {
+					"name": "contact_request_send_approved_by_user_id_user_id_fk",
+					"tableFrom": "contact_request",
 					"tableTo": "user",
 					"columnsFrom": ["send_approved_by_user_id"],
 					"columnsTo": ["id"],

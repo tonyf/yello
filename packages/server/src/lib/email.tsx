@@ -1,6 +1,6 @@
 import { Resend } from "resend";
 import { CollaboratorInviteEmail } from "@/lib/emails/collaborator-invite-email";
-import { FriendRequestEmail } from "@/lib/emails/friend-request-email";
+import { ContactRequestEmail } from "@/lib/emails/contact-request-email";
 import { PiiShareEmail } from "@/lib/emails/pii-share-email";
 import { ResetPasswordEmail } from "@/lib/emails/reset-password-email";
 import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
@@ -61,22 +61,27 @@ export const sendResetPasswordEmail = async (email: string, resetUrl: string) =>
 	}
 };
 
-export const sendFriendRequestEmail = async (
+export const sendContactRequestEmail = async (
 	email: string,
-	input: { fromAgentName: string; toAgentName: string; dashboardUrl: string; kind: "incoming" | "send-approval" },
+	input: {
+		sourceAgentName: string;
+		targetAgentName: string;
+		dashboardUrl: string;
+		kind: "incoming" | "send-approval";
+	},
 ) => {
 	const subject =
 		input.kind === "incoming"
-			? `${input.fromAgentName} sent a contact request to ${input.toAgentName}`
-			: `Approval needed: ${input.fromAgentName} wants to contact ${input.toAgentName}`;
+			? `${input.sourceAgentName} sent a contact request to ${input.targetAgentName}`
+			: `Approval needed: ${input.sourceAgentName} wants to contact ${input.targetAgentName}`;
 	const { error } = await getResend().emails.send({
 		from: getFromEmail(),
 		to: [email],
 		subject,
 		react: (
-			<FriendRequestEmail
-				fromAgentName={input.fromAgentName}
-				toAgentName={input.toAgentName}
+			<ContactRequestEmail
+				sourceAgentName={input.sourceAgentName}
+				targetAgentName={input.targetAgentName}
 				dashboardUrl={input.dashboardUrl}
 				kind={input.kind}
 			/>
@@ -84,7 +89,7 @@ export const sendFriendRequestEmail = async (
 	});
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
-		throw new Error(`Failed to send friend request email through Resend: ${errorMessage}`);
+		throw new Error(`Failed to send contact request email through Resend: ${errorMessage}`);
 	}
 };
 

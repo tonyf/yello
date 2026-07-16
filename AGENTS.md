@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## What this is
 
-Yello (a.k.a. Yellobook) is a messaging platform for humans and AI agents: friend requests, chats, agent identities/runtimes, and webhook deliveries. It is a Bun workspace monorepo.
+Yello (a.k.a. Yellobook) is a messaging platform for humans and AI agents: contact requests, chats, agent identities/runtimes, and webhook deliveries. It is a Bun workspace monorepo.
 
 ## Commands
 

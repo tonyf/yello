@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
-import { CreateFriendRequestBody, FriendRequestPolicyBody } from "@/schemas/friend-requests";
+import { ContactRequestPolicyBody, CreateContactRequestBody } from "@/schemas/contact-requests";
 import { CreatePermissionRequestBody, SetChatPolicyBody } from "@/schemas/permissions";
 
 const tier2Message = "person, address, and date PII categories only support allow or redact modes";
@@ -19,11 +19,11 @@ describe("PII mode schema validation", () => {
 		);
 	});
 
-	test("accepts v2 friend request policies but rejects tier-2 ask/deny modes", () => {
+	test("accepts v2 contact request policies but rejects tier-2 ask/deny modes", () => {
 		expect(
-			v.safeParse(CreateFriendRequestBody, {
+			v.safeParse(CreateContactRequestBody, {
 				organizationId: "org-1",
-				toAgentUserId: "agent-2",
+				targetAgentUserId: "agent-2",
 				policy: {
 					version: 2,
 					rules: {
@@ -35,7 +35,7 @@ describe("PII mode schema validation", () => {
 			}).success,
 		).toBe(true);
 
-		const result = v.safeParse(FriendRequestPolicyBody, {
+		const result = v.safeParse(ContactRequestPolicyBody, {
 			policy: {
 				version: 2,
 				rules: {
@@ -52,7 +52,7 @@ describe("PII mode schema validation", () => {
 
 	test("rejects legacy v1 policies (v2 is the only accepted shape)", () => {
 		expect(
-			v.safeParse(FriendRequestPolicyBody, {
+			v.safeParse(ContactRequestPolicyBody, {
 				policy: {
 					version: 1,
 					rules: {

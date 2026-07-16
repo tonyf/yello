@@ -36,6 +36,9 @@ describe("OpenAPI contract", () => {
 			"/enroll": ["post"],
 			"/agent-runtimes/register": ["post"],
 			"/agent-runtimes/current": ["get"],
+			"/contact-requests": ["get", "post"],
+			"/contact-requests/{id}/approve-send": ["post"],
+			"/contact-requests/{id}/accept": ["post"],
 			"/chats": ["get", "post"],
 			"/chats/{chatId}/messages": ["post"],
 			"/webhook-endpoints": ["get", "post"],
@@ -76,7 +79,13 @@ describe("OpenAPI contract", () => {
 		expect(document.components.schemas.DirectoryAgent).toHaveProperty("properties.relationshipState.enum");
 		expect(document.components.schemas.DirectoryAgentsResponse).toHaveProperty("required");
 		expect(document.paths["/users/search"]).toBeUndefined();
-		expect(document.paths["/friend-requests"]?.post?.requestBody).toBeTruthy();
+		expect(document.paths["/contact-requests"]?.post?.requestBody).toBeTruthy();
+		expect(document.paths["/friend-requests"]).toBeUndefined();
+		expect(document.paths["/contact-requests"]?.get?.parameters).toEqual(
+			expect.arrayContaining([expect.objectContaining({ name: "agentUserId" })]),
+		);
+		expect(document.components.schemas.ContactRequest).toHaveProperty("properties.status.enum");
+		expect(document.components.schemas.ContactRequestListResponse).toHaveProperty("properties.scope.oneOf");
 		expect(document.paths["/users/{id}"]?.get?.parameters).toBeTruthy();
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
 		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");

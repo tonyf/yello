@@ -11,10 +11,10 @@ import {
 	type CreateChatRequest,
 	DEFAULT_AGENT_CAPABILITIES,
 	type PaginatedResponse,
-	type FriendRequest as SharedFriendRequest,
-	type FriendRequestAgent as SharedFriendRequestAgent,
-	type FriendRequestDirection as SharedFriendRequestDirection,
-	type FriendRequestStatus as SharedFriendRequestStatus,
+	type ContactRequest as SharedContactRequest,
+	type ContactRequestAgent as SharedContactRequestAgent,
+	type ContactRequestDirection as SharedContactRequestDirection,
+	type ContactRequestStatus as SharedContactRequestStatus,
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
@@ -262,26 +262,31 @@ export type AgentContact = {
 	addedAt: string;
 };
 
-export type FriendRequestStatus = SharedFriendRequestStatus;
-export type FriendRequestDirection = SharedFriendRequestDirection;
-export type FriendRequestAgent = SharedFriendRequestAgent;
-export type FriendRequest = SharedFriendRequest;
+export type ContactRequestStatus = SharedContactRequestStatus;
+export type ContactRequestDirection = SharedContactRequestDirection;
+export type ContactRequestAgent = SharedContactRequestAgent;
+export type ContactRequest = SharedContactRequest;
 
-export type CreateFriendRequestOptions = {
-	fromAgentUserId?: string;
-	toAgentUserId?: string;
-	toAgentHandle?: string;
+export type CreateContactRequestOptions = {
+	sourceAgentUserId?: string;
+	targetAgentUserId?: string;
+	targetAgentHandle?: string;
 	reason?: string;
 	policy?: ContactPolicy;
 };
 
-export type CreatedFriendRequest = {
+export type ListContactRequestsOptions = {
+	agentUserId?: string;
+	direction?: ContactRequestDirection;
+};
+
+export type CreatedContactRequest = {
 	id: string;
-	fromAgentUserId: string;
-	toAgentUserId: string;
+	sourceAgentUserId: string;
+	targetAgentUserId: string;
 	reason: string | null;
 	policy: ContactPolicy;
-	status: FriendRequestStatus;
+	status: ContactRequestStatus;
 	createdAt: string;
 	sendApprovedAt: string | null;
 };
@@ -1445,51 +1450,62 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			};
 		},
 
-		async listFriendRequests(direction: FriendRequestDirection = "incoming"): Promise<FriendRequest[]> {
-			const params = new URLSearchParams({ direction });
-			return requestAllPages<FriendRequest>(`/api/friend-requests?${params.toString()}`, {
+		async listContactRequests(options: ListContactRequestsOptions = {}): Promise<ContactRequest[]> {
+			const params = new URLSearchParams({ direction: options.direction ?? "incoming" });
+			if (options.agentUserId) params.set("agentUserId", options.agentUserId);
+			return requestAllPages<ContactRequest>(`/api/contact-requests?${params.toString()}`, {
 				capability: "contacts:list",
 			});
 		},
 
-		async createFriendRequest(body: CreateFriendRequestOptions): Promise<CreatedFriendRequest> {
-			return request<CreatedFriendRequest>("/api/friend-requests", {
+		async createContactRequest(body: CreateContactRequestOptions): Promise<CreatedContactRequest> {
+			return request<CreatedContactRequest>("/api/contact-requests", {
 				method: "POST",
 				body: JSON.stringify(body),
 				capability: "contacts:request",
 			});
 		},
 
-		async acceptFriendRequest(requestId: string, body: { policy?: ContactPolicy } = {}): Promise<{ accepted: true }> {
-			return request<{ accepted: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/accept`, {
+		async acceptContactRequest(
+			requestId: string,
+			body: { policy?: ContactPolicy } = {},
+		): Promise<{ accepted: true }> {
+			return request<{ accepted: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/accept`, {
 				method: "POST",
 				capability: "contacts:approve",
 				body: JSON.stringify(body),
 			});
 		},
 
-		async rejectFriendRequest(requestId: string): Promise<{ rejected: true }> {
-			return request<{ rejected: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/reject`, {
+		async rejectContactRequest(requestId: string): Promise<{ rejected: true }> {
+			return request<{ rejected: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/reject`, {
 				method: "POST",
 				capability: "contacts:approve",
 			});
 		},
 
-		async approveFriendRequestSend(
+		async approveContactRequestSend(
 			requestId: string,
 			body: { policy?: ContactPolicy } = {},
 		): Promise<{ approved: true }> {
-			return request<{ approved: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/approve-send`, {
+			return request<{ approved: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/approve-send`, {
 				method: "POST",
 				capability: "contacts:approve",
 				body: JSON.stringify(body),
 			});
 		},
 
-		async denyFriendRequestSend(requestId: string): Promise<{ denied: true }> {
-			return request<{ denied: true }>(`/api/friend-requests/${encodeURIComponent(requestId)}/deny-send`, {
+		async denyContactRequestSend(requestId: string): Promise<{ denied: true }> {
+			return request<{ denied: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}/deny-send`, {
 				method: "POST",
 				capability: "contacts:approve",
+			});
+		},
+
+		async deleteContactRequest(requestId: string): Promise<{ deleted: true }> {
+			return request<{ deleted: true }>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+				method: "DELETE",
+				capability: "contacts:request",
 			});
 		},
 

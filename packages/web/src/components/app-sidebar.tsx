@@ -20,7 +20,7 @@ const navItems = [
 	{ title: "Activity", to: "/dashboard" as const, icon: LayoutDashboardIcon },
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
-	{ title: "Requests", to: "/dashboard/friend-requests" as const, icon: InboxIcon },
+	{ title: "Requests", to: "/dashboard/contact-requests" as const, icon: InboxIcon },
 	{ title: "Billing", to: "/dashboard/billing" as const, icon: CreditCardIcon },
 ];
 

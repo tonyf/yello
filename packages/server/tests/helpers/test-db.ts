@@ -147,20 +147,20 @@ export async function makePersonalAgent(
 	return { user };
 }
 
-export async function makeFriendRequest(
+export async function makeContactRequest(
 	db: TestDb,
-	input: Partial<typeof schema.friendRequest.$inferInsert> &
-		Pick<typeof schema.friendRequest.$inferInsert, "fromAgentUserId" | "toAgentUserId">,
+	input: Partial<typeof schema.contactRequest.$inferInsert> &
+		Pick<typeof schema.contactRequest.$inferInsert, "sourceAgentUserId" | "targetAgentUserId">,
 ) {
 	const [row] = await db
-		.insert(schema.friendRequest)
+		.insert(schema.contactRequest)
 		.values({
 			id: nextId("freq"),
 			status: "pending",
 			...input,
 		})
 		.returning();
-	if (!row) throw new Error("failed to insert friend request fixture");
+	if (!row) throw new Error("failed to insert contact request fixture");
 	return row;
 }
 

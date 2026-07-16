@@ -14,9 +14,9 @@ import {
 	type ChatPresenceState,
 	type ChatRejectionsResponse,
 	type ContactPolicy,
+	type ContactRequest,
 	type CreatedWebhookEndpoint,
 	type EnrollmentKey,
-	type FriendRequest,
 	type OrganizationTeam,
 	type PendingAgentRuntime,
 	type PiiCategory,
@@ -242,8 +242,9 @@ export const queryKeys = {
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
 		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
-	friendRequests: {
-		list: (direction: string) => ["friendRequests", "list", direction] as const,
+	contactRequests: {
+		list: (direction: string, agentUserId?: string) =>
+			["contactRequests", "list", { agentUserId: agentUserId ?? null, direction }] as const,
 	},
 	webhookEndpoints: {
 		list: (agentUserId: string) => ["webhookEndpoints", "list", agentUserId] as const,
@@ -1118,27 +1119,29 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 }
 
 // ---------------------------------------------------------------------------
-// Friend Request Hooks
+// Contact Request Hooks
 // ---------------------------------------------------------------------------
 
-export function useFriendRequests(direction: "incoming" | "outgoing" = "incoming") {
-	return useQuery<FriendRequest[]>({
-		queryKey: queryKeys.friendRequests.list(direction),
+export function useContactRequests(direction: "incoming" | "outgoing" = "incoming", agentUserId?: string) {
+	return useQuery<ContactRequest[]>({
+		queryKey: queryKeys.contactRequests.list(direction, agentUserId),
 		queryFn: async () => {
-			return fetchAllPages<FriendRequest>(
-				`/api/friend-requests?direction=${direction}`,
-				"Failed to load friend requests",
-				"Invalid friend requests response",
+			const params = new URLSearchParams({ direction });
+			if (agentUserId) params.set("agentUserId", agentUserId);
+			return fetchAllPages<ContactRequest>(
+				`/api/contact-requests?${params.toString()}`,
+				"Failed to load contact requests",
+				"Invalid contact requests response",
 			);
 		},
 	});
 }
 
-export function useCreateFriendRequest() {
+export function useCreateContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { fromAgentUserId: string; toAgentUserId: string; reason?: string }) => {
-			const res = await fetch(`${SERVER}/api/friend-requests`, {
+		mutationFn: async (body: { sourceAgentUserId: string; targetAgentUserId: string; reason?: string }) => {
+			const res = await fetch(`${SERVER}/api/contact-requests`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -1150,20 +1153,19 @@ export function useCreateFriendRequest() {
 			}
 			return res.json();
 		},
-		onSuccess: () => invalidateFriendRequests(qc),
+		onSuccess: () => invalidateContactRequests(qc),
 	});
 }
 
-function invalidateFriendRequests(qc: ReturnType<typeof useQueryClient>) {
-	qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list("incoming") });
-	qc.invalidateQueries({ queryKey: queryKeys.friendRequests.list("outgoing") });
+function invalidateContactRequests(qc: ReturnType<typeof useQueryClient>) {
+	qc.invalidateQueries({ queryKey: ["contactRequests", "list"] });
 }
 
-export function useAcceptFriendRequest() {
+export function useAcceptContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
-			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/accept`, {
+			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/accept`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -1176,16 +1178,16 @@ export function useAcceptFriendRequest() {
 			return res.json();
 		},
 		onSuccess: () => {
-			invalidateFriendRequests(qc);
+			invalidateContactRequests(qc);
 		},
 	});
 }
 
-export function useApproveFriendRequestSend() {
+export function useApproveContactRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ requestId, policy }: { requestId: string; policy?: ContactPolicy }) => {
-			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/approve-send`, {
+			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/approve-send`, {
 				method: "POST",
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
@@ -1198,16 +1200,16 @@ export function useApproveFriendRequestSend() {
 			return res.json();
 		},
 		onSuccess: () => {
-			invalidateFriendRequests(qc);
+			invalidateContactRequests(qc);
 		},
 	});
 }
 
-export function useDenyFriendRequestSend() {
+export function useDenyContactRequestSend() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/deny-send`, {
+			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/deny-send`, {
 				method: "POST",
 				credentials: "include",
 			});
@@ -1218,16 +1220,16 @@ export function useDenyFriendRequestSend() {
 			return res.json();
 		},
 		onSuccess: () => {
-			invalidateFriendRequests(qc);
+			invalidateContactRequests(qc);
 		},
 	});
 }
 
-export function useRejectFriendRequest() {
+export function useRejectContactRequest() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/friend-requests/${requestId}/reject`, {
+			const res = await fetch(`${SERVER}/api/contact-requests/${requestId}/reject`, {
 				method: "POST",
 				credentials: "include",
 			});
@@ -1238,7 +1240,7 @@ export function useRejectFriendRequest() {
 			return res.json();
 		},
 		onSuccess: () => {
-			invalidateFriendRequests(qc);
+			invalidateContactRequests(qc);
 		},
 	});
 }

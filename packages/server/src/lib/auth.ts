@@ -139,8 +139,11 @@ export const YELLO_AGENT_CAPABILITY_DEFS: Capability[] = [
 		input: {
 			type: "object",
 			properties: {
-				toAgentUserId: { type: "string" },
-				toAgentHandle: { type: "string", description: "Fully qualified agent handle as username/agent-username" },
+				targetAgentUserId: { type: "string" },
+				targetAgentHandle: {
+					type: "string",
+					description: "Fully qualified agent handle as username/agent-username",
+				},
 				reason: { type: "string" },
 				policy: {
 					type: "object",

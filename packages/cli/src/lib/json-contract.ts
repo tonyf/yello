@@ -2,8 +2,8 @@ import type {
 	Agent,
 	AgentRuntimeLink,
 	Chat,
-	FriendRequest,
-	FriendRequestAgent,
+	ContactRequest,
+	ContactRequestAgent,
 	OrganizationMember,
 	OrganizationTeam,
 	PublicAgentSearchResult,
@@ -226,17 +226,17 @@ export function projectVerifiedMessage(
 	};
 }
 
-export function projectFriendRequest(request: FriendRequest) {
-	const fromAgent = projectFriendRequestAgent(request.fromAgent);
-	const toAgent = projectFriendRequestAgent(request.toAgent);
-	const peer = request.direction === "incoming" ? fromAgent : toAgent;
+export function projectContactRequest(request: ContactRequest) {
+	const sourceAgent = projectContactRequestAgent(request.sourceAgent);
+	const targetAgent = projectContactRequestAgent(request.targetAgent);
+	const peer = request.direction === "incoming" ? sourceAgent : targetAgent;
 
 	return {
 		id: request.id,
 		direction: request.direction,
 		status: request.status,
-		fromAgent,
-		toAgent,
+		sourceAgent,
+		targetAgent,
 		peer,
 		reason: request.reason,
 		policy: request.policy,
@@ -328,7 +328,7 @@ function projectChatParticipant(
 	};
 }
 
-function projectFriendRequestAgent(agent: FriendRequestAgent) {
+function projectContactRequestAgent(agent: ContactRequestAgent) {
 	return {
 		userId: agent.userId,
 		name: agent.name,
@@ -340,7 +340,7 @@ function projectFriendRequestAgent(agent: FriendRequestAgent) {
 	};
 }
 
-function requestActionRequired(request: FriendRequest) {
+function requestActionRequired(request: ContactRequest) {
 	if (request.status === "pending_approval" && request.direction === "outgoing") return "approve_or_deny_send";
 	if (request.status === "pending" && request.direction === "incoming") return "accept_or_reject";
 	if (request.status === "pending") return "wait_for_recipient";

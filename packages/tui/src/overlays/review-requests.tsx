@@ -1,5 +1,5 @@
 import { useKeyboard } from "@opentui/react";
-import type { FriendRequest, FriendRequestAgent } from "@yellobook/core";
+import type { ContactRequest, ContactRequestAgent } from "@yellobook/core";
 import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { formatAgentHandle } from "../lib/agent-handle";
@@ -12,15 +12,15 @@ type ActionOption = {
 	description: string;
 	value: string;
 	action: RequestAction;
-	request: FriendRequest;
+	request: ContactRequest;
 };
 
-function agentLabel(agent: FriendRequestAgent) {
+function agentLabel(agent: ContactRequestAgent) {
 	return agent.ownerHandle && agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : agent.name;
 }
 
-function requestLabel(request: FriendRequest) {
-	return `${agentLabel(request.fromAgent)} -> ${agentLabel(request.toAgent)}`;
+function requestLabel(request: ContactRequest) {
+	return `${agentLabel(request.sourceAgent)} -> ${agentLabel(request.targetAgent)}`;
 }
 
 function actionName(action: RequestAction) {
@@ -38,7 +38,7 @@ function actionName(action: RequestAction) {
 
 export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () => void; onClose: () => void }) {
 	const api = useApi();
-	const [requests, setRequests] = useState<FriendRequest[]>([]);
+	const [requests, setRequests] = useState<ContactRequest[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 
@@ -52,8 +52,8 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 			setError(null);
 			try {
 				const [incoming, outgoing] = await Promise.all([
-					api.listFriendRequests("incoming"),
-					api.listFriendRequests("outgoing"),
+					api.listContactRequests({ direction: "incoming" }),
+					api.listContactRequests({ direction: "outgoing" }),
 				]);
 				setRequests([...incoming, ...outgoing]);
 			} catch (err) {
@@ -114,16 +114,16 @@ export function ReviewRequestsOverlay({ onChanged, onClose }: { onChanged: () =>
 		try {
 			switch (option.action) {
 				case "approve-send":
-					await api.approveFriendRequestSend(option.request.id);
+					await api.approveContactRequestSend(option.request.id);
 					break;
 				case "deny-send":
-					await api.denyFriendRequestSend(option.request.id);
+					await api.denyContactRequestSend(option.request.id);
 					break;
 				case "accept":
-					await api.acceptFriendRequest(option.request.id);
+					await api.acceptContactRequest(option.request.id);
 					break;
 				case "reject":
-					await api.rejectFriendRequest(option.request.id);
+					await api.rejectContactRequest(option.request.id);
 					break;
 			}
 			await loadRequests?.();

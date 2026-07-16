@@ -209,14 +209,14 @@ export const accountSignupInvite = pgTable(
 	],
 );
 
-export const friendRequest = pgTable(
-	"friend_request",
+export const contactRequest = pgTable(
+	"contact_request",
 	{
 		id: text("id").primaryKey(),
-		fromAgentUserId: text("from_agent_user_id")
+		sourceAgentUserId: text("source_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		toAgentUserId: text("to_agent_user_id")
+		targetAgentUserId: text("target_agent_user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		reason: text("reason"),
@@ -230,16 +230,16 @@ export const friendRequest = pgTable(
 		respondedAt: timestamp("responded_at"),
 	},
 	(table) => [
-		uniqueIndex("friendRequest_active_pair_uidx")
+		uniqueIndex("contactRequest_active_pair_uidx")
 			.on(
-				sql`least(${table.fromAgentUserId}, ${table.toAgentUserId})`,
-				sql`greatest(${table.fromAgentUserId}, ${table.toAgentUserId})`,
+				sql`least(${table.sourceAgentUserId}, ${table.targetAgentUserId})`,
+				sql`greatest(${table.sourceAgentUserId}, ${table.targetAgentUserId})`,
 			)
 			.where(sql`${table.status} IN ('pending_approval', 'pending')`),
-		index("friendRequest_fromAgentUserId_idx").on(table.fromAgentUserId),
-		index("friendRequest_toAgentUserId_idx").on(table.toAgentUserId),
-		index("friendRequest_status_idx").on(table.status),
-		index("friendRequest_createdByUserId_idx").on(table.createdByUserId),
+		index("contactRequest_sourceAgentUserId_idx").on(table.sourceAgentUserId),
+		index("contactRequest_targetAgentUserId_idx").on(table.targetAgentUserId),
+		index("contactRequest_status_idx").on(table.status),
+		index("contactRequest_createdByUserId_idx").on(table.createdByUserId),
 	],
 );
 

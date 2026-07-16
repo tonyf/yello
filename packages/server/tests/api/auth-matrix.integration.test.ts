@@ -1,6 +1,16 @@
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
-import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg, makeUser } from "../helpers/test-db";
+import {
+	makeAgent,
+	makeContactEdge,
+	makeContactRequest,
+	makeHuman,
+	makeMember,
+	makeOrg,
+	makePersonalAgent,
+	makeUser,
+} from "../helpers/test-db";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -203,6 +213,25 @@ async function callResponse(appModule: string, method: string, path: string, cal
 
 async function call(appModule: string, method: string, path: string, caller: Caller, body?: unknown): Promise<number> {
 	return (await callResponse(appModule, method, path, caller, body)).status;
+}
+
+type OwnerScopeInventoryBody = {
+	data?: Array<{
+		userId: string;
+		canManage: boolean;
+		callerRelation: "managed" | "self" | "same_owner";
+		handle: string | null;
+		ownerHandle: string | null;
+	}>;
+};
+
+async function requestOwnerScopeInventory(caller: Caller) {
+	const response = await callResponse("@/api/agents", "GET", "/?page=1&pageSize=100", caller);
+	return { response, body: (await response.json()) as OwnerScopeInventoryBody };
+}
+
+function inventoryIds(body: OwnerScopeInventoryBody) {
+	return new Set(body.data?.map((row) => row.userId));
 }
 
 describe("authorization boundary matrix", () => {
@@ -629,5 +658,164 @@ describe("authorization boundary matrix", () => {
 		expect(await createOrgOwned({ user: ownerElsewhere.user })).toBe(403); // not an admin of org A
 		expect(await createOrgOwned({ user: memberA.user })).toBe(403); // org-owned agents require org admin
 		expect(await createOrgOwned({ user: ownerA.user })).toBe(200);
+	});
+
+	it("human owner-scope inventory separates personal ownership from organization management", async () => {
+		const { db } = world;
+		const org = await makeOrg(db, { slug: "inventory-org", name: "Inventory Org" });
+		const owner = await makeUser(db, { username: "inventory-owner" });
+		const admin = await makeUser(db, { username: "inventory-admin" });
+		const member = await makeUser(db, { username: "inventory-member" });
+		const unmanaged = await makeUser(db, { username: "inventory-unmanaged" });
+		await makeMember(db, { organizationId: org.id, userId: owner.id, role: "owner" });
+		await makeMember(db, { organizationId: org.id, userId: admin.id, role: "admin" });
+		await makeMember(db, { organizationId: org.id, userId: member.id, role: "member" });
+
+		const ownerPersonal = await makePersonalAgent(db, owner.id, {
+			username: "owner-personal",
+			createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		});
+		const memberPersonal = await makePersonalAgent(db, member.id, { username: "member-personal" });
+		const unmanagedPersonal = await makePersonalAgent(db, unmanaged.id, { username: "unmanaged-personal" });
+		const orgAgent = await makeAgent(db, org.id, {
+			username: "org-agent",
+			createdAt: new Date("2026-01-02T00:00:00.000Z"),
+		});
+
+		const ownerResult = await requestOwnerScopeInventory({ user: owner });
+		expect(ownerResult.response.status).toBe(200);
+		expect(inventoryIds(ownerResult.body)).toEqual(new Set([ownerPersonal.user.id, orgAgent.user.id]));
+		expect(ownerResult.body.data).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					userId: ownerPersonal.user.id,
+					canManage: true,
+					callerRelation: "managed",
+					handle: "inventory-owner/owner-personal",
+					ownerHandle: "inventory-owner",
+				}),
+				expect.objectContaining({
+					userId: orgAgent.user.id,
+					canManage: true,
+					callerRelation: "managed",
+					handle: "inventory-org/org-agent",
+					ownerHandle: "inventory-org",
+				}),
+			]),
+		);
+
+		const adminResult = await requestOwnerScopeInventory({ user: admin });
+		expect(inventoryIds(adminResult.body)).toEqual(new Set([orgAgent.user.id]));
+		expect(adminResult.body.data?.every((row) => row.canManage && row.callerRelation === "managed")).toBe(true);
+
+		const memberResult = await requestOwnerScopeInventory({ user: member });
+		expect(inventoryIds(memberResult.body)).toEqual(new Set([memberPersonal.user.id]));
+		const unmanagedResult = await requestOwnerScopeInventory({ user: unmanaged });
+		expect(inventoryIds(unmanagedResult.body)).toEqual(new Set([unmanagedPersonal.user.id]));
+	});
+
+	it("organization-owner runtime inventory is capability-scoped and excludes unrelated agent relationships", async () => {
+		const { db } = world;
+		const org = await makeOrg(db, { slug: "runtime-inventory-org", name: "Runtime Inventory Org" });
+		const runtimeSelf = await makeAgent(db, org.id, { username: "runtime-self" });
+		const sameOwner = await makeAgent(db, org.id, { username: "same-owner" });
+		const banned = await makeAgent(db, org.id, { username: "runtime-banned-agent", banned: true });
+		const deleted = await makeAgent(db, org.id, { username: "runtime-deleted-agent" });
+		await db.delete(schema.user).where(eq(schema.user.id, deleted.user.id));
+		const ownerless = await makeUser(db, {
+			role: "agent",
+			agentAuthId: "runtime-inventory-ownerless-auth",
+			username: "runtime-ownerless-agent",
+			isPublic: true,
+		});
+		const directoryOnlyOrg = await makeOrg(db, { slug: "runtime-directory-only" });
+		const directoryOnly = await makeAgent(db, directoryOnlyOrg.id, {
+			username: "runtime-directory-agent",
+			isPublic: true,
+		});
+		await makeContactEdge(db, { agentUserId: runtimeSelf.user.id, contactUserId: directoryOnly.user.id });
+
+		expect((await requestOwnerScopeInventory({ user: null })).response.status).toBe(401);
+		expect(
+			(
+				await requestOwnerScopeInventory({
+					user: null,
+					agentSession: runtimeSession([{ capability: "contacts:list", constraints: { scope: ["owner"] } }]),
+				})
+			).response.status,
+		).toBe(401);
+
+		const missingCapability = await requestOwnerScopeInventory({
+			user: runtimeSelf.user,
+			agentSession: runtimeSession([{ capability: "chats:send" }]),
+		});
+		expect(missingCapability.response.status).toBe(403);
+		const wrongScope = await requestOwnerScopeInventory({
+			user: runtimeSelf.user,
+			agentSession: runtimeSession([{ capability: "contacts:list", constraints: { scope: ["public"] } }]),
+		});
+		expect(wrongScope.response.status).toBe(403);
+
+		const orgRuntimeResult = await requestOwnerScopeInventory({
+			user: runtimeSelf.user,
+			agentSession: runtimeSession([{ capability: "contacts:list", constraints: { scope: ["owner"] } }]),
+		});
+		expect(orgRuntimeResult.response.status).toBe(200);
+		expect(inventoryIds(orgRuntimeResult.body)).toEqual(new Set([runtimeSelf.user.id, sameOwner.user.id]));
+		expect(orgRuntimeResult.body.data).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					userId: runtimeSelf.user.id,
+					canManage: false,
+					callerRelation: "self",
+					handle: "runtime-inventory-org/runtime-self",
+				}),
+				expect.objectContaining({
+					userId: sameOwner.user.id,
+					canManage: false,
+					callerRelation: "same_owner",
+					handle: "runtime-inventory-org/same-owner",
+				}),
+			]),
+		);
+		expect(inventoryIds(orgRuntimeResult.body).has(banned.user.id)).toBe(false);
+		expect(inventoryIds(orgRuntimeResult.body).has(deleted.user.id)).toBe(false);
+		expect(inventoryIds(orgRuntimeResult.body).has(ownerless.id)).toBe(false);
+		expect(inventoryIds(orgRuntimeResult.body).has(directoryOnly.user.id)).toBe(false);
+	});
+
+	it("personal-owner runtime inventory includes only self and same-owner agents", async () => {
+		const { db } = world;
+		const personalOwner = await makeUser(db, { username: "personal-runtime-owner" });
+		const otherOwner = await makeUser(db, { username: "other-personal-runtime-owner" });
+		const personalRuntimeSelf = await makePersonalAgent(db, personalOwner.id, { username: "personal-runtime-self" });
+		const personalSameOwner = await makePersonalAgent(db, personalOwner.id, { username: "personal-same-owner" });
+		const otherPersonalAgent = await makePersonalAgent(db, otherOwner.id, { username: "other-personal-agent" });
+		const ownerless = await makeUser(db, {
+			role: "agent",
+			agentAuthId: "personal-runtime-ownerless-auth",
+			username: "personal-runtime-ownerless",
+			isPublic: true,
+		});
+
+		const personalRuntimeResult = await requestOwnerScopeInventory({
+			user: personalRuntimeSelf.user,
+			agentSession: runtimeSession([{ capability: "contacts:list", constraints: { scope: ["owner"] } }]),
+		});
+		expect(inventoryIds(personalRuntimeResult.body)).toEqual(
+			new Set([personalRuntimeSelf.user.id, personalSameOwner.user.id]),
+		);
+		expect(inventoryIds(personalRuntimeResult.body).has(otherPersonalAgent.user.id)).toBe(false);
+		expect(
+			personalRuntimeResult.body.data?.find((row) => row.userId === personalRuntimeSelf.user.id)?.callerRelation,
+		).toBe("self");
+		expect(personalRuntimeResult.body.data?.every((row) => row.canManage === false)).toBe(true);
+
+		const ownerlessCallerResult = await requestOwnerScopeInventory({
+			user: ownerless,
+			agentSession: runtimeSession([{ capability: "contacts:list", constraints: { scope: ["owner"] } }]),
+		});
+		expect(ownerlessCallerResult.response.status).toBe(200);
+		expect(ownerlessCallerResult.body.data).toEqual([]);
 	});
 });

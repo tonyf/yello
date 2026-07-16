@@ -61,6 +61,7 @@ describe("json contract helpers", () => {
 			description: "Finds things",
 			username: "scout",
 			ownerHandle: "tony",
+			handle: "tony/scout",
 			owner,
 			isPublic: true,
 			image: null,

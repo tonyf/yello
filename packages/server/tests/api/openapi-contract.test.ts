@@ -21,6 +21,9 @@ describe("OpenAPI contract", () => {
 		expect(response.status).toBe(200);
 		const document = (await response.json()) as OpenApiDocument;
 		expect(document.openapi).toBe("3.1.0");
+		expect(app.routes.some((route) => route.method === "GET" && route.path === "/agents")).toBe(true);
+		expect(app.routes.some((route) => route.method === "GET" && route.path === "/users")).toBe(false);
+		expect(app.routes.some((route) => route.method === "POST" && route.path === "/users")).toBe(true);
 
 		for (const route of app.routes) {
 			const method = route.method.toLowerCase();
@@ -33,6 +36,7 @@ describe("OpenAPI contract", () => {
 		}
 
 		const detailed = {
+			"/agents": ["get"],
 			"/enroll": ["post"],
 			"/agent-runtimes/register": ["post"],
 			"/agent-runtimes/current": ["get"],
@@ -60,6 +64,19 @@ describe("OpenAPI contract", () => {
 			name: "x-api-key",
 		});
 		expect(document.components.schemas.PaginatedChats).toHaveProperty("properties.pagination.$ref");
+		expect(document.paths["/agents"]?.get?.parameters).toBeTruthy();
+		expect(document.paths["/agents"]?.get?.responses).toHaveProperty(
+			"200.content.application/json.schema.$ref",
+			"#/components/schemas/PaginatedOwnerScopeAgents",
+		);
+		expect(document.components.schemas.OwnerScopeAgent).toMatchObject({
+			properties: {
+				handle: { type: ["string", "null"] },
+				canManage: { type: "boolean" },
+				callerRelation: { enum: ["managed", "self", "same_owner"] },
+			},
+		});
+		expect(document.paths["/users"]?.get).toBeUndefined();
 		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
 		const directory = document.paths["/directory/agents"]?.get;
 		expect(directory?.security).toEqual([{ bearerAuth: [] }]);

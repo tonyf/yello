@@ -28,6 +28,7 @@ const agents: Agent[] = [
 			handle: "tony",
 		},
 		ownerHandle: "tony",
+		handle: "tony/scout",
 	},
 	{
 		userId: "agent-org",
@@ -48,6 +49,7 @@ const agents: Agent[] = [
 			handle: "acme",
 		},
 		ownerHandle: "acme",
+		handle: "acme/ops",
 	},
 ];
 

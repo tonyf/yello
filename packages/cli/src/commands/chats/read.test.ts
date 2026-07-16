@@ -65,7 +65,7 @@ describe("chats read acting-agent cursor", () => {
 		{ userId: "agent-1", name: "One", canManage: true },
 		{ userId: "agent-2", name: "Two", canManage: true },
 		{ userId: "agent-3", name: "Other", canManage: true },
-	] as Awaited<ReturnType<AuthenticatedRuntime["api"]["listAgents"]>>;
+	] as Awaited<ReturnType<AuthenticatedRuntime["api"]["listOwnerScopeAgents"]>>;
 
 	test("resolves a managed participant for a human direct-chat read", () => {
 		expect(resolveDirectChatViewerUserId(humanRuntime, agents, { userAId: "agent-1", userBId: "agent-peer" })).toBe(

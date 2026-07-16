@@ -131,11 +131,11 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			api.listChats()
 				.then(setChats)
 				.catch(() => {});
-			api.listAgents()
+			api.listOwnerScopeAgents()
 				.then(setAgents)
 				.catch(() => {});
 		} else {
-			api.listAgents()
+			api.listOwnerScopeAgents()
 				.then(async (result) => {
 					setAgents(result);
 					const source =

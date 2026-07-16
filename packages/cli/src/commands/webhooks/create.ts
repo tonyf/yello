@@ -22,7 +22,7 @@ const createCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const agents = await runtime.api.listAgents();
+			const agents = await runtime.api.listOwnerScopeAgents();
 			const agent = findAgent(agents, flags.agent);
 			if (!agent) throw new Error(`Agent "${flags.agent}" not found.`);
 

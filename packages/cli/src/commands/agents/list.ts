@@ -42,7 +42,7 @@ const listCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const agents = (await runtime.api.listAgents()).filter((agent) =>
+			const agents = (await runtime.api.listOwnerScopeAgents()).filter((agent) =>
 				flags.scope ? ownerKey(agent).toLowerCase() === flags.scope.toLowerCase() : true,
 			);
 			const groups = groupedAgents(agents);

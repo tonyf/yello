@@ -102,7 +102,7 @@ const createCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const needsAgentInventory = chatCreateNeedsAgentInventory(runtime);
-			const agents = needsAgentInventory ? await runtime.api.listAgents() : [];
+			const agents = needsAgentInventory ? await runtime.api.listOwnerScopeAgents() : [];
 			const selection = resolveChatCreateSelection(runtime, agents, flags.with, flags.as);
 			const result = await runtime.api.createChat(selection.request);
 

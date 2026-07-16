@@ -181,10 +181,12 @@ export type Agent = {
 	username: string | null;
 	owner: (AgentOwner & { handle?: string }) | null;
 	ownerHandle: string | null;
+	handle: string | null;
 	isPublic: boolean | null;
 	image?: string | null;
 	teamId?: string | null;
 	canManage?: boolean;
+	callerRelation?: "managed" | "self" | "same_owner";
 };
 
 export type PublicAgentSearchResult = {
@@ -1395,8 +1397,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrapData(result);
 		},
 
-		async listAgents(): Promise<Agent[]> {
-			return requestAllPages<Agent>("/api/users", {
+		async listOwnerScopeAgents(): Promise<Agent[]> {
+			return requestAllPages<Agent>("/api/agents", {
 				capability: "contacts:list",
 			});
 		},

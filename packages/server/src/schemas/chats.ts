@@ -12,10 +12,9 @@ export const ListChatRejectionsQuery = v.object({
 });
 
 export const CreateChatBody = v.object({
-	userAId: v.optional(v.string()),
-	userAHandle: v.optional(v.string()),
-	userBId: v.optional(v.string()),
-	userBHandle: v.optional(v.string()),
+	agentUserId: v.optional(v.string()),
+	peerAgentUserId: v.optional(v.string()),
+	peerAgentHandle: v.optional(v.string()),
 });
 
 export const ChatParams = v.object({
@@ -34,10 +33,12 @@ export const S2ChatAccessBody = v.object({
 export const CreateChatMessageBody = v.object({
 	content: v.pipe(v.string(), v.nonEmpty("content is required")),
 	clientMessageId: v.optional(v.pipe(v.string(), v.nonEmpty("clientMessageId is required"), v.maxLength(128))),
+	senderUserId: v.optional(v.pipe(v.string(), v.nonEmpty("senderUserId is required"))),
 });
 
 export const UpdateReadCursorBody = v.object({
 	lastReadSeqNum: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	readerUserId: v.optional(v.pipe(v.string(), v.nonEmpty("readerUserId is required"))),
 });
 
 export const ChatPresenceBody = v.object({

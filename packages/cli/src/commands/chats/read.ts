@@ -1,5 +1,6 @@
 import { defineCommand, option } from "@bunli/core";
 import {
+	type Chat,
 	type ChatPiiRevealsResponse,
 	consumeS2SseText,
 	createPiiRevealResolver,
@@ -15,7 +16,22 @@ import { bold, cyan, dim, red } from "../../lib/format.js";
 import { jsonDocument, jsonEvent, projectChat, projectVerifiedMessage, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
 import { startChatFollowPresence } from "../../lib/presence.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import {
+	type AuthenticatedRuntime,
+	requireAuthenticatedRuntime,
+	resolveManagedActingAgentUserId,
+} from "../../lib/runtime.js";
+
+export function resolveDirectChatViewerUserId(
+	runtime: AuthenticatedRuntime,
+	agents: Awaited<ReturnType<AuthenticatedRuntime["api"]["listAgents"]>>,
+	chat: Pick<Chat, "userAId" | "userBId">,
+	requested?: string,
+) {
+	const participantIds = new Set([chat.userAId, chat.userBId]);
+	const managedParticipants = agents.filter((agent) => participantIds.has(agent.userId));
+	return resolveManagedActingAgentUserId(runtime, managedParticipants, requested);
+}
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -55,6 +71,17 @@ export async function resolveHumanReadableMessageContent(
 ) {
 	if (!message.isValid) return message.content;
 	return resolver.resolve(message.content);
+}
+
+export function readCursorForChatViewer(chat: Pick<Chat, "readCursors">, viewerUserId: string) {
+	return chat.readCursors?.[viewerUserId] ?? null;
+}
+
+export function readCursorUpdateForViewer(authenticatedUserId: string, viewerUserId: string, lastReadSeqNum: number) {
+	return {
+		lastReadSeqNum,
+		...(viewerUserId === authenticatedUserId ? {} : { readerUserId: viewerUserId }),
+	};
 }
 
 function printMessage(
@@ -219,6 +246,9 @@ const readCommand = defineCommand({
 		with: option(z.string().optional(), {
 			description: "Peer agent as <username>/<agent-username>",
 		}),
+		as: option(z.string().optional(), {
+			description: "Managed participant to read as (required when a human manages both chat participants)",
+		}),
 		chat: option(z.string().optional(), {
 			description: "Chat ID",
 		}),
@@ -259,21 +289,34 @@ const readCommand = defineCommand({
 
 			const runtime = await requireAuthenticatedRuntime();
 			let chatId = flags.chat;
+			let chatViewerUserId = runtime.user.id;
 			if (flags.with) {
 				const peer = parseAgentHandle(flags.with);
 				const profile = await runtime.api.getAgentProfile(peer.ownerHandle, peer.username);
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
+				const actingAgentUserId = resolveManagedActingAgentUserId(
+					runtime,
+					managedAgents,
+					flags.as,
+					profile.agent.userId,
+				);
 				const chat = await runtime.api.createChat({
-					userAId: runtime.user.id,
-					userBId: profile.agent.userId,
+					agentUserId: runtime.mode === "human" ? actingAgentUserId : undefined,
+					peerAgentUserId: profile.agent.userId,
 				});
 				chatId = chat.id;
+				chatViewerUserId = actingAgentUserId;
 			}
 
 			if (!chatId) throw new Error("Chat ID is required.");
 
 			const chat = await runtime.api.getChatDetail(chatId);
+			if (flags.chat) {
+				const managedAgents = runtime.mode === "human" ? await runtime.api.listAgents() : [];
+				chatViewerUserId = resolveDirectChatViewerUserId(runtime, managedAgents, chat, flags.as);
+			}
 			const piiResolver = createHumanReadablePiiResolver(() => runtime.api.getChatPiiReveals(chat.id));
-			const projectedChat = projectChat(chat, runtime.user.id);
+			const projectedChat = projectChat(chat, chatViewerUserId);
 			const messageUsers = Object.fromEntries(
 				projectedChat.participants.map((participant) => [
 					participant.userId,
@@ -283,14 +326,15 @@ const readCommand = defineCommand({
 			// JSON output keeps raw content tokens so machine consumers can resolve via the API.
 			const projectMessage = (message: VerifiedChatMessage) =>
 				projectVerifiedMessage(message, {
-					currentUserId: runtime.user.id,
+					currentUserId: chatViewerUserId,
 					users: messageUsers,
 				});
 			const jsonMeta = runtimeMeta(runtime, { chatId: chat.id });
 			const access = await runtime.api.getS2ChatAccess(chatId);
 			const checkpointEnabled = flags.checkpoint && runtime.mode === "agent";
+			const serverCursorEnabled = flags.checkpoint || flags.unread;
 			const checkpoint = checkpointEnabled ? getChatOffset(chatId, runtime.user.id) : null;
-			const serverCursor = flags.unread ? (chat.readCursors?.[runtime.user.id] ?? null) : null;
+			const serverCursor = flags.unread ? readCursorForChatViewer(chat, chatViewerUserId) : null;
 			const resumeOffset =
 				flags.unread && serverCursor !== null
 					? Math.max(serverCursor, checkpoint ?? -1)
@@ -304,9 +348,14 @@ const readCommand = defineCommand({
 			let maxProcessedSeqNum = checkpoint ?? -1;
 
 			async function recordCheckpoint(seqNum: number) {
-				if (!checkpointEnabled || seqNum <= maxProcessedSeqNum) return;
-				maxProcessedSeqNum = updateChatOffset(chat.id, runtime.user.id, seqNum);
-				await runtime.api.updateChatReadCursor(chat.id, { lastReadSeqNum: maxProcessedSeqNum }).catch(() => {});
+				if (!serverCursorEnabled || seqNum <= maxProcessedSeqNum) return;
+				maxProcessedSeqNum = checkpointEnabled ? updateChatOffset(chat.id, runtime.user.id, seqNum) : seqNum;
+				await runtime.api
+					.updateChatReadCursor(
+						chat.id,
+						readCursorUpdateForViewer(runtime.user.id, chatViewerUserId, maxProcessedSeqNum),
+					)
+					.catch(() => {});
 			}
 
 			if (flags.json) {
@@ -398,7 +447,7 @@ const readCommand = defineCommand({
 							printMessage(
 								message,
 								{
-									currentUserId: runtime.user.id,
+									currentUserId: chatViewerUserId,
 									userAId: chat.userAId,
 									userAName: chat.userAName,
 									userBName: chat.userBName,
@@ -420,7 +469,7 @@ const readCommand = defineCommand({
 						printMessage(
 							message,
 							{
-								currentUserId: runtime.user.id,
+								currentUserId: chatViewerUserId,
 								userAId: chat.userAId,
 								userAName: chat.userAName,
 								userBName: chat.userBName,

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
@@ -13,13 +13,16 @@ import {
 	ChatPermissionsButton,
 	type ChatPermissionsController,
 	ChatPermissionsDialog,
+	ChatSenderSelector,
+	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
 // approve/deny/revoke calls. useAgents/useChatPermissions are only used by the controller hook, which
 // these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
-const { approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
+	agentsState: { data: [] as Array<{ userId: string; canManage?: boolean }> },
 	approveMutate: vi.fn(),
 	denyMutate: vi.fn(),
 	setPolicyMutate: vi.fn(),
@@ -27,7 +30,7 @@ const { approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useAgents: () => ({ data: [] }),
+	useAgents: () => ({ data: agentsState.data }),
 	useChatPermissions: () => ({ data: undefined }),
 	useApprovePermissionRequest: () => ({ mutateAsync: approveMutate, isPending: false, variables: undefined }),
 	useDenyPermissionRequest: () => ({ mutateAsync: denyMutate, isPending: false, variables: undefined }),
@@ -93,6 +96,7 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		candidates: [SENDER_ID],
 		senderUserId: SENDER_ID,
 		setSenderUserId: vi.fn(),
+		senderLocked: false,
 		isAdmin: true,
 		canView: true,
 		permissions: PERMISSIONS,
@@ -104,10 +108,106 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 }
 
 afterEach(() => {
+	agentsState.data = [];
 	approveMutate.mockReset();
 	denyMutate.mockReset();
 	setPolicyMutate.mockReset();
 	revokeMutate.mockReset();
+});
+
+describe("useChatPermissionsController", () => {
+	test("requires an explicit sender when the owner manages both chat participants", () => {
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+			}),
+		);
+
+		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
+		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.canView).toBe(false);
+	});
+
+	test("restores parent-persisted sender selections while switching chats", () => {
+		const thirdAgentId = "user-third";
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }, { userId: thirdAgentId }];
+		const secondChat = { ...CHAT, id: "chat-2", userAId: RECIPIENT_ID, userBId: thirdAgentId };
+		const props: { chat: Chat; selectedSenderUserId: string | null } = {
+			chat: CHAT,
+			selectedSenderUserId: null,
+		};
+		const { rerender, result } = renderHook(
+			({ chat, selectedSenderUserId }) =>
+				useChatPermissionsController({ chat, currentUserId: "human-owner", selectedSenderUserId }),
+			{ initialProps: props },
+		);
+
+		rerender({ chat: CHAT, selectedSenderUserId: RECIPIENT_ID });
+		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+
+		rerender({ chat: secondChat, selectedSenderUserId: null });
+		expect(result.current.senderUserId).toBeNull();
+		rerender({ chat: secondChat, selectedSenderUserId: thirdAgentId });
+		expect(result.current.senderUserId).toBe(thirdAgentId);
+
+		rerender({ chat: CHAT, selectedSenderUserId: RECIPIENT_ID });
+		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+	});
+
+	test("locks the sender to the managed agent selected when the chat was opened", () => {
+		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				requiredSenderUserId: RECIPIENT_ID,
+			}),
+		);
+
+		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
+		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		expect(result.current.senderLocked).toBe(true);
+	});
+
+	test("does not fall back when the required managed sender is unavailable", () => {
+		agentsState.data = [{ userId: SENDER_ID }];
+
+		const { result } = renderHook(() =>
+			useChatPermissionsController({
+				chat: CHAT,
+				currentUserId: "human-owner",
+				requiredSenderUserId: RECIPIENT_ID,
+			}),
+		);
+
+		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderLocked).toBe(true);
+	});
+});
+
+describe("ChatSenderSelector", () => {
+	test("surfaces the ambiguous sender choice in the main chat UI", async () => {
+		const setSenderUserId = vi.fn();
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(
+			<ChatSenderSelector
+				controller={makeController({
+					candidates: [SENDER_ID, RECIPIENT_ID],
+					senderUserId: null,
+					setSenderUserId,
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Choose a sender to write messages.")).toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Send as" }));
+		await user.click(screen.getByRole("option", { name: "Acme Concierge" }));
+		expect(setSenderUserId).toHaveBeenCalledWith(RECIPIENT_ID);
+	});
 });
 
 describe("ChatPermissionsButton", () => {

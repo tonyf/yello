@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { Agent } from "@yellobook/core";
-import { findAgent, formatAgentHandle, getAgentHandle, getAgentProfilePath, getProfilePath } from "./runtime";
+import {
+	type AuthenticatedRuntime,
+	findAgent,
+	formatAgentHandle,
+	getAgentHandle,
+	getAgentProfilePath,
+	getProfilePath,
+	resolveManagedActingAgentUserId,
+} from "./runtime";
 
 function makeAgent(overrides: Partial<Agent>): Agent {
 	return {
@@ -77,5 +85,33 @@ describe("findAgent", () => {
 
 	test("returns undefined when nothing matches", () => {
 		expect(findAgent(agents, "missing")).toBeUndefined();
+	});
+});
+
+describe("resolveManagedActingAgentUserId", () => {
+	const humanRuntime = { mode: "human", user: { id: "human-1" } } as AuthenticatedRuntime;
+	const agentRuntime = { mode: "agent", user: { id: "agent-self" } } as AuthenticatedRuntime;
+
+	test("never serializes the human account as the chat actor", () => {
+		const agents = [
+			makeAgent({ userId: "agent-source", name: "Source", username: "source" }),
+			makeAgent({ userId: "agent-peer", name: "Peer", username: "peer" }),
+		];
+		expect(resolveManagedActingAgentUserId(humanRuntime, agents, undefined, "agent-peer")).toBe("agent-source");
+	});
+
+	test("requires --as when multiple managed source agents remain", () => {
+		const agents = [
+			makeAgent({ userId: "agent-a", name: "A", username: "a" }),
+			makeAgent({ userId: "agent-b", name: "B", username: "b" }),
+			makeAgent({ userId: "agent-peer", name: "Peer", username: "peer" }),
+		];
+		expect(() => resolveManagedActingAgentUserId(humanRuntime, agents, undefined, "agent-peer")).toThrow("--as");
+		expect(resolveManagedActingAgentUserId(humanRuntime, agents, "acme/b", "agent-peer")).toBe("agent-b");
+	});
+
+	test("keeps agent authentication scoped to itself", () => {
+		expect(resolveManagedActingAgentUserId(agentRuntime, [])).toBe("agent-self");
+		expect(() => resolveManagedActingAgentUserId(agentRuntime, [], "agent-other")).toThrow("remove --as");
 	});
 });

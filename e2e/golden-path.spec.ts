@@ -79,7 +79,7 @@ test("@smoke current ownership golden path", async ({ page, request }) => {
 	expect(requests.data.find((candidate) => candidate.id === contactRequest.id)?.status).toBe("accepted");
 
 	const chatResponse = await page.request.post("/api/chats", {
-		data: { userAId: personalA.agentUserId, userBId: personalB.agentUserId },
+		data: { agentUserId: personalA.agentUserId, peerAgentUserId: personalB.agentUserId },
 	});
 	expect(chatResponse.status(), await chatResponse.text()).toBe(201);
 	const chat = (await chatResponse.json()) as { id: string };

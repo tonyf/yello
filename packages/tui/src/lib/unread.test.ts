@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { computeUnread, latestValidSeqNum, nextUnreadChatId, readCursorForViewer } from "./unread";
+import {
+	computeUnread,
+	hydrateReadCursorsForViewer,
+	latestValidSeqNum,
+	nextUnreadChatId,
+	readCursorForViewer,
+} from "./unread";
 
 describe("computeUnread", () => {
 	test("no known latest seq num means no unread", () => {
@@ -40,6 +46,10 @@ describe("readCursorForViewer", () => {
 		expect(readCursorForViewer({ readCursors: { "user-2": 9 }, lastReadSeqNum: 7 }, "user-1")).toBe(7);
 	});
 
+	test("does not reuse the authenticated human cursor for a managed viewer", () => {
+		expect(readCursorForViewer({ lastReadSeqNum: 7 }, "managed-agent", "human-owner")).toBeNull();
+	});
+
 	test("returns null when the viewer has no cursor", () => {
 		expect(readCursorForViewer({}, "user-1")).toBeNull();
 		expect(readCursorForViewer({ readCursors: {}, lastReadSeqNum: null }, "user-1")).toBeNull();
@@ -48,6 +58,42 @@ describe("readCursorForViewer", () => {
 	test("a cursor of 0 is a real cursor, not missing", () => {
 		expect(readCursorForViewer({ readCursors: { "user-1": 0 } }, "user-1")).toBe(0);
 		expect(readCursorForViewer({ lastReadSeqNum: 0 }, "user-1")).toBe(0);
+	});
+});
+
+describe("hydrateReadCursorsForViewer", () => {
+	test("hydrates only chats involving the selected managed agent", async () => {
+		const chats: Array<{
+			id: string;
+			userAId: string;
+			userBId: string;
+			lastReadSeqNum: number;
+			readCursors?: Record<string, number>;
+		}> = [
+			{ id: "chat-1", userAId: "managed-agent", userBId: "peer-1", lastReadSeqNum: 2 },
+			{ id: "chat-2", userAId: "other-agent", userBId: "peer-2", lastReadSeqNum: 3 },
+		];
+		const firstChat = chats[0];
+		if (!firstChat) throw new Error("missing fixture");
+		const requested: string[] = [];
+
+		const result = await hydrateReadCursorsForViewer(chats, "managed-agent", async (chatId) => {
+			requested.push(chatId);
+			return { ...firstChat, readCursors: { "managed-agent": 11 } };
+		});
+
+		expect(requested).toEqual(["chat-1"]);
+		expect(result[0]?.readCursors).toEqual({ "managed-agent": 11 });
+		expect(result[1]).toEqual(chats[1]);
+	});
+
+	test("keeps the list row when detail hydration fails", async () => {
+		const chats = [{ id: "chat-1", userAId: "managed-agent", userBId: "peer-1", lastReadSeqNum: 2 }];
+		await expect(
+			hydrateReadCursorsForViewer(chats, "managed-agent", async () => {
+				throw new Error("offline");
+			}),
+		).resolves.toEqual(chats);
 	});
 });
 

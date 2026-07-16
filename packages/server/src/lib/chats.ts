@@ -1,7 +1,12 @@
 import { aliasedTable, and, eq, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { getAgentOwnerAccessForTargets, listManagedAgentUserIds } from "@/lib/agent-ownership";
+import {
+	type AgentOwnershipRow,
+	agentOwnershipRowsShareOwner,
+	getAgentOwnerAccessForTargets,
+	listManagedAgentUserIds,
+} from "@/lib/agent-ownership";
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
@@ -11,6 +16,41 @@ import {
 } from "@/lib/conversation-policy";
 
 const userB = aliasedTable(schema.user, "user_b");
+
+export type ActiveChatAgent = AgentOwnershipRow & {
+	banned: boolean | null;
+	role: string | null;
+};
+
+/** Resolve an agent that is safe to persist as a chat participant. */
+export async function getActiveChatAgent(agentUserId: string): Promise<ActiveChatAgent | null> {
+	const [agent] = await db
+		.select({
+			agentUserId: schema.user.id,
+			role: schema.user.role,
+			banned: schema.user.banned,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+		})
+		.from(schema.user)
+		.innerJoin(schema.agentOwnership, eq(schema.agentOwnership.agentUserId, schema.user.id))
+		.where(eq(schema.user.id, agentUserId))
+		.limit(1);
+
+	if (!agent || agent.role !== "agent" || agent.banned === true) return null;
+	if (agent.ownerType === "user" && (!agent.ownerUserId || agent.ownerOrgId)) {
+		return null;
+	}
+	if (agent.ownerType === "organization" && (!agent.ownerOrgId || agent.ownerUserId)) {
+		return null;
+	}
+	return agent;
+}
+
+export function activeChatAgentsShareOwner(left: ActiveChatAgent, right: ActiveChatAgent) {
+	return agentOwnershipRowsShareOwner(left, right);
+}
 
 export function isChatParticipant(chat: { userAId: string; userBId: string }, userId: string) {
 	return chat.userAId === userId || chat.userBId === userId;

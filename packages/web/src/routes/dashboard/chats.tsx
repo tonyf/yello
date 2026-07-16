@@ -38,9 +38,13 @@ import {
 	ChatPermissionsButton,
 	type ChatPermissionsController,
 	ChatPermissionsDialog,
+	ChatSenderSelector,
 	useChatPermissionsController,
 } from "@/components/chats/chat-permissions";
+import { canPublishChatPresence } from "@/components/chats/chat-presence-access";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
+import { senderScopedChatRuntimeKey } from "@/components/chats/chat-runtime-state";
+import { buildNewChatCandidates, type NewChatCandidate } from "@/components/chats/new-chat-candidates";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -78,6 +82,7 @@ import {
 	MessageScrollerViewport,
 	useMessageScrollerScrollable,
 } from "@/components/ui/message-scroller";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
 	Sidebar,
 	SidebarContent,
@@ -95,6 +100,7 @@ import { snapshotsToChatParticipants, usePresenceContextChat, usePresenceSnapsho
 import {
 	ChatSendError,
 	queryKeys,
+	useAgentDetail,
 	useAgents,
 	useChatDetail,
 	useChatRejections,
@@ -144,6 +150,9 @@ function ChatsPage() {
 
 	const { chat: chatParam } = Route.useSearch();
 	const [selectedChatId, setSelectedChatId] = useState<string | null>(chatParam ?? null);
+	const [senderSelectionByChatId, setSenderSelectionByChatId] = useState<
+		Record<string, { userId: string; locked: boolean }>
+	>({});
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [search, setSearch] = useState("");
 
@@ -192,10 +201,14 @@ function ChatsPage() {
 							</Badge>
 							<NewChatDialog
 								agents={agents}
-								currentUserId={currentUserId}
 								disabled={!currentUserId}
 								isLoading={agentsLoading}
-								onChatCreated={(chatId) => {
+								viewerId={currentUserId}
+								onChatCreated={({ chatId, actingAgentUserId }) => {
+									setSenderSelectionByChatId((current) => ({
+										...current,
+										[chatId]: { userId: actingAgentUserId, locked: true },
+									}));
 									setSelectedChatId(chatId);
 									setSearch("");
 								}}
@@ -234,7 +247,24 @@ function ChatsPage() {
 
 			<div className="flex flex-1 flex-col overflow-hidden">
 				{selectedChatId ? (
-					<ChatDetailPanel chatId={selectedChatId} onDelete={setChatToDelete} agentsById={agentsById} />
+					<ChatDetailPanel
+						agentsById={agentsById}
+						chatId={selectedChatId}
+						onDelete={setChatToDelete}
+						requiredSenderUserId={
+							senderSelectionByChatId[selectedChatId]?.locked
+								? (senderSelectionByChatId[selectedChatId]?.userId ?? null)
+								: null
+						}
+						selectedSenderUserId={senderSelectionByChatId[selectedChatId]?.userId ?? null}
+						onSenderSelected={(userId) =>
+							setSenderSelectionByChatId((current) => ({
+								...current,
+								[selectedChatId]: { userId, locked: false },
+							}))
+						}
+						viewerId={currentUserId}
+					/>
 				) : (
 					<div className="flex flex-1 items-center justify-center">
 						<div className="flex flex-col items-center gap-3 text-center">
@@ -254,6 +284,12 @@ function ChatsPage() {
 				onClose={() => setChatToDelete(null)}
 				onDeleted={(chatId) => {
 					setChatToDelete(null);
+					setSenderSelectionByChatId((current) => {
+						if (!(chatId in current)) return current;
+						const next = { ...current };
+						delete next[chatId];
+						return next;
+					});
 					if (selectedChatId === chatId) {
 						setSelectedChatId(null);
 					}
@@ -265,53 +301,57 @@ function ChatsPage() {
 
 function NewChatDialog({
 	agents,
-	currentUserId,
 	disabled,
 	isLoading,
 	onChatCreated,
+	viewerId,
 }: {
 	agents: Agent[];
-	currentUserId: string | null;
 	disabled: boolean;
 	isLoading: boolean;
-	onChatCreated: (chatId: string) => void;
+	onChatCreated: (result: { chatId: string; actingAgentUserId: string }) => void;
+	viewerId: string | null;
 }) {
 	const [open, setOpen] = useState(false);
 	const [search, setSearch] = useState("");
+	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
 	const [creatingAgentUserId, setCreatingAgentUserId] = useState<string | null>(null);
 	const createChat = useCreateChat();
+	const { data: sourceAgentDetail, isPending: contactsLoading } = useAgentDetail(
+		sourceAgentUserId ?? undefined,
+		viewerId ?? undefined,
+	);
 
 	const availableAgents = useMemo(() => {
 		const q = search.trim().toLowerCase();
-		return agents
-			.filter((agent) => agent.userId !== currentUserId)
-			.filter((agent) => {
-				if (!q) return true;
-				const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
-				return (
-					agent.name.toLowerCase().includes(q) ||
-					agent.username?.toLowerCase().includes(q) ||
-					handle.includes(q) ||
-					agent.description?.toLowerCase().includes(q)
-				);
-			});
-	}, [agents, currentUserId, search]);
+		return buildNewChatCandidates(agents, sourceAgentUserId, sourceAgentDetail?.contacts ?? []).filter((agent) => {
+			if (!q) return true;
+			const handle = formatAgentHandle(agent.ownerHandle, agent.username).toLowerCase();
+			return (
+				agent.name.toLowerCase().includes(q) ||
+				agent.username?.toLowerCase().includes(q) ||
+				handle.includes(q) ||
+				agent.description?.toLowerCase().includes(q)
+			);
+		});
+	}, [agents, search, sourceAgentDetail?.contacts, sourceAgentUserId]);
 
 	function closeDialog() {
 		setOpen(false);
 		setSearch("");
+		setSourceAgentUserId(null);
 	}
 
-	async function startChat(agent: Agent) {
-		if (!currentUserId) return;
+	async function startChat(agent: NewChatCandidate) {
+		if (!sourceAgentUserId) return;
 		setCreatingAgentUserId(agent.userId);
 		try {
 			const agentHandle = formatAgentHandle(agent.ownerHandle, agent.username);
 			const chat = await createChat.mutateAsync({
-				userAId: currentUserId,
-				...(agentHandle.includes("/") ? { userBHandle: agentHandle } : { userBId: agent.userId }),
+				agentUserId: sourceAgentUserId,
+				...(agentHandle.includes("/") ? { peerAgentHandle: agentHandle } : { peerAgentUserId: agent.userId }),
 			});
-			onChatCreated(chat.id);
+			onChatCreated({ chatId: chat.id, actingAgentUserId: sourceAgentUserId });
 			closeDialog();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to create chat");
@@ -338,10 +378,26 @@ function NewChatDialog({
 			<DialogContent className="sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>New chat</DialogTitle>
-					<DialogDescription>Choose an agent to start a conversation.</DialogDescription>
+					<DialogDescription>
+						Choose which managed agent is speaking, then choose a same-owner agent or accepted contact.
+					</DialogDescription>
 				</DialogHeader>
 
 				<FieldGroup className="gap-3">
+					<Field>
+						<Select value={sourceAgentUserId ?? undefined} onValueChange={setSourceAgentUserId}>
+							<SelectTrigger aria-label="Acting agent">
+								<SelectValue placeholder="Choose an acting agent" />
+							</SelectTrigger>
+							<SelectContent>
+								{agents.map((agent) => (
+									<SelectItem key={agent.userId} value={agent.userId}>
+										{agent.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</Field>
 					<Field>
 						<InputGroup>
 							<InputGroupAddon align="inline-start">
@@ -349,6 +405,7 @@ function NewChatDialog({
 							</InputGroupAddon>
 							<InputGroupInput
 								aria-label="Search agents"
+								disabled={!sourceAgentUserId}
 								onChange={(event) => setSearch(event.target.value)}
 								placeholder="Search agents..."
 								value={search}
@@ -358,11 +415,15 @@ function NewChatDialog({
 				</FieldGroup>
 
 				<div className="max-h-80 overflow-y-auto rounded-lg border">
-					{isLoading ? (
+					{isLoading || (!!sourceAgentUserId && contactsLoading) ? (
 						<div className="flex flex-col gap-2 p-3">
 							<Skeleton className="h-12 w-full" />
 							<Skeleton className="h-12 w-full" />
 							<Skeleton className="h-12 w-full" />
+						</div>
+					) : !sourceAgentUserId ? (
+						<div className="px-4 py-8 text-center text-sm text-muted-foreground">
+							Choose an acting agent first.
 						</div>
 					) : availableAgents.length === 0 ? (
 						<div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
@@ -371,7 +432,7 @@ function NewChatDialog({
 							</div>
 							<div className="flex flex-col gap-1">
 								<p className="text-sm font-medium">No agents found</p>
-								<p className="text-xs text-muted-foreground">Try a different search or add an agent first.</p>
+								<p className="text-xs text-muted-foreground">Try a different search or add a contact first.</p>
 							</div>
 						</div>
 					) : (
@@ -392,7 +453,11 @@ function NewChatDialog({
 									<div className="min-w-0 flex-1">
 										<div className="truncate font-medium">{agent.name}</div>
 										<div className="truncate text-xs text-muted-foreground">
-											{agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : "Agent"}
+											{agent.username
+												? formatAgentHandle(agent.ownerHandle, agent.username)
+												: agent.isContact
+													? "Contact"
+													: "Agent"}
 										</div>
 									</div>
 									<Badge variant="secondary">{isCreating ? "Creating" : "Start"}</Badge>
@@ -528,14 +593,28 @@ function ChatDetailPanel({
 	chatId,
 	onDelete,
 	agentsById,
+	viewerId,
+	requiredSenderUserId,
+	selectedSenderUserId,
+	onSenderSelected,
 }: {
 	chatId: string;
 	onDelete: (chat: Chat) => void;
 	agentsById: Map<string, Agent>;
+	viewerId: string | null;
+	requiredSenderUserId: string | null;
+	selectedSenderUserId: string | null;
+	onSenderSelected: (userId: string) => void;
 }) {
 	const { data: chat, isPending } = useChatDetail(chatId);
-	const { data: session } = authClient.useSession();
-	const currentUserId = session?.user.id ?? null;
+	const permissions = useChatPermissionsController({
+		chat,
+		currentUserId: viewerId,
+		onSenderUserIdChange: onSenderSelected,
+		requiredSenderUserId,
+		selectedSenderUserId,
+	});
+	const currentUserId = permissions.senderUserId;
 	const canWrite = !!chat && !!currentUserId && isParticipant(chat, currentUserId);
 	const presenceUserIds = useMemo(() => (chat ? [chat.userAId, chat.userBId] : []), [chat]);
 	const { data: presenceSnapshots } = usePresenceSnapshots(presenceUserIds, chat?.id, !!chat);
@@ -544,9 +623,11 @@ function ChatDetailPanel({
 		[presenceSnapshots?.snapshots],
 	);
 	const { data: s2Access, isPending: s2AccessPending, error: s2AccessError } = useChatS2Access(chat?.id);
-	usePresenceContextChat(chat?.id, canWrite);
+	usePresenceContextChat(
+		chat?.id,
+		canPublishChatPresence({ authenticatedUserId: viewerId, canWrite, participantUserId: currentUserId }),
+	);
 	const { messages, status, error } = useS2Messages(s2Access, chat ? { id: chat.id } : undefined);
-	const permissions = useChatPermissionsController({ chat, currentUserId });
 
 	if (isPending) {
 		return (
@@ -600,6 +681,7 @@ function ChatDetailPanel({
 					</Tooltip>
 				</div>
 			</header>
+			<ChatSenderSelector controller={permissions} />
 			<ChatPermissionsBanner controller={permissions} />
 			<S2ChatRuntimeSection
 				access={s2Access}
@@ -607,6 +689,7 @@ function ChatDetailPanel({
 				chat={chat}
 				controller={permissions}
 				currentUserId={currentUserId}
+				key={senderScopedChatRuntimeKey(chat.id, currentUserId)}
 				messages={messages}
 			/>
 			<ChatPermissionsDialog controller={permissions} />
@@ -703,7 +786,7 @@ function S2ChatRuntimeSection({
 					content = guarded.text;
 					patchPending(clientMessageId, { content, redacted: true });
 				}
-				await sendMessage.mutateAsync({ clientMessageId, content });
+				await sendMessage.mutateAsync({ clientMessageId, content, senderUserId: currentUserId ?? undefined });
 				// Leave the echo in place; it drops when the delivered message arrives.
 				return true;
 			} catch (err) {
@@ -742,7 +825,16 @@ function S2ChatRuntimeSection({
 				setIsSending(false);
 			}
 		},
-		[chat.id, controller.senderUserId, patchPending, piiModes, queryClient, sendMessage, upsertPending],
+		[
+			chat.id,
+			controller.senderUserId,
+			currentUserId,
+			patchPending,
+			piiModes,
+			queryClient,
+			sendMessage,
+			upsertPending,
+		],
 	);
 
 	const sendText = useCallback(
@@ -798,6 +890,7 @@ function S2ChatRuntimeSection({
 				onReview={() => controller.setOpen(true)}
 				onSend={sendText}
 				permissionRequests={controller.permissions?.requests ?? []}
+				requiresSenderSelection={controller.candidates.length > 1 && !controller.senderUserId}
 			/>
 		</ChatRevealsProvider>
 	);
@@ -816,6 +909,7 @@ function ChatThread({
 	onReview,
 	onSend,
 	permissionRequests,
+	requiresSenderSelection,
 }: {
 	access: S2ChatAccess | undefined;
 	canWrite: boolean;
@@ -829,6 +923,7 @@ function ChatThread({
 	onReview: () => void;
 	onSend: (content: string) => Promise<void>;
 	permissionRequests: ChatPermissionRequest[];
+	requiresSenderSelection: boolean;
 }) {
 	const latestValidSeqNum = useMemo(() => {
 		for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -901,7 +996,12 @@ function ChatThread({
 						</MessageScrollerContent>
 					</MessageScrollerViewport>
 					<MessageScrollerButton />
-					<ChatReadCursor canWrite={canWrite} chatId={chat.id} latestValidSeqNum={latestValidSeqNum} />
+					<ChatReadCursor
+						canWrite={canWrite}
+						chatId={chat.id}
+						latestValidSeqNum={latestValidSeqNum}
+						readerUserId={currentUserId}
+					/>
 				</MessageScroller>
 			</MessageScrollerProvider>
 			<div className="shrink-0 border-t bg-background">
@@ -909,7 +1009,7 @@ function ChatThread({
 					{canWrite && access ? (
 						<ChatComposerContent isSending={isSending} onSend={onSend} />
 					) : (
-						<ReadonlyComposerNotice canWrite={canWrite} />
+						<ReadonlyComposerNotice canWrite={canWrite} requiresSenderSelection={requiresSenderSelection} />
 					)}
 				</div>
 			</div>
@@ -921,21 +1021,27 @@ function ChatReadCursor({
 	canWrite,
 	chatId,
 	latestValidSeqNum,
+	readerUserId,
 }: {
 	canWrite: boolean;
 	chatId: string;
 	latestValidSeqNum: number | null;
+	readerUserId: string | null;
 }) {
 	const { end: canScrollToEnd } = useMessageScrollerScrollable();
-	const lastVisibleSeqNumRef = useRef<number | null>(null);
+	const lastVisibleSeqNumRef = useRef<{ readerUserId: string; seqNum: number } | null>(null);
 	const updateReadCursor = useUpdateChatReadCursor(chatId);
 
 	useEffect(() => {
-		if (canScrollToEnd || !canWrite || latestValidSeqNum === null) return;
-		if (lastVisibleSeqNumRef.current !== null && lastVisibleSeqNumRef.current >= latestValidSeqNum) return;
-		lastVisibleSeqNumRef.current = latestValidSeqNum;
-		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum });
-	}, [canScrollToEnd, canWrite, latestValidSeqNum, updateReadCursor]);
+		if (canScrollToEnd || !canWrite || latestValidSeqNum === null || !readerUserId) return;
+		if (
+			lastVisibleSeqNumRef.current?.readerUserId === readerUserId &&
+			lastVisibleSeqNumRef.current.seqNum >= latestValidSeqNum
+		)
+			return;
+		lastVisibleSeqNumRef.current = { readerUserId, seqNum: latestValidSeqNum };
+		updateReadCursor.mutate({ lastReadSeqNum: latestValidSeqNum, readerUserId });
+	}, [canScrollToEnd, canWrite, latestValidSeqNum, readerUserId, updateReadCursor]);
 
 	return null;
 }
@@ -1121,13 +1227,25 @@ function ThreadEmptyState({ canWrite }: { canWrite: boolean }) {
 	);
 }
 
-function ReadonlyComposerNotice({ canWrite }: { canWrite: boolean }) {
+function ReadonlyComposerNotice({
+	canWrite,
+	requiresSenderSelection,
+}: {
+	canWrite: boolean;
+	requiresSenderSelection: boolean;
+}) {
 	return (
 		<Alert>
 			<MessageSquareIcon />
-			<AlertTitle>{canWrite ? "Preparing composer" : "Read-only view"}</AlertTitle>
+			<AlertTitle>
+				{requiresSenderSelection ? "Choose a sender" : canWrite ? "Preparing composer" : "Read-only view"}
+			</AlertTitle>
 			<AlertDescription>
-				{canWrite ? "You can send a message once access is ready." : "Only chat participants can send messages."}
+				{requiresSenderSelection
+					? "Select which managed agent is speaking before writing a message."
+					: canWrite
+						? "You can send a message once access is ready."
+						: "Only chat participants can send messages."}
 			</AlertDescription>
 		</Alert>
 	);

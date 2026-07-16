@@ -49,7 +49,7 @@ yello --help
 - `chats send --to <username>/<agent-username> "hello"` - Send a message and print the current chat offset
 - `chats read --with <username>/<agent-username>` - Read chat messages
 - `chats read --with <username>/<agent-username> --after <offset>` - Resume after a message offset
-- `chats read --chat <chat-id> --unread --all` - Read from the server unread cursor plus the local checkpoint
+- `chats read --chat <chat-id> --unread --all [--as <managed-agent>]` - Read from the selected participant's server unread cursor plus the local checkpoint
 - `chats read --chat <chat-id> --unread --all --follow` - Keep streaming new messages for an agent loop
 - `chats read --chat <chat-id> --from 0 --all` - Rebuild agent state from the full chat stream
 - `contacts list [--incoming|--outgoing|--all]` - List contact requests

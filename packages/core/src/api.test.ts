@@ -3,12 +3,31 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
-import { type FriendRequest as ApiFriendRequest, createApiClient } from "./api";
-import type { FriendRequest as ContractFriendRequest } from "./contracts";
+import {
+	type CreateChatRequest as ApiCreateChatRequest,
+	type FriendRequest as ApiFriendRequest,
+	createApiClient,
+} from "./api";
+import type {
+	CreateChatRequest as ContractCreateChatRequest,
+	FriendRequest as ContractFriendRequest,
+} from "./contracts";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const friendRequestContractMatches: Equal<ApiFriendRequest, ContractFriendRequest> = true;
 void friendRequestContractMatches;
+const createChatRequestContractMatches: Equal<ApiCreateChatRequest, ContractCreateChatRequest> = true;
+void createChatRequestContractMatches;
+const createChatById = { agentUserId: "agent-1", peerAgentUserId: "agent-2" } satisfies ApiCreateChatRequest;
+const createChatByHandle = { peerAgentHandle: "acme/agent-two" } satisfies ApiCreateChatRequest;
+void createChatById;
+void createChatByHandle;
+// @ts-expect-error The anonymous participant-pair request contract is retired.
+const legacyCreateChat = { userAId: "agent-1", userBId: "agent-2" } satisfies ApiCreateChatRequest;
+void legacyCreateChat;
+// @ts-expect-error A peer agent identifier or fully qualified handle is required.
+const missingCreateChatPeer = { agentUserId: "agent-1" } satisfies ApiCreateChatRequest;
+void missingCreateChatPeer;
 
 type CapturedRequest = { url: string; init: RequestInit };
 
@@ -163,6 +182,85 @@ describe("request error propagation", () => {
 	});
 });
 
+describe("agent contacts", () => {
+	test("loads accepted contacts from the managed agent detail endpoint", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "human-token";
+		const contact = {
+			contactId: "contact-1",
+			contactUserId: "external-agent",
+			contactName: "External Agent",
+			contactImage: null,
+			policy: { version: 2 as const, rules: {} },
+			addedAt: "2026-07-15T00:00:00.000Z",
+		};
+		const captured = stubFetch(() => jsonResponse({ contacts: [contact] }));
+
+		await expect(createApiClient("http://server.test").listAgentContacts("source/with slash")).resolves.toEqual([
+			contact,
+		]);
+		expect(captured[0]?.url).toBe("http://server.test/api/users/source%2Fwith%20slash/detail");
+	});
+
+	test("requests both profile and contact-list capabilities for an agent runtime", async () => {
+		const dir = useTempConfigDir();
+		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
+		const agentPrivateJwk = await exportJWK(privateKey);
+		const agentPublicJwk = await exportJWK(publicKey);
+		const agentsDir = join(dir, "agent-auth", "agents");
+		mkdirSync(agentsDir, { recursive: true });
+		writeFileSync(
+			join(agentsDir, "agent-1.json"),
+			JSON.stringify({
+				version: 1,
+				baseUrl: "http://server.test",
+				issuer: "http://server.test",
+				authAgentId: "agent-1",
+				authHostId: "host-1",
+				name: "Test Agent",
+				agentPrivateJwk,
+				agentPublicJwk,
+				agentKid: "kid-agent-1",
+				hostKid: "kid-host-1",
+				grantedCapabilities: ["profile:read", "contacts:list"],
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ contacts: [] }));
+
+		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
+
+		const header = authHeader(capturedRequest(captured, 0));
+		if (!header) throw new Error("Expected Authorization header");
+		const payloadPart = header.slice("Bearer ".length).split(".")[1];
+		if (!payloadPart) throw new Error("Expected a signed agent JWT");
+		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
+		expect(payload.capabilities).toEqual(["profile:read", "contacts:list"]);
+	});
+});
+
+describe("chat creation contract", () => {
+	test("sends acting-agent and peer-agent intent without legacy participant fields", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "agent-key";
+		const captured = stubFetch(() =>
+			jsonResponse({ id: "chat-1", userAId: "agent-1", userBId: "agent-2", createdAt: new Date().toISOString() }),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.createChat({ agentUserId: "agent-1", peerAgentHandle: "acme/agent-two" });
+
+		const request = capturedRequest(captured, 0);
+		expect(request.url).toBe("http://server.test/api/chats");
+		expect(request.init.method).toBe("POST");
+		expect(JSON.parse(String(request.init.body))).toEqual({
+			agentUserId: "agent-1",
+			peerAgentHandle: "acme/agent-two",
+		});
+	});
+});
+
 describe("paginated collection helpers", () => {
 	test("walks every page instead of silently truncating collection results", async () => {
 		useTempConfigDir();
@@ -302,6 +400,31 @@ describe("agent runtime auth", () => {
 		expect(presencePayload.capabilities).toEqual(["presence:write", "presence:read"]);
 		expect("capability" in presenceRequest.init).toBe(false);
 		expect("capabilities" in presenceRequest.init).toBe(false);
+	});
+});
+
+describe("chat permissions contract", () => {
+	test("serializes the managed sender selected by a human session", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "human-key";
+		const captured = stubFetch(() =>
+			jsonResponse({
+				chatId: "chat-1",
+				senderUserId: "agent-1",
+				recipientUserId: "agent-2",
+				modes: {},
+				policy: null,
+				grants: [],
+				requests: [],
+			}),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.getChatPermissions("chat-1", { senderUserId: "agent-1" });
+
+		expect(capturedRequest(captured, 0).url).toBe(
+			"http://server.test/api/chats/chat-1/permissions?senderUserId=agent-1",
+		);
 	});
 });
 

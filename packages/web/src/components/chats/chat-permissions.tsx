@@ -1,5 +1,5 @@
 import { CheckIcon, ClockIcon, LoaderIcon, ShieldAlertIcon, ShieldCheckIcon, TrashIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Chat, ChatPermissionRequest, ChatShareGrant, PiiCategory, PiiMode } from "@/components/agents/types";
 import { MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES } from "@/components/agents/types";
@@ -77,42 +77,70 @@ function modeOptionsForCategory(category: PiiCategory): PiiMode[] {
 export function useChatPermissionsController({
 	chat,
 	currentUserId,
+	selectedSenderUserId,
+	onSenderUserIdChange,
+	requiredSenderUserId = null,
 }: {
 	chat: Chat | undefined;
 	currentUserId: string | null;
+	selectedSenderUserId?: string | null;
+	onSenderUserIdChange?: (senderUserId: string) => void;
+	requiredSenderUserId?: string | null;
 }) {
 	const { data: agents = [] } = useAgents({
 		enabled: !!currentUserId,
 		viewerId: currentUserId ?? undefined,
 	});
 	const [open, setOpen] = useState(false);
-	const [senderUserId, setSenderUserId] = useState<string | null>(null);
+	const [uncontrolledSenderUserId, setUncontrolledSenderUserId] = useState<string | null>(null);
 
 	// Senders the current user can manage: their own identity plus any managed agent that participates
 	// in this chat. Never the external participant (the endpoint would 403).
 	const candidates = useMemo(() => {
 		if (!chat) return [];
-		const owned = new Set<string>(agents.map((a) => a.userId));
+		const owned = new Set<string>(agents.filter((agent) => agent.canManage !== false).map((agent) => agent.userId));
 		if (currentUserId) owned.add(currentUserId);
 		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
 	}, [chat, agents, currentUserId]);
+	const chosenSenderUserId = selectedSenderUserId === undefined ? uncontrolledSenderUserId : selectedSenderUserId;
+	const senderLocked = requiredSenderUserId !== null;
+	const effectiveSenderUserId = senderLocked
+		? candidates.includes(requiredSenderUserId)
+			? requiredSenderUserId
+			: null
+		: chosenSenderUserId && candidates.includes(chosenSenderUserId)
+			? chosenSenderUserId
+			: null;
 	const isAdmin =
-		!!senderUserId && senderUserId !== currentUserId && agents.some((agent) => agent.userId === senderUserId);
+		!!effectiveSenderUserId &&
+		effectiveSenderUserId !== currentUserId &&
+		agents.some((agent) => agent.userId === effectiveSenderUserId);
+
+	const setSenderUserId = useCallback(
+		(senderUserId: string) => {
+			if (!chat || senderLocked || !candidates.includes(senderUserId)) return;
+			if (selectedSenderUserId === undefined) setUncontrolledSenderUserId(senderUserId);
+			onSenderUserIdChange?.(senderUserId);
+		},
+		[candidates, chat, onSenderUserIdChange, selectedSenderUserId, senderLocked],
+	);
 
 	useEffect(() => {
-		if (candidates.length === 0) {
-			if (senderUserId !== null) setSenderUserId(null);
+		if (!chat || senderLocked) return;
+		if (candidates.length === 1) {
+			const onlyCandidate = candidates[0];
+			if (onlyCandidate && chosenSenderUserId !== onlyCandidate) setSenderUserId(onlyCandidate);
 			return;
 		}
-		if (!senderUserId || !candidates.includes(senderUserId)) {
-			setSenderUserId(candidates[0] ?? null);
+		if (selectedSenderUserId === undefined && chosenSenderUserId && !candidates.includes(chosenSenderUserId)) {
+			setUncontrolledSenderUserId(null);
 		}
-	}, [candidates, senderUserId]);
+	}, [candidates, chat, chosenSenderUserId, selectedSenderUserId, senderLocked, setSenderUserId]);
 
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
-	const canView = !!senderUserId && (isAdmin || senderUserId === currentUserId);
-	const { data: permissions } = useChatPermissions(chat?.id, senderUserId ?? undefined, canView);
+	const canView = !!effectiveSenderUserId && (isAdmin || effectiveSenderUserId === currentUserId);
+	const { data: permissions } = useChatPermissions(chat?.id, effectiveSenderUserId ?? undefined, canView);
 
 	const pendingRequests = useMemo(
 		() => permissions?.requests.filter((r) => r.status === "pending") ?? [],
@@ -123,8 +151,9 @@ export function useChatPermissionsController({
 		chat,
 		available: candidates.length > 0,
 		candidates,
-		senderUserId,
+		senderUserId: effectiveSenderUserId,
 		setSenderUserId,
+		senderLocked,
 		isAdmin,
 		canView,
 		permissions,
@@ -135,6 +164,31 @@ export function useChatPermissionsController({
 }
 
 export type ChatPermissionsController = ReturnType<typeof useChatPermissionsController>;
+
+/** Main-chat sender picker. Ambiguous managed chats stay read-only until the owner chooses a side. */
+export function ChatSenderSelector({ controller }: { controller: ChatPermissionsController }) {
+	const { candidates, chat, senderUserId } = controller;
+	if (!chat || controller.senderLocked || candidates.length < 2) return null;
+
+	return (
+		<div className="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-4 py-2">
+			<span className="text-sm text-muted-foreground">Send as</span>
+			<Select value={senderUserId ?? undefined} onValueChange={controller.setSenderUserId}>
+				<SelectTrigger aria-label="Send as" className="w-56">
+					<SelectValue placeholder="Choose an agent" />
+				</SelectTrigger>
+				<SelectContent>
+					{candidates.map((id) => (
+						<SelectItem key={id} value={id}>
+							{participantName(chat, id)}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			{!senderUserId && <span className="text-xs text-muted-foreground">Choose a sender to write messages.</span>}
+		</div>
+	);
+}
 
 /** Shield icon button for the chat header; badges the pending-request count. */
 export function ChatPermissionsButton({ controller }: { controller: ChatPermissionsController }) {
@@ -219,12 +273,12 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					</DialogDescription>
 				</DialogHeader>
 
-				{candidates.length > 1 && senderUserId && (
+				{candidates.length > 1 && !controller.senderLocked && (
 					<div className="flex items-center gap-2">
 						<span className="text-sm text-muted-foreground">Sender</span>
-						<Select value={senderUserId} onValueChange={controller.setSenderUserId}>
+						<Select value={senderUserId ?? undefined} onValueChange={controller.setSenderUserId}>
 							<SelectTrigger className="flex-1">
-								<SelectValue />
+								<SelectValue placeholder="Choose an agent" />
 							</SelectTrigger>
 							<SelectContent>
 								{candidates.map((id) => (

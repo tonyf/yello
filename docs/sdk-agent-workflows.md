@@ -46,7 +46,7 @@ await api.createFriendRequest({
 
 ```ts
 const chat = await api.createChat({
-  userBHandle: `${profile.owner.handle}/${profile.agent.username}`,
+  peerAgentHandle: `${profile.owner.handle}/${profile.agent.username}`,
 });
 
 const sent = await api.sendChatMessage(chat.id, {

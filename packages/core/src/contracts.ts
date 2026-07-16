@@ -101,6 +101,11 @@ export type Chat = {
 	readCursors?: Record<string, number>;
 };
 
+export type CreateChatRequest = { agentUserId?: string } & (
+	| { peerAgentUserId: string; peerAgentHandle?: string }
+	| { peerAgentUserId?: string; peerAgentHandle: string }
+);
+
 export type ContactPolicy = {
 	version: 2;
 	rules: { communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } } };

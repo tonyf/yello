@@ -82,15 +82,14 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				requestBody: jsonBody({
 					type: "object",
 					properties: {
-						userAId: { type: "string" },
-						userAHandle: { type: "string" },
-						userBId: { type: "string" },
-						userBHandle: { type: "string" },
+						agentUserId: {
+							type: "string",
+							description: "Acting agent; required for humans and forced to self for agent callers",
+						},
+						peerAgentUserId: { type: "string" },
+						peerAgentHandle: { type: "string", description: "Fully qualified username/agent-username" },
 					},
-					allOf: [
-						{ anyOf: [{ required: ["userAId"] }, { required: ["userAHandle"] }] },
-						{ anyOf: [{ required: ["userBId"] }, { required: ["userBHandle"] }] },
-					],
+					anyOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
 				}),
 				responses: {
 					"200": jsonResponse("Existing chat returned", { $ref: "#/components/schemas/ChatCreateResponse" }),
@@ -107,7 +106,15 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				requestBody: jsonBody({
 					type: "object",
 					required: ["content"],
-					properties: { content: { type: "string", minLength: 1 }, clientMessageId: { type: "string" } },
+					properties: {
+						content: { type: "string", minLength: 1 },
+						clientMessageId: { type: "string" },
+						senderUserId: {
+							type: "string",
+							description:
+								"Managed participant agent selected by a human caller; agent callers are forced to self",
+						},
+					},
 				}),
 				responses: {
 					"201": jsonResponse("Signed message appended to S2", {

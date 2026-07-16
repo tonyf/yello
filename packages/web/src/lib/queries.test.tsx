@@ -9,6 +9,8 @@ import {
 	useFriendRequests,
 	useMeScopes,
 	useOrganizationDetails,
+	useSendChatMessage,
+	useUpdateChatReadCursor,
 } from "@/lib/queries";
 
 const authMocks = vi.hoisted(() => ({
@@ -46,6 +48,38 @@ afterEach(() => {
 });
 
 describe("authenticated list queries", () => {
+	test("serializes a managed participant as the chat sender", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ message: {}, append: {} }, 201));
+		const { result } = renderHook(() => useSendChatMessage("chat-1"), { wrapper });
+
+		await result.current.mutateAsync({
+			content: "hello",
+			clientMessageId: "message-1",
+			senderUserId: "agent-1",
+		});
+
+		expect(fetchMock).toHaveBeenCalledWith("/api/chats/chat-1/messages", {
+			method: "POST",
+			credentials: "include",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ content: "hello", clientMessageId: "message-1", senderUserId: "agent-1" }),
+		});
+	});
+
+	test("serializes the managed participant as the read-cursor reader", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ chatId: "chat-1", userId: "agent-1", lastReadSeqNum: 12 }));
+		const { result } = renderHook(() => useUpdateChatReadCursor("chat-1"), { wrapper });
+
+		await result.current.mutateAsync({ lastReadSeqNum: 12, readerUserId: "agent-1" });
+
+		expect(fetchMock).toHaveBeenCalledWith("/api/chats/chat-1/read-cursor", {
+			method: "PUT",
+			credentials: "include",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ lastReadSeqNum: 12, readerUserId: "agent-1" }),
+		});
+	});
+
 	test("disabled agent and chat queries do not fetch", async () => {
 		renderHook(
 			() => {

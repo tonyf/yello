@@ -4,29 +4,24 @@ import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import {
-	canManageAgent,
-	getAgentOwnerAccessForTargets,
-	getOwnerHandle,
-	resolveAgentOwnersMap,
-} from "@/lib/agent-ownership";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
 import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
 import { ChatSendConflictError, ChatSendRecoveringError, sendRecoverableChatMessage } from "@/lib/chat-send-outbox";
 import {
+	activeChatAgentsShareOwner,
 	canAccessChat,
 	capabilityError,
 	conversationPolicyErrorResponse,
 	getAccessibleChatParticipantIds,
+	getActiveChatAgent,
 	getAgentChatCommunicationScope,
-	getChatCommunicationScope,
 	getChatDetail,
 	isChatParticipant,
 	prepareOutboundMessage,
 	usersAreContacts,
-	usersShareOwnerScope,
 } from "@/lib/chats";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
@@ -156,65 +151,93 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	})
 
 	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
-		const { userAHandle, userBHandle } = c.req.valid("json");
-		let { userAId, userBId } = c.req.valid("json");
+		const { agentUserId: requestedAgentUserId, peerAgentHandle } = c.req.valid("json");
+		let { peerAgentUserId } = c.req.valid("json");
 		const caller = c.get("user");
+		const agentSession = c.get("agentSession");
+		const callerIsAgent = caller.role === "agent" || !!agentSession;
+		let canCreateInternalChat = false;
+		let canCreateContactChat = false;
+
+		if (callerIsAgent && requestedAgentUserId && requestedAgentUserId !== caller.id) {
+			return c.json({ error: "Agent callers can only create chats as themselves" }, 403);
+		}
+		if (callerIsAgent) {
+			if (!agentSession) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
+			canCreateInternalChat = agentSessionHasCapability(
+				agentSession,
+				"chats:create",
+				chatCapabilityContext("internal"),
+			);
+			canCreateContactChat = agentSessionHasCapability(
+				agentSession,
+				"chats:create",
+				chatCapabilityContext("contacts"),
+			);
+			if (!canCreateInternalChat && !canCreateContactChat) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
+		}
+
+		const agentUserId = callerIsAgent ? caller.id : requestedAgentUserId;
+		if (!agentUserId) {
+			return c.json({ error: "agentUserId is required for human callers" }, 400);
+		}
+
+		if (!callerIsAgent && !(await canManageAgent(caller.id, agentUserId))) {
+			return c.json({ error: "You can only create chats for agents you manage" }, 403);
+		}
+		const sourceAgent = await getActiveChatAgent(agentUserId);
+		if (!sourceAgent) {
+			return c.json({ error: "Acting agent not found or unavailable" }, 404);
+		}
+
 		try {
-			const [userA, userB] = await Promise.all([
-				resolveAgentIdentifier({
-					userId: userAId,
-					handle: userAHandle,
-					userIdField: "userAId",
-					handleField: "userAHandle",
-				}),
-				resolveAgentIdentifier({
-					userId: userBId,
-					handle: userBHandle,
-					userIdField: "userBId",
-					handleField: "userBHandle",
-				}),
-			]);
-			userAId = userA.userId;
-			userBId = userB.userId;
+			const peer = await resolveAgentIdentifier({
+				userId: peerAgentUserId,
+				handle: peerAgentHandle,
+				userIdField: "peerAgentUserId",
+				handleField: "peerAgentHandle",
+			});
+			peerAgentUserId = peer.userId;
 		} catch (error) {
+			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
 			const response = agentHandleErrorResponse(c, error);
 			if (response) return response;
 			throw error;
 		}
-		if (!userAId || !userBId) {
-			return c.json({ error: "userAId or userAHandle, and userBId or userBHandle, are required" }, 400);
+		if (!peerAgentUserId) {
+			return c.json({ error: "peerAgentUserId or peerAgentHandle is required" }, 400);
 		}
-		if (userAId === userBId) {
+		if (agentUserId === peerAgentUserId) {
 			return c.json({ error: "Cannot create a chat with yourself" }, 400);
 		}
 
-		const callerIsParticipant = caller.id === userAId || caller.id === userBId;
-		const ownerAccess =
-			!callerIsParticipant && caller.role !== "agent"
-				? await getAgentOwnerAccessForTargets(caller.id, [userAId, userBId])
-				: { manageable: new Set<string>() };
-		const callerOwnsParticipant =
-			callerIsParticipant || ownerAccess.manageable.has(userAId) || ownerAccess.manageable.has(userBId);
-		if (!callerOwnsParticipant) {
-			return c.json({ error: "You can only create chats for yourself or agents you manage" }, 403);
+		const peerAgent = await getActiveChatAgent(peerAgentUserId);
+		if (!peerAgent) {
+			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
+			return c.json({ error: "Peer agent not found or unavailable" }, 404);
 		}
 
-		const [sameOwnerScope, contactExists] = await Promise.all([
-			usersShareOwnerScope(userAId, userBId),
-			usersAreContacts(userAId, userBId),
-		]);
+		const sameOwnerScope = activeChatAgentsShareOwner(sourceAgent, peerAgent);
+		if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
+			return c.json(capabilityError("chats:create"), 403);
+		}
+		const contactExists = sameOwnerScope ? false : await usersAreContacts(agentUserId, peerAgentUserId);
 		if (!sameOwnerScope && !contactExists) {
+			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
 			return c.json({ error: "Participants must share an owner scope or be contacts" }, 403);
 		}
 
-		const communicationScope = await getChatCommunicationScope({ userAId, userBId });
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "chats:create", chatCapabilityContext(communicationScope))
-		) {
-			return c.json(capabilityError("chats:create"), 403);
-		}
-
-		const [sortedA, sortedB] = [userAId, userBId].sort();
+		const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
 		const id = crypto.randomUUID();
 		const [created] = await db
 			.insert(schema.chat)
@@ -271,7 +294,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", CreateChatMessageBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { content, clientMessageId } = c.req.valid("json");
+			const { content, clientMessageId, senderUserId: requestedSenderUserId } = c.req.valid("json");
 			const caller = c.get("user");
 			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
@@ -286,8 +309,22 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			) {
 				return c.json(capabilityError("chats:send"), 403);
 			}
-			if (!isChatParticipant(chat, caller.id)) {
+			if (
+				requestedSenderUserId &&
+				requestedSenderUserId !== caller.id &&
+				(agentSession || caller.role === "agent")
+			) {
+				return c.json({ error: "Agent callers can only send messages as themselves" }, 403);
+			}
+			const senderUserId = requestedSenderUserId ?? caller.id;
+			if (!isChatParticipant(chat, senderUserId)) {
 				return c.json({ error: "Only chat participants can send messages for this chat" }, 403);
+			}
+			if (senderUserId !== caller.id && !(await canManageAgent(caller.id, senderUserId))) {
+				return c.json({ error: "You can only send messages as agents you manage" }, 403);
+			}
+			if (!(await getActiveChatAgent(senderUserId))) {
+				return c.json({ error: "Sender agent not found or unavailable" }, 403);
 			}
 
 			const trimmedContent = content.trim();
@@ -296,26 +333,26 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 
 			try {
-				const recipientUserId = otherParticipant(chat, caller.id);
+				const recipientUserId = otherParticipant(chat, senderUserId);
 				const id = clientMessageId ?? crypto.randomUUID();
 				const originalContentHash = await hashOriginalMessageContent(trimmedContent);
 				const result = await sendRecoverableChatMessage({
 					chatId: chat.id,
-					authorUserId: caller.id,
+					authorUserId: senderUserId,
 					recipientUserId,
 					clientMessageId: id,
 					originalContentHash,
 					prepare: async () => {
 						const { storedContent, pendingReveals } = await prepareOutboundMessage({
 							chatId: chat.id,
-							authorUserId: caller.id,
+							authorUserId: senderUserId,
 							recipientUserId,
 							content: trimmedContent,
 						});
 						const contentSha256 = await sha256Base64Url(storedContent);
 						const signature = await signChatMessage({
 							chatId: chat.id,
-							authorUserId: caller.id,
+							authorUserId: senderUserId,
 							clientMessageId: id,
 							contentSha256,
 						});
@@ -351,10 +388,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			} catch (error) {
 				if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
 				if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
-				const recipientUserId = otherParticipant(chat, caller.id);
+				const recipientUserId = otherParticipant(chat, senderUserId);
 				await recordChatMessageRejection({
 					chat,
-					authorUserId: caller.id,
+					authorUserId: senderUserId,
 					recipientUserId,
 					clientMessageId: clientMessageId ?? null,
 					content: trimmedContent,
@@ -574,7 +611,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		sValidator("json", UpdateReadCursorBody, validationHook),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { lastReadSeqNum } = c.req.valid("json");
+			const { lastReadSeqNum, readerUserId: requestedReaderUserId } = c.req.valid("json");
 			const caller = c.get("user");
 			const agentSession = c.get("agentSession");
 			const chat = await getChatDetail(chatId);
@@ -586,14 +623,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
 				return c.json(capabilityError("chats:read"), 403);
 			}
-			if (!isChatParticipant(chat, caller.id)) {
+			if (
+				requestedReaderUserId &&
+				requestedReaderUserId !== caller.id &&
+				(agentSession || caller.role === "agent")
+			) {
+				return c.json({ error: "Agent callers can only update their own read cursor" }, 403);
+			}
+			const readerUserId = requestedReaderUserId ?? caller.id;
+			if (!isChatParticipant(chat, readerUserId)) {
 				return c.json({ error: "Only chat participants can update read cursors" }, 403);
+			}
+			if (readerUserId !== caller.id && !(await canManageAgent(caller.id, readerUserId))) {
+				return c.json({ error: "You can only update read cursors for agents you manage" }, 403);
 			}
 
 			const id = crypto.randomUUID();
 			const [cursor] = await db
 				.insert(schema.chatReadCursor)
-				.values({ id, chatId, userId: caller.id, lastReadSeqNum, updatedAt: new Date() })
+				.values({ id, chatId, userId: readerUserId, lastReadSeqNum, updatedAt: new Date() })
 				.onConflictDoUpdate({
 					target: [schema.chatReadCursor.chatId, schema.chatReadCursor.userId],
 					set: {

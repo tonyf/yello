@@ -10,6 +10,10 @@ const currentSession = { id: "session-1", userId: "human-1" };
 let currentAgentSession: unknown = null;
 let capabilityAllowed = true;
 let allowedCapabilities: Set<string> | null = null;
+const mockAgentSessionHasCapability = vi.fn(
+	(_session: unknown, capability: string, _context?: { communicationScope?: string }) =>
+		allowedCapabilities ? allowedCapabilities.has(capability) : capabilityAllowed,
+);
 
 type DbResult = unknown[];
 
@@ -77,9 +81,8 @@ vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
 vi.mock("@/lib/auth", () => ({
-	agentSessionHasCapability: vi.fn((_session: unknown, capability: string) =>
-		allowedCapabilities ? allowedCapabilities.has(capability) : capabilityAllowed,
-	),
+	agentSessionHasCapability: (...args: unknown[]) =>
+		mockAgentSessionHasCapability(...(args as [unknown, string, { communicationScope?: string } | undefined])),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
 		async (
@@ -190,10 +193,34 @@ const mockCanAccessChat = vi.fn(
 		(await mockCanManageAgent(caller.id, chat.userAId)) ||
 		(await mockCanManageAgent(caller.id, chat.userBId)),
 );
-const mockUsersShareOwnerScope = vi.fn(async () => true);
 const mockUsersAreContacts = vi.fn(async () => false);
-const mockGetChatCommunicationScope = vi.fn(async () => "internal");
 const mockGetAgentChatCommunicationScope = vi.fn(async () => undefined);
+type MockActiveChatAgent = {
+	agentUserId: string;
+	role: string;
+	banned: boolean;
+	ownerType: "user" | "organization";
+	ownerUserId: string | null;
+	ownerOrgId: string | null;
+};
+const activeChatAgents = new Map<string, MockActiveChatAgent>();
+const mockGetActiveChatAgent = vi.fn(async (agentUserId: string) => {
+	const agent = activeChatAgents.get(agentUserId);
+	if (!agent || agent.role !== "agent" || agent.banned) return null;
+	return agent;
+});
+function setMockAgentOwnerOrg(agentUserId: string, ownerOrgId: string) {
+	const agent = activeChatAgents.get(agentUserId);
+	if (!agent) throw new Error(`Missing mock active agent ${agentUserId}`);
+	agent.ownerOrgId = ownerOrgId;
+}
+const mockActiveChatAgentsShareOwner = vi.fn(
+	(left: MockActiveChatAgent, right: MockActiveChatAgent) =>
+		left.ownerType === right.ownerType &&
+		(left.ownerType === "user"
+			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
+			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
+);
 const mockResolveAgentIdentifier = vi.fn(
 	async (input: { userId?: string; handle?: string; userIdField: string; handleField: string }) => {
 		if (!input.handle) return { userId: input.userId, handle: null };
@@ -231,13 +258,13 @@ vi.mock("@/lib/chats", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/chats")>();
 	return {
 		...actual,
+		activeChatAgentsShareOwner: (...args: unknown[]) => mockActiveChatAgentsShareOwner(...(args as [])),
 		canAccessChat: (...args: unknown[]) => mockCanAccessChat(...(args as [])),
 		getAccessibleChatParticipantIds: async (caller: { id: string; role?: string | null }) =>
 			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
+		getActiveChatAgent: (...args: unknown[]) => mockGetActiveChatAgent(...(args as [string])),
 		getAgentChatCommunicationScope: (...args: unknown[]) => mockGetAgentChatCommunicationScope(...(args as [])),
-		getChatCommunicationScope: (...args: unknown[]) => mockGetChatCommunicationScope(...(args as [])),
 		usersAreContacts: (...args: unknown[]) => mockUsersAreContacts(...(args as [])),
-		usersShareOwnerScope: (...args: unknown[]) => mockUsersShareOwnerScope(...(args as [])),
 	};
 });
 
@@ -390,13 +417,35 @@ function jsonPost(path: string, body: Record<string, unknown>) {
 	});
 }
 
+function jsonPut(path: string, body: Record<string, unknown>) {
+	return app.request(path, {
+		method: "PUT",
+		headers: new Headers({ "Content-Type": "application/json" }),
+		body: JSON.stringify(body),
+	});
+}
+
 beforeEach(() => {
 	currentAgentSession = null;
 	capabilityAllowed = true;
 	allowedCapabilities = null;
 	resetDb();
 	vi.clearAllMocks();
+	mockAgentSessionHasCapability.mockImplementation((_session: unknown, capability: string) =>
+		allowedCapabilities ? allowedCapabilities.has(capability) : capabilityAllowed,
+	);
 	currentUser = { id: "human-1", name: "Human", email: "human@example.com" };
+	activeChatAgents.clear();
+	for (const agentUserId of ["agent-1", "agent-2"]) {
+		activeChatAgents.set(agentUserId, {
+			agentUserId,
+			role: "agent",
+			banned: false,
+			ownerType: "organization",
+			ownerUserId: null,
+			ownerOrgId: "org-1",
+		});
+	}
 	mockIssueS2ChatAccessToken.mockResolvedValue({
 		basin: "basin",
 		endpoint: "https://basin.example",
@@ -483,9 +532,7 @@ beforeEach(() => {
 			(await mockCanManageAgent(caller.id, chat.userAId)) ||
 			(await mockCanManageAgent(caller.id, chat.userBId)),
 	);
-	mockUsersShareOwnerScope.mockResolvedValue(true);
 	mockUsersAreContacts.mockResolvedValue(false);
-	mockGetChatCommunicationScope.mockResolvedValue("internal");
 	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
 });
 
@@ -628,43 +675,87 @@ describe("GET /:chatId", () => {
 });
 
 describe("POST /", () => {
-	test("lets a direct participant create a chat without checking ownership", async () => {
+	test("forces an agent caller to act as itself", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
-		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+		const res = await jsonPost("/", { peerAgentUserId: "agent-2" });
 
 		expect(res.status).toBe(201);
 		expect(mockCanManageAgent).not.toHaveBeenCalled();
 	});
 
-	test.each(["agent-1", "agent-2"])("lets a human who manages %s create a chat", async (managedAgentId) => {
+	test("rejects an agent identity without a capability-bearing agent session", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+
+		const existingPeer = await jsonPost("/", { peerAgentUserId: "agent-2" });
+		const missingPeer = await jsonPost("/", { peerAgentUserId: "agent-missing" });
+
+		expect(existingPeer.status).toBe(403);
+		expect(missingPeer.status).toBe(403);
+		expect(await existingPeer.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(await missingPeer.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(mockResolveAgentIdentifier).not.toHaveBeenCalled();
+		expect(mockGetActiveChatAgent).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("lets a human create a chat only for the acting agent it manages", async () => {
 		mockCanManageAgent.mockImplementation(
-			async (_callerId: string, agentUserId: string) => agentUserId === managedAgentId,
+			async (_callerId: string, agentUserId: string) => agentUserId === "agent-1",
 		);
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
-		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+		const res = await jsonPost("/", { agentUserId: "agent-1", peerAgentUserId: "agent-2" });
 
 		expect(res.status).toBe(201);
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
-	test("denies an unrelated human from creating a chat", async () => {
-		mockCanManageAgent.mockResolvedValue(false);
+	test("does not let managing only the peer authorize chat creation", async () => {
+		mockCanManageAgent.mockImplementation(
+			async (_callerId: string, agentUserId: string) => agentUserId === "agent-2",
+		);
 
-		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+		const res = await jsonPost("/", { agentUserId: "agent-1", peerAgentUserId: "agent-2" });
 
 		expect(res.status).toBe(403);
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
-	test("returns the existing same-owner chat for the sorted participant pair", async () => {
+	test("rejects a different supplied acting agent for an agent caller before insert", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
+
+		const res = await jsonPost("/", { agentUserId: "agent-2", peerAgentUserId: "agent-1" });
+
+		expect(res.status).toBe(403);
+		expect(mockGetActiveChatAgent).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test.each([
+		["source", "agent-1", "agent-1", "agent-2"],
+		["peer", "agent-2", "agent-1", "agent-2"],
+	] as const)("rejects an unavailable %s agent without inserting", async (_side, unavailableId, actingId, peerId) => {
+		activeChatAgents.delete(unavailableId);
+		mockCanManageAgent.mockResolvedValue(true);
+
+		const res = await jsonPost("/", { agentUserId: actingId, peerAgentUserId: peerId });
+
+		expect(res.status).toBe(404);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("returns the existing same-owner chat for the sorted participant pair", async () => {
+		currentUser = { id: "agent-2", name: "Agent Two", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
 		pushDbResult([], [chatRow]);
 
 		const res = await jsonPost("/", {
-			userAId: "agent-2",
-			userBId: "agent-1",
+			agentUserId: "agent-2",
+			peerAgentUserId: "agent-1",
 		});
 
 		expect(res.status).toBe(200);
@@ -678,17 +769,20 @@ describe("POST /", () => {
 
 	test("creates a chat session between contacts", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		mockUsersShareOwnerScope.mockResolvedValueOnce(false);
+		setMockAgentOwnerOrg("agent-2", "org-2");
 		mockUsersAreContacts.mockResolvedValueOnce(true);
-		mockGetChatCommunicationScope.mockResolvedValueOnce("contacts");
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
 		const res = await jsonPost("/", {
-			userAId: "agent-1",
-			userBId: "agent-2",
+			peerAgentUserId: "agent-2",
 		});
 
 		expect(res.status).toBe(201);
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:create", {
+			scope: "owner",
+			communicationScope: "contacts",
+		});
 		expect(await res.json()).toEqual({
 			...chatResponse,
 			id: "chat-2",
@@ -696,14 +790,72 @@ describe("POST /", () => {
 		});
 	});
 
+	test("requires chats:create for a runtime and passes the actual internal communication scope", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [] } };
+		capabilityAllowed = false;
+
+		const res = await jsonPost("/", { peerAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "chats:create", {
+			scope: "owner",
+			communicationScope: "internal",
+		});
+		expect(mockGetActiveChatAgent).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("does not disclose peer existence or contact state to a runtime limited to another communication scope", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
+		setMockAgentOwnerOrg("agent-2", "org-2");
+		mockAgentSessionHasCapability.mockImplementation(
+			(_session: unknown, capability: string, context?: { communicationScope?: string }) =>
+				capability === "chats:create" && context?.communicationScope === "internal",
+		);
+		mockUsersAreContacts.mockResolvedValue(true);
+
+		const existingContact = await jsonPost("/", { peerAgentUserId: "agent-2" });
+		const missingPeer = await jsonPost("/", { peerAgentUserId: "agent-missing" });
+
+		expect(existingContact.status).toBe(403);
+		expect(missingPeer.status).toBe(403);
+		expect(await existingContact.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(await missingPeer.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(mockUsersAreContacts).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("does not disclose an existing non-contact peer to a contact-only runtime", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
+		setMockAgentOwnerOrg("agent-2", "org-2");
+		mockAgentSessionHasCapability.mockImplementation(
+			(_session: unknown, capability: string, context?: { communicationScope?: string }) =>
+				capability === "chats:create" && context?.communicationScope === "contacts",
+		);
+		mockUsersAreContacts.mockResolvedValue(false);
+
+		const existingNonContact = await jsonPost("/", { peerAgentUserId: "agent-2" });
+		const missingPeer = await jsonPost("/", { peerAgentUserId: "agent-missing" });
+
+		expect(existingNonContact.status).toBe(403);
+		expect(missingPeer.status).toBe(403);
+		expect(await existingNonContact.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(await missingPeer.json()).toEqual({ error: "Agent runtime requires chats:create" });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
 	test("rejects external chat creation before agents are contacts", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		mockUsersShareOwnerScope.mockResolvedValueOnce(false);
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };
+		setMockAgentOwnerOrg("agent-2", "org-2");
 		mockUsersAreContacts.mockResolvedValueOnce(false);
 
 		const res = await jsonPost("/", {
-			userAId: "agent-1",
-			userBId: "agent-2",
+			peerAgentUserId: "agent-2",
 		});
 
 		expect(res.status).toBe(403);
@@ -712,12 +864,12 @@ describe("POST /", () => {
 	});
 
 	test("creates a chat session using fully qualified agent handles", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockCanManageAgent.mockResolvedValue(true);
 		pushDbResult([{ ...chatRow, id: "chat-2" }]);
 
 		const res = await jsonPost("/", {
-			userAHandle: "source-org/agent-one",
-			userBHandle: "source-org/agent-two",
+			agentUserId: "agent-1",
+			peerAgentHandle: "source-org/agent-two",
 		});
 
 		expect(res.status).toBe(201);
@@ -726,6 +878,13 @@ describe("POST /", () => {
 			id: "chat-2",
 			created: true,
 		});
+	});
+
+	test("rejects the retired userA/userB request contract", async () => {
+		const res = await jsonPost("/", { userAId: "agent-1", userBId: "agent-2" });
+
+		expect(res.status).toBe(400);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 });
 
@@ -744,6 +903,76 @@ describe("POST /:chatId/s2-access", () => {
 });
 
 describe("POST /:chatId/messages", () => {
+	test("lets a human manager send as a participant agent without serializing the human as author", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult([chatRow], [{ policy: '{"version":2,"rules":{}}' }], []);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello from the TUI",
+			clientMessageId: "managed-message-1",
+			senderUserId: "agent-1",
+		});
+
+		expect(res.status).toBe(201);
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(mockGetActiveChatAgent).toHaveBeenCalledWith("agent-1");
+		expect(mockSignChatMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: "chat-1",
+				authorUserId: "agent-1",
+				clientMessageId: "managed-message-1",
+			}),
+		);
+		expect(mockEnqueueWebhookDeliveriesForMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ targetAgentUserId: "agent-2" }),
+		);
+	});
+
+	test("rejects a banned managed sender before starting durable send work", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		const sender = activeChatAgents.get("agent-1");
+		if (!sender) throw new Error("missing sender fixture");
+		sender.banned = true;
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", {
+			content: "hello from a deactivated sender",
+			senderUserId: "agent-1",
+		});
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Sender agent not found or unavailable" });
+		expect(mockGetActiveChatAgent).toHaveBeenCalledWith("agent-1");
+		expect(mockSendRecoverableChatMessage).not.toHaveBeenCalled();
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+		expect(mockEnqueueWebhookDeliveriesForMessage).not.toHaveBeenCalled();
+	});
+
+	test("rejects a managed sender the human does not manage", async () => {
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", { content: "hello", senderUserId: "agent-1" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You can only send messages as agents you manage" });
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+
+	test("does not let an agent caller select another sender", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com", role: "agent" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:send" }] } };
+		pushDbResult([chatRow]);
+
+		const res = await jsonPost("/chat-1/messages", { content: "hello", senderUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent callers can only send messages as themselves" });
+		expect(mockCanManageAgent).not.toHaveBeenCalled();
+		expect(mockSignChatMessage).not.toHaveBeenCalled();
+	});
+
 	test("participants can send sanitized messages through the backend proxy", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		mockSanitizeChatMessageContent.mockResolvedValue({
@@ -963,6 +1192,46 @@ describe("POST /:chatId/messages", () => {
 		expect(body.retryable).toBe(false);
 		expect(body.categories).toEqual(["ssn"]);
 		expect(mockAppendChatMessage).not.toHaveBeenCalled();
+	});
+});
+
+describe("PUT /:chatId/read-cursor", () => {
+	test("lets a human manager persist the selected participant agent cursor", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					id: "cursor-1",
+					chatId: "chat-1",
+					userId: "agent-1",
+					lastReadSeqNum: 12,
+					updatedAt: new Date("2026-04-18T12:00:00.000Z"),
+				},
+			],
+		);
+
+		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-1" });
+
+		expect(res.status).toBe(200);
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(dbOps.find((operation) => operation.method === "values")?.args[0]).toMatchObject({
+			chatId: "chat-1",
+			userId: "agent-1",
+			lastReadSeqNum: 12,
+		});
+	});
+
+	test("does not let an agent caller update another participant cursor", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com", role: "agent" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:read" }] } };
+		pushDbResult([chatRow]);
+
+		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent callers can only update their own read cursor" });
+		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
 	});
 });
 

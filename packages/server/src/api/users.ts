@@ -716,8 +716,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		const canViewPrivateDetails = caller.id === agentUserId || access.canManage;
+		const canListContacts = agentSessionHasCapability(c.get("agentSession"), "contacts:list", {
+			scope: "self",
+			communicationScope: "contacts",
+			agentUserId: caller.id,
+			targetUserId: agentUserId,
+			isSelf: caller.id === agentUserId,
+		});
 		const [contacts, contactCount] = await Promise.all([
-			canViewPrivateDetails
+			canViewPrivateDetails && canListContacts
 				? db
 						.select({
 							contactId: schema.agentContact.id,

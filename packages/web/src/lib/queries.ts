@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PaginatedResponse } from "@yellobook/core/contracts";
+import type { CreateChatRequest, PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
@@ -740,7 +740,7 @@ export function useChatDetail(chatId: string | undefined) {
 export function useCreateChat() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { userAId?: string; userAHandle?: string; userBId?: string; userBHandle?: string }) => {
+		mutationFn: async (body: CreateChatRequest) => {
 			const res = await fetch(`${SERVER}/api/chats`, {
 				method: "POST",
 				credentials: "include",
@@ -869,7 +869,7 @@ export function useClearChatPresence(chatId: string | undefined) {
 export function useUpdateChatReadCursor(chatId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { lastReadSeqNum: number }) => {
+		mutationFn: async (body: { lastReadSeqNum: number; readerUserId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/read-cursor`, {
 				method: "PUT",
 				credentials: "include",
@@ -927,7 +927,7 @@ export class ChatSendError extends Error {
 export function useSendChatMessage(chatId: string) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { content: string; clientMessageId?: string }) => {
+		mutationFn: async (body: { content: string; clientMessageId?: string; senderUserId?: string }) => {
 			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
 				method: "POST",
 				credentials: "include",

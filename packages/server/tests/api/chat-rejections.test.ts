@@ -79,6 +79,7 @@ vi.mock("@/db/schema", () => {
 	};
 	return {
 		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy"]),
+		agentOwnership: makeTable("agentOwnership", ["agentUserId", "ownerType", "ownerUserId", "ownerOrgId"]),
 		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatMessageRejection: makeTable("chatMessageRejection", [
 			"id",
@@ -127,7 +128,7 @@ vi.mock("@/db/schema", () => {
 		]),
 		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
-		user: makeTable("user", ["id", "name", "image", "username", "role"]),
+		user: makeTable("user", ["id", "name", "image", "username", "role", "banned"]),
 	};
 });
 
@@ -365,7 +366,21 @@ describe("GET /:chatId/rejections", () => {
 describe("POST /:chatId/messages rejection recording", () => {
 	test("keeps the permission_denied response shape and attempts a rejection insert", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow], [], [{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }]);
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					agentUserId: "agent-1",
+					role: "agent",
+					banned: false,
+					ownerType: "user",
+					ownerUserId: "human-1",
+					ownerOrgId: null,
+				},
+			],
+			[],
+			[{ policy: '{"version":1,"pii":{"ssn":"deny"}}' }],
+		);
 
 		const res = await jsonPost("/chat-1/messages", {
 			content: "my ssn is 123-45-6789",

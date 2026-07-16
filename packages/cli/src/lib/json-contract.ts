@@ -2,11 +2,13 @@ import type {
 	Agent,
 	AgentRuntimeLink,
 	Chat,
+	Contact,
 	ContactRequest,
 	ContactRequestAgent,
 	DirectoryAgentResult,
 	OrganizationMember,
 	OrganizationTeam,
+	OwnerScopeAgent,
 	UserScope,
 	VerifiedChatMessage,
 	WebhookDeliveryAttempt,
@@ -46,10 +48,24 @@ export function jsonEvent(type: string, data: unknown, meta: JsonMeta = {}) {
 
 export function jsonError(error: unknown) {
 	const message = error instanceof Error ? error.message : String(error);
+	const explicitCode =
+		error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
+			? (error as { code: string }).code
+			: undefined;
 	return {
 		formatVersion: JSON_FORMAT_VERSION,
 		ok: false,
-		error: classifyError(message),
+		error: classifyError(message, explicitCode),
+	};
+}
+
+export function projectActingAgent(agent: Pick<OwnerScopeAgent, "userId" | "name" | "username" | "handle" | "owner">) {
+	return {
+		userId: agent.userId,
+		name: agent.name,
+		handle: agent.handle,
+		username: agent.username,
+		owner: agent.owner,
 	};
 }
 
@@ -93,9 +109,29 @@ export function projectSearchAgent(agent: DirectoryAgentResult) {
 		username: agent.username,
 		ownerHandle,
 		visibility: agent.visibility,
+		relationshipState: agent.relationshipState,
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
 		profilePath: profilePath(ownerHandle, agent.username),
+	};
+}
+
+export function projectContact(contact: Contact) {
+	return {
+		contactAgentUserId: contact.contactAgentUserId,
+		available: contact.available,
+		peer: contact.available
+			? {
+					userId: contact.peer.userId,
+					name: contact.peer.name,
+					handle: contact.peer.handle,
+					username: contact.peer.username,
+					imageUrl: contact.peer.image,
+					owner: contact.peer.owner,
+				}
+			: null,
+		createdAt: contact.createdAt,
+		outboundPolicy: contact.outboundPolicy,
 	};
 }
 
@@ -242,6 +278,7 @@ export function projectContactRequest(request: ContactRequest) {
 		actionRequired: requestActionRequired(request),
 		createdAt: request.createdAt,
 		respondedAt: request.respondedAt,
+		removedAt: request.removedAt,
 	};
 }
 
@@ -350,10 +387,26 @@ function profilePath(ownerSlug: string | null | undefined, username: string | nu
 	return ownerSlug && username ? `/u/${ownerSlug}/${username}` : null;
 }
 
-function classifyError(message: string): JsonErrorBody {
+function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 	const capabilityMatch = message.match(/requires ([a-z]+:[a-z]+)/);
 	if (capabilityMatch?.[1]) {
 		return { message, code: "missing_capability", capability: capabilityMatch[1] };
+	}
+	if (explicitCode) return { message, code: explicitCode };
+	if (message.includes("These agents are already contacts")) return { message, code: "already_contact" };
+	if (message.includes("contact request already exists")) return { message, code: "pending_contact_request" };
+	if (message.includes("Participants must share an owner scope or be active contacts")) {
+		return { message, code: "non_contact" };
+	}
+	if (message.includes("Contact request not found")) return { message, code: "request_not_found" };
+	if (
+		message.includes("Contact request has already been responded to") ||
+		message.includes("Contact request is not awaiting send approval")
+	) {
+		return { message, code: "invalid_request_action" };
+	}
+	if (/^(?:Agent|Agent user|Source agent|Peer agent|Profile) not found(?: or unavailable)?$/.test(message)) {
+		return { message, code: "directory_agent_not_found" };
 	}
 	if (message.startsWith("Not authorized") || message.includes("Authorization expired")) {
 		return { message, code: "not_authorized" };

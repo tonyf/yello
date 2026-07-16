@@ -26,6 +26,15 @@ export type AuthenticatedRuntime = {
 	agentOwner?: { owner: AgentOwner; ownerHandle: string };
 };
 
+export type DirectMutationRuntime =
+	| { api: ApiClient; mode: "agent" }
+	| { api: ApiClient; mode: "human"; runtime: AuthenticatedRuntime & { mode: "human" } };
+
+export type DirectMutationRuntimeOptions = {
+	/** An explicit --as selection means the caller intends to use the saved human session. */
+	preferHuman?: boolean;
+};
+
 export type OwnerScope =
 	| { type: "personal" }
 	| { type: "organization"; id: string; slug: string; name: string; logo?: string | null; role?: string };
@@ -64,6 +73,61 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 	if (agentRuntime) return agentRuntime;
 
 	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
+}
+
+/**
+ * Resolve credentials for an ID/handle-addressed mutation without requiring an
+ * agent credential to also carry profile:read. Human sessions still hydrate
+ * their identity because owner-scoped acting-agent selection depends on it.
+ */
+export async function requireDirectMutationRuntime(
+	options: DirectMutationRuntimeOptions = {},
+): Promise<DirectMutationRuntime> {
+	if (options.preferHuman) {
+		const humanApi = createApiClient(SERVER_URL, { auth: "human" });
+		if (humanApi.humanSession) {
+			return { api: humanApi, mode: "human", runtime: await hydrateDirectHumanRuntime(humanApi) };
+		}
+	}
+
+	const defaultApi = createApiClient(SERVER_URL);
+	if (defaultApi.authSource === "env") {
+		return { api: defaultApi, mode: "agent" };
+	}
+
+	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
+	if (agentApi.hasStoredAgentConnection) return { api: agentApi, mode: "agent" };
+
+	if (defaultApi.humanSession) {
+		return { api: defaultApi, mode: "human", runtime: await hydrateDirectHumanRuntime(defaultApi) };
+	}
+
+	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
+}
+
+async function hydrateDirectHumanRuntime(api: ApiClient): Promise<AuthenticatedRuntime & { mode: "human" }> {
+	const user = await api.getMe();
+	if (!user) {
+		api.clearSession();
+		throw new Error("Authorization expired. Run `yello login` again.");
+	}
+	if (user.role === "agent") {
+		api.clearSession();
+		throw new Error("File-backed CLI login cannot act as an agent. Run `yello login --agent` instead.");
+	}
+	return { api, user, mode: "human" };
+}
+
+/**
+ * Return the agent identity already carried by a direct credential, without a
+ * profile:read request. Stored runtimes carry the linked user ID; API-key
+ * processes launched by Yello carry YELLO_AGENT_USER_ID.
+ */
+export function directMutationAgentUserId(runtime: Extract<DirectMutationRuntime, { mode: "agent" }>): string | null {
+	if (runtime.api.authSource === "env") {
+		return process.env.YELLO_AGENT_USER_ID?.trim() || runtime.api.agentConnection?.linkedYelloAgentUserId || null;
+	}
+	return runtime.api.agentConnection?.linkedYelloAgentUserId || null;
 }
 
 export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mode: "agent" }> {

@@ -317,6 +317,28 @@ describe("createApiClient auth sources", () => {
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
+	test("can explicitly select a stored human session over an env agent key", async () => {
+		const dir = useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key-123";
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "file-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ id: "u1" }));
+
+		const client = createApiClient("http://server.test", { auth: "human" });
+		expect(client.authSource).toBe("file");
+		expect(client.humanSession?.token).toBe("file-token");
+
+		await client.getMe();
+		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
+	});
+
 	test("is unauthenticated with no env token and no session file", () => {
 		useTempConfigDir();
 		const client = createApiClient("http://server.test");

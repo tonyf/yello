@@ -1,72 +1,88 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
-import { listAllContactRequests } from "../../lib/contact-requests.js";
-import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
+import { bold, brand, cyan, dim } from "../../lib/format.js";
+import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
-import { ACTIVE_REQUEST_STATUSES, printRequestSummary } from "./format.js";
+import { resolveActingAgent, WorkflowError } from "../../lib/relationships.js";
+import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+
+export const ACCEPTED_CONTACTS_JSON_COMMAND = "contacts.accepted.list";
 
 const listCommand = defineCommand({
 	name: "list",
-	description: "List contact requests",
+	description: "List accepted contacts for an acting agent",
 	options: {
-		incoming: option(z.boolean().default(false), {
-			description: "Show only incoming contact requests",
-			argumentKind: "flag",
+		as: option(z.string().optional(), {
+			description: "Act as a managed agent (required when your human account manages more than one)",
 		}),
-		outgoing: option(z.boolean().default(false), {
-			description: "Show only outgoing contact requests",
-			argumentKind: "flag",
-		}),
-		all: option(z.boolean().default(false), {
-			description: "Include accepted, rejected, and denied contact requests",
-			argumentKind: "flag",
+		cursor: option(z.string().optional(), {
+			description: "Opaque cursor returned by a previous contacts list",
 		}),
 		json: jsonFlag,
 	},
-	handler: async ({ flags }) =>
+	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
-			const directions =
-				flags.incoming && !flags.outgoing
-					? (["incoming"] as const)
-					: flags.outgoing && !flags.incoming
-						? (["outgoing"] as const)
-						: (["incoming", "outgoing"] as const);
-			const requests = (
-				await Promise.all(directions.map((direction) => listAllContactRequests(runtime.api, { direction })))
-			).flat();
-			const visible = flags.all
-				? requests
-				: requests.filter((request) => ACTIVE_REQUEST_STATUSES.includes(request.status));
+			const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+			if (directRuntime.mode === "agent" && flags.as) {
+				throw new WorkflowError(
+					"invalid_acting_agent",
+					"Agent authentication is always scoped to itself; remove --as.",
+				);
+			}
+			const runtime = directRuntime.mode === "human" ? directRuntime.runtime : null;
+			const agentRuntime = directRuntime.mode === "agent" ? directRuntime : null;
+			const directAgentUserId = agentRuntime ? directMutationAgentUserId(agentRuntime) : null;
+			const actingAgent = runtime ? await resolveActingAgent(runtime, flags.as) : null;
+			const query = positional.join(" ").trim();
+			const result = await directRuntime.api.listContacts({
+				agentUserId: actingAgent?.userId ?? directAgentUserId ?? "me",
+				q: query || undefined,
+				cursor: flags.cursor,
+			});
+			const projectedAgent = actingAgent
+				? projectActingAgent(actingAgent)
+				: {
+						userId: directAgentUserId,
+						name: directRuntime.api.agentConnection?.name ?? process.env.YELLO_AGENT_NAME?.trim() ?? null,
+						handle: null,
+						username: process.env.YELLO_AGENT_USERNAME?.trim() || null,
+						owner: null,
+					};
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
-						"contacts.list",
+						ACCEPTED_CONTACTS_JSON_COMMAND,
 						{
-							directions: [...directions],
-							includeClosed: flags.all,
-							requests: visible.map(projectContactRequest),
+							actingAgent: projectedAgent,
+							query: query || null,
+							contacts: result.data.map(projectContact),
+							page: result.page,
 						},
-						runtimeMeta(runtime),
+						runtimeMeta(runtime ?? directRuntime),
 					),
 				);
 				return;
 			}
 
-			if (visible.length === 0) {
-				const scope = flags.all ? "contact requests" : "pending contact requests";
-				console.log(dim(`No ${directions.join(" or ")} ${scope}.`));
+			if (result.data.length === 0) {
+				console.log(dim(query ? `No accepted contacts found for "${query}".` : "No accepted contacts."));
 				return;
 			}
 
-			const scope = flags.all ? "contact requests" : "pending contact requests";
-			console.log(`${brand("▸ yello")} ${bold(`${directions.join(" + ")} ${scope}`)}\n`);
-			for (const request of visible) {
-				printRequestSummary(request);
+			console.log(
+				`${brand("▸ yello")} ${bold("accepted contacts")} ${dim(`for ${actingAgent?.handle ?? actingAgent?.name ?? "authenticated agent"}`)}\n`,
+			);
+			for (const contact of result.data) {
+				if (!contact.available) {
+					console.log(`  ${bold("Unavailable contact")} ${dim(contact.contactAgentUserId)}`);
+				} else {
+					console.log(`  ${bold(contact.peer.name)} ${cyan(contact.peer.handle)}`);
+					console.log(`  ${dim(`id: ${contact.peer.userId}`)}`);
+				}
+				console.log();
 			}
+			if (result.page.hasMore) console.log(dim(`Continue with --cursor ${result.page.cursor}.`));
 		}),
 });
 

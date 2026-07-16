@@ -662,7 +662,16 @@ function clearHumanSession() {
 	}
 }
 
-function resolveStoredToken() {
+function resolveStoredToken(auth?: ApiClientOptions["auth"]) {
+	if (auth === "human") {
+		const session = loadHumanSession();
+		return {
+			token: session?.token ?? null,
+			source: session?.token ? ("file" as const) : ("none" as const),
+			session,
+		};
+	}
+
 	const envToken = process.env[AGENT_API_KEY_ENV]?.trim();
 	if (envToken) {
 		return {
@@ -881,7 +890,7 @@ function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 }
 
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
-	const storedToken = resolveStoredToken();
+	const storedToken = resolveStoredToken(clientOptions.auth);
 	let accessToken: string | null = storedToken.token;
 	let authSource: "env" | "file" | "memory" | "none" = storedToken.source;
 	let humanSession: StoredHumanSession | null = storedToken.session;

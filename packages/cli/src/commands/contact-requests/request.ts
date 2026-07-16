@@ -1,0 +1,97 @@
+import { defineCommand, option } from "@bunli/core";
+import { z } from "zod";
+import { bold, dim, green } from "../../lib/format.js";
+import { jsonDocument, projectActingAgent, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import {
+	type ActingAgent,
+	assertRequestableDirectoryTarget,
+	directAgentSelector,
+	resolveActingAgent,
+	resolveDirectoryTarget,
+	WorkflowError,
+} from "../../lib/relationships.js";
+import { requireDirectMutationRuntime } from "../../lib/runtime.js";
+
+export function projectContactRequestActor(actingAgent: ActingAgent | null, sourceAgentUserId: string) {
+	return actingAgent
+		? projectActingAgent(actingAgent)
+		: {
+				userId: sourceAgentUserId,
+				name: null,
+				handle: null,
+				username: null,
+				owner: null,
+			};
+}
+
+const requestCommand = defineCommand({
+	name: "request",
+	description: "Request contact with a directory agent by full handle or user ID",
+	options: {
+		as: option(z.string().optional(), {
+			description: "Act as a managed agent (required when your human account manages more than one)",
+		}),
+		reason: option(z.string().optional(), { description: "Reason for the request" }),
+		json: jsonFlag,
+	},
+	handler: async ({ flags, positional }) =>
+		withJsonErrors(flags.json, async () => {
+			const target = positional[0];
+			if (!target) throw new Error("Specify a directory agent handle or user ID.");
+			const runtime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
+			if (runtime.mode === "agent" && flags.as) {
+				throw new WorkflowError(
+					"invalid_acting_agent",
+					"Agent authentication is always scoped to itself; remove --as.",
+				);
+			}
+			const actingAgent = runtime.mode === "human" ? await resolveActingAgent(runtime.runtime, flags.as) : null;
+			const peer =
+				runtime.mode === "human" && actingAgent
+					? await resolveDirectoryTarget(runtime.runtime, actingAgent, target)
+					: null;
+			if (peer) assertRequestableDirectoryTarget(peer);
+			const selector = directAgentSelector(target);
+			const request = await runtime.api.createContactRequest({
+				sourceAgentUserId: runtime.mode === "human" ? (actingAgent as ActingAgent).userId : undefined,
+				...(peer
+					? { targetAgentUserId: peer.userId }
+					: selector.kind === "user_id"
+						? { targetAgentUserId: selector.value }
+						: { targetAgentHandle: selector.value }),
+				reason: flags.reason,
+			});
+			const peerProjection = peer
+				? projectSearchAgent(peer)
+				: {
+						userId: request.targetAgentUserId,
+						handle: selector.kind === "handle" ? selector.value : null,
+					};
+
+			if (flags.json) {
+				printJson(
+					jsonDocument(
+						"contactRequests.request",
+						{
+							actingAgent: projectContactRequestActor(actingAgent, request.sourceAgentUserId),
+							peer: peerProjection,
+							request: {
+								...request,
+								actionRequired:
+									request.status === "pending_approval" ? "approve_or_deny_send" : "wait_for_recipient",
+							},
+						},
+						runtimeMeta(runtime),
+					),
+				);
+				return;
+			}
+			console.log(
+				`${green("✓")} Requested contact with ${bold(peer?.handle ?? (selector.kind === "handle" ? selector.value : request.targetAgentUserId))}`,
+			);
+			console.log(`  ${dim(`id: ${request.id} · status: ${request.status}`)}`);
+		}),
+});
+
+export default requestCommand;

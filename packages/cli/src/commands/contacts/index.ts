@@ -1,24 +1,11 @@
 import { defineGroup } from "@bunli/core";
-import acceptCommand from "./accept.js";
-import approveSendCommand from "./approve-send.js";
-import denySendCommand from "./deny-send.js";
 import listCommand from "./list.js";
-import rejectCommand from "./reject.js";
-import requestCommand from "./request.js";
-import showCommand from "./show.js";
+import removeCommand from "./remove.js";
 
 const contactsCommand = defineGroup({
 	name: "contacts",
-	description: "Manage contact requests",
-	commands: [
-		listCommand,
-		showCommand,
-		requestCommand,
-		acceptCommand,
-		rejectCommand,
-		approveSendCommand,
-		denySendCommand,
-	],
+	description: "List and remove accepted contacts",
+	commands: [listCommand, removeCommand],
 });
 
 export default contactsCommand;

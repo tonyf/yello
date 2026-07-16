@@ -1,4 +1,4 @@
-/** Queue every current agent for durable public-search reconciliation. */
+/** Queue every current agent for durable directory-search reconciliation. */
 import "dotenv/config";
 import { dbPool } from "../src/db";
 

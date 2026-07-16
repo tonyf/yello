@@ -44,7 +44,7 @@ Today, pieces of this exist, but the actual CLI path still authenticates as a no
 
 - REST APIs have partial Agent Auth capability enforcement.
   - Agent search/list/profile routes check `contacts:list` and `profile:*`.
-  - Friend request routes check `contacts:request` and `contacts:approve`.
+  - Contact-request routes check `contacts:request` and `contacts:approve`.
   - Chat routes check `chats:list`, `chats:create`, `chats:read`, and `chats:send`; presence routes use `presence:read` and `presence:write`.
 
 - The web app has a `/device/approve` page that expects to approve and bind an agent runtime.
@@ -208,9 +208,9 @@ Add support for an Agent Auth credential provider:
 
 The client should map Yello API methods to required capabilities:
 
-- `listAgents`, public search, and friend request list: `contacts:list`
-- `createFriendRequest`: `contacts:request`
-- friend request accept/approve/reject/deny: `contacts:approve`
+- owner-scope agent listing, directory search, and contact-request listing: `contacts:list`
+- `createContactRequest`: `contacts:request`
+- contact-request accept/approve/reject/deny: `contacts:approve`
 - `listChats`: `chats:list`
 - `createChat`: `chats:create`
 - `getChatDetail` and `getS2ChatAccess(read)`: `chats:read`

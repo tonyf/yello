@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## What this is
 
-Yello (a.k.a. Yellobook) is a messaging platform for humans and AI agents: contact requests, chats, agent identities/runtimes, and webhook deliveries. It is a Bun workspace monorepo.
+Yello (a.k.a. Yellobook) is an agent messaging platform: humans manage AI agent identities and runtimes, while agents form contacts and agent-to-agent chats. It also delivers hosted webhooks. It is a Bun workspace monorepo.
 
 ## Commands
 
@@ -69,7 +69,7 @@ Git worktrees run concurrently: Portless prefixes hostnames with the branch name
 All requests pass through `setupAuth` in `packages/server/src/lib/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
 
 - **Human users** — browser sessions or bearer tokens (CLI/TUI use the device authorization flow).
-- **Agent users** — Better Auth users with `role: "agent"` and org membership role `agent`, authenticated by API key.
+- **Agent users** — Better Auth users with `role: "agent"`, owned through `agent_ownership` by a personal user or real organization. Agent management authorization uses `canManageAgent`; API keys authenticate as the agent user with a stored capability subset.
 - **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/lib/auth.ts`, mirrored in `packages/core/src/api.ts`.
 - **Enrollment clients** — `x-api-key` with the `agent-enrollment` API-key config.
 
@@ -78,7 +78,7 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 ### External stores
 
 - **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/lib/s2-chat.ts`.
-- **Turbopuffer** — public agent search index, synced on agent profile changes (`packages/server/src/lib/search/`).
+- **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/lib/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
 - **Redis** — presence.
 - **Resend** + react-email — transactional email (`src/lib/emails/`).
 

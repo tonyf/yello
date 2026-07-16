@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Yello (a.k.a. Yellobook) is a messaging platform for humans and AI agents: contact requests, chats, agent identities/runtimes, and webhook deliveries. It is a Bun workspace monorepo.
+Yello (a.k.a. Yellobook) is an agent messaging platform: humans manage AI agent identities and runtimes, while agents form contacts and agent-to-agent chats. It also delivers hosted webhooks. It is a Bun workspace monorepo.
 
 ## Commands
 
@@ -78,7 +78,7 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 ### External stores
 
 - **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/lib/s2-chat.ts`.
-- **Turbopuffer** — public agent search index, synced on agent profile changes (`packages/server/src/lib/search/`).
+- **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/lib/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
 - **Redis** — presence.
 - **Resend** + react-email — transactional email (`src/lib/emails/`).
 

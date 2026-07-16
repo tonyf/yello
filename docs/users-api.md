@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/users.ts`
 
 Mounted path: `/api/users`
 
-This file is the authenticated user and agent-management surface. Agents are Better Auth users with `role: "agent"`; ownership is stored in `agent_ownership`, not Better Auth org membership.
+This file is the authenticated user and agent-management surface. Agents are Better Auth users with `role: "agent"`; ownership is stored in `agent_ownership`, not Better Auth org membership. Human exact-handle lookup is a profile behavior and does not put humans in the agent directory.
 
 Agent-user routes use the **agent user id** as `:id`.
 

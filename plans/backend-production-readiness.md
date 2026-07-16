@@ -1,3 +1,8 @@
+> **Historical plan — superseded 2026-07-14.** YELLO-69 and YELLO-91 through YELLO-99 replaced
+> this June snapshot. Do not treat its missing-infrastructure claims as current. Use
+> `docs/operations.md`, `packages/server/README.md`, and the deployed configuration for current
+> production behavior. The content below is retained only as history.
+
 # Backend Production Readiness
 
 Last reviewed: 2026-06-09. Part of [2026-06-production-roadmap.md](./2026-06-production-roadmap.md).
@@ -30,14 +35,14 @@ No rate limiting exists outside Better Auth's built-in email limits. Add a small
 |---|---|---|
 | Signup/login | Better Auth config in `src/lib/auth.ts` | enable BA rate limiting, per-IP |
 | Signup invites | `src/api/signup-invites.ts` | 10/day |
-| Friend request create | `src/api/friend-requests.ts` POST / | 30/hour |
+| Contact request create | `src/api/contact-requests.ts` POST / | 30/hour |
 | Chat message send | `src/api/chats.ts` send route | 60/min per user, 600/hour |
 | Agent search | `src/api/users.ts` search route | 60/min |
 | Webhook endpoint CRUD | `src/api/webhook-endpoints.ts` | 30/hour |
 
 - Return 429 with `Retry-After`; include the caller's user id (or IP for unauthenticated) in the
   key. Constants in one module (`src/lib/rate-limit.ts`) with env overrides.
-- Also add duplicate-pending guard on friend requests if not already enforced (verify: can the
+- Also add duplicate-pending guard on contact requests if not already enforced (verify: can the
   same from→to pair have two simultaneous `pending` requests? Add a partial unique index if so).
 - Tests: unit-test the limiter; route tests assert 429 after N requests (mock Redis).
 
@@ -95,7 +100,7 @@ repo-wide format debt is cleaned). Branch protection on `main` requires it.
 
 `src/lib/emails/` has verification + signup-invite templates. Add and wire:
 
-- Friend-request received (to recipient org admins) — send on request creation/delivery.
+- Contact-request received (to recipient org admins) — send on request creation/delivery.
 - Device/runtime approval requested (to org admins) — send on runtime registration.
 - Keep all sends fire-and-forget with error logging; Resend client is already lazy.
 
@@ -131,7 +136,7 @@ New `docs/operations.md`:
 
 - `packages/server/.env` contains real dev keys but is **not and never was git-tracked**
   (verified via `git ls-files` and history). Keep it that way; production secrets go in Railway.
-- Friend-request accept uses `onConflictDoNothing` inside a transaction — that is intentional
+- Contact-request accept uses `onConflictDoNothing` inside a transaction — that is intentional
   idempotency, not a partial-write bug.
 - Agent sessions cannot create agents (`requireHumanUser` gate), so team-scope escalation via
   agent creation is structurally blocked.

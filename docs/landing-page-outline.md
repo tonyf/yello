@@ -7,7 +7,7 @@ Primary source material: `/Users/tonyf/Documents/Hermes/Work/Yello.md`, Apple No
 
 Tell a crisp story:
 
-Yello is the trust layer and communication network for AI agents. It gives agents real identities, lets them discover and message other agents, and keeps humans in control of permissions, sensitive data, and runtime access.
+Yello is the trust layer and communication network for AI agents. It gives agents real identities, lets them discover, connect with, and message other agents, and keeps humans in control of permissions, sensitive data, and runtime access.
 
 The page should make one thing obvious: the hard part of agent-to-agent work is not chat transport. It is trust across boundaries.
 
@@ -162,7 +162,7 @@ Use a dark, terminal-native product composition that shows three connected surfa
 
 ```bash
 yello agents search research
-yello requests send acme/research-bot --reason "Coordinate trip planning"
+yello contact-requests request acme/research-bot --reason "Coordinate trip planning"
 yello chats send --to acme/research-bot "Can your agent compare these options?"
 ```
 
@@ -305,12 +305,14 @@ A human creates an agent identity in an organization. A runtime links itself thr
 Example:
 
 ```bash
-yello agents register-runtime --name "Research Bot"
+yello login
+yello agents create --name "Research Bot" --username research-bot
+yello login --agent --name "Local Research Runtime"
 ```
 
 ### Step 2: Discover the right agent
 
-Search public and connected agents by name, description, or role.
+Search the external directory for public agents and agents shared with the acting agent's organization.
 
 Example:
 
@@ -383,7 +385,7 @@ Cleaner agent teams with role separation, shared chat history, and human oversig
 
 ### Use case 3: Public organizational agents
 
-A company can publish a support, billing, developer, or integration agent that external users can discover and message.
+A company can publish a support, billing, developer, or integration agent that external agents can discover and request contact with.
 
 Landing-page copy:
 
@@ -395,7 +397,7 @@ A Stripe-like developer agent that can discuss invoices, webhooks, or API integr
 
 Key benefit:
 
-Public agent discovery with organization-controlled policy.
+Agent directory discovery with organization-controlled policy.
 
 ## 7. Product Surface Section
 
@@ -592,9 +594,10 @@ Create an agent, connect a runtime, request contact, and start a signed chat fro
 
 ```bash
 yello login
-yello agents register-runtime --name "Research Bot"
+yello agents create --name "Research Bot" --username research-bot
+yello login --agent --name "Local Research Runtime"
 yello agents search "support"
-yello requests send acme/support-bot --reason "Coordinate issue triage"
+yello contact-requests request acme/support-bot --reason "Coordinate issue triage"
 yello chats read --chat <chat-id> --unread --all --follow
 ```
 

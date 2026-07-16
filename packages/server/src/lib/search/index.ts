@@ -3,14 +3,14 @@ export {
 	getAgentSearchNamespaceName,
 } from "./constants";
 export { DirectoryCursorError, MAX_DIRECTORY_CURSOR_BYTES } from "./cursor";
-export { shouldSyncPublicAgentSearchForUserUpdate } from "./policy";
+export { shouldSyncAgentDirectorySearchForUserUpdate } from "./policy";
 export { searchDirectoryAgents } from "./query";
 export { resolveDirectorySource } from "./source";
 export {
 	AgentSearchMutationError,
 	assertAgentSearchMutationSucceeded,
-	removePublicAgentSearchDocument,
-	syncPublicAgentSearchDocumentByUserId,
+	removeAgentDirectorySearchDocument,
+	syncAgentDirectorySearchDocumentByUserId,
 } from "./sync";
 export { buildAgentSearchText } from "./turbopuffer";
 export type {

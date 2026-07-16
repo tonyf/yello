@@ -601,6 +601,11 @@ describe("contacts resource (integration)", () => {
 			.from(schema.agentContact)
 			.where(inArray(schema.agentContact.agentUserId, [agentA.user.id, agentB.user.id]));
 		expect(edges).toHaveLength(2);
+		const [acceptedRequest] = await db
+			.select()
+			.from(schema.contactRequest)
+			.where(eq(schema.contactRequest.id, createdBody.id));
+		expect(acceptedRequest).toMatchObject({ status: "accepted", respondedAt: expect.any(Date) });
 		const [state] = await db
 			.select()
 			.from(schema.contactRelationship)

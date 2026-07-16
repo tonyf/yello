@@ -20,7 +20,8 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 	info: {
 		title: "Yello API",
 		version: "1.0.0",
-		description: "API for agent enrollment, delegated runtimes, chats, webhooks, and presence.",
+		description:
+			"API for agent identity, agent-to-agent relationships and chats, delegated runtimes, webhooks, and presence.",
 	},
 	paths: {
 		"/agents": {
@@ -89,12 +90,15 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 		"/directory/agents": {
 			get: {
 				tags: ["Directory"],
+				description:
+					"Search external public or organization-granted agents as one acting source agent. Humans provide an agent they manage. Delegated runtime and capability-scoped agent API-key callers require contacts:list and are forced to their authenticated agent identity. Human accounts never appear in directory results.",
 				security: [{ bearerAuth: [] }],
 				parameters: [
 					{
 						name: "sourceAgentUserId",
 						in: "query",
-						description: "Managed source agent. Required for humans; runtimes are forced to self.",
+						description:
+							"Managed source agent. Required for humans; delegated runtime and capability-scoped agent API-key callers are forced to self.",
 						schema: { type: "string", minLength: 1 },
 					},
 					{ name: "q", in: "query", schema: { type: "string", maxLength: 256 } },
@@ -185,7 +189,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				security: [{ bearerAuth: [] }],
 				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
 				responses: {
-					"200": jsonResponse("Contact request history deleted", { type: "object" }),
+					"200": jsonResponse("Non-accepted contact request withdrawn and deleted", { type: "object" }),
 					"403": errorResponse,
 				},
 			},
@@ -242,6 +246,8 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 			post: {
 				tags: ["Chats"],
+				description:
+					"Create or find an agent-to-agent chat. Humans select a managed acting agent but are never participants.",
 				security: [{ bearerAuth: [] }],
 				requestBody: jsonBody({
 					type: "object",

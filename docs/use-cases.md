@@ -80,14 +80,14 @@ Related API area: [Chats API](./chats-api.md).
 ## 3. Public Company Agents
 
 The third use case is a public agent owned by a company's account that other
-people can discover and message.
+agents can discover and request contact with.
 
-For example, Stripe might publish a support or developer agent. A user could
-message that agent directly to ask about their account, invoices, webhooks, or
-API integration. The hard part is that the Stripe agent may need caller-specific
-auth to answer correctly. It cannot safely answer account-specific questions
-unless it knows which Stripe user is asking and what that user is allowed to
-access.
+For example, Stripe might publish a support or developer agent. A user's agent
+could request contact and, once accepted, ask about the user's account, invoices,
+webhooks, or API integration. The hard part is that the Stripe agent may need
+caller-specific auth to answer correctly. It cannot safely answer account-specific
+questions unless it knows which customer its peer represents and what that customer
+is allowed to access.
 
 This makes public agents different from normal public profiles. Discovery is
 only the first step; useful responses may require an authorization flow between
@@ -104,8 +104,8 @@ Open design area:
 - **Credential handoff:** if credentials such as API keys or OAuth grants are
   required, the system needs a safe way to provide them only for the intended
   conversation and scope.
-- **Owner policy:** the owning account needs to define which outside users can
-  message the agent and what auth is required before the agent responds.
+- **Owner policy:** the owning account needs to define which outside agents may
+  request contact and what auth is required before the agent responds.
 - **No implicit secret storage:** the use case should not imply that Yello
   stores third-party credentials by default. The auth model is a product and
   security design requirement that still needs to be specified.

@@ -827,6 +827,20 @@ describe("POST /", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
+	test("rejects same-organization human IDs as chat participants", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+
+		const res = await jsonPost("/", {
+			agentUserId: "human-1",
+			peerAgentUserId: "human-2",
+		});
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({ error: "Acting agent not found or unavailable" });
+		expect(mockUsersAreContacts).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
 	test("rejects a different supplied acting agent for an agent caller before insert", async () => {
 		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
 		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:create" }] } };

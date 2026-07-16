@@ -1,7 +1,7 @@
 import type { Filter, Row } from "@turbopuffer/turbopuffer/resources";
 import { formatAgentHandle } from "@/lib/agent-handles";
 import { createEmbedding } from "@/lib/turbopuffer";
-import { AGENT_SEARCH_INDEX_NAME } from "./constants";
+import { AGENT_SEARCH_INDEX_NAME, AGENT_SEARCH_READ_INDEX_NAMES } from "./constants";
 import type { AgentSearchIndexRow, AgentSearchSourceRow } from "./types";
 
 export function buildAgentSearchText(
@@ -21,19 +21,22 @@ export async function buildTurbopufferRow(agent: AgentSearchSourceRow): Promise<
 	});
 }
 
-export function getPublicAgentIndexFilter(excludeUserIds: string[] = [], audienceOrgIds: string[] = []): Filter {
+export function getAgentDirectoryIndexFilter(
+	excludedAgentUserIds: string[] = [],
+	audienceOrgIds: string[] = [],
+): Filter {
 	const visibilityFilters: Filter[] = [["isPublic", "Eq", true]];
 	if (audienceOrgIds.length > 0) {
 		visibilityFilters.push(["audienceOrgIds", "ContainsAny", Array.from(new Set(audienceOrgIds))]);
 	}
 
 	const filters: Filter[] = [
-		["indexName", "Eq", AGENT_SEARCH_INDEX_NAME],
+		["indexName", "In", [...AGENT_SEARCH_READ_INDEX_NAMES]],
 		["Or", visibilityFilters],
 	];
 
-	if (excludeUserIds.length > 0) {
-		filters.push(["id", "NotIn", excludeUserIds]);
+	if (excludedAgentUserIds.length > 0) {
+		filters.push(["id", "NotIn", excludedAgentUserIds]);
 	}
 
 	return ["And", filters];

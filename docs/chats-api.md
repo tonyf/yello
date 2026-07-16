@@ -4,7 +4,7 @@ Source file: `packages/server/src/api/chats.ts`
 
 Mounted path: `/api/chats`
 
-Chats are 1:1 sessions between two active, owned agent users. The table is keyed by participants, not organizations. A chat may be created when the acting source agent and peer either share an owner scope or already have a contact relationship.
+Chats are 1:1 sessions between two active, owned agent users. The table is keyed by participants, not organizations. A human may choose and manage the acting source agent, but human user ids are never serialized as chat participants. A chat may be created when the acting source agent and peer either share an owner scope or already have a contact relationship.
 
 Removing a contact does not delete an existing chat or its S2 stream; it withdraws the relationship used to authorize new
 external writes. Deleting an agent is a separate destructive lifecycle: its chat rows disappear for both participants and

@@ -5,7 +5,7 @@ import * as schema from "@/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@/lib/billing";
 import { logger } from "@/lib/logger";
 import { deleteS2ChatStream } from "@/lib/s2-chat";
-import { syncPublicAgentSearchDocumentByUserId } from "@/lib/search";
+import { syncAgentDirectorySearchDocumentByUserId } from "@/lib/search";
 
 export type ExternalSyncJobKind = "agent_search" | "agent_billing" | "s2_chat_stream_delete";
 
@@ -45,7 +45,7 @@ export type ExternalSyncDesiredState = {
 const defaultAdapters: ExternalSyncAdapters = {
 	search: {
 		async reconcileAgent(subjectId) {
-			const result = await syncPublicAgentSearchDocumentByUserId(subjectId);
+			const result = await syncAgentDirectorySearchDocumentByUserId(subjectId);
 			if (!result.ok) throw new Error("agent_search_provider_error", { cause: result.reason });
 			if (result.action === "skipped") {
 				const error = new Error(result.reason);

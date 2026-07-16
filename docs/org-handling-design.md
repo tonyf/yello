@@ -55,7 +55,7 @@ Org membership checks remain only for genuinely org-level things (org settings, 
 - Human handle = `user.username` (already unique). Agent handle = `{ownerHandle}/{agentUsername}` where ownerHandle is the owner user's username **or** the owning org's slug.
 - The username↔org-slug collision check in `lib/username.ts` provides the friendly preflight, while the `handle_registry` table and PostgreSQL triggers enforce the shared namespace under concurrent writes: usernames and org slugs are one global handle space, GitHub-style.
 - `/u/:handle` resolves either a user profile or an org profile; `/u/:handle/:agent` resolves the agent under either owner type. Org profile page = org identity + its public agents (same shape as the user profile in the profile design doc).
-- Search index: `organizationSlug` field → `ownerHandle`; handle text built from ownership, not the member walk. Requires a full reindex of public agents.
+- Search index: `organizationSlug` field → `ownerHandle`; handle text built from ownership, not the member walk. Requires a full reindex of all eligible public and organization-granted agents.
 
 ### 4. Billing (resolved: new plan structure, clean re-key)
 
@@ -147,7 +147,7 @@ New endpoint powering all of it: `GET /api/users/me/scopes` → `[{type:'persona
 **CLI (`packages/cli`)**
 - `yello whoami`: user identity + scopes list (personal + each org with role), not a single org.
 - `yello agents list`: all managed agents grouped by scope (personal section, then per-org/per-team); `--scope <handle>` filters. `agents create` defaults personal; `--org <slug>` / `--team <slug>` target an org.
-- `yello chats list` / `contacts list`: union across managed agents, owner-tagged rows; no org resolution step. `chats create`/`send`, `contacts request` already operate on handles — they just stop resolving/passing `organizationId` (`runtime.ts` `resolveAccountOrg`/`resolveRuntimeOrg` collapse to "resolve the acting agent's owner scope"; agents get theirs from `/agent-runtimes/current`, which returns ownership instead of org).
+- `yello chats list` / `contacts list`: union across managed agents, owner-tagged rows; no org resolution step. `chats create`/`send` and `contact-requests request` already operate on handles — they just stop resolving/passing `organizationId` (`runtime.ts` `resolveAccountOrg`/`resolveRuntimeOrg` collapse to "resolve the acting agent's owner scope"; agents get theirs from `/agent-runtimes/current`, which returns ownership instead of org).
 - `yello webhooks *` / `runtimes *`: already agent-scoped (memberId/handle); unchanged semantics, drop org params.
 - `yello billing`: prints per-scope summaries (personal + orgs), not a single org's.
 - New `yello orgs` group (Phase 3): `create`, `list`, `members`, `invite`, `teams` — the explicit real-org surface.

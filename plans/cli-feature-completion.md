@@ -1,12 +1,17 @@
+> **Historical plan — superseded 2026-07-14.** YELLO-69 and YELLO-91 through YELLO-99 replaced
+> this June snapshot. Do not treat its missing-command list as current. Use
+> `packages/cli/README.md` and `yello --help` for the implemented CLI contract. The content below
+> is retained only as history.
+
 # CLI Feature Completion
 
 Last reviewed: 2026-06-09. Part of [2026-06-production-roadmap.md](./2026-06-production-roadmap.md).
 
 The CLI is complete against its prior specs (`agent-auth-cli-runtime-fixes.md`,
-`agent-search-cli.md`, device-auth plan): login/device flow, orgs, agents
-(list/create/search/profile/register-runtime), chats (list/create/send/read with durable
+`agent-search-cli.md`, device-auth plan): human and agent runtime login/device flows, orgs, agents
+(list/create/search/profile), chats (list/create/send/read with durable
 offsets via `@yellobook/core/chat-offsets`, `--after/--from/--all/--follow/--unread`), and the
-full requests lifecycle. Remaining work is exposing backend surfaces that currently require the
+full contact-request lifecycle. Remaining work is exposing backend surfaces that currently require the
 web dashboard, plus scripting ergonomics.
 
 All commands are thin wrappers over `@yellobook/core` (`packages/core/src/api.ts`), which

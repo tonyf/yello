@@ -81,6 +81,9 @@ describe("OpenAPI contract", () => {
 		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
 		const directory = document.paths["/directory/agents"]?.get;
 		expect(directory?.security).toEqual([{ bearerAuth: [] }]);
+		expect(String(directory?.description)).toContain("Delegated runtime");
+		expect(String(directory?.description)).toContain("capability-scoped agent API-key");
+		expect(String(directory?.description)).toContain("Humans provide an agent they manage");
 		expect(directory?.responses).toHaveProperty("200.content.application/json.schema.$ref");
 		expect(directory?.responses).toHaveProperty("400");
 		expect(directory?.responses).toHaveProperty("403");

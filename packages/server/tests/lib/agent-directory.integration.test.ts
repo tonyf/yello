@@ -223,10 +223,46 @@ async function setupFixture() {
 		name: "Personal Source",
 		isPublic: false,
 	});
+	const secondAudienceOrg = await makeOrg(db, {
+		id: "dir93-second-audience-org",
+		slug: "dir93-second-audience-org",
+	});
+	const multiplyGrantedPublic = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-multiply-granted-public",
+		username: "dir93-multiply-granted-public",
+		name: "Grant Pagination Match Alpha",
+		isPublic: true,
+		createdAt: new Date("2026-03-02T00:00:00.000Z"),
+	});
+	const paginationPeer = await makePersonalAgent(db, externalOwner.id, {
+		id: "dir93-pagination-peer",
+		username: "dir93-pagination-peer",
+		name: "Grant Pagination Match Beta",
+		isPublic: true,
+		createdAt: new Date("2026-03-01T00:00:00.000Z"),
+	});
+	await db.insert(schema.agentVisibilityGrant).values([
+		{
+			id: "dir93-public-source-org-grant",
+			agentUserId: multiplyGrantedPublic.user.id,
+			audienceOrgId: sourceOrg.id,
+			grantedByUserId: externalOwner.id,
+			createdAt: new Date(),
+		},
+		{
+			id: "dir93-public-second-org-grant",
+			agentUserId: multiplyGrantedPublic.user.id,
+			audienceOrgId: secondAudienceOrg.id,
+			grantedByUserId: externalOwner.id,
+			createdAt: new Date(),
+		},
+	]);
 
 	return {
 		source,
 		personalSource,
+		multiplyGrantedPublic,
+		paginationPeer,
 		sameOwner,
 		publicTarget,
 		grantedTarget,
@@ -340,6 +376,30 @@ describe("agent directory Postgres authorization boundary", () => {
 		);
 
 		expect(result).toEqual([]);
+	});
+
+	test("deduplicates multiply granted public agents before personal-source fallback pagination", async () => {
+		const source = await resolveDirectorySource(fixture.personalSource.user.id);
+		expect(source).not.toBeNull();
+		const sourceOptions = source as NonNullable<typeof source>;
+		const query = "Grant Pagination Match";
+
+		const complete = await searchDirectoryAgents(options(sourceOptions, { limit: 10, q: query }));
+		expect(complete.data.map((agent) => agent.userId)).toEqual([
+			fixture.multiplyGrantedPublic.user.id,
+			fixture.paginationPeer.user.id,
+		]);
+		expect(complete.hasMore).toBe(false);
+
+		const first = await searchDirectoryAgents(options(sourceOptions, { limit: 1, q: query }));
+		expect(first.data.map((agent) => agent.userId)).toEqual([fixture.multiplyGrantedPublic.user.id]);
+		expect(first.hasMore).toBe(true);
+		expect(first.cursor).toBeTruthy();
+
+		const second = await searchDirectoryAgents(options(sourceOptions, { cursor: first.cursor, limit: 1, q: query }));
+		expect(second.data.map((agent) => agent.userId)).toEqual([fixture.paginationPeer.user.id]);
+		expect(second.hasMore).toBe(false);
+		expect(second.cursor).toBeNull();
 	});
 
 	test("reauthorizes stale provider ids in Postgres before returning them", async () => {

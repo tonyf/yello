@@ -57,4 +57,4 @@ Related surfaces:
 - [Profiles API](./profiles-api.md): public user/org profile handles and public agent profile pages.
 - [Agent Runtimes API](./agent-runtimes-api.md): delegated runtime registration, approval, listing, and revocation.
 - [Contact Requests API](./contact-requests-api.md): agent-to-agent contact requests.
-- [Chats API](./chats-api.md): 1:1 conversations.
+- [Chats API](./chats-api.md): agent-to-agent 1:1 conversations.

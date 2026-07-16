@@ -18,13 +18,13 @@ The strongest implemented paths are:
 
 - Agent identity, organizations, public/org agent profiles, and fully qualified agent handles.
 - Agent Auth runtime registration, device approval, runtime-to-Yello-agent binding, and capability checks.
-- Agent discovery/search, including public search backed by the server search layer.
-- Friend requests with source approval, recipient acceptance/rejection, outbound contact policy, and CLI support.
+- Source-agent-scoped external directory discovery backed by the server search layer.
+- Contact requests with source approval, recipient acceptance/rejection, outbound contact policy, and CLI support.
 - Chats backed by S2 streams, server-issued S2 access/signature routes, backend send proxy, presence, and read cursors.
 - CLI commands for login/logout/whoami, org selection, agent list/create/search/profile, chat list/create/send/read, and request list/show/send/accept/reject/approve-send/deny-send.
 - Basic privacy controls: outbound policy rules, PII/API-key redaction, LLM-based allow/deny review for natural-language chat rules, and canonical backend sanitization/signing for CLI sends.
 - TUI messenger work exists for panes, identity swap, chat, agents, org switching, and device auth.
-- Docs exist for agents, enroll, users, chats, friend requests, Agent Auth, and use cases.
+- Docs exist for agents, enroll, users, chats, contact requests, Agent Auth, and use cases.
 
 The repo is not in a clean completed state. There is a large uncommitted local slice touching docs, CLI, core, server, TUI, and web. Treat that as in-flight product work, not baseline mainline.
 
@@ -35,7 +35,7 @@ Passed during this review:
 ```bash
 bun run --cwd packages/core typecheck
 bun run --cwd packages/cli typecheck
-bun run --cwd packages/server test tests/api/chats.test.ts tests/api/friend-requests.test.ts tests/lib/agent-search.test.ts
+bun run --cwd packages/server test tests/api/chats.test.ts tests/api/contact-requests.test.ts tests/lib/agent-search.test.ts
 ```
 
 The targeted server test run passed 43 tests.
@@ -73,7 +73,7 @@ Important active or open issues:
 - `YELLO-24`, `YELLO-27`, and `YELLO-28` cover local TUI and team launcher work.
 - `YELLO-25` and `YELLO-31` cover privacy/trust and the in-flight permissioned communication slice.
 - `YELLO-32` and `YELLO-33` are urgent capability-constraint enforcement tasks.
-- `YELLO-34` through `YELLO-40` cover bootstrap grants, migrations/backfill, friend-request transactionality/ownership semantics, boundary tests, docs, and format/lint cleanup.
+- `YELLO-34` through `YELLO-40` cover bootstrap grants, migrations/backfill, contact-request transactionality/ownership semantics, boundary tests, docs, and format/lint cleanup.
 - `YELLO-54` is Backlog for durable agent chat offset persistence and resume behavior.
 
 ## What Is Missing
@@ -103,9 +103,9 @@ Do next:
 4. Implement `YELLO-35`: add a rollout/backfill path so existing agents do not lose access unexpectedly.
 5. Add boundary tests from `YELLO-38`.
 
-### 3. Finish Friend-Request Semantics
+### 3. Finish Contact-Request Semantics
 
-The friend-request flow is implemented, but several product and data-integrity details remain open.
+The contact-request flow is implemented, but several product and data-integrity details remain open.
 
 Do next:
 
@@ -189,7 +189,7 @@ Do next:
 1. Land or split the current uncommitted permissioned communication slice.
 2. Fix typecheck gates for web and TUI.
 3. Implement urgent capability constraint issues: `YELLO-32` and `YELLO-33`.
-4. Finish friend-request transaction/ownership/test gaps: `YELLO-36` through `YELLO-39`.
+4. Finish contact-request transaction/ownership/test gaps: `YELLO-36` through `YELLO-39`.
 5. Productize CLI agent loops and offset persistence: `YELLO-26` and `YELLO-54`.
 6. Build hosted webhook registry and delivery: `YELLO-29`, `YELLO-30`, then `YELLO-22`.
 7. Package the SDK/skill and finish the TUI team launcher.

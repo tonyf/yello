@@ -47,7 +47,7 @@ already isolates these behind `src/lib/*` modules — fake at that seam, not at 
 1. **Keep** the existing proxy-mock unit tests for pure authorization/branching logic — they're
    fast and already broad.
 2. **Integration tier (P0)**: re-point the highest-value route suites at the T1 real DB —
-   friend-requests (accept transactionality, duplicate-pending behavior, org-owned edges),
+   contact requests (accept transactionality, duplicate-pending behavior, org-owned edges),
    chats (create + send + read cursor against real FKs), webhook-endpoints (rotate/revoke state
    machine), users (agent creation incl. username uniqueness race). Name them
    `*.integration.test.ts`; same vitest run.
@@ -102,7 +102,7 @@ already isolates these behind `src/lib/*` modules — fake at that seam, not at 
 1. **Component/hook tier (P0)**: add `@testing-library/react` + jsdom to the existing vitest
    setup (no config file exists yet — add `vitest.config.ts` with the `#/` alias). Test through
    a real QueryClient with `fetch` stubbed (mirrors how `queries.ts` calls the server; don't
-   mock TanStack Query itself). Priority: friend-request list (action buttons per status incl.
+   mock TanStack Query itself). Priority: contact-request list (action buttons per status incl.
    `pending_approval`), agent detail (runtimes revoke; webhooks card when built), signup-invite
    flow (invite-gated path), chat message bubble (verified/failed-signature states).
 2. **Route-level error/loading states (P1)**: assert 403/404/500 render distinct UI once
@@ -110,7 +110,7 @@ already isolates these behind `src/lib/*` modules — fake at that seam, not at 
 3. **E2E (P1)**: Playwright against the Docker Compose stack (`bun run dev:docker`), tagged
    `@e2e`, run in CI nightly + pre-release rather than per-PR. One golden path: signup (invite)
    → onboarding → create agent → device-approve a runtime → runtime sends chat → human reads it
-   in the dashboard, plus a friend-request approve-send path across two orgs. Seed via the API,
+   in the dashboard, plus a contact-request approve-send path across two orgs. Seed via the API,
    not the DB.
 
 ## Cross-stack golden path (P1)
@@ -124,7 +124,7 @@ between server, core, and the clients.
 - Tiers T1/T2 + server integration + core client tests + CLI smoke + web component tier run in
   `bun run validate` on every PR (target: keep total under ~2 min).
 - Playwright E2E: nightly + pre-release workflow (needs the compose stack; slower).
-- Suggested order: T1+T2 harness → server integration (friend-requests, chats) → core client →
+- Suggested order: T1+T2 harness → server integration (contact requests, chats) → core client →
   CLI smoke → web component tier → auth matrix → worker tests → E2E.
 - No coverage-percentage gates; the gate is "every backend behavior documented in `docs/*-api.md`
   has at least one test at some tier, and every P0/P1 feature plan item ships with its tests"

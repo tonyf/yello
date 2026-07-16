@@ -46,8 +46,8 @@ vi.mock("@/lib/search", () => ({
 	DirectoryCursorError: class extends Error {},
 	MAX_DIRECTORY_CURSOR_BYTES: 4096,
 	assertAgentSearchMutationSucceeded: vi.fn(() => {}),
-	syncPublicAgentSearchDocumentByUserId: vi.fn(async () => ({ ok: true })),
-	removePublicAgentSearchDocument: vi.fn(async () => ({ ok: true })),
+	syncAgentDirectorySearchDocumentByUserId: vi.fn(async () => ({ ok: true })),
+	removeAgentDirectorySearchDocument: vi.fn(async () => ({ ok: true })),
 	resolveDirectorySource: vi.fn(async () => null),
 	searchDirectoryAgents: vi.fn(async () => ({
 		data: [],

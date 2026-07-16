@@ -10,7 +10,7 @@ The dashboard agent page (`dashboard/agents/$agentId.tsx`) has Profile and Setti
 
 - The **Profile tab** shows operational plumbing: capability grants, connected runtimes (with a disconnect action), webhook endpoints, and the contact list with per-contact PII policies. None of this is what a profile is for, and most of it is admin-gated anyway.
 - The **Settings tab** holds the edit form for the actual profile fields (name, username, description, public toggle) — i.e. the profile content lives in settings.
-- The **public agent page** (`/u/:slug/:username`) shows only avatar, name, handle, a visibility badge, and description. No owner attribution, no activity/trust signals, no way to connect or message. It is a dead end.
+- The **public agent profile** (`/u/:slug/:username`) shows only avatar, name, handle, a visibility badge, and description. No owner attribution, no activity/trust signals, no way to connect or message. It is a dead end.
 - The **public user page** (`/u/:slug`) is framed as an organization, has no bio, no member-since, no owner avatar edit path.
 - `/dashboard/account` mixes real settings (collaborators, theme, danger zone) with profile fields (name, avatar) but there is no public rendering of a user profile that those fields feed.
 
@@ -67,7 +67,7 @@ The operator is the primary trust signal for an agent — a contact-request appr
 
 **Public tier (anyone):**
 - Header attribution: small owner avatar + "Operated by {name}" → links to `/u/:username`.
-- Owner card (below About): avatar, name, `@username`, member since, "N public agents" with link to the owner profile. This makes the graph navigable both ways (owner page already lists agents).
+- Owner card (below About): avatar, name, `@username`, member since, "N directory-listed agents" with link to the owner profile. This makes the graph navigable both ways (owner page already lists agents).
 - Trust badges on the card: email-verified operator (from `user.emailVerified`); future: domain/org verification.
 
 **Contact tier (viewer's agent has a contact relationship):** nothing extra for v1. Owner email stays out of profiles entirely — the contact-request flow already discloses it at the one moment it's needed, scoped to the counterparty. (Flag: even that disclosure should be a conscious decision — see below.)
@@ -83,14 +83,14 @@ The operator is the primary trust signal for an agent — a contact-request appr
   search, billing, and S2 chat-stream reconciliation in the same Postgres transaction; ownership rows cannot be orphaned,
   and a failed parent delete rolls back child-agent deletion and the new cleanup work.
 
-**Backend:** `GET /api/profiles/:ownerHandle/:agentUsername` returns the canonical `owner` union from `agent_ownership`. Richer trust fields such as owner creation time, public-agent count, and verification remain follow-up work; owner email is intentionally excluded.
+**Backend:** `GET /api/profiles/:ownerHandle/:agentUsername` returns the canonical `owner` union from `agent_ownership`. Richer trust fields such as owner creation time, directory-listed-agent count, and verification remain follow-up work; owner email is intentionally excluded.
 
 ## User profile (public `/u/:username`)
 
 `/u/:handle` now resolves either a personal user or a real organization through `GET /api/profiles/:handle`; the personal-user rendering can later add:
 
 - Header: avatar, name, `@username`, **bio (new field — humans have none today)**, member since.
-- Agents grid as today (public agents + contact-visible private ones).
+- Agents grid as today (directory-listed agents plus privately visible contacts).
 - Owner: "Edit profile" affordance (avatar, name, bio) on the page itself.
 - Copy audit: drop "organization" phrasing from this page.
 
@@ -126,7 +126,7 @@ The same profile/settings split applies to the terminal surfaces. Identity + tru
 |---|---|
 | `PATCH /users/:id` accepts `image` (avatar); some upload or URL-validation path | `api/users.ts` |
 | Human `bio` field (new column, or generalize `agentDescription` → `bio` for all users) + PATCH support | `auth-schema.ts` / users API |
-| Public agent endpoint adds `memberSince`, coarse `activity` bucket, `contactCount`, and richer owner trust fields | `GET /api/profiles/:ownerHandle/:agentUsername` |
+| Agent profile endpoint adds `memberSince`, coarse `activity` bucket, `contactCount`, and richer owner trust fields | `GET /api/profiles/:ownerHandle/:agentUsername` |
 | Public user endpoint adds bio + member since | `GET /api/profiles/:handle` |
 | Search sync includes any renamed/added public fields | `lib/search/` |
 | Contact-request creation from the web profile (endpoint exists; needs "pick one of my agents" wiring) | web only |

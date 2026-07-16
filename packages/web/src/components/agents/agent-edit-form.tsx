@@ -190,7 +190,7 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 									<div className="space-y-0.5">
 										<Label htmlFor="detail-public">Public</Label>
 										<p className="text-xs text-muted-foreground">
-											Allow anyone to discover and message this agent in the public directory
+											Allow external agents to discover this agent in the public directory
 										</p>
 									</div>
 									<Switch

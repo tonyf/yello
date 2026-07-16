@@ -75,7 +75,7 @@ delivery pipeline.
 3. Requeue: `POST /api/webhook-endpoints/:endpointId/delivery-attempts/:attemptId/retry`
    (dead-lettered attempts only; endpoint must be active). The next worker tick picks it up.
 
-## External search and billing reconciliation
+## External desired-state reconciliation
 
 Database triggers coalesce desired-state work in `external_sync_job` by `(kind, subject_id)`. Inspect this table directly;
 `pending` is due work, `processing` includes its lease, `succeeded` records the last converged version, and `dead` flags
@@ -88,13 +88,35 @@ eight attempts, and one-second base retry. Override with `EXTERNAL_SYNC_BATCH_SI
 `EXTERNAL_SYNC_LEASE_MS`, `EXTERNAL_SYNC_MAX_ATTEMPTS`, and `EXTERNAL_SYNC_BASE_RETRY_MS`.
 
 Search derives upsert versus delete from current Postgres truth. Billing reads current Autumn usage and applies only the
-difference to the absolute owned-agent count using a stable idempotency key. Dead jobs retry automatically after their
-capped backoff. To force immediate reconciliation after repairing configuration or an outage, enqueue all current subjects
-with:
+difference to the absolute owned-agent count using a stable idempotency key. Every chat-row deletion enqueues
+`s2_chat_stream_delete` work before the row is erased, including direct deletion and cascades from agent, owner,
+organization, or legacy human-participant deletion; S2 `404` is converged success. Postgres and S2 are not atomic: a
+successful agent-deletion response means the Postgres mutation and cleanup enqueue committed, while the worker
+may still be retrying S2.
+
+Managed-agent role drift is rejected by the database, not just by the mounted auth API. Deletion cleanup additionally
+uses `agent_ownership` and `agent_runtime_link` as authoritative classification signals, preserving cleanup if legacy or
+manually corrupted data predates that invariant.
+
+Dead jobs retry automatically after their capped backoff. To force immediate search and billing reconciliation after
+repairing configuration or an outage, enqueue all current subjects with:
 
 ```bash
 bun run --cwd packages/server external-sync:backfill
 ```
+
+To reconcile legacy S2 chat streams that have no matching Postgres `chat` row, use an S2 token permitted to list streams
+and run:
+
+```bash
+bun run --cwd packages/server s2:reconcile-orphans
+```
+
+The command lists only the `chats/` prefix, compares stream ids with current Postgres truth in bounded batches, and
+enqueues the same idempotent cleanup jobs. It does not delete S2 directly and is safe to rerun. Inspect
+`external_sync_job` for `kind = 's2_chat_stream_delete'`. To safely reset and immediately retry one known chat id after
+repairing S2, run `SELECT yello_enqueue_external_sync_job('s2_chat_stream_delete', '<chat-id>');`. Prefer the reconciliation
+command for bulk recovery.
 
 ## Dependency outages — expected behavior
 
@@ -102,7 +124,7 @@ bun run --cwd packages/server external-sync:backfill
 |---|---|
 | Postgres | Hard down: `/api/ready` 503, requests fail. |
 | Redis | Presence reads `unknown`, never `offline`; writes/renewals are advisory and may fail while chat reads/sends continue; rate limits fall back to per-instance memory. Logs `presence degraded` / `[rate-limit]` warnings. |
-| S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. |
+| S2 | Chat sends/read-token issuance fail with 5xx; metadata/list endpoints keep working. Agent deletion commits its durable stream-cleanup jobs, which retry after recovery. |
 | Turbopuffer | Agent search falls back to Postgres full-text; mutations remain queued and retry through external sync. |
 | Autumn | Plan gates fail open; agent-count reconciliation remains queued and converges after recovery. |
 | Resend | Emails fail; signup invite creation still succeeds (send errors are logged); contact-request notifications are fire-and-forget. |
@@ -174,7 +196,8 @@ files are gitignored and untracked; verified 2026-06-09). The API server fails f
 unless all of these are configured: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
 `S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`, and
 `SECRETS_ENCRYPTION_KEY`. The webhook worker and one-shot webhook cron require only
-`DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`.
+`DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`. The external-sync worker and one-shot cron
+always require `DATABASE_URL`, `S2_BASIN`, and `S2_ACCESS_TOKEN`, even when `NODE_ENV` is unset.
 
 Rotation notes:
 
@@ -245,6 +268,8 @@ bun run --cwd packages/server external-sync:backfill
 ```
 
 The command is safe to rerun. It only enqueues/coalesces durable jobs; the external-sync worker performs provider I/O.
+Use `s2:reconcile-orphans` separately to find legacy `chats/` streams with no row in the fresh Postgres baseline and enqueue
+their deletion.
 
 ## Backups
 

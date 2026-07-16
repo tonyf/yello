@@ -46,7 +46,7 @@ export const externalSyncJob = pgTable(
 	"external_sync_job",
 	{
 		id: text("id").primaryKey(),
-		kind: text("kind").$type<"agent_search" | "agent_billing">().notNull(),
+		kind: text("kind").$type<"agent_search" | "agent_billing" | "s2_chat_stream_delete">().notNull(),
 		subjectId: text("subject_id").notNull(),
 		version: integer("version").default(1).notNull(),
 		status: text("status").$type<"pending" | "processing" | "succeeded" | "dead">().default("pending").notNull(),
@@ -63,7 +63,10 @@ export const externalSyncJob = pgTable(
 	(table) => [
 		uniqueIndex("externalSyncJob_kind_subject_uidx").on(table.kind, table.subjectId),
 		index("externalSyncJob_due_idx").on(table.status, table.availableAt, table.claimExpiresAt),
-		check("externalSyncJob_kind_check", sql`${table.kind} IN ('agent_search', 'agent_billing')`),
+		check(
+			"externalSyncJob_kind_check",
+			sql`${table.kind} IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')`,
+		),
 		check("externalSyncJob_status_check", sql`${table.status} IN ('pending', 'processing', 'succeeded', 'dead')`),
 		check("externalSyncJob_version_check", sql`${table.version} > 0`),
 		check("externalSyncJob_attempt_count_check", sql`${table.attemptCount} >= 0`),
@@ -71,6 +74,25 @@ export const externalSyncJob = pgTable(
 			"externalSyncJob_claim_check",
 			sql`(${table.status} = 'processing') = (${table.claimToken} IS NOT NULL AND ${table.claimedAt} IS NOT NULL AND ${table.claimExpiresAt} IS NOT NULL)`,
 		),
+	],
+);
+
+/** Durable marker that makes parent-owned agent cleanup resumable across request failures. */
+export const parentAgentDeletion = pgTable(
+	"parent_agent_deletion",
+	{
+		id: text("id").primaryKey(),
+		ownerType: text("owner_type").$type<"user" | "organization">().notNull(),
+		ownerId: text("owner_id").notNull(),
+		status: text("status").$type<"draining" | "ready">().default("draining").notNull(),
+		lastError: text("last_error"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("parentAgentDeletion_owner_uidx").on(table.ownerType, table.ownerId),
+		check("parentAgentDeletion_owner_type_check", sql`${table.ownerType} IN ('user', 'organization')`),
+		check("parentAgentDeletion_status_check", sql`${table.status} IN ('draining', 'ready')`),
 	],
 );
 

@@ -36,6 +36,7 @@ function adapters() {
 			getObservedAgentCount: vi.fn(async () => 2),
 			applyAgentCountDifference: vi.fn(async () => {}),
 		},
+		s2: { deleteChatStream: vi.fn(async () => {}) },
 	};
 }
 
@@ -157,5 +158,25 @@ describe("external sync worker", () => {
 			desiredState: { countOwnedAgents: vi.fn(async () => 3) },
 		});
 		expect(provider.billing.applyAgentCountDifference).not.toHaveBeenCalled();
+	});
+
+	test("retries S2 deletion after an outage and treats an already-missing stream as converged", async () => {
+		const provider = adapters();
+		provider.s2.deleteChatStream.mockRejectedValueOnce(new Error("S2 unavailable")).mockResolvedValue(undefined);
+		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+		const cleanupJob = job({
+			id: "s2_chat_stream_delete:chat-1",
+			kind: "s2_chat_stream_delete",
+			subjectId: "chat-1",
+		});
+
+		await expect(processExternalSyncJob(cleanupJob, { client: client as never, adapters: provider })).resolves.toBe(
+			"retried",
+		);
+		await expect(
+			processExternalSyncJob({ ...cleanupJob, attemptCount: 2 }, { client: client as never, adapters: provider }),
+		).resolves.toBe("succeeded");
+		expect(provider.s2.deleteChatStream).toHaveBeenNthCalledWith(1, "chat-1");
+		expect(provider.s2.deleteChatStream).toHaveBeenNthCalledWith(2, "chat-1");
 	});
 });

@@ -4779,7 +4779,7 @@
 			"checkConstraints": {
 				"externalSyncJob_kind_check": {
 					"name": "externalSyncJob_kind_check",
-					"value": "\"external_sync_job\".\"kind\" IN ('agent_search', 'agent_billing')"
+					"value": "\"external_sync_job\".\"kind\" IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')"
 				},
 				"externalSyncJob_status_check": {
 					"name": "externalSyncJob_status_check",

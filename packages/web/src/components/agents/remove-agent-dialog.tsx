@@ -33,14 +33,15 @@ export function RemoveAgentDialog({ agent, onClose }: { agent: Agent | null; onC
 				<AlertDialogHeader>
 					<AlertDialogTitle>Remove agent</AlertDialogTitle>
 					<AlertDialogDescription>
-						Are you sure you want to remove <strong>{agent?.name}</strong>? The agent will lose all access and
-						capability grants will be revoked.
+						This permanently deletes <strong>{agent?.name}</strong>, revokes its access, and removes every chat
+						with this agent from both participants. Peer chat history will also be deleted. This action cannot be
+						undone.
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={removeAgent.isPending}>Cancel</AlertDialogCancel>
 					<AlertDialogAction variant="destructive" onClick={handleRemove} disabled={removeAgent.isPending}>
-						{removeAgent.isPending && <LoaderIcon className="animate-spin" />}
+						{removeAgent.isPending && <LoaderIcon data-icon="inline-start" className="animate-spin" />}
 						Remove Agent
 					</AlertDialogAction>
 				</AlertDialogFooter>

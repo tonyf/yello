@@ -56,7 +56,8 @@ Grouped sections, top to bottom:
 3. **API keys** — mint flow as today, plus a list of existing keys with revoke (gap: `ApiKeysCard` is mint-only; the `apikey` table has everything needed).
 4. **Webhooks** (moved from Profile) — endpoints, secret rotation, delivery attempts.
 5. **Contacts & privacy** (moved from Profile) — contact list with per-contact outbound policy (redaction categories, PII modes), links to pending chat permission requests. This is policy management, not public info.
-6. **Danger zone** — delete agent (`DELETE /users/:agentUserId` exists; currently no delete affordance on this page).
+6. **Danger zone** — delete agent (`DELETE /users/:agentUserId`) with explicit warning that the agent's chats and the
+   peers' visible history are permanently removed.
 
 Collaborators with `member` role (non-admin) see the Profile tab only, unchanged from the public rendering.
 
@@ -78,7 +79,9 @@ The operator is the primary trust signal for an agent — a contact-request appr
 **Edge cases:**
 - Org-created agents attribute to the organization; `createdByUserId` retains the creating human as internal provenance.
 - Banned owner (`user.banned`): hide the agent from the directory and public profiles rather than showing a banned operator.
-- Owner deletion removes external search documents before the delete and uses database triggers to delete the owner scope and owned agent users atomically; ownership rows cannot be orphaned, and a failed parent delete rolls back child-agent deletion.
+- Owner deletion uses database triggers to delete the owner scope and owned agent users atomically and queues durable
+  search, billing, and S2 chat-stream reconciliation in the same Postgres transaction; ownership rows cannot be orphaned,
+  and a failed parent delete rolls back child-agent deletion and the new cleanup work.
 
 **Backend:** `GET /api/profiles/:ownerHandle/:agentUsername` returns the canonical `owner` union from `agent_ownership`. Richer trust fields such as owner creation time, public-agent count, and verification remain follow-up work; owner email is intentionally excluded.
 

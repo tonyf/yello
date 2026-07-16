@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { isOrgAdmin } from "@/lib/authorization";
@@ -44,6 +44,114 @@ export function agentOwnershipRowsShareOwner(left: AgentOwnershipRow, right: Age
 	return left.ownerType === "user"
 		? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
 		: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId;
+}
+
+function hasGlobalUserRole(role: string | null, expectedRole: string): boolean {
+	return role?.split(",").some((candidate) => candidate.trim() === expectedRole) ?? false;
+}
+
+/**
+ * Whether the user is either a managed agent or the personal owner of one.
+ * Both roles are authoritative Yello identity state: a managed agent must retain
+ * the agent role, while a personal owner must remain a human identity capable of
+ * managing the agents attached to it.
+ */
+export async function isYelloManagedIdentityUser(userId: string): Promise<boolean> {
+	const [ownership] = await db
+		.select({ id: schema.agentOwnership.id })
+		.from(schema.agentOwnership)
+		.where(
+			or(
+				eq(schema.agentOwnership.agentUserId, userId),
+				and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, userId)),
+			),
+		)
+		.limit(1);
+	return !!ownership;
+}
+
+/**
+ * Whether making a human unavailable would leave an agent-owning organization
+ * without a live human owner or admin. The membership and user rows are read
+ * together so banned users and agent-role identities do not count as replacements.
+ */
+export async function isRequiredAgentOrganizationManager(userId: string): Promise<boolean> {
+	const targetMemberships = await db
+		.select({ organizationId: schema.member.organizationId, role: schema.member.role })
+		.from(schema.member)
+		.where(eq(schema.member.userId, userId));
+	const managedOrganizationIds = toUniqueIds(
+		targetMemberships
+			.filter((membership) => isOrgAdmin(membership.role))
+			.map((membership) => membership.organizationId),
+	);
+	if (managedOrganizationIds.length === 0) return false;
+
+	const ownedAgentRows = await db
+		.select({ organizationId: schema.agentOwnership.ownerOrgId })
+		.from(schema.agentOwnership)
+		.where(
+			and(
+				eq(schema.agentOwnership.ownerType, "organization"),
+				inArray(schema.agentOwnership.ownerOrgId, managedOrganizationIds),
+			),
+		);
+	const agentOrganizationIds = toUniqueIds(ownedAgentRows.map((row) => row.organizationId));
+	if (agentOrganizationIds.length === 0) return false;
+
+	const replacementMemberships = await db
+		.select({
+			organizationId: schema.member.organizationId,
+			role: schema.member.role,
+			userId: schema.member.userId,
+			userRole: schema.user.role,
+			userBanned: schema.user.banned,
+		})
+		.from(schema.member)
+		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
+		.where(inArray(schema.member.organizationId, agentOrganizationIds));
+	const organizationsWithReplacementManager = new Set(
+		replacementMemberships
+			.filter(
+				(membership) =>
+					membership.userId !== userId &&
+					!hasGlobalUserRole(membership.userRole, "agent") &&
+					membership.userBanned !== true &&
+					isOrgAdmin(membership.role),
+			)
+			.map((membership) => membership.organizationId),
+	);
+
+	return agentOrganizationIds.some((organizationId) => !organizationsWithReplacementManager.has(organizationId));
+}
+
+/**
+ * Better Auth's generic admin deletion must not bypass Yello lifecycle policy.
+ * Besides managed agents and personal owners, protect organization managers when
+ * deleting them would strand organization-owned agents without a live manager.
+ */
+export async function isYelloLifecycleProtectedUser(userId: string): Promise<boolean> {
+	return (await isYelloManagedIdentityUser(userId)) || (await isRequiredAgentOrganizationManager(userId));
+}
+
+/** Whether the user is the agent side of an authoritative ownership row. */
+export async function isManagedAgentUser(userId: string): Promise<boolean> {
+	const [ownership] = await db
+		.select({ id: schema.agentOwnership.id })
+		.from(schema.agentOwnership)
+		.where(eq(schema.agentOwnership.agentUserId, userId))
+		.limit(1);
+	return !!ownership;
+}
+
+/** Whether the user personally owns at least one authoritative managed agent. */
+export async function isPersonalAgentOwnerUser(userId: string): Promise<boolean> {
+	const [ownership] = await db
+		.select({ id: schema.agentOwnership.id })
+		.from(schema.agentOwnership)
+		.where(and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, userId)))
+		.limit(1);
+	return !!ownership;
 }
 
 function toUniqueIds(ids: Array<string | null>) {

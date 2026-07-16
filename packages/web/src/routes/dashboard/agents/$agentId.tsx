@@ -535,14 +535,14 @@ function DangerZone({ agent }: { agent: AgentDetail }) {
 			<CardHeader>
 				<CardTitle className="text-base text-destructive">Danger zone</CardTitle>
 				<CardDescription>
-					Removing an agent revokes its runtimes, credentials, and managed resources.
+					Deleting an agent also permanently removes its chats and peer-visible history.
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
 				<AlertDialog>
 					<AlertDialogTrigger asChild>
 						<Button variant="destructive">
-							<Trash2Icon className="size-4" />
+							<Trash2Icon data-icon="inline-start" />
 							Remove agent
 						</Button>
 					</AlertDialogTrigger>
@@ -550,7 +550,8 @@ function DangerZone({ agent }: { agent: AgentDetail }) {
 						<AlertDialogHeader>
 							<AlertDialogTitle>Remove {agent.name}?</AlertDialogTitle>
 							<AlertDialogDescription>
-								This permanently removes the agent identity and disconnects every linked runtime. This action
+								This permanently removes the agent identity, disconnects every linked runtime, and deletes every
+								chat with this agent from both participants. Peer chat history will also be deleted. This action
 								cannot be undone.
 							</AlertDialogDescription>
 						</AlertDialogHeader>

@@ -8,6 +8,8 @@ const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizz
 const baselineFilename = "0000_initial.sql";
 const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
 const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
+const agentDeletionForwardMigrationFilename = "0003_agent_deletion_cleanup.sql";
+const parentDeletionForwardMigrationFilename = "0004_first_lenny_balinger.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -19,6 +21,14 @@ async function applyContactRequestForwardMigration(pglite: PGlite) {
 
 async function applyContactRelationshipForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, contactRelationshipForwardMigrationFilename), "utf8"));
+}
+
+async function applyAgentDeletionForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, agentDeletionForwardMigrationFilename), "utf8"));
+}
+
+async function applyParentDeletionForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, parentDeletionForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -116,8 +126,16 @@ describe("database migrations", () => {
 			baselineFilename,
 			contactRequestForwardMigrationFilename,
 			contactRelationshipForwardMigrationFilename,
+			agentDeletionForwardMigrationFilename,
+			parentDeletionForwardMigrationFilename,
 		]);
-		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json", "0002_snapshot.json"]);
+		expect(snapshotFiles).toEqual([
+			"0000_snapshot.json",
+			"0001_snapshot.json",
+			"0002_snapshot.json",
+			"0003_snapshot.json",
+			"0004_snapshot.json",
+		]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
 			{
@@ -132,6 +150,20 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0002_contact_relationship_lifecycle",
+				breakpoints: true,
+			},
+			{
+				idx: 3,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0003_agent_deletion_cleanup",
+				breakpoints: true,
+			},
+			{
+				idx: 4,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0004_first_lenny_balinger",
 				breakpoints: true,
 			},
 		]);
@@ -254,10 +286,12 @@ describe("database migrations", () => {
 		).rejects.toThrow(/chatSendIntent_relationship_generation_check|check constraint/);
 	});
 
-	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
+	test("keeps the final baseline intact when every forward migration runs on a fresh database", async () => {
 		await applyBaseline(pglite);
 		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyAgentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyParentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(
@@ -266,6 +300,37 @@ describe("database migrations", () => {
 				 VALUES ('fresh-request', 'fresh-source', 'fresh-target')`,
 			),
 		).resolves.toBeDefined();
+		const triggerNames = (
+			await pglite.query<{ trigger_name: string }>(
+				`SELECT DISTINCT trigger_name FROM information_schema.triggers
+				 WHERE trigger_name IN (
+					'yello_require_managed_agent_role',
+					'yello_require_agent_role_for_ownership',
+					'yello_preserve_agent_org_manager',
+					'yello_preserve_agent_org_manager_role',
+					'yello_preserve_agent_org_manager_user',
+					'yello_10_agent_runtime_graph_delete',
+					'yello_external_sync_chat_delete'
+				 )
+				 ORDER BY trigger_name`,
+			)
+		).rows.map((row) => row.trigger_name);
+		expect(triggerNames).toEqual([
+			"yello_10_agent_runtime_graph_delete",
+			"yello_external_sync_chat_delete",
+			"yello_preserve_agent_org_manager",
+			"yello_preserve_agent_org_manager_role",
+			"yello_preserve_agent_org_manager_user",
+			"yello_require_agent_role_for_ownership",
+			"yello_require_managed_agent_role",
+		]);
+		const [kindConstraint] = (
+			await pglite.query<{ definition: string }>(
+				`SELECT pg_get_constraintdef(oid) AS definition
+				 FROM pg_constraint WHERE conname = 'externalSyncJob_kind_check'`,
+			)
+		).rows;
+		expect(kindConstraint?.definition).toContain("s2_chat_stream_delete");
 	});
 
 	test("backfills legacy prepared contact sends with the active relationship generation", async () => {
@@ -483,6 +548,10 @@ describe("database migrations", () => {
 		const agentLock = sql.indexOf('FROM "agent" a\n\tWHERE a."id" = ANY(candidate_auth_agent_ids)');
 		const hostLock = sql.indexOf('FROM "agent_host" ah\n\tWHERE ah."id" = ANY(candidate_auth_host_ids)');
 		const agentDelete = sql.indexOf('DELETE FROM "agent" a');
+		const organizationManagerLock = sql.indexOf(
+			'FROM "organization" o\n\tWHERE o."id" = OLD."organization_id"\n\tFOR UPDATE',
+		);
+		const replacementManagerCheck = sql.indexOf('FROM "member" replacement', organizationManagerLock);
 		expect(linkLock).toBeGreaterThan(-1);
 		expect(agentLock).toBeGreaterThan(linkLock);
 		expect(hostLock).toBeGreaterThan(agentLock);
@@ -490,6 +559,8 @@ describe("database migrations", () => {
 		expect(sql.slice(linkLock, agentLock)).toContain('ORDER BY arl."id"\n\tFOR UPDATE');
 		expect(sql.slice(agentLock, hostLock)).toContain('ORDER BY a."id"\n\tFOR UPDATE');
 		expect(sql.slice(hostLock, agentDelete)).toContain('ORDER BY ah."id"\n\tFOR UPDATE');
+		expect(organizationManagerLock).toBeGreaterThan(-1);
+		expect(replacementManagerCheck).toBeGreaterThan(organizationManagerLock);
 
 		await applyBaseline(pglite);
 
@@ -585,6 +656,31 @@ describe("database migrations", () => {
 		expect(claims.filter((claim) => claim.status === "rejected")).toHaveLength(1);
 	});
 
+	test("blocks new owned agents while durable parent deletion is draining", async () => {
+		await applyBaseline(pglite);
+		await insertOrganization(pglite, "deleting-org", "deleting-org");
+		await insertUser(pglite, "late-agent", "late-agent", "agent");
+		await pglite.query(
+			`INSERT INTO "parent_agent_deletion" ("id", "owner_type", "owner_id")
+			 VALUES ('organization:deleting-org', 'organization', 'deleting-org')`,
+		);
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+				 VALUES ('late-ownership', 'late-agent', 'organization', 'deleting-org')`,
+			),
+		).rejects.toThrow(/parent deletion is already draining/);
+
+		await pglite.query(`DELETE FROM "parent_agent_deletion" WHERE "id" = 'organization:deleting-org'`);
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+				 VALUES ('late-ownership', 'late-agent', 'organization', 'deleting-org')`,
+			),
+		).resolves.toBeDefined();
+	});
+
 	test("atomically deletes personal and organization-owned agents with their owner", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "personal-owner", "personal-owner");
@@ -642,6 +738,154 @@ describe("database migrations", () => {
 		await pglite.query(`DELETE FROM "organization" WHERE "id" = 'owned-org'`);
 		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'org-agent'`)).rows).toHaveLength(0);
 		await expectRuntimeGraphDeleted(pglite, "org-auth-agent", "org-auth-host");
+	});
+
+	test("preserves a live manager for agent-owning organizations without blocking safe deletions", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "managed-org-owner", "managed-org-owner");
+		await insertUser(pglite, "managed-org-admin", "managed-org-admin");
+		await insertUser(pglite, "managed-org-agent", "managed-org-agent", "agent");
+		await insertOrganization(pglite, "managed-org", "managed-org");
+		await pglite.exec(`
+			INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			VALUES ('managed-owner-member', 'managed-org', 'managed-org-owner', ' owner ', now());
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+			VALUES ('managed-org-ownership', 'managed-org-agent', 'organization', 'managed-org');
+		`);
+
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'agent' WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-owner'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
+		await expect(pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "member" SET "role" = 'member' WHERE "id" = 'managed-owner-member'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'managed-org-owner'`)).rows).toHaveLength(1);
+
+		await pglite.query(
+			`INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			 VALUES ('managed-admin-member', 'managed-org', 'managed-org-admin', 'admin', now())`,
+		);
+		await pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-admin'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await pglite.query(`UPDATE "user" SET "role" = NULL WHERE "id" = 'managed-org-admin'`);
+		await pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-admin'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await pglite.query(`UPDATE "user" SET "banned" = false WHERE "id" = 'managed-org-admin'`);
+		await expect(
+			pglite.query(`UPDATE "user" SET "role" = 'agent,user' WHERE "id" = 'managed-org-owner'`),
+		).resolves.toBeDefined();
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-owner'`)).resolves.toBeDefined();
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'agent' WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(pglite.query(`UPDATE "user" SET "banned" = true WHERE "id" = 'managed-org-admin'`)).rejects.toThrow(
+			/agent-owning organization must retain a live human owner or admin|check constraint/,
+		);
+		await expect(
+			pglite.query(`UPDATE "member" SET "role" = 'member' WHERE "id" = 'managed-admin-member'`),
+		).rejects.toThrow(/agent-owning organization must retain a live human owner or admin|check constraint/);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-agent'`);
+		await expect(pglite.query(`DELETE FROM "user" WHERE "id" = 'managed-org-admin'`)).resolves.toBeDefined();
+
+		await insertUser(pglite, "deleted-org-owner", "deleted-org-owner");
+		await insertUser(pglite, "deleted-org-agent", "deleted-org-agent", "agent");
+		await insertOrganization(pglite, "deleted-org", "deleted-org");
+		await pglite.exec(`
+			INSERT INTO "member" ("id", "organization_id", "user_id", "role", "created_at")
+			VALUES ('deleted-org-member', 'deleted-org', 'deleted-org-owner', 'owner', now());
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id")
+			VALUES ('deleted-org-ownership', 'deleted-org-agent', 'organization', 'deleted-org');
+		`);
+		await expect(pglite.query(`DELETE FROM "organization" WHERE "id" = 'deleted-org'`)).resolves.toBeDefined();
+		expect((await pglite.query(`SELECT 1 FROM "user" WHERE "id" = 'deleted-org-agent'`)).rows).toHaveLength(0);
+	});
+
+	test("rejects managed-agent role drift and still cleans direct, personal-owner, and org-owner deletion after simulated legacy drift", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "drift-direct-owner", "drift-direct-owner");
+		await insertUser(pglite, "drift-personal-owner", "drift-personal-owner");
+		await insertUser(pglite, "drift-direct-agent", "drift-direct-agent", "agent");
+		await insertUser(pglite, "drift-personal-agent", "drift-personal-agent", "agent");
+		await insertUser(pglite, "drift-org-agent", "drift-org-agent", "agent");
+		await insertUser(pglite, "drift-peer", "drift-peer");
+		await insertOrganization(pglite, "drift-org", "drift-org");
+		await pglite.exec(`
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES
+				('drift-direct-ownership', 'drift-direct-agent', 'user', 'drift-direct-owner'),
+				('drift-personal-ownership', 'drift-personal-agent', 'user', 'drift-personal-owner');
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_org_id") VALUES
+				('drift-org-ownership', 'drift-org-agent', 'organization', 'drift-org');
+			INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES
+				('drift-direct-chat', 'drift-direct-agent', 'drift-peer'),
+				('drift-personal-chat', 'drift-personal-agent', 'drift-peer'),
+				('drift-org-chat', 'drift-org-agent', 'drift-peer');
+		`);
+		for (const [agentId, authAgentId, authHostId] of [
+			["drift-direct-agent", "drift-direct-auth", "drift-direct-host"],
+			["drift-personal-agent", "drift-personal-auth", "drift-personal-host"],
+			["drift-org-agent", "drift-org-auth", "drift-org-host"],
+		] as const) {
+			await insertRuntimeGraph(pglite, { yelloAgentUserId: agentId, authAgentId, authHostId });
+		}
+		await pglite.query(`DELETE FROM "external_sync_job"`);
+
+		await expect(pglite.query(`UPDATE "user" SET "role" = 'user' WHERE "id" = 'drift-direct-agent'`)).rejects.toThrow(
+			/managed agent role must remain agent|check constraint/,
+		);
+		expect(
+			(await pglite.query<{ role: string }>(`SELECT "role" FROM "user" WHERE "id" = 'drift-direct-agent'`)).rows,
+		).toEqual([{ role: "agent" }]);
+
+		// Simulate a pre-invariant/corrupt database without weakening the installed
+		// baseline: deletion must classify agents from ownership/runtime state.
+		await pglite.exec(`DROP TRIGGER "yello_require_managed_agent_role" ON "user"`);
+		await pglite.query(
+			`UPDATE "user" SET "role" = 'user' WHERE "id" IN ('drift-direct-agent', 'drift-personal-agent', 'drift-org-agent')`,
+		);
+
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'drift-direct-agent'`);
+		await pglite.query(`DELETE FROM "user" WHERE "id" = 'drift-personal-owner'`);
+		await pglite.query(`DELETE FROM "organization" WHERE "id" = 'drift-org'`);
+
+		expect(
+			(
+				await pglite.query<{ id: string }>(
+					`SELECT "id" FROM "user" WHERE "id" IN ('drift-direct-agent', 'drift-personal-agent', 'drift-org-agent')`,
+				)
+			).rows,
+		).toEqual([]);
+		await expectRuntimeGraphDeleted(pglite, "drift-direct-auth", "drift-direct-host");
+		await expectRuntimeGraphDeleted(pglite, "drift-personal-auth", "drift-personal-host");
+		await expectRuntimeGraphDeleted(pglite, "drift-org-auth", "drift-org-host");
+		expect(
+			(
+				await pglite.query<{ subject_id: string }>(
+					`SELECT "subject_id" FROM "external_sync_job"
+					 WHERE "kind" = 's2_chat_stream_delete' ORDER BY "subject_id"`,
+				)
+			).rows,
+		).toEqual([
+			{ subject_id: "drift-direct-chat" },
+			{ subject_id: "drift-org-chat" },
+			{ subject_id: "drift-personal-chat" },
+		]);
 	});
 
 	test("preserves a shared host after the first distinct-agent deletion and removes it after the final deletion", async () => {
@@ -721,7 +965,7 @@ describe("database migrations", () => {
 		await expectRuntimeGraphDeleted(pglite, "shared-auth-agent", "shared-link-host");
 	});
 
-	test("does not delete an Agent Auth graph for a non-agent Yello user", async () => {
+	test("uses an authoritative runtime link to clean a legacy role-drifted Yello user", async () => {
 		await applyBaseline(pglite);
 		await insertUser(pglite, "ordinary-user", "ordinary-user");
 		await insertRuntimeGraph(pglite, {
@@ -732,14 +976,7 @@ describe("database migrations", () => {
 
 		await pglite.query(`DELETE FROM "user" WHERE "id" = 'ordinary-user'`);
 
-		expect((await pglite.query(`SELECT 1 FROM "agent" WHERE "id" = 'ordinary-auth-agent'`)).rows).toHaveLength(1);
-		expect((await pglite.query(`SELECT 1 FROM "agent_host" WHERE "id" = 'ordinary-auth-host'`)).rows).toHaveLength(1);
-		expect(
-			(await pglite.query(`SELECT 1 FROM "agent_capability_grant" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
-		).toHaveLength(1);
-		expect(
-			(await pglite.query(`SELECT 1 FROM "approval_request" WHERE "agent_id" = 'ordinary-auth-agent'`)).rows,
-		).toHaveLength(1);
+		await expectRuntimeGraphDeleted(pglite, "ordinary-auth-agent", "ordinary-auth-host");
 	});
 
 	test("enforces ownership scope, foreign keys, and expected indexes", async () => {
@@ -747,6 +984,13 @@ describe("database migrations", () => {
 		await insertUser(pglite, "owner", "owner");
 		await insertUser(pglite, "owned-agent", "owned-agent", "agent");
 		await insertOrganization(pglite, "owner-org", "owner-org");
+		await insertUser(pglite, "human-agent-target", "human-agent-target");
+
+		await expect(
+			pglite.query(
+				`INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES ('human-as-agent', 'human-agent-target', 'user', 'owner')`,
+			),
+		).rejects.toThrow(/agent ownership requires an agent-role user|check constraint/);
 
 		await expect(
 			pglite.query(

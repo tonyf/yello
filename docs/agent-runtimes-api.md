@@ -132,6 +132,11 @@ after its referenced graph is deleted or leave a dangling link. The fresh-baseli
 final-reference cleanup and asserts this lock order in SQL. PGlite is single-user/single-connection, so a true
 multi-session interleaving test requires an external PostgreSQL instance.
 
+Parent deletion first records a durable `parent_agent_deletion` intent. Each owned agent is then removed through the
+same relationship-aware lifecycle coordinator; failures leave the intent in `draining` with the last error so a retry
+resumes from the remaining agents. While that intent exists, a database trigger rejects new ownership rows for the
+parent. Once no agents remain the intent becomes `ready`, and the parent-row deletion clears it in the same transaction.
+
 `approvedByUserId` is audit attribution, not lifecycle ownership. Deleting the approving
 human sets it to `null`; Agent Auth host, approval, and grant attribution are also nulled
 instead of cascading. Agent Auth resolves the runtime session user through the active

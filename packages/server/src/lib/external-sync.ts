@@ -4,9 +4,10 @@ import { db, dbPool } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@/lib/billing";
 import { logger } from "@/lib/logger";
+import { deleteS2ChatStream } from "@/lib/s2-chat";
 import { syncPublicAgentSearchDocumentByUserId } from "@/lib/search";
 
-export type ExternalSyncJobKind = "agent_search" | "agent_billing";
+export type ExternalSyncJobKind = "agent_search" | "agent_billing" | "s2_chat_stream_delete";
 
 export type ClaimedExternalSyncJob = {
 	id: string;
@@ -32,6 +33,9 @@ export type ExternalSyncAdapters = {
 			options: { headers: { "Idempotency-Key": string } },
 		): Promise<void>;
 	};
+	s2: {
+		deleteChatStream(chatId: string): Promise<void>;
+	};
 };
 
 export type ExternalSyncDesiredState = {
@@ -53,6 +57,11 @@ const defaultAdapters: ExternalSyncAdapters = {
 	billing: {
 		getObservedAgentCount: getAgentBillingUsage,
 		applyAgentCountDifference: trackAgentBillingDifference,
+	},
+	s2: {
+		async deleteChatStream(chatId) {
+			await deleteS2ChatStream({ chatId });
+		},
 	},
 };
 
@@ -140,7 +149,7 @@ export async function processExternalSyncJob(
 	try {
 		if (job.kind === "agent_search") {
 			await adapters.search.reconcileAgent(job.subjectId);
-		} else {
+		} else if (job.kind === "agent_billing") {
 			const desired = await desiredState.countOwnedAgents(job.subjectId);
 			const observed = await adapters.billing.getObservedAgentCount(job.subjectId);
 			const difference = desired - observed;
@@ -149,6 +158,8 @@ export async function processExternalSyncJob(
 					headers: { "Idempotency-Key": externalSyncIdempotencyKey(job, observed, desired) },
 				});
 			}
+		} else {
+			await adapters.s2.deleteChatStream(job.subjectId);
 		}
 
 		const result = await client.query(

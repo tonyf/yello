@@ -488,11 +488,23 @@ CREATE TABLE "external_sync_job" (
 	"completed_at" timestamp,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	CONSTRAINT "externalSyncJob_kind_check" CHECK ("external_sync_job"."kind" IN ('agent_search', 'agent_billing')),
+	CONSTRAINT "externalSyncJob_kind_check" CHECK ("external_sync_job"."kind" IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')),
 	CONSTRAINT "externalSyncJob_status_check" CHECK ("external_sync_job"."status" IN ('pending', 'processing', 'succeeded', 'dead')),
 	CONSTRAINT "externalSyncJob_version_check" CHECK ("external_sync_job"."version" > 0),
 	CONSTRAINT "externalSyncJob_attempt_count_check" CHECK ("external_sync_job"."attempt_count" >= 0),
 	CONSTRAINT "externalSyncJob_claim_check" CHECK (("external_sync_job"."status" = 'processing') = ("external_sync_job"."claim_token" IS NOT NULL AND "external_sync_job"."claimed_at" IS NOT NULL AND "external_sync_job"."claim_expires_at" IS NOT NULL))
+);
+--> statement-breakpoint
+CREATE TABLE "parent_agent_deletion" (
+	"id" text PRIMARY KEY NOT NULL,
+	"owner_type" text NOT NULL,
+	"owner_id" text NOT NULL,
+	"status" text DEFAULT 'draining' NOT NULL,
+	"last_error" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "parentAgentDeletion_owner_type_check" CHECK ("parent_agent_deletion"."owner_type" IN ('user', 'organization')),
+	CONSTRAINT "parentAgentDeletion_status_check" CHECK ("parent_agent_deletion"."status" IN ('draining', 'ready'))
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -651,10 +663,256 @@ CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" USING
 CREATE UNIQUE INDEX "handleRegistry_owner_uidx" ON "handle_registry" USING btree ("owner_type","owner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "externalSyncJob_kind_subject_uidx" ON "external_sync_job" USING btree ("kind","subject_id");--> statement-breakpoint
 CREATE INDEX "externalSyncJob_due_idx" ON "external_sync_job" USING btree ("status","available_at","claim_expires_at");--> statement-breakpoint
--- Yello's Agent Auth lifecycle bridge is intentionally custom baseline SQL and is
--- covered by the PGlite migration suite rather than the Drizzle snapshot. The
--- trigger name sorts before the owner-deletion trigger so recursive agent deletes
--- clean up their authorization graphs before runtime-link cascades remove the IDs.
+CREATE UNIQUE INDEX "parentAgentDeletion_owner_uidx" ON "parent_agent_deletion" USING btree ("owner_type","owner_id");--> statement-breakpoint
+-- Yello's managed-agent invariants and Agent Auth lifecycle bridge are intentionally
+-- custom baseline SQL and are covered by the PGlite migration suite rather than the
+-- Drizzle snapshot.
+CREATE OR REPLACE FUNCTION "yello_require_managed_agent_role"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF NEW."role" IS DISTINCT FROM 'agent' AND EXISTS (
+		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = NEW."id"
+	) THEN
+		RAISE EXCEPTION 'managed agent role must remain agent' USING ERRCODE = '23514';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_require_managed_agent_role"
+BEFORE UPDATE OF "role" ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_require_managed_agent_role"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_require_agent_role_for_ownership"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF EXISTS (
+		SELECT 1 FROM "user" u
+		WHERE u."id" = NEW."agent_user_id" AND u."role" IS DISTINCT FROM 'agent'
+	) THEN
+		RAISE EXCEPTION 'agent ownership requires an agent-role user' USING ERRCODE = '23514';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_require_agent_role_for_ownership"
+BEFORE INSERT OR UPDATE ON "agent_ownership"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_require_agent_role_for_ownership"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_block_agent_ownership_during_parent_deletion"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF EXISTS (
+		SELECT 1
+		FROM "parent_agent_deletion" deletion
+		WHERE (NEW."owner_type" = 'user'
+				AND deletion."owner_type" = 'user'
+				AND deletion."owner_id" = NEW."owner_user_id")
+			OR (NEW."owner_type" = 'organization'
+				AND deletion."owner_type" = 'organization'
+				AND deletion."owner_id" = NEW."owner_org_id")
+	) THEN
+		RAISE EXCEPTION 'parent deletion is already draining owned agents' USING ERRCODE = '55000';
+	END IF;
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_block_agent_ownership_during_parent_deletion"
+BEFORE INSERT OR UPDATE OF "owner_type", "owner_user_id", "owner_org_id" ON "agent_ownership"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_block_agent_ownership_during_parent_deletion"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_clear_parent_agent_deletion"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	DELETE FROM "parent_agent_deletion"
+	WHERE "owner_type" = TG_ARGV[0] AND "owner_id" = OLD."id";
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_clear_user_agent_deletion"
+AFTER DELETE ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_clear_parent_agent_deletion"('user');--> statement-breakpoint
+CREATE TRIGGER "yello_clear_organization_agent_deletion"
+AFTER DELETE ON "organization"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_clear_parent_agent_deletion"('organization');--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_preserve_agent_org_manager"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	IF TG_OP = 'UPDATE' AND EXISTS (
+		SELECT 1
+		FROM regexp_split_to_table(NEW."role", ',') AS new_role_token
+		WHERE btrim(new_role_token) IN ('owner', 'admin')
+	) THEN
+		RETURN NEW;
+	END IF;
+
+	IF NOT EXISTS (
+		SELECT 1
+		FROM regexp_split_to_table(OLD."role", ',') AS role_token
+		WHERE btrim(role_token) IN ('owner', 'admin')
+	) OR NOT EXISTS (
+		SELECT 1
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization'
+			AND ao."owner_org_id" = OLD."organization_id"
+	) THEN
+		IF TG_OP = 'UPDATE' THEN
+			RETURN NEW;
+		END IF;
+		RETURN OLD;
+	END IF;
+
+	-- Serialize manager removals per organization. If the organization itself is
+	-- being deleted, its row is no longer lockable and the member cascade may
+	-- proceed together with the organization-owned agent cascade.
+	PERFORM 1
+	FROM "organization" o
+	WHERE o."id" = OLD."organization_id"
+	FOR UPDATE;
+	IF NOT FOUND THEN
+		IF TG_OP = 'UPDATE' THEN
+			RETURN NEW;
+		END IF;
+		RETURN OLD;
+	END IF;
+
+	IF EXISTS (
+		SELECT 1
+		FROM "agent_ownership" ao
+		WHERE ao."owner_type" = 'organization'
+			AND ao."owner_org_id" = OLD."organization_id"
+	) AND NOT EXISTS (
+		SELECT 1
+		FROM "member" replacement
+		INNER JOIN "user" replacement_user ON replacement_user."id" = replacement."user_id"
+		WHERE replacement."organization_id" = OLD."organization_id"
+			AND replacement."id" <> OLD."id"
+			AND NOT EXISTS (
+				SELECT 1
+				FROM regexp_split_to_table(replacement_user."role", ',') AS replacement_user_role
+				WHERE btrim(replacement_user_role) = 'agent'
+			)
+			AND replacement_user."banned" IS NOT TRUE
+			AND EXISTS (
+				SELECT 1
+				FROM regexp_split_to_table(replacement."role", ',') AS replacement_role
+				WHERE btrim(replacement_role) IN ('owner', 'admin')
+			)
+	) THEN
+		RAISE EXCEPTION 'agent-owning organization must retain a live human owner or admin' USING ERRCODE = '23514';
+	END IF;
+
+	IF TG_OP = 'UPDATE' THEN
+		RETURN NEW;
+	END IF;
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_preserve_agent_org_manager"
+BEFORE DELETE ON "member"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_preserve_agent_org_manager"();--> statement-breakpoint
+CREATE TRIGGER "yello_preserve_agent_org_manager_role"
+BEFORE UPDATE OF "role" ON "member"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_preserve_agent_org_manager"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_preserve_agent_org_manager_user"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	managed_organization_id text;
+BEGIN
+	IF OLD."banned" IS TRUE
+		OR EXISTS (
+			SELECT 1
+			FROM regexp_split_to_table(OLD."role", ',') AS old_user_role
+			WHERE btrim(old_user_role) = 'agent'
+		)
+		OR (
+			NEW."banned" IS NOT TRUE
+			AND NOT EXISTS (
+				SELECT 1
+				FROM regexp_split_to_table(NEW."role", ',') AS new_user_role
+				WHERE btrim(new_user_role) = 'agent'
+			)
+		) THEN
+		RETURN NEW;
+	END IF;
+
+	FOR managed_organization_id IN
+		SELECT DISTINCT membership."organization_id"
+		FROM "member" membership
+		WHERE membership."user_id" = OLD."id"
+			AND EXISTS (
+				SELECT 1
+				FROM regexp_split_to_table(membership."role", ',') AS membership_role
+				WHERE btrim(membership_role) IN ('owner', 'admin')
+			)
+			AND EXISTS (
+				SELECT 1
+				FROM "agent_ownership" ao
+				WHERE ao."owner_type" = 'organization'
+					AND ao."owner_org_id" = membership."organization_id"
+			)
+		ORDER BY membership."organization_id"
+	LOOP
+		PERFORM 1
+		FROM "organization" o
+		WHERE o."id" = managed_organization_id
+		FOR UPDATE;
+		IF NOT FOUND THEN
+			CONTINUE;
+		END IF;
+		IF NOT EXISTS (
+			SELECT 1
+			FROM "agent_ownership" ao
+			WHERE ao."owner_type" = 'organization'
+				AND ao."owner_org_id" = managed_organization_id
+		) THEN
+			CONTINUE;
+		END IF;
+
+		IF NOT EXISTS (
+			SELECT 1
+			FROM "member" replacement
+			INNER JOIN "user" replacement_user ON replacement_user."id" = replacement."user_id"
+			WHERE replacement."organization_id" = managed_organization_id
+				AND replacement."user_id" <> OLD."id"
+				AND NOT EXISTS (
+					SELECT 1
+					FROM regexp_split_to_table(replacement_user."role", ',') AS replacement_user_role
+					WHERE btrim(replacement_user_role) = 'agent'
+				)
+				AND replacement_user."banned" IS NOT TRUE
+				AND EXISTS (
+					SELECT 1
+					FROM regexp_split_to_table(replacement."role", ',') AS replacement_role
+					WHERE btrim(replacement_role) IN ('owner', 'admin')
+				)
+		) THEN
+			RAISE EXCEPTION 'agent-owning organization must retain a live human owner or admin' USING ERRCODE = '23514';
+		END IF;
+	END LOOP;
+
+	RETURN NEW;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "yello_preserve_agent_org_manager_user"
+BEFORE UPDATE OF "role", "banned" ON "user"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_preserve_agent_org_manager_user"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_delete_agent_runtime_graph"()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -663,7 +921,11 @@ DECLARE
 	candidate_auth_agent_ids text[];
 	candidate_auth_host_ids text[];
 BEGIN
-	IF OLD."role" IS DISTINCT FROM 'agent' THEN
+	IF NOT EXISTS (
+		SELECT 1 FROM "agent_ownership" ao WHERE ao."agent_user_id" = OLD."id"
+	) AND NOT EXISTS (
+		SELECT 1 FROM "agent_runtime_link" arl WHERE arl."yello_agent_user_id" = OLD."id"
+	) THEN
 		RETURN OLD;
 	END IF;
 
@@ -720,7 +982,7 @@ BEGIN
 	RETURN OLD;
 END;
 $$;--> statement-breakpoint
-CREATE TRIGGER "yello_00_agent_runtime_graph_delete"
+CREATE TRIGGER "yello_10_agent_runtime_graph_delete"
 BEFORE DELETE ON "user"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_delete_agent_runtime_graph"();--> statement-breakpoint
@@ -871,6 +1133,22 @@ CREATE TRIGGER "yello_external_sync_user_changed"
 AFTER INSERT OR UPDATE OR DELETE ON "user"
 FOR EACH ROW
 EXECUTE FUNCTION "yello_external_sync_user_changed"();--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "yello_external_sync_chat_delete"()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+	PERFORM "yello_enqueue_external_sync_job"('s2_chat_stream_delete', OLD."id");
+	RETURN OLD;
+END;
+$$;--> statement-breakpoint
+-- Attach cleanup to the authoritative chat-row lifecycle. This covers direct
+-- chat deletion and participant cascades for agents, role-drifted identities,
+-- and legacy ordinary-human participants without target classification.
+CREATE TRIGGER "yello_external_sync_chat_delete"
+BEFORE DELETE ON "chat"
+FOR EACH ROW
+EXECUTE FUNCTION "yello_external_sync_chat_delete"();--> statement-breakpoint
 CREATE OR REPLACE FUNCTION "yello_external_sync_organization_changed"()
 RETURNS trigger
 LANGUAGE plpgsql

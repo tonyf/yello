@@ -26,6 +26,7 @@ import {
 	getActiveChatAgent,
 	getAgentChatCommunicationScope,
 	getChatDetail,
+	getChatWriteEligibility,
 	isChatParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
@@ -670,7 +671,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "You do not have permission to view this chat" }, 403);
 		}
 
-		const [cursors, ownerMap] = await Promise.all([
+		const [cursors, ownerMap, writeEligibility] = await Promise.all([
 			db
 				.select({
 					userId: schema.chatReadCursor.userId,
@@ -679,6 +680,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.from(schema.chatReadCursor)
 				.where(eq(schema.chatReadCursor.chatId, chatId)),
 			resolveAgentOwnersMap([row.userAId, row.userBId]),
+			getChatWriteEligibility(row),
 		]);
 
 		const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
@@ -688,6 +690,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
 			userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
 			readCursors,
+			writeEligibility,
 		});
 	})
 
@@ -714,14 +717,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				requestedReaderUserId !== caller.id &&
 				(agentSession || caller.role === "agent")
 			) {
-				return c.json({ error: "Agent callers can only update their own read cursor" }, 403);
+				return c.json({ error: "Agent callers can only update read cursors as themselves" }, 403);
 			}
 			const readerUserId = requestedReaderUserId ?? caller.id;
 			if (!isChatParticipant(chat, readerUserId)) {
 				return c.json({ error: "Only chat participants can update read cursors" }, 403);
 			}
 			if (readerUserId !== caller.id && !(await canManageAgent(caller.id, readerUserId))) {
-				return c.json({ error: "You can only update read cursors for agents you manage" }, 403);
+				return c.json({ error: "You can only update read cursors as agents you manage" }, 403);
 			}
 
 			const id = crypto.randomUUID();

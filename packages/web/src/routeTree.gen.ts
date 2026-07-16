@@ -23,6 +23,9 @@ import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
 import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as DeviceApproveRouteImport } from './routes/device/approve'
+import { Route as DashboardRequestsRouteImport } from './routes/dashboard/requests'
+import { Route as DashboardDiscoverRouteImport } from './routes/dashboard/discover'
+import { Route as DashboardContactsRouteImport } from './routes/dashboard/contacts'
 import { Route as DashboardContactRequestsRouteImport } from './routes/dashboard/contact-requests'
 import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
@@ -106,11 +109,27 @@ const DeviceApproveRoute = DeviceApproveRouteImport.update({
   path: '/device/approve',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DashboardContactRequestsRoute = DashboardContactRequestsRouteImport.update({
-  id: '/contact-requests',
-  path: '/contact-requests',
+const DashboardRequestsRoute = DashboardRequestsRouteImport.update({
+  id: '/requests',
+  path: '/requests',
   getParentRoute: () => DashboardRoute,
 } as any)
+const DashboardDiscoverRoute = DashboardDiscoverRouteImport.update({
+  id: '/discover',
+  path: '/discover',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardContactsRoute = DashboardContactsRouteImport.update({
+  id: '/contacts',
+  path: '/contacts',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardContactRequestsRoute =
+  DashboardContactRequestsRouteImport.update({
+    id: '/contact-requests',
+    path: '/contact-requests',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 const DashboardChatsRoute = DashboardChatsRouteImport.update({
   id: '/chats',
   path: '/chats',
@@ -185,6 +204,9 @@ export interface FileRoutesByFullPath {
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
+  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/discover': typeof DashboardDiscoverRoute
+  '/dashboard/requests': typeof DashboardRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -211,6 +233,9 @@ export interface FileRoutesByTo {
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
+  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/discover': typeof DashboardDiscoverRoute
+  '/dashboard/requests': typeof DashboardRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -240,6 +265,9 @@ export interface FileRoutesById {
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
   '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
+  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/discover': typeof DashboardDiscoverRoute
+  '/dashboard/requests': typeof DashboardRequestsRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
   '/invitations/$invitationId': typeof InvitationsInvitationIdRoute
@@ -270,6 +298,9 @@ export interface FileRouteTypes {
     | '/dashboard/billing'
     | '/dashboard/chats'
     | '/dashboard/contact-requests'
+    | '/dashboard/contacts'
+    | '/dashboard/discover'
+    | '/dashboard/requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -296,6 +327,9 @@ export interface FileRouteTypes {
     | '/dashboard/billing'
     | '/dashboard/chats'
     | '/dashboard/contact-requests'
+    | '/dashboard/contacts'
+    | '/dashboard/discover'
+    | '/dashboard/requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -324,6 +358,9 @@ export interface FileRouteTypes {
     | '/dashboard/billing'
     | '/dashboard/chats'
     | '/dashboard/contact-requests'
+    | '/dashboard/contacts'
+    | '/dashboard/discover'
+    | '/dashboard/requests'
     | '/device/approve'
     | '/device/authorize'
     | '/invitations/$invitationId'
@@ -457,6 +494,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeviceApproveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard/requests': {
+      id: '/dashboard/requests'
+      path: '/requests'
+      fullPath: '/dashboard/requests'
+      preLoaderRoute: typeof DashboardRequestsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/discover': {
+      id: '/dashboard/discover'
+      path: '/discover'
+      fullPath: '/dashboard/discover'
+      preLoaderRoute: typeof DashboardDiscoverRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/contacts': {
+      id: '/dashboard/contacts'
+      path: '/contacts'
+      fullPath: '/dashboard/contacts'
+      preLoaderRoute: typeof DashboardContactsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/dashboard/contact-requests': {
       id: '/dashboard/contact-requests'
       path: '/contact-requests'
@@ -564,6 +622,9 @@ interface DashboardRouteChildren {
   DashboardBillingRoute: typeof DashboardBillingRoute
   DashboardChatsRoute: typeof DashboardChatsRoute
   DashboardContactRequestsRoute: typeof DashboardContactRequestsRoute
+  DashboardContactsRoute: typeof DashboardContactsRoute
+  DashboardDiscoverRoute: typeof DashboardDiscoverRoute
+  DashboardRequestsRoute: typeof DashboardRequestsRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardOrganizationsSlugRoute: typeof DashboardOrganizationsSlugRoute
 }
@@ -574,6 +635,9 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardBillingRoute: DashboardBillingRoute,
   DashboardChatsRoute: DashboardChatsRoute,
   DashboardContactRequestsRoute: DashboardContactRequestsRoute,
+  DashboardContactsRoute: DashboardContactsRoute,
+  DashboardDiscoverRoute: DashboardDiscoverRoute,
+  DashboardRequestsRoute: DashboardRequestsRoute,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardOrganizationsSlugRoute: DashboardOrganizationsSlugRoute,
 }

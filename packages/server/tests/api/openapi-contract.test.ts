@@ -44,6 +44,7 @@ describe("OpenAPI contract", () => {
 			"/contact-requests/{id}/approve-send": ["post"],
 			"/contact-requests/{id}/accept": ["post"],
 			"/chats": ["get", "post"],
+			"/chats/{chatId}": ["get"],
 			"/chats/{chatId}/messages": ["post"],
 			"/webhook-endpoints": ["get", "post"],
 			"/presence/sessions": ["post"],
@@ -128,6 +129,15 @@ describe("OpenAPI contract", () => {
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
 		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");
 		expect(document.components.schemas.ChatCreateResponse).toHaveProperty("allOf");
+		expect(document.paths["/chats/{chatId}"]?.get?.responses).toHaveProperty(
+			"200.content.application/json.schema.$ref",
+			"#/components/schemas/ChatDetail",
+		);
+		expect(document.components.schemas.ChatDetail).toHaveProperty(
+			"allOf.1.properties.writeEligibility.$ref",
+			"#/components/schemas/ChatWriteEligibility",
+		);
+		expect(document.components.schemas.ChatWriteEligibility).toHaveProperty("oneOf");
 
 		const chatCreateSchema = (
 			document.paths["/chats"]?.post?.requestBody as {
@@ -164,5 +174,12 @@ describe("OpenAPI contract", () => {
 		});
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userAId");
 		expect(chatCreateCapability?.input).not.toHaveProperty("properties.userBId");
+
+		const readCursorSchema = (
+			document.paths["/chats/{chatId}/read-cursor"]?.put?.requestBody as {
+				content?: { "application/json"?: { schema?: { properties?: Record<string, unknown> } } };
+			}
+		)?.content?.["application/json"]?.schema;
+		expect(readCursorSchema?.properties).toHaveProperty("readerUserId");
 	}, 10_000);
 });

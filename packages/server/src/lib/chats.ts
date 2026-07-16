@@ -12,6 +12,7 @@ import { parseContactPolicy } from "@/lib/contact-policy";
 import {
 	ContactRelationshipInactiveError,
 	withChatParticipantMutation,
+	isActiveContactRelationship,
 	withContactRelationshipMutation,
 } from "@/lib/contact-relationships";
 import {
@@ -187,6 +188,24 @@ export class ContactRelationshipRequiredError extends Error {
 		super("External chat mutations require an active bilateral contact relationship");
 		this.name = "ContactRelationshipRequiredError";
 	}
+}
+
+export type ChatWriteEligibility =
+	| { allowed: true; scope: "internal" | "contacts"; reason: null }
+	| { allowed: false; scope: null; reason: "contact_inactive" };
+
+/** Relationship-level write eligibility for chat detail responses; mutation routes remain authoritative. */
+export async function getChatWriteEligibility(chat: {
+	userAId: string;
+	userBId: string;
+}): Promise<ChatWriteEligibility> {
+	if (await usersShareOwnerScope(chat.userAId, chat.userBId)) {
+		return { allowed: true, scope: "internal", reason: null };
+	}
+	if (await isActiveContactRelationship(chat.userAId, chat.userBId)) {
+		return { allowed: true, scope: "contacts", reason: null };
+	}
+	return { allowed: false, scope: null, reason: "contact_inactive" };
 }
 
 /** Fail-closed gate shared by every external-chat mutation path. */

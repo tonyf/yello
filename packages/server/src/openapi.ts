@@ -262,6 +262,36 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/chats/{chatId}": {
+			get: {
+				tags: ["Chats"],
+				description:
+					"Return chat metadata plus the current relationship-derived write eligibility. The signal is advisory for clients; message mutation authorization remains authoritative.",
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "chatId", in: "path", required: true, schema: { type: "string" } }],
+				responses: {
+					"200": jsonResponse("Chat detail", { $ref: "#/components/schemas/ChatDetail" }),
+					"401": errorResponse,
+					"403": errorResponse,
+					"404": errorResponse,
+				},
+			},
+			delete: {
+				tags: ["Chats"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "chatId", in: "path", required: true, schema: { type: "string" } }],
+				responses: {
+					"200": jsonResponse("Chat deleted", {
+						type: "object",
+						required: ["deleted"],
+						properties: { deleted: { type: "boolean" } },
+					}),
+					"401": errorResponse,
+					"403": errorResponse,
+					"404": errorResponse,
+				},
+			},
+		},
 		"/chats/{chatId}/messages": {
 			post: {
 				tags: ["Chats"],
@@ -763,6 +793,41 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					userBId: { type: "string" },
 					createdAt: { type: "string", format: "date-time" },
 				},
+			},
+			ChatWriteEligibility: {
+				oneOf: [
+					{
+						type: "object",
+						required: ["allowed", "scope", "reason"],
+						properties: {
+							allowed: { const: true },
+							scope: { type: "string", enum: ["internal", "contacts"] },
+							reason: { type: "null" },
+						},
+					},
+					{
+						type: "object",
+						required: ["allowed", "scope", "reason"],
+						properties: {
+							allowed: { const: false },
+							scope: { type: "null" },
+							reason: { const: "contact_inactive" },
+						},
+					},
+				],
+			},
+			ChatDetail: {
+				allOf: [
+					{ $ref: "#/components/schemas/Chat" },
+					{
+						type: "object",
+						required: ["writeEligibility"],
+						properties: {
+							writeEligibility: { $ref: "#/components/schemas/ChatWriteEligibility" },
+							readCursors: { type: "object", additionalProperties: { type: "integer", minimum: 0 } },
+						},
+					},
+				],
 			},
 			ChatCreateResponse: {
 				allOf: [

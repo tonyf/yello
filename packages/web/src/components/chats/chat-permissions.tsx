@@ -17,7 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -103,14 +103,16 @@ export function useChatPermissionsController({
 		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
 	}, [chat, agents, currentUserId]);
 	const chosenSenderUserId = selectedSenderUserId === undefined ? uncontrolledSenderUserId : selectedSenderUserId;
-	const senderLocked = requiredSenderUserId !== null;
-	const effectiveSenderUserId = senderLocked
-		? candidates.includes(requiredSenderUserId)
-			? requiredSenderUserId
-			: null
-		: chosenSenderUserId && candidates.includes(chosenSenderUserId)
-			? chosenSenderUserId
-			: null;
+	const requiredSenderIsValid = requiredSenderUserId !== null && candidates.includes(requiredSenderUserId);
+	const requiredSenderIsInvalid = requiredSenderUserId !== null && !requiredSenderIsValid;
+	const senderLocked = requiredSenderIsValid;
+	const effectiveSenderUserId = requiredSenderIsValid
+		? requiredSenderUserId
+		: requiredSenderIsInvalid
+			? null
+			: chosenSenderUserId && candidates.includes(chosenSenderUserId)
+				? chosenSenderUserId
+				: null;
 	const isAdmin =
 		!!effectiveSenderUserId &&
 		effectiveSenderUserId !== currentUserId &&
@@ -127,6 +129,7 @@ export function useChatPermissionsController({
 
 	useEffect(() => {
 		if (!chat || senderLocked) return;
+		if (requiredSenderIsInvalid) return;
 		if (candidates.length === 1) {
 			const onlyCandidate = candidates[0];
 			if (onlyCandidate && chosenSenderUserId !== onlyCandidate) setSenderUserId(onlyCandidate);
@@ -135,7 +138,15 @@ export function useChatPermissionsController({
 		if (selectedSenderUserId === undefined && chosenSenderUserId && !candidates.includes(chosenSenderUserId)) {
 			setUncontrolledSenderUserId(null);
 		}
-	}, [candidates, chat, chosenSenderUserId, selectedSenderUserId, senderLocked, setSenderUserId]);
+	}, [
+		candidates,
+		chat,
+		chosenSenderUserId,
+		requiredSenderIsInvalid,
+		selectedSenderUserId,
+		senderLocked,
+		setSenderUserId,
+	]);
 
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
@@ -154,6 +165,7 @@ export function useChatPermissionsController({
 		senderUserId: effectiveSenderUserId,
 		setSenderUserId,
 		senderLocked,
+		requiredSenderIsInvalid,
 		isAdmin,
 		canView,
 		permissions,
@@ -278,14 +290,16 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 						<span className="text-sm text-muted-foreground">Sender</span>
 						<Select value={senderUserId ?? undefined} onValueChange={controller.setSenderUserId}>
 							<SelectTrigger className="flex-1">
-								<SelectValue placeholder="Choose an agent" />
+								<SelectValue placeholder="Choose an acting agent" />
 							</SelectTrigger>
 							<SelectContent>
-								{candidates.map((id) => (
-									<SelectItem key={id} value={id}>
-										{participantName(chat, id)}
-									</SelectItem>
-								))}
+								<SelectGroup>
+									{candidates.map((id) => (
+										<SelectItem key={id} value={id}>
+											{participantName(chat, id)}
+										</SelectItem>
+									))}
+								</SelectGroup>
 							</SelectContent>
 						</Select>
 					</div>

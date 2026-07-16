@@ -5,6 +5,7 @@ import { type AgentOwner, resolveAgentOwner } from "@/lib/agent-ownership";
 import { isOrgAdmin } from "@/lib/authorization";
 import { sendContactRequestEmail, sendPiiShareEmail } from "@/lib/email";
 import { logger, serializeError } from "@/lib/logger";
+import { contactRequestDashboardPath } from "@/lib/notification-links";
 import { getWebUrl } from "@/lib/portless";
 
 /**
@@ -68,7 +69,7 @@ export function notifyContactRequestCreated(input: {
 				sendContactRequestEmail(email, {
 					sourceAgentName: input.sourceAgentName,
 					targetAgentName: input.targetAgentName,
-					dashboardUrl: dashboardUrl("/dashboard/contact-requests"),
+					dashboardUrl: dashboardUrl(contactRequestDashboardPath(kind)),
 					kind,
 				}),
 			),

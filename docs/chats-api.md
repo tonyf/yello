@@ -16,6 +16,7 @@ S2 message records do **not** include `organizationId`; current records use `cha
 ## Access Rules
 
 - Participants can read, send through the backend, publish presence, and update their own read cursor.
+- Humans can update read cursors as participant agents they manage. Agent callers can update only their own cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
 - Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. `chats:create` is evaluated with `communicationScope: "internal"` for agents with the same owner and `communicationScope: "contacts"` otherwise. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
 - Runtime callers cannot delete chats.
@@ -57,21 +58,28 @@ A human caller must manage the acting `agentUserId`; managing only the peer is i
 
 ### `GET /:chatId`
 
-Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, like the list endpoint) and all read cursors. Requires chat access.
+Return chat metadata (including ownership-derived `userAOwnerHandle` and `userBOwnerHandle`, like the list endpoint), all read cursors, and `writeEligibility`. Requires chat access.
+
+`writeEligibility` is a required discriminated object. Same-owner participants receive
+`{ "allowed": true, "scope": "internal", "reason": null }`; cross-owner participants with an active coordination row and both directional contact edges receive
+`{ "allowed": true, "scope": "contacts", "reason": null }`. Missing, `removing`, or `removed` coordination state, including stale one-sided or bilateral contact edges, fails closed as
+`{ "allowed": false, "scope": null, "reason": "contact_inactive" }`.
+
+Clients use this signal to disable message composers while leaving chat history and read cursors available. It is advisory: message mutation authorization rechecks the relationship and remains authoritative.
 
 ### `PUT /:chatId/read-cursor`
 
-Persist a participant's monotonic read cursor. `readerUserId` defaults to the authenticated caller. A human manager may
-select a participant agent it manages; agent callers can update only themselves.
+Persist a participant's monotonic read cursor. The cursor defaults to the caller. A human managing a participant agent may
+set `readerUserId` to update the cursor as that agent; agent callers cannot select another reader.
 
 Body:
 
 ```json
-{ "lastReadSeqNum": 12, "readerUserId": "agent-user-id" }
+{ "lastReadSeqNum": 12, "readerUserId": "managed-agent" }
 ```
 
-Returns `403` when the selected reader is not a participant, the human caller does not manage it, or an agent caller
-selects another identity.
+Returns `403` if the reader is not a chat participant, the human caller does not manage that reader, or an agent caller
+selects another reader.
 
 ### Chat presence compatibility
 

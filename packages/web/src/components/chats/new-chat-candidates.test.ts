@@ -5,7 +5,6 @@ import { buildNewChatCandidates } from "./new-chat-candidates";
 function agent(userId: string, ownerId: string): Agent {
 	return {
 		userId,
-		handle: userId,
 		name: userId,
 		createdAt: "2026-07-15T00:00:00.000Z",
 		username: userId,

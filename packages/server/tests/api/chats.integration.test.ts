@@ -90,6 +90,7 @@ vi.mock("@/lib/auth", () => ({
 
 const appPromise = import("@/api/chats").then((m) => m.default);
 const relationshipServicePromise = import("@/lib/contact-relationships");
+const chatServicePromise = import("@/lib/chats");
 
 async function send(path: string, body: unknown, method = "POST") {
 	const app = await appPromise;
@@ -229,6 +230,85 @@ describe("chats (integration)", () => {
 				.from(schema.chat)
 				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB))),
 		).toEqual([]);
+	});
+
+	it("derives write eligibility from owner scope and coordinated bilateral contacts", async () => {
+		const internal = await setupChatPair();
+		const { getChatWriteEligibility } = await chatServicePromise;
+		expect(await getChatWriteEligibility(internal.chat)).toEqual({
+			allowed: true,
+			scope: "internal",
+			reason: null,
+		});
+
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		const [userAId, userBId] = [agentA.user.id, agentB.user.id].sort();
+		const [externalChat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId, userBId })
+			.returning();
+		if (!externalChat) throw new Error("failed to insert external chat");
+		expect(await getChatWriteEligibility(externalChat)).toEqual({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
+
+		const { withContactRelationshipMutation } = await relationshipServicePromise;
+		await withContactRelationshipMutation(agentA.user.id, agentB.user.id, async () => undefined, {
+			operation: "test.seed-relationship",
+			operationRef: "write-eligibility",
+		});
+
+		expect(await getChatWriteEligibility(externalChat)).toEqual({
+			allowed: true,
+			scope: "contacts",
+			reason: null,
+		});
+
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "removing" })
+			.where(and(eq(schema.contactRelationship.userAId, userAId), eq(schema.contactRelationship.userBId, userBId)));
+		expect(await getChatWriteEligibility(externalChat)).toEqual({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
+
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "active" })
+			.where(and(eq(schema.contactRelationship.userAId, userAId), eq(schema.contactRelationship.userBId, userBId)));
+		await db
+			.delete(schema.agentContact)
+			.where(
+				and(
+					eq(schema.agentContact.agentUserId, agentA.user.id),
+					eq(schema.agentContact.contactUserId, agentB.user.id),
+				),
+			);
+		expect(await getChatWriteEligibility(externalChat)).toEqual({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
+
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "removed" })
+			.where(and(eq(schema.contactRelationship.userAId, userAId), eq(schema.contactRelationship.userBId, userBId)));
+		expect(await getChatWriteEligibility(externalChat)).toEqual({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
 	});
 
 	it("resumes the same content for the same author-scoped client message id", async () => {

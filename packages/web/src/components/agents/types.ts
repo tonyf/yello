@@ -3,6 +3,7 @@ import {
 	type AgentOwner as CoreAgentOwner,
 	type BillingSummary as CoreBillingSummary,
 	type Chat as CoreChat,
+	type ChatDetail as CoreChatDetail,
 	type ChatPresence as CoreChatPresence,
 	type ChatPresenceKind as CoreChatPresenceKind,
 	type ChatPresenceParticipant as CoreChatPresenceParticipant,
@@ -150,6 +151,7 @@ export type SignupInvite = {
 };
 
 export type Chat = CoreChat;
+export type ChatDetail = CoreChatDetail;
 export type ChatPresenceState = CoreChatPresenceState;
 export type ChatPresenceKind = CoreChatPresenceKind;
 export type PresencePublicStatus = CorePresencePublicStatus;

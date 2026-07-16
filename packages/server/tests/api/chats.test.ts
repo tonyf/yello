@@ -196,6 +196,11 @@ const mockCanAccessChat = vi.fn(
 );
 const mockUsersAreContacts = vi.fn(async () => false);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => undefined);
+const mockGetChatWriteEligibility = vi.fn(async () => ({
+	allowed: true as const,
+	scope: "internal" as const,
+	reason: null,
+}));
 type MockActiveChatAgent = {
 	agentUserId: string;
 	role: string;
@@ -277,6 +282,7 @@ vi.mock("@/lib/chats", async (importOriginal) => {
 			caller.role === "agent" ? [caller.id] : [caller.id, ...(await mockListManagedAgentUserIds(caller.id))],
 		getActiveChatAgent: (...args: unknown[]) => mockGetActiveChatAgent(...(args as [string])),
 		getAgentChatCommunicationScope: (...args: unknown[]) => mockGetAgentChatCommunicationScope(...(args as [])),
+		getChatWriteEligibility: (...args: unknown[]) => mockGetChatWriteEligibility(...(args as [])),
 		usersAreContacts: (...args: unknown[]) => mockUsersAreContacts(...(args as [])),
 	};
 });
@@ -425,6 +431,7 @@ const chatListResponse = {
 	userAOwnerHandle: null,
 	userBOwnerHandle: null,
 };
+const internalWriteEligibility = { allowed: true, scope: "internal", reason: null } as const;
 
 function jsonPost(path: string, body: Record<string, unknown>) {
 	return app.request(path, {
@@ -553,6 +560,7 @@ beforeEach(() => {
 	mockUsersAreContacts.mockResolvedValue(false);
 	mockAssertChatMutationAllowed.mockResolvedValue("internal");
 	mockGetAgentChatCommunicationScope.mockResolvedValue(undefined);
+	mockGetChatWriteEligibility.mockResolvedValue(internalWriteEligibility);
 });
 
 describe("GET /", () => {
@@ -658,7 +666,11 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
+		expect(await res.json()).toEqual({
+			...chatListResponse,
+			readCursors: {},
+			writeEligibility: internalWriteEligibility,
+		});
 	});
 
 	test("human managers can read chats for agents they manage", async () => {
@@ -668,7 +680,11 @@ describe("GET /:chatId", () => {
 		const res = await app.request("/chat-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ ...chatListResponse, readCursors: {} });
+		expect(await res.json()).toEqual({
+			...chatListResponse,
+			readCursors: {},
+			writeEligibility: internalWriteEligibility,
+		});
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
@@ -688,8 +704,76 @@ describe("GET /:chatId", () => {
 			userAOwnerHandle: "tony",
 			userBOwnerHandle: "acme",
 			readCursors: {},
+			writeEligibility: internalWriteEligibility,
 		});
 		expect(mockResolveAgentOwnersMap).toHaveBeenCalledWith(["agent-1", "agent-2"]);
+	});
+
+	test("reports inactive contact relationships as read-only", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
+		mockGetChatWriteEligibility.mockResolvedValueOnce({
+			allowed: false,
+			scope: null,
+			reason: "contact_inactive",
+		});
+		pushDbResult([chatRow], []);
+
+		const res = await app.request("/chat-1");
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			writeEligibility: { allowed: false, scope: null, reason: "contact_inactive" },
+		});
+		expect(mockGetChatWriteEligibility).toHaveBeenCalledWith(chatRow);
+	});
+});
+
+describe("PUT /:chatId/read-cursor", () => {
+	test("lets a human manager update the cursor as a participant agent", async () => {
+		mockCanManageAgent.mockResolvedValue(true);
+		pushDbResult(
+			[chatRow],
+			[
+				{
+					id: "cursor-1",
+					chatId: "chat-1",
+					userId: "agent-2",
+					lastReadSeqNum: 12,
+					updatedAt: new Date("2026-07-14T12:00:00.000Z"),
+				},
+			],
+		);
+
+		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-2" });
+
+		expect(res.status).toBe(200);
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-2");
+		const valuesCall = dbOps.find((op) => op.method === "values");
+		expect(valuesCall?.args[0]).toMatchObject({ chatId: "chat-1", userId: "agent-2", lastReadSeqNum: 12 });
+	});
+
+	test("rejects a human who does not manage the selected participant", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
+		pushDbResult([chatRow]);
+
+		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "You can only update read cursors as agents you manage" });
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+	});
+
+	test("does not let an agent caller select another cursor owner", async () => {
+		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com", role: "agent" };
+		currentAgentSession = { agent: { capabilityGrants: [{ capability: "chats:read" }] } };
+		pushDbResult([chatRow]);
+
+		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Agent callers can only update read cursors as themselves" });
+		expect(mockCanManageAgent).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 });
 
@@ -923,11 +1007,12 @@ describe("POST /:chatId/s2-access", () => {
 
 describe("POST /:chatId/messages", () => {
 	test("lets a human manager send as a participant agent without serializing the human as author", async () => {
+		currentUser = { id: "human-1", name: "Human One", email: "human@example.com" };
 		mockCanManageAgent.mockResolvedValue(true);
 		pushDbResult([chatRow], [{ policy: '{"version":2,"rules":{}}' }], []);
 
 		const res = await jsonPost("/chat-1/messages", {
-			content: "hello from the TUI",
+			content: "hello from the dashboard",
 			clientMessageId: "managed-message-1",
 			senderUserId: "agent-1",
 		});
@@ -974,7 +1059,9 @@ describe("POST /:chatId/messages", () => {
 		expect(mockEnqueueWebhookDeliveriesForMessage).not.toHaveBeenCalled();
 	});
 
-	test("rejects a managed sender the human does not manage", async () => {
+	test("rejects managed-sender impersonation when the human does not manage the participant", async () => {
+		currentUser = { id: "human-1", name: "Human One", email: "human@example.com" };
+		mockCanManageAgent.mockResolvedValue(false);
 		pushDbResult([chatRow]);
 
 		const res = await jsonPost("/chat-1/messages", { content: "hello", senderUserId: "agent-1" });
@@ -1303,7 +1390,7 @@ describe("PUT /:chatId/read-cursor", () => {
 		const res = await jsonPut("/chat-1/read-cursor", { lastReadSeqNum: 12, readerUserId: "agent-2" });
 
 		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Agent callers can only update their own read cursor" });
+		expect(await res.json()).toEqual({ error: "Agent callers can only update read cursors as themselves" });
 		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
 	});
 });

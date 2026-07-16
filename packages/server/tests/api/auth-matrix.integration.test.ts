@@ -33,12 +33,16 @@ vi.mock("@/lib/email", () => ({
 }));
 vi.mock("@/lib/search", () => ({
 	AgentSearchMutationError: class extends Error {},
+	DirectoryCursorError: class extends Error {},
+	MAX_DIRECTORY_CURSOR_BYTES: 4096,
 	assertAgentSearchMutationSucceeded: vi.fn(() => {}),
 	syncPublicAgentSearchDocumentByUserId: vi.fn(async () => ({ ok: true })),
 	removePublicAgentSearchDocument: vi.fn(async () => ({ ok: true })),
-	searchPublicAgents: vi.fn(async () => ({
+	resolveDirectorySource: vi.fn(async () => null),
+	searchDirectoryAgents: vi.fn(async () => ({
 		data: [],
-		pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+		cursor: null,
+		hasMore: false,
 	})),
 }));
 vi.mock("@/lib/billing", () => ({

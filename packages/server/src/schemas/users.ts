@@ -41,12 +41,6 @@ export const ListUsersQuery = v.object({
 	...PaginationQueryFields,
 });
 
-export const SearchPublicUsersQuery = v.object({
-	q: v.optional(v.string()),
-	...PaginationQueryFields,
-	excludeUserIds: v.optional(v.string()),
-});
-
 export const UpdateUserBody = v.object({
 	name: v.optional(v.string()),
 	username: v.optional(v.string()),

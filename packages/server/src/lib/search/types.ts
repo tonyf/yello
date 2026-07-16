@@ -1,6 +1,6 @@
-import type { PaginatedResponse, PaginationParams } from "@/lib/pagination";
+import type { AgentOwner } from "@/lib/agent-ownership";
 
-export type PublicAgentSearchRow = {
+export type AgentSearchIndexRow = {
 	userId: string;
 	name: string;
 	username: string | null;
@@ -10,31 +10,85 @@ export type PublicAgentSearchRow = {
 	isPublic: boolean | null;
 };
 
-export type PublicAgentSearchSourceRow = PublicAgentSearchRow & {
+export type AgentSearchSourceRow = AgentSearchIndexRow & {
 	hasOwnership: boolean;
 	role: string | null;
 	audienceOrgIds: string[];
 };
 
-export type SearchPublicAgentsOptions = PaginationParams & {
-	audienceOrgIds?: string[];
-	excludeUserIds?: string[];
-	q?: string | null;
+export type DirectorySource = {
+	agentUserId: string;
+	ownerType: "user" | "organization";
+	ownerUserId: string | null;
+	ownerOrgId: string | null;
 };
 
-export type InfiniteSearchResponse<T> = {
-	data: T[];
-	pagination: {
-		mode: "infinite";
-		pageSize: number;
-		hasMore: boolean;
-		nextExcludeUserIds: string[];
-	};
+export type DirectoryRelationshipState =
+	| "none"
+	| "outgoing_approval"
+	| "outgoing_pending"
+	| "incoming_pending"
+	| "contact";
+
+export type DirectoryVisibility = "public" | "organization_grant";
+
+export type DirectoryAgent = {
+	userId: string;
+	name: string;
+	username: string;
+	handle: string;
+	description: string | null;
+	image: string | null;
+	owner: AgentOwner & { handle: string };
+	visibility: DirectoryVisibility;
+	relationshipState: DirectoryRelationshipState;
 };
 
-export type PublicAgentSearchResponse =
-	| PaginatedResponse<PublicAgentSearchRow>
-	| InfiniteSearchResponse<PublicAgentSearchRow>;
+export type DirectoryAgentDbRow = {
+	userId: string;
+	name: string;
+	username: string;
+	description: string | null;
+	image: string | null;
+	isPublic: boolean | null;
+	createdAtCursor: string;
+	ownerType: "user" | "organization";
+	ownerUserId: string | null;
+	ownerOrgId: string | null;
+	ownerName: string;
+	ownerHandle: string | null;
+	ownerImage: string | null;
+};
+
+export type DirectoryCursorPosition = {
+	createdAt: string;
+	userId: string;
+};
+
+export type DirectoryCursorState = {
+	strategy: "browse" | "database" | "hybrid";
+	after: DirectoryCursorPosition | null;
+	providerIds: string[];
+	providerOffset: number;
+};
+
+export type DirectoryCursorContext = {
+	q: string | null;
+	sourceAgentUserId: string;
+	viewer: string;
+};
+
+export type SearchDirectoryAgentsOptions = DirectoryCursorContext & {
+	cursor?: string | null;
+	limit: number;
+	source: DirectorySource;
+};
+
+export type DirectoryAgentsResponse = {
+	data: DirectoryAgent[];
+	cursor: string | null;
+	hasMore: boolean;
+};
 
 export type AgentSearchMutationResult =
 	| { ok: true; action: "upsert" | "delete"; userId: string }

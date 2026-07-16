@@ -58,6 +58,24 @@ describe("OpenAPI contract", () => {
 		});
 		expect(document.components.schemas.PaginatedChats).toHaveProperty("properties.pagination.$ref");
 		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
+		const directory = document.paths["/directory/agents"]?.get;
+		expect(directory?.security).toEqual([{ bearerAuth: [] }]);
+		expect(directory?.responses).toHaveProperty("200.content.application/json.schema.$ref");
+		expect(directory?.responses).toHaveProperty("400");
+		expect(directory?.responses).toHaveProperty("403");
+		expect(directory?.parameters).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: "q", schema: expect.objectContaining({ maxLength: 256 }) }),
+				expect.objectContaining({ name: "cursor", schema: expect.objectContaining({ maxLength: 4096 }) }),
+				expect.objectContaining({
+					name: "limit",
+					schema: expect.objectContaining({ minimum: 1, maximum: 100, default: 20 }),
+				}),
+			]),
+		);
+		expect(document.components.schemas.DirectoryAgent).toHaveProperty("properties.relationshipState.enum");
+		expect(document.components.schemas.DirectoryAgentsResponse).toHaveProperty("required");
+		expect(document.paths["/users/search"]).toBeUndefined();
 		expect(document.paths["/friend-requests"]?.post?.requestBody).toBeTruthy();
 		expect(document.paths["/users/{id}"]?.get?.parameters).toBeTruthy();
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();

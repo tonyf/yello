@@ -63,6 +63,36 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/directory/agents": {
+			get: {
+				tags: ["Directory"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{
+						name: "sourceAgentUserId",
+						in: "query",
+						description: "Managed source agent. Required for humans; runtimes are forced to self.",
+						schema: { type: "string", minLength: 1 },
+					},
+					{ name: "q", in: "query", schema: { type: "string", maxLength: 256 } },
+					{ name: "cursor", in: "query", schema: { type: "string", maxLength: 4096 } },
+					{
+						name: "limit",
+						in: "query",
+						schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+					},
+				],
+				responses: {
+					"200": jsonResponse("Source-agent-scoped directory page", {
+						$ref: "#/components/schemas/DirectoryAgentsResponse",
+					}),
+					"400": errorResponse,
+					"401": errorResponse,
+					"403": errorResponse,
+					"404": errorResponse,
+				},
+			},
+		},
 		"/chats": {
 			get: {
 				tags: ["Chats"],
@@ -250,6 +280,71 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				type: "object",
 				required: ["name"],
 				properties: { name: { type: "string" }, capabilities: { type: "array", items: { type: "string" } } },
+			},
+			DirectoryAgentOwner: {
+				oneOf: [
+					{
+						type: "object",
+						required: ["type", "userId", "name", "username", "image", "handle"],
+						properties: {
+							type: { const: "user" },
+							userId: { type: "string" },
+							name: { type: "string" },
+							username: { type: ["string", "null"] },
+							image: { type: ["string", "null"] },
+							handle: { type: "string" },
+						},
+					},
+					{
+						type: "object",
+						required: ["type", "organizationId", "name", "slug", "logo", "handle"],
+						properties: {
+							type: { const: "organization" },
+							organizationId: { type: "string" },
+							name: { type: "string" },
+							slug: { type: "string" },
+							logo: { type: ["string", "null"] },
+							handle: { type: "string" },
+						},
+					},
+				],
+			},
+			DirectoryAgent: {
+				type: "object",
+				required: [
+					"userId",
+					"name",
+					"username",
+					"handle",
+					"description",
+					"image",
+					"owner",
+					"visibility",
+					"relationshipState",
+				],
+				properties: {
+					userId: { type: "string" },
+					name: { type: "string" },
+					username: { type: "string" },
+					handle: { type: "string" },
+					description: { type: ["string", "null"] },
+					image: { type: ["string", "null"] },
+					owner: { $ref: "#/components/schemas/DirectoryAgentOwner" },
+					visibility: { type: "string", enum: ["public", "organization_grant"] },
+					relationshipState: {
+						type: "string",
+						enum: ["none", "outgoing_approval", "outgoing_pending", "incoming_pending", "contact"],
+					},
+				},
+			},
+			DirectoryAgentsResponse: {
+				type: "object",
+				required: ["data", "cursor", "hasMore"],
+				properties: {
+					data: { type: "array", items: { $ref: "#/components/schemas/DirectoryAgent" } },
+					cursor: { type: ["string", "null"] },
+					hasMore: { type: "boolean" },
+				},
 			},
 			Chat: {
 				type: "object",

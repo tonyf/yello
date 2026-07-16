@@ -262,6 +262,60 @@ describe("chat creation contract", () => {
 });
 
 describe("paginated collection helpers", () => {
+	test("uses the canonical source-scoped directory route and opaque cursor", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch(() =>
+			jsonResponse({
+				data: [
+					{
+						userId: "agent-2",
+						name: "Agent Two",
+						username: "two",
+						description: null,
+						image: null,
+						owner: { handle: "other" },
+						visibility: "public",
+					},
+				],
+				cursor: "opaque-next",
+				hasMore: true,
+			}),
+		);
+
+		const result = await createApiClient("http://server.test").searchAgents({
+			sourceAgentUserId: "agent-1",
+			q: "two",
+			cursor: "opaque-current",
+			pageSize: 5,
+		});
+
+		expect(capturedRequest(captured, 0).url).toBe(
+			"http://server.test/api/directory/agents?q=two&limit=5&sourceAgentUserId=agent-1&cursor=opaque-current",
+		);
+		expect(result).toMatchObject({
+			data: [{ userId: "agent-2", ownerHandle: "other", isPublic: true }],
+			pagination: { mode: "cursor", cursor: "opaque-next", hasMore: true, pageSize: 5 },
+		});
+	});
+
+	test("rejects legacy excludeUserIds before fetching so cursor pages cannot stall", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		const captured = stubFetch(() => jsonResponse({ data: [], cursor: null, hasMore: false }));
+		const client = createApiClient("http://server.test");
+
+		await expect(
+			client.searchAgents({
+				// @ts-expect-error excludeUserIds was retired with offset-style pagination.
+				excludeUserIds: ["agent-already-rendered"],
+			}),
+		).rejects.toThrow(
+			"searchAgents no longer accepts excludeUserIds; continue pagination with the opaque cursor returned by the previous response",
+		);
+		expect(captured).toHaveLength(0);
+	});
+
 	test("walks every page instead of silently truncating collection results", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";

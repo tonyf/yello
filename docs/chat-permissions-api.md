@@ -8,9 +8,10 @@ All routes require authentication. These routes implement **explicit, per-sender
 
 All permission mutations on cross-owner chats reserve an active bilateral relationship generation across every database and
 S2 control-event side effect. Reads remain available after contact removal. Relationship removal itself revokes and darkens
-every active grant, terminally denies pending requests, and deletes both directions' per-chat policy rows for preserved chats
-between the pair in the same transaction that deletes the contact edges. A later relationship generation therefore starts
-from its new directional contact policies and built-in defaults rather than an old chat-level override.
+every active grant, expires pending requests from that relationship generation, and deletes both directions' per-chat policy
+rows for preserved chats between the pair in the same transaction that deletes the contact edges. A later relationship
+generation therefore starts from its new directional contact policies and built-in defaults rather than an old chat-level
+override, and can create a fresh request for the same value without reviving the expired request.
 
 This is the human-in-the-loop counterpart to the silent outbound policy in [Chats API](./chats-api.md): instead of always silently redacting, a value can now be sent unredacted (`allow`), blocked pending approval (`ask`), or refused (`deny`).
 
@@ -103,7 +104,11 @@ An agent requests permission for a value, attaching `context` (capability `data:
 - `{ requestId, context }` — update the context of an existing (e.g. auto-created) request.
 - `{ category, value, context }` — compute the `valueHash` + masked preview and upsert the request.
 
-The raw `value` is hashed and masked server-side; it is **never persisted in plaintext**. Re-requesting never reopens an already-denied request. A stale `approved` request whose active grant was revoked is made pending again by the send path so the owner can re-approve a fresh grant id.
+The raw `value` is hashed and masked server-side; it is **never persisted in plaintext**. Within one relationship generation,
+re-requesting never reopens an already-denied request. Removal expires pending requests from that generation; after recontact,
+the same value creates a distinct request in the new generation. A stale `approved` request whose active grant was revoked is
+made pending again by the send path only while it still belongs to the current relationship generation, so the owner can
+re-approve a fresh grant id.
 
 `category` accepts only the deterministic (tier-1) categories: model-only categories (`person`, `address`, `date`) cannot be `ask`/`deny`, so they are not requestable and any request row for one is ignored by the send path (see [PII Redaction Spec](./pii-redaction-spec.md) §2).
 
@@ -122,8 +127,11 @@ Revoke a grant. Human callers must satisfy `canManageAgent(grant.agentUserId)`; 
 ## Storage
 
 - `chat_policy` — per `(chatId, senderUserId)` directional policy JSON `{ pii: { <category>: mode }, topics?: [...] }`.
+- `chat_permission_request` — per-value decision request, unique by `(chatId, agentUserId, category, valueHash,
+  relationshipGeneration)`. Cross-owner requests record the active positive relationship generation; same-owner legacy
+  requests keep it `null`. Old-generation rows remain audit history and cannot authorize or block a later relationship.
 - `chat_share_grant` — per-value grant, unique on active `(chatId, agentUserId, category, valueHash)` rows where `revokedAt IS NULL`; `agentUserId` records the disclosing side for ownership/revocation, `encryptedValue` stores the approved raw value encrypted at rest only once the tokenized message is durable, and `revokedAt` marks a permanent tombstone.
-- `chat_permission_request` — request deduped on `(chatId, agentUserId, category, valueHash)`; stores masked `preview` + agent `context`, never raw PII. Removing an external contact transitions pending requests in chats between the pair to terminal `denied` decisions, preventing a later relationship generation from approving stale disclosure intent.
+- `chat_permission_request` — request deduped on `(chatId, agentUserId, category, valueHash, relationshipGeneration)` with null generation reserved for same-owner chats; stores masked `preview` + agent `context`, never raw PII. Removing an external contact expires pending requests from that generation. Recontact creates a fresh request id for the new generation, while the expired request remains historical and cannot be approved.
 
 Message signing covers the tokenized content, not the raw approved value. Revocation clears `encryptedValue`, so signatures over historical messages remain valid while the referenced value can no longer be revealed. Re-approval produces a different token because it creates a new grant id. If both sides approved the same normalized value, revoking one side's grant darkens only the tokens minted against that grant id; the counterpart's independently approved disclosure stays revealable.
 

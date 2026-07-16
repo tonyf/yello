@@ -29,7 +29,8 @@ writing Redis. Contact removal prevents new chat-scoped writes and waits for alr
 context-free presence remains
 user-global.
 
-Visibility is authorized in batch: self, shared chat participants, accepted contacts, and owner/admin visibility within the owner account.
+Visibility requires self, owner/admin authority, same-owner scope, or reciprocal contact edges backed by an active
+`contact_relationship`. A preserved external chat does not retain presence visibility after contact removal begins.
 Every SSE snapshot reauthorizes that visibility before emission. Contact removal invalidates affected streams locally and
 through Redis fanout; a stream authorized only by that contact edge emits `presence-revoked` and closes, while a stream
 that still has shared-chat or management authority remains open. Periodic reconciliation is a fallback for missed fanout.
@@ -131,7 +132,9 @@ SSE uses Redis Pub/Sub fan-out with a dedicated subscriber connection per API pr
 
 Each authenticated user may hold at most 10 concurrent SSE connections per API process; additional connections receive `429`. The cap is tracked in process memory, so a deployment with N API instances allows up to N×10 streams per user.
 
-Visibility is authorized when the stream is opened and is not re-checked for the lifetime of the connection; a watcher who loses the relationship (contact removed, membership revoked) keeps receiving events until the stream closes. Keep this in mind before extending stream lifetimes; re-authorizing on the reconciliation tick is the natural extension point.
+Visibility is checked when the stream opens and again before every emitted snapshot. Relationship-removal invalidation
+forces an immediate recheck; if authority is gone, the stream emits `presence-revoked` and closes. The periodic
+reconciliation tick remains the fallback for missed cross-process fanout.
 
 ## Operations
 

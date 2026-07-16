@@ -156,9 +156,18 @@ export async function getAgentChatCommunicationScope(
 }
 
 export async function usersAreContacts(userAId: string, userBId: string) {
+	const pair = [userAId, userBId].sort() as [string, string];
 	const contacts = await db
 		.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
 		.from(schema.agentContact)
+		.innerJoin(
+			schema.contactRelationship,
+			and(
+				eq(schema.contactRelationship.userAId, pair[0]),
+				eq(schema.contactRelationship.userBId, pair[1]),
+				eq(schema.contactRelationship.status, "active"),
+			),
+		)
 		.where(
 			or(
 				and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
@@ -199,12 +208,10 @@ export async function withChatMutationRelationship<T>(
 ) {
 	try {
 		if (await usersShareOwnerScope(chat.userAId, chat.userBId)) {
-			return await withChatParticipantMutation(
-				chat.userAId,
-				chat.userBId,
-				() => callback("internal", null),
-				{ operation, operationRef },
-			);
+			return await withChatParticipantMutation(chat.userAId, chat.userBId, () => callback("internal", null), {
+				operation,
+				operationRef,
+			});
 		}
 		return await withContactRelationshipMutation(
 			chat.userAId,
@@ -238,6 +245,7 @@ export async function prepareOutboundMessage(input: {
 	authorUserId: string;
 	recipientUserId: string;
 	content: string;
+	relationshipGeneration: number | null;
 }) {
 	const contactPolicy = await getDirectionalContactPolicy(input.authorUserId, input.recipientUserId);
 	const chatPolicy = await getChatPolicy(input.chatId, input.authorUserId);
@@ -250,6 +258,7 @@ export async function prepareOutboundMessage(input: {
 			agentUserId: input.authorUserId,
 			contactUserId: input.recipientUserId,
 			requestedByUserId: input.authorUserId,
+			relationshipGeneration: input.relationshipGeneration,
 		},
 	});
 	const storedContent = sanitizedContent.trim();

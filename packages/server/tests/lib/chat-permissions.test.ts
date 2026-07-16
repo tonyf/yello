@@ -146,6 +146,7 @@ const sendContext = {
 	agentUserId: "agent-1",
 	contactUserId: "agent-2",
 	requestedByUserId: "agent-1",
+	relationshipGeneration: null,
 };
 
 beforeEach(() => {

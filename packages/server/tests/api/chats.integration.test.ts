@@ -487,7 +487,7 @@ describe("chats (integration)", () => {
 		expect(stillPrepared?.status).toBe("prepared");
 	});
 
-	it("reconciles an exact S2 record for a prepared intent after contact removal without appending", async () => {
+	it("reconciles an exact S2 record from a stale prepared generation after recontact without appending", async () => {
 		const orgA = await makeOrg(db);
 		const orgB = await makeOrg(db);
 		const ownerA = await makeHuman(db, orgA.id, "owner");
@@ -532,6 +532,27 @@ describe("chats (integration)", () => {
 				removedByUserId: ownerA.user.id,
 			}),
 		).resolves.toMatchObject({ removed: true });
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await db
+			.update(schema.contactRelationship)
+			.set({
+				status: "active",
+				generation: sql`${schema.contactRelationship.generation} + 1`,
+				updatedAt: new Date(),
+			})
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
 
 		failureInjection.appendBefore = 0;
 		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);

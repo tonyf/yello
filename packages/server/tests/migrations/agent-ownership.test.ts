@@ -236,7 +236,7 @@ describe("database migrations", () => {
 			(
 				await pglite.query<{ column_name: string; is_nullable: string }>(
 					`SELECT column_name, is_nullable FROM information_schema.columns
-					 WHERE table_schema = 'public' AND table_name = 'chat_send_intent'
+					 WHERE table_schema = 'public' AND table_name IN ('chat_send_intent', 'chat_permission_request')
 					   AND column_name = 'relationship_generation'`,
 				)
 			).rows,
@@ -273,10 +273,16 @@ describe("database migrations", () => {
 		await insertUser(pglite, "legacy-author", "legacy-author", "agent");
 		await insertUser(pglite, "legacy-recipient", "legacy-recipient", "agent");
 		await insertUser(pglite, "internal-recipient", "internal-recipient", "agent");
+		await insertUser(pglite, "internal-owner", "internal-owner");
 		await pglite.exec(`
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES
+				('ownership-legacy-author', 'legacy-author', 'user', 'internal-owner'),
+				('ownership-internal-recipient', 'internal-recipient', 'user', 'internal-owner');
 			INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id") VALUES
 				('edge-a-b', 'legacy-author', 'legacy-recipient'),
-				('edge-b-a', 'legacy-recipient', 'legacy-author');
+				('edge-b-a', 'legacy-recipient', 'legacy-author'),
+				('edge-a-internal', 'legacy-author', 'internal-recipient'),
+				('edge-internal-a', 'internal-recipient', 'legacy-author');
 			INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES
 				('legacy-contact-chat', 'legacy-author', 'legacy-recipient'),
 				('legacy-internal-chat', 'internal-recipient', 'legacy-author');

@@ -18,7 +18,7 @@ import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
-import { withContactRelationshipExclusive } from "@/lib/contact-relationships";
+import { ContactRelationshipInactiveError, withContactRelationshipExclusive } from "@/lib/contact-relationships";
 import { notifyContactRequestCreated } from "@/lib/notifications";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { rateLimit } from "@/lib/rate-limit";
@@ -569,6 +569,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		} catch (error) {
 			if (error === relationshipRemovalInProgress) {
 				return c.json({ error: "Contact relationship removal is in progress; retry acceptance" }, 409);
+			}
+			if (error instanceof ContactRelationshipInactiveError) {
+				return c.json({ error: "Contact request has already been responded to" }, 400);
 			}
 			throw error;
 		}

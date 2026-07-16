@@ -163,6 +163,34 @@ describe("contacts resource (integration)", () => {
 		expect((await response.json()).data).toEqual([]);
 	});
 
+	it("treats reciprocal edges as contacts only while the relationship row is active", async () => {
+		const { agentA, agentB } = await setupPair();
+		const { assertChatMutationAllowed, usersAreContacts } = await import("@/lib/chats");
+		expect(await usersAreContacts(agentA.user.id, agentB.user.id)).toBe(true);
+
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "removing", updatedAt: new Date() })
+			.where(
+				and(
+					inArray(schema.contactRelationship.userAId, [agentA.user.id, agentB.user.id]),
+					inArray(schema.contactRelationship.userBId, [agentA.user.id, agentB.user.id]),
+				),
+			);
+
+		expect(await usersAreContacts(agentA.user.id, agentB.user.id)).toBe(false);
+		await expect(assertChatMutationAllowed({ userAId: agentA.user.id, userBId: agentB.user.id })).rejects.toThrow(
+			"active bilateral contact relationship",
+		);
+
+		const sameOwnerOrg = await makeOrg(db);
+		const internalA = await makeAgent(db, sameOwnerOrg.id);
+		const internalB = await makeAgent(db, sameOwnerOrg.id);
+		await expect(assertChatMutationAllowed({ userAId: internalA.user.id, userBId: internalB.user.id })).resolves.toBe(
+			"internal",
+		);
+	});
+
 	it("returns retained banned peers explicitly unavailable", async () => {
 		const { agentA, agentB, humanA } = await setupPair();
 		await db.update(schema.user).set({ banned: true }).where(eq(schema.user.id, agentB.user.id));
@@ -237,7 +265,7 @@ describe("contacts resource (integration)", () => {
 			});
 			await vi.waitFor(() => expect(mockAppendChatControlEvent).toHaveBeenCalledTimes(1));
 			expect(removalsFinished).toBe(false);
-			expect(authorizationInvalidations).toEqual([]);
+			expect(authorizationInvalidations.sort()).toEqual([agentA.user.id, agentB.user.id].sort());
 			releaseControlEvent();
 			results = await removals;
 		} finally {
@@ -390,16 +418,22 @@ describe("contacts resource (integration)", () => {
 
 		currentUser = humanA.user;
 		let removalFinished = false;
+		const authorizationInvalidations: string[] = [];
+		const stopListening = (await presenceServicePromise).addPresenceInvalidationListener((event) => {
+			if (event.authorizationChanged) authorizationInvalidations.push(event.userId);
+		});
 		const removal = remove(`/${agentA.user.id}/contacts/${agentB.user.id}`).then((response) => {
 			removalFinished = true;
 			return response;
 		});
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(removalFinished).toBe(false);
+		expect(authorizationInvalidations.sort()).toEqual([agentA.user.id, agentB.user.id].sort());
 
 		releaseMutation();
 		await mutation;
 		expect((await removal).status).toBe(200);
+		stopListening();
 		const callback = vi.fn(async () => undefined);
 		await expect(
 			withContactRelationshipMutation(agentA.user.id, agentB.user.id, callback, {

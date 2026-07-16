@@ -33,9 +33,9 @@ The response is `{ data, page: { cursor, hasMore } }`. `page.cursor` is null on 
 Removal is idempotent. It blocks new generation-bound mutation reservations, waits for current reservations, then in one
 transaction deletes both directional contact edges and transitions
 the current accepted request to `removed` with `removedAt` and `removedByUserId`, and revokes/darkens every active
-`chat_share_grant` in chats between the pair. Pending `chat_permission_request` rows for those chats become terminal
-`denied` decisions by the remover; a later relationship generation cannot approve a disclosure request created under the
-removed relationship. It preserves chat history and all contact-request audit history. A later request and acceptance
+`chat_share_grant` in chats between the pair. Pending `chat_permission_request` rows from the removed relationship generation
+become expired; a later relationship generation cannot approve those old requests, but it can create and decide a fresh
+request for the same value. It preserves chat history and all contact-request audit history. A later request and acceptance
 create a fresh relationship.
 
 Response: `{ "removed": true, "revokedGrantCount": 2 }`; a repeat returns `{ "removed": false,

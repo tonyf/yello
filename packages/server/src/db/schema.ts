@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, index, integer, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { agent, agentHost, organization, team, user } from "./auth-schema";
 
 export {
@@ -438,6 +438,9 @@ export const chatPermissionRequest = pgTable(
 		preview: text("preview").notNull(),
 		context: text("context"),
 		status: text("status").default("pending").notNull(),
+		// Null identifies same-owner/internal chats. External requests are bound to
+		// the active contact relationship generation that created them.
+		relationshipGeneration: integer("relationship_generation"),
 		requestedByUserId: text("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		decidedByUserId: text("decided_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -445,11 +448,12 @@ export const chatPermissionRequest = pgTable(
 		expiresAt: timestamp("expires_at"),
 	},
 	(table) => [
-		uniqueIndex("chatPermissionRequest_chat_agent_category_value_uidx").on(
-			table.chatId,
-			table.agentUserId,
-			table.category,
-			table.valueHash,
+		unique("chatPermissionRequest_chat_agent_category_value_generation_uidx")
+			.on(table.chatId, table.agentUserId, table.category, table.valueHash, table.relationshipGeneration)
+			.nullsNotDistinct(),
+		check(
+			"chatPermissionRequest_relationship_generation_check",
+			sql`${table.relationshipGeneration} is null or ${table.relationshipGeneration} > 0`,
 		),
 		index("chatPermissionRequest_chatId_idx").on(table.chatId),
 		index("chatPermissionRequest_agentUserId_idx").on(table.agentUserId),

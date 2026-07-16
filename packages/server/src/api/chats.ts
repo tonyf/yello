@@ -388,6 +388,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 										authorUserId: senderUserId,
 										recipientUserId,
 										content: trimmedContent,
+										relationshipGeneration,
 									});
 									const contentSha256 = await sha256Base64Url(storedContent);
 									const signature = await signChatMessage({

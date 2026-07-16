@@ -92,6 +92,7 @@ vi.mock("@/db/schema", () => {
 			"category",
 			"valueHash",
 			"status",
+			"relationshipGeneration",
 			"preview",
 			"context",
 		]),
@@ -127,10 +128,14 @@ const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 let relationshipMutationActive = false;
 vi.mock("@/lib/chats", () => ({
 	assertChatMutationAllowed: (...a: unknown[]) => mockAssertChatMutationAllowed(...a),
-	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) => {
+	withChatMutationRelationship: async (
+		chat: unknown,
+		callback: (scope: "internal" | "contacts", relationshipGeneration: number | null) => unknown,
+	) => {
 		relationshipMutationActive = true;
 		try {
-			return await callback(await mockAssertChatMutationAllowed(chat));
+			const scope = await mockAssertChatMutationAllowed(chat);
+			return await callback(scope, scope === "internal" ? null : 1);
 		} finally {
 			relationshipMutationActive = false;
 		}
@@ -341,6 +346,7 @@ describe("approve / deny", () => {
 		category: "email",
 		valueHash: "hash-1",
 		status: "pending",
+		relationshipGeneration: 1,
 	};
 
 	test("approve creates a grant and flips the request to approved", async () => {

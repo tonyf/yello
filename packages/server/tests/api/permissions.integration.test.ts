@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { hashShareValueForCategory } from "@/lib/chat-permissions";
 import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 const testDbPromise = vi.hoisted(async () => {
@@ -236,8 +237,25 @@ describe("permission decision serialization", () => {
 		});
 		const externalChatId = `removed-permission-chat-${crypto.randomUUID()}`;
 		await db.insert(schema.chat).values({ id: externalChatId, userAId: agentA.user.id, userBId: agentB.user.id });
-		const approveRequest = await makePermissionRequest(externalChatId, agentA.user.id, agentB.user.id, "approve");
-		const denyRequest = await makePermissionRequest(externalChatId, agentA.user.id, agentB.user.id, "deny");
+		const approveValue = "fresh-generation@example.test";
+		currentUser = agentA.user;
+		const approveCreated = await permissionsRouter.request(`/chats/${externalChatId}/permissions/requests`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ category: "email", value: approveValue }),
+		});
+		const denyCreated = await permissionsRouter.request(`/chats/${externalChatId}/permissions/requests`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ category: "phone", value: "555-111-2222" }),
+		});
+		expect(approveCreated.status).toBe(201);
+		expect(denyCreated.status).toBe(201);
+		const approveRequest = {
+			id: ((await approveCreated.json()) as { id: string }).id,
+			valueHash: await hashShareValueForCategory("email", approveValue),
+		};
+		const denyRequest = { id: ((await denyCreated.json()) as { id: string }).id };
 		const grantId = `removed-grant-${crypto.randomUUID()}`;
 		await db.insert(schema.chatShareGrant).values({
 			id: grantId,
@@ -265,8 +283,8 @@ describe("permission decision serialization", () => {
 			.where(inArray(schema.chatPermissionRequest.id, [approveRequest.id, denyRequest.id]));
 		expect(terminalRequests).toEqual(
 			expect.arrayContaining([
-				{ id: approveRequest.id, status: "denied" },
-				{ id: denyRequest.id, status: "denied" },
+				{ id: approveRequest.id, status: "expired" },
+				{ id: denyRequest.id, status: "expired" },
 			]),
 		);
 		expect(await db.select().from(schema.chatPolicy).where(eq(schema.chatPolicy.chatId, externalChatId))).toEqual([]);
@@ -329,6 +347,33 @@ describe("permission decision serialization", () => {
 		);
 		expect(freshPermissions.status).toBe(200);
 		expect(await freshPermissions.json()).toMatchObject({ policy: null, modes: { email: "redact" } });
+
+		currentUser = agentA.user;
+		const freshCreated = await permissionsRouter.request(`/chats/${externalChatId}/permissions/requests`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ category: "email", value: approveValue }),
+		});
+		expect(freshCreated.status).toBe(201);
+		const freshRequest = (await freshCreated.json()) as { id: string; status: string };
+		expect(freshRequest).toMatchObject({ status: "pending" });
+		expect(freshRequest.id).not.toBe(approveRequest.id);
+		const generationRows = await db
+			.select({
+				id: schema.chatPermissionRequest.id,
+				generation: schema.chatPermissionRequest.relationshipGeneration,
+			})
+			.from(schema.chatPermissionRequest)
+			.where(inArray(schema.chatPermissionRequest.id, [approveRequest.id, freshRequest.id]));
+		expect(generationRows).toEqual(
+			expect.arrayContaining([
+				{ id: approveRequest.id, generation: 1 },
+				{ id: freshRequest.id, generation: 2 },
+			]),
+		);
+
+		currentUser = ownerA.user;
+		expect((await decideExternal(freshRequest.id, "approve")).status).toBe(200);
 		expect(
 			await db
 				.select({ id: schema.chatShareGrant.id })
@@ -340,26 +385,9 @@ describe("permission decision serialization", () => {
 						isNull(schema.chatShareGrant.revokedAt),
 					),
 				),
-		).toEqual([]);
+		).toHaveLength(1);
 	});
 });
-
-async function makePermissionRequest(chat: string, agent: string, contact: string, suffix: string) {
-	const id = `removed-request-${suffix}-${crypto.randomUUID()}`;
-	const valueHash = crypto.randomUUID();
-	await db.insert(schema.chatPermissionRequest).values({
-		id,
-		chatId: chat,
-		agentUserId: agent,
-		contactUserId: contact,
-		category: "email",
-		valueHash,
-		preview: "a***@example.test",
-		status: "pending",
-		requestedByUserId: agent,
-	});
-	return { id, valueHash };
-}
 
 async function decideExternal(requestId: string, decision: "approve" | "deny") {
 	return permissionsRouter.request(`/permissions/requests/${requestId}/${decision}`, { method: "POST" });

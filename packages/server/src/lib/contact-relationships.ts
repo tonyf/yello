@@ -654,15 +654,25 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 				.where(eq(schema.contactRelationship.id, state.id));
 			return { relationshipId: state.id, generation: state.generation, skip: true } as const;
 		}
-		if (state.status !== "removing") {
+		const presenceInvalidationNeeded = state.status !== "removing";
+		if (presenceInvalidationNeeded) {
 			await tx
 				.update(schema.contactRelationship)
 				.set({ status: "removing", updatedAt: new Date() })
 				.where(eq(schema.contactRelationship.id, state.id));
 		}
-		return { relationshipId: state.id, generation: state.generation, skip: false } as const;
+		return {
+			relationshipId: state.id,
+			generation: state.generation,
+			skip: false,
+			presenceInvalidationNeeded,
+		} as const;
 	});
 	if (prepared.skip) return { removed: false, revokedGrantCount: 0 };
+	// Presence reads do not participate in mutation reservations. Invalidate as
+	// soon as the authoritative relationship leaves active so new reads fail and
+	// existing SSE subscriptions reauthorize before the potentially long drain.
+	if (prepared.presenceInvalidationNeeded) await invalidatePresenceAuthorization(pair);
 	await waitForRelationshipMutations(prepared.relationshipId);
 
 	try {
@@ -786,13 +796,15 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 					await tx
 						.update(schema.chatPermissionRequest)
 						.set({
-							status: "denied",
+							status: "expired",
 							decidedByUserId: input.removedByUserId,
 							decidedAt: now,
+							expiresAt: now,
 						})
 						.where(
 							and(
 								eq(schema.chatPermissionRequest.status, "pending"),
+								eq(schema.chatPermissionRequest.relationshipGeneration, state.generation),
 								inArray(schema.chatPermissionRequest.chatId, chatsBetweenPair),
 							),
 						);
@@ -823,7 +835,6 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 					),
 				);
 			}
-			await invalidatePresenceAuthorization(pair);
 		}
 		return { removed: result.removed, revokedGrantCount: result.revokedGrantCount };
 	} catch (error) {

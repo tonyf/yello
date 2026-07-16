@@ -1,12 +1,10 @@
-import { and, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 import { listManagedAgentUserIds } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import {
+	assertChatMutationAllowed,
 	ContactRelationshipRequiredError,
 	canAccessChat,
 	capabilityError,
@@ -283,6 +281,14 @@ async function authorizePresenceRequest(
 		if (!(await canAccessChat(caller, chat, { agentSession }))) {
 			return { ok: false, status: 403, error: "You do not have permission to view this chat" };
 		}
+		try {
+			await assertChatMutationAllowed(chat);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) {
+				return { ok: false, status: 403, error: "You do not have permission to view presence for this chat" };
+			}
+			throw error;
+		}
 	}
 
 	if (
@@ -331,47 +337,16 @@ async function getVisiblePresenceUserIds(input: {
 	const withoutAdminVisibility = candidates.filter((userId) => !visible.has(userId));
 	if (withoutAdminVisibility.length === 0) return visible;
 
-	const sharedChats = await db
-		.select({
-			userAId: schema.chat.userAId,
-			userBId: schema.chat.userBId,
-		})
-		.from(schema.chat)
-		.where(
-			or(
-				and(eq(schema.chat.userAId, input.callerId), inArray(schema.chat.userBId, withoutAdminVisibility)),
-				and(eq(schema.chat.userBId, input.callerId), inArray(schema.chat.userAId, withoutAdminVisibility)),
-			),
-		);
-	for (const shared of sharedChats) {
-		if (shared.userAId === input.callerId) visible.add(shared.userBId);
-		if (shared.userBId === input.callerId) visible.add(shared.userAId);
-	}
-	const withoutSharedChat = withoutAdminVisibility.filter((userId) => !visible.has(userId));
-	if (withoutSharedChat.length === 0) return visible;
-
-	const contacts = await db
-		.select({
-			agentUserId: schema.agentContact.agentUserId,
-			contactUserId: schema.agentContact.contactUserId,
-		})
-		.from(schema.agentContact)
-		.where(
-			or(
-				and(
-					eq(schema.agentContact.agentUserId, input.callerId),
-					inArray(schema.agentContact.contactUserId, withoutSharedChat),
-				),
-				and(
-					eq(schema.agentContact.contactUserId, input.callerId),
-					inArray(schema.agentContact.agentUserId, withoutSharedChat),
-				),
-			),
-		);
-	for (const contact of contacts) {
-		if (contact.agentUserId === input.callerId) visible.add(contact.contactUserId);
-		if (contact.contactUserId === input.callerId) visible.add(contact.agentUserId);
-	}
+	await Promise.all(
+		withoutAdminVisibility.map(async (userId) => {
+			try {
+				await assertChatMutationAllowed({ userAId: input.callerId, userBId: userId });
+				visible.add(userId);
+			} catch (error) {
+				if (!(error instanceof ContactRelationshipRequiredError)) throw error;
+			}
+		}),
+	);
 
 	return visible;
 }

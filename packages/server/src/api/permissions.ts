@@ -304,7 +304,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			try {
 				return await withChatMutationRelationship(
 					chat,
-					async () => {
+					async (_scope, relationshipGeneration) => {
 						// Update an existing request's context (e.g. one auto-created by a blocked send).
 						// Adding context never changes the decision, so the existing status is the resulting status.
 						if (body.requestId) {
@@ -314,11 +314,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									chatId: schema.chatPermissionRequest.chatId,
 									agentUserId: schema.chatPermissionRequest.agentUserId,
 									status: schema.chatPermissionRequest.status,
+									relationshipGeneration: schema.chatPermissionRequest.relationshipGeneration,
 								})
 								.from(schema.chatPermissionRequest)
 								.where(eq(schema.chatPermissionRequest.id, body.requestId))
 								.limit(1);
-							if (!existing || existing.agentUserId !== caller.id || existing.chatId !== chatId) {
+							if (
+								!existing ||
+								existing.agentUserId !== caller.id ||
+								existing.chatId !== chatId ||
+								existing.relationshipGeneration !== relationshipGeneration
+							) {
 								return c.json({ error: "Permission request not found" }, 404);
 							}
 							await db
@@ -358,6 +364,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								preview,
 								context: body.context ?? null,
 								status: "pending",
+								relationshipGeneration,
 								requestedByUserId: caller.id,
 								expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
 							})
@@ -367,6 +374,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 									schema.chatPermissionRequest.agentUserId,
 									schema.chatPermissionRequest.category,
 									schema.chatPermissionRequest.valueHash,
+									schema.chatPermissionRequest.relationshipGeneration,
 								],
 								// Refresh the agent-supplied context/preview only; never silently reopen a denied request.
 								set: { context: body.context ?? null, preview, requestedByUserId: caller.id },
@@ -417,7 +425,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		try {
 			return await withChatMutationRelationship(
 				chat,
-				async () => {
+				async (_scope, relationshipGeneration) => {
+					if (request.relationshipGeneration !== relationshipGeneration) {
+						return c.json({ error: "Permission request is not pending" }, 400);
+					}
 					let effectiveGrantId: string;
 					try {
 						effectiveGrantId = await db.transaction(async (tx) => {
@@ -512,7 +523,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		try {
 			return await withChatMutationRelationship(
 				chat,
-				async () => {
+				async (_scope, relationshipGeneration) => {
+					if (request.relationshipGeneration !== relationshipGeneration) {
+						return c.json({ error: "Permission request is not pending" }, 400);
+					}
 					const transitioned = await db.transaction(async (tx) => {
 						const [row] = await tx
 							.update(schema.chatPermissionRequest)

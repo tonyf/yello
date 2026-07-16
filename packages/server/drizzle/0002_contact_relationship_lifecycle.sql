@@ -45,6 +45,8 @@ ALTER TABLE "contact_request" ADD COLUMN IF NOT EXISTS "removed_by_user_id" text
 --> statement-breakpoint
 ALTER TABLE IF EXISTS "chat_send_intent" ADD COLUMN IF NOT EXISTS "relationship_generation" integer;
 --> statement-breakpoint
+ALTER TABLE IF EXISTS "chat_permission_request" ADD COLUMN IF NOT EXISTS "relationship_generation" integer;
+--> statement-breakpoint
 DO $$
 BEGIN
 	IF NOT EXISTS (
@@ -76,6 +78,32 @@ BEGIN
 			AND conrelid = to_regclass('public.chat_send_intent')
 	) THEN
 		ALTER TABLE "chat_send_intent" ADD CONSTRAINT "chatSendIntent_relationship_generation_check"
+			CHECK ("relationship_generation" is null or "relationship_generation" > 0);
+	END IF;
+END $$;
+--> statement-breakpoint
+DROP INDEX IF EXISTS "chatPermissionRequest_chat_agent_category_value_uidx";
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF to_regclass('public.chat_permission_request') IS NOT NULL AND NOT EXISTS (
+		SELECT 1
+		FROM pg_constraint
+		WHERE conname = 'chatPermissionRequest_chat_agent_category_value_generation_uidx'
+			AND conrelid = to_regclass('public.chat_permission_request')
+	) THEN
+		ALTER TABLE "chat_permission_request"
+			ADD CONSTRAINT "chatPermissionRequest_chat_agent_category_value_generation_uidx"
+			UNIQUE NULLS NOT DISTINCT ("chat_id", "agent_user_id", "category", "value_hash", "relationship_generation");
+	END IF;
+	IF to_regclass('public.chat_permission_request') IS NOT NULL AND NOT EXISTS (
+		SELECT 1
+		FROM pg_constraint
+		WHERE conname = 'chatPermissionRequest_relationship_generation_check'
+			AND conrelid = to_regclass('public.chat_permission_request')
+	) THEN
+		ALTER TABLE "chat_permission_request"
+			ADD CONSTRAINT "chatPermissionRequest_relationship_generation_check"
 			CHECK ("relationship_generation" is null or "relationship_generation" > 0);
 	END IF;
 END $$;
@@ -140,9 +168,43 @@ BEGIN
 			ON relationship."user_a_id" = least(chat."user_a_id", chat."user_b_id")
 			AND relationship."user_b_id" = greatest(chat."user_a_id", chat."user_b_id")
 			AND relationship."status" = 'active'
+		LEFT JOIN "agent_ownership" owner_a ON owner_a."agent_user_id" = chat."user_a_id"
+		LEFT JOIN "agent_ownership" owner_b ON owner_b."agent_user_id" = chat."user_b_id"
 		WHERE intent."chat_id" = chat."id"
 			AND intent."status" = 'prepared'
-			AND intent."relationship_generation" IS NULL;
+			AND intent."relationship_generation" IS NULL
+			AND NOT coalesce(
+				(owner_a."owner_type" = 'user' AND owner_b."owner_type" = 'user'
+					AND owner_a."owner_user_id" = owner_b."owner_user_id")
+				OR (owner_a."owner_type" = 'organization' AND owner_b."owner_type" = 'organization'
+					AND owner_a."owner_org_id" = owner_b."owner_org_id"),
+				false
+			);
+	END IF;
+END $$;
+--> statement-breakpoint
+DO $$
+BEGIN
+	IF to_regclass('public.chat_permission_request') IS NOT NULL
+		AND to_regclass('public.chat') IS NOT NULL THEN
+		UPDATE "chat_permission_request" permission_request
+		SET "relationship_generation" = relationship."generation"
+		FROM "chat" chat
+		INNER JOIN "contact_relationship" relationship
+			ON relationship."user_a_id" = least(chat."user_a_id", chat."user_b_id")
+			AND relationship."user_b_id" = greatest(chat."user_a_id", chat."user_b_id")
+			AND relationship."status" = 'active'
+		LEFT JOIN "agent_ownership" owner_a ON owner_a."agent_user_id" = chat."user_a_id"
+		LEFT JOIN "agent_ownership" owner_b ON owner_b."agent_user_id" = chat."user_b_id"
+		WHERE permission_request."chat_id" = chat."id"
+			AND permission_request."relationship_generation" IS NULL
+			AND NOT coalesce(
+				(owner_a."owner_type" = 'user' AND owner_b."owner_type" = 'user'
+					AND owner_a."owner_user_id" = owner_b."owner_user_id")
+				OR (owner_a."owner_type" = 'organization' AND owner_b."owner_type" = 'organization'
+					AND owner_a."owner_org_id" = owner_b."owner_org_id"),
+				false
+			);
 	END IF;
 END $$;
 --> statement-breakpoint

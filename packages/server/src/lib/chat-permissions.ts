@@ -191,6 +191,7 @@ export type SendContext = {
 	agentUserId: string;
 	contactUserId: string;
 	requestedByUserId: string;
+	relationshipGeneration: number | null;
 };
 
 type AskSpan = {
@@ -415,6 +416,12 @@ export async function resolvePiiShareDecision(input: {
 							eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
 							eq(schema.chatPermissionRequest.agentUserId, input.sendContext.agentUserId),
 							inArray(schema.chatPermissionRequest.valueHash, requestHashes),
+							input.sendContext.relationshipGeneration === null
+								? isNull(schema.chatPermissionRequest.relationshipGeneration)
+								: eq(
+										schema.chatPermissionRequest.relationshipGeneration,
+										input.sendContext.relationshipGeneration,
+									),
 						),
 					)
 			: [];
@@ -508,6 +515,7 @@ export async function resolvePiiShareDecision(input: {
 					preview: span.preview,
 					context: null,
 					status: "pending",
+					relationshipGeneration: input.sendContext.relationshipGeneration,
 					requestedByUserId: input.sendContext.requestedByUserId,
 					expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
 				})
@@ -531,6 +539,12 @@ export async function resolvePiiShareDecision(input: {
 							eq(schema.chatPermissionRequest.agentUserId, input.sendContext.agentUserId),
 							eq(schema.chatPermissionRequest.category, span.category),
 							eq(schema.chatPermissionRequest.valueHash, span.valueHash),
+							input.sendContext.relationshipGeneration === null
+								? isNull(schema.chatPermissionRequest.relationshipGeneration)
+								: eq(
+										schema.chatPermissionRequest.relationshipGeneration,
+										input.sendContext.relationshipGeneration,
+									),
 						),
 					)
 					.limit(1);

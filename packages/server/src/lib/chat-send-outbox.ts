@@ -54,6 +54,15 @@ export async function sendRecoverableChatMessage(input: {
 	let intent = await findIntent(input);
 	if (intent) {
 		assertSameContent(intent, input.originalContentHash);
+		if (intent.status === "prepared" && intent.relationshipGeneration !== input.relationshipGeneration) {
+			// A stale prepared intent must never append under the current relationship.
+			// It may, however, describe the exact record that S2 already accepted before
+			// the prior generation ended. Reconcile only that read-only fact so its
+			// durable webhook/reveal side effects can finish.
+			const reconciled = await reconcilePreparedIntentWithoutAppend(intent);
+			if (!reconciled) throw new ChatSendRelationshipGenerationError();
+			intent = reconciled;
+		}
 		assertPreparedRelationshipGeneration(intent, input.relationshipGeneration);
 	}
 

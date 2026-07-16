@@ -409,11 +409,14 @@ CREATE TABLE "chat_permission_request" (
 	"preview" text NOT NULL,
 	"context" text,
 	"status" text DEFAULT 'pending' NOT NULL,
+	"relationship_generation" integer,
 	"requested_by_user_id" text,
 	"decided_by_user_id" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"decided_at" timestamp,
-	"expires_at" timestamp
+	"expires_at" timestamp,
+	CONSTRAINT "chatPermissionRequest_chat_agent_category_value_generation_uidx" UNIQUE NULLS NOT DISTINCT("chat_id","agent_user_id","category","value_hash","relationship_generation"),
+	CONSTRAINT "chatPermissionRequest_relationship_generation_check" CHECK ("chat_permission_request"."relationship_generation" is null or "chat_permission_request"."relationship_generation" > 0)
 );
 --> statement-breakpoint
 CREATE TABLE "chat_policy" (
@@ -628,7 +631,6 @@ CREATE UNIQUE INDEX "chatSendIntent_chat_author_client_uidx" ON "chat_send_inten
 CREATE INDEX "chatSendIntent_status_idx" ON "chat_send_intent" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_chat_author_idx" ON "chat_message_rejection" USING btree ("chat_id","author_user_id");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_expiresAt_idx" ON "chat_message_rejection" USING btree ("expires_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "chatPermissionRequest_chat_agent_category_value_uidx" ON "chat_permission_request" USING btree ("chat_id","agent_user_id","category","value_hash");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_chatId_idx" ON "chat_permission_request" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_agentUserId_idx" ON "chat_permission_request" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_status_idx" ON "chat_permission_request" USING btree ("status");--> statement-breakpoint

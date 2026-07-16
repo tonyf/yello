@@ -24,6 +24,7 @@ const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
 const mockResolveAgentOwnerDirectory = vi.hoisted(() => vi.fn());
 const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
+const relationshipExclusiveState = vi.hoisted(() => ({ inactive: false }));
 
 function pushDbResult(...results: DbResult[]) {
 	dbResults.push(...results);
@@ -156,6 +157,7 @@ vi.mock("@/db/schema", () => {
 			"respondedAt",
 		]),
 		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
+		contactRelationship: makeTable("contactRelationship", ["id", "generation", "status", "updatedAt"]),
 		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
 		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
 		organization: makeTable("organization", ["id", "name", "slug"]),
@@ -171,6 +173,28 @@ vi.mock("drizzle-orm", () => ({
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
 }));
+
+vi.mock("@/lib/contact-relationships", () => {
+	class ContactRelationshipInactiveError extends Error {}
+	return {
+		ContactRelationshipInactiveError,
+		withContactRelationshipExclusive: async (
+			_tx: unknown,
+			userAId: string,
+			userBId: string,
+			callback: (input: {
+				pair: [string, string];
+				state: { id: string; generation: number; status: string };
+			}) => unknown,
+		) => {
+			if (relationshipExclusiveState.inactive) throw new ContactRelationshipInactiveError();
+			return callback({
+				pair: [userAId, userBId].sort() as [string, string],
+				state: { id: "relationship-1", generation: 0, status: "removed" },
+			});
+		},
+	};
+});
 
 const { default: contactRequestsRouter } = await import("@/api/contact-requests");
 const { DEFAULT_PII_MODES } = await import("@/lib/contact-policy");
@@ -202,6 +226,7 @@ beforeEach(() => {
 	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
 	currentAgentSession = { agent: { id: "runtime-agent-1", capabilityGrants: [] } };
 	mockCanManageAgent.mockResolvedValue(true);
+	relationshipExclusiveState.inactive = false;
 	mockCanAgentDiscoverAgent.mockResolvedValue(true);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
 	mockResolveAgentIdentifier.mockImplementation(async (input: { userId?: string; handle?: string }) => ({
@@ -616,6 +641,25 @@ describe("contact request lifecycle", () => {
 				);
 			}),
 		).toBe(true);
+	});
+
+	test("normalizes participant deletion between request read and relationship locking", async () => {
+		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
+		relationshipExclusiveState.inactive = true;
+		pushDbResult([
+			{
+				id: "request-deleted-race",
+				sourceAgentUserId: "agent-1",
+				targetAgentUserId: "agent-2",
+				status: "pending",
+				permissions: null,
+			},
+		]);
+
+		const res = await jsonPost("/request-deleted-race/accept", {});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "Contact request has already been responded to" });
 	});
 
 	test("recipient admins cannot discover requests still awaiting source approval", async () => {

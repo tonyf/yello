@@ -92,6 +92,7 @@ vi.mock("@/db/schema", () => {
 			"category",
 			"valueHash",
 			"status",
+			"relationshipGeneration",
 			"preview",
 			"context",
 		]),
@@ -122,7 +123,23 @@ vi.mock("@/lib/agent-ownership", () => ({
 const chatRow = { id: "chat-1", userAId: "agent-1", userBId: "agent-2" };
 const mockGetChatDetail = vi.fn(async () => chatRow as typeof chatRow | null);
 const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const);
+class MockContactRelationshipRequiredError extends Error {}
+const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
+let relationshipMutationActive = false;
 vi.mock("@/lib/chats", () => ({
+	assertChatMutationAllowed: (...a: unknown[]) => mockAssertChatMutationAllowed(...a),
+	withChatMutationRelationship: async (
+		chat: unknown,
+		callback: (scope: "internal" | "contacts", relationshipGeneration: number | null) => unknown,
+	) => {
+		relationshipMutationActive = true;
+		try {
+			const scope = await mockAssertChatMutationAllowed(chat);
+			return await callback(scope, scope === "internal" ? null : 1);
+		} finally {
+			relationshipMutationActive = false;
+		}
+	},
 	canAccessChat: async (
 		caller: { id: string; role?: string | null },
 		chat: { userAId: string; userBId: string },
@@ -135,6 +152,7 @@ vi.mock("@/lib/chats", () => ({
 	getChatDetail: (...a: unknown[]) => mockGetChatDetail(...(a as [])),
 	getAgentChatCommunicationScope: (...a: unknown[]) => mockGetAgentChatCommunicationScope(...(a as [])),
 	getDirectionalContactPolicy: vi.fn(async () => null),
+	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
 		chat.userAId === userId || chat.userBId === userId,
 }));
@@ -178,9 +196,19 @@ beforeEach(() => {
 	mockCanManageAgent.mockResolvedValue(true);
 	mockGetChatDetail.mockResolvedValue(chatRow);
 	mockGetAgentChatCommunicationScope.mockResolvedValue("contacts");
+	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
+	relationshipMutationActive = false;
 });
 
 describe("PUT /chats/:chatId/policy", () => {
+	test("rejects policy mutation after contact removal without side effects", async () => {
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
+		const res = await req("PUT", "/chats/chat-1/policy", { senderUserId: "agent-1", pii: { email: "ask" } });
+		expect(res.status).toBe(403);
+		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
+		expect(mockAppendChatControlEvent).not.toHaveBeenCalled();
+	});
+
 	test("the sender's owner can set per-category modes", async () => {
 		// insert (upsert) await, then getChatPolicy select
 		pushDbResult([], [{ policy: '{"version":1,"pii":{"email":"ask"}}' }]);
@@ -318,6 +346,7 @@ describe("approve / deny", () => {
 		category: "email",
 		valueHash: "hash-1",
 		status: "pending",
+		relationshipGeneration: 1,
 	};
 
 	test("approve creates a grant and flips the request to approved", async () => {
@@ -332,7 +361,7 @@ describe("approve / deny", () => {
 		expect(dbOps.some((op) => op.method === "onConflictDoUpdate")).toBe(false);
 		expect(dbOps.some((op) => op.method === "onConflictDoNothing")).toBe(true);
 		expect(dbOps.find((op) => op.method === "set")?.args[0]).not.toHaveProperty("revokedAt");
-		// The emit is fire-and-forget (chat lookup then append), so it may land after the response.
+		// The emit is awaited before the relationship reservation and response settle.
 		await vi.waitFor(() =>
 			expect(mockAppendChatControlEvent).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -436,6 +465,36 @@ describe("approve / deny", () => {
 				expect.objectContaining({ event: "permission.request.decided", senderUserId: "agent-1", refId: "req-1" }),
 			),
 		);
+	});
+
+	test("deny awaits the control event while the relationship reservation is active", async () => {
+		let releaseEvent!: () => void;
+		const eventBlocked = new Promise<void>((resolve) => {
+			releaseEvent = resolve;
+		});
+		let eventStarted!: () => void;
+		const eventCalled = new Promise<void>((resolve) => {
+			eventStarted = resolve;
+		});
+		mockAppendChatControlEvent.mockImplementationOnce(async () => {
+			expect(relationshipMutationActive).toBe(true);
+			eventStarted();
+			await eventBlocked;
+		});
+		pushDbResult([pendingRequest], [{ id: "req-1" }]);
+		let responseSettled = false;
+		const responsePromise = req("POST", "/permissions/requests/req-1/deny").then((response) => {
+			responseSettled = true;
+			return response;
+		});
+
+		await eventCalled;
+		await Promise.resolve();
+		expect(responseSettled).toBe(false);
+		expect(relationshipMutationActive).toBe(true);
+		releaseEvent();
+		expect((await responsePromise).status).toBe(200);
+		expect(relationshipMutationActive).toBe(false);
 	});
 
 	test("agent runtimes cannot deny sharing requests", async () => {

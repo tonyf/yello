@@ -363,6 +363,7 @@ describe("authorization boundary matrix", () => {
 			403,
 		);
 		await makeContactEdge(db, { agentUserId: externalSource.user.id, contactUserId: externalPeer.user.id });
+		await makeContactEdge(db, { agentUserId: externalPeer.user.id, contactUserId: externalSource.user.id });
 		// Managing only the peer never authorizes the acting agent.
 		await expectRejectedWithoutInsert(
 			{ user: crossOrgManager.user },

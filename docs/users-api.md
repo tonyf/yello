@@ -136,6 +136,11 @@ Return Better Auth agent runtime rows and capability grants for the agent. Only 
 
 Delete an agent user by agent user id. Humans need `canManageAgent`; agent runtimes cannot delete. The same transaction queues durable search deletion and owner-scope billing reconciliation.
 
+Deletion first drains currently reserved contact and same-owner chat mutations. Its final transaction locks the agent and
+all relationship rows, rechecks that no reservation raced the drain, and deletes only behind those locks. New reservations
+therefore cannot cross the deletion fence, while a process interruption rolls the transaction back without stranding
+relationships in `removing`.
+
 Deleting an agent also deletes its runtime links. A linked Agent Auth agent, capability grants, and approval requests are
 deleted when no other Yello agent references that Agent Auth agent; an Agent Auth host is deleted only when no remaining
 Agent Auth agent uses it. Cleanup locks candidate runtime links, Agent Auth agents, and then candidate hosts, each in

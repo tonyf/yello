@@ -122,6 +122,11 @@ accepts a byte-identical canonical record as the recovered append. A different r
 that position, so the server compare-and-set advances the durable expected sequence and retries conditionally; it never
 blindly appends after ambiguity. Webhook enqueue and completion are then replayed idempotently.
 
+Cross-owner prepared intents also store the contact relationship generation. A stale prepared key cannot resume after
+recontact; callers receive `409` and must use a new key so current policy is applied. After removal, recovery never writes
+to S2: an appended intent may finish from durable metadata, while a prepared intent is promoted only when a read-only
+lookup finds its byte-identical record at the reserved sequence. Otherwise the request remains blocked.
+
 ## Rate limits
 
 Fixed-window per user (falls back to client IP), Redis-backed, per-instance memory without
@@ -248,6 +253,53 @@ dashboard — not controlled by this repo). Restore drill: provision a scratch P
 backup, point a staging deployment's `DATABASE_URL` at it, confirm `/api/ready` and a dashboard
 login. Chat message *content* lives in S2 streams, not Postgres — Postgres restore recovers
 metadata/contacts/grants; S2 retains stream data independently.
+Contact removal preserves those S2 streams and Postgres chat metadata. It transactionally removes both contact edges,
+marks the accepted request `removed`, and nulls/revokes active grant values; all later cross-owner mutation paths fail
+closed until a fresh request is accepted.
+
+Cross-owner mutations hold durable generation reservations while their DB, S2, webhook, or Redis side effects run.
+Removal blocks new reservations and waits for existing ones. Reservations never expire automatically. A suspended process
+remains fenced, and a crashed process can leave removal blocked indefinitely. Operators may clear a reservation only after
+proving its recorded server instance and process cannot resume and reconciling the named external operation. Clearing a
+reservation authorizes removal to return; a later external effect would violate the contact-removal invariant.
+Reservation rows intentionally survive deletion of their participant-bound relationship row, so a concurrent agent
+deletion cannot make a waiting removal return before the reserved callback finishes.
+
+### Recovering a blocked contact removal
+
+Inspect reservations with their relationship and process identity:
+
+```sql
+SELECT m.id, m.operation, m.operation_ref, m.generation, m.created_at,
+       m.server_instance_id, m.process_id, m.process_boot_id, m.process_started_at,
+       r.user_a_id, r.user_b_id, r.status
+FROM contact_relationship_mutation AS m
+LEFT JOIN contact_relationship AS r ON r.id = m.relationship_id
+WHERE r.status = 'removing' OR r.id IS NULL
+ORDER BY m.created_at;
+```
+
+There is deliberately no automatic cleanup command. Before clearing a row, drain and isolate `server_instance_id`, prove
+that the exact `process_boot_id`/`process_id`/`process_started_at` identity is terminated and cannot be resumed or restarted
+from a checkpoint, then reconcile `operation` and `operation_ref` against its durable store (chat send/outbox and S2,
+webhook delivery, presence session, permission request, policy, or grant). If non-resumability or reconciliation is
+uncertain, leave the row in place and keep removal blocked.
+
+Only after those preconditions are satisfied, clear the specific reservation in an explicit transaction:
+
+```sql
+BEGIN;
+SELECT m.id, m.relationship_id, r.status, r.generation
+FROM contact_relationship_mutation AS m
+LEFT JOIN contact_relationship AS r ON r.id = m.relationship_id
+WHERE m.id = '<verified-reservation-id>'
+FOR UPDATE OF m;
+DELETE FROM contact_relationship_mutation WHERE id = '<verified-reservation-id>';
+COMMIT;
+```
+
+Deleting the row authorizes a waiting removal to proceed. Clearing the wrong row can permit a late external side effect
+after removal returns and is therefore a correctness violation, not routine garbage collection.
 
 ## Database connection tuning
 

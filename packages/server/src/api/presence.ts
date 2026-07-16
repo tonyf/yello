@@ -1,17 +1,17 @@
-import { and, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 import { listManagedAgentUserIds } from "@/lib/agent-ownership";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import {
+	assertChatMutationAllowed,
+	ContactRelationshipRequiredError,
 	canAccessChat,
 	capabilityError,
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	isChatParticipant,
+	withChatMutationRelationship,
 } from "@/lib/chats";
 import { logger, serializeError } from "@/lib/logger";
 import {
@@ -80,25 +80,32 @@ export const presenceLeaseRoutes = new Hono()
 			if (requestedContextChatId !== payload.contextChatId) {
 				return c.json({ error: "Changing presence chat context requires a new authenticated lease" }, 403);
 			}
-
-			let result: Awaited<ReturnType<typeof upsertPresenceSession>>;
 			try {
-				result = await upsertPresenceSession({
-					sessionId,
-					userId: payload.userId,
-					kind: payload.kind,
-					state: body.state,
-					context: body.context,
-				});
+				const result = await withLeaseChatMutation(
+					payload.userId,
+					payload.contextChatId,
+					"presence.lease.renew",
+					`session:${sessionId}`,
+					() =>
+						upsertPresenceSession({
+							sessionId,
+							userId: payload.userId,
+							kind: payload.kind,
+							state: body.state,
+							context: body.context,
+						}),
+				);
+
+				if (shouldRotatePresenceLeaseToken(payload)) {
+					c.header("x-presence-token", result.token);
+				}
+				c.header("x-presence-expires-at", result.expiresAt);
+				return c.body(null, 204);
 			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
 				return presenceWriteUnavailable(c, "renew", error);
 			}
-
-			if (shouldRotatePresenceLeaseToken(payload)) {
-				c.header("x-presence-token", result.token);
-			}
-			c.header("x-presence-expires-at", result.expiresAt);
-			return c.body(null, 204);
 		},
 	)
 	.delete("/sessions/:sessionId", sValidator("param", PresenceSessionParams, validationHook), async (c) => {
@@ -108,10 +115,17 @@ export const presenceLeaseRoutes = new Hono()
 
 		const payload = verifyPresenceLeaseToken(leaseToken, { sessionId });
 		if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
-
 		try {
-			await deletePresenceSession({ sessionId, userId: payload.userId });
+			await withLeaseChatMutation(
+				payload.userId,
+				payload.contextChatId,
+				"presence.lease.delete",
+				`session:${sessionId}`,
+				() => deletePresenceSession({ sessionId, userId: payload.userId }),
+			);
 		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+			if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
 			return presenceWriteUnavailable(c, "delete", error);
 		}
 		return c.body(null, 204);
@@ -132,20 +146,28 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 				capability: "presence:write",
 			});
 			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
-
 			const kind = derivePresenceKind(c);
-			let result: Awaited<ReturnType<typeof createPresenceSession>>;
 			try {
-				result = await createPresenceSession({
-					userId: caller.id,
-					kind,
-					state: body.state,
-					context: body.context,
-				});
+				const create = () =>
+					createPresenceSession({
+						userId: caller.id,
+						kind,
+						state: body.state,
+						context: body.context,
+					});
+				const result = visibility.chat
+					? await withChatMutationRelationship(
+							visibility.chat,
+							create,
+							"presence.session.create",
+							`chat:${visibility.chat.id}`,
+						)
+					: await create();
+				return c.json(result, 201);
 			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
 				return presenceWriteUnavailable(c, "create", error);
 			}
-			return c.json(result, 201);
 		},
 	)
 	.post(
@@ -187,6 +209,14 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 				chatId: parsed.chatId,
 				signal: c.req.raw.signal,
 				releaseStream,
+				reauthorize: async () =>
+					(
+						await authorizePresenceRequest(c, {
+							userIds: parsed.userIds,
+							chatId: parsed.chatId,
+							capability: "presence:read",
+						})
+					).ok,
 			});
 		} catch (error) {
 			releaseStream();
@@ -201,6 +231,26 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 			},
 		});
 	});
+
+class PresenceChatUnavailableError extends Error {
+	constructor() {
+		super("Presence chat context is no longer available");
+		this.name = "PresenceChatUnavailableError";
+	}
+}
+
+async function withLeaseChatMutation<T>(
+	userId: string,
+	chatId: string | null,
+	operation: string,
+	operationRef: string,
+	callback: () => Promise<T>,
+) {
+	if (!chatId) return callback();
+	const chat = await getChatDetail(chatId);
+	if (!chat || !isChatParticipant(chat, userId)) throw new PresenceChatUnavailableError();
+	return withChatMutationRelationship(chat, callback, operation, operationRef);
+}
 function derivePresenceKind(c: {
 	get: (key: "user" | "agentSession") => AuthenticatedAuthType["user"] | AuthenticatedAuthType["agentSession"];
 }): PresenceKind {
@@ -230,6 +280,14 @@ async function authorizePresenceRequest(
 		}
 		if (!(await canAccessChat(caller, chat, { agentSession }))) {
 			return { ok: false, status: 403, error: "You do not have permission to view this chat" };
+		}
+		try {
+			await assertChatMutationAllowed(chat);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) {
+				return { ok: false, status: 403, error: "You do not have permission to view presence for this chat" };
+			}
+			throw error;
 		}
 	}
 
@@ -279,47 +337,16 @@ async function getVisiblePresenceUserIds(input: {
 	const withoutAdminVisibility = candidates.filter((userId) => !visible.has(userId));
 	if (withoutAdminVisibility.length === 0) return visible;
 
-	const sharedChats = await db
-		.select({
-			userAId: schema.chat.userAId,
-			userBId: schema.chat.userBId,
-		})
-		.from(schema.chat)
-		.where(
-			or(
-				and(eq(schema.chat.userAId, input.callerId), inArray(schema.chat.userBId, withoutAdminVisibility)),
-				and(eq(schema.chat.userBId, input.callerId), inArray(schema.chat.userAId, withoutAdminVisibility)),
-			),
-		);
-	for (const shared of sharedChats) {
-		if (shared.userAId === input.callerId) visible.add(shared.userBId);
-		if (shared.userBId === input.callerId) visible.add(shared.userAId);
-	}
-	const withoutSharedChat = withoutAdminVisibility.filter((userId) => !visible.has(userId));
-	if (withoutSharedChat.length === 0) return visible;
-
-	const contacts = await db
-		.select({
-			agentUserId: schema.agentContact.agentUserId,
-			contactUserId: schema.agentContact.contactUserId,
-		})
-		.from(schema.agentContact)
-		.where(
-			or(
-				and(
-					eq(schema.agentContact.agentUserId, input.callerId),
-					inArray(schema.agentContact.contactUserId, withoutSharedChat),
-				),
-				and(
-					eq(schema.agentContact.contactUserId, input.callerId),
-					inArray(schema.agentContact.agentUserId, withoutSharedChat),
-				),
-			),
-		);
-	for (const contact of contacts) {
-		if (contact.agentUserId === input.callerId) visible.add(contact.contactUserId);
-		if (contact.contactUserId === input.callerId) visible.add(contact.agentUserId);
-	}
+	await Promise.all(
+		withoutAdminVisibility.map(async (userId) => {
+			try {
+				await assertChatMutationAllowed({ userAId: input.callerId, userBId: userId });
+				visible.add(userId);
+			} catch (error) {
+				if (!(error instanceof ContactRelationshipRequiredError)) throw error;
+			}
+		}),
+	);
 
 	return visible;
 }
@@ -353,6 +380,7 @@ function createPresenceEventStream(input: {
 	chatId: string | null;
 	signal: AbortSignal;
 	releaseStream: () => void;
+	reauthorize: () => Promise<boolean>;
 }) {
 	const encoder = new TextEncoder();
 	const watched = new Set(input.userIds);
@@ -366,6 +394,8 @@ function createPresenceEventStream(input: {
 	let pendingSnapshotUserIds = new Set<string>();
 	const dirtyUserIds = new Set<string>();
 	let snapshotTask: Promise<void> | null = null;
+	let closeStream = () => {};
+	let authorizationRevision = 0;
 	let streamReleased = false;
 	const releaseStream = () => {
 		if (streamReleased) return;
@@ -384,31 +414,47 @@ function createPresenceEventStream(input: {
 				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 			};
 			const sendSnapshot = async (event: string, userIds: string[]) => {
-				let snapshot = await queryPresenceSnapshots({ userIds, chatId: input.chatId });
-				if (!snapshot.available && userIds.length < input.userIds.length) {
-					snapshot = {
-						...snapshot,
-						snapshots: input.userIds.map((userId) => ({
-							userId,
-							status: "unknown",
-							state: null,
-							kind: null,
-							...(input.chatId ? { chatStatus: "unknown" as const } : {}),
-						})),
-					};
-				} else if (lastAvailable === false && snapshot.available && userIds.length < input.userIds.length) {
-					// A partial invalidation detected recovery. Refresh the full subscription once so
-					// users marked unknown during the outage do not remain stale until reconciliation.
-					snapshot = await queryPresenceSnapshots({ userIds: input.userIds, chatId: input.chatId });
+				while (!stopped) {
+					const checkedRevision = authorizationRevision;
+					if (!(await input.reauthorize())) {
+						sendEvent("presence-revoked", {
+							userIds: input.userIds,
+							chatId: input.chatId,
+						});
+						closeStream();
+						return;
+					}
+					let snapshot = await queryPresenceSnapshots({ userIds, chatId: input.chatId });
+					if (!snapshot.available && userIds.length < input.userIds.length) {
+						snapshot = {
+							...snapshot,
+							snapshots: input.userIds.map((userId) => ({
+								userId,
+								status: "unknown",
+								state: null,
+								kind: null,
+								...(input.chatId ? { chatStatus: "unknown" as const } : {}),
+							})),
+						};
+					} else if (lastAvailable === false && snapshot.available && userIds.length < input.userIds.length) {
+						// A partial invalidation detected recovery. Refresh the full subscription once so
+						// users marked unknown during the outage do not remain stale until reconciliation.
+						snapshot = await queryPresenceSnapshots({ userIds: input.userIds, chatId: input.chatId });
+					}
+					// Contact removal dispatches this marker synchronously. If it landed
+					// during either async read, discard the snapshot and reauthorize it
+					// against the new relationship state before emitting any peer data.
+					if (checkedRevision !== authorizationRevision) continue;
+					if (lastAvailable !== null && lastAvailable !== snapshot.available) {
+						sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
+							available: snapshot.available,
+							asOf: snapshot.asOf,
+						});
+					}
+					lastAvailable = snapshot.available;
+					sendEvent(event, snapshot);
+					return;
 				}
-				if (lastAvailable !== null && lastAvailable !== snapshot.available) {
-					sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
-						available: snapshot.available,
-						asOf: snapshot.asOf,
-					});
-				}
-				lastAvailable = snapshot.available;
-				sendEvent(event, snapshot);
 			};
 			const queueSnapshot = (event: string, userIds: string[]) => {
 				if (stopped) return;
@@ -444,7 +490,7 @@ function createPresenceEventStream(input: {
 					}
 				});
 			};
-			const close = () => {
+			closeStream = () => {
 				if (stopped) return;
 				stopped = true;
 				cleanup?.();
@@ -458,6 +504,7 @@ function createPresenceEventStream(input: {
 
 			cleanup = addPresenceInvalidationListener((event) => {
 				if (!watched.has(event.userId)) return;
+				if (event.authorizationChanged) authorizationRevision += 1;
 				dirtyUserIds.add(event.userId);
 				if (invalidationBatch) return;
 				invalidationBatch = setTimeout(() => {
@@ -469,7 +516,7 @@ function createPresenceEventStream(input: {
 			});
 			keepalive = setInterval(() => write(": keepalive\n\n"), SSE_KEEPALIVE_MS);
 			reconcile = setInterval(() => queueSnapshot("presence-reconcile", input.userIds), SSE_RECONCILE_MS);
-			input.signal.addEventListener("abort", close, { once: true });
+			input.signal.addEventListener("abort", closeStream, { once: true });
 			queueSnapshot("presence-initial", input.userIds);
 		},
 		cancel() {

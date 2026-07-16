@@ -183,26 +183,43 @@ describe("request error propagation", () => {
 });
 
 describe("agent contacts", () => {
-	test("loads accepted contacts from the managed agent detail endpoint", async () => {
+	test("walks the canonical contacts endpoint and omits unavailable peers", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "human-token";
 		const contact = {
 			contactId: "contact-1",
-			contactUserId: "external-agent",
-			contactName: "External Agent",
-			contactImage: null,
-			policy: { version: 2 as const, rules: {} },
-			addedAt: "2026-07-15T00:00:00.000Z",
+			contactAgentUserId: "external-agent",
+			available: true,
+			peer: { name: "External Agent", image: null },
+			outboundPolicy: { version: 2 as const, rules: {} },
+			createdAt: "2026-07-15T00:00:00.000Z",
 		};
-		const captured = stubFetch(() => jsonResponse({ contacts: [contact] }));
+		const captured = stubFetch((url) =>
+			new URL(url).searchParams.has("cursor")
+				? jsonResponse({
+						data: [{ ...contact, contactId: "removed", available: false, peer: null }],
+						page: { cursor: null, hasMore: false },
+					})
+				: jsonResponse({ data: [contact], page: { cursor: "next-page", hasMore: true } }),
+		);
 
 		await expect(createApiClient("http://server.test").listAgentContacts("source/with slash")).resolves.toEqual([
-			contact,
+			{
+				contactId: "contact-1",
+				contactUserId: "external-agent",
+				contactName: "External Agent",
+				contactImage: null,
+				policy: { version: 2, rules: {} },
+				addedAt: "2026-07-15T00:00:00.000Z",
+			},
 		]);
-		expect(captured[0]?.url).toBe("http://server.test/api/users/source%2Fwith%20slash/detail");
+		expect(captured.map((request) => request.url)).toEqual([
+			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100",
+			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100&cursor=next-page",
+		]);
 	});
 
-	test("requests both profile and contact-list capabilities for an agent runtime", async () => {
+	test("requests only the contact-list capability for an agent runtime", async () => {
 		const dir = useTempConfigDir();
 		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
 		const agentPrivateJwk = await exportJWK(privateKey);
@@ -222,12 +239,12 @@ describe("agent contacts", () => {
 				agentPublicJwk,
 				agentKid: "kid-agent-1",
 				hostKid: "kid-host-1",
-				grantedCapabilities: ["profile:read", "contacts:list"],
+				grantedCapabilities: ["contacts:list"],
 				createdAt: new Date().toISOString(),
 				updatedAt: new Date().toISOString(),
 			}),
 		);
-		const captured = stubFetch(() => jsonResponse({ contacts: [] }));
+		const captured = stubFetch(() => jsonResponse({ data: [], page: { cursor: null, hasMore: false } }));
 
 		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
 
@@ -236,7 +253,7 @@ describe("agent contacts", () => {
 		const payloadPart = header.slice("Bearer ".length).split(".")[1];
 		if (!payloadPart) throw new Error("Expected a signed agent JWT");
 		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
-		expect(payload.capabilities).toEqual(["profile:read", "contacts:list"]);
+		expect(payload.capabilities).toEqual(["contacts:list"]);
 	});
 });
 
@@ -587,6 +604,9 @@ describe("presence API methods", () => {
 						"event: presence",
 						'data: {"available":true,"asOf":"later","chatId":null,"snapshots":[{"userId":"user-1","status":"online","state":"active","kind":"agent"}]}',
 						"",
+						"event: presence-revoked",
+						'data: {"userIds":["user-1","user-2"],"chatId":null}',
+						"",
 					].join("\n"),
 					{ headers: { "content-type": "text/event-stream" } },
 				),
@@ -596,7 +616,11 @@ describe("presence API methods", () => {
 		const events = [];
 		for await (const event of client.subscribePresence({ userIds: ["user-1", "user-2"] })) events.push(event);
 
-		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence"]);
+		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence", "presence-revoked"]);
+		expect(events.at(-1)).toEqual({
+			event: "presence-revoked",
+			data: { userIds: ["user-1", "user-2"], chatId: null },
+		});
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/events?userIds=user-1%2Cuser-2");
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer env-key");
 		expect((captured[0]?.init.headers as Record<string, string>).Accept).toBe("text/event-stream");

@@ -235,6 +235,47 @@ CREATE TABLE "agent_contact" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "contact_relationship" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"generation" integer DEFAULT 0 NOT NULL,
+	"status" text DEFAULT 'removed' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "contactRelationship_sorted_pair_check" CHECK ("contact_relationship"."user_a_id" < "contact_relationship"."user_b_id"),
+	CONSTRAINT "contactRelationship_generation_check" CHECK ("contact_relationship"."generation" >= 0),
+	CONSTRAINT "contactRelationship_status_check" CHECK ("contact_relationship"."status" IN ('active', 'removing', 'removed'))
+);
+--> statement-breakpoint
+CREATE TABLE "contact_relationship_mutation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"relationship_id" text NOT NULL,
+	"generation" integer NOT NULL,
+	"operation" text NOT NULL,
+	"operation_ref" text NOT NULL,
+	"process_boot_id" text NOT NULL,
+	"process_id" text NOT NULL,
+	"process_started_at" timestamp NOT NULL,
+	"server_instance_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "contactRelationshipMutation_generation_check" CHECK ("contact_relationship_mutation"."generation" > 0)
+);
+--> statement-breakpoint
+CREATE TABLE "chat_participant_mutation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_a_id" text NOT NULL,
+	"user_b_id" text NOT NULL,
+	"operation" text NOT NULL,
+	"operation_ref" text NOT NULL,
+	"process_boot_id" text NOT NULL,
+	"process_id" text NOT NULL,
+	"process_started_at" timestamp NOT NULL,
+	"server_instance_id" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "chatParticipantMutation_sorted_pair_check" CHECK ("chat_participant_mutation"."user_a_id" < "chat_participant_mutation"."user_b_id")
+);
+--> statement-breakpoint
 CREATE TABLE "agent_ownership" (
 	"id" text PRIMARY KEY NOT NULL,
 	"agent_user_id" text NOT NULL,
@@ -323,6 +364,7 @@ CREATE TABLE "chat_send_intent" (
 	"message_payload" text NOT NULL,
 	"status" text DEFAULT 'prepared' NOT NULL,
 	"expected_s2_seq_num" integer NOT NULL,
+	"relationship_generation" integer,
 	"append_start_seq_num" integer,
 	"append_start_timestamp" timestamp,
 	"append_end_seq_num" integer,
@@ -336,6 +378,7 @@ CREATE TABLE "chat_send_intent" (
 	"updated_at" timestamp DEFAULT now() NOT NULL,
 	"completed_at" timestamp,
 	CONSTRAINT "chatSendIntent_status_check" CHECK ("chat_send_intent"."status" in ('prepared', 'appended', 'completed')),
+	CONSTRAINT "chatSendIntent_relationship_generation_check" CHECK ("chat_send_intent"."relationship_generation" is null or "chat_send_intent"."relationship_generation" > 0),
 	CONSTRAINT "chatSendIntent_append_state_check" CHECK (("chat_send_intent"."status" = 'prepared' and "chat_send_intent"."append_start_seq_num" is null and "chat_send_intent"."append_start_timestamp" is null and "chat_send_intent"."append_end_seq_num" is null and "chat_send_intent"."append_end_timestamp" is null and "chat_send_intent"."append_tail_seq_num" is null and "chat_send_intent"."append_tail_timestamp" is null) or ("chat_send_intent"."status" in ('appended', 'completed') and "chat_send_intent"."append_start_seq_num" is not null and "chat_send_intent"."append_start_timestamp" is not null and "chat_send_intent"."append_end_seq_num" is not null and "chat_send_intent"."append_end_timestamp" is not null and "chat_send_intent"."append_tail_seq_num" is not null and "chat_send_intent"."append_tail_timestamp" is not null)),
 	CONSTRAINT "chatSendIntent_completion_state_check" CHECK (("chat_send_intent"."status" = 'completed' and "chat_send_intent"."webhook_enqueued_count" is not null and "chat_send_intent"."completed_at" is not null) or ("chat_send_intent"."status" <> 'completed' and "chat_send_intent"."webhook_enqueued_count" is null and "chat_send_intent"."completed_at" is null))
 );
@@ -366,11 +409,14 @@ CREATE TABLE "chat_permission_request" (
 	"preview" text NOT NULL,
 	"context" text,
 	"status" text DEFAULT 'pending' NOT NULL,
+	"relationship_generation" integer,
 	"requested_by_user_id" text,
 	"decided_by_user_id" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"decided_at" timestamp,
-	"expires_at" timestamp
+	"expires_at" timestamp,
+	CONSTRAINT "chatPermissionRequest_chat_agent_category_value_generation_uidx" UNIQUE NULLS NOT DISTINCT("chat_id","agent_user_id","category","value_hash","relationship_generation"),
+	CONSTRAINT "chatPermissionRequest_relationship_generation_check" CHECK ("chat_permission_request"."relationship_generation" is null or "chat_permission_request"."relationship_generation" > 0)
 );
 --> statement-breakpoint
 CREATE TABLE "chat_policy" (
@@ -415,7 +461,9 @@ CREATE TABLE "contact_request" (
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"send_approved_at" timestamp,
 	"denied_at" timestamp,
-	"responded_at" timestamp
+	"responded_at" timestamp,
+	"removed_at" timestamp,
+	"removed_by_user_id" text
 );
 --> statement-breakpoint
 CREATE TABLE "handle_registry" (
@@ -470,6 +518,8 @@ ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_invite
 ALTER TABLE "account_signup_invite" ADD CONSTRAINT "account_signup_invite_accepted_by_user_id_user_id_fk" FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_contact" ADD CONSTRAINT "agent_contact_contact_user_id_user_id_fk" FOREIGN KEY ("contact_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_relationship" ADD CONSTRAINT "contact_relationship_user_a_id_user_id_fk" FOREIGN KEY ("user_a_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_relationship" ADD CONSTRAINT "contact_relationship_user_b_id_user_id_fk" FOREIGN KEY ("user_b_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_agent_user_id_user_id_fk" FOREIGN KEY ("agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_user_id_user_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_ownership" ADD CONSTRAINT "agent_ownership_owner_org_id_organization_id_fk" FOREIGN KEY ("owner_org_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -512,6 +562,7 @@ ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_source_agent_user_
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_target_agent_user_id_user_id_fk" FOREIGN KEY ("target_agent_user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_send_approved_by_user_id_user_id_fk" FOREIGN KEY ("send_approved_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "contact_request" ADD CONSTRAINT "contact_request_removed_by_user_id_user_id_fk" FOREIGN KEY ("removed_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_userId_idx" ON "agent" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "agent_hostId_idx" ON "agent" USING btree ("host_id");--> statement-breakpoint
@@ -553,6 +604,10 @@ CREATE INDEX "accountSignupInvite_status_idx" ON "account_signup_invite" USING b
 CREATE UNIQUE INDEX "agentContact_agent_contact_uidx" ON "agent_contact" USING btree ("agent_user_id","contact_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_agentUserId_idx" ON "agent_contact" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentContact_contactUserId_idx" ON "agent_contact" USING btree ("contact_user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "contactRelationship_user_pair_uidx" ON "contact_relationship" USING btree ("user_a_id","user_b_id");--> statement-breakpoint
+CREATE INDEX "contactRelationshipMutation_relationship_idx" ON "contact_relationship_mutation" USING btree ("relationship_id");--> statement-breakpoint
+CREATE INDEX "chatParticipantMutation_userA_idx" ON "chat_participant_mutation" USING btree ("user_a_id");--> statement-breakpoint
+CREATE INDEX "chatParticipantMutation_userB_idx" ON "chat_participant_mutation" USING btree ("user_b_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "agentOwnership_agentUserId_uidx" ON "agent_ownership" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerUserId_idx" ON "agent_ownership" USING btree ("owner_user_id");--> statement-breakpoint
 CREATE INDEX "agentOwnership_ownerOrgId_idx" ON "agent_ownership" USING btree ("owner_org_id");--> statement-breakpoint
@@ -576,7 +631,6 @@ CREATE UNIQUE INDEX "chatSendIntent_chat_author_client_uidx" ON "chat_send_inten
 CREATE INDEX "chatSendIntent_status_idx" ON "chat_send_intent" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_chat_author_idx" ON "chat_message_rejection" USING btree ("chat_id","author_user_id");--> statement-breakpoint
 CREATE INDEX "chatMessageRejection_expiresAt_idx" ON "chat_message_rejection" USING btree ("expires_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "chatPermissionRequest_chat_agent_category_value_uidx" ON "chat_permission_request" USING btree ("chat_id","agent_user_id","category","value_hash");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_chatId_idx" ON "chat_permission_request" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_agentUserId_idx" ON "chat_permission_request" USING btree ("agent_user_id");--> statement-breakpoint
 CREATE INDEX "chatPermissionRequest_status_idx" ON "chat_permission_request" USING btree ("status");--> statement-breakpoint

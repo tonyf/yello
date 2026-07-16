@@ -11,10 +11,8 @@ let dbResultIndex = 0;
 const getChatDetail = vi.fn();
 const getOrgMembership = vi.fn();
 const listManagedAgentUserIds = vi.fn();
-
-function pushDbResult(...results: unknown[][]) {
-	dbResults.push(...results);
-}
+class MockContactRelationshipRequiredError extends Error {}
+const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 
 function nextDbResult() {
 	const result = dbResults[dbResultIndex] ?? [];
@@ -77,9 +75,13 @@ vi.mock("@/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
 }));
 vi.mock("@/lib/chats", () => ({
+	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
+	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
+		callback(await mockAssertChatMutationAllowed(chat)),
 	canAccessChat: async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
 		chat.userAId === caller.id || chat.userBId === caller.id,
 	capabilityError: (capability: string) => ({ error: `Agent runtime requires ${capability}` }),
+	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	getAgentChatCommunicationScope: vi.fn(async () => "contacts"),
 	getChatDetail: (...args: unknown[]) => getChatDetail(...args),
 	getOrgMembership: (...args: unknown[]) => getOrgMembership(...args),
@@ -90,10 +92,12 @@ vi.mock("@/lib/chats", () => ({
 
 const { presenceAuthenticatedRoutes, presenceLeaseRoutes } = await import("@/api/presence");
 const {
+	invalidatePresenceAuthorization,
 	setPresenceAdapterForTest,
 	signPresenceLeaseToken,
 	upsertPresenceSession,
 }: {
+	invalidatePresenceAuthorization: (userIds: string[]) => Promise<void>;
 	setPresenceAdapterForTest: (adapter: PresenceAdapter | null) => void;
 	signPresenceLeaseToken: (input: {
 		sessionId: string;
@@ -155,6 +159,8 @@ beforeEach(() => {
 	getOrgMembership.mockResolvedValue(null);
 	listManagedAgentUserIds.mockReset();
 	listManagedAgentUserIds.mockResolvedValue([]);
+	mockAssertChatMutationAllowed.mockReset();
+	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
 	resetRateLimitMemory();
 	process.env.PRESENCE_TOKEN_SECRET = "test-secret";
 });
@@ -168,6 +174,21 @@ afterEach(() => {
 });
 
 describe("presence routes", () => {
+	test("rejects chat-scoped presence writes after contact removal before Redis", async () => {
+		currentUser = { id: "agent-1", role: "agent" };
+		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
+		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
+
+		const res = await authApp.request("/sessions", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ state: "active", context: { chatId: "chat-1" } }),
+		});
+
+		expect(res.status).toBe(403);
+		expect(adapter.records.size).toBe(0);
+	});
+
 	test("creates web sessions with server-derived kind", async () => {
 		const res = await authApp.request("/sessions", {
 			method: "POST",
@@ -280,6 +301,7 @@ describe("presence routes", () => {
 	});
 
 	test("renews sessions with only the scoped presence token", async () => {
+		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
 		const token = signPresenceLeaseToken({
 			sessionId: "session-1",
 			userId: "agent-1",
@@ -301,7 +323,7 @@ describe("presence routes", () => {
 			state: "background",
 			contextChatId: "chat-1",
 		});
-		expect(getChatDetail).not.toHaveBeenCalled();
+		expect(getChatDetail).toHaveBeenCalledWith("chat-1");
 	});
 
 	test("rejects lease context changes that were not authorized when the token was issued", async () => {
@@ -375,12 +397,8 @@ describe("presence routes", () => {
 		expect(body.snapshots[0]?.status).toBe("online");
 	});
 
-	test("authorizes shared-chat and accepted-contact visibility without per-user queries", async () => {
-		pushDbResult(
-			[{ userAId: "human-1", userBId: "agent-chat" }],
-			[],
-			[{ agentUserId: "agent-contact", contactUserId: "human-1" }],
-		);
+	test("authorizes same-owner and active-contact visibility through the authoritative relationship gate", async () => {
+		mockAssertChatMutationAllowed.mockResolvedValueOnce("internal").mockResolvedValueOnce("contacts");
 
 		const sharedChat = await authApp.request("/query", {
 			method: "POST",
@@ -395,11 +413,18 @@ describe("presence routes", () => {
 
 		expect(sharedChat.status).toBe(200);
 		expect(acceptedContact.status).toBe(200);
-		expect(dbResultIndex).toBe(3);
+		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(1, {
+			userAId: "human-1",
+			userBId: "agent-chat",
+		});
+		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(2, {
+			userAId: "human-1",
+			userBId: "agent-contact",
+		});
 	});
 
-	test("rejects presence queries when no visibility relationship exists", async () => {
-		pushDbResult([], []);
+	test("rejects new presence queries once a contact relationship is no longer active", async () => {
+		mockAssertChatMutationAllowed.mockRejectedValue(new MockContactRelationshipRequiredError("removing"));
 
 		const res = await authApp.request("/query", {
 			method: "POST",
@@ -468,6 +493,32 @@ describe("presence routes", () => {
 
 		expect(delta).toContain('"userId":"human-1"');
 		expect(delta).not.toContain('"userId":"agent-2"');
+	});
+
+	test("closes a live SSE stream when contact removal revokes its only visibility", async () => {
+		const res = await authApp.request("/events?userIds=agent-contact");
+		const reader = res.body?.getReader();
+		if (!reader) throw new Error("Expected SSE response body");
+		await readUntil(reader, "event: presence-initial");
+
+		mockAssertChatMutationAllowed.mockRejectedValue(new MockContactRelationshipRequiredError("removing"));
+		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
+		const revoked = await readUntil(reader, "event: presence-revoked");
+		expect(revoked).toContain('"userIds":["agent-contact"]');
+		expect((await reader.read()).done).toBe(true);
+	});
+
+	test("keeps an invalidated SSE stream open when same-owner visibility remains", async () => {
+		const res = await authApp.request("/events?userIds=agent-contact");
+		const reader = res.body?.getReader();
+		if (!reader) throw new Error("Expected SSE response body");
+		await readUntil(reader, "event: presence-initial");
+
+		mockAssertChatMutationAllowed.mockResolvedValue("internal");
+		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
+		const refreshed = await readUntil(reader, "event: presence\n");
+		expect(refreshed).not.toContain("presence-revoked");
+		await reader.cancel();
 	});
 
 	test("rejects SSE subscriptions above the 100-user limit instead of truncating", async () => {

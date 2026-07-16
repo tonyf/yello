@@ -103,6 +103,20 @@ describe("OpenAPI contract", () => {
 		);
 		expect(document.components.schemas.ContactRequest).toHaveProperty("properties.status.enum");
 		expect(document.components.schemas.ContactRequestListResponse).toHaveProperty("properties.scope.oneOf");
+		expect(document.paths["/agents/{agentUserId}/contacts"]?.get).toMatchObject({
+			security: [{ bearerAuth: [] }],
+		});
+		expect(document.paths["/agents/{agentUserId}/contacts/{contactAgentUserId}"]?.delete).toHaveProperty(
+			"responses.200",
+		);
+		expect(document.components.schemas.ContactListResponse).toHaveProperty("properties.page");
+		expect(document.components.schemas.ContactListItem).toHaveProperty("properties.contactId.type", "string");
+		expect(document.components.schemas.ContactListItem).toHaveProperty(
+			"properties.peer.oneOf.0.$ref",
+			"#/components/schemas/ContactPeer",
+		);
+		expect(document.components.schemas.ContactPeer).toHaveProperty("properties.handle.type", "string");
+		expect(document.components.schemas.ContactPeerOwner).toHaveProperty("oneOf");
 		expect(document.paths["/users/{id}"]?.get?.parameters).toBeTruthy();
 		expect(document.paths["/chats/{chatId}/messages"]?.get).toBeUndefined();
 		expect(document.paths["/chats"]?.post?.responses).toHaveProperty("200");

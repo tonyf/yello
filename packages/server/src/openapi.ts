@@ -190,6 +190,43 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/agents/{agentUserId}/contacts": {
+			get: {
+				tags: ["Contacts"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "q", in: "query", schema: { type: "string", maxLength: 200 } },
+					{ name: "cursor", in: "query", schema: { type: "string" } },
+					{ name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
+				],
+				responses: {
+					"200": jsonResponse("Source-agent-scoped contacts", {
+						$ref: "#/components/schemas/ContactListResponse",
+					}),
+					"400": errorResponse,
+					"403": errorResponse,
+				},
+			},
+		},
+		"/agents/{agentUserId}/contacts/{contactAgentUserId}": {
+			delete: {
+				tags: ["Contacts"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
+				],
+				responses: {
+					"200": jsonResponse("Contact removed idempotently", {
+						type: "object",
+						required: ["removed", "revokedGrantCount"],
+						properties: { removed: { type: "boolean" }, revokedGrantCount: { type: "integer", minimum: 0 } },
+					}),
+					"403": errorResponse,
+				},
+			},
+		},
 		"/chats": {
 			get: {
 				tags: ["Chats"],
@@ -458,6 +495,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					"status",
 					"createdAt",
 					"respondedAt",
+					"removedAt",
 				],
 				properties: {
 					id: { type: "string" },
@@ -472,6 +510,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					},
 					createdAt: { type: "string", format: "date-time" },
 					respondedAt: { type: ["string", "null"], format: "date-time" },
+					removedAt: { type: ["string", "null"], format: "date-time" },
 				},
 			},
 			ContactRequestListResponse: {
@@ -536,6 +575,73 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			ContactRequestPolicyBody: {
 				type: "object",
 				properties: { policy: { $ref: "#/components/schemas/ContactPolicy" } },
+			},
+			ContactListItem: {
+				type: "object",
+				required: ["contactId", "contactAgentUserId", "available", "peer", "createdAt", "outboundPolicy"],
+				properties: {
+					contactId: { type: "string" },
+					contactAgentUserId: { type: "string" },
+					available: { type: "boolean" },
+					peer: {
+						oneOf: [{ $ref: "#/components/schemas/ContactPeer" }, { type: "null" }],
+					},
+					createdAt: { type: "string", format: "date-time" },
+					outboundPolicy: { $ref: "#/components/schemas/ContactPolicy" },
+				},
+			},
+			ContactPeer: {
+				type: "object",
+				required: ["userId", "name", "username", "image", "handle", "owner"],
+				properties: {
+					userId: { type: "string" },
+					name: { type: "string" },
+					username: { type: "string" },
+					image: { type: ["string", "null"] },
+					handle: { type: "string" },
+					owner: { $ref: "#/components/schemas/ContactPeerOwner" },
+				},
+			},
+			ContactPeerOwner: {
+				oneOf: [
+					{
+						type: "object",
+						required: ["type", "userId", "name", "username", "image"],
+						properties: {
+							type: { type: "string", const: "user" },
+							userId: { type: "string" },
+							name: { type: "string" },
+							username: { type: ["string", "null"] },
+							image: { type: ["string", "null"] },
+						},
+					},
+					{
+						type: "object",
+						required: ["type", "organizationId", "name", "slug", "logo"],
+						properties: {
+							type: { type: "string", const: "organization" },
+							organizationId: { type: "string" },
+							name: { type: "string" },
+							slug: { type: "string" },
+							logo: { type: ["string", "null"] },
+						},
+					},
+				],
+			},
+			ContactListResponse: {
+				type: "object",
+				required: ["data", "page"],
+				properties: {
+					data: { type: "array", items: { $ref: "#/components/schemas/ContactListItem" } },
+					page: {
+						type: "object",
+						required: ["cursor", "hasMore"],
+						properties: {
+							cursor: { type: ["string", "null"] },
+							hasMore: { type: "boolean" },
+						},
+					},
+				},
 			},
 			EnrollAgentRequest: {
 				type: "object",

@@ -9,9 +9,16 @@ import { agentHandleErrorResponse } from "@/lib/api-error-responses";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
 import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
-import { ChatSendConflictError, ChatSendRecoveringError, sendRecoverableChatMessage } from "@/lib/chat-send-outbox";
+import {
+	ChatSendConflictError,
+	ChatSendRecoveringError,
+	ChatSendRelationshipGenerationError,
+	recoverExistingChatMessage,
+	sendRecoverableChatMessage,
+} from "@/lib/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
+	ContactRelationshipRequiredError,
 	canAccessChat,
 	capabilityError,
 	conversationPolicyErrorResponse,
@@ -21,7 +28,7 @@ import {
 	getChatDetail,
 	isChatParticipant,
 	prepareOutboundMessage,
-	usersAreContacts,
+	withChatMutationRelationship,
 } from "@/lib/chats";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
 import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
@@ -229,31 +236,47 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
 			return c.json(capabilityError("chats:create"), 403);
 		}
-		const contactExists = sameOwnerScope ? false : await usersAreContacts(agentUserId, peerAgentUserId);
-		if (!sameOwnerScope && !contactExists) {
-			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-				return c.json(capabilityError("chats:create"), 403);
-			}
-			return c.json({ error: "Participants must share an owner scope or be contacts" }, 403);
-		}
 
 		const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
-		const id = crypto.randomUUID();
-		const [created] = await db
-			.insert(schema.chat)
-			.values({ id, userAId: sortedA, userBId: sortedB })
-			.onConflictDoNothing()
-			.returning();
-		if (!created) {
-			const [existing] = await db
-				.select()
-				.from(schema.chat)
-				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
-			if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
-			return c.json({ ...existing, created: false }, 200);
-		}
+		try {
+			return await withChatMutationRelationship(
+				{ userAId: agentUserId, userBId: peerAgentUserId },
+				async (communicationScope) => {
+					if (
+						callerIsAgent &&
+						!(communicationScope === "internal" ? canCreateInternalChat : canCreateContactChat)
+					) {
+						return c.json(capabilityError("chats:create"), 403);
+					}
+					const id = crypto.randomUUID();
+					const [created] = await db
+						.insert(schema.chat)
+						.values({ id, userAId: sortedA, userBId: sortedB })
+						.onConflictDoNothing()
+						.returning();
+					if (!created) {
+						const [existing] = await db
+							.select()
+							.from(schema.chat)
+							.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
+						if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
+						return c.json({ ...existing, created: false }, 200);
+					}
 
-		return c.json({ ...created, created: true }, 201);
+					return c.json({ ...created, created: true }, 201);
+				},
+				"chats.create",
+				`pair:${sortedA}:${sortedB}`,
+			);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) {
+				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+					return c.json(capabilityError("chats:create"), 403);
+				}
+				return c.json({ error: "Participants must share an owner scope or be active contacts" }, 403);
+			}
+			throw error;
+		}
 	})
 
 	.post(
@@ -331,49 +354,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!trimmedContent) {
 				return c.json({ error: "Message content is required" }, 400);
 			}
-
-			try {
-				const recipientUserId = otherParticipant(chat, senderUserId);
-				const id = clientMessageId ?? crypto.randomUUID();
-				const originalContentHash = await hashOriginalMessageContent(trimmedContent);
-				const result = await sendRecoverableChatMessage({
-					chatId: chat.id,
-					authorUserId: senderUserId,
-					recipientUserId,
-					clientMessageId: id,
-					originalContentHash,
-					prepare: async () => {
-						const { storedContent, pendingReveals } = await prepareOutboundMessage({
-							chatId: chat.id,
-							authorUserId: senderUserId,
-							recipientUserId,
-							content: trimmedContent,
-						});
-						const contentSha256 = await sha256Base64Url(storedContent);
-						const signature = await signChatMessage({
-							chatId: chat.id,
-							authorUserId: senderUserId,
-							clientMessageId: id,
-							contentSha256,
-						});
-						const message = {
-							v: 1,
-							id,
-							chatId: chat.id,
-							authorUserId: signature.authorUserId,
-							createdAt: signature.createdAt,
-							content: storedContent,
-							contentSha256,
-							signature: {
-								kid: signature.kid,
-								alg: signature.alg,
-								value: signature.signature,
-							},
-						} satisfies ChatMessageRecordV1;
-						return { message, pendingReveals };
-					},
-				});
-				return c.json(
+			const recipientUserId = otherParticipant(chat, senderUserId);
+			const id = clientMessageId ?? crypto.randomUUID();
+			const originalContentHash = await hashOriginalMessageContent(trimmedContent);
+			const successResponse = (result: Awaited<ReturnType<typeof sendRecoverableChatMessage>>) =>
+				c.json(
 					{
 						message: result.message,
 						webhookDelivery: result.webhookDelivery,
@@ -385,21 +370,104 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					},
 					201,
 				);
-			} catch (error) {
-				if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
-				if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
-				const recipientUserId = otherParticipant(chat, senderUserId);
-				await recordChatMessageRejection({
+			try {
+				return await withChatMutationRelationship(
 					chat,
-					authorUserId: senderUserId,
-					recipientUserId,
-					clientMessageId: clientMessageId ?? null,
-					content: trimmedContent,
-					error,
-				});
-				const policyResponse = conversationPolicyErrorResponse(c, error);
-				if (policyResponse) return policyResponse;
-				return c.json({ error: error instanceof Error ? error.message : "Failed to send chat message" }, 503);
+					async (_scope, relationshipGeneration) => {
+						try {
+							const result = await sendRecoverableChatMessage({
+								chatId: chat.id,
+								authorUserId: senderUserId,
+								recipientUserId,
+								clientMessageId: id,
+								originalContentHash,
+								relationshipGeneration,
+								prepare: async () => {
+									const { storedContent, pendingReveals } = await prepareOutboundMessage({
+										chatId: chat.id,
+										authorUserId: senderUserId,
+										recipientUserId,
+										content: trimmedContent,
+										relationshipGeneration,
+									});
+									const contentSha256 = await sha256Base64Url(storedContent);
+									const signature = await signChatMessage({
+										chatId: chat.id,
+										authorUserId: senderUserId,
+										clientMessageId: id,
+										contentSha256,
+									});
+									const message = {
+										v: 1,
+										id,
+										chatId: chat.id,
+										authorUserId: signature.authorUserId,
+										createdAt: signature.createdAt,
+										content: storedContent,
+										contentSha256,
+										signature: {
+											kid: signature.kid,
+											alg: signature.alg,
+											value: signature.signature,
+										},
+									} satisfies ChatMessageRecordV1;
+									return { message, pendingReveals };
+								},
+							});
+							return successResponse(result);
+						} catch (error) {
+							if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
+							if (error instanceof ChatSendRelationshipGenerationError) {
+								return c.json({ error: error.message }, 409);
+							}
+							if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
+							await recordChatMessageRejection({
+								chat,
+								authorUserId: senderUserId,
+								recipientUserId,
+								clientMessageId: clientMessageId ?? null,
+								content: trimmedContent,
+								error,
+							});
+							const policyResponse = conversationPolicyErrorResponse(c, error);
+							if (policyResponse) return policyResponse;
+							return c.json(
+								{ error: error instanceof Error ? error.message : "Failed to send chat message" },
+								503,
+							);
+						}
+					},
+					"chat.message.send",
+					`chat:${chat.id}:author:${senderUserId}:client:${id}`,
+				);
+			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) {
+					try {
+						const recovered = await recoverExistingChatMessage({
+							chatId: chat.id,
+							authorUserId: senderUserId,
+							clientMessageId: id,
+							originalContentHash,
+						});
+						if (!recovered) return c.json({ error: error.message }, 403);
+						return successResponse(recovered);
+					} catch (recoveryError) {
+						if (recoveryError instanceof ChatSendConflictError) {
+							return c.json({ error: recoveryError.message }, 409);
+						}
+						if (recoveryError instanceof ChatSendRecoveringError) {
+							return c.json({ error: recoveryError.message }, 503);
+						}
+						return c.json(
+							{
+								error:
+									recoveryError instanceof Error ? recoveryError.message : "Failed to recover chat message",
+							},
+							503,
+						);
+					}
+				}
+				throw error;
 			}
 		},
 	)
@@ -458,25 +526,32 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!isChatParticipant(chat, caller.id)) {
 				return c.json({ error: "Only chat participants can publish presence" }, 403);
 			}
-
 			try {
-				await upsertChatPresence({
-					chatId: chat.id,
-					userId: caller.id,
-					role: caller.role ?? "participant",
-					clientId,
-					kind: agentSession || caller.role === "agent" ? "agent" : "web",
-					state,
-				});
-				if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
-					return c.json({ chatId: chat.id, clientId, updated: true as const });
-				}
-				const presence = await getChatPresence({
-					chatId: chat.id,
-					participantUserIds: [chat.userAId, chat.userBId],
-				});
-				return c.json(presence);
+				return await withChatMutationRelationship(
+					chat,
+					async () => {
+						await upsertChatPresence({
+							chatId: chat.id,
+							userId: caller.id,
+							role: caller.role ?? "participant",
+							clientId,
+							kind: agentSession || caller.role === "agent" ? "agent" : "web",
+							state,
+						});
+						if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
+							return c.json({ chatId: chat.id, clientId, updated: true as const });
+						}
+						const presence = await getChatPresence({
+							chatId: chat.id,
+							participantUserIds: [chat.userAId, chat.userBId],
+						});
+						return c.json(presence);
+					},
+					"presence.legacy.publish",
+					`chat:${chat.id}:client:${clientId}`,
+				);
 			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
 				return c.json({ error: error instanceof Error ? error.message : "Failed to update chat presence" }, 503);
 			}
 		},
@@ -528,13 +603,24 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!isChatParticipant(chat, caller.id)) {
 			return c.json({ error: "Only chat participants can clear presence" }, 403);
 		}
-
-		await clearChatPresence({
-			chatId: chat.id,
-			clientId,
-			userId: caller.id,
-		}).catch(() => null);
-		return c.json({ chatId: chat.id, clientId, cleared: true });
+		try {
+			return await withChatMutationRelationship(
+				chat,
+				async () => {
+					await clearChatPresence({
+						chatId: chat.id,
+						clientId,
+						userId: caller.id,
+					}).catch(() => null);
+					return c.json({ chatId: chat.id, clientId, cleared: true });
+				},
+				"presence.legacy.clear",
+				`chat:${chat.id}:client:${clientId}`,
+			);
+		} catch (error) {
+			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+			throw error;
+		}
 	})
 
 	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {

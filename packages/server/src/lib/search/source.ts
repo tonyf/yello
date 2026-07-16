@@ -282,8 +282,25 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 
 	const [contacts, requests] = await Promise.all([
 		db
-			.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+			.select({
+				agentUserId: schema.agentContact.agentUserId,
+				contactUserId: schema.agentContact.contactUserId,
+				relationshipStatus: schema.contactRelationship.status,
+			})
 			.from(schema.agentContact)
+			.leftJoin(
+				schema.contactRelationship,
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, sourceAgentUserId),
+						eq(schema.contactRelationship.userBId, schema.agentContact.contactUserId),
+					),
+					and(
+						eq(schema.contactRelationship.userBId, sourceAgentUserId),
+						eq(schema.contactRelationship.userAId, schema.agentContact.contactUserId),
+					),
+				),
+			)
 			.where(pairFilter(schema.agentContact.agentUserId, schema.agentContact.contactUserId)),
 		db
 			.select({
@@ -307,8 +324,20 @@ export async function toDirectoryAgents(rows: DirectoryAgentDbRow[], sourceAgent
 	]);
 
 	const relationshipByTarget = new Map<string, DirectoryRelationshipState>();
+	const contactDirections = new Map<string, Set<string>>();
+	const activeRelationshipTargets = new Set<string>();
 	for (const contact of contacts) {
-		relationshipByTarget.set(counterpartId(sourceAgentUserId, contact), "contact");
+		const targetId = counterpartId(sourceAgentUserId, contact);
+		const directions = contactDirections.get(targetId) ?? new Set<string>();
+		directions.add(`${contact.agentUserId}:${contact.contactUserId}`);
+		contactDirections.set(targetId, directions);
+		if (contact.relationshipStatus === "active") activeRelationshipTargets.add(targetId);
+	}
+	for (const targetId of activeRelationshipTargets) {
+		const directions = contactDirections.get(targetId);
+		if (directions?.has(`${sourceAgentUserId}:${targetId}`) && directions.has(`${targetId}:${sourceAgentUserId}`)) {
+			relationshipByTarget.set(targetId, "contact");
+		}
 	}
 	for (const request of requests) {
 		const targetId =

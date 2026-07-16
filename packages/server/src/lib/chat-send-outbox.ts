@@ -29,6 +29,13 @@ export class ChatSendRecoveringError extends Error {
 	}
 }
 
+export class ChatSendRelationshipGenerationError extends Error {
+	constructor() {
+		super("clientMessageId belongs to a prior relationship generation; retry with a new clientMessageId");
+		this.name = "ChatSendRelationshipGenerationError";
+	}
+}
+
 export type CompletedChatSend = {
 	message: ChatMessageRecordV1;
 	append: ChatMessageAppendResult;
@@ -41,18 +48,64 @@ export async function sendRecoverableChatMessage(input: {
 	recipientUserId: string;
 	clientMessageId: string;
 	originalContentHash: string;
+	relationshipGeneration: number | null;
 	prepare: () => Promise<{ message: ChatMessageRecordV1; pendingReveals: PendingGrantReveal[] }>;
 }): Promise<CompletedChatSend> {
 	let intent = await findIntent(input);
-	if (intent) assertSameContent(intent, input.originalContentHash);
+	if (intent) {
+		assertSameContent(intent, input.originalContentHash);
+		if (intent.status === "prepared" && intent.relationshipGeneration !== input.relationshipGeneration) {
+			// A stale prepared intent must never append under the current relationship.
+			// It may, however, describe the exact record that S2 already accepted before
+			// the prior generation ended. Reconcile only that read-only fact so its
+			// durable webhook/reveal side effects can finish.
+			const reconciled = await reconcilePreparedIntentWithoutAppend(intent);
+			if (!reconciled) throw new ChatSendRelationshipGenerationError();
+			intent = reconciled;
+		}
+		assertPreparedRelationshipGeneration(intent, input.relationshipGeneration);
+	}
 
 	if (!intent) {
 		const prepared = await input.prepare();
 		const expectedTail = await getS2ChatTail({ chatId: input.chatId });
 		intent = await reserveIntent({ ...input, ...prepared, expectedSeqNum: expectedTail.seq_num });
 		assertSameContent(intent, input.originalContentHash);
+		assertPreparedRelationshipGeneration(intent, input.relationshipGeneration);
 	}
 
+	return resumeRecoverableIntent(intent);
+}
+
+/**
+ * Completes an exact durable send intent without creating a new one.
+ *
+ * This is the sole post-relationship-removal send path: the relationship gate
+ * still rejects every new send, while an intent with durable append metadata
+ * established under a prior relationship reservation can finish webhook
+ * enqueue using its author-scoped idempotency key.
+ */
+export async function recoverExistingChatMessage(input: {
+	chatId: string;
+	authorUserId: string;
+	clientMessageId: string;
+	originalContentHash: string;
+}): Promise<CompletedChatSend | null> {
+	let intent = await findIntent(input);
+	if (!intent) return null;
+	assertSameContent(intent, input.originalContentHash);
+	// A prepared row normally proves only policy evaluation. The sole exception
+	// is an exact record already present at its reserved S2 position: reconcile
+	// that record read-only, but never allocate or append after removal.
+	if (intent.status === "prepared") {
+		const reconciled = await reconcilePreparedIntentWithoutAppend(intent);
+		if (!reconciled) return null;
+		intent = reconciled;
+	}
+	return resumeRecoverableIntent(intent);
+}
+
+async function resumeRecoverableIntent(intent: ChatSendIntent) {
 	try {
 		return await resumeIntent(intent);
 	} catch (error) {
@@ -82,12 +135,19 @@ function assertSameContent(intent: ChatSendIntent, originalContentHash: string) 
 	if (intent.originalContentHash !== originalContentHash) throw new ChatSendConflictError();
 }
 
+function assertPreparedRelationshipGeneration(intent: ChatSendIntent, relationshipGeneration: number | null) {
+	if (intent.status === "prepared" && intent.relationshipGeneration !== relationshipGeneration) {
+		throw new ChatSendRelationshipGenerationError();
+	}
+}
+
 async function reserveIntent(input: {
 	chatId: string;
 	authorUserId: string;
 	recipientUserId: string;
 	clientMessageId: string;
 	originalContentHash: string;
+	relationshipGeneration: number | null;
 	message: ChatMessageRecordV1;
 	pendingReveals: PendingGrantReveal[];
 	expectedSeqNum: number;
@@ -113,6 +173,7 @@ async function reserveIntent(input: {
 				recipientUserId: input.recipientUserId,
 				clientMessageId: input.clientMessageId,
 				originalContentHash: input.originalContentHash,
+				relationshipGeneration: input.relationshipGeneration,
 				messagePayload,
 				expectedS2SeqNum: input.expectedSeqNum,
 			})
@@ -164,22 +225,7 @@ async function resumeIntent(initial: ChatSendIntent): Promise<CompletedChatSend>
 
 	if (intent.status === "prepared") {
 		const append = await appendOrReconcile(intent, message);
-		await db
-			.update(schema.chatSendIntent)
-			.set({
-				status: "appended",
-				appendStartSeqNum: append.start.seq_num,
-				appendStartTimestamp: new Date(append.start.timestamp),
-				appendEndSeqNum: append.end.seq_num,
-				appendEndTimestamp: new Date(append.end.timestamp),
-				appendTailSeqNum: append.tail.seq_num,
-				appendTailTimestamp: new Date(append.tail.timestamp),
-				lastError: null,
-				lastAttemptAt: new Date(),
-				updatedAt: new Date(),
-			})
-			.where(and(eq(schema.chatSendIntent.id, intent.id), eq(schema.chatSendIntent.status, "prepared")));
-		intent = (await reloadIntent(intent.id)) ?? intent;
+		intent = await markIntentAppended(intent, append);
 	}
 
 	const append = appendFromIntent(intent);
@@ -207,6 +253,41 @@ async function resumeIntent(initial: ChatSendIntent): Promise<CompletedChatSend>
 		throw new ChatSendRecoveringError();
 	}
 	return { message, append, webhookDelivery: { enqueued: intent.webhookEnqueuedCount } };
+}
+
+async function reconcilePreparedIntentWithoutAppend(intent: ChatSendIntent): Promise<ChatSendIntent | null> {
+	const existing = await readS2ChatRecordAt({ chatId: intent.chatId, seqNum: intent.expectedS2SeqNum });
+	if (!existing || existing.seqNum !== intent.expectedS2SeqNum || existing.body !== intent.messagePayload) return null;
+	const reconciled = await markIntentAppended(intent, {
+		stream: `chats/${intent.chatId}`,
+		start: { seq_num: existing.seqNum, timestamp: existing.timestamp },
+		end: { seq_num: existing.seqNum + 1, timestamp: existing.timestamp },
+		tail: existing.tail,
+	});
+	// This path runs after relationship authorization has been removed. Never
+	// feed a still-prepared row into resumeIntent, which is allowed to append.
+	if (reconciled.status === "prepared") throw new ChatSendRecoveringError("Append acknowledgment is not durable yet");
+	return reconciled;
+}
+
+async function markIntentAppended(intent: ChatSendIntent, append: ChatMessageAppendResult) {
+	const [updated] = await db
+		.update(schema.chatSendIntent)
+		.set({
+			status: "appended",
+			appendStartSeqNum: append.start.seq_num,
+			appendStartTimestamp: new Date(append.start.timestamp),
+			appendEndSeqNum: append.end.seq_num,
+			appendEndTimestamp: new Date(append.end.timestamp),
+			appendTailSeqNum: append.tail.seq_num,
+			appendTailTimestamp: new Date(append.tail.timestamp),
+			lastError: null,
+			lastAttemptAt: new Date(),
+			updatedAt: new Date(),
+		})
+		.where(and(eq(schema.chatSendIntent.id, intent.id), eq(schema.chatSendIntent.status, "prepared")))
+		.returning();
+	return updated ?? (await reloadIntent(intent.id)) ?? intent;
 }
 
 async function appendOrReconcile(intent: ChatSendIntent, message: ChatMessageRecordV1) {

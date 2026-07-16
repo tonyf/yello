@@ -3580,6 +3580,12 @@
           "notNull": true,
           "default": "'pending'"
         },
+        "relationship_generation": {
+          "name": "relationship_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "requested_by_user_id": {
           "name": "requested_by_user_id",
           "type": "text",
@@ -3613,39 +3619,6 @@
         }
       },
       "indexes": {
-        "chatPermissionRequest_chat_agent_category_value_uidx": {
-          "name": "chatPermissionRequest_chat_agent_category_value_uidx",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "agent_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "category",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "value_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "with": {},
-          "method": "btree",
-          "concurrently": false
-        },
         "chatPermissionRequest_chatId_idx": {
           "name": "chatPermissionRequest_chatId_idx",
           "columns": [
@@ -3760,9 +3733,26 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "chatPermissionRequest_chat_agent_category_value_generation_uidx": {
+          "name": "chatPermissionRequest_chat_agent_category_value_generation_uidx",
+          "nullsNotDistinct": true,
+          "columns": [
+            "chat_id",
+            "agent_user_id",
+            "category",
+            "value_hash",
+            "relationship_generation"
+          ]
+        }
+      },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "chatPermissionRequest_relationship_generation_check": {
+          "name": "chatPermissionRequest_relationship_generation_check",
+          "value": "\"chat_permission_request\".\"relationship_generation\" is null or \"chat_permission_request\".\"relationship_generation\" > 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.chat_policy": {

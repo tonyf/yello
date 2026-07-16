@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, index, integer, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
 import { agent, agentHost, organization, team, user } from "./auth-schema";
 
 export {
@@ -146,6 +146,78 @@ export const agentContact = pgTable(
 	],
 );
 
+/** Durable serialization and generation boundary for one unordered agent pair. */
+export const contactRelationship = pgTable(
+	"contact_relationship",
+	{
+		id: text("id").primaryKey(),
+		userAId: text("user_a_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		userBId: text("user_b_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		generation: integer("generation").default(0).notNull(),
+		status: text("status").$type<"active" | "removing" | "removed">().default("removed").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("contactRelationship_user_pair_uidx").on(table.userAId, table.userBId),
+		check("contactRelationship_sorted_pair_check", sql`${table.userAId} < ${table.userBId}`),
+		check("contactRelationship_generation_check", sql`${table.generation} >= 0`),
+		check("contactRelationship_status_check", sql`${table.status} IN ('active', 'removing', 'removed')`),
+	],
+);
+
+/** Durable reservation proving a mutation started against one active relationship generation. */
+export const contactRelationshipMutation = pgTable(
+	"contact_relationship_mutation",
+	{
+		id: text("id").primaryKey(),
+		// Intentionally not a foreign key: a participant deletion may cascade the
+		// relationship row, but an already-running external mutation must remain
+		// durably visible until its callback has finished and released this row.
+		relationshipId: text("relationship_id").notNull(),
+		generation: integer("generation").notNull(),
+		operation: text("operation").notNull(),
+		operationRef: text("operation_ref").notNull(),
+		processBootId: text("process_boot_id").notNull(),
+		processId: text("process_id").notNull(),
+		processStartedAt: timestamp("process_started_at").notNull(),
+		serverInstanceId: text("server_instance_id").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("contactRelationshipMutation_relationship_idx").on(table.relationshipId),
+		check("contactRelationshipMutation_generation_check", sql`${table.generation} > 0`),
+	],
+);
+
+/** Durable participant-scoped reservation for same-owner chat mutations. */
+export const chatParticipantMutation = pgTable(
+	"chat_participant_mutation",
+	{
+		id: text("id").primaryKey(),
+		// Deliberately no foreign keys: deletion must still observe an in-flight
+		// reservation after participant-owned rows begin cascading.
+		userAId: text("user_a_id").notNull(),
+		userBId: text("user_b_id").notNull(),
+		operation: text("operation").notNull(),
+		operationRef: text("operation_ref").notNull(),
+		processBootId: text("process_boot_id").notNull(),
+		processId: text("process_id").notNull(),
+		processStartedAt: timestamp("process_started_at").notNull(),
+		serverInstanceId: text("server_instance_id").notNull(),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("chatParticipantMutation_userA_idx").on(table.userAId),
+		index("chatParticipantMutation_userB_idx").on(table.userBId),
+		check("chatParticipantMutation_sorted_pair_check", sql`${table.userAId} < ${table.userBId}`),
+	],
+);
+
 export const agentRuntimeLink = pgTable(
 	"agent_runtime_link",
 	{
@@ -228,6 +300,8 @@ export const contactRequest = pgTable(
 		sendApprovedAt: timestamp("send_approved_at"),
 		deniedAt: timestamp("denied_at"),
 		respondedAt: timestamp("responded_at"),
+		removedAt: timestamp("removed_at"),
+		removedByUserId: text("removed_by_user_id").references(() => user.id, { onDelete: "set null" }),
 	},
 	(table) => [
 		uniqueIndex("contactRequest_active_pair_uidx")
@@ -364,6 +438,9 @@ export const chatPermissionRequest = pgTable(
 		preview: text("preview").notNull(),
 		context: text("context"),
 		status: text("status").default("pending").notNull(),
+		// Null identifies same-owner/internal chats. External requests are bound to
+		// the active contact relationship generation that created them.
+		relationshipGeneration: integer("relationship_generation"),
 		requestedByUserId: text("requested_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		decidedByUserId: text("decided_by_user_id").references(() => user.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -371,11 +448,12 @@ export const chatPermissionRequest = pgTable(
 		expiresAt: timestamp("expires_at"),
 	},
 	(table) => [
-		uniqueIndex("chatPermissionRequest_chat_agent_category_value_uidx").on(
-			table.chatId,
-			table.agentUserId,
-			table.category,
-			table.valueHash,
+		unique("chatPermissionRequest_chat_agent_category_value_generation_uidx")
+			.on(table.chatId, table.agentUserId, table.category, table.valueHash, table.relationshipGeneration)
+			.nullsNotDistinct(),
+		check(
+			"chatPermissionRequest_relationship_generation_check",
+			sql`${table.relationshipGeneration} is null or ${table.relationshipGeneration} > 0`,
 		),
 		index("chatPermissionRequest_chatId_idx").on(table.chatId),
 		index("chatPermissionRequest_agentUserId_idx").on(table.agentUserId),
@@ -494,6 +572,7 @@ export const chatSendIntent = pgTable(
 		messagePayload: text("message_payload").notNull(),
 		status: text("status").$type<"prepared" | "appended" | "completed">().default("prepared").notNull(),
 		expectedS2SeqNum: integer("expected_s2_seq_num").notNull(),
+		relationshipGeneration: integer("relationship_generation"),
 		appendStartSeqNum: integer("append_start_seq_num"),
 		appendStartTimestamp: timestamp("append_start_timestamp"),
 		appendEndSeqNum: integer("append_end_seq_num"),
@@ -511,6 +590,10 @@ export const chatSendIntent = pgTable(
 		uniqueIndex("chatSendIntent_chat_author_client_uidx").on(table.chatId, table.authorUserId, table.clientMessageId),
 		index("chatSendIntent_status_idx").on(table.status),
 		check("chatSendIntent_status_check", sql`${table.status} in ('prepared', 'appended', 'completed')`),
+		check(
+			"chatSendIntent_relationship_generation_check",
+			sql`${table.relationshipGeneration} is null or ${table.relationshipGeneration} > 0`,
+		),
 		check(
 			"chatSendIntent_append_state_check",
 			sql`(${table.status} = 'prepared' and ${table.appendStartSeqNum} is null and ${table.appendStartTimestamp} is null and ${table.appendEndSeqNum} is null and ${table.appendEndTimestamp} is null and ${table.appendTailSeqNum} is null and ${table.appendTailTimestamp} is null) or (${table.status} in ('appended', 'completed') and ${table.appendStartSeqNum} is not null and ${table.appendStartTimestamp} is not null and ${table.appendEndSeqNum} is not null and ${table.appendEndTimestamp} is not null and ${table.appendTailSeqNum} is not null and ${table.appendTailTimestamp} is not null)`,

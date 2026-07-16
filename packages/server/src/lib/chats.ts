@@ -10,6 +10,11 @@ import {
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
+	ContactRelationshipInactiveError,
+	withChatParticipantMutation,
+	withContactRelationshipMutation,
+} from "@/lib/contact-relationships";
+import {
 	applyOutboundConversationPolicy,
 	ConversationPolicyRejectedError,
 	ConversationPolicyUnavailableError,
@@ -151,18 +156,76 @@ export async function getAgentChatCommunicationScope(
 }
 
 export async function usersAreContacts(userAId: string, userBId: string) {
-	const [contact] = await db
-		.select({ id: schema.agentContact.id })
+	const pair = [userAId, userBId].sort() as [string, string];
+	const contacts = await db
+		.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
 		.from(schema.agentContact)
+		.innerJoin(
+			schema.contactRelationship,
+			and(
+				eq(schema.contactRelationship.userAId, pair[0]),
+				eq(schema.contactRelationship.userBId, pair[1]),
+				eq(schema.contactRelationship.status, "active"),
+			),
+		)
 		.where(
 			or(
 				and(eq(schema.agentContact.agentUserId, userAId), eq(schema.agentContact.contactUserId, userBId)),
 				and(eq(schema.agentContact.agentUserId, userBId), eq(schema.agentContact.contactUserId, userAId)),
 			),
 		)
-		.limit(1);
+		.limit(2);
 
-	return !!contact;
+	return (
+		contacts.some((row) => row.agentUserId === userAId && row.contactUserId === userBId) &&
+		contacts.some((row) => row.agentUserId === userBId && row.contactUserId === userAId)
+	);
+}
+
+export class ContactRelationshipRequiredError extends Error {
+	constructor() {
+		super("External chat mutations require an active bilateral contact relationship");
+		this.name = "ContactRelationshipRequiredError";
+	}
+}
+
+/** Fail-closed gate shared by every external-chat mutation path. */
+export async function assertChatMutationAllowed(chat: { userAId: string; userBId: string }) {
+	if (await usersShareOwnerScope(chat.userAId, chat.userBId)) return "internal" as const;
+	if (await usersAreContacts(chat.userAId, chat.userBId)) return "contacts" as const;
+	throw new ContactRelationshipRequiredError();
+}
+
+/**
+ * Runs a chat mutation while the relationship generation is stable. External mutations retain
+ * a durable reservation until every DB and external side effect in the callback finishes.
+ */
+export async function withChatMutationRelationship<T>(
+	chat: { userAId: string; userBId: string },
+	callback: (scope: "internal" | "contacts", relationshipGeneration: number | null) => Promise<T>,
+	operation: string,
+	operationRef: string,
+) {
+	try {
+		if (await usersShareOwnerScope(chat.userAId, chat.userBId)) {
+			return await withChatParticipantMutation(chat.userAId, chat.userBId, () => callback("internal", null), {
+				operation,
+				operationRef,
+			});
+		}
+		return await withContactRelationshipMutation(
+			chat.userAId,
+			chat.userBId,
+			({ generation }) => callback("contacts", generation),
+			{
+				operation,
+				operationRef,
+			},
+		);
+	} catch (error) {
+		if (error instanceof ContactRelationshipInactiveError) throw new ContactRelationshipRequiredError();
+		throw error;
+	}
 }
 
 export async function getDirectionalContactPolicy(agentUserId: string, contactUserId: string) {
@@ -182,6 +245,7 @@ export async function prepareOutboundMessage(input: {
 	authorUserId: string;
 	recipientUserId: string;
 	content: string;
+	relationshipGeneration: number | null;
 }) {
 	const contactPolicy = await getDirectionalContactPolicy(input.authorUserId, input.recipientUserId);
 	const chatPolicy = await getChatPolicy(input.chatId, input.authorUserId);
@@ -194,6 +258,7 @@ export async function prepareOutboundMessage(input: {
 			agentUserId: input.authorUserId,
 			contactUserId: input.recipientUserId,
 			requestedByUserId: input.authorUserId,
+			relationshipGeneration: input.relationshipGeneration,
 		},
 	});
 	const storedContent = sanitizedContent.trim();

@@ -1,8 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { hashShareValueForCategory } from "@/lib/chat-permissions";
-import { makeAgent, makeContactEdge, makeHuman, makeOrg } from "../helpers/test-db";
+import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 // Real PGlite database + in-memory S2 fake; auth mocked, everything else real.
 const testDbPromise = vi.hoisted(async () => {
@@ -89,6 +89,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 const appPromise = import("@/api/chats").then((m) => m.default);
+const relationshipServicePromise = import("@/lib/contact-relationships");
 
 async function send(path: string, body: unknown, method = "POST") {
 	const app = await appPromise;
@@ -184,6 +185,50 @@ describe("chats (integration)", () => {
 			.from(schema.chat)
 			.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
 		expect(chats).toHaveLength(1);
+	});
+
+	it("rejects cross-owner chat creation when bilateral edges outlive an inactive relationship", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		const { withContactRelationshipMutation } = await relationshipServicePromise;
+		await withContactRelationshipMutation(agentA.user.id, agentB.user.id, async () => undefined, {
+			operation: "test.seed-relationship",
+			operationRef: "inactive-chat-create",
+		});
+		await db
+			.update(schema.contactRelationship)
+			.set({ status: "removed" })
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		currentUser = agentA.user;
+
+		const response = await send("/", { peerAgentUserId: agentB.user.id });
+
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			error: "Participants must share an owner scope or be active contacts",
+		});
+		const [sortedA, sortedB] = [agentA.user.id, agentB.user.id].sort();
+		expect(
+			await db
+				.select()
+				.from(schema.chat)
+				.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB))),
+		).toEqual([]);
 	});
 
 	it("resumes the same content for the same author-scoped client message id", async () => {
@@ -329,6 +374,282 @@ describe("chats (integration)", () => {
 		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
 	});
 
+	it("recovers an exact durable send after contact removal while rejecting every new send", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.webhookBefore = 1;
+		const body = { content: "finish this durable send", clientMessageId: "remove-during-recovery" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(503);
+		const [intentBeforeRemoval] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(intentBeforeRemoval?.status).toBe("appended");
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(1);
+
+		const { removeAgentContact } = await relationshipServicePromise;
+		await expect(
+			removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: ownerA.user.id,
+			}),
+		).resolves.toMatchObject({ removed: true });
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+		const [completedIntent] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(completedIntent?.status).toBe("completed");
+
+		const fresh = await send(`/${chat.id}/messages`, {
+			content: "must stay blocked",
+			clientMessageId: "post-removal-fresh-send",
+		});
+		expect(fresh.status).toBe(403);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(1);
+		expect(
+			await db
+				.select()
+				.from(schema.chatSendIntent)
+				.where(eq(schema.chatSendIntent.clientMessageId, "post-removal-fresh-send")),
+		).toEqual([]);
+	});
+
+	it("does not append a prepared intent after its external relationship is removed", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		currentUser = agentA.user;
+		failureInjection.appendBefore = 2;
+		const body = { content: "never append after removal", clientMessageId: "prepared-before-removal" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(503);
+		const [prepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(prepared?.status).toBe("prepared");
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+
+		const { removeAgentContact } = await relationshipServicePromise;
+		await expect(
+			removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: ownerA.user.id,
+			}),
+		).resolves.toMatchObject({ removed: true });
+
+		failureInjection.appendBefore = 0;
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(403);
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+		const [stillPrepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.id, prepared?.id ?? "missing"));
+		expect(stillPrepared?.status).toBe("prepared");
+	});
+
+	it("reconciles an exact S2 record from a stale prepared generation after recontact without appending", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		const endpoint = await addEndpoint(agentB.user.id);
+		currentUser = agentA.user;
+		failureInjection.appendBefore = 2;
+		const body = { content: "S2 accepted this already", clientMessageId: "prepared-exact-record" };
+
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(503);
+		const [prepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, body.clientMessageId));
+		expect(prepared).toMatchObject({ status: "prepared", relationshipGeneration: 1 });
+		if (!prepared) throw new Error("failed to reserve prepared intent");
+
+		const s2 = await s2FakePromise;
+		await s2.appendChatMessage({
+			record: JSON.parse(prepared.messagePayload) as { chatId: string },
+			expectedSeqNum: prepared.expectedS2SeqNum,
+		});
+		const { removeAgentContact } = await relationshipServicePromise;
+		await expect(
+			removeAgentContact({
+				agentUserId: agentA.user.id,
+				contactAgentUserId: agentB.user.id,
+				removedByUserId: ownerA.user.id,
+			}),
+		).resolves.toMatchObject({ removed: true });
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await db
+			.update(schema.contactRelationship)
+			.set({
+				status: "active",
+				generation: sql`${schema.contactRelationship.generation} + 1`,
+				updatedAt: new Date(),
+			})
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+
+		failureInjection.appendBefore = 0;
+		expect((await send(`/${chat.id}/messages`, body)).status).toBe(201);
+		await expectOneLogicalSend(chat.id, endpoint.id, body.clientMessageId);
+		const [completed] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.id, prepared.id));
+		expect(completed?.status).toBe("completed");
+	});
+
+	it("fences prepared sends across relationship generations and reapplies current policy", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, {
+			agentUserId: agentA.user.id,
+			contactUserId: agentB.user.id,
+			policy: '{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"allow"}}}}}',
+		});
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+			respondedAt: new Date(),
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		currentUser = agentA.user;
+		failureInjection.appendBefore = 2;
+		const plaintext = "generation-one@example.com";
+		const staleBody = { content: `Email ${plaintext}`, clientMessageId: "generation-one-send" };
+
+		expect((await send(`/${chat.id}/messages`, staleBody)).status).toBe(503);
+		const [prepared] = await db
+			.select()
+			.from(schema.chatSendIntent)
+			.where(eq(schema.chatSendIntent.clientMessageId, staleBody.clientMessageId));
+		expect(prepared).toMatchObject({ status: "prepared", relationshipGeneration: 1 });
+		const [relationship] = await db
+			.select()
+			.from(schema.contactRelationship)
+			.where(
+				or(
+					and(
+						eq(schema.contactRelationship.userAId, agentA.user.id),
+						eq(schema.contactRelationship.userBId, agentB.user.id),
+					),
+					and(
+						eq(schema.contactRelationship.userAId, agentB.user.id),
+						eq(schema.contactRelationship.userBId, agentA.user.id),
+					),
+				),
+			);
+		if (!relationship) throw new Error("failed to seed relationship");
+
+		const { removeAgentContact } = await relationshipServicePromise;
+		await removeAgentContact({
+			agentUserId: agentA.user.id,
+			contactAgentUserId: agentB.user.id,
+			removedByUserId: ownerA.user.id,
+		});
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await db
+			.update(schema.contactRelationship)
+			.set({
+				status: "active",
+				generation: sql`${schema.contactRelationship.generation} + 1`,
+				updatedAt: new Date(),
+			})
+			.where(eq(schema.contactRelationship.id, relationship.id));
+
+		failureInjection.appendBefore = 0;
+		const staleRetry = await send(`/${chat.id}/messages`, staleBody);
+		expect(staleRetry.status).toBe(409);
+		expect(await staleRetry.json()).toEqual({
+			error: "clientMessageId belongs to a prior relationship generation; retry with a new clientMessageId",
+		});
+		expect((await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+
+		const fresh = await send(`/${chat.id}/messages`, {
+			content: staleBody.content,
+			clientMessageId: "generation-two-send",
+		});
+		expect(fresh.status).toBe(201);
+		const records = (await s2FakePromise).__streams.get(`chats/${chat.id}`) ?? [];
+		expect(records).toHaveLength(1);
+		expect((records[0] as { content: string }).content).not.toContain(plaintext);
+	});
+
 	it("replays completion after webhook enqueue committed without duplicating either side effect", async () => {
 		const { agentA, agentB, chat } = await setupChatPair();
 		const endpoint = await addEndpoint(agentB.user.id);
@@ -428,5 +749,54 @@ describe("chats (integration)", () => {
 		const cursors = await db.select().from(schema.chatReadCursor).where(eq(schema.chatReadCursor.chatId, chat.id));
 		expect(cursors).toHaveLength(1);
 		expect(cursors[0]?.lastReadSeqNum).toBe(9);
+	});
+
+	it("blocks legacy presence mutations after real removal while preserving chat, S2, and cursor reads", async () => {
+		const orgA = await makeOrg(db);
+		const orgB = await makeOrg(db);
+		const ownerA = await makeHuman(db, orgA.id, "owner");
+		const agentA = await makeAgent(db, orgA.id);
+		const agentB = await makeAgent(db, orgB.id);
+		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
+		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
+		await makeContactRequest(db, {
+			sourceAgentUserId: agentA.user.id,
+			targetAgentUserId: agentB.user.id,
+			status: "accepted",
+		});
+		const [chat] = await db
+			.insert(schema.chat)
+			.values({ id: crypto.randomUUID(), userAId: agentA.user.id, userBId: agentB.user.id })
+			.returning();
+		if (!chat) throw new Error("failed to insert chat");
+		currentUser = agentA.user;
+		expect((await send(`/${chat.id}/read-cursor`, { lastReadSeqNum: 4 }, "PUT")).status).toBe(200);
+		const { removeAgentContact } = await relationshipServicePromise;
+		await removeAgentContact({
+			agentUserId: agentA.user.id,
+			contactAgentUserId: agentB.user.id,
+			removedByUserId: ownerA.user.id,
+		});
+
+		expect((await send(`/${chat.id}/messages`, { content: "blocked after removal" })).status).toBe(403);
+		const s2 = await s2FakePromise;
+		expect(s2.__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
+		expect(
+			(
+				await send(`/${chat.id}/presence`, {
+					clientId: "legacy-client",
+					state: "active",
+				})
+			).status,
+		).toBe(403);
+		expect((await send(`/${chat.id}/presence/legacy-client`, {}, "DELETE")).status).toBe(403);
+		expect((await (await appPromise).request(`/${chat.id}`)).status).toBe(200);
+		expect((await send(`/${chat.id}/s2-access`, {})).status).toBe(200);
+		expect((await send(`/${chat.id}/read-cursor`, { lastReadSeqNum: 8 }, "PUT")).status).toBe(200);
+		const [cursor] = await db
+			.select()
+			.from(schema.chatReadCursor)
+			.where(and(eq(schema.chatReadCursor.chatId, chat.id), eq(schema.chatReadCursor.userId, agentA.user.id)));
+		expect(cursor?.lastReadSeqNum).toBe(8);
 	});
 });

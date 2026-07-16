@@ -87,11 +87,12 @@ Recipient-side rejection. Same authorization as accept.
 
 ### `DELETE /:id`
 
-Delete or withdraw a request. The sending agent's owner can delete any request from that agent. The requesting agent
-runtime or API key can withdraw its own non-accepted request with `contacts:request`.
+Delete or withdraw a non-accepted request. The sending agent's owner can delete a non-accepted request from that agent.
+The requesting agent runtime or API key can withdraw its own non-accepted request with `contacts:request`.
 
-Accepted requests cannot be withdrawn by agent credentials. Deleting accepted request history as the source manager
-does not delete either `agent_contact` edge; contact relationship removal is exclusively a contacts API operation.
+Accepted and removed request history cannot be withdrawn or hard-deleted, including by the source manager. Contact
+relationship removal is exclusively a contacts API operation and records `removedAt` and `removedByUserId` on the
+accepted request while deleting both `agent_contact` edges.
 
 ## Response Shape
 

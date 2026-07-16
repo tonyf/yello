@@ -1,5 +1,5 @@
 {
-	"id": "9718c056-a69d-46f3-bc04-37809d6d8e3f",
+	"id": "08816f61-3d3e-477b-8be1-eec88e5bf56c",
 	"prevId": "00000000-0000-0000-0000-000000000000",
 	"version": "7",
 	"dialect": "postgresql",
@@ -3102,14 +3102,14 @@
 					"columns": [
 						{
 							"expression": "least(\"user_a_id\", \"user_b_id\")",
-							"isExpression": true,
 							"asc": true,
+							"isExpression": true,
 							"nulls": "last"
 						},
 						{
 							"expression": "greatest(\"user_a_id\", \"user_b_id\")",
-							"isExpression": true,
 							"asc": true,
+							"isExpression": true,
 							"nulls": "last"
 						}
 					],
@@ -3392,6 +3392,12 @@
 					"notNull": true,
 					"default": "'pending'"
 				},
+				"relationship_generation": {
+					"name": "relationship_generation",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": false
+				},
 				"requested_by_user_id": {
 					"name": "requested_by_user_id",
 					"type": "text",
@@ -3425,39 +3431,6 @@
 				}
 			},
 			"indexes": {
-				"chatPermissionRequest_chat_agent_category_value_uidx": {
-					"name": "chatPermissionRequest_chat_agent_category_value_uidx",
-					"columns": [
-						{
-							"expression": "chat_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						},
-						{
-							"expression": "agent_user_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						},
-						{
-							"expression": "category",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						},
-						{
-							"expression": "value_hash",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": true,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				},
 				"chatPermissionRequest_chatId_idx": {
 					"name": "chatPermissionRequest_chatId_idx",
 					"columns": [
@@ -3552,9 +3525,20 @@
 				}
 			},
 			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
+			"uniqueConstraints": {
+				"chatPermissionRequest_chat_agent_category_value_generation_uidx": {
+					"name": "chatPermissionRequest_chat_agent_category_value_generation_uidx",
+					"nullsNotDistinct": true,
+					"columns": ["chat_id", "agent_user_id", "category", "value_hash", "relationship_generation"]
+				}
+			},
 			"policies": {},
-			"checkConstraints": {},
+			"checkConstraints": {
+				"chatPermissionRequest_relationship_generation_check": {
+					"name": "chatPermissionRequest_relationship_generation_check",
+					"value": "\"chat_permission_request\".\"relationship_generation\" is null or \"chat_permission_request\".\"relationship_generation\" > 0"
+				}
+			},
 			"isRLSEnabled": false
 		},
 		"public.chat_policy": {
@@ -3854,6 +3838,12 @@
 					"primaryKey": false,
 					"notNull": true
 				},
+				"relationship_generation": {
+					"name": "relationship_generation",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": false
+				},
 				"append_start_seq_num": {
 					"name": "append_start_seq_num",
 					"type": "integer",
@@ -4009,6 +3999,10 @@
 				"chatSendIntent_status_check": {
 					"name": "chatSendIntent_status_check",
 					"value": "\"chat_send_intent\".\"status\" in ('prepared', 'appended', 'completed')"
+				},
+				"chatSendIntent_relationship_generation_check": {
+					"name": "chatSendIntent_relationship_generation_check",
+					"value": "\"chat_send_intent\".\"relationship_generation\" is null or \"chat_send_intent\".\"relationship_generation\" > 0"
 				},
 				"chatSendIntent_append_state_check": {
 					"name": "chatSendIntent_append_state_check",
@@ -4197,6 +4191,214 @@
 			"checkConstraints": {},
 			"isRLSEnabled": false
 		},
+		"public.contact_relationship": {
+			"name": "contact_relationship",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"user_a_id": {
+					"name": "user_a_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"user_b_id": {
+					"name": "user_b_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"generation": {
+					"name": "generation",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true,
+					"default": 0
+				},
+				"status": {
+					"name": "status",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "'removed'"
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				},
+				"updated_at": {
+					"name": "updated_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"contactRelationship_user_pair_uidx": {
+					"name": "contactRelationship_user_pair_uidx",
+					"columns": [
+						{
+							"expression": "user_a_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "user_b_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {
+				"contact_relationship_user_a_id_user_id_fk": {
+					"name": "contact_relationship_user_a_id_user_id_fk",
+					"tableFrom": "contact_relationship",
+					"tableTo": "user",
+					"columnsFrom": ["user_a_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				},
+				"contact_relationship_user_b_id_user_id_fk": {
+					"name": "contact_relationship_user_b_id_user_id_fk",
+					"tableFrom": "contact_relationship",
+					"tableTo": "user",
+					"columnsFrom": ["user_b_id"],
+					"columnsTo": ["id"],
+					"onDelete": "cascade",
+					"onUpdate": "no action"
+				}
+			},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"contactRelationship_sorted_pair_check": {
+					"name": "contactRelationship_sorted_pair_check",
+					"value": "\"contact_relationship\".\"user_a_id\" < \"contact_relationship\".\"user_b_id\""
+				},
+				"contactRelationship_generation_check": {
+					"name": "contactRelationship_generation_check",
+					"value": "\"contact_relationship\".\"generation\" >= 0"
+				},
+				"contactRelationship_status_check": {
+					"name": "contactRelationship_status_check",
+					"value": "\"contact_relationship\".\"status\" IN ('active', 'removing', 'removed')"
+				}
+			},
+			"isRLSEnabled": false
+		},
+		"public.contact_relationship_mutation": {
+			"name": "contact_relationship_mutation",
+			"schema": "",
+			"columns": {
+				"id": {
+					"name": "id",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"relationship_id": {
+					"name": "relationship_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"generation": {
+					"name": "generation",
+					"type": "integer",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"operation": {
+					"name": "operation",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"operation_ref": {
+					"name": "operation_ref",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"process_boot_id": {
+					"name": "process_boot_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"process_id": {
+					"name": "process_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"process_started_at": {
+					"name": "process_started_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"server_instance_id": {
+					"name": "server_instance_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"created_at": {
+					"name": "created_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": true,
+					"default": "now()"
+				}
+			},
+			"indexes": {
+				"contactRelationshipMutation_relationship_idx": {
+					"name": "contactRelationshipMutation_relationship_idx",
+					"columns": [
+						{
+							"expression": "relationship_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"contactRelationshipMutation_generation_check": {
+					"name": "contactRelationshipMutation_generation_check",
+					"value": "\"contact_relationship_mutation\".\"generation\" > 0"
+				}
+			},
+			"isRLSEnabled": false
+		},
 		"public.contact_request": {
 			"name": "contact_request",
 			"schema": "",
@@ -4274,6 +4476,18 @@
 					"type": "timestamp",
 					"primaryKey": false,
 					"notNull": false
+				},
+				"removed_at": {
+					"name": "removed_at",
+					"type": "timestamp",
+					"primaryKey": false,
+					"notNull": false
+				},
+				"removed_by_user_id": {
+					"name": "removed_by_user_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false
 				}
 			},
 			"indexes": {
@@ -4282,22 +4496,22 @@
 					"columns": [
 						{
 							"expression": "least(\"source_agent_user_id\", \"target_agent_user_id\")",
-							"isExpression": true,
 							"asc": true,
+							"isExpression": true,
 							"nulls": "last"
 						},
 						{
 							"expression": "greatest(\"source_agent_user_id\", \"target_agent_user_id\")",
-							"isExpression": true,
 							"asc": true,
+							"isExpression": true,
 							"nulls": "last"
 						}
 					],
 					"isUnique": true,
+					"where": "\"contact_request\".\"status\" IN ('pending_approval', 'pending')",
 					"concurrently": false,
 					"method": "btree",
-					"with": {},
-					"where": "\"contact_request\".\"status\" IN ('pending_approval', 'pending')"
+					"with": {}
 				},
 				"contactRequest_sourceAgentUserId_idx": {
 					"name": "contactRequest_sourceAgentUserId_idx",
@@ -4396,70 +4610,21 @@
 					"columnsTo": ["id"],
 					"onDelete": "set null",
 					"onUpdate": "no action"
+				},
+				"contact_request_removed_by_user_id_user_id_fk": {
+					"name": "contact_request_removed_by_user_id_user_id_fk",
+					"tableFrom": "contact_request",
+					"tableTo": "user",
+					"columnsFrom": ["removed_by_user_id"],
+					"columnsTo": ["id"],
+					"onDelete": "set null",
+					"onUpdate": "no action"
 				}
 			},
 			"compositePrimaryKeys": {},
 			"uniqueConstraints": {},
 			"policies": {},
 			"checkConstraints": {},
-			"isRLSEnabled": false
-		},
-		"public.handle_registry": {
-			"name": "handle_registry",
-			"schema": "",
-			"columns": {
-				"handle": {
-					"name": "handle",
-					"type": "text",
-					"primaryKey": true,
-					"notNull": true
-				},
-				"owner_type": {
-					"name": "owner_type",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				},
-				"owner_id": {
-					"name": "owner_id",
-					"type": "text",
-					"primaryKey": false,
-					"notNull": true
-				}
-			},
-			"indexes": {
-				"handleRegistry_owner_uidx": {
-					"name": "handleRegistry_owner_uidx",
-					"columns": [
-						{
-							"expression": "owner_type",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						},
-						{
-							"expression": "owner_id",
-							"isExpression": false,
-							"asc": true,
-							"nulls": "last"
-						}
-					],
-					"isUnique": true,
-					"concurrently": false,
-					"method": "btree",
-					"with": {}
-				}
-			},
-			"foreignKeys": {},
-			"compositePrimaryKeys": {},
-			"uniqueConstraints": {},
-			"policies": {},
-			"checkConstraints": {
-				"handleRegistry_owner_type_check": {
-					"name": "handleRegistry_owner_type_check",
-					"value": "\"handle_registry\".\"owner_type\" IN ('user', 'organization')"
-				}
-			},
 			"isRLSEnabled": false
 		},
 		"public.external_sync_job": {
@@ -4631,6 +4796,64 @@
 				"externalSyncJob_claim_check": {
 					"name": "externalSyncJob_claim_check",
 					"value": "(\"external_sync_job\".\"status\" = 'processing') = (\"external_sync_job\".\"claim_token\" IS NOT NULL AND \"external_sync_job\".\"claimed_at\" IS NOT NULL AND \"external_sync_job\".\"claim_expires_at\" IS NOT NULL)"
+				}
+			},
+			"isRLSEnabled": false
+		},
+		"public.handle_registry": {
+			"name": "handle_registry",
+			"schema": "",
+			"columns": {
+				"handle": {
+					"name": "handle",
+					"type": "text",
+					"primaryKey": true,
+					"notNull": true
+				},
+				"owner_type": {
+					"name": "owner_type",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				},
+				"owner_id": {
+					"name": "owner_id",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": true
+				}
+			},
+			"indexes": {
+				"handleRegistry_owner_uidx": {
+					"name": "handleRegistry_owner_uidx",
+					"columns": [
+						{
+							"expression": "owner_type",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": true,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
+			"foreignKeys": {},
+			"compositePrimaryKeys": {},
+			"uniqueConstraints": {},
+			"policies": {},
+			"checkConstraints": {
+				"handleRegistry_owner_type_check": {
+					"name": "handleRegistry_owner_type_check",
+					"value": "\"handle_registry\".\"owner_type\" IN ('user', 'organization')"
 				}
 			},
 			"isRLSEnabled": false

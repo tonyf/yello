@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 const baselineFilename = "0000_initial.sql";
 const contactRequestForwardMigrationFilename = "0001_contact_request_forward_rename.sql";
+const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -14,6 +15,10 @@ async function applyBaseline(pglite: PGlite) {
 
 async function applyContactRequestForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, contactRequestForwardMigrationFilename), "utf8"));
+}
+
+async function applyContactRelationshipForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, contactRelationshipForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -100,15 +105,19 @@ describe("database migrations", () => {
 		await pglite.close();
 	});
 
-	test("contains the baseline and contact-request forward migration with matching schema snapshots", () => {
+	test("contains the baseline and forward migrations with matching schema snapshots", () => {
 		const sqlFiles = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql"));
 		const snapshotFiles = readdirSync(join(migrationsDir, "meta")).filter((file) => file.endsWith("_snapshot.json"));
 		const journal = JSON.parse(readFileSync(join(migrationsDir, "meta/_journal.json"), "utf8")) as {
 			entries: Array<{ idx: number; tag: string }>;
 		};
 
-		expect(sqlFiles).toEqual([baselineFilename, contactRequestForwardMigrationFilename]);
-		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json"]);
+		expect(sqlFiles).toEqual([
+			baselineFilename,
+			contactRequestForwardMigrationFilename,
+			contactRelationshipForwardMigrationFilename,
+		]);
+		expect(snapshotFiles).toEqual(["0000_snapshot.json", "0001_snapshot.json", "0002_snapshot.json"]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
 			{
@@ -118,12 +127,20 @@ describe("database migrations", () => {
 				tag: "0001_contact_request_forward_rename",
 				breakpoints: true,
 			},
+			{
+				idx: 2,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0002_contact_relationship_lifecycle",
+				breakpoints: true,
+			},
 		]);
 	});
 
 	test("renames the legacy friend-request schema and preserves existing request data", async () => {
 		await pglite.exec(`
 			CREATE TABLE "user" ("id" text PRIMARY KEY);
+			CREATE TABLE "chat_send_intent" ("id" text PRIMARY KEY);
 			CREATE TABLE "friend_request" (
 				"id" text PRIMARY KEY,
 				"from_agent_user_id" text NOT NULL,
@@ -157,6 +174,7 @@ describe("database migrations", () => {
 		`);
 
 		await applyContactRequestForwardMigration(pglite);
+		await applyContactRelationshipForwardMigration(pglite);
 
 		expect((await pglite.query(`SELECT to_regclass('public.friend_request') AS name`)).rows).toEqual([
 			{ name: null },
@@ -195,11 +213,51 @@ describe("database migrations", () => {
 				"contactRequest_active_pair_uidx",
 			]),
 		);
+		expect(
+			(
+				await pglite.query<{ table_name: string }>(
+					`SELECT table_name FROM information_schema.tables
+					 WHERE table_schema = 'public' AND table_name LIKE 'contact_relationship%'
+					 ORDER BY table_name`,
+				)
+			).rows,
+		).toEqual([{ table_name: "contact_relationship" }, { table_name: "contact_relationship_mutation" }]);
+		expect(
+			(
+				await pglite.query<{ column_name: string }>(
+					`SELECT column_name FROM information_schema.columns
+					 WHERE table_schema = 'public' AND table_name = 'contact_request'
+					   AND column_name IN ('removed_at', 'removed_by_user_id')
+					 ORDER BY column_name`,
+				)
+			).rows,
+		).toEqual([{ column_name: "removed_at" }, { column_name: "removed_by_user_id" }]);
+		expect(
+			(
+				await pglite.query<{ column_name: string; is_nullable: string }>(
+					`SELECT column_name, is_nullable FROM information_schema.columns
+					 WHERE table_schema = 'public' AND table_name IN ('chat_send_intent', 'chat_permission_request')
+					   AND column_name = 'relationship_generation'`,
+				)
+			).rows,
+		).toEqual([{ column_name: "relationship_generation", is_nullable: "YES" }]);
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ("id", "relationship_generation")
+				 VALUES ('legacy-null-generation', null), ('legacy-positive-generation', 1)`,
+			),
+		).resolves.toBeDefined();
+		await expect(
+			pglite.query(
+				`INSERT INTO "chat_send_intent" ("id", "relationship_generation") VALUES ('legacy-zero-generation', 0)`,
+			),
+		).rejects.toThrow(/chatSendIntent_relationship_generation_check|check constraint/);
 	});
 
 	test("keeps the renamed baseline intact when the forward migration runs on a fresh database", async () => {
 		await applyBaseline(pglite);
 		await expect(applyContactRequestForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(
@@ -208,6 +266,89 @@ describe("database migrations", () => {
 				 VALUES ('fresh-request', 'fresh-source', 'fresh-target')`,
 			),
 		).resolves.toBeDefined();
+	});
+
+	test("backfills legacy prepared contact sends with the active relationship generation", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "legacy-author", "legacy-author", "agent");
+		await insertUser(pglite, "legacy-recipient", "legacy-recipient", "agent");
+		await insertUser(pglite, "internal-recipient", "internal-recipient", "agent");
+		await insertUser(pglite, "internal-owner", "internal-owner");
+		await pglite.exec(`
+			INSERT INTO "agent_ownership" ("id", "agent_user_id", "owner_type", "owner_user_id") VALUES
+				('ownership-legacy-author', 'legacy-author', 'user', 'internal-owner'),
+				('ownership-internal-recipient', 'internal-recipient', 'user', 'internal-owner');
+			INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id") VALUES
+				('edge-a-b', 'legacy-author', 'legacy-recipient'),
+				('edge-b-a', 'legacy-recipient', 'legacy-author'),
+				('edge-a-internal', 'legacy-author', 'internal-recipient'),
+				('edge-internal-a', 'internal-recipient', 'legacy-author');
+			INSERT INTO "chat" ("id", "user_a_id", "user_b_id") VALUES
+				('legacy-contact-chat', 'legacy-author', 'legacy-recipient'),
+				('legacy-internal-chat', 'internal-recipient', 'legacy-author');
+			INSERT INTO "chat_send_intent" (
+				"id", "chat_id", "author_user_id", "recipient_user_id", "client_message_id",
+				"original_content_hash", "message_payload", "expected_s2_seq_num"
+			) VALUES
+				('legacy-contact-intent', 'legacy-contact-chat', 'legacy-author', 'legacy-recipient', 'contact-message', 'hash', '{}', 0),
+				('legacy-internal-intent', 'legacy-internal-chat', 'legacy-author', 'internal-recipient', 'internal-message', 'hash', '{}', 0);
+		`);
+
+		await applyContactRelationshipForwardMigration(pglite);
+
+		expect(
+			(
+				await pglite.query(
+					`SELECT "id", "relationship_generation" FROM "chat_send_intent"
+					 WHERE "id" LIKE 'legacy-%-intent' ORDER BY "id"`,
+				)
+			).rows,
+		).toEqual([
+			{ id: "legacy-contact-intent", relationship_generation: 1 },
+			{ id: "legacy-internal-intent", relationship_generation: null },
+		]);
+	});
+
+	test("backfills one active relationship for each reciprocal legacy contact pair", async () => {
+		await applyBaseline(pglite);
+		await insertUser(pglite, "legacy-agent-a", "legacy-agent-a", "agent");
+		await insertUser(pglite, "legacy-agent-b", "legacy-agent-b", "agent");
+		await insertUser(pglite, "legacy-agent-c", "legacy-agent-c", "agent");
+		await pglite.query(
+			`INSERT INTO "agent_contact" ("id", "agent_user_id", "contact_user_id", "created_at") VALUES
+			 ('legacy-a-b', 'legacy-agent-a', 'legacy-agent-b', '2025-01-02T00:00:00Z'),
+			 ('legacy-b-a', 'legacy-agent-b', 'legacy-agent-a', '2025-01-01T00:00:00Z'),
+			 ('legacy-a-c', 'legacy-agent-a', 'legacy-agent-c', '2025-01-03T00:00:00Z')`,
+		);
+
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
+
+		expect(
+			(
+				await pglite.query<{
+					id: string;
+					user_a_id: string;
+					user_b_id: string;
+					generation: number;
+					status: string;
+					created_at_is_earliest: boolean;
+				}>(
+					`SELECT "id", "user_a_id", "user_b_id", "generation", "status",
+					        "created_at" = timestamp '2025-01-01 00:00:00' AS "created_at_is_earliest"
+					 FROM "contact_relationship" ORDER BY "user_a_id", "user_b_id"`,
+				)
+			).rows,
+		).toEqual([
+			{
+				id: "legacy-contact:14:legacy-agent-a:legacy-agent-b",
+				user_a_id: "legacy-agent-a",
+				user_b_id: "legacy-agent-b",
+				generation: 1,
+				status: "active",
+				created_at_is_earliest: true,
+			},
+		]);
 	});
 
 	test("enforces recoverable webhook claim state in the fresh baseline", async () => {
@@ -356,7 +497,35 @@ describe("database migrations", () => {
 			`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
 		);
 		expect(tables.rows.map((row) => row.table_name)).toEqual(
-			expect.arrayContaining(["agent_ownership", "agent_visibility_grant", "handle_registry", "team", "user"]),
+			expect.arrayContaining([
+				"agent_ownership",
+				"agent_visibility_grant",
+				"contact_relationship",
+				"contact_relationship_mutation",
+				"handle_registry",
+				"team",
+				"user",
+			]),
+		);
+		const reservationColumns = await pglite.query<{ column_name: string; is_nullable: string }>(
+			`SELECT column_name, is_nullable
+			 FROM information_schema.columns
+			 WHERE table_name = 'contact_relationship_mutation'
+			 ORDER BY column_name`,
+		);
+		expect(reservationColumns.rows).toEqual(
+			expect.arrayContaining(
+				[
+					"generation",
+					"operation",
+					"operation_ref",
+					"process_boot_id",
+					"process_id",
+					"process_started_at",
+					"relationship_id",
+					"server_instance_id",
+				].map((column_name) => ({ column_name, is_nullable: "NO" })),
+			),
 		);
 	});
 

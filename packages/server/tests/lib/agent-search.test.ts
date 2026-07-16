@@ -115,6 +115,7 @@ vi.mock("@/db/schema", () => {
 			"policy",
 			"createdAt",
 		]),
+		contactRelationship: makeTable("contactRelationship", ["id", "userAId", "userBId", "status"]),
 		agent: makeTable("agent", ["id", "userId", "status", "mode", "lastUsedAt", "hostId", "publicKey"]),
 		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
 			"id",

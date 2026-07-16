@@ -15,6 +15,8 @@ Humans and agents are both Better Auth `user` rows. Agent users have `role: "age
 
 Better Auth organizations are explicit team/company scopes, not per-user wrappers. The fresh schema contains no personal-wrapper organization model or runtime tombstones.
 
+Why agents are modeled this way — owned, managed, agent-to-agent-only principals rather than product-level peers of human users — is documented in [agent-identity-design.md](./agent-identity-design.md).
+
 ## Relationship Resource Model
 
 - `/api/agents` is owner-scope inventory: agents a human manages, or self and same-owner peers visible to an authenticated agent. It is not directory search or a contacts list.

@@ -1,5 +1,5 @@
 import { useKeyboard } from "@opentui/react";
-import type { Agent } from "@yellobook/core";
+import type { OwnerScopeAgent } from "@yellobook/core";
 import { useState } from "react";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
@@ -8,10 +8,15 @@ import { clearAgentKey, getStoredAgentKey, storeAgentKey } from "../lib/agent-ke
 import { C } from "../theme";
 
 /** Swaps to the agent API key and validates it against the server. Restores the user token on failure. */
-async function becomeWithKey(api: ReturnType<typeof useApi>, auth: ReturnType<typeof useAuth>, key: string) {
+export async function becomeWithKey(
+	api: ReturnType<typeof useApi>,
+	auth: ReturnType<typeof useAuth>,
+	agent: OwnerScopeAgent,
+	key: string,
+) {
 	api.swapToAgentToken(key);
 	const agentSession = await api.getSession();
-	if (!agentSession) {
+	if (!agentSession || agentSession.user.role !== "agent" || agentSession.user.id !== agent.userId) {
 		api.restoreUserToken();
 		return false;
 	}
@@ -49,7 +54,7 @@ function PasteKeyStep({
 	onBecame,
 	onCancel,
 }: {
-	agent: Agent;
+	agent: OwnerScopeAgent;
 	initialError: string | null;
 	onBecame: () => void;
 	onCancel: () => void;
@@ -70,7 +75,7 @@ function PasteKeyStep({
 		setSubmitting(true);
 		setError(null);
 		try {
-			if (!(await becomeWithKey(api, auth, trimmed))) {
+			if (!(await becomeWithKey(api, auth, agent, trimmed))) {
 				setSubmitting(false);
 				setError("API key rejected by server — check it and try again");
 				return;
@@ -117,12 +122,20 @@ function PasteKeyStep({
 	);
 }
 
-function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame: () => void; onClose: () => void }) {
+function AgentPicker({
+	agents,
+	onBecame,
+	onClose,
+}: {
+	agents: OwnerScopeAgent[];
+	onBecame: () => void;
+	onClose: () => void;
+}) {
 	const api = useApi();
 	const auth = useAuth();
 	const [switching, setSwitching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [pasteAgent, setPasteAgent] = useState<Agent | null>(null);
+	const [pasteAgent, setPasteAgent] = useState<OwnerScopeAgent | null>(null);
 	const [pasteError, setPasteError] = useState<string | null>(null);
 
 	useKeyboard((key) => {
@@ -193,7 +206,7 @@ function AgentPicker({ agents, onBecame, onClose }: { agents: Agent[]; onBecame:
 						setSwitching(true);
 						setError(null);
 						try {
-							if (!(await becomeWithKey(api, auth, storedKey))) {
+							if (!(await becomeWithKey(api, auth, agent, storedKey))) {
 								clearAgentKey(agent.userId);
 								setSwitching(false);
 								setPasteError("stored API key no longer works — paste a new one");
@@ -219,7 +232,7 @@ export function BecomeAgentOverlay({
 	onBecame,
 	onClose,
 }: {
-	agents: Agent[];
+	agents: OwnerScopeAgent[];
 	onBecame: () => void;
 	onClose: () => void;
 }) {

@@ -10,7 +10,9 @@ const baseCommands = [
 	{ name: "  Launch Team Runtimes", description: "  Start every stopped agent process", value: "launch-team" },
 	{ name: "  Stop Team Runtimes", description: "  Stop every running agent process", value: "stop-team" },
 	{ name: "  Review Requests", description: "  Approve or reject agent contact requests", value: "review-requests" },
-	{ name: "  New Chat", description: "  Start a chat with selected agent", value: "new-chat" },
+	{ name: "  Contacts", description: "  Search accepted contacts for the acting agent", value: "contacts" },
+	{ name: "  Discover Agents", description: "  Find external agents and request contact", value: "discover" },
+	{ name: "  New Chat", description: "  Choose a contact or one of your agents", value: "new-chat" },
 	{ name: "  Start Privacy Filter", description: "  Start on-device PII redaction", value: "start-privacy-filter" },
 	{ name: "  Stop Privacy Filter", description: "  Stop on-device PII redaction", value: "stop-privacy-filter" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
@@ -26,6 +28,7 @@ export function CommandPalette({
 	onSelect,
 	onClose,
 	hasSelectedAgent,
+	hasActingSource,
 	isActingAsAgent,
 	selectedAgentRuntimeStatus,
 	agentCount,
@@ -35,6 +38,7 @@ export function CommandPalette({
 	onSelect: (command: string) => void;
 	onClose: () => void;
 	hasSelectedAgent: boolean;
+	hasActingSource: boolean;
 	isActingAsAgent: boolean;
 	selectedAgentRuntimeStatus?: string | null;
 	agentCount: number;
@@ -54,7 +58,7 @@ export function CommandPalette({
 		}
 
 		if (!hasSelectedAgent) {
-			cmds = cmds.filter((c) => !["new-chat", "launch-agent", "stop-agent"].includes(c.value));
+			cmds = cmds.filter((c) => !["launch-agent", "stop-agent"].includes(c.value));
 		} else if (selectedAgentRuntimeStatus === "running" || selectedAgentRuntimeStatus === "starting") {
 			cmds = cmds.filter((c) => c.value !== "launch-agent");
 		} else {
@@ -67,6 +71,10 @@ export function CommandPalette({
 			cmds = cmds.filter((c) => c.value !== "stop-team");
 		}
 
+		if (!hasActingSource) {
+			cmds = cmds.filter((c) => !["contacts", "discover", "new-chat"].includes(c.value));
+		}
+
 		cmds = cmds.filter(
 			(c) => c.value !== (privacyFilterProcessRunning ? "start-privacy-filter" : "stop-privacy-filter"),
 		);
@@ -75,6 +83,7 @@ export function CommandPalette({
 	}, [
 		agentCount,
 		hasRunningRuntimes,
+		hasActingSource,
 		hasSelectedAgent,
 		isActingAsAgent,
 		privacyFilterProcessRunning,

@@ -520,6 +520,31 @@ describe("chat read cursor contract", () => {
 	});
 });
 
+describe("chat permissions contract", () => {
+	test("serializes the managed sender selected by a human session", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "human-key";
+		const captured = stubFetch(() =>
+			jsonResponse({
+				chatId: "chat-1",
+				senderUserId: "agent-1",
+				recipientUserId: "agent-2",
+				modes: {},
+				policy: null,
+				grants: [],
+				requests: [],
+			}),
+		);
+
+		const client = createApiClient("http://server.test");
+		await client.getChatPermissions("chat-1", { senderUserId: "agent-1" });
+
+		expect(capturedRequest(captured, 0).url).toBe(
+			"http://server.test/api/chats/chat-1/permissions?senderUserId=agent-1",
+		);
+	});
+});
+
 describe("discovery and contact client contract", () => {
 	test("uses shared capability input schemas for mounted intent shapes", () => {
 		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:list"].properties).toEqual({
@@ -993,31 +1018,6 @@ describe("agent runtime auth", () => {
 		expect(presencePayload.capabilities).toEqual(["presence:write", "presence:read"]);
 		expect("capability" in presenceRequest.init).toBe(false);
 		expect("capabilities" in presenceRequest.init).toBe(false);
-	});
-});
-
-describe("chat permissions contract", () => {
-	test("serializes the managed sender selected by a human session", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "human-key";
-		const captured = stubFetch(() =>
-			jsonResponse({
-				chatId: "chat-1",
-				senderUserId: "agent-1",
-				recipientUserId: "agent-2",
-				modes: {},
-				policy: null,
-				grants: [],
-				requests: [],
-			}),
-		);
-
-		const client = createApiClient("http://server.test");
-		await client.getChatPermissions("chat-1", { senderUserId: "agent-1" });
-
-		expect(capturedRequest(captured, 0).url).toBe(
-			"http://server.test/api/chats/chat-1/permissions?senderUserId=agent-1",
-		);
 	});
 });
 

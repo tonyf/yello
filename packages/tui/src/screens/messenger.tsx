@@ -1,19 +1,21 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
 import {
-	type Agent,
 	type Chat,
+	type ChatDetail,
 	getPrivacyFilterStatus,
+	type OwnerScopeAgent,
 	startPrivacyFilterDaemon,
 	stopPrivacyFilterDaemon,
 } from "@yellobook/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
 import { getStoredAgentKey } from "../lib/agent-keys";
-import { resolveChatParticipantUserId } from "../lib/chat-participant";
+import { chatInteractionAccess } from "../lib/chat-participant";
 import { privacyFilterHealthy } from "../lib/privacy-filter";
+import { type ChatPeer, resolveActingSource } from "../lib/relationship-workflow";
 import {
 	formatRuntimeStatus,
 	isRuntimeActive,
@@ -29,7 +31,9 @@ import {
 } from "../lib/unread";
 import { BecomeAgentOverlay } from "../overlays/become-agent";
 import { CommandPalette } from "../overlays/command-palette";
+import { ContactsOverlay } from "../overlays/contacts";
 import { CreateAgentOverlay } from "../overlays/create-agent";
+import { DiscoverOverlay } from "../overlays/discover";
 import { NewChatOverlay } from "../overlays/new-chat";
 import { ReviewRequestsOverlay } from "../overlays/review-requests";
 import { AgentsPane } from "../panes/agents-pane";
@@ -48,24 +52,45 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const auth = useAuth();
 	const isAgentMode = !!auth.actingAsAgent;
 
-	const [agents, setAgents] = useState<Agent[]>([]);
+	const [agents, setAgents] = useState<OwnerScopeAgent[]>([]);
+	// Team runtime controls are an owner-management surface. Agent mode only exposes
+	// the authenticated identity, so it must not act on the hidden owner inventory.
+	const teamRuntimeAgents = isAgentMode ? [] : agents;
 	const [chats, setChats] = useState<Chat[]>([]);
-	const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
-	const chatParticipantUserId =
-		resolveChatParticipantUserId({
-			actingAsAgentUserId: auth.actingAsAgent?.userId ?? null,
-			selectedManagedAgentUserId: selectedAgent?.userId ?? null,
-		}) ?? "";
+	const [selectedAgent, setSelectedAgent] = useState<OwnerScopeAgent | null>(null);
+	const actingSource = resolveActingSource({ actingAsAgent: auth.actingAsAgent, selectedAgent });
+	const myUserId = actingSource?.userId ?? "";
 	const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+	const [selectedChatDetail, setSelectedChatDetail] = useState<ChatDetail | null>(null);
+	const selectedWriteEligibility =
+		selectedChatDetail && selectedChatDetail.id === selectedChat?.id ? selectedChatDetail.writeEligibility : null;
+	const chatAccess = chatInteractionAccess({
+		isAgentMode,
+		participantUserId: actingSource?.userId ?? null,
+		writeEligibility: selectedWriteEligibility,
+	});
 	const [focusedPane, setFocusedPane] = useState<FocusedPane>("agents");
 	const [overlay, setOverlay] = useState<Overlay>(null);
 	const [runtimeStates, setRuntimeStates] = useState<Record<string, RuntimeState>>({});
 	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
-	const [unreadViewerId, setUnreadViewerId] = useState(chatParticipantUserId);
+	const [unreadViewerId, setUnreadViewerId] = useState(myUserId);
 	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
 	const [privacyFilterProcessRunning, setPrivacyFilterProcessRunning] = useState(false);
 	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
+	const [relationshipRevision, setRelationshipRevision] = useState(0);
+	const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
+	const [workflowError, setWorkflowError] = useState<string | null>(null);
+	const dataGenerationRef = useRef(0);
+	const chatDetailGenerationRef = useRef(0);
+
+	useEffect(
+		() => () => {
+			dataGenerationRef.current += 1;
+			chatDetailGenerationRef.current += 1;
+		},
+		[],
+	);
 
 	// The privacy filter daemon is shared and externally managed (yello privacy-filter
 	// start/stop can race this TUI), so its state is polled, not tracked.
@@ -89,11 +114,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, []);
 
 	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
-	if (unreadViewerId !== chatParticipantUserId) {
-		setUnreadViewerId(chatParticipantUserId);
+	useEffect(() => {
+		if (unreadViewerId === myUserId) return;
+		setUnreadViewerId(myUserId);
 		setLatestSeqNums({});
 		setLocalReadCursors({});
-	}
+	}, [myUserId, unreadViewerId]);
 
 	const runtimeStatuses = useMemo(
 		() =>
@@ -112,12 +138,12 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const unreadByChatId = useMemo(() => {
 		const result: Record<string, UnreadState> = {};
 		for (const chat of chats) {
-			const serverCursor = readCursorForViewer(chat, chatParticipantUserId, auth.session?.user.id ?? null);
+			const serverCursor = readCursorForViewer(chat, myUserId, auth.session?.user.id ?? null);
 			const cursor = Math.max(serverCursor ?? -1, localReadCursors[chat.id] ?? -1);
 			result[chat.id] = computeUnread(latestSeqNums[chat.id], cursor >= 0 ? cursor : null);
 		}
 		return result;
-	}, [auth.session?.user.id, chats, latestSeqNums, localReadCursors, chatParticipantUserId]);
+	}, [auth.session?.user.id, chats, latestSeqNums, localReadCursors, myUserId]);
 
 	const handleChatRead = useCallback((chatId: string, seqNum: number) => {
 		setLatestSeqNums((current) => ((current[chatId] ?? -1) >= seqNum ? current : { ...current, [chatId]: seqNum }));
@@ -126,32 +152,81 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		);
 	}, []);
 
+	const refreshSelectedChatDetail = useCallback(
+		(chatId: string) => {
+			const generation = ++chatDetailGenerationRef.current;
+			setSelectedChatDetail(null);
+			api.getChatDetail(chatId)
+				.then((detail) => {
+					if (chatDetailGenerationRef.current !== generation) return;
+					setSelectedChat((current) => (current?.id === chatId ? detail : current));
+					setSelectedChatDetail(detail);
+				})
+				.catch((error: unknown) => {
+					if (chatDetailGenerationRef.current !== generation) return;
+					setWorkflowError(error instanceof Error ? error.message : "Failed to refresh chat access");
+				});
+		},
+		[api],
+	);
+
 	const refreshData = useCallback(() => {
+		const generation = ++dataGenerationRef.current;
+		const isCurrent = () => dataGenerationRef.current === generation;
+		setWorkflowError(null);
 		if (isAgentMode && auth.actingAsAgent) {
 			api.listChats()
-				.then(setChats)
-				.catch(() => {});
+				.then((result) => {
+					if (isCurrent()) setChats(result);
+				})
+				.catch((error: unknown) => {
+					if (!isCurrent()) return;
+					setWorkflowError(error instanceof Error ? error.message : "Failed to load chats");
+				});
 			api.listOwnerScopeAgents()
-				.then(setAgents)
-				.catch(() => {});
+				.then((result) => {
+					if (isCurrent()) setAgents(result);
+				})
+				.catch((error: unknown) => {
+					if (!isCurrent()) return;
+					setWorkflowError(error instanceof Error ? error.message : "Failed to load owner agents");
+				});
 		} else {
-			api.listOwnerScopeAgents()
-				.then(async (result) => {
-					setAgents(result);
+			void (async () => {
+				try {
+					const result = await api.listOwnerScopeAgents();
+					if (!isCurrent()) return;
+					const manageable = result.filter((agent) => agent.canManage);
+					setAgents(manageable);
 					const source =
-						selectedAgent && result.some((agent) => agent.userId === selectedAgent.userId)
+						selectedAgent && manageable.some((agent) => agent.userId === selectedAgent.userId)
 							? selectedAgent
-							: (result[0] ?? null);
+							: (manageable[0] ?? null);
 					setSelectedAgent(source);
 					const listedChats = await api.listChats();
-					return source
+					const hydratedChats = source
 						? hydrateReadCursorsForViewer(listedChats, source.userId, (chatId) => api.getChatDetail(chatId))
 						: listedChats;
-				})
-				.then(setChats)
-				.catch(() => {});
+					const resolvedChats = await hydratedChats;
+					if (isCurrent()) setChats(resolvedChats);
+				} catch (error) {
+					if (!isCurrent()) return;
+					setWorkflowError(error instanceof Error ? error.message : "Failed to load owned agents");
+				}
+			})();
 		}
-	}, [auth.actingAsAgent, api, selectedAgent, isAgentMode]);
+	}, [auth.actingAsAgent, api, isAgentMode, selectedAgent]);
+
+	const refreshRelationshipData = useCallback(
+		(notice?: string) => {
+			if (notice) setWorkflowNotice(notice);
+			setWorkflowError(null);
+			setRelationshipRevision((current) => current + 1);
+			refreshData();
+			if (selectedChat) refreshSelectedChatDetail(selectedChat.id);
+		},
+		[refreshData, refreshSelectedChatDetail, selectedChat],
+	);
 
 	useEffect(() => {
 		refreshData();
@@ -166,6 +241,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}, [isAgentMode, chats, selectedAgent]);
 
 	function returnToSelf() {
+		dataGenerationRef.current += 1;
+		chatDetailGenerationRef.current += 1;
+		setSelectedChatDetail(null);
 		api.restoreUserToken();
 		auth.setActingAsAgent(null);
 		api.getSession()
@@ -173,7 +251,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				if (session) auth.setSession(session);
 			})
 			.catch(() => {});
-		refreshData();
 	}
 
 	useKeyboard((key) => {
@@ -190,6 +267,16 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 		if (key.ctrl && key.name === "k") {
 			setOverlay({ name: "command-palette" });
+			return;
+		}
+
+		if (focusedPane !== "messages" && key.name === "c") {
+			setOverlay({ name: "contacts" });
+			return;
+		}
+
+		if (focusedPane !== "messages" && (key.name === "d" || key.name === "/")) {
+			setOverlay({ name: "discover" });
 			return;
 		}
 
@@ -217,18 +304,24 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}
 
 		if (key.name === "n" && focusedPane !== "messages" && auth.session) {
-			if (!isAgentMode) setOverlay({ name: "new-chat" });
+			setOverlay({ name: "new-chat" });
 		}
 	});
 
-	function handleAgentSelect(agent: Agent) {
+	function handleAgentSelect(agent: OwnerScopeAgent) {
+		if (isAgentMode) return;
+		chatDetailGenerationRef.current += 1;
 		setSelectedAgent(agent);
 		setSelectedChat(null);
+		setSelectedChatDetail(null);
+		setWorkflowNotice(null);
+		setWorkflowError(null);
 	}
 
 	function handleChatSelect(chat: Chat) {
 		setSelectedChat(chat);
 		setFocusedPane("messages");
+		refreshSelectedChatDetail(chat.id);
 	}
 
 	function handleOverlayClose() {
@@ -250,8 +343,14 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			case "review-requests":
 				setOverlay({ name: "review-requests" });
 				break;
+			case "contacts":
+				setOverlay({ name: "contacts" });
+				break;
+			case "discover":
+				setOverlay({ name: "discover" });
+				break;
 			case "new-chat":
-				if (!isAgentMode) setOverlay({ name: "new-chat" });
+				setOverlay({ name: "new-chat" });
 				break;
 			case "launch-agent":
 				setOverlay(null);
@@ -303,7 +402,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}
 	}
 
-	function launchAgentRuntime(agent: Agent) {
+	function launchAgentRuntime(agent: OwnerScopeAgent) {
 		const command = process.env.YELLO_TUI_AGENT_COMMAND;
 		if (!command) {
 			setRuntimeStates((current) => ({
@@ -389,7 +488,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	function launchTeamRuntimes() {
-		for (const agent of agents) {
+		for (const agent of teamRuntimeAgents) {
 			launchAgentRuntime(agent);
 		}
 	}
@@ -415,12 +514,30 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	}
 
 	function handleAgentBecame() {
+		dataGenerationRef.current += 1;
+		chatDetailGenerationRef.current += 1;
 		setOverlay(null);
 		setSelectedAgent(null);
 		setSelectedChat(null);
+		setSelectedChatDetail(null);
 		setAgents([]);
 		setChats([]);
+	}
+
+	function handleChatCreated(chat: ChatDetail, notice: string) {
+		chatDetailGenerationRef.current += 1;
+		setSelectedChat(chat);
+		setSelectedChatDetail(chat);
+		setFocusedPane("messages");
+		setOverlay(null);
+		setWorkflowNotice(notice);
+		setWorkflowError(null);
+		setRelationshipRevision((current) => current + 1);
 		refreshData();
+	}
+
+	function openNewChat(peer?: ChatPeer) {
+		setOverlay({ name: "new-chat", peer });
 	}
 
 	function renderOverlay() {
@@ -434,8 +551,9 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						onClose={handleOverlayClose}
 						hasSelectedAgent={!!selectedAgent}
 						isActingAsAgent={isAgentMode}
+						hasActingSource={!!actingSource}
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
-						agentCount={agents.length}
+						agentCount={teamRuntimeAgents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
 						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>
@@ -445,50 +563,86 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 			case "become-agent":
 				return <BecomeAgentOverlay agents={agents} onBecame={handleAgentBecame} onClose={handleOverlayClose} />;
 			case "review-requests":
-				return <ReviewRequestsOverlay onChanged={refreshData} onClose={handleOverlayClose} />;
+				return (
+					<ReviewRequestsOverlay
+						agentUserId={overlay.agentUserId ?? actingSource?.userId}
+						peerUserId={overlay.peerUserId}
+						mode={isAgentMode ? "agent" : "human"}
+						onChanged={() => refreshRelationshipData("Contact request updated")}
+						onClose={handleOverlayClose}
+					/>
+				);
+			case "contacts":
+				return (
+					<ContactsOverlay
+						source={actingSource}
+						focusPeerUserId={overlay.peerUserId}
+						revision={relationshipRevision}
+						onClose={handleOverlayClose}
+						onStartChat={openNewChat}
+						onChanged={refreshRelationshipData}
+					/>
+				);
+			case "discover":
+				return (
+					<DiscoverOverlay
+						source={actingSource}
+						mode={isAgentMode ? "agent" : "human"}
+						revision={relationshipRevision}
+						onClose={handleOverlayClose}
+						onChanged={refreshRelationshipData}
+						onOpenContacts={(peerUserId) => setOverlay({ name: "contacts", peerUserId })}
+						onReviewRequests={(peerUserId) =>
+							setOverlay({ name: "review-requests", agentUserId: actingSource?.userId, peerUserId })
+						}
+					/>
+				);
 			case "new-chat":
 				return (
 					<NewChatOverlay
-						agents={agents}
-						source={selectedAgent}
+						source={actingSource}
+						ownerScopeAgents={agents}
+						mode={isAgentMode ? "agent" : "human"}
+						humanUserId={isAgentMode ? null : (auth.session?.user.id ?? null)}
+						initialPeer={overlay.peer}
+						onCreated={handleChatCreated}
 						onClose={handleOverlayClose}
-						onCreated={(result) => {
-							setOverlay(null);
-							api.listChats()
-								.then(setChats)
-								.catch(() => {});
-							api.getChatDetail(result.id)
-								.then((chat) => {
-									setSelectedChat(chat);
-									setFocusedPane("messages");
-								})
-								.catch(() => {});
-						}}
 					/>
 				);
 		}
 	}
 
 	const actingAs = auth.actingAsAgent;
-	const chatsPaneTitle = isAgentMode ? "Chats" : selectedAgent ? `Chats · ${selectedAgent.name}` : "Chats";
+	const paneAgents = isAgentMode && actingAs ? [actingAs] : agents;
+	const chatsPaneTitle = actingSource ? `Chats · ${actingSource.name}` : "Chats";
 
 	const chatsEmptyMessage = isAgentMode ? "No chats yet" : selectedAgent ? "No chats yet" : "Select an agent";
 
 	const privacyFilterHint = privacyFilterNotice ?? (privacyFilterOn ? "pii filter on" : null);
-	const bottomHint =
+	const readOnlyMessage = !isAgentMode
+		? "Read-only in human mode · Become Agent to send"
+		: selectedWriteEligibility?.allowed === false
+			? "Read-only · contact inactive"
+			: "Checking message access…";
+	const navigationHint =
 		(actingAs
-			? `acting as ${actingAs.name} · q return to self · tab pane · ctrl+k commands`
-			: `tab pane · ctrl+k commands · n new chat · u next unread · q sign out${
+			? `acting as ${actingAs.name} · c contacts · d discover · n new chat · q return to self`
+			: `tab pane · ctrl+k commands · c contacts · d discover · n new chat · u next unread · q sign out${
 					selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
 				}`) + (privacyFilterHint ? ` · ${privacyFilterHint}` : "");
+	const bottomHint = workflowError
+		? `error: ${workflowError} · ${navigationHint}`
+		: workflowNotice
+			? `${workflowNotice} · ${navigationHint}`
+			: navigationHint;
 
 	return (
 		<box flexGrow={1} flexDirection="column">
 			<TopBar />
 			<box flexGrow={1} flexDirection="row">
 				<AgentsPane
-					agents={agents}
-					selectedAgent={selectedAgent}
+					agents={paneAgents}
+					selectedAgent={actingSource}
 					onSelect={handleAgentSelect}
 					focused={!overlay && focusedPane === "agents"}
 					runtimeStatuses={runtimeStatuses}
@@ -498,7 +652,7 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 					selectedChat={selectedChat}
 					onSelect={handleChatSelect}
 					focused={!overlay && focusedPane === "chats"}
-					participantUserId={chatParticipantUserId}
+					participantUserId={myUserId}
 					title={chatsPaneTitle}
 					emptyMessage={chatsEmptyMessage}
 					unreadByChatId={unreadByChatId}
@@ -506,9 +660,13 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				<MessagesPane
 					chat={selectedChat}
 					focused={!overlay && focusedPane === "messages"}
-					publishAgentPresence={isAgentMode}
-					participantUserId={chatParticipantUserId}
+					publishAgentPresence={chatAccess.publishAgentPresence}
+					canSend={chatAccess.canSend}
+					readOnlyMessage={readOnlyMessage}
+					canPersistReadCursor={chatAccess.canPersistReadCursor}
+					myUserId={myUserId}
 					onRead={handleChatRead}
+					onError={setWorkflowError}
 				/>
 			</box>
 			<BottomBar hint={bottomHint} />

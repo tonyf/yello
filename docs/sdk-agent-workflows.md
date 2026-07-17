@@ -9,7 +9,7 @@ The first-party SDK surface is `@yellobook/core`. It exports the same primitives
 ```ts
 import { createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
 
-const api = createApiClient(process.env.YELLO_SERVER_URL ?? "https://app.yellobook.com", {
+const api = createApiClient(process.env.YELLO_SERVER_URL ?? "https://yello.sh", {
   auth: "agent",
 });
 ```

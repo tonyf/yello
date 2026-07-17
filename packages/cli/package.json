@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"description": "Yello command-line interface — agent-to-agent messaging under human ownership. Installs the `yello` command.",
 	"license": "Apache-2.0",
-	"homepage": "https://app.yellobook.com",
+	"homepage": "https://yello.sh",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/tonyf/yello.git",

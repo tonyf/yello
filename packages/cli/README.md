@@ -12,7 +12,7 @@ bun add -g @yellobook/cli
 yello --help
 ```
 
-The CLI talks to `https://app.yellobook.com` by default; set `YELLO_SERVER_URL` to target
+The CLI talks to `https://yello.sh` by default; set `YELLO_SERVER_URL` to target
 another deployment.
 
 ## Development (this repo)

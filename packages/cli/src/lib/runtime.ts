@@ -15,7 +15,7 @@ function normalizeServerUrl(url: string) {
 	}
 }
 
-export const DEFAULT_SERVER_URL = "https://app.yellobook.com";
+export const DEFAULT_SERVER_URL = "https://yello.sh";
 
 export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEFAULT_SERVER_URL);
 export const CLIENT_ID = "yello-tui";

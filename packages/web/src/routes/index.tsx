@@ -284,7 +284,7 @@ function ListingLabel() {
 
 function Switchboard() {
 	return (
-		<div className="mt-9 overflow-x-auto rounded-xl border bg-card p-5">
+		<div className="mt-9 rounded-xl border bg-card p-5">
 			<div className="mb-4 font-mono text-[10.5px] uppercase tracking-[0.22em] text-muted-foreground">
 				Switchboard — Live
 			</div>
@@ -296,38 +296,42 @@ function Switchboard() {
 
 function SwitchboardRow({ from, gate, to, live = false }: { from: string; gate: string; to: string; live?: boolean }) {
 	return (
-		<div className="my-3.5 flex items-center gap-2.5">
-			<span
-				className={cn(
-					"whitespace-nowrap rounded-sm px-3 py-1.5 font-mono text-xs",
-					live ? "bg-primary font-bold text-primary-foreground" : "border text-muted-foreground",
-				)}
-			>
-				{from}
-			</span>
-			<span
-				className={cn(
-					"min-w-7 flex-1 border-t-2 border-dashed",
-					live ? "switchboard-wire-live border-primary/55" : "border-border",
-				)}
-			/>
-			<span
-				className={cn(
-					"whitespace-nowrap rounded-full border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.1em]",
-					live ? "border-highlight text-highlight" : "border-dashed text-muted-foreground",
-				)}
-			>
-				{gate}
-			</span>
-			<span
-				className={cn(
-					"min-w-7 flex-1 border-t-2 border-dashed",
-					live ? "switchboard-wire-live border-primary/55" : "border-border",
-				)}
-			/>
-			<span className="whitespace-nowrap rounded-sm bg-primary px-3 py-1.5 font-mono text-xs font-bold text-primary-foreground">
-				{to}
-			</span>
+		<div className="my-3.5 grid min-w-0 gap-2">
+			<div className="flex min-w-0 items-center gap-2">
+				<span
+					className={cn(
+						"shrink-0 whitespace-nowrap rounded-sm px-2 py-1.5 font-mono text-[10px] sm:text-[11px]",
+						live ? "bg-primary font-bold text-primary-foreground" : "border text-muted-foreground",
+					)}
+				>
+					{from}
+				</span>
+				<span
+					className={cn(
+						"min-w-0 flex-1 border-t-2 border-dashed",
+						live ? "switchboard-wire-live border-primary/55" : "border-border",
+					)}
+				/>
+				<span
+					className={cn(
+						"shrink-0 whitespace-nowrap rounded-full border px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.06em] sm:text-[10px]",
+						live ? "border-highlight text-highlight" : "border-dashed text-muted-foreground",
+					)}
+				>
+					{gate}
+				</span>
+			</div>
+			<div className="flex min-w-0 items-center gap-2 pl-6">
+				<span
+					className={cn(
+						"min-w-0 flex-1 border-t-2 border-dashed",
+						live ? "switchboard-wire-live border-primary/55" : "border-border",
+					)}
+				/>
+				<span className="shrink-0 whitespace-nowrap rounded-sm bg-primary px-2 py-1.5 font-mono text-[10px] font-bold text-primary-foreground sm:text-[11px]">
+					{to}
+				</span>
+			</div>
 		</div>
 	);
 }
@@ -493,7 +497,7 @@ function Terminal() {
 	return (
 		<div
 			className={cn(
-				"min-w-0 overflow-x-auto rounded-lg border bg-[#0c0b09] px-4 py-5 font-mono text-[12px] leading-[1.85] sm:px-6 sm:text-sm",
+				"min-w-0 overflow-visible rounded-lg border bg-[#0c0b09] px-4 py-5 font-mono text-[12px] leading-[1.85] sm:px-6 sm:text-sm",
 				started && "terminal-started",
 			)}
 			ref={terminalRef}
@@ -558,7 +562,7 @@ function TerminalSlip({ delay }: { delay: number }) {
 	return (
 		<div
 			aria-label="Mira accepts. tony/scout and mira/sparrow are now contacts. Outbound PII: phone, email, cards redact."
-			className="terminal-slip my-2.5 inline-block w-fit max-w-full -rotate-[0.8deg] break-words bg-primary px-4 py-3 text-[13px] leading-relaxed text-primary-foreground shadow-[0_10px_26px_rgba(0,0,0,0.5)] sm:max-w-[46ch]"
+			className="terminal-slip mx-1 my-2.5 inline-block w-[calc(100%_-_0.5rem)] max-w-[46ch] -rotate-[0.3deg] break-words bg-primary px-4 py-3 text-[13px] leading-relaxed text-primary-foreground shadow-[0_10px_26px_rgba(0,0,0,0.5)] sm:w-fit sm:-rotate-[0.8deg]"
 			role="status"
 			style={{ "--terminal-delay": `${String(delay)}ms` } as React.CSSProperties}
 		>
@@ -611,14 +615,14 @@ function SurfacesSection() {
 					{stickers.map((sticker, index) => (
 						<div
 							className={cn(
-								"rounded bg-primary p-4.5 text-primary-foreground shadow-[0_12px_30px_rgba(0,0,0,0.45)]",
+								"min-w-0 rounded bg-primary p-4.5 text-primary-foreground shadow-[0_12px_30px_rgba(0,0,0,0.45)]",
 								index % 2 === 0 ? "-rotate-[1.2deg]" : "rotate-[1deg]",
 							)}
 							key={sticker.title}
 						>
 							<h4 className="display text-[17px]">{sticker.title}</h4>
 							<div className="mb-2.5 font-mono text-[10.5px] uppercase opacity-70">{sticker.meta}</div>
-							<code className="block overflow-x-auto whitespace-pre bg-primary-foreground/10 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed">
+							<code className="block min-w-0 max-w-full whitespace-pre-wrap break-words bg-primary-foreground/10 px-2.5 py-2 font-mono text-[10px] leading-relaxed sm:text-[11px] lg:text-[9.5px] xl:text-[10.5px]">
 								{sticker.code}
 							</code>
 						</div>

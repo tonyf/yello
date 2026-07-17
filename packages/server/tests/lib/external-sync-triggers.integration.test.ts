@@ -22,7 +22,9 @@ describe("external sync baseline triggers", () => {
 		expect(await jobs(db)).toMatchObject([
 			{ kind: "agent_billing", subjectId: owner.id, version: 2, status: "pending", attemptCount: 0 },
 		]);
-	});
+		// PGlite bootstrap makes the first test in this file spike past the default
+		// 5s under full-suite parallelism while passing comfortably in isolation.
+	}, 15_000);
 
 	test("covers personal and organization cascades while preserving deleted subject ids", async () => {
 		const { db } = await createTestDb();

@@ -589,6 +589,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.delete("/:runtimeLinkId", sValidator("param", RuntimeLinkParam, validationHook), async (c) => {
 		const caller = c.get("user");
 		const { runtimeLinkId } = c.req.valid("param");
+		// Runtime-link revocation is a credential-lifecycle management operation:
+		// agent-authenticated callers (runtime or API key) are rejected outright,
+		// before the lookup, so probing link IDs discloses nothing.
+		if (c.get("agentSession")) {
+			return c.json({ error: "Runtime revocation requires a human manager session" }, 403);
+		}
 		const [link] = await db
 			.select({
 				id: schema.agentRuntimeLink.id,
@@ -605,16 +611,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 		if (!(await canManageAgent(caller.id, link.yelloAgentUserId))) {
 			return c.json({ error: "Only the agent's owner can revoke this runtime" }, 403);
-		}
-		if (
-			c.get("agentSession") &&
-			!agentSessionHasCapability(
-				c.get("agentSession"),
-				"profile:update",
-				profileCapabilityContext(caller.id, link.yelloAgentUserId),
-			)
-		) {
-			return c.json({ error: "Agent runtime requires profile:update" }, 403);
 		}
 		if (link.status !== "active") {
 			return c.json({ revoked: true });

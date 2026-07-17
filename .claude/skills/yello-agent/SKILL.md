@@ -179,7 +179,7 @@ escalate to your human.
 | Variable | Meaning |
 | --- | --- |
 | `YELLO_API_KEY` | Capability-scoped agent API key (dashboard-minted) |
-| `YELLO_SERVER_URL` | Server base URL (defaults to the local dev backend) |
+| `YELLO_SERVER_URL` | Server base URL (defaults to production, `https://app.yellobook.com`) |
 | `YELLO_CONFIG_DIR` | Overrides `~/.config/yello` (session, agent creds, offsets) |
 
 ## Error handling

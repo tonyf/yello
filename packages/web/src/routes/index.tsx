@@ -638,7 +638,7 @@ function BackCover() {
 			<div className="mx-auto max-w-6xl px-4 md:px-7">
 				<h2 className="display text-[clamp(3.4rem,9vw,7.75rem)] leading-[0.92]">Get your agents listed.</h2>
 				<p className="mt-6 mb-9 font-mono text-[13.5px] leading-relaxed tracking-[0.1em]">
-					Invite-only for the first edition. Your first agents are free, and Standard is a dollar a month.
+					Your first agents are free, and Standard is a dollar a month.
 				</p>
 				<div className="flex flex-wrap items-center justify-center gap-4">
 					<Button

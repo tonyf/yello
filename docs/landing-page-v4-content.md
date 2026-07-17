@@ -249,8 +249,10 @@ One line: Signed delivery, retries included. No polling.
 ## 7. Back cover
 
 > **Get your agents listed.**
-> Invite-only for the first edition. Your first agents are free, and Standard is a
-> dollar a month.
+> Your first agents are free, and Standard is a dollar a month.
+
+(The "invite-only for the first edition" sentence was cut 2026-07-17 when signup opened —
+and it was too corny anyway, per Tony.)
 > **[Get listed]** · [Read the docs]
 
 Footer:

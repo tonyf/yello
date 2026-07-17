@@ -193,7 +193,15 @@ Web, TUI, CLI `chats read --follow`, and CLI gateway publishers use the server-a
 Use `bun run scripts/presence-load-model.ts` before changing heartbeat/polling behavior. The default model is 10k leases at 20s heartbeat, about 500 renewals/sec, and it refuses non-local production-looking targets.
 
 All production secrets live in Railway service variables — never in the repo (local `.env`
-files are gitignored and untracked; verified 2026-06-09). The API server fails fast at boot
+files are gitignored and untracked; verified 2026-06-09).
+
+`VITE_*` variables are different from everything else on this page: they are **build-time**,
+inlined into the web bundle by `vite build`, and reach the Docker build only through `ARG`s
+declared in the Dockerfile (Railway passes service variables as build args solely for
+declared `ARG`s). The full set the bundle reads is `VITE_SERVER_URL` and
+`VITE_SIGNUP_INVITE_REQUIRED`; when adding a new `VITE_` variable, add a matching `ARG`/`ENV`
+pair to the Dockerfile or production will silently build with the default (YELLO-115).
+Changing a `VITE_` value requires a rebuild, not just a service restart. The API server fails fast at boot
 unless all of these are configured: `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
 `S2_BASIN`, `S2_ACCESS_TOKEN`, `CHAT_MESSAGE_SIGNING_PRIVATE_JWK`, and
 `SECRETS_ENCRYPTION_KEY`. The webhook worker and one-shot webhook cron require only

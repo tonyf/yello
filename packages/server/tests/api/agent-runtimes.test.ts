@@ -796,6 +796,39 @@ describe("agent runtimes API", () => {
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 
+	test("delete rejects agent sessions before lookup, even with profile:update", async () => {
+		currentUser = { id: "agent-user", name: "Agent", email: "agent@example.com", role: "agent" };
+		currentAgentSession = { agent: { id: "auth-agent-1" } };
+		mockAgentSessionHasCapability.mockReturnValue(true);
+		mockCanManageAgent.mockResolvedValue(true);
+
+		const res = await app.request("/link-1", { method: "DELETE" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Runtime revocation requires a human manager session" });
+		expect(mockCanManageAgent).not.toHaveBeenCalled();
+		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
+	});
+
+	test("delete rejects a human who does not manage the linked agent", async () => {
+		mockCanManageAgent.mockResolvedValue(false);
+		pushDbResult([
+			{
+				id: "link-1",
+				yelloAgentUserId: "agent-1",
+				authAgentId: "auth-agent-1",
+				status: "active",
+			},
+		]);
+
+		const res = await app.request("/link-1", { method: "DELETE" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Only the agent's owner can revoke this runtime" });
+		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
+		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
+	});
+
 	test("delete uses canManageAgent on the linked agent", async () => {
 		pushDbResult(
 			[

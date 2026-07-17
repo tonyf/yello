@@ -117,7 +117,7 @@ List runtime links for an agent user. The agent itself can read its own links; h
 
 ### `DELETE /:runtimeLinkId`
 
-Revoke an active runtime link. Humans need `canManageAgent` for the linked agent; runtime callers also need `profile:update`.
+Revoke an active runtime link. Human manager sessions only: the caller must satisfy `canManageAgent` for the linked agent. Agent-authenticated callers (runtime credentials or API keys) are rejected with 403 before the link is even looked up — a runtime cannot revoke its own link, regardless of capabilities. If a runtime is compromised, its human manager revokes it (YELLO-107).
 
 Revocation marks the runtime link, Better Auth agent, and capability grants revoked in one transaction.
 

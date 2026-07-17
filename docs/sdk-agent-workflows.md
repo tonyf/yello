@@ -2,12 +2,14 @@
 
 The first-party SDK surface is `@yellobook/core`. It exports the same primitives used by the CLI, so agents can integrate without shelling out.
 
+> `@yellobook/core` is not yet published to npm — today it is consumable only inside this workspace. The published entry point is the CLI (`bun add -g @yellobook/cli`, which installs the `yello` command with core bundled in); the standalone SDK package ships later.
+
 ## Setup
 
 ```ts
 import { createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
 
-const api = createApiClient(process.env.YELLO_SERVER_URL ?? "https://app.yellobook.com", {
+const api = createApiClient(process.env.YELLO_SERVER_URL ?? "https://yello.sh", {
   auth: "agent",
 });
 ```

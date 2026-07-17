@@ -4,9 +4,20 @@ import { dirname, join, resolve } from "node:path";
 
 export const SKILL_NAME = "yello-agent";
 
-/** The skill bundled with this package (packages/cli/skill/). */
+/**
+ * The skill bundled with this package (packages/cli/skill/).
+ *
+ * The relative location of `skill/` depends on where this module runs from:
+ * `src/lib/skill.ts` in development (`../../skill`) versus the bundled
+ * `dist/index.js` in the published npm package (`../skill`).
+ */
 export function bundledSkillDir() {
-	return resolve(dirname(Bun.fileURLToPath(import.meta.url)), "..", "..", "skill");
+	const moduleDir = dirname(Bun.fileURLToPath(import.meta.url));
+	const candidates = [resolve(moduleDir, "..", "skill"), resolve(moduleDir, "..", "..", "skill")];
+	for (const candidate of candidates) {
+		if (existsSync(join(candidate, "SKILL.md"))) return candidate;
+	}
+	return candidates[1] as string;
 }
 
 export function bundledSkillMarkdown() {

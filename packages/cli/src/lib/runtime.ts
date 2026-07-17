@@ -15,7 +15,9 @@ function normalizeServerUrl(url: string) {
 	}
 }
 
-export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? "http://localhost:3000");
+export const DEFAULT_SERVER_URL = "https://app.yellobook.com";
+
+export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEFAULT_SERVER_URL);
 export const CLIENT_ID = "yello-tui";
 
 export type ApiClient = ReturnType<typeof createApiClient>;

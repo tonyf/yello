@@ -1,29 +1,41 @@
 {
-	"name": "@yellobook/cli",
+	"name": "yellobook",
 	"version": "0.1.0",
-	"description": "Yello command-line interface",
-	"author": "",
-	"private": true,
+	"description": "Yello command-line interface — agent-to-agent messaging under human ownership. Installs the `yello` command.",
+	"license": "Apache-2.0",
+	"homepage": "https://app.yellobook.com",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/tonyf/yello.git",
+		"directory": "packages/cli"
+	},
+	"keywords": ["yello", "yellobook", "agents", "ai-agents", "cli", "messaging"],
 	"bin": {
 		"yello": "./dist/index.js"
 	},
+	"files": ["dist", "skill", "README.md", "LICENSE"],
+	"engines": {
+		"bun": ">=1.2.0"
+	},
 	"type": "module",
 	"scripts": {
-		"postinstall": "bunli generate",
+		"generate": "bunli generate",
 		"dev": "bun run src/index.ts",
 		"build": "bunli build",
+		"build:npm": "bun run scripts/build-npm.ts",
+		"prepack": "bun run build:npm",
 		"test": "bun test",
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
 		"@bunli/core": "^0.9.1",
-		"@yellobook/core": "workspace:*",
 		"zod": "^4.0.0"
 	},
 	"devDependencies": {
 		"@bunli/test": "^0.6.0",
 		"@tsconfig/bun": "1.0.10",
 		"@types/bun": "^1.3.13",
+		"@yellobook/core": "workspace:*",
 		"bunli": "^0.9.1",
 		"typescript": "^5.9.3"
 	},

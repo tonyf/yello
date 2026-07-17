@@ -1,6 +1,7 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { apiKeyClient } from "@better-auth/api-key/client";
 import { sentinelClient } from "@better-auth/infra/client";
+import { queryOptions } from "@tanstack/react-query";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
@@ -37,6 +38,19 @@ export const authClient = createAuthClient({
 		sentinelClient(),
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
+});
+
+/**
+ * Session as a TanStack Query, for route guards. `authClient.getSession()` makes a
+ * network request on every call, and the dashboard layout's `beforeLoad` runs on
+ * every tab navigation — uncached, that burned through Better Auth's per-IP auth
+ * rate limit (YELLO-117). Sharing the app QueryClient means sign-out's existing
+ * `queryClient.clear()` also drops the cached session; no bespoke invalidation.
+ */
+export const sessionQueryOptions = queryOptions({
+	queryKey: ["auth", "session"],
+	queryFn: () => authClient.getSession(),
+	staleTime: 30_000,
 });
 
 /**

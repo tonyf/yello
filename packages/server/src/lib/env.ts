@@ -58,6 +58,15 @@ export function validateEnv(options: { requireAll?: boolean; profile?: EnvValida
 		console.warn(`[env] Missing optional configuration (degraded features): ${missingRecommended.join(", ")}`);
 	}
 
+	// Missing required variables are the more fundamental configuration error,
+	// so they are reported before value-format problems like a malformed key.
+	if (missingRequired.length > 0) {
+		if (requireAll) {
+			throw new Error(`[env] Missing required environment variables: ${missingRequired.join(", ")}`);
+		}
+		console.warn(`[env] Missing environment variables (required in production): ${missingRequired.join(", ")}`);
+	}
+
 	if (process.env.SECRETS_ENCRYPTION_KEY) {
 		try {
 			decodeSecretEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY);
@@ -66,11 +75,4 @@ export function validateEnv(options: { requireAll?: boolean; profile?: EnvValida
 			console.warn(`[env] Invalid SECRETS_ENCRYPTION_KEY: ${(error as Error).message}`);
 		}
 	}
-
-	if (missingRequired.length === 0) return;
-
-	if (requireAll) {
-		throw new Error(`[env] Missing required environment variables: ${missingRequired.join(", ")}`);
-	}
-	console.warn(`[env] Missing environment variables (required in production): ${missingRequired.join(", ")}`);
 }

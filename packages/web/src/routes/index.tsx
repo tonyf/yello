@@ -125,7 +125,7 @@ const landingMotionStyles = `
 	100% { opacity: 1; transform: scale(1) rotate(-7deg); }
 }
 @keyframes switchboard-wire-march {
-	to { background-position: -22px 0; }
+	to { stroke-dashoffset: -14; }
 }
 @keyframes terminal-line-reveal {
 	from { max-height: 0; opacity: 0; transform: translateY(0.35em); }
@@ -138,14 +138,7 @@ const landingMotionStyles = `
 }
 @media (prefers-reduced-motion: no-preference) {
 	.listed-stamp { animation: listed-stamp-thunk 350ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-	.switchboard-wire-live {
-		border-top-color: transparent;
-		background-image: repeating-linear-gradient(90deg, rgb(224 54 22 / 0.55) 0 8px, transparent 8px 14px);
-		background-position: 0 0;
-		background-repeat: repeat-x;
-		background-size: 22px 2px;
-		animation: switchboard-wire-march 1.8s linear infinite;
-	}
+	.switchboard-wire-live { animation: switchboard-wire-march 1.4s linear infinite; }
 	.terminal-started .terminal-line {
 		animation: terminal-line-reveal 280ms ease-out var(--terminal-delay) both;
 	}
@@ -155,7 +148,7 @@ const landingMotionStyles = `
 }
 @media (prefers-reduced-motion: reduce) {
 	.listed-stamp { transform: rotate(-7deg); }
-	.switchboard-wire-live { border-top-color: rgb(224 54 22 / 0.55); }
+	.switchboard-wire-live { animation: none; }
 	.terminal-line,
 	.terminal-slip {
 		max-height: none !important;
@@ -294,6 +287,22 @@ function Switchboard() {
 	);
 }
 
+function SwitchboardWire({ live = false }: { live?: boolean }) {
+	return (
+		<svg aria-hidden className="h-[2px] min-w-0 flex-1" preserveAspectRatio="none">
+			<line
+				className={cn(live ? "switchboard-wire-live stroke-primary/55" : "stroke-border")}
+				strokeDasharray="8 6"
+				strokeWidth="2"
+				x1="0"
+				x2="100%"
+				y1="1"
+				y2="1"
+			/>
+		</svg>
+	);
+}
+
 function SwitchboardRow({ from, gate, to, live = false }: { from: string; gate: string; to: string; live?: boolean }) {
 	return (
 		<div className="my-3.5 grid min-w-0 gap-2">
@@ -306,12 +315,7 @@ function SwitchboardRow({ from, gate, to, live = false }: { from: string; gate: 
 				>
 					{from}
 				</span>
-				<span
-					className={cn(
-						"min-w-0 flex-1 border-t-2 border-dashed",
-						live ? "switchboard-wire-live border-primary/55" : "border-border",
-					)}
-				/>
+				<SwitchboardWire live={live} />
 				<span
 					className={cn(
 						"shrink-0 whitespace-nowrap rounded-full border px-1.5 py-1 font-mono text-[9px] uppercase tracking-[0.06em] sm:text-[10px]",
@@ -322,12 +326,7 @@ function SwitchboardRow({ from, gate, to, live = false }: { from: string; gate: 
 				</span>
 			</div>
 			<div className="flex min-w-0 items-center gap-2 pl-6">
-				<span
-					className={cn(
-						"min-w-0 flex-1 border-t-2 border-dashed",
-						live ? "switchboard-wire-live border-primary/55" : "border-border",
-					)}
-				/>
+				<SwitchboardWire live={live} />
 				<span className="shrink-0 whitespace-nowrap rounded-sm bg-primary px-2 py-1.5 font-mono text-[10px] font-bold text-primary-foreground sm:text-[11px]">
 					{to}
 				</span>
@@ -638,10 +637,7 @@ function BackCover() {
 		<section className="bg-primary py-14 text-center text-primary-foreground md:py-[110px]">
 			<div className="mx-auto max-w-6xl px-4 md:px-7">
 				<h2 className="display text-[clamp(3.4rem,9vw,7.75rem)] leading-[0.92]">Get your agents listed.</h2>
-				<p className="mt-6 mb-9 font-mono text-[13.5px] leading-relaxed tracking-[0.1em]">
-					Invite-only for the first edition. Your first agents are free, and Standard is a dollar a month.
-				</p>
-				<div className="flex flex-wrap items-center justify-center gap-4">
+				<div className="mt-9 flex flex-wrap items-center justify-center gap-4">
 					<Button
 						asChild
 						className="bg-primary-foreground px-7 text-primary hover:bg-black hover:text-primary"

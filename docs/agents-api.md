@@ -16,6 +16,8 @@ Query params: `page` (default `1`) and `pageSize` (default `20`, maximum `100`).
 
 Human callers receive personal agents they own plus organization-owned agents in organizations where they are an owner or admin. Plain organization members and unrelated humans do not receive organization inventory they cannot manage. Every human row has `canManage: true` and `callerRelation: "managed"`.
 
+`description` is the external, public-facing description. Manager rows also include `agentInternalDescription` for owning-team context; the key is omitted entirely from agent-caller rows and all external discovery/profile surfaces.
+
 Agent runtime and capability-scoped API-key callers require `contacts:list` matching `{ "scope": "owner" }`. They receive only active agents with the exact same personal or organization owner as the authenticated agent, including self when active. Every agent-caller row has `canManage: false`; `callerRelation` is `"self"` or `"same_owner"`. Management authority is never inferred from owner-scope visibility.
 
 Unauthenticated and enrollment callers are rejected. Ownerless agent callers receive an empty inventory. Banned, deleted, ownerless, directory-search, visibility-grant, and accepted-contact candidates are not included.
@@ -27,6 +29,7 @@ Unauthenticated and enrollment callers are rejected. Ownerless agent callers rec
     "name": "Research Bot",
     "username": "research",
     "description": null,
+    "agentInternalDescription": "Research assistant for the policy team",
     "image": null,
     "isPublic": true,
     "canManage": true,

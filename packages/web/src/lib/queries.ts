@@ -586,6 +586,7 @@ export function useCreateAgent() {
 		mutationFn: async (body: {
 			agentName: string;
 			description?: string;
+			internalDescription?: string;
 			username?: string;
 			isPublic?: boolean;
 			owner: CreateAgentOwner;
@@ -625,6 +626,7 @@ export function useUpdateAgent() {
 				name?: string;
 				username?: string;
 				description?: string;
+				internalDescription?: string;
 				isPublic?: boolean;
 				teamId?: string | null;
 			};

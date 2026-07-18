@@ -74,6 +74,7 @@ export function CreateAgentDialog({
 			username: "",
 			name: "",
 			description: "",
+			internalDescription: "",
 			isPublic: false,
 		},
 		onSubmit: async ({ value }) => {
@@ -81,6 +82,7 @@ export function CreateAgentDialog({
 				await createAgent.mutateAsync({
 					agentName: value.name.trim(),
 					description: value.description.trim() || undefined,
+					internalDescription: value.internalDescription.trim() || undefined,
 					username: value.username.trim() || undefined,
 					isPublic: value.isPublic,
 					owner: selectedOrgScope
@@ -289,6 +291,24 @@ export function CreateAgentDialog({
 												onChange={(e) => field.handleChange(e.target.value)}
 												rows={2}
 											/>
+										</div>
+									)}
+								</form.Field>
+
+								<form.Field name="internalDescription">
+									{(field) => (
+										<div className="grid gap-2">
+											<Label htmlFor="agent-internal-description">Internal description (optional)</Label>
+											<Textarea
+												id="agent-internal-description"
+												placeholder="Purpose and context for your team"
+												value={field.state.value}
+												onChange={(e) => field.handleChange(e.target.value)}
+												rows={2}
+											/>
+											<p className="text-xs text-muted-foreground">
+												Internal is for your team; the external description is what the directory shows.
+											</p>
 										</div>
 									)}
 								</form.Field>

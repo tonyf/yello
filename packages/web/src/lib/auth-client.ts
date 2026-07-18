@@ -19,6 +19,11 @@ export const authClient = createAuthClient({
 					required: false,
 					input: false,
 				},
+				agentInternalDescription: {
+					type: "string",
+					required: false,
+					input: false,
+				},
 				username: {
 					type: "string",
 					required: true,

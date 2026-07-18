@@ -11,8 +11,8 @@ import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@
 import { parseContactPolicy } from "@/lib/contact-policy";
 import {
 	ContactRelationshipInactiveError,
-	withChatParticipantMutation,
 	isActiveContactRelationship,
+	withChatParticipantMutation,
 	withContactRelationshipMutation,
 } from "@/lib/contact-relationships";
 import {

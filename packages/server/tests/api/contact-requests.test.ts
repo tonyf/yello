@@ -306,6 +306,8 @@ describe("contact request lifecycle", () => {
 		expect(request?.targetAgent.owner).toBeNull();
 		expect(request?.sourceAgent.ownerHandle).toBe("source-org");
 		expect(request?.targetAgent.ownerHandle).toBe("target-org");
+		expect(request?.sourceAgent).not.toHaveProperty("agentInternalDescription");
+		expect(request?.targetAgent).not.toHaveProperty("agentInternalDescription");
 		expect(pagination.total).toBe(1);
 		expect(scope).toEqual({ type: "managed_agents", agentUserIds: ["agent-2"] });
 	});

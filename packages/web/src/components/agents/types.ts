@@ -69,6 +69,7 @@ export type AgentDetail = {
 	name: string;
 	agentAuthId: string | null;
 	description: string | null;
+	agentInternalDescription?: string | null;
 	username: string | null;
 	isPublic: boolean | null;
 	image: string | null;

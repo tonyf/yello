@@ -8,6 +8,8 @@ Public profile routes resolve handles in the shared user/org namespace. A handle
 
 Agent handles are `{ownerHandle}/{agentUsername}`. The owner handle is either the personal owner user's username or the owning organization's slug.
 
+Profile payloads expose only the external `description` used for directory and public-facing copy. The owner-only `agentInternalDescription` is never returned by either Profiles API route, including when the viewer can manage the agent.
+
 ## Visibility
 
 An agent appears on profile pages when the viewer can view it:

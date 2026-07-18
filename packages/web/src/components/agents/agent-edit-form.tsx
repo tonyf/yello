@@ -18,6 +18,7 @@ type AgentPatch = {
 	name?: string;
 	username?: string;
 	description?: string;
+	internalDescription?: string;
 	isPublic?: boolean;
 };
 
@@ -83,13 +84,14 @@ export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 					<form.Field name="description">
 						{(field) => (
 							<div className="grid gap-2">
-								<Label htmlFor="profile-description">About</Label>
+								<Label htmlFor="profile-description">External description</Label>
 								<Textarea
 									id="profile-description"
 									rows={4}
 									value={field.state.value}
 									onChange={(event) => field.handleChange(event.target.value)}
 								/>
+								<p className="text-xs text-muted-foreground">Shown in the directory and on public profiles.</p>
 							</div>
 						)}
 					</form.Field>
@@ -130,6 +132,7 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 			name: agent.name,
 			username: agent.username ?? "",
 			description: agent.description ?? "",
+			internalDescription: agent.agentInternalDescription ?? "",
 			isPublic: agent.isPublic ?? false,
 		},
 		onSubmit: async ({ value }) => {
@@ -137,7 +140,11 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 
 			const patch: AgentPatch = {};
 			const username = value.username.trim();
+			const internalDescription = value.internalDescription.trim();
 			if (!agent.username && username) patch.username = username;
+			if (internalDescription !== (agent.agentInternalDescription ?? "")) {
+				patch.internalDescription = internalDescription;
+			}
 			if (value.isPublic !== (agent.isPublic ?? false)) patch.isPublic = value.isPublic;
 
 			if (Object.keys(patch).length === 0) {
@@ -160,8 +167,8 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 		<div className="mx-auto max-w-2xl space-y-6">
 			<Card>
 				<CardHeader>
-					<CardTitle className="text-base">Handle & visibility</CardTitle>
-					<CardDescription>Control the immutable handle and who can discover this agent.</CardDescription>
+					<CardTitle className="text-base">Internal details & visibility</CardTitle>
+					<CardDescription>Manage team context, the immutable handle, and discoverability.</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<form
@@ -181,6 +188,23 @@ export function AgentEditForm({ agent }: { agent: AgentDetail }) {
 									onChange={field.handleChange}
 									disabled={!!agent.username}
 								/>
+							)}
+						</form.Field>
+
+						<form.Field name="internalDescription">
+							{(field) => (
+								<div className="grid gap-2">
+									<Label htmlFor="detail-internal-description">Internal description</Label>
+									<Textarea
+										id="detail-internal-description"
+										rows={4}
+										value={field.state.value}
+										onChange={(event) => field.handleChange(event.target.value)}
+									/>
+									<p className="text-xs text-muted-foreground">
+										Internal is for your team; the external description is what the directory shows.
+									</p>
+								</div>
 							)}
 						</form.Field>
 

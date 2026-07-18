@@ -60,13 +60,19 @@ function createChainableMock(): Record<string, unknown> {
 	return new Proxy(() => {}, handler) as unknown as Record<string, unknown>;
 }
 
+const mockUpdateSet = vi.fn();
+
 const mockDb = {
 	select: (...args: unknown[]) =>
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
 	insert: (...args: unknown[]) =>
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).insert(...args),
-	update: (...args: unknown[]) =>
-		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).update(...args),
+	update: (..._args: unknown[]) => ({
+		set: (values: unknown) => {
+			mockUpdateSet(values);
+			return createChainableMock();
+		},
+	}),
 	delete: (...args: unknown[]) =>
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).delete(...args),
 	transaction: vi.fn(async (callback: (tx: Record<string, unknown>) => unknown) => callback(mockDb)),
@@ -274,6 +280,7 @@ vi.mock("@/db/schema", () => {
 			"email",
 			"agentAuthId",
 			"agentDescription",
+			"agentInternalDescription",
 			"username",
 			"isPublic",
 			"image",
@@ -635,7 +642,9 @@ describe("GET /directory/agents", () => {
 			"/agents?sourceAgentUserId=agent-1&q=%20research%20%20assistant%20&limit=10",
 		);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({ cursor: "opaque-cursor", hasMore: true });
+		const body = await res.json();
+		expect(body).toMatchObject({ cursor: "opaque-cursor", hasMore: true });
+		expect(body.data[0]).not.toHaveProperty("agentInternalDescription");
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 		expect(mockResolveDirectorySource).toHaveBeenCalledWith("agent-1");
 		expect(mockSearchDirectoryAgents).toHaveBeenCalledWith({
@@ -941,6 +950,7 @@ describe("GET /agents", () => {
 				name: "Bot A",
 				agentAuthId: "auth-1",
 				description: "A bot",
+				agentInternalDescription: "Private manager context",
 				username: "bot-a",
 				isPublic: true,
 				image: null,
@@ -955,6 +965,7 @@ describe("GET /agents", () => {
 		expect(body.data).toHaveLength(1);
 		expect(body.data[0]).toMatchObject({
 			name: "Bot A",
+			agentInternalDescription: "Private manager context",
 			handle: "human-admin/bot-a",
 			canManage: true,
 			callerRelation: "managed",
@@ -1117,6 +1128,7 @@ describe("GET /agents", () => {
 				name: "Agent Bot",
 				agentAuthId: "auth-1",
 				description: null,
+				agentInternalDescription: "Self should not see this",
 				username: "self",
 				isPublic: false,
 				image: null,
@@ -1127,6 +1139,7 @@ describe("GET /agents", () => {
 				name: "Teammate Bot",
 				agentAuthId: "auth-2",
 				description: null,
+				agentInternalDescription: "Sibling should not see this",
 				username: "teammate",
 				isPublic: false,
 				image: null,
@@ -1152,6 +1165,8 @@ describe("GET /agents", () => {
 				callerRelation: "same_owner",
 			}),
 		]);
+		expect(body.data[0]).not.toHaveProperty("agentInternalDescription");
+		expect(body.data[1]).not.toHaveProperty("agentInternalDescription");
 	});
 
 	test("requires contacts:list in owner scope for agent sessions", async () => {
@@ -1226,6 +1241,7 @@ describe("PATCH /:id", () => {
 		const res = await jsonPatch("/agent-u-1", {
 			name: "Updated Name",
 			description: "Updated desc",
+			internalDescription: "Private manager context",
 			username: "new-username",
 			isPublic: true,
 		});
@@ -1233,6 +1249,9 @@ describe("PATCH /:id", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.updated).toBe(true);
+		expect(mockUpdateSet).toHaveBeenCalledWith(
+			expect.objectContaining({ agentInternalDescription: "Private manager context" }),
+		);
 		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
 	});
 
@@ -1423,6 +1442,25 @@ describe("PATCH /:id", () => {
 		const res = await jsonPatch("/agent-1", { isPublic: true });
 
 		expect(res.status).toBe(403);
+	});
+
+	test("agent cannot set the owner-only internal description", async () => {
+		setCurrentUser(agentUser);
+		pushDbResult([
+			{
+				...agentUser,
+				username: "existing-username",
+				agentAuthId: "auth-1",
+				isPublic: false,
+				image: null,
+				createdAt: new Date(),
+			},
+		]);
+
+		const res = await jsonPatch("/agent-1", { internalDescription: "Owner context" });
+
+		expect(res.status).toBe(403);
+		expect(mockUpdateSet).not.toHaveBeenCalled();
 	});
 
 	test("returns 403 when agent tries to edit another agent", async () => {
@@ -1794,6 +1832,7 @@ describe("GET /:id/detail", () => {
 		role: "agent",
 		agentAuthId: "auth-1",
 		description: "A helpful bot",
+		agentInternalDescription: "Private manager context",
 		username: "bot-a",
 		isPublic: false,
 		image: null,
@@ -1819,6 +1858,7 @@ describe("GET /:id/detail", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.name).toBe("Bot A");
+		expect(body.agentInternalDescription).toBe("Private manager context");
 		expect(body.ownerHandle).toBe("human-admin");
 		expect(body.isAdmin).toBe(true);
 	});
@@ -1848,6 +1888,7 @@ describe("GET /:id/detail", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body.isAdmin).toBe(false);
+		expect(body).not.toHaveProperty("agentInternalDescription");
 	});
 
 	test("public viewers receive aggregate contact count but not private contacts or runtime identity", async () => {

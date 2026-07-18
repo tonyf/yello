@@ -10,6 +10,14 @@ describe("shouldSyncAgentDirectorySearchForUserUpdate", () => {
 		).toBe(false);
 	});
 
+	test("returns false for internal-description updates", () => {
+		expect(
+			shouldSyncAgentDirectorySearchForUserUpdate({
+				agentInternalDescription: "Private team context",
+			}),
+		).toBe(false);
+	});
+
 	test("returns true when ban state changes", () => {
 		expect(
 			shouldSyncAgentDirectorySearchForUserUpdate({

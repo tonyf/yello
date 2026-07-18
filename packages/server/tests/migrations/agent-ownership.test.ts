@@ -10,6 +10,7 @@ const contactRequestForwardMigrationFilename = "0001_contact_request_forward_ren
 const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_lifecycle.sql";
 const agentDeletionForwardMigrationFilename = "0003_agent_deletion_cleanup.sql";
 const parentDeletionForwardMigrationFilename = "0004_first_lenny_balinger.sql";
+const internalDescriptionForwardMigrationFilename = "0005_grey_tomas.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -29,6 +30,10 @@ async function applyAgentDeletionForwardMigration(pglite: PGlite) {
 
 async function applyParentDeletionForwardMigration(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, parentDeletionForwardMigrationFilename), "utf8"));
+}
+
+async function applyInternalDescriptionForwardMigration(pglite: PGlite) {
+	await pglite.exec(readFileSync(join(migrationsDir, internalDescriptionForwardMigrationFilename), "utf8"));
 }
 
 async function insertUser(pglite: PGlite, id: string, username: string, role: "user" | "agent" = "user") {
@@ -128,6 +133,7 @@ describe("database migrations", () => {
 			contactRelationshipForwardMigrationFilename,
 			agentDeletionForwardMigrationFilename,
 			parentDeletionForwardMigrationFilename,
+			internalDescriptionForwardMigrationFilename,
 		]);
 		expect(snapshotFiles).toEqual([
 			"0000_snapshot.json",
@@ -135,6 +141,7 @@ describe("database migrations", () => {
 			"0002_snapshot.json",
 			"0003_snapshot.json",
 			"0004_snapshot.json",
+			"0005_snapshot.json",
 		]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
@@ -164,6 +171,13 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0004_first_lenny_balinger",
+				breakpoints: true,
+			},
+			{
+				idx: 5,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0005_grey_tomas",
 				breakpoints: true,
 			},
 		]);
@@ -292,6 +306,16 @@ describe("database migrations", () => {
 		await expect(applyContactRelationshipForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyAgentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
 		await expect(applyParentDeletionForwardMigration(pglite)).resolves.toBeUndefined();
+		await expect(applyInternalDescriptionForwardMigration(pglite)).resolves.toBeUndefined();
+		expect(
+			(
+				await pglite.query(
+					`SELECT column_name FROM information_schema.columns
+					 WHERE table_schema = 'public' AND table_name = 'user'
+					   AND column_name = 'agent_internal_description'`,
+				)
+			).rows,
+		).toEqual([{ column_name: "agent_internal_description" }]);
 		await insertUser(pglite, "fresh-source", "fresh-source", "agent");
 		await insertUser(pglite, "fresh-target", "fresh-target", "agent");
 		await expect(

@@ -15,6 +15,14 @@ function parseAgentHandle(value: string) {
 	};
 }
 
+export function formatInternalDescriptionLine(
+	detail: { agentInternalDescription?: string | null } | null,
+): string | null {
+	if (!detail || !Object.hasOwn(detail, "agentInternalDescription")) return null;
+	const value = detail.agentInternalDescription?.trim();
+	return value ? `internal: ${value}` : null;
+}
+
 const showCommand = defineCommand({
 	name: "show",
 	description: "Show an agent profile by handle",
@@ -29,6 +37,12 @@ const showCommand = defineCommand({
 			const handle = parseAgentHandle(query);
 			const profile = await runtime.api.getAgentProfile(handle.owner, handle.username);
 			const profilePath = getAgentProfilePath(profile.owner.handle, profile.agent.username);
+			const detail = profile.viewer.canManage
+				? await runtime.api.getAgentDetail(profile.agent.userId).catch(() => null)
+				: null;
+			const hasInternalDescription = detail ? Object.hasOwn(detail, "agentInternalDescription") : false;
+			const internalDescription = hasInternalDescription ? detail?.agentInternalDescription : undefined;
+			const internalDescriptionLine = formatInternalDescriptionLine(detail);
 			const grants = profile.viewer.canManage
 				? await runtime.api.listVisibilityGrants(profile.agent.userId).catch(() => null)
 				: null;
@@ -41,6 +55,7 @@ const showCommand = defineCommand({
 							owner: profile.owner,
 							agent: {
 								...profile.agent,
+								...(hasInternalDescription ? { agentInternalDescription: internalDescription ?? null } : {}),
 								handle: formatAgentHandle(profile.owner.handle, profile.agent.username),
 								profilePath,
 							},
@@ -70,6 +85,9 @@ const showCommand = defineCommand({
 
 			if (profile.agent.description) {
 				console.log(`\n${dim(profile.agent.description)}`);
+			}
+			if (internalDescriptionLine) {
+				console.log(`\n${dim(internalDescriptionLine)}`);
 			}
 		}),
 });

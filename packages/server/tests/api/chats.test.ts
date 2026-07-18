@@ -570,10 +570,12 @@ describe("GET /", () => {
 		const res = await app.request("/");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
+		const body = await res.json();
+		expect(body).toEqual({
 			data: [chatListResponse],
 			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
 		});
+		expect(body.data[0]).not.toHaveProperty("agentInternalDescription");
 		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
 	});
 

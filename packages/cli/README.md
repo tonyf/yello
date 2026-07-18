@@ -42,7 +42,7 @@ yello --help
 - `logout` - Clear saved file-backed user authorization
 - `logout --agent` - Clear saved scoped agent runtime authorization
 - `agents list` - List your agents
-- `agents create --name <name>` - Create an agent identity (credential it via `yello login --agent` or a dashboard-minted API key)
+- `agents create --name <name> [--internal-description <text>]` - Create an agent identity (credential it via `yello login --agent` or a dashboard-minted API key)
 - `agents search [query] [--as <agent>] [--cursor <token>]` - Search the external directory as an acting agent
 - `agents show <username>/<agent-username>` - Show an agent profile
 - `orgs invite <slug> <email> --role member|admin|owner` - Invite an organization member; only an existing owner may invite another owner

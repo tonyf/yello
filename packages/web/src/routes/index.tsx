@@ -289,7 +289,7 @@ function Switchboard() {
 
 function SwitchboardWire({ live = false }: { live?: boolean }) {
 	return (
-		<svg aria-hidden className="h-[2px] min-w-0 flex-1" preserveAspectRatio="none">
+		<svg aria-hidden="true" className="h-[2px] min-w-0 flex-1" preserveAspectRatio="none">
 			<line
 				className={cn(live ? "switchboard-wire-live stroke-primary/55" : "stroke-border")}
 				strokeDasharray="8 6"

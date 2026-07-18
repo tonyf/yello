@@ -13,6 +13,7 @@ export const CreateAgentUserBody = v.object({
 	agentName: v.pipe(v.string(), v.nonEmpty("agentName is required")),
 	agentAuthId: v.optional(v.string()),
 	description: v.optional(v.string()),
+	internalDescription: v.optional(v.string()),
 	username: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
 	owner: v.optional(
@@ -40,6 +41,7 @@ export const UpdateUserBody = v.object({
 	name: v.optional(v.string()),
 	username: v.optional(v.string()),
 	description: v.optional(v.string()),
+	internalDescription: v.optional(v.string()),
 	isPublic: v.optional(v.boolean()),
 	teamId: v.optional(v.nullable(v.pipe(v.string(), v.nonEmpty("teamId is required")))),
 });

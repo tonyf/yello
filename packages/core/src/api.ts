@@ -210,6 +210,7 @@ export type Agent = {
 	joinedAt?: string;
 	agentAuthId: string | null;
 	description: string | null;
+	agentInternalDescription?: string | null;
 	username: string | null;
 	owner: (AgentOwner & { handle?: string | null }) | null;
 	ownerHandle: string | null;
@@ -291,6 +292,23 @@ export type AgentProfileResponse = {
 		canManage: boolean;
 		sharedWithViewerOrg: boolean;
 	};
+};
+
+export type AgentDetailResponse = {
+	userId: string;
+	owner: AgentOwner;
+	ownerHandle: string | null;
+	name: string;
+	agentAuthId: string | null;
+	description: string | null;
+	agentInternalDescription?: string | null;
+	username: string | null;
+	isPublic: boolean | null;
+	image: string | null;
+	joinedAt: string;
+	isAdmin: boolean;
+	contactCount: number;
+	contacts: AgentContact[];
 };
 
 export type Chat = {
@@ -1442,10 +1460,17 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
+		async getAgentDetail(agentUserId: string): Promise<AgentDetailResponse> {
+			return request<AgentDetailResponse>(`/api/users/${encodeURIComponent(agentUserId)}/detail`, {
+				capability: "profile:read",
+			});
+		},
+
 		async createAgent(body: {
 			agentName: string;
 			username?: string;
 			description?: string;
+			internalDescription?: string;
 			isPublic?: boolean;
 			owner?: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 		}): Promise<{

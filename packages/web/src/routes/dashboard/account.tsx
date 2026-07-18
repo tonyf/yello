@@ -32,7 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { useTheme } from "@/components/ui/theme-provider";
-import { authClient } from "@/lib/auth-client";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 import { queryKeys, useMeScopes } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/account")({
@@ -86,6 +86,7 @@ function AccountPage() {
 		}
 
 		toast.success("Name updated");
+		await invalidateSessionQuery();
 		router.invalidate();
 	}
 

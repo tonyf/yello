@@ -546,10 +546,16 @@ export const auth = betterAuth({
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
 	// Per-IP limits on auth endpoints (sign-in/sign-up/etc.); custom API limits live in @/lib/rate-limit.
+	// get-session gets its own generous rule: it is a cookie-authenticated read the web app
+	// issues on route-guard navigations, not a brute-force surface — the blanket 60/min meant
+	// for credential endpoints was 429ing normal tab navigation in prod (YELLO-117).
 	rateLimit: {
 		enabled: true,
 		window: 60,
 		max: 60,
+		customRules: {
+			"/get-session": { window: 60, max: 300 },
+		},
 	},
 	trustedOrigins: [
 		process.env.BETTER_AUTH_URL || "http://localhost:3000",

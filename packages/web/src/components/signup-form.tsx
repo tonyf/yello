@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { authClient } from "@/lib/auth-client";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
 const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 const SIGNUP_INVITE_REQUIRED = !["0", "false", "no", "off"].includes(
@@ -173,6 +173,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 						}
 
 						if (data) {
+							await invalidateSessionQuery();
 							setSuccess(true);
 						}
 					}}

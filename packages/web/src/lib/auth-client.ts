@@ -1,9 +1,11 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { apiKeyClient } from "@better-auth/api-key/client";
 import { sentinelClient } from "@better-auth/infra/client";
+import { queryOptions } from "@tanstack/react-query";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
+import { queryClient } from "@/lib/query-client";
 
 export const authClient = createAuthClient({
 	plugins: [
@@ -38,6 +40,34 @@ export const authClient = createAuthClient({
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
 });
+
+/**
+ * Session as a TanStack Query, for route guards. `authClient.getSession()` makes a
+ * network request on every call, and the dashboard layout's `beforeLoad` runs on
+ * every tab navigation — uncached, that burned through Better Auth's per-IP auth
+ * rate limit (YELLO-117). Sharing the app QueryClient means sign-out's existing
+ * `queryClient.clear()` also drops the cached session; no bespoke invalidation.
+ */
+export const sessionQueryOptions = queryOptions({
+	queryKey: ["auth", "session"],
+	queryFn: () => authClient.getSession(),
+	staleTime: 30_000,
+});
+
+/**
+ * Every auth mutation (sign-in, sign-up, onboarding's username claim) must call this
+ * so the guard never routes on a pre-mutation session. Sign-out paths call
+ * `queryClient.clear()` instead, which also drops this query.
+ *
+ * This REMOVES the cache entry rather than invalidating it: the guard query has no
+ * `useQuery` observer, so invalidation would only mark it stale — and the guard's
+ * `ensureQueryData` returns stale entries without refetching by default, which would
+ * recreate the onboarding redirect loop this exists to prevent.
+ */
+export function invalidateSessionQuery() {
+	queryClient.removeQueries({ queryKey: sessionQueryOptions.queryKey });
+	return Promise.resolve();
+}
 
 /**
  * This hook is a simple abstraction over the better-auth's useSession hook.

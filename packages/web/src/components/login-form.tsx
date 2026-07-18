@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { authClient } from "@/lib/auth-client";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
 type LoginFormProps = React.ComponentProps<"div"> & {
@@ -164,6 +164,7 @@ export function LoginForm({ className, redirectTo = "/dashboard", ...props }: Lo
 							}
 
 							if (data) {
+								await invalidateSessionQuery();
 								router.navigate({ href: redirectTo });
 							}
 						}}

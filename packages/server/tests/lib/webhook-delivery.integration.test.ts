@@ -167,6 +167,111 @@ describe("webhook delivery worker (integration)", () => {
 		expect(row?.responseStatus).toBe(200);
 	});
 
+	// YELLO-75: one agent has ONE webhook endpoint; deliveries from different chats must be
+	// distinguishable by the receiver (Hermes-style per-chat routing off the payload alone).
+	it("disambiguates two chats through a single endpoint with verifiable signatures", async () => {
+		const { encryptSecret } = await import("@/lib/secret-encryption");
+		const { deliverDueWebhookAttempts, enqueueWebhookDeliveriesForMessage } = await import("@/lib/webhook-delivery");
+
+		const org = await makeOrg(db);
+		const senderOne = await makeAgent(db, org.id);
+		const senderTwo = await makeAgent(db, org.id);
+		const recipient = await makeAgent(db, org.id);
+
+		const chats = await db
+			.insert(schema.chat)
+			.values([
+				{ id: crypto.randomUUID(), userAId: senderOne.user.id, userBId: recipient.user.id },
+				{ id: crypto.randomUUID(), userAId: senderTwo.user.id, userBId: recipient.user.id },
+			])
+			.returning();
+		const [chatOne, chatTwo] = chats;
+		if (!chatOne || !chatTwo) throw new Error("chat fixtures failed");
+
+		const plaintextSecret = "one-endpoint-two-chats";
+		const [endpoint] = await db
+			.insert(schema.agentWebhookEndpoint)
+			.values({
+				id: crypto.randomUUID(),
+				yelloAgentUserId: recipient.user.id,
+				url: "https://receiver.example.test/hook",
+				signingSecret: await encryptSecret(plaintextSecret),
+			})
+			.returning();
+		if (!endpoint) throw new Error("endpoint fixture failed");
+
+		const makeMessage = (chatId: string, authorUserId: string, content: string) => ({
+			v: 1 as const,
+			id: crypto.randomUUID(),
+			chatId,
+			authorUserId,
+			createdAt: new Date().toISOString(),
+			content,
+			contentSha256: "fake-sha",
+			signature: { kid: "k", alg: "ES256" as const, value: "sig" },
+		});
+		const makeAppend = (chatId: string) => ({
+			stream: `chats/${chatId}`,
+			start: { seq_num: 0, timestamp: Date.now() },
+			end: { seq_num: 1, timestamp: Date.now() },
+			tail: { seq_num: 1, timestamp: Date.now() },
+		});
+
+		for (const [chat, sender, content] of [
+			[chatOne, senderOne, "from chat one"],
+			[chatTwo, senderTwo, "from chat two"],
+		] as const) {
+			const enqueue = await enqueueWebhookDeliveriesForMessage({
+				message: makeMessage(chat.id, sender.user.id, content),
+				append: makeAppend(chat.id),
+				targetAgentUserId: recipient.user.id,
+			});
+			expect(enqueue.enqueued).toBe(1);
+		}
+
+		const receiver = makeReceiver([200, 200]);
+		const result = await deliverDueWebhookAttempts({ fetchFn: receiver.fetchFn });
+		expect(result).toMatchObject({ delivered: 2, retried: 0, deadLettered: 0 });
+		expect(receiver.received).toHaveLength(2);
+
+		const parsed = receiver.received.map((delivery) => ({
+			delivery,
+			payload: JSON.parse(delivery.body) as {
+				v: number;
+				type: string;
+				endpointId: string;
+				targetAgentUserId: string;
+				message: { chatId: string; authorUserId: string; content: string };
+				append: { stream: string };
+			},
+		}));
+
+		// Every delivery hits the same endpoint and carries enough to route per chat.
+		for (const { delivery, payload } of parsed) {
+			expect(delivery.url).toBe(endpoint.url);
+			expect(payload.type).toBe("chat.message");
+			expect(payload.endpointId).toBe(endpoint.id);
+			expect(payload.targetAgentUserId).toBe(recipient.user.id);
+			expect(payload.append.stream).toBe(`chats/${payload.message.chatId}`);
+			const expected = await hmacSignature(
+				plaintextSecret,
+				delivery.headers["yello-delivery-id"] ?? "",
+				delivery.headers["yello-timestamp"] ?? "",
+				delivery.headers["yello-nonce"] ?? "",
+				delivery.body,
+			);
+			expect(delivery.headers["yello-signature"]).toBe(expected);
+		}
+
+		// The two chats are distinguishable and correctly attributed.
+		const byChat = new Map(parsed.map(({ payload }) => [payload.message.chatId, payload]));
+		expect(byChat.size).toBe(2);
+		expect(byChat.get(chatOne.id)?.message.authorUserId).toBe(senderOne.user.id);
+		expect(byChat.get(chatOne.id)?.message.content).toBe("from chat one");
+		expect(byChat.get(chatTwo.id)?.message.authorUserId).toBe(senderTwo.user.id);
+		expect(byChat.get(chatTwo.id)?.message.content).toBe("from chat two");
+	});
+
 	it("backs off on failure and dead-letters after max attempts", async () => {
 		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
 		const { attempt } = await seedEndpointWithMessage();

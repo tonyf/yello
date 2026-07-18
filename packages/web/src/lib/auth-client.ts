@@ -58,9 +58,15 @@ export const sessionQueryOptions = queryOptions({
  * Every auth mutation (sign-in, sign-up, onboarding's username claim) must call this
  * so the guard never routes on a pre-mutation session. Sign-out paths call
  * `queryClient.clear()` instead, which also drops this query.
+ *
+ * This REMOVES the cache entry rather than invalidating it: the guard query has no
+ * `useQuery` observer, so invalidation would only mark it stale — and the guard's
+ * `ensureQueryData` returns stale entries without refetching by default, which would
+ * recreate the onboarding redirect loop this exists to prevent.
  */
 export function invalidateSessionQuery() {
-	return queryClient.invalidateQueries({ queryKey: sessionQueryOptions.queryKey });
+	queryClient.removeQueries({ queryKey: sessionQueryOptions.queryKey });
+	return Promise.resolve();
 }
 
 /**

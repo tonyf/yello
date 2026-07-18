@@ -7,7 +7,8 @@ import { queryClient } from "@/lib/query-client";
 
 export const Route = createFileRoute("/dashboard")({
 	beforeLoad: async () => {
-		let session = await queryClient.ensureQueryData(sessionQueryOptions);
+		// revalidateIfStale: a stale (invalidated) entry must refetch, not be returned as-is.
+		let session = await queryClient.ensureQueryData({ ...sessionQueryOptions, revalidateIfStale: true });
 		if (!session.data) {
 			// A cached signed-out result must not shadow a fresh sign-in: confirm
 			// with the server before redirecting.

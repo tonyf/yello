@@ -18,6 +18,9 @@ const listCommand = defineCommand({
 		cursor: option(z.string().optional(), {
 			description: "Opaque cursor returned by a previous contacts list",
 		}),
+		tag: option(z.string().optional(), {
+			description: "Only show contacts with this tag",
+		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags, positional }) =>
@@ -37,6 +40,7 @@ const listCommand = defineCommand({
 			const result = await directRuntime.api.listContacts({
 				agentUserId: actingAgent?.userId ?? directAgentUserId ?? "me",
 				q: query || undefined,
+				tag: flags.tag,
 				cursor: flags.cursor,
 			});
 			const projectedAgent = actingAgent
@@ -80,6 +84,7 @@ const listCommand = defineCommand({
 					console.log(`  ${bold(contact.peer.name)} ${cyan(contact.peer.handle)}`);
 					console.log(`  ${dim(`id: ${contact.peer.userId}`)}`);
 				}
+				if (contact.tags.length > 0) console.log(`  ${dim(`tags: ${contact.tags.join(", ")}`)}`);
 				console.log();
 			}
 			if (result.page.hasMore) console.log(dim(`Continue with --cursor ${result.page.cursor}.`));

@@ -176,6 +176,7 @@ const availableContactFixture = {
 	contactAgentUserId: "agent-2",
 	available: true,
 	peer: directoryAgentFixture,
+	tags: [],
 	createdAt: "2026-07-14T00:00:00.000Z",
 	outboundPolicy: { version: 2, rules: {} },
 } satisfies Contact;
@@ -185,6 +186,7 @@ const unavailableContactFixture = {
 	contactAgentUserId: "agent-removed",
 	available: false,
 	peer: null,
+	tags: [],
 	createdAt: "2026-07-13T00:00:00.000Z",
 	outboundPolicy: { version: 2, rules: {} },
 } satisfies Contact;
@@ -388,6 +390,34 @@ describe("request error propagation", () => {
 });
 
 describe("agent contacts", () => {
+	test("filters contacts by tag and updates tags with contacts:list", async () => {
+		const calls: Array<{ path: string; options: SharedApiRequestOptions }> = [];
+		const client = createSharedApiClient({
+			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
+				calls.push({ path, options });
+				return (path.includes("/contacts/") ? { tags: ["travel"] } : contactsWireFixture) as T;
+			},
+		});
+
+		await client.listContacts({ agentUserId: "agent-1", tag: " travel " });
+		await client.updateContactTags({
+			agentUserId: "agent-1",
+			contactAgentUserId: "agent-2",
+			tags: ["travel"],
+		});
+
+		expect(calls).toEqual([
+			{
+				path: "/api/agents/agent-1/contacts?tag=travel",
+				options: { capability: "contacts:list" },
+			},
+			{
+				path: "/api/agents/agent-1/contacts/agent-2",
+				options: { method: "PATCH", body: JSON.stringify({ tags: ["travel"] }), capability: "contacts:list" },
+			},
+		]);
+	});
+
 	test("walks the canonical contacts endpoint and omits unavailable peers", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "human-token";
@@ -396,6 +426,7 @@ describe("agent contacts", () => {
 			contactAgentUserId: "external-agent",
 			available: true,
 			peer: { name: "External Agent", image: null },
+			tags: [],
 			outboundPolicy: { version: 2 as const, rules: {} },
 			createdAt: "2026-07-15T00:00:00.000Z",
 		};
@@ -549,6 +580,7 @@ describe("discovery and contact client contract", () => {
 	test("uses shared capability input schemas for mounted intent shapes", () => {
 		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:list"].properties).toEqual({
 			q: { type: "string" },
+			tag: { type: "string" },
 			cursor: { type: "string" },
 			limit: { type: "number" },
 		});

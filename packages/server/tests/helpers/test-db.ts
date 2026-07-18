@@ -166,7 +166,7 @@ export async function makeContactRequest(
 
 export async function makeContactEdge(
 	db: TestDb,
-	input: { agentUserId: string; contactUserId: string; policy?: string | null },
+	input: { agentUserId: string; contactUserId: string; policy?: string | null; tags?: string[] | null },
 ) {
 	const [row] = await db
 		.insert(schema.agentContact)
@@ -175,6 +175,7 @@ export async function makeContactEdge(
 			agentUserId: input.agentUserId,
 			contactUserId: input.contactUserId,
 			policy: input.policy ?? null,
+			tags: input.tags ? JSON.stringify(input.tags) : null,
 		})
 		.returning();
 	if (!row) throw new Error("failed to insert contact fixture");

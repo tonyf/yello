@@ -124,6 +124,7 @@ describe("least-privilege direct mutation commands", () => {
 								image: null,
 								owner: { type: "user", userId: "owner-1", name: "Other", username: "other", image: null },
 							},
+							tags: [],
 						},
 					],
 					page: { cursor: null, hasMore: false },

@@ -201,6 +201,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				parameters: [
 					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
 					{ name: "q", in: "query", schema: { type: "string", maxLength: 200 } },
+					{ name: "tag", in: "query", schema: { type: "string", maxLength: 32, pattern: "^[a-z0-9-]+$" } },
 					{ name: "cursor", in: "query", schema: { type: "string" } },
 					{ name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
 				],
@@ -214,6 +215,21 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 		},
 		"/agents/{agentUserId}/contacts/{contactAgentUserId}": {
+			patch: {
+				tags: ["Contacts"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
+				],
+				requestBody: jsonBody({ $ref: "#/components/schemas/ContactTagsBody" }),
+				responses: {
+					"200": jsonResponse("Contact tags updated", { $ref: "#/components/schemas/ContactTagsResponse" }),
+					"400": errorResponse,
+					"403": errorResponse,
+					"404": errorResponse,
+				},
+			},
 			delete: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
@@ -635,10 +651,11 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 			ContactListItem: {
 				type: "object",
-				required: ["contactId", "contactAgentUserId", "available", "peer", "createdAt", "outboundPolicy"],
+				required: ["contactId", "contactAgentUserId", "tags", "available", "peer", "createdAt", "outboundPolicy"],
 				properties: {
 					contactId: { type: "string" },
 					contactAgentUserId: { type: "string" },
+					tags: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 32 } },
 					available: { type: "boolean" },
 					peer: {
 						oneOf: [{ $ref: "#/components/schemas/ContactPeer" }, { type: "null" }],
@@ -646,6 +663,18 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					createdAt: { type: "string", format: "date-time" },
 					outboundPolicy: { $ref: "#/components/schemas/ContactPolicy" },
 				},
+			},
+			ContactTagsBody: {
+				type: "object",
+				required: ["tags"],
+				properties: {
+					tags: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 32 } },
+				},
+			},
+			ContactTagsResponse: {
+				type: "object",
+				required: ["tags"],
+				properties: { tags: { type: "array", items: { type: "string" } } },
 			},
 			ContactPeer: {
 				type: "object",

@@ -486,6 +486,7 @@ export async function executeYelloAgentCapability(
 			return listContacts({
 				agentUserId,
 				q: typeof args?.q === "string" ? args.q : undefined,
+				tag: typeof args?.tag === "string" ? args.tag : undefined,
 				cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
 				limit: typeof args?.limit === "number" ? args.limit : undefined,
 			});

@@ -11,8 +11,13 @@ export const AgentContactParams = v.object({
 	contactAgentUserId: v.pipe(v.string(), v.nonEmpty("contactAgentUserId is required")),
 });
 
+export const UpdateAgentContactTagsBody = v.object({
+	tags: v.array(v.string()),
+});
+
 export const ListAgentContactsQuery = v.object({
 	q: v.optional(v.pipe(v.string(), v.maxLength(200))),
+	tag: v.optional(v.string()),
 	cursor: v.optional(v.string()),
 	limit: v.optional(
 		v.pipe(

@@ -119,6 +119,7 @@ export function projectSearchAgent(agent: DirectoryAgentResult) {
 export function projectContact(contact: Contact) {
 	return {
 		contactAgentUserId: contact.contactAgentUserId,
+		tags: contact.tags,
 		available: contact.available,
 		peer: contact.available
 			? {

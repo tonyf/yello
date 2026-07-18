@@ -17,15 +17,65 @@ export type ContactListCursor = { createdAt: string; id: string };
 export type ListAgentContactsInput = {
 	agentUserId: string;
 	q?: string;
+	tag?: string;
 	cursor?: string;
 	limit?: number;
 };
+
+export const MAX_CONTACT_TAGS = 10;
+export const MAX_CONTACT_TAG_LENGTH = 32;
+
+export class InvalidContactTagsError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "InvalidContactTagsError";
+	}
+}
+
+export function normalizeContactTag(value: string) {
+	const tag = value.trim().toLowerCase();
+	if (!tag) throw new InvalidContactTagsError("Tags must not be empty");
+	if (tag.length > MAX_CONTACT_TAG_LENGTH) {
+		throw new InvalidContactTagsError(`Tags must be at most ${MAX_CONTACT_TAG_LENGTH} characters each`);
+	}
+	if (!/^[a-z0-9-]+$/.test(tag)) {
+		throw new InvalidContactTagsError("Tags may contain only lowercase letters, numbers, and hyphens");
+	}
+	return tag;
+}
+
+export function normalizeContactTags(values: unknown) {
+	if (!Array.isArray(values)) throw new InvalidContactTagsError("Tags must be an array");
+	const tags = [
+		...new Set(
+			values.map((value) => {
+				if (typeof value !== "string") throw new InvalidContactTagsError("Each tag must be a string");
+				return normalizeContactTag(value);
+			}),
+		),
+	];
+	if (tags.length > MAX_CONTACT_TAGS) {
+		throw new InvalidContactTagsError(`Contacts may have at most ${MAX_CONTACT_TAGS} tags`);
+	}
+	return tags;
+}
+
+function parseContactTags(value: string | null | undefined) {
+	if (!value) return [];
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === "string") : [];
+	} catch {
+		return [];
+	}
+}
 
 type ContactListRow = {
 	id: string;
 	contactAgentUserId: string;
 	createdAt: Date;
 	policy: string | null;
+	tags: string | null;
 	name: string;
 	username: string | null;
 	image: string | null;
@@ -104,6 +154,9 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 					),
 				)
 			: undefined,
+		input.tag
+			? sql`coalesce(${schema.agentContact.tags}, '[]')::jsonb @> ${JSON.stringify([input.tag])}::jsonb`
+			: undefined,
 	);
 
 	const rows = (await db
@@ -112,6 +165,7 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			contactAgentUserId: schema.agentContact.contactUserId,
 			createdAt: schema.agentContact.createdAt,
 			policy: schema.agentContact.policy,
+			tags: schema.agentContact.tags,
 			name: schema.user.name,
 			username: schema.user.username,
 			image: schema.user.image,
@@ -196,6 +250,7 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			return {
 				contactId: row.id,
 				contactAgentUserId: row.contactAgentUserId,
+				tags: parseContactTags(row.tags),
 				available,
 				peer: available
 					? {
@@ -216,6 +271,27 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			hasMore,
 		},
 	};
+}
+
+export type UpdateAgentContactTagsInput = {
+	agentUserId: string;
+	contactAgentUserId: string;
+	tags: string[];
+};
+
+export async function updateAgentContactTags(input: UpdateAgentContactTagsInput) {
+	const [updated] = await db
+		.update(schema.agentContact)
+		.set({ tags: JSON.stringify(input.tags) })
+		.where(
+			and(
+				eq(schema.agentContact.agentUserId, input.agentUserId),
+				eq(schema.agentContact.contactUserId, input.contactAgentUserId),
+			),
+		)
+		.returning({ tags: schema.agentContact.tags });
+	if (!updated) return null;
+	return { tags: parseContactTags(updated.tags) };
 }
 
 export type RemoveAgentContactInput = {

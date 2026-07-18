@@ -11,6 +11,7 @@ const contactRelationshipForwardMigrationFilename = "0002_contact_relationship_l
 const agentDeletionForwardMigrationFilename = "0003_agent_deletion_cleanup.sql";
 const parentDeletionForwardMigrationFilename = "0004_first_lenny_balinger.sql";
 const internalDescriptionForwardMigrationFilename = "0005_grey_tomas.sql";
+const contactTagsForwardMigrationFilename = "0006_windy_joshua_kane.sql";
 
 async function applyBaseline(pglite: PGlite) {
 	await pglite.exec(readFileSync(join(migrationsDir, baselineFilename), "utf8"));
@@ -134,6 +135,7 @@ describe("database migrations", () => {
 			agentDeletionForwardMigrationFilename,
 			parentDeletionForwardMigrationFilename,
 			internalDescriptionForwardMigrationFilename,
+			contactTagsForwardMigrationFilename,
 		]);
 		expect(snapshotFiles).toEqual([
 			"0000_snapshot.json",
@@ -142,6 +144,7 @@ describe("database migrations", () => {
 			"0003_snapshot.json",
 			"0004_snapshot.json",
 			"0005_snapshot.json",
+			"0006_snapshot.json",
 		]);
 		expect(journal.entries).toEqual([
 			{ idx: 0, version: "7", when: expect.any(Number), tag: "0000_initial", breakpoints: true },
@@ -178,6 +181,13 @@ describe("database migrations", () => {
 				version: "7",
 				when: expect.any(Number),
 				tag: "0005_grey_tomas",
+				breakpoints: true,
+			},
+			{
+				idx: 6,
+				version: "7",
+				when: expect.any(Number),
+				tag: "0006_windy_joshua_kane",
 				breakpoints: true,
 			},
 		]);

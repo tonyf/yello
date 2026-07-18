@@ -110,6 +110,7 @@ describe("relationship workflow", () => {
 		const available = {
 			contactId: "contact-2",
 			contactAgentUserId: "agent-2",
+			tags: [],
 			createdAt: "2026-01-01T00:00:00.000Z",
 			outboundPolicy: { version: 2, rules: {} },
 			available: true,

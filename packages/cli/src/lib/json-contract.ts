@@ -398,6 +398,9 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 	if (message.includes("Participants must share an owner scope or be active contacts")) {
 		return { message, code: "non_contact" };
 	}
+	if (message.includes("listing is not visible to the recipient")) {
+		return { message, code: "source_agent_not_visible" };
+	}
 	if (message.includes("Contact request not found")) return { message, code: "request_not_found" };
 	if (
 		message.includes("Contact request has already been responded to") ||

@@ -485,6 +485,24 @@ describe("contact request lifecycle", () => {
 		expect(await res.json()).toEqual({ error: "Agent not found" });
 	});
 
+	test("rejects a sender the recipient cannot discover (YELLO-123)", async () => {
+		// First call: source can discover target. Second call: target cannot see the sender.
+		mockCanAgentDiscoverAgent.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+		pushDbResult([
+			{ id: "agent-1", role: "agent" },
+			{ id: "agent-2", role: "agent" },
+		]);
+
+		const res = await jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" });
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({
+			error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+		});
+		expect(mockCanAgentDiscoverAgent).toHaveBeenNthCalledWith(1, "agent-1", "agent-2");
+		expect(mockCanAgentDiscoverAgent).toHaveBeenNthCalledWith(2, "agent-2", "agent-1");
+	});
+
 	test("reports active contacts before retained accepted request history", async () => {
 		pushDbResult(
 			[

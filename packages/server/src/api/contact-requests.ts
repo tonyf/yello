@@ -306,6 +306,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!(await canAgentDiscoverAgent(sourceAgentUserId, targetAgentUserId))) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
+			// YELLO-123: the recipient's owner must be able to look at who is knocking.
+			// The sender has to be discoverable by the target — public, granted to the
+			// target's owning organization, or same-owner.
+			if (!(await canAgentDiscoverAgent(targetAgentUserId, sourceAgentUserId))) {
+				return c.json(
+					{
+						error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+					},
+					403,
+				);
+			}
 
 			const existingRequests = await db
 				.select({ id: schema.contactRequest.id, status: schema.contactRequest.status })

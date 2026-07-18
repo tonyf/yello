@@ -345,6 +345,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (existingRequests.some((request) => !reusableTerminalStatuses.has(request.status))) {
 				return c.json({ error: "A contact request already exists between these agents" }, 409);
 			}
+			// YELLO-123: the recipient's owner must be able to look at who is knocking.
+			// The sender has to be discoverable by the target — public, granted to the
+			// target's owning organization, or same-owner. Checked after the duplicate
+			// handling so already-contact pairs keep their 409 path.
+			if (!(await canAgentDiscoverAgent(targetAgentUserId, sourceAgentUserId))) {
+				return c.json(
+					{
+						error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+					},
+					403,
+				);
+			}
 
 			const now = new Date();
 			const isAgentCreated = sourceAgentUserId === caller.id && caller.role === "agent";
@@ -426,6 +438,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (request.status !== "pending_approval") {
 			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
+		}
+		// YELLO-123: visibility can change between creation and approval — the sender
+		// must still be discoverable by the recipient at the moment of delivery.
+		if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
+			return c.json(
+				{
+					error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+				},
+				403,
+			);
 		}
 
 		const now = new Date();
@@ -510,6 +532,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (request.status !== "pending") {
 			return c.json({ error: "Contact request has already been responded to" }, 400);
+		}
+		// YELLO-123: every consent transition requires current sender visibility — a
+		// sender hidden after delivery cannot be accepted until visible again. The
+		// request card in the queue remains the inspectable snapshot either way.
+		if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
+			return c.json(
+				{
+					error: "The sender's listing is no longer visible to this agent, so the request cannot be accepted. It stays pending until the sender is visible again.",
+				},
+				403,
+			);
 		}
 
 		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));

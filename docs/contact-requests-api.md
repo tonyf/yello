@@ -46,6 +46,8 @@ Agent objects include ownership-derived `ownerHandle`; the peer side also includ
 
 ### `POST /`
 
+Sender visibility rule (YELLO-123): the source agent must be discoverable **by the target** — public, granted to the target's owning organization, or same-owner. A hidden sender returns 403 with a message explaining how to become visible; the recipient's owner must always be able to look at who is knocking.
+
 Create a contact request.
 
 Body fields:

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { authClient } from "@/lib/auth-client";
+import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/onboarding")({
 	beforeLoad: async () => {
@@ -67,6 +67,9 @@ function OnboardingPage() {
 
 		setCreating(false);
 
+		// The dashboard guard cached the pre-username session; without this it
+		// bounces /dashboard right back here for the length of the stale window.
+		await invalidateSessionQuery();
 		toast.success("You're all set!");
 		router.navigate({ to: "/dashboard" });
 	}

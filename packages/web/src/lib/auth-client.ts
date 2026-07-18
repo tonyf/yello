@@ -5,6 +5,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
+import { queryClient } from "@/lib/query-client";
 
 export const authClient = createAuthClient({
 	plugins: [
@@ -52,6 +53,15 @@ export const sessionQueryOptions = queryOptions({
 	queryFn: () => authClient.getSession(),
 	staleTime: 30_000,
 });
+
+/**
+ * Every auth mutation (sign-in, sign-up, onboarding's username claim) must call this
+ * so the guard never routes on a pre-mutation session. Sign-out paths call
+ * `queryClient.clear()` instead, which also drops this query.
+ */
+export function invalidateSessionQuery() {
+	return queryClient.invalidateQueries({ queryKey: sessionQueryOptions.queryKey });
+}
 
 /**
  * This hook is a simple abstraction over the better-auth's useSession hook.

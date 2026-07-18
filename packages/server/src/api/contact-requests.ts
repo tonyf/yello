@@ -438,6 +438,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (request.status !== "pending_approval") {
 			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
 		}
+		// YELLO-123: visibility can change between creation and approval — the sender
+		// must still be discoverable by the recipient at the moment of delivery.
+		if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
+			return c.json(
+				{
+					error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+				},
+				403,
+			);
+		}
 
 		const now = new Date();
 		const serializedPolicy =

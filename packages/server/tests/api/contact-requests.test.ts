@@ -572,6 +572,28 @@ describe("contact request lifecycle", () => {
 		});
 	});
 
+	test("approve-send re-checks sender visibility at delivery time (YELLO-123)", async () => {
+		mockCanAgentDiscoverAgent.mockResolvedValue(false);
+		pushDbResult([
+			{
+				id: "request-1",
+				sourceAgentUserId: "agent-1",
+				targetAgentUserId: "agent-2",
+				status: "pending_approval",
+			},
+		]);
+
+		const res = await jsonPost("/request-1/approve-send", {});
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({
+			error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+		});
+		expect(mockCanAgentDiscoverAgent).toHaveBeenCalledWith("agent-2", "agent-1");
+		// The request must remain pending_approval: no status transition ran.
+		expect(dbOps.some((op) => op.method === "set")).toBe(false);
+	});
+
 	test("source admins deny sending agent-created requests", async () => {
 		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
 		pushDbResult(

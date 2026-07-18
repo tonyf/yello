@@ -85,6 +85,7 @@ export type Agent = {
 	createdAt: string;
 	agentAuthId: string | null;
 	description: string | null;
+	agentInternalDescription?: string | null;
 	username: string | null;
 	image?: string | null;
 	isPublic: boolean | null;
@@ -134,6 +135,7 @@ export type OwnerScopeAgent = {
 	image: string | null;
 	owner: AgentOwner | null;
 	description: string | null;
+	agentInternalDescription?: string | null;
 	isPublic: boolean | null;
 	canManage: boolean;
 	callerRelation: "managed" | "self" | "same_owner";

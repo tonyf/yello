@@ -99,6 +99,7 @@ vi.mock("@/db/schema", () => {
 			"banned",
 			"createdAt",
 			"agentDescription",
+			"agentInternalDescription",
 			"isPublic",
 		]),
 		organization: makeTable("organization", ["id", "name", "slug", "logo", "metadata", "createdAt"]),
@@ -185,6 +186,7 @@ describe("GET /:handle", () => {
 				name: "Public Bot",
 				username: "public-bot",
 				description: "Visible",
+				agentInternalDescription: "Never public",
 				image: null,
 				isPublic: true,
 				memberSince: new Date("2025-02-01"),
@@ -197,6 +199,7 @@ describe("GET /:handle", () => {
 		const body = await res.json();
 		expect(body.profile).toMatchObject({ type: "user", username: "acme" });
 		expect(body.agents.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-public"]);
+		expect(body.agents[0]).not.toHaveProperty("agentInternalDescription");
 	});
 
 	test("falls back to organization slug when no human handle matches", async () => {
@@ -236,6 +239,7 @@ describe("GET /:handle/:username", () => {
 		name: "Private Bot",
 		username: "private-bot",
 		description: "Shared privately",
+		agentInternalDescription: "Never public",
 		image: null,
 		isPublic: false,
 		memberSince: new Date("2025-02-01"),
@@ -254,11 +258,13 @@ describe("GET /:handle/:username", () => {
 		const res = await app.request("/owner/private-bot");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
+		const body = await res.json();
+		expect(body).toMatchObject({
 			agent: { userId: "agent-private", username: "private-bot", isPublic: false },
 			owner: { type: "organization", organizationId: "owner-org", handle: "owner" },
 			viewer: { canManage: false, sharedWithViewerOrg: true },
 		});
+		expect(body.agent).not.toHaveProperty("agentInternalDescription");
 	});
 
 	test("hides a private agent from outsiders without grants or contacts", async () => {

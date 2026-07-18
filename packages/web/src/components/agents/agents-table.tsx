@@ -75,11 +75,16 @@ export function AgentsTable({
 											<div className="truncate font-medium leading-tight group-hover:underline">
 												{agent.name}
 											</div>
-											{(agent.description || teamName) && (
+											{(agent.description || agent.agentInternalDescription || teamName) && (
 												<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
 													{agent.description && (
 														<span className="truncate text-sm text-muted-foreground">
 															{agent.description}
+														</span>
+													)}
+													{agent.agentInternalDescription && (
+														<span className="truncate text-sm text-muted-foreground">
+															Internal: {agent.agentInternalDescription}
 														</span>
 													)}
 													{teamName && (

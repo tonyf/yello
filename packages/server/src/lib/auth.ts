@@ -631,6 +631,11 @@ export const auth = betterAuth({
 				required: false,
 				input: false,
 			},
+			agentInternalDescription: {
+				type: "string",
+				required: false,
+				input: false,
+			},
 			username: {
 				type: "string",
 				required: true,

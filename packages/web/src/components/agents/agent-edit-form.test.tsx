@@ -18,6 +18,7 @@ const baseAgent: AgentDetail = {
 	name: "Scout",
 	agentAuthId: null,
 	description: "Scouts things",
+	agentInternalDescription: "Supports the research team",
 	username: "scout-7",
 	isPublic: true,
 	image: null,
@@ -59,11 +60,30 @@ describe("AgentEditForm", () => {
 
 		expect(screen.queryByLabelText("Display Name")).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Description")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Internal description")).toHaveValue("Supports the research team");
+		expect(
+			screen.getByText("Internal is for your team; the external description is what the directory shows."),
+		).toBeInTheDocument();
 		// Username is set-once: rendered but locked.
 		expect(screen.getByLabelText("Username")).toHaveValue("scout-7");
 		expect(screen.getByLabelText("Username")).toBeDisabled();
 		expect(screen.getByText("Username cannot be changed once set.")).toBeInTheDocument();
 		expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+	});
+
+	test("submits an internal-description update from settings", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ updated: true }));
+		const user = userEvent.setup();
+		renderForm(baseAgent);
+
+		await user.clear(screen.getByLabelText("Internal description"));
+		await user.type(screen.getByLabelText("Internal description"), "Private operating context");
+		await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+		expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+			internalDescription: "Private operating context",
+		});
 	});
 
 	test("submits a PATCH containing only the changed fields", async () => {

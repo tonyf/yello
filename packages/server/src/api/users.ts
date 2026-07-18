@@ -51,6 +51,7 @@ type AgentUserRow = {
 	name: string;
 	agentAuthId: string | null;
 	description: string | null;
+	agentInternalDescription: string | null;
 	username: string | null;
 	isPublic: boolean | null;
 	image: string | null;
@@ -102,6 +103,7 @@ async function getUserById(userId: string): Promise<AgentUserRow | null> {
 			name: schema.user.name,
 			agentAuthId: schema.user.agentAuthId,
 			description: schema.user.agentDescription,
+			agentInternalDescription: schema.user.agentInternalDescription,
 			username: schema.user.username,
 			isPublic: schema.user.isPublic,
 			image: schema.user.image,
@@ -131,6 +133,7 @@ async function createAgentUser(input: {
 	callerUserId: string;
 	database?: Pick<typeof db, "insert">;
 	description?: string;
+	internalDescription?: string;
 	isPublic?: boolean;
 	owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string | undefined };
 	username: string;
@@ -147,6 +150,7 @@ async function createAgentUser(input: {
 		role: "agent",
 		agentAuthId: input.agentAuthId,
 		agentDescription: input.description ?? null,
+		agentInternalDescription: input.internalDescription ?? null,
 		username: input.username,
 		isPublic: input.isPublic ?? false,
 		createdAt: now,
@@ -176,7 +180,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	/** GET /me - Return the authenticated user's profile. */
 	.get("/me", async (c) => {
-		return c.json(c.get("user"));
+		const { agentInternalDescription: _agentInternalDescription, ...user } = c.get("user");
+		return c.json(user);
 	})
 
 	/** GET /me/owner - Return the authenticated agent user's owner scope. */
@@ -275,6 +280,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					callerUserId: user.id,
 					database: tx,
 					description: body.description,
+					internalDescription: body.internalDescription,
 					isPublic: body.isPublic,
 					owner,
 					username,
@@ -330,7 +336,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				if (!isSelf) {
 					return c.json({ error: "You do not have permission to edit this user" }, 403);
 				}
-				if (body.username !== undefined || body.isPublic !== undefined || body.teamId !== undefined) {
+				if (
+					body.username !== undefined ||
+					body.isPublic !== undefined ||
+					body.teamId !== undefined ||
+					body.internalDescription !== undefined
+				) {
 					return c.json({ error: "Agent users can only update their own name and description" }, 403);
 				}
 			} else if (!(await canManageAgent(user.id, agentUserId))) {
@@ -361,6 +372,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (body.name !== undefined) updates.name = body.name;
 			if (username !== undefined && !targetUser.username) updates.username = username;
 			if (body.description !== undefined) updates.agentDescription = body.description;
+			if (body.internalDescription !== undefined) updates.agentInternalDescription = body.internalDescription;
 			if (body.isPublic !== undefined) updates.isPublic = body.isPublic;
 
 			let teamIdUpdate: string | null | undefined;
@@ -596,6 +608,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			name: targetUser.name,
 			agentAuthId: canViewPrivateDetails ? targetUser.agentAuthId : null,
 			description: targetUser.description,
+			...(access.canManage ? { agentInternalDescription: targetUser.agentInternalDescription } : {}),
 			username: targetUser.username,
 			isPublic: targetUser.isPublic,
 			image: targetUser.image,
@@ -828,6 +841,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 		if (!target) {
 			return c.json({ error: "User not found" }, 404);
+		}
+		// The internal description is owner-only: an agent runtime/API key reading its
+		// own row must not receive it (parity with /me and inventory projections).
+		if (user.role !== "admin") {
+			const { agentInternalDescription: _internal, ...rest } = target;
+			return c.json(rest);
 		}
 		return c.json(target);
 	});

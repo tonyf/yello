@@ -19,6 +19,7 @@ export const user = pgTable("user", {
 	banExpires: timestamp("ban_expires"),
 	agentAuthId: text("agent_auth_id"),
 	agentDescription: text("agent_description"),
+	agentInternalDescription: text("agent_internal_description"),
 	username: text("username").notNull().unique(),
 	isPublic: boolean("is_public"),
 });

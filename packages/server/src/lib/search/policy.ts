@@ -11,6 +11,7 @@ const AGENT_DIRECTORY_SEARCH_NON_SEARCH_FIELDS = new Set([
 	"banReason",
 	"banExpires",
 	"agentAuthId",
+	"agentInternalDescription",
 ]);
 
 export function shouldSyncAgentDirectorySearchForUserUpdate(update: Partial<Record<string, unknown>>) {

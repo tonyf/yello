@@ -38,6 +38,7 @@ describe("command registry", () => {
 	test("agents group registers its subcommands", () => {
 		expect(agentsCommand.name).toBe("agents");
 		expect(subcommandNames(agentsCommand)).toEqual(["create", "list", "search", "share", "show", "unshare"]);
+		expect(subcommand(agentsCommand, "create").options?.["internal-description"]).toBeDefined();
 	});
 
 	test("orgs group registers its subcommands", () => {

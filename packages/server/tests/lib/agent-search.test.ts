@@ -78,6 +78,7 @@ vi.mock("@/db/schema", () => {
 			"email",
 			"agentAuthId",
 			"agentDescription",
+			"agentInternalDescription",
 			"username",
 			"isPublic",
 			"image",
@@ -496,6 +497,7 @@ describe("syncAgentDirectorySearchDocumentByUserId", () => {
 
 		pushDbResult([
 			directoryAgentSource({
+				agentInternalDescription: "Private manager context",
 				image: "https://example.com/agent.png",
 			}),
 		]);
@@ -529,6 +531,7 @@ describe("syncAgentDirectorySearchDocumentByUserId", () => {
 			searchText: "Agent One\nacme/agent-one\n@agent-one\nHelpful agent",
 			vector: [0.12, 0.34],
 		});
+		expect(write.upsert_rows[0]).not.toHaveProperty("agentInternalDescription");
 	});
 
 	test("upserts a granted private agent user document into Turbopuffer", async () => {

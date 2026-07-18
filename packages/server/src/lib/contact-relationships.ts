@@ -154,8 +154,10 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 					),
 				)
 			: undefined,
+		// Normalized here so every caller (REST route, CLI, Agent Auth capability
+		// execution) matches the stored normalized form identically.
 		input.tag
-			? sql`coalesce(${schema.agentContact.tags}, '[]')::jsonb @> ${JSON.stringify([input.tag])}::jsonb`
+			? sql`coalesce(${schema.agentContact.tags}, '[]')::jsonb @> ${JSON.stringify([normalizeContactTag(input.tag)])}::jsonb`
 			: undefined,
 	);
 

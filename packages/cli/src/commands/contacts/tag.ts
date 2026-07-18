@@ -33,7 +33,7 @@ async function resolveDirectContact(
 	const seen = new Set<string>();
 	for (;;) {
 		const page = await api.listContacts({
-			agentUserId: agentUserId ?? undefined,
+			agentUserId: agentUserId ?? "me",
 			q: query,
 			cursor,
 			limit: 100,
@@ -91,7 +91,7 @@ const tagCommand = defineCommand({
 				const contact = await resolveDirectContact(directRuntime.api, agentUserId, target);
 				const tags = applyTagChanges(contact.tags, additions, removals);
 				const result = await directRuntime.api.updateContactTags({
-					...(agentUserId ? { agentUserId } : {}),
+					agentUserId: agentUserId ?? "me",
 					contactAgentUserId: contact.contactAgentUserId,
 					tags,
 				});

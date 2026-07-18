@@ -488,10 +488,15 @@ describe("contact request lifecycle", () => {
 	test("rejects a sender the recipient cannot discover (YELLO-123)", async () => {
 		// First call: source can discover target. Second call: target cannot see the sender.
 		mockCanAgentDiscoverAgent.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-		pushDbResult([
-			{ id: "agent-1", role: "agent" },
-			{ id: "agent-2", role: "agent" },
-		]);
+		pushDbResult(
+			[
+				{ id: "agent-1", role: "agent" },
+				{ id: "agent-2", role: "agent" },
+			],
+			// The visibility check runs after duplicate handling: existing requests, existing contacts.
+			[],
+			[],
+		);
 
 		const res = await jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" });
 
@@ -570,6 +575,25 @@ describe("contact request lifecycle", () => {
 			permissions: serializedV2Policy({ email: "ask" }, { mode: "review", text: "Only discuss roadmap planning." }),
 			sendApprovedByUserId: "human-1",
 		});
+	});
+
+	test("accept re-checks sender visibility (YELLO-123)", async () => {
+		mockCanAgentDiscoverAgent.mockResolvedValue(false);
+		pushDbResult([
+			{
+				id: "request-1",
+				sourceAgentUserId: "agent-2",
+				targetAgentUserId: "agent-1",
+				status: "pending",
+				permissions: null,
+			},
+		]);
+
+		const res = await jsonPost("/request-1/accept", {});
+
+		expect(res.status).toBe(403);
+		expect(mockCanAgentDiscoverAgent).toHaveBeenCalledWith("agent-1", "agent-2");
+		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
 	});
 
 	test("approve-send re-checks sender visibility at delivery time (YELLO-123)", async () => {

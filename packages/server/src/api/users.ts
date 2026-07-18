@@ -842,6 +842,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		if (!target) {
 			return c.json({ error: "User not found" }, 404);
 		}
+		// The internal description is owner-only: an agent runtime/API key reading its
+		// own row must not receive it (parity with /me and inventory projections).
+		if (user.role !== "admin") {
+			const { agentInternalDescription: _internal, ...rest } = target;
+			return c.json(rest);
+		}
 		return c.json(target);
 	});
 

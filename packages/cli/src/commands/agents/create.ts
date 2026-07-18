@@ -20,7 +20,7 @@ const createCommand = defineCommand({
 		description: option(z.string().optional(), {
 			description: "External agent description",
 		}),
-		internalDescription: option(z.string().optional(), {
+		"internal-description": option(z.string().optional(), {
 			description: "Internal description for the owning team",
 		}),
 		public: option(z.boolean().default(false), {
@@ -58,7 +58,7 @@ const createCommand = defineCommand({
 					agentName: flags.name,
 					username: flags.username,
 					description: flags.description,
-					internalDescription: flags.internalDescription,
+					internalDescription: flags["internal-description"],
 					isPublic: flags.public ? true : undefined,
 					owner,
 				}),

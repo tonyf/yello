@@ -501,6 +501,32 @@ describe("GET /me", () => {
 });
 
 // ===========================================================================
+// GET /:id (raw self-read)
+// ===========================================================================
+
+describe("GET /:id", () => {
+	test("agent self-read never includes the internal description (YELLO-122)", async () => {
+		setCurrentUser(agentUser);
+		pushDbResult([
+			{
+				id: "agent-1",
+				name: "Agent Bot",
+				role: "agent",
+				agentDescription: "external",
+				agentInternalDescription: "owner-only note",
+			},
+		]);
+
+		const res = await app.request("/agent-1");
+
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body).toMatchObject({ id: "agent-1", agentDescription: "external" });
+		expect(body).not.toHaveProperty("agentInternalDescription");
+	});
+});
+
+// ===========================================================================
 // GET /me/owner
 // ===========================================================================
 

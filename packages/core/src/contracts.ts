@@ -271,6 +271,7 @@ export type AvailableContactPeer = AgentIdentity;
 type ContactRelationship = {
 	contactId: string;
 	contactAgentUserId: string;
+	tags: string[];
 	createdAt: string;
 	outboundPolicy: ContactPolicy;
 };
@@ -290,9 +291,18 @@ export type Contact = ContactRelationship &
 export type ListContactsOptions = {
 	agentUserId?: string;
 	q?: string;
+	tag?: string;
 	cursor?: string;
 	limit?: number;
 };
+
+export type UpdateContactTagsOptions = {
+	agentUserId?: string;
+	contactAgentUserId: string;
+	tags: string[];
+};
+
+export type UpdateContactTagsResult = { tags: string[] };
 
 export type RemoveContactOptions = {
 	agentUserId?: string;
@@ -317,6 +327,7 @@ export const YELLO_AGENT_CAPABILITY_INPUTS = {
 		type: "object",
 		properties: {
 			q: { type: "string" },
+			tag: { type: "string" },
 			cursor: { type: "string" },
 			limit: { type: "number" },
 		},

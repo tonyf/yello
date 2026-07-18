@@ -61,7 +61,7 @@ describe("command registry", () => {
 
 	test("contacts group registers its subcommands", () => {
 		expect(contactsCommand.name).toBe("contacts");
-		expect(subcommandNames(contactsCommand)).toEqual(["list", "remove"]);
+		expect(subcommandNames(contactsCommand)).toEqual(["list", "remove", "tag"]);
 	});
 
 	test("contact-requests group registers its lifecycle subcommands", () => {

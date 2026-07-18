@@ -49,6 +49,8 @@ export type {
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
+	UpdateContactTagsOptions,
+	UpdateContactTagsResult,
 	WithdrawContactRequestResult,
 	YelloAgentCapability,
 } from "./contracts";

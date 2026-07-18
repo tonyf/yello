@@ -125,6 +125,7 @@ describe("json contract helpers", () => {
 				image: null,
 				owner: { ...owner, userId: "user-2", name: "Mira", username: "mira", handle: "mira" },
 			},
+			tags: [],
 			createdAt: "2026-06-02T00:00:00.000Z",
 			outboundPolicy: { version: 2, rules: {} },
 		};

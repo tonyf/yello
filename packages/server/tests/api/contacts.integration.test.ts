@@ -48,6 +48,14 @@ async function remove(path: string) {
 	return (await appPromise).request(path, { method: "DELETE" });
 }
 
+async function patchContact(path: string, body: Record<string, unknown>) {
+	return (await appPromise).request(path, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
 async function postContactRequest(path: string, body: Record<string, unknown> = {}) {
 	return (await contactRequestsAppPromise).request(path, {
 		method: "POST",
@@ -135,6 +143,92 @@ describe("contacts resource (integration)", () => {
 		const unmanaged = await get(`/${agentB.user.id}/contacts`);
 		expect(unmanaged.status).toBe(403);
 		expect(orgB.id).not.toBe(orgC.id);
+	});
+
+	it("normalizes and stores tags on only the calling side of a contact edge", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		currentUser = humanA.user;
+
+		const response = await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, {
+			tags: [" Travel ", "TRAVEL", "planning", "foo-bar"],
+		});
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ tags: ["travel", "planning", "foo-bar"] });
+
+		const [sourceEdge] = await db
+			.select()
+			.from(schema.agentContact)
+			.where(
+				and(
+					eq(schema.agentContact.agentUserId, agentA.user.id),
+					eq(schema.agentContact.contactUserId, agentB.user.id),
+				),
+			);
+		const [reciprocalEdge] = await db
+			.select()
+			.from(schema.agentContact)
+			.where(
+				and(
+					eq(schema.agentContact.agentUserId, agentB.user.id),
+					eq(schema.agentContact.contactUserId, agentA.user.id),
+				),
+			);
+		expect(sourceEdge?.tags).toBe(JSON.stringify(["travel", "planning", "foo-bar"]));
+		expect(reciprocalEdge?.tags).toBeNull();
+
+		const listed = await get(`/${agentA.user.id}/contacts`);
+		expect((await listed.json()).data[0]).toMatchObject({ tags: ["travel", "planning", "foo-bar"] });
+	});
+
+	for (const [description, tags] of [
+		["more than ten tags", Array.from({ length: 11 }, (_, index) => `tag-${index}`)],
+		["a tag longer than 32 characters", ["a".repeat(33)]],
+		["an invalid character", ["travel_2026"]],
+		["an empty tag", ["   "]],
+	] as const) {
+		it(`rejects ${description}`, async () => {
+			const { agentA, agentB, humanA } = await setupPair();
+			currentUser = humanA.user;
+			const response = await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags });
+			expect(response.status).toBe(400);
+			expect((await response.json()).error).toEqual(expect.any(String));
+		});
+	}
+
+	it("filters by exact normalized tag and returns tags on every row", async () => {
+		const { agentA, agentB, humanA } = await setupPair();
+		currentUser = humanA.user;
+		await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel", "travel-planning"] });
+
+		const exact = await get(`/${agentA.user.id}/contacts?tag=TRAVEL`);
+		expect(exact.status).toBe(200);
+		expect((await exact.json()).data).toHaveLength(1);
+		expect((await (await get(`/${agentA.user.id}/contacts`)).json()).data[0].tags).toEqual([
+			"travel",
+			"travel-planning",
+		]);
+
+		const substring = await get(`/${agentA.user.id}/contacts?tag=trav`);
+		expect(substring.status).toBe(200);
+		expect((await substring.json()).data).toEqual([]);
+
+		const invalid = await get(`/${agentA.user.id}/contacts?tag=travel_2026`);
+		expect(invalid.status).toBe(400);
+	});
+
+	it("requires a manager for human tag writes and self plus contacts:list for agent callers", async () => {
+		const { agentA, agentB, humanA, humanB } = await setupPair();
+		currentUser = humanB.user;
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+
+		currentUser = agentA.user;
+		currentAgentSession = { agent: { id: "runtime" } };
+		capabilityAllowed = false;
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+
+		capabilityAllowed = true;
+		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(200);
 	});
 
 	it("requires a capability-bearing delegated runtime and forces agent callers to self", async () => {

@@ -23,6 +23,8 @@ import type {
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
+	UpdateContactTagsOptions,
+	UpdateContactTagsResult,
 	WithdrawContactRequestResult,
 	YelloAgentCapability,
 } from "./contracts";
@@ -132,6 +134,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			const agentUserId = await actingAgentUserId(options, client);
 			const params = new URLSearchParams();
 			addOptionalQuery(params, "q", options.q?.trim());
+			addOptionalQuery(params, "tag", options.tag?.trim());
 			addOptionalQuery(params, "cursor", options.cursor);
 			addOptionalQuery(params, "limit", options.limit);
 			const query = params.toString();
@@ -152,6 +155,18 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 					};
 				}),
 			};
+		},
+
+		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
+			const agentUserId = options.agentUserId ?? "me";
+			return request<UpdateContactTagsResult>(
+				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ tags: options.tags }),
+					capability: "contacts:list",
+				},
+			);
 		},
 
 		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {

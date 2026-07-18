@@ -159,6 +159,7 @@ export const agentContact = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		policy: text("policy"),
+		tags: text("tags"),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
 	},
 	(table) => [

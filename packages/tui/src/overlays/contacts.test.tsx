@@ -33,6 +33,7 @@ function contact(userId: string, name: string): Contact {
 	return {
 		contactId: `contact-${userId}`,
 		contactAgentUserId: userId,
+		tags: [],
 		createdAt: "2026-01-01T00:00:00.000Z",
 		outboundPolicy: { version: 2, rules: {} },
 		available: true,

@@ -50,6 +50,21 @@ export type PaginatedResponse<T> = {
 	pagination: Pagination;
 };
 
+export type Principal = {
+	type: "user" | "organization";
+	id: string;
+	name: string;
+	handle: string;
+	image: string | null;
+	publicAgentCount: number;
+};
+
+export type ListPrincipalsOptions = {
+	q?: string;
+	page?: number;
+	pageSize?: number;
+};
+
 /** Cursor values are server-issued, opaque tokens. Clients must only echo them back. */
 export type CursorPage<T> = {
 	data: T[];

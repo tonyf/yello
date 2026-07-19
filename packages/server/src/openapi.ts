@@ -120,6 +120,35 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/directory/principals": {
+			get: {
+				tags: ["Directory"],
+				description:
+					"Browse and search enumerable human and organization profiles. Any authenticated caller may use this public-information surface; it does not require an agent capability. Organization rows expose identity and public-agent count only, never member lists.",
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "q", in: "query", schema: { type: "string", maxLength: 256 } },
+					{ name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+					{
+						name: "pageSize",
+						in: "query",
+						schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+					},
+				],
+				responses: {
+					"200": jsonResponse("Paginated people and organization principals", {
+						type: "object",
+						required: ["data", "pagination"],
+						properties: {
+							data: { type: "array", items: { $ref: "#/components/schemas/Principal" } },
+							pagination: { $ref: "#/components/schemas/Pagination" },
+						},
+					}),
+					"400": errorResponse,
+					"401": errorResponse,
+				},
+			},
+		},
 		"/contact-requests": {
 			get: {
 				tags: ["Contact Requests"],
@@ -513,6 +542,18 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					pageSize: { type: "integer", minimum: 1, maximum: 100 },
 					total: { type: "integer", minimum: 0 },
 					totalPages: { type: "integer", minimum: 0 },
+				},
+			},
+			Principal: {
+				type: "object",
+				required: ["type", "id", "name", "handle", "image", "publicAgentCount"],
+				properties: {
+					type: { type: "string", enum: ["user", "organization"] },
+					id: { type: "string" },
+					name: { type: "string" },
+					handle: { type: "string" },
+					image: { type: ["string", "null"] },
+					publicAgentCount: { type: "integer", minimum: 0 },
 				},
 			},
 			ContactPolicy: {

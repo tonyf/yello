@@ -18,8 +18,10 @@ import type {
 	ListContactRequestsOptions,
 	ListContactsOptions,
 	ListDirectoryAgentsOptions,
+	ListPrincipalsOptions,
 	OwnerScopeAgent,
 	PaginatedResponse,
+	Principal,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
@@ -110,6 +112,15 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 				data.push(...response.data);
 				if (page >= response.pagination.totalPages) return data;
 			}
+		},
+
+		async searchPrincipals(options: ListPrincipalsOptions = {}): Promise<PaginatedResponse<Principal>> {
+			const params = new URLSearchParams();
+			addOptionalQuery(params, "q", options.q?.trim());
+			addOptionalQuery(params, "page", options.page);
+			addOptionalQuery(params, "pageSize", options.pageSize);
+			const query = params.toString();
+			return request<PaginatedResponse<Principal>>(`/api/directory/principals${query ? `?${query}` : ""}`);
 		},
 
 		async searchDirectoryAgents(options: ListDirectoryAgentsOptions = {}): Promise<CursorPage<DirectoryAgentResult>> {

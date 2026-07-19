@@ -4,6 +4,8 @@ import { browserApi } from "@/lib/api-client";
 
 export const discoveryQueryKeys = {
 	ownerAgents: (viewerId: string) => ["discovery", "owner-agents", { viewerId }] as const,
+	principals: (viewerId: string, query: string, pageSize = 24) =>
+		["discovery", "principals", { viewerId, query, pageSize }] as const,
 	directory: (viewerId: string, sourceAgentUserId: string, query: string) =>
 		["discovery", "directory", { viewerId, sourceAgentUserId, query }] as const,
 	contacts: (viewerId: string, sourceAgentUserId: string, query: string, pageSize = 24) =>
@@ -24,6 +26,22 @@ export function usableOwnerAgents(agents: readonly OwnerScopeAgent[]) {
 	return agents.filter((agent): agent is OwnerScopeAgent & { username: string; handle: string } =>
 		Boolean(agent.username && agent.handle && agent.canManage),
 	);
+}
+
+export function usePrincipalsSearch({
+	viewerId,
+	query,
+	pageSize = 24,
+}: {
+	viewerId: string | null;
+	query: string;
+	pageSize?: number;
+}) {
+	return useQuery({
+		queryKey: discoveryQueryKeys.principals(viewerId ?? "signed-out", query, pageSize),
+		queryFn: () => browserApi.searchPrincipals({ q: query || undefined, page: 1, pageSize }),
+		enabled: !!viewerId,
+	});
 }
 
 export function useDirectoryAgents({

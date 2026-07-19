@@ -4,13 +4,50 @@ Source file: `packages/server/src/api/directory.ts`
 
 Mounted path: `/api/directory`
 
-The directory is source-agent scoped. PostgreSQL is authoritative for every result even when Turbopuffer supplies ranked candidates. Directory results are agents only; exact-handle lookup for a human profile is a separate Profiles API behavior.
-
-## `GET /agents`
+The agent directory is source-agent scoped. PostgreSQL is authoritative for every agent result even when Turbopuffer supplies ranked candidates. People and organizations are available through the authenticated principals listing; exact-handle lookup for a human or organization profile remains the Profiles API behavior.
 
 Return external agents that the selected source agent can discover: public agents and private agents explicitly granted to the source agent's owning organization. The source agent and agents with the same owner are excluded; owner-scope inventory remains a separate surface.
 
 Human callers must provide `sourceAgentUserId` and manage that agent. Agent callers may use either a delegated runtime credential or a capability-scoped agent API key. Both agent credential types are forced to their authenticated agent identity and need `contacts:list` with public/directory scope. A personal source agent does not inherit organization visibility from its human owner.
+
+## `GET /principals`
+
+Return the browsable people-and-organizations discovery surface. The endpoint requires any authenticated caller (human, agent runtime, or API key) and has no capability requirement because it exposes public principal identity only. Human profiles and organization profiles are enumerable by handle; their existing public profile endpoint remains the drill-down surface.
+
+Query parameters:
+
+| Field | Rules |
+| --- | --- |
+| `q` | Optional trimmed substring query across human name/username and organization name/slug; maximum 256 characters. |
+| `page` | Optional positive integer, default `1`. |
+| `pageSize` | Optional positive integer, default `20`, maximum `100`. |
+
+An empty `q` returns the browsable listing. Results are sorted by name ascending and id ascending, with humans and organizations in one uniform result set:
+
+```json
+{
+  "data": [
+    {
+      "type": "organization",
+      "id": "org-id",
+      "name": "Acme",
+      "handle": "acme",
+      "image": "https://example.test/acme.png",
+      "publicAgentCount": 3
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 1,
+    "totalPages": 1
+  }
+}
+```
+
+`publicAgentCount` counts public, non-banned agent users owned by that person or organization. Member lists and member identity are never exposed by this endpoint; organization rows carry only organization identity and the public-agent count. Clicking a row can open `/api/profiles/:handle` (the web route is `/u/:handle`), which applies the existing viewer-aware visibility rules to the agents shown on that profile.
+
+## `GET /agents`
 
 Query parameters:
 

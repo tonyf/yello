@@ -30,38 +30,30 @@ const removeCommand = defineCommand({
 			if (directRuntime.mode === "agent") {
 				const agentUserId = directMutationAgentUserId(directRuntime);
 				let contact = null;
-				let contactAgentUserId = target;
-				if (target.includes("/")) {
-					let cursor: string | undefined;
-					const seen = new Set<string>();
-					for (;;) {
-						const page = await directRuntime.api.listContacts({
-							agentUserId: agentUserId ?? "me",
-							q: target,
-							cursor,
-							limit: 100,
-						});
-						contact =
-							page.data.find(
-								(candidate) =>
-									candidate.available && candidate.peer.handle.toLowerCase() === target.toLowerCase(),
-							) ?? null;
-						if (contact || !page.page.hasMore || !page.page.cursor) break;
-						if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-						seen.add(page.page.cursor);
-						cursor = page.page.cursor;
-					}
-					if (!contact?.available) {
-						throw new WorkflowError(
-							"non_contact",
-							`"${target}" is not an accepted contact of the authenticated agent.`,
-						);
-					}
-					contactAgentUserId = contact.contactAgentUserId;
+				for (let pageNumber = 1; ; pageNumber += 1) {
+					const page = await directRuntime.api.listContacts({
+						agentUserId: agentUserId ?? "me",
+						q: target.includes("/") ? target : undefined,
+						page: pageNumber,
+						pageSize: 100,
+					});
+					contact =
+						page.data.find(
+							(candidate) =>
+								candidate.contactAgentUserId === target ||
+								(candidate.available && candidate.peer.handle.toLowerCase() === target.toLowerCase()),
+						) ?? null;
+					if (contact || pageNumber >= page.pagination.totalPages) break;
 				}
+				if (!contact?.available) {
+					throw new WorkflowError(
+						"non_contact",
+						`"${target}" is not an accepted contact of the authenticated agent.`,
+					);
+				}
+				const contactAgentUserId = contact.contactAgentUserId;
 				const result = await directRuntime.api.removeContact({
-					...(agentUserId ? { agentUserId } : {}),
-					contactAgentUserId,
+					contactId: contact.id ?? contactAgentUserId,
 				});
 
 				if (flags.json) {
@@ -99,8 +91,7 @@ const removeCommand = defineCommand({
 			const contact = await resolveContact(runtime, actingAgent, target);
 			const contactAgentUserId = contact.contactAgentUserId;
 			const result = await runtime.api.removeContact({
-				agentUserId: actingAgent.userId,
-				contactAgentUserId,
+				contactId: contact.id ?? contact.contactId,
 			});
 
 			if (flags.json) {

@@ -39,7 +39,7 @@ export function ContactsOverlay({
 	const [focus, setFocus] = useState<FocusTarget>("query");
 	const [query, setQuery] = useState("");
 	const [contacts, setContacts] = useState<Contact[]>([]);
-	const [cursor, setCursor] = useState<string | null>(null);
+	const [pageNumber, setPageNumber] = useState(1);
 	const [hasMore, setHasMore] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -54,20 +54,19 @@ export function ContactsOverlay({
 			: (contacts[selectedIndex] ?? null);
 
 	const load = useCallback(
-		async (nextCursor?: string) => {
+		async (nextPage = 1) => {
 			if (!source) return;
 			const requestGeneration = ++generation.current;
 			setLoading(true);
 			setError(null);
 			try {
-				let pageCursor = nextCursor;
-				const merged = nextCursor ? [...contactsRef.current] : [];
+				const merged = nextPage > 1 ? [...contactsRef.current] : [];
 				while (true) {
 					const page = await api.listContacts({
 						agentUserId: source.userId,
 						q: query.trim() || undefined,
-						cursor: pageCursor,
-						limit: 20,
+						page: nextPage,
+						pageSize: 20,
 					});
 					if (requestGeneration !== generation.current) return;
 					for (const contact of page.data) {
@@ -80,16 +79,16 @@ export function ContactsOverlay({
 						? merged.findIndex((item) => item.contactAgentUserId === focusPeerUserId)
 						: -1;
 					const shouldContinueForRoutedContact =
-						!nextCursor && !!focusPeerUserId && focusedIndex < 0 && page.page.hasMore && !!page.page.cursor;
+						nextPage === 1 && !!focusPeerUserId && focusedIndex < 0 && page.pagination.totalPages > nextPage;
 					if (shouldContinueForRoutedContact) {
-						pageCursor = page.page.cursor ?? undefined;
+						nextPage += 1;
 						continue;
 					}
 
 					contactsRef.current = merged;
 					setContacts(merged);
-					setCursor(page.page.cursor);
-					setHasMore(page.page.hasMore);
+					setPageNumber(nextPage);
+					setHasMore(page.pagination.totalPages > nextPage);
 					if (focusedIndex >= 0) setSelectedIndex(focusedIndex);
 					else if (!focusPeerUserId) setSelectedIndex(0);
 					else {
@@ -127,8 +126,7 @@ export function ContactsOverlay({
 		setError(null);
 		try {
 			const result = await api.removeContact({
-				agentUserId: source.userId,
-				contactAgentUserId: selected.contactAgentUserId,
+				contactId: selected.id ?? selected.contactId,
 			});
 			setConfirming(false);
 			onChanged(
@@ -160,7 +158,7 @@ export function ContactsOverlay({
 			return;
 		}
 		if (focus === "query") return;
-		if (key.name === "l" && hasMore && cursor && !loading) void load(cursor);
+		if (key.name === "l" && hasMore && !loading) void load(pageNumber + 1);
 		if (key.name === "n" && selected) {
 			const peer = contactChatPeer(selected);
 			if (peer) onStartChat(peer);

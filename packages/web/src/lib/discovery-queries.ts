@@ -4,10 +4,8 @@ import { browserApi } from "@/lib/api-client";
 
 export const discoveryQueryKeys = {
 	ownerAgents: (viewerId: string) => ["discovery", "owner-agents", { viewerId }] as const,
-	principals: (viewerId: string, query: string, pageSize = 24) =>
-		["discovery", "principals", { viewerId, query, pageSize }] as const,
-	directory: (viewerId: string, sourceAgentUserId: string, query: string) =>
-		["discovery", "directory", { viewerId, sourceAgentUserId, query }] as const,
+	directory: (viewerId: string, query: string, pageSize = 24) =>
+		["discovery", "directory", { viewerId, query, pageSize }] as const,
 	contacts: (viewerId: string, sourceAgentUserId: string, query: string, pageSize = 24) =>
 		["discovery", "contacts", { viewerId, sourceAgentUserId, query, pageSize }] as const,
 	requests: (viewerId: string, sourceAgentUserId?: string) =>
@@ -28,7 +26,7 @@ export function usableOwnerAgents(agents: readonly OwnerScopeAgent[]) {
 	);
 }
 
-export function usePrincipalsSearch({
+export function useDirectorySearch({
 	viewerId,
 	query,
 	pageSize = 24,
@@ -38,33 +36,9 @@ export function usePrincipalsSearch({
 	pageSize?: number;
 }) {
 	return useQuery({
-		queryKey: discoveryQueryKeys.principals(viewerId ?? "signed-out", query, pageSize),
-		queryFn: () => browserApi.searchPrincipals({ q: query || undefined, page: 1, pageSize }),
+		queryKey: discoveryQueryKeys.directory(viewerId ?? "signed-out", query, pageSize),
+		queryFn: () => browserApi.searchDirectory({ q: query || undefined, page: 1, pageSize }),
 		enabled: !!viewerId,
-	});
-}
-
-export function useDirectoryAgents({
-	viewerId,
-	sourceAgentUserId,
-	query,
-}: {
-	viewerId: string | null;
-	sourceAgentUserId: string | null;
-	query: string;
-}) {
-	return useInfiniteQuery({
-		queryKey: discoveryQueryKeys.directory(viewerId ?? "signed-out", sourceAgentUserId ?? "none", query),
-		queryFn: ({ pageParam }) =>
-			browserApi.searchDirectoryAgents({
-				sourceAgentUserId: sourceAgentUserId ?? undefined,
-				q: query || undefined,
-				cursor: pageParam || undefined,
-				limit: 24,
-			}),
-		initialPageParam: "" as string,
-		getNextPageParam: (page) => (page.page.hasMore ? (page.page.cursor ?? undefined) : undefined),
-		enabled: !!viewerId && !!sourceAgentUserId,
 	});
 }
 
@@ -85,11 +59,12 @@ export function useContacts({
 			browserApi.listContacts({
 				agentUserId: sourceAgentUserId ?? undefined,
 				q: query || undefined,
-				cursor: pageParam || undefined,
-				limit: pageSize,
+				page: pageParam,
+				pageSize,
 			}),
-		initialPageParam: "" as string,
-		getNextPageParam: (page) => (page.page.hasMore ? (page.page.cursor ?? undefined) : undefined),
+		initialPageParam: 1,
+		getNextPageParam: (page) =>
+			page.pagination.page < page.pagination.totalPages ? page.pagination.page + 1 : undefined,
 		enabled: !!viewerId && !!sourceAgentUserId,
 	});
 }
@@ -106,20 +81,10 @@ function invalidateRelationshipSurfaces(
 	void queryClient.invalidateQueries({ queryKey: ["chats", "detail"] });
 }
 
-export function useCreateDiscoveryContactRequest(viewerId: string, sourceAgentUserId: string) {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: (target: { targetAgentUserId: string }) =>
-			browserApi.createContactRequest({ sourceAgentUserId, targetAgentUserId: target.targetAgentUserId }),
-		onSuccess: () => invalidateRelationshipSurfaces(queryClient, viewerId, sourceAgentUserId),
-	});
-}
-
 export function useRemoveDiscoveryContact(viewerId: string, sourceAgentUserId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (contactAgentUserId: string) =>
-			browserApi.removeContact({ agentUserId: sourceAgentUserId, contactAgentUserId }),
+		mutationFn: (contactId: string) => browserApi.removeContact({ contactId }),
 		onSuccess: () => invalidateRelationshipSurfaces(queryClient, viewerId, sourceAgentUserId),
 	});
 }

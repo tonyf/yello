@@ -19,8 +19,8 @@ import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
 import { contactCapabilityContext } from "@/lib/contact-capability-context";
 import {
 	deleteAgentAfterRelationshipMutations,
-	type ListAgentContactsInput,
-	listAgentContacts,
+	type ListContactsInput,
+	listContacts as listContactsFromDb,
 	type RemoveAgentContactInput,
 	removeAgentContact,
 } from "@/lib/contact-relationships";
@@ -438,7 +438,7 @@ export async function resolveYelloAgentForRuntime(authAgentId: string) {
 
 export type YelloCapabilityExecutionDependencies = {
 	resolveRuntime: (authAgentId: string) => Promise<{ yelloAgentUserId: string; user: unknown } | null>;
-	listContacts: (input: ListAgentContactsInput) => Promise<unknown>;
+	listContacts: (input: ListContactsInput) => Promise<unknown>;
 	removeContact: (input: RemoveAgentContactInput) => Promise<unknown>;
 };
 
@@ -451,7 +451,7 @@ export async function executeYelloAgentCapability(
 	dependencies: Partial<YelloCapabilityExecutionDependencies> = {},
 ) {
 	const resolveRuntime = dependencies.resolveRuntime ?? resolveYelloAgentForRuntime;
-	const listContacts = dependencies.listContacts ?? listAgentContacts;
+	const listContacts = dependencies.listContacts ?? listContactsFromDb;
 	const removeContact = dependencies.removeContact ?? removeAgentContact;
 	const runtime = await resolveRuntime(input.agentSession.agent.id);
 	if (!runtime) throw new Error("Agent runtime is not linked to a Yello agent");
@@ -484,11 +484,11 @@ export async function executeYelloAgentCapability(
 				throw new Error("Agent token requires contacts:list");
 			}
 			return listContacts({
-				agentUserId,
+				agentUserIds: [agentUserId],
 				q: typeof args?.q === "string" ? args.q : undefined,
 				tag: typeof args?.tag === "string" ? args.tag : undefined,
-				cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
-				limit: typeof args?.limit === "number" ? args.limit : undefined,
+				page: typeof args?.page === "number" ? args.page : 1,
+				pageSize: typeof args?.pageSize === "number" ? args.pageSize : 100,
 			});
 		}
 
@@ -496,13 +496,12 @@ export async function executeYelloAgentCapability(
 			if (!agentSessionHasCapability(input.agentSession, "contacts:remove", contactCapabilityContext(agentUserId))) {
 				throw new Error("Agent token requires contacts:remove");
 			}
-			const contactAgentUserId = args?.contactAgentUserId;
-			if (typeof contactAgentUserId !== "string" || !contactAgentUserId) {
-				throw new Error("contactAgentUserId is required");
+			const contactId = args?.contactId;
+			if (typeof contactId !== "string" || !contactId) {
+				throw new Error("contactId is required");
 			}
 			return removeContact({
-				agentUserId,
-				contactAgentUserId,
+				contactId,
 				removedByUserId: agentUserId,
 			});
 		}

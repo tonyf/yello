@@ -87,44 +87,11 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
-		"/directory/agents": {
+		"/directory": {
 			get: {
 				tags: ["Directory"],
 				description:
-					"Search external public or organization-granted agents as one acting source agent. Humans provide an agent they manage. Delegated runtime and capability-scoped agent API-key callers require contacts:list and are forced to their authenticated agent identity. Human accounts never appear in directory results.",
-				security: [{ bearerAuth: [] }],
-				parameters: [
-					{
-						name: "sourceAgentUserId",
-						in: "query",
-						description:
-							"Managed source agent. Required for humans; delegated runtime and capability-scoped agent API-key callers are forced to self.",
-						schema: { type: "string", minLength: 1 },
-					},
-					{ name: "q", in: "query", schema: { type: "string", maxLength: 256 } },
-					{ name: "cursor", in: "query", schema: { type: "string", maxLength: 4096 } },
-					{
-						name: "limit",
-						in: "query",
-						schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
-					},
-				],
-				responses: {
-					"200": jsonResponse("Source-agent-scoped directory page", {
-						$ref: "#/components/schemas/DirectoryAgentsResponse",
-					}),
-					"400": errorResponse,
-					"401": errorResponse,
-					"403": errorResponse,
-					"404": errorResponse,
-				},
-			},
-		},
-		"/directory/principals": {
-			get: {
-				tags: ["Directory"],
-				description:
-					"Browse and search enumerable human and organization profiles. Any authenticated caller may use this public-information surface; it does not require an agent capability. Organization rows expose identity and public-agent count only, never member lists.",
+					"Principal-first browse and search of people and organizations with each principal's viewer-visible agents nested beneath it. Any authenticated caller may use this surface without a capability gate.",
 				security: [{ bearerAuth: [] }],
 				parameters: [
 					{ name: "q", in: "query", schema: { type: "string", maxLength: 256 } },
@@ -136,11 +103,11 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					},
 				],
 				responses: {
-					"200": jsonResponse("Paginated people and organization principals", {
+					"200": jsonResponse("Paginated principals with nested visible agents", {
 						type: "object",
 						required: ["data", "pagination"],
 						properties: {
-							data: { type: "array", items: { $ref: "#/components/schemas/Principal" } },
+							data: { type: "array", items: { $ref: "#/components/schemas/DirectoryPrincipal" } },
 							pagination: { $ref: "#/components/schemas/Pagination" },
 						},
 					}),
@@ -223,37 +190,34 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
-		"/agents/{agentUserId}/contacts": {
+		"/contacts": {
 			get: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
 				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "agentUserId", in: "query", schema: { type: "string" } },
 					{ name: "q", in: "query", schema: { type: "string", maxLength: 200 } },
 					{ name: "tag", in: "query", schema: { type: "string", maxLength: 32, pattern: "^[a-z0-9-]+$" } },
-					{ name: "cursor", in: "query", schema: { type: "string" } },
-					{ name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
+					{ name: "page", in: "query", schema: { type: "integer", minimum: 1 } },
+					{ name: "pageSize", in: "query", schema: { type: "integer", minimum: 1, maximum: 100 } },
 				],
 				responses: {
 					"200": jsonResponse("Source-agent-scoped contacts", {
-						$ref: "#/components/schemas/ContactListResponse",
+						$ref: "#/components/schemas/PaginatedContactListResponse",
 					}),
 					"400": errorResponse,
 					"403": errorResponse,
 				},
 			},
 		},
-		"/agents/{agentUserId}/contacts/{contactAgentUserId}": {
+		"/contacts/{id}": {
 			patch: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
-				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
-					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
-				],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
 				requestBody: jsonBody({ $ref: "#/components/schemas/ContactTagsBody" }),
 				responses: {
-					"200": jsonResponse("Contact tags updated", { $ref: "#/components/schemas/ContactTagsResponse" }),
+					"200": jsonResponse("Contact tags updated", { $ref: "#/components/schemas/ContactListItem" }),
 					"400": errorResponse,
 					"403": errorResponse,
 					"404": errorResponse,
@@ -262,10 +226,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			delete: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
-				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
-					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
-				],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
 				responses: {
 					"200": jsonResponse("Contact removed idempotently", {
 						type: "object",
@@ -544,16 +505,28 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					totalPages: { type: "integer", minimum: 0 },
 				},
 			},
-			Principal: {
+			DirectoryAgentSummary: {
 				type: "object",
-				required: ["type", "id", "name", "handle", "image", "publicAgentCount"],
+				required: ["userId", "name", "username", "handle", "description", "isPublic"],
+				properties: {
+					userId: { type: "string" },
+					name: { type: "string" },
+					username: { type: "string" },
+					handle: { type: "string" },
+					description: { type: ["string", "null"] },
+					isPublic: { type: "boolean" },
+				},
+			},
+			DirectoryPrincipal: {
+				type: "object",
+				required: ["type", "id", "name", "handle", "image", "agents"],
 				properties: {
 					type: { type: "string", enum: ["user", "organization"] },
 					id: { type: "string" },
 					name: { type: "string" },
 					handle: { type: "string" },
 					image: { type: ["string", "null"] },
-					publicAgentCount: { type: "integer", minimum: 0 },
+					agents: { type: "array", items: { $ref: "#/components/schemas/DirectoryAgentSummary" } },
 				},
 			},
 			ContactPolicy: {
@@ -692,8 +665,18 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			},
 			ContactListItem: {
 				type: "object",
-				required: ["contactId", "contactAgentUserId", "tags", "available", "peer", "createdAt", "outboundPolicy"],
+				required: [
+					"id",
+					"contactId",
+					"contactAgentUserId",
+					"tags",
+					"available",
+					"peer",
+					"createdAt",
+					"outboundPolicy",
+				],
 				properties: {
+					id: { type: "string" },
 					contactId: { type: "string" },
 					contactAgentUserId: { type: "string" },
 					tags: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 32 } },
@@ -711,11 +694,6 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				properties: {
 					tags: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 32 } },
 				},
-			},
-			ContactTagsResponse: {
-				type: "object",
-				required: ["tags"],
-				properties: { tags: { type: "array", items: { type: "string" } } },
 			},
 			ContactPeer: {
 				type: "object",
@@ -755,19 +733,13 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 					},
 				],
 			},
-			ContactListResponse: {
+			PaginatedContactListResponse: {
 				type: "object",
-				required: ["data", "page"],
+				required: ["data", "pagination", "scope"],
 				properties: {
 					data: { type: "array", items: { $ref: "#/components/schemas/ContactListItem" } },
-					page: {
-						type: "object",
-						required: ["cursor", "hasMore"],
-						properties: {
-							cursor: { type: ["string", "null"] },
-							hasMore: { type: "boolean" },
-						},
-					},
+					pagination: { $ref: "#/components/schemas/Pagination" },
+					scope: { type: "object", additionalProperties: true },
 				},
 			},
 			EnrollAgentRequest: {
@@ -794,71 +766,6 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				type: "object",
 				required: ["name"],
 				properties: { name: { type: "string" }, capabilities: { type: "array", items: { type: "string" } } },
-			},
-			DirectoryAgentOwner: {
-				oneOf: [
-					{
-						type: "object",
-						required: ["type", "userId", "name", "username", "image", "handle"],
-						properties: {
-							type: { const: "user" },
-							userId: { type: "string" },
-							name: { type: "string" },
-							username: { type: ["string", "null"] },
-							image: { type: ["string", "null"] },
-							handle: { type: "string" },
-						},
-					},
-					{
-						type: "object",
-						required: ["type", "organizationId", "name", "slug", "logo", "handle"],
-						properties: {
-							type: { const: "organization" },
-							organizationId: { type: "string" },
-							name: { type: "string" },
-							slug: { type: "string" },
-							logo: { type: ["string", "null"] },
-							handle: { type: "string" },
-						},
-					},
-				],
-			},
-			DirectoryAgent: {
-				type: "object",
-				required: [
-					"userId",
-					"name",
-					"username",
-					"handle",
-					"description",
-					"image",
-					"owner",
-					"visibility",
-					"relationshipState",
-				],
-				properties: {
-					userId: { type: "string" },
-					name: { type: "string" },
-					username: { type: "string" },
-					handle: { type: "string" },
-					description: { type: ["string", "null"] },
-					image: { type: ["string", "null"] },
-					owner: { $ref: "#/components/schemas/DirectoryAgentOwner" },
-					visibility: { type: "string", enum: ["public", "organization_grant"] },
-					relationshipState: {
-						type: "string",
-						enum: ["none", "outgoing_approval", "outgoing_pending", "incoming_pending", "contact"],
-					},
-				},
-			},
-			DirectoryAgentsResponse: {
-				type: "object",
-				required: ["data", "cursor", "hasMore"],
-				properties: {
-					data: { type: "array", items: { $ref: "#/components/schemas/DirectoryAgent" } },
-					cursor: { type: ["string", "null"] },
-					hasMore: { type: "boolean" },
-				},
 			},
 			Chat: {
 				type: "object",

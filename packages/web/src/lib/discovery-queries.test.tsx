@@ -3,7 +3,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { browserApi } from "@/lib/api-client";
-import { usePrincipalsSearch } from "./discovery-queries";
+import { useDirectorySearch } from "./discovery-queries";
 
 function createWrapper() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -14,18 +14,18 @@ function createWrapper() {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("usePrincipalsSearch", () => {
+describe("useDirectorySearch", () => {
 	it("uses the people/org endpoint for the debounced principal query", async () => {
-		const searchPrincipals = vi.spyOn(browserApi, "searchPrincipals").mockResolvedValue({
+		const searchDirectory = vi.spyOn(browserApi, "searchDirectory").mockResolvedValue({
 			data: [],
 			pagination: { page: 1, pageSize: 12, total: 0, totalPages: 0 },
 		});
 
-		const { result } = renderHook(() => usePrincipalsSearch({ viewerId: "viewer-a", query: "acme", pageSize: 12 }), {
+		const { result } = renderHook(() => useDirectorySearch({ viewerId: "viewer-a", query: "acme", pageSize: 12 }), {
 			wrapper: createWrapper(),
 		});
 
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
-		expect(searchPrincipals).toHaveBeenCalledWith({ q: "acme", page: 1, pageSize: 12 });
+		expect(searchDirectory).toHaveBeenCalledWith({ q: "acme", page: 1, pageSize: 12 });
 	});
 });

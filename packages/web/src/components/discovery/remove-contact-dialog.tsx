@@ -32,7 +32,7 @@ export function RemoveContactDialog({
 
 	async function confirmRemove() {
 		try {
-			await remove.mutateAsync(contact.contactAgentUserId);
+			await remove.mutateAsync(contact.id ?? contact.contactId);
 			toast.success(`${peerName} removed from contacts`);
 			setOpen(false);
 		} catch (error) {

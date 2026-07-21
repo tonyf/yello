@@ -15,8 +15,8 @@ const listCommand = defineCommand({
 		as: option(z.string().optional(), {
 			description: "Act as a managed agent (required when your human account manages more than one)",
 		}),
-		cursor: option(z.string().optional(), {
-			description: "Opaque cursor returned by a previous contacts list",
+		page: option(z.coerce.number().int().min(1).default(1), {
+			description: "Contacts page to show",
 		}),
 		tag: option(z.string().optional(), {
 			description: "Only show contacts with this tag",
@@ -41,7 +41,8 @@ const listCommand = defineCommand({
 				agentUserId: actingAgent?.userId ?? directAgentUserId ?? "me",
 				q: query || undefined,
 				tag: flags.tag,
-				cursor: flags.cursor,
+				page: flags.page,
+				pageSize: 100,
 			});
 			const projectedAgent = actingAgent
 				? projectActingAgent(actingAgent)
@@ -61,7 +62,7 @@ const listCommand = defineCommand({
 							actingAgent: projectedAgent,
 							query: query || null,
 							contacts: result.data.map(projectContact),
-							page: result.page,
+							pagination: result.pagination,
 						},
 						runtimeMeta(runtime ?? directRuntime),
 					),
@@ -87,7 +88,9 @@ const listCommand = defineCommand({
 				if (contact.tags.length > 0) console.log(`  ${dim(`tags: ${contact.tags.join(", ")}`)}`);
 				console.log();
 			}
-			if (result.page.hasMore) console.log(dim(`Continue with --cursor ${result.page.cursor}.`));
+			if (result.pagination.totalPages > result.pagination.page) {
+				console.log(dim(`More results available: --page ${result.pagination.page + 1}`));
+			}
 		}),
 });
 

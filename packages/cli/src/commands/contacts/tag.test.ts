@@ -55,6 +55,7 @@ describe("contacts tag", () => {
 				return jsonResponse({
 					data: [
 						{
+							id: "contact-1",
 							contactId: "contact-1",
 							contactAgentUserId: "agent-peer",
 							tags: ["old", "work"],
@@ -71,7 +72,7 @@ describe("contacts tag", () => {
 							outboundPolicy: { version: 2, rules: {} },
 						},
 					],
-					page: { cursor: null, hasMore: false },
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
 				});
 			}
 			return jsonResponse({ tags: ["work", "travel", "trip"] });
@@ -80,10 +81,10 @@ describe("contacts tag", () => {
 		await invoke({ as: undefined, add: ["Travel", "trip"], remove: ["old"], json: false }, ["agent-peer"]);
 
 		expect(requests).toEqual([
-			{ method: "GET", path: "/api/agents/agent-self/contacts", body: null },
+			{ method: "GET", path: "/api/contacts", body: null },
 			{
 				method: "PATCH",
-				path: "/api/agents/agent-self/contacts/agent-peer",
+				path: "/api/contacts/contact-1",
 				body: { tags: ["work", "travel", "trip"] },
 			},
 		]);

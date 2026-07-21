@@ -30,6 +30,7 @@ const source: OwnerScopeAgent = {
 };
 
 const peer: Contact = {
+	id: "contact-2",
 	contactId: "contact-2",
 	contactAgentUserId: "agent-2",
 	tags: [],

@@ -4,7 +4,6 @@ import type {
 	Chat,
 	Contact,
 	ContactRequest,
-	DirectoryAgentResult,
 	OrganizationMember,
 	OrganizationTeam,
 	UserScope,
@@ -86,16 +85,13 @@ describe("json contract helpers", () => {
 	});
 
 	test("projects search results without member-only fields", () => {
-		const agent: DirectoryAgentResult = {
+		const agent = {
 			userId: "agent-user-1",
 			name: "Scout",
 			username: "scout",
 			handle: "tony/scout",
-			owner,
 			description: null,
-			image: null,
-			visibility: "organization_grant",
-			relationshipState: "none",
+			isPublic: false,
 		};
 
 		expect(projectSearchAgent(agent)).toEqual({
@@ -104,8 +100,7 @@ describe("json contract helpers", () => {
 			handle: "tony/scout",
 			username: "scout",
 			ownerHandle: "tony",
-			visibility: "organization_grant",
-			relationshipState: "none",
+			visibility: "shared",
 			description: null,
 			imageUrl: null,
 			profilePath: "/u/tony/scout",
@@ -114,6 +109,7 @@ describe("json contract helpers", () => {
 
 	test("projects accepted and removed contacts without leaking unusable peer data", () => {
 		const accepted: Contact = {
+			id: "contact-2",
 			contactId: "contact-2",
 			contactAgentUserId: "agent-user-2",
 			available: true,

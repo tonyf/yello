@@ -50,28 +50,28 @@ export type PaginatedResponse<T> = {
 	pagination: Pagination;
 };
 
-export type Principal = {
+export type DirectoryAgent = {
+	userId: string;
+	name: string;
+	username: string;
+	handle: string;
+	description: string | null;
+	isPublic: boolean;
+};
+
+export type DirectoryPrincipal = {
 	type: "user" | "organization";
 	id: string;
 	name: string;
 	handle: string;
 	image: string | null;
-	publicAgentCount: number;
+	agents: DirectoryAgent[];
 };
 
-export type ListPrincipalsOptions = {
+export type ListDirectoryOptions = {
 	q?: string;
 	page?: number;
 	pageSize?: number;
-};
-
-/** Cursor values are server-issued, opaque tokens. Clients must only echo them back. */
-export type CursorPage<T> = {
-	data: T[];
-	page: {
-		cursor: string | null;
-		hasMore: boolean;
-	};
 };
 
 export type OrganizationTeam = { id: string; name: string; organizationId?: string };
@@ -158,32 +158,6 @@ export type OwnerScopeAgent = {
 	createdAt: string;
 	teamId: string | null;
 	ownerHandle: string | null;
-};
-
-export type DirectoryRelationshipState =
-	| "none"
-	| "outgoing_approval"
-	| "outgoing_pending"
-	| "incoming_pending"
-	| "contact";
-
-export type DirectoryAgentResult = AgentIdentity & {
-	description: string | null;
-	visibility: "public" | "organization_grant";
-	relationshipState: DirectoryRelationshipState;
-};
-
-export type ListDirectoryAgentsOptions = {
-	sourceAgentUserId?: string;
-	q?: string;
-	cursor?: string;
-	limit?: number;
-};
-
-export type DirectoryAgentsWireResponse = {
-	data: DirectoryAgentResult[];
-	cursor: string | null;
-	hasMore: boolean;
 };
 
 export type Chat = {
@@ -284,6 +258,7 @@ export type CreatedContactRequest = CreatedContactRequestBase &
 export type AvailableContactPeer = AgentIdentity;
 
 type ContactRelationship = {
+	id: string;
 	contactId: string;
 	contactAgentUserId: string;
 	tags: string[];
@@ -307,21 +282,19 @@ export type ListContactsOptions = {
 	agentUserId?: string;
 	q?: string;
 	tag?: string;
-	cursor?: string;
-	limit?: number;
+	page?: number;
+	pageSize?: number;
 };
 
 export type UpdateContactTagsOptions = {
-	agentUserId?: string;
-	contactAgentUserId: string;
+	contactId: string;
 	tags: string[];
 };
 
-export type UpdateContactTagsResult = { tags: string[] };
+export type UpdateContactTagsResult = Contact;
 
 export type RemoveContactOptions = {
-	agentUserId?: string;
-	contactAgentUserId: string;
+	contactId: string;
 };
 
 export type RemoveContactResult = {
@@ -343,8 +316,8 @@ export const YELLO_AGENT_CAPABILITY_INPUTS = {
 		properties: {
 			q: { type: "string" },
 			tag: { type: "string" },
-			cursor: { type: "string" },
-			limit: { type: "number" },
+			page: { type: "number" },
+			pageSize: { type: "number" },
 		},
 	},
 	"contacts:request": {
@@ -374,8 +347,8 @@ export const YELLO_AGENT_CAPABILITY_INPUTS = {
 	},
 	"contacts:remove": {
 		type: "object",
-		properties: { contactAgentUserId: { type: "string" } },
-		required: ["contactAgentUserId"],
+		properties: { contactId: { type: "string" } },
+		required: ["contactId"],
 	},
 	"chats:create": {
 		type: "object",

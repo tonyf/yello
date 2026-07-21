@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { Contact, ContactRequest, DirectoryAgentResult, OwnerScopeAgent } from "@yellobook/core";
+import type { Contact, ContactRequest, OwnerScopeAgent } from "@yellobook/core";
 import {
 	buildCreateChatRequest,
 	collectRequestPages,
 	contactChatPeer,
 	contactRequestActions,
-	directoryRoute,
-	mergeDirectoryPage,
 	resolveActingSource,
 	sameOwnerChatPeers,
 } from "./relationship-workflow";
@@ -28,27 +26,6 @@ function agent(overrides: Partial<OwnerScopeAgent> = {}): OwnerScopeAgent {
 		teamId: null,
 		ownerHandle: "acme",
 		...overrides,
-	};
-}
-
-function directory(userId: string): DirectoryAgentResult {
-	return {
-		userId,
-		name: userId,
-		username: userId,
-		handle: `other/${userId}`,
-		image: null,
-		owner: {
-			type: "user",
-			userId: "owner-2",
-			name: "Other",
-			username: "other",
-			image: null,
-			handle: "other",
-		},
-		description: null,
-		visibility: "public",
-		relationshipState: "none",
 	};
 }
 
@@ -108,6 +85,7 @@ describe("relationship workflow", () => {
 
 	test("only available contacts become chat peers", () => {
 		const available = {
+			id: "contact-2",
 			contactId: "contact-2",
 			contactAgentUserId: "agent-2",
 			tags: [],
@@ -149,23 +127,6 @@ describe("relationship workflow", () => {
 				humanUserId: "human-1",
 			}),
 		).toThrow("Human accounts cannot be chat participants");
-	});
-
-	test("routes directory relationship states without making candidates chat peers", () => {
-		expect(directoryRoute("none", "human")).toBe("request");
-		expect(directoryRoute("incoming_pending", "agent")).toBe("review_requests");
-		expect(directoryRoute("outgoing_approval", "human")).toBe("review_requests");
-		expect(directoryRoute("outgoing_approval", "agent")).toBe("waiting");
-		expect(directoryRoute("outgoing_pending", "human")).toBe("waiting");
-		expect(directoryRoute("contact", "agent")).toBe("contacts");
-	});
-
-	test("opaque cursor pages append and deduplicate without interpreting cursors", () => {
-		const first = directory("agent-2");
-		const replacement = { ...first, relationshipState: "outgoing_pending" as const };
-		const next = directory("agent-3");
-		expect(mergeDirectoryPage([first], [replacement, next], true)).toEqual([replacement, next]);
-		expect(mergeDirectoryPage([first], [next], false)).toEqual([next]);
 	});
 
 	test("request actions respect human approval and agent response authority", () => {

@@ -20,7 +20,7 @@ const AgentProfileParam = v.object({
 	username: v.pipe(v.string(), v.nonEmpty("username is required")),
 });
 
-type ProfileOwner =
+export type ProfileOwner =
 	| {
 			type: "user";
 			id: string;
@@ -197,19 +197,46 @@ async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
 }
 
 function canUseAuthenticatedProfileVisibility(
-	c: { get: (key: "user" | "agentSession") => AuthType["user"] | AuthType["agentSession"] },
+	viewer: AuthType["user"],
+	agentSession: AuthType["agentSession"],
 	agent: { userId: string; isPublic: boolean | null },
 ) {
 	if (agent.isPublic === true) return true;
-	const viewer = c.get("user") as AuthType["user"];
 	if (!viewer) return true;
 	const isSelf = viewer.id === agent.userId;
-	return agentSessionHasCapability(c.get("agentSession") as AuthType["agentSession"], "profile:read", {
+	return agentSessionHasCapability(agentSession, "profile:read", {
 		targetUserId: agent.userId,
 		agentUserId: viewer.id,
 		isSelf,
 		scope: isSelf ? "self" : "owner",
 	});
+}
+
+/**
+ * The canonical profile visibility projection. Directory rows call this same
+ * function so a profile drill-down and directory browse cannot disagree about
+ * which public or viewer-granted agents are visible.
+ */
+export async function listVisibleOwnerAgents(
+	owner: ProfileOwner,
+	viewer: AuthType["user"],
+	agentSession: AuthType["agentSession"],
+) {
+	const agents = await listOwnerAgents(owner);
+	const accessMap = await getAgentViewerAccessMap(viewer, agents);
+	return agents
+		.filter(
+			(agent) =>
+				accessMap.get(agent.userId)?.canView && canUseAuthenticatedProfileVisibility(viewer, agentSession, agent),
+		)
+		.map((agent) => ({
+			userId: agent.userId,
+			name: agent.name,
+			username: agent.username,
+			description: agent.description,
+			image: agent.image,
+			isPublic: agent.isPublic,
+		}));
 }
 
 const app = new Hono<{ Variables: AuthType }>()
@@ -222,18 +249,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		}
 
 		const viewer = c.get("user");
-		const agents = await listOwnerAgents(owner);
-		const accessMap = await getAgentViewerAccessMap(viewer, agents);
-		const visibleAgents = agents
-			.filter((agent) => accessMap.get(agent.userId)?.canView && canUseAuthenticatedProfileVisibility(c, agent))
-			.map((agent) => ({
-				userId: agent.userId,
-				name: agent.name,
-				username: agent.username,
-				description: agent.description,
-				image: agent.image,
-				isPublic: agent.isPublic,
-			}));
+		const visibleAgents = await listVisibleOwnerAgents(owner, viewer, c.get("agentSession"));
 
 		const profile =
 			owner.type === "user"
@@ -269,7 +285,7 @@ const app = new Hono<{ Variables: AuthType }>()
 		}
 
 		const access = await getAgentViewerAccess(c.get("user"), agent.userId, agent.isPublic);
-		if (!access.canView || !canUseAuthenticatedProfileVisibility(c, agent)) {
+		if (!access.canView || !canUseAuthenticatedProfileVisibility(c.get("user"), c.get("agentSession"), agent)) {
 			return c.json({ error: "Agent not found" }, 404);
 		}
 

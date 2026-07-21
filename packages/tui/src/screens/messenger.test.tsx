@@ -135,6 +135,7 @@ describe("MessengerScreen inventory refresh", () => {
 			userBUsername: "planner",
 		};
 		const contact: Contact = {
+			id: "contact-2",
 			contactId: "contact-2",
 			contactAgentUserId: "agent-2",
 			tags: [],

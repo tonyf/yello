@@ -1,26 +1,14 @@
 import { useKeyboard } from "@opentui/react";
-import type { DirectoryAgentResult, OwnerScopeAgent } from "@yellobook/core";
+import type { DirectoryAgent, OwnerScopeAgent } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModalFrame, useModalSize } from "../components/modal-frame";
 import { useApi } from "../hooks/use-api";
-import { directoryRoute, mergeDirectoryPage } from "../lib/relationship-workflow";
 import { C } from "../theme";
 
 type FocusTarget = "query" | "results";
 
-function relationshipLabel(candidate: DirectoryAgentResult, mode: "human" | "agent") {
-	switch (candidate.relationshipState) {
-		case "none":
-			return "request contact";
-		case "outgoing_approval":
-			return mode === "human" ? "needs your approval" : "awaiting your owner approval";
-		case "outgoing_pending":
-			return "request sent";
-		case "incoming_pending":
-			return "needs your response";
-		case "contact":
-			return "accepted contact";
-	}
+function relationshipLabel(candidate: DirectoryAgent) {
+	return candidate.isPublic ? "public · request contact" : "shared · request contact";
 }
 
 export function DiscoverOverlay({
@@ -29,8 +17,8 @@ export function DiscoverOverlay({
 	revision,
 	onClose,
 	onChanged,
-	onOpenContacts,
-	onReviewRequests,
+	onOpenContacts: _onOpenContacts,
+	onReviewRequests: _onReviewRequests,
 }: {
 	source: OwnerScopeAgent | null;
 	mode: "human" | "agent";
@@ -44,30 +32,30 @@ export function DiscoverOverlay({
 	const size = useModalSize(72);
 	const [focus, setFocus] = useState<FocusTarget>("query");
 	const [query, setQuery] = useState("");
-	const [agents, setAgents] = useState<DirectoryAgentResult[]>([]);
-	const [cursor, setCursor] = useState<string | null>(null);
+	const [agents, setAgents] = useState<DirectoryAgent[]>([]);
+	const [pageNumber, setPageNumber] = useState(1);
 	const [hasMore, setHasMore] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const generation = useRef(0);
 
 	const load = useCallback(
-		async (nextCursor?: string) => {
+		async (nextPage = 1) => {
 			if (!source) return;
 			const requestGeneration = ++generation.current;
 			setLoading(true);
 			setError(null);
 			try {
-				const page = await api.searchDirectoryAgents({
-					sourceAgentUserId: mode === "human" ? source.userId : undefined,
+				const page = await api.searchDirectory({
 					q: query.trim() || undefined,
-					cursor: nextCursor,
-					limit: 20,
+					page: nextPage,
+					pageSize: 20,
 				});
 				if (generation.current !== requestGeneration) return;
-				setAgents((current) => mergeDirectoryPage(current, page.data, !!nextCursor));
-				setCursor(page.page.cursor);
-				setHasMore(page.page.hasMore);
+				const nextAgents = page.data.flatMap((principal) => principal.agents);
+				setAgents((current) => (nextPage > 1 ? [...current, ...nextAgents] : nextAgents));
+				setPageNumber(nextPage);
+				setHasMore(page.pagination.totalPages > nextPage);
 			} catch (err) {
 				if (generation.current === requestGeneration) {
 					setError(err instanceof Error ? err.message : "Failed to search directory");
@@ -76,7 +64,7 @@ export function DiscoverOverlay({
 				if (generation.current === requestGeneration) setLoading(false);
 			}
 		},
-		[api, mode, query, source],
+		[api, query, source],
 	);
 
 	useEffect(() => {
@@ -85,25 +73,7 @@ export function DiscoverOverlay({
 		return () => clearTimeout(timer);
 	}, [load, revision]);
 
-	async function handleCandidate(candidate: DirectoryAgentResult) {
-		const route = directoryRoute(candidate.relationshipState, mode);
-		if (route === "contacts") {
-			onOpenContacts(candidate.userId);
-			return;
-		}
-		if (route === "review_requests") {
-			onReviewRequests(candidate.userId);
-			return;
-		}
-		if (route === "waiting") {
-			setError(
-				candidate.relationshipState === "outgoing_approval"
-					? "This request is waiting for the source owner's approval"
-					: "This request is waiting for the recipient",
-			);
-			return;
-		}
-
+	async function handleCandidate(candidate: DirectoryAgent) {
 		setLoading(true);
 		setError(null);
 		try {
@@ -134,17 +104,17 @@ export function DiscoverOverlay({
 			return;
 		}
 		if (focus === "query") return;
-		if (key.name === "l" && cursor && hasMore && !loading) void load(cursor);
+		if (key.name === "l" && hasMore && !loading) void load(pageNumber + 1);
 	});
 
 	const options = useMemo(
 		() =>
 			agents.map((agent) => ({
 				name: `${agent.name} · ${agent.handle}`,
-				description: `${agent.visibility === "public" ? "public" : "shared by organization"} · ${relationshipLabel(agent, mode)}`,
+				description: relationshipLabel(agent),
 				value: agent.userId,
 			})),
-		[agents, mode],
+		[agents],
 	);
 
 	return (

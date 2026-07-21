@@ -79,26 +79,23 @@ describe("OpenAPI contract", () => {
 		});
 		expect(document.paths["/users"]?.get).toBeUndefined();
 		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
-		const directory = document.paths["/directory/agents"]?.get;
+		const directory = document.paths["/directory"]?.get;
 		expect(directory?.security).toEqual([{ bearerAuth: [] }]);
-		expect(String(directory?.description)).toContain("Delegated runtime");
-		expect(String(directory?.description)).toContain("capability-scoped agent API-key");
-		expect(String(directory?.description)).toContain("Humans provide an agent they manage");
-		expect(directory?.responses).toHaveProperty("200.content.application/json.schema.$ref");
+		expect(String(directory?.description)).toContain("Principal-first");
+		expect(directory?.responses).toHaveProperty("200.content.application/json.schema.properties.data");
 		expect(directory?.responses).toHaveProperty("400");
-		expect(directory?.responses).toHaveProperty("403");
+		expect(directory?.responses).toHaveProperty("401");
 		expect(directory?.parameters).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ name: "q", schema: expect.objectContaining({ maxLength: 256 }) }),
-				expect.objectContaining({ name: "cursor", schema: expect.objectContaining({ maxLength: 4096 }) }),
+				expect.objectContaining({ name: "pageSize", schema: expect.objectContaining({ maximum: 100 }) }),
 				expect.objectContaining({
-					name: "limit",
+					name: "pageSize",
 					schema: expect.objectContaining({ minimum: 1, maximum: 100, default: 20 }),
 				}),
 			]),
 		);
-		expect(document.components.schemas.DirectoryAgent).toHaveProperty("properties.relationshipState.enum");
-		expect(document.components.schemas.DirectoryAgentsResponse).toHaveProperty("required");
+		expect(document.components.schemas.DirectoryPrincipal).toHaveProperty("properties.agents");
 		expect(document.paths["/users/search"]).toBeUndefined();
 		expect(document.paths["/contact-requests"]?.post?.requestBody).toBeTruthy();
 		expect(document.paths["/friend-requests"]).toBeUndefined();
@@ -114,13 +111,15 @@ describe("OpenAPI contract", () => {
 		]);
 		expect(document.components.schemas.CreatedContactRequest).toHaveProperty("oneOf");
 		expect(document.components.schemas.ContactRequestListResponse).toHaveProperty("properties.scope.oneOf");
-		expect(document.paths["/agents/{agentUserId}/contacts"]?.get).toMatchObject({
+		expect(document.paths["/contacts"]?.get).toMatchObject({
 			security: [{ bearerAuth: [] }],
 		});
-		expect(document.paths["/agents/{agentUserId}/contacts/{contactAgentUserId}"]?.delete).toHaveProperty(
+		expect(document.paths["/contacts/{id}"]?.delete).toHaveProperty(
 			"responses.200",
 		);
-		expect(document.components.schemas.ContactListResponse).toHaveProperty("properties.page");
+		expect(document.components.schemas.PaginatedContactListResponse).toHaveProperty("properties.pagination");
+		expect(document.components.schemas.PaginatedContactListResponse).toHaveProperty("properties.scope");
+		expect(document.components.schemas.ContactListItem).toHaveProperty("properties.id.type", "string");
 		expect(document.components.schemas.ContactListItem).toHaveProperty("properties.contactId.type", "string");
 		expect(document.components.schemas.ContactListItem).toHaveProperty(
 			"properties.peer.oneOf.0.$ref",

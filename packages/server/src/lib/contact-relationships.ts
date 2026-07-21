@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { formatAgentHandle } from "@/lib/agent-handles";
@@ -11,16 +11,6 @@ const ownerUser = aliasedTable(schema.user, "contact_owner_user");
 const reciprocalContact = aliasedTable(schema.agentContact, "reciprocal_contact");
 const SERVER_PROCESS_BOOT_ID = crypto.randomUUID();
 const SERVER_PROCESS_STARTED_AT = new Date();
-
-export type ContactListCursor = { createdAt: string; id: string };
-
-export type ListAgentContactsInput = {
-	agentUserId: string;
-	q?: string;
-	tag?: string;
-	cursor?: string;
-	limit?: number;
-};
 
 export const MAX_CONTACT_TAGS = 10;
 export const MAX_CONTACT_TAG_LENGTH = 32;
@@ -92,38 +82,61 @@ type ContactListRow = {
 	ownerOrgLogo: string | null;
 };
 
-function encodeCursor(cursor: ContactListCursor) {
-	return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+function serializeContactListRow(row: ContactListRow) {
+	const owner =
+		row.ownerType === "user" && row.ownerUserId && row.ownerUserName && row.ownerUserBanned !== true
+			? {
+					type: "user" as const,
+					userId: row.ownerUserId,
+					name: row.ownerUserName,
+					username: row.ownerUsername,
+					image: row.ownerUserImage,
+				}
+			: row.ownerType === "organization" && row.ownerOrgId && row.ownerOrgName && row.ownerOrgSlug
+				? {
+						type: "organization" as const,
+						organizationId: row.ownerOrgId,
+						name: row.ownerOrgName,
+						slug: row.ownerOrgSlug,
+						logo: row.ownerOrgLogo,
+					}
+				: null;
+	const ownerHandle = owner?.type === "user" ? owner.username : owner?.slug;
+	const available = row.banned !== true && !!row.username && !!owner && !!ownerHandle;
+	return {
+		id: row.id,
+		contactId: row.id,
+		contactAgentUserId: row.contactAgentUserId,
+		tags: parseContactTags(row.tags),
+		available,
+		peer: available
+			? {
+					userId: row.contactAgentUserId,
+					name: row.name,
+					username: row.username,
+					image: row.image,
+					handle: formatAgentHandle(ownerHandle, row.username),
+					owner,
+				}
+			: null,
+		createdAt: row.createdAt.toISOString(),
+		outboundPolicy: parseContactPolicy(row.policy),
+	};
 }
 
-function decodeCursor(cursor: string | undefined): ContactListCursor | null {
-	if (!cursor) return null;
-	try {
-		const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Partial<ContactListCursor>;
-		if (
-			typeof parsed.createdAt !== "string" ||
-			Number.isNaN(Date.parse(parsed.createdAt)) ||
-			typeof parsed.id !== "string"
-		) {
-			throw new Error("invalid cursor");
-		}
-		return { createdAt: parsed.createdAt, id: parsed.id };
-	} catch {
-		throw new InvalidContactCursorError();
+export type ListContactsInput = {
+	agentUserIds: string[];
+	q?: string;
+	tag?: string;
+	page: number;
+	pageSize: number;
+};
+
+/** Page-based contact listing for the consolidated contacts resource. */
+export async function listContacts(input: ListContactsInput) {
+	if (input.agentUserIds.length === 0) {
+		return { data: [], pagination: { page: input.page, pageSize: input.pageSize, total: 0, totalPages: 0 } };
 	}
-}
-
-export class InvalidContactCursorError extends Error {
-	constructor() {
-		super("Invalid contacts cursor");
-		this.name = "InvalidContactCursorError";
-	}
-}
-
-/** Relational, source-agent-scoped contact listing. Never uses the external directory index. */
-export async function listAgentContacts(input: ListAgentContactsInput) {
-	const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
-	const cursor = decodeCursor(input.cursor);
 	const query = input.q?.trim();
 	const ownerHandle = sql<string | null>`case
 		when ${schema.agentOwnership.ownerType} = 'user' then ${ownerUser.username}
@@ -131,17 +144,9 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 		else null
 	end`;
 	const fullyQualifiedHandle = sql<string | null>`concat(${ownerHandle}, '/', ${schema.user.username})`;
+	const sourceIds = inArray(schema.agentContact.agentUserId, input.agentUserIds);
 	const where = and(
-		eq(schema.agentContact.agentUserId, input.agentUserId),
-		cursor
-			? or(
-					lt(schema.agentContact.createdAt, new Date(cursor.createdAt)),
-					and(
-						eq(schema.agentContact.createdAt, new Date(cursor.createdAt)),
-						lt(schema.agentContact.id, cursor.id),
-					),
-				)
-			: undefined,
+		sourceIds,
 		query
 			? and(
 					sql`coalesce(${schema.user.banned}, false) = false`,
@@ -154,15 +159,13 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 					),
 				)
 			: undefined,
-		// Normalized here so every caller (REST route, CLI, Agent Auth capability
-		// execution) matches the stored normalized form identically.
 		input.tag
 			? sql`coalesce(${schema.agentContact.tags}, '[]')::jsonb @> ${JSON.stringify([normalizeContactTag(input.tag)])}::jsonb`
 			: undefined,
 	);
-
 	const rows = (await db
 		.select({
+			total: sql<number>`count(*) over()`,
 			id: schema.agentContact.id,
 			contactAgentUserId: schema.agentContact.contactUserId,
 			createdAt: schema.agentContact.createdAt,
@@ -188,7 +191,7 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 			reciprocalContact,
 			and(
 				eq(reciprocalContact.agentUserId, schema.agentContact.contactUserId),
-				eq(reciprocalContact.contactUserId, input.agentUserId),
+				eq(reciprocalContact.contactUserId, schema.agentContact.agentUserId),
 			),
 		)
 		.innerJoin(
@@ -197,11 +200,11 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 				eq(schema.contactRelationship.status, "active"),
 				or(
 					and(
-						eq(schema.contactRelationship.userAId, input.agentUserId),
+						inArray(schema.contactRelationship.userAId, input.agentUserIds),
 						eq(schema.contactRelationship.userBId, schema.agentContact.contactUserId),
 					),
 					and(
-						eq(schema.contactRelationship.userBId, input.agentUserId),
+						inArray(schema.contactRelationship.userBId, input.agentUserIds),
 						eq(schema.contactRelationship.userAId, schema.agentContact.contactUserId),
 					),
 				),
@@ -222,62 +225,31 @@ export async function listAgentContacts(input: ListAgentContactsInput) {
 		)
 		.where(where)
 		.orderBy(desc(schema.agentContact.createdAt), desc(schema.agentContact.id))
-		.limit(limit + 1)) as ContactListRow[];
-
-	const hasMore = rows.length > limit;
-	const page = rows.slice(0, limit);
-	const last = page.at(-1);
+		.limit(input.pageSize)
+		.offset((input.page - 1) * input.pageSize)) as Array<ContactListRow & { total: number }>;
+	const total = Number(rows[0]?.total ?? 0);
 	return {
-		data: page.map((row) => {
-			const owner =
-				row.ownerType === "user" && row.ownerUserId && row.ownerUserName && row.ownerUserBanned !== true
-					? {
-							type: "user" as const,
-							userId: row.ownerUserId,
-							name: row.ownerUserName,
-							username: row.ownerUsername,
-							image: row.ownerUserImage,
-						}
-					: row.ownerType === "organization" && row.ownerOrgId && row.ownerOrgName && row.ownerOrgSlug
-						? {
-								type: "organization" as const,
-								organizationId: row.ownerOrgId,
-								name: row.ownerOrgName,
-								slug: row.ownerOrgSlug,
-								logo: row.ownerOrgLogo,
-							}
-						: null;
-			const ownerHandle = owner?.type === "user" ? owner.username : owner?.slug;
-			const available = row.banned !== true && !!row.username && !!owner && !!ownerHandle;
-			return {
-				contactId: row.id,
-				contactAgentUserId: row.contactAgentUserId,
-				tags: parseContactTags(row.tags),
-				available,
-				peer: available
-					? {
-							userId: row.contactAgentUserId,
-							name: row.name,
-							username: row.username,
-							image: row.image,
-							handle: formatAgentHandle(ownerHandle, row.username),
-							owner,
-						}
-					: null,
-				createdAt: row.createdAt.toISOString(),
-				outboundPolicy: parseContactPolicy(row.policy),
-			};
-		}),
-		page: {
-			cursor: hasMore && last ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id }) : null,
-			hasMore,
+		data: rows.map(serializeContactListRow),
+		pagination: {
+			page: input.page,
+			pageSize: input.pageSize,
+			total,
+			totalPages: Math.ceil(total / input.pageSize),
 		},
 	};
 }
 
+export async function getAgentContactById(id: string) {
+	const [edge] = await db
+		.select({ agentUserId: schema.agentContact.agentUserId, contactUserId: schema.agentContact.contactUserId })
+		.from(schema.agentContact)
+		.where(eq(schema.agentContact.id, id))
+		.limit(1);
+	return edge ?? null;
+}
+
 export type UpdateAgentContactTagsInput = {
-	agentUserId: string;
-	contactAgentUserId: string;
+	contactId: string;
 	tags: string[];
 };
 
@@ -285,20 +257,16 @@ export async function updateAgentContactTags(input: UpdateAgentContactTagsInput)
 	const [updated] = await db
 		.update(schema.agentContact)
 		.set({ tags: JSON.stringify(input.tags) })
-		.where(
-			and(
-				eq(schema.agentContact.agentUserId, input.agentUserId),
-				eq(schema.agentContact.contactUserId, input.contactAgentUserId),
-			),
-		)
+		.where(eq(schema.agentContact.id, input.contactId))
 		.returning({ tags: schema.agentContact.tags });
 	if (!updated) return null;
 	return { tags: parseContactTags(updated.tags) };
 }
 
 export type RemoveAgentContactInput = {
-	agentUserId: string;
-	contactAgentUserId: string;
+	agentUserId?: string;
+	contactAgentUserId?: string;
+	contactId?: string;
 	removedByUserId: string;
 };
 
@@ -694,6 +662,19 @@ async function recoverFailedContactRemoval(input: {
  * retires grants, pending requests, and chat policy for external chats between the pair.
  */
 export async function removeAgentContact(input: RemoveAgentContactInput) {
+	if (input.contactId) {
+		const edge = await getAgentContactById(input.contactId);
+		if (!edge) return { removed: false, revokedGrantCount: 0 };
+		return removeAgentContact({
+			...input,
+			agentUserId: edge.agentUserId,
+			contactAgentUserId: edge.contactUserId,
+			contactId: undefined,
+		});
+	}
+	if (!input.agentUserId || !input.contactAgentUserId) {
+		return { removed: false, revokedGrantCount: 0 };
+	}
 	if (input.agentUserId === input.contactAgentUserId) {
 		return { removed: false, revokedGrantCount: 0 };
 	}

@@ -5,7 +5,7 @@ import type {
 	Contact,
 	ContactRequest,
 	ContactRequestAgent,
-	DirectoryAgentResult,
+	DirectoryAgent,
 	OrganizationMember,
 	OrganizationTeam,
 	OwnerScopeAgent,
@@ -100,24 +100,24 @@ export function projectAgent(agent: Agent) {
 	};
 }
 
-export function projectSearchAgent(agent: DirectoryAgentResult) {
-	const ownerHandle = agent.owner.handle;
+export function projectSearchAgent(agent: DirectoryAgent) {
+	const ownerHandle = agent.handle.split("/")[0] ?? null;
 	return {
 		userId: agent.userId,
 		name: agent.name,
 		handle: agent.handle,
 		username: agent.username,
 		ownerHandle,
-		visibility: agent.visibility,
-		relationshipState: agent.relationshipState,
+		visibility: agent.isPublic ? "public" : "shared",
 		description: agent.description ?? null,
-		imageUrl: agent.image ?? null,
+		imageUrl: null,
 		profilePath: profilePath(ownerHandle, agent.username),
 	};
 }
 
 export function projectContact(contact: Contact) {
 	return {
+		id: contact.id,
 		contactAgentUserId: contact.contactAgentUserId,
 		tags: contact.tags,
 		available: contact.available,
@@ -399,7 +399,10 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 	if (message.includes("Participants must share an owner scope or be active contacts")) {
 		return { message, code: "non_contact" };
 	}
-	if (message.includes("listing is not visible to the recipient") || message.includes("listing is no longer visible")) {
+	if (
+		message.includes("listing is not visible to the recipient") ||
+		message.includes("listing is no longer visible")
+	) {
 		return { message, code: "source_agent_not_visible" };
 	}
 	if (message.includes("Contact request not found")) return { message, code: "request_not_found" };

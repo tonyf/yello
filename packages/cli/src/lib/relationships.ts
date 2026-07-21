@@ -2,7 +2,8 @@ import type {
 	Contact,
 	ContactRequest,
 	ContactRequestDirection,
-	DirectoryAgentResult,
+	DirectoryAgent,
+	DirectoryPrincipal,
 	OwnerScopeAgent,
 } from "@yellobook/core";
 import type { AuthenticatedRuntime } from "./runtime";
@@ -91,7 +92,7 @@ function requestMatches(request: ContactRequest, query: string) {
 	);
 }
 
-function directoryAgentMatches(agent: DirectoryAgentResult, query: string) {
+function directoryAgentMatches(agent: DirectoryAgent, query: string) {
 	return agent.userId === query || agent.handle.toLowerCase() === normalized(query);
 }
 
@@ -173,19 +174,14 @@ export async function resolveRequestScope(runtime: AuthenticatedRuntime, request
 
 export async function listAllContacts(runtime: AuthenticatedRuntime, actingAgent: ActingAgent): Promise<Contact[]> {
 	const contacts: Contact[] = [];
-	let cursor: string | undefined;
-	const seen = new Set<string>();
-	for (;;) {
+	for (let pageNumber = 1; ; pageNumber += 1) {
 		const page = await runtime.api.listContacts({
 			agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-			cursor,
-			limit: 100,
+			page: pageNumber,
+			pageSize: 100,
 		});
 		contacts.push(...page.data);
-		if (!page.page.hasMore || !page.page.cursor) return contacts;
-		if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-		seen.add(page.page.cursor);
-		cursor = page.page.cursor;
+		if (pageNumber >= page.pagination.totalPages) return contacts;
 	}
 }
 
@@ -255,24 +251,15 @@ export async function resolveDirectoryTarget(
 	runtime: AuthenticatedRuntime,
 	actingAgent: ActingAgent,
 	target: string,
-): Promise<DirectoryAgentResult> {
+): Promise<DirectoryAgent> {
 	const scan = async (query?: string) => {
-		let cursor: string | undefined;
-		const seen = new Set<string>();
-		for (;;) {
-			const page = await runtime.api.searchDirectoryAgents({
-				sourceAgentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-				q: query,
-				cursor,
-				limit: 100,
-			});
-			const matches = page.data.filter((agent) => directoryAgentMatches(agent, target));
+		for (let pageNumber = 1; ; pageNumber += 1) {
+			const page = await runtime.api.searchDirectory({ q: query, page: pageNumber, pageSize: 100 });
+			const agents = (page.data as DirectoryPrincipal[]).flatMap((principal) => principal.agents);
+			const matches = agents.filter((agent) => directoryAgentMatches(agent, target));
 			if (matches.length === 1 && matches[0]) return matches[0];
 			if (matches.length > 1) throw new Error(`More than one directory agent matches "${target}".`);
-			if (!page.page.hasMore || !page.page.cursor) return null;
-			if (seen.has(page.page.cursor)) throw new Error("Directory pagination returned a repeated cursor");
-			seen.add(page.page.cursor);
-			cursor = page.page.cursor;
+			if (pageNumber >= page.pagination.totalPages) return null;
 		}
 	};
 
@@ -307,21 +294,7 @@ export function dedupeContactRequests(requests: ContactRequest[]): ContactReques
 	return [...deduped.values()];
 }
 
-export function assertRequestableDirectoryTarget(agent: DirectoryAgentResult) {
-	if (agent.relationshipState === "contact") {
-		throw new WorkflowError("already_contact", `${agent.handle} is already an accepted contact.`);
-	}
-	if (
-		agent.relationshipState === "incoming_pending" ||
-		agent.relationshipState === "outgoing_pending" ||
-		agent.relationshipState === "outgoing_approval"
-	) {
-		throw new WorkflowError(
-			"pending_contact_request",
-			`A contact request with ${agent.handle} is already ${agent.relationshipState.replaceAll("_", " ")}.`,
-		);
-	}
-}
+export function assertRequestableDirectoryTarget(_agent: DirectoryAgent) {}
 
 export async function resolveChatPeer(
 	runtime: AuthenticatedRuntime,

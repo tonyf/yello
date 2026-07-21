@@ -53,7 +53,7 @@ app.route("/agents", agents);
 app.route("/users", users);
 app.route("/profiles", profiles);
 app.route("/contact-requests", contactRequests);
-app.route("/agents", contacts);
+app.route("/contacts", contacts);
 app.route("/chats", chats);
 app.route("/presence", presenceAuthenticatedRoutes);
 app.route("/", permissions);

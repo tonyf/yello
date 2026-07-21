@@ -61,6 +61,7 @@ function runtime(mode: "human" | "agent", methods: Record<string, unknown> = {})
 
 function contact(userId = "peer-1", handle = "peer/scout"): Contact {
 	return {
+		id: `contact-${userId}`,
 		contactId: `contact-${userId}`,
 		contactAgentUserId: userId,
 		available: true,
@@ -135,31 +136,34 @@ describe("acting-agent resolution", () => {
 	});
 
 	test("falls back to an unfiltered directory scan for an exact user ID", async () => {
-		const calls: Array<{ q?: string; cursor?: string }> = [];
+		const calls: Array<{ q?: string; page?: number; pageSize?: number }> = [];
 		const targetId = "8ecbb97d-a338-4e05-a6e6-c54bc91151e0";
 		const target = {
 			userId: targetId,
 			name: "Scout",
 			username: "scout",
 			handle: "peer/scout",
-			image: null,
-			owner: {
-				...owner,
-				userId: "peer-owner",
-				username: "peer",
-				handle: "peer",
-				name: "Peer Owner",
-			},
 			description: null,
-			visibility: "public" as const,
-			relationshipState: "none" as const,
+			isPublic: true,
 		};
 		const agentRuntime = runtime("agent", {
-			searchDirectoryAgents: async (options: { q?: string; cursor?: string }) => {
+			searchDirectory: async (options: { q?: string; page?: number; pageSize?: number }) => {
 				calls.push(options);
 				return options.q
-					? { data: [], page: { cursor: null, hasMore: false } }
-					: { data: [target], page: { cursor: null, hasMore: false } };
+					? { data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }
+					: {
+							data: [
+								{
+									type: "user",
+									id: "peer-owner",
+									name: "Peer Owner",
+									handle: "peer",
+									image: null,
+									agents: [target],
+								},
+							],
+							pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+						};
 			},
 		});
 		const actor = await resolveActingAgent(agentRuntime);
@@ -201,58 +205,54 @@ describe("acting-agent resolution", () => {
 });
 
 describe("relationship resolution", () => {
-	test("scopes external directory resolution to the acting agent and blocks pending requests", async () => {
-		let sourceAgentUserId: string | undefined;
+	test("resolves a visible directory agent without relationship state", async () => {
 		const humanRuntime = runtime("human", {
 			listOwnerScopeAgents: async () => [ownedAgent("a", "alpha")],
-			searchDirectoryAgents: async (options: { sourceAgentUserId?: string }) => {
-				sourceAgentUserId = options.sourceAgentUserId;
+			searchDirectory: async () => {
 				return {
 					data: [
 						{
-							userId: "peer-1",
-							name: "Scout",
-							username: "scout",
-							handle: "peer/scout",
+							type: "user",
+							id: "peer-owner",
+							name: "Peer Owner",
+							handle: "peer",
 							image: null,
-							owner: {
-								...owner,
-								userId: "peer-owner",
-								username: "peer",
-								handle: "peer",
-								name: "Peer Owner",
-							},
-							description: null,
-							visibility: "public" as const,
-							relationshipState: "outgoing_pending" as const,
+							agents: [
+								{
+									userId: "peer-1",
+									name: "Scout",
+									username: "scout",
+									handle: "peer/scout",
+									description: null,
+									isPublic: true,
+								},
+							],
 						},
 					],
-					page: { cursor: null, hasMore: false },
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
 				};
 			},
 		});
 		const actor = await resolveActingAgent(humanRuntime);
 		const target = await resolveDirectoryTarget(humanRuntime, actor, "peer/scout");
-		expect(sourceAgentUserId).toBe("a");
-		expect(() => assertRequestableDirectoryTarget(target)).toThrow(WorkflowError);
-		try {
-			assertRequestableDirectoryTarget(target);
-		} catch (error) {
-			expect(error).toMatchObject({ code: "pending_contact_request" });
-		}
+		expect(target).toMatchObject({ userId: "peer-1", handle: "peer/scout", isPublic: true });
+		expect(() => assertRequestableDirectoryTarget(target)).not.toThrow();
 	});
 
 	test("resolves accepted contacts and reports pending/non-contact states distinctly", async () => {
 		const actor = await resolveActingAgent(runtime("agent"));
 		const acceptedRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [contact()], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({
+				data: [contact()],
+				pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+			}),
 		});
 		expect(await resolveContact(acceptedRuntime, actor, "peer/scout")).toMatchObject({
 			contactAgentUserId: "peer-1",
 		});
 
 		const pendingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
 			listContactRequestPage: async ({ direction }: { direction: string }) =>
 				direction === "outgoing" ? { ...emptyRequestPage(), data: [pendingRequest()] } : emptyRequestPage(),
 		});
@@ -261,7 +261,7 @@ describe("relationship resolution", () => {
 		});
 
 		const missingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
 			listContactRequestPage: async () => emptyRequestPage(),
 		});
 		await expect(resolveContact(missingRuntime, actor, "peer/scout")).rejects.toMatchObject({ code: "non_contact" });
@@ -271,7 +271,10 @@ describe("relationship resolution", () => {
 		const actor = await resolveActingAgent(runtime("agent"));
 		let inventoryCalls = 0;
 		const acceptedRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [contact()], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({
+				data: [contact()],
+				pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+			}),
 			listOwnerScopeAgents: async () => {
 				inventoryCalls += 1;
 				return [];
@@ -284,7 +287,7 @@ describe("relationship resolution", () => {
 		expect(inventoryCalls).toBe(0);
 
 		const siblingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
 			listOwnerScopeAgents: async () => [ownedAgent("sibling-1", "sibling")],
 		});
 		expect(await resolveChatPeer(siblingRuntime, actor, "owner/sibling")).toMatchObject({
@@ -293,10 +296,10 @@ describe("relationship resolution", () => {
 		});
 
 		const missingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
 			listOwnerScopeAgents: async () => [],
 			listContactRequestPage: async () => emptyRequestPage(),
-			searchDirectoryAgents: async () => {
+			searchDirectory: async () => {
 				throw new Error("directory must not be consulted for chat creation");
 			},
 		});

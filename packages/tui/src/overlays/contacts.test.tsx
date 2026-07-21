@@ -31,6 +31,7 @@ const source: OwnerScopeAgent = {
 
 function contact(userId: string, name: string): Contact {
 	return {
+		id: `contact-${userId}`,
 		contactId: `contact-${userId}`,
 		contactAgentUserId: userId,
 		tags: [],
@@ -101,7 +102,10 @@ describe("ContactsOverlay", () => {
 		const api = {
 			async listContacts(options: ListContactsOptions) {
 				calls.push(options);
-				return { data: [contact("agent-2", "Planner")], page: { cursor: "next", hasMore: true } };
+				return {
+					data: [contact("agent-2", "Planner")],
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+				};
 			},
 			async removeContact() {
 				removes++;
@@ -132,7 +136,7 @@ describe("ContactsOverlay", () => {
 		expect(starts).toBe(0);
 		expect(removes).toBe(0);
 		expect(calls.at(-1)?.q).toBe("nxyl");
-		expect(calls.some((call) => call.cursor === "next")).toBe(false);
+		expect(calls.some((call) => call.page && call.page > 1)).toBe(false);
 		expect(result.captureCharFrame()).not.toContain("Remove Planner?");
 	});
 
@@ -142,9 +146,15 @@ describe("ContactsOverlay", () => {
 		const api = {
 			async listContacts(options: ListContactsOptions) {
 				calls.push(options);
-				return options.cursor === "page-2"
-					? { data: [contact("agent-target", "Target")], page: { cursor: null, hasMore: false } }
-					: { data: [contact("agent-other", "Other")], page: { cursor: "page-2", hasMore: true } };
+				return options.page === 2
+					? {
+							data: [contact("agent-target", "Target")],
+							pagination: { page: 2, pageSize: 100, total: 2, totalPages: 2 },
+						}
+					: {
+							data: [contact("agent-other", "Other")],
+							pagination: { page: 1, pageSize: 100, total: 2, totalPages: 2 },
+						};
 			},
 		};
 		const result = await testRender(
@@ -165,7 +175,7 @@ describe("ContactsOverlay", () => {
 		await act(async () => Bun.sleep(275));
 		await act(result.renderOnce);
 
-		expect(calls.map((call) => call.cursor)).toEqual([undefined, "page-2"]);
+		expect(calls.map((call) => call.page)).toEqual([1, 2]);
 		expect(result.captureCharFrame()).toContain("Target");
 		await act(async () => result.mockInput.pressKeys(["TAB"]));
 		await act(async () => result.mockInput.typeText("n"));
@@ -181,7 +191,10 @@ describe("ContactsOverlay", () => {
 		const api = {
 			async listContacts(options: ListContactsOptions) {
 				calls.push(options);
-				return { data: [contact("agent-2", "Planner")], page: { cursor: "next", hasMore: true } };
+				return {
+					data: [contact("agent-2", "Planner")],
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+				};
 			},
 			async removeContact() {
 				removes++;
@@ -212,7 +225,7 @@ describe("ContactsOverlay", () => {
 
 		expect(removes).toBe(0);
 		expect(starts).toBe(0);
-		expect(calls.some((call) => call.cursor === "next")).toBe(false);
+		expect(calls.some((call) => call.page && call.page > 1)).toBe(false);
 		expect(result.captureCharFrame()).not.toContain("Remove Planner?");
 
 		await act(async () => result.mockInput.pressKeys(["ESCAPE"]));

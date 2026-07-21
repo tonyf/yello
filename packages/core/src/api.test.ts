@@ -17,9 +17,6 @@ import type {
 	ContactWire,
 	ContactRequest as ContractContactRequest,
 	CreateChatRequest as ContractCreateChatRequest,
-	CursorPage,
-	DirectoryAgentResult,
-	DirectoryAgentsWireResponse,
 	OwnerScopeAgent,
 	PaginatedResponse,
 } from "./contracts";
@@ -154,7 +151,7 @@ const directoryAgentFixture = {
 	description: null,
 	image: null,
 	owner: {
-		type: "user",
+		type: "user" as const,
 		userId: "human-2",
 		name: "Other",
 		username: "other",
@@ -163,15 +160,33 @@ const directoryAgentFixture = {
 	},
 	visibility: "public",
 	relationshipState: "outgoing_pending",
-} satisfies DirectoryAgentResult;
+};
 
 const directoryFixture = {
-	data: [directoryAgentFixture],
-	cursor: "opaque-directory-cursor",
-	hasMore: true,
-} satisfies DirectoryAgentsWireResponse;
+	data: [
+		{
+			type: "user" as const,
+			id: "human-2",
+			name: "Other",
+			handle: "other",
+			image: null,
+			agents: [
+				{
+					userId: "agent-2",
+					name: "Agent Two",
+					username: "two",
+					handle: "other/two",
+					description: null,
+					isPublic: true,
+				},
+			],
+		},
+	],
+	pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
+};
 
 const availableContactFixture = {
+	id: "contact-1",
 	contactId: "contact-1",
 	contactAgentUserId: "agent-2",
 	available: true,
@@ -182,6 +197,7 @@ const availableContactFixture = {
 } satisfies Contact;
 
 const unavailableContactFixture = {
+	id: "contact-removed",
 	contactId: "contact-removed",
 	contactAgentUserId: "agent-removed",
 	available: false,
@@ -193,8 +209,9 @@ const unavailableContactFixture = {
 
 const contactsFixture = {
 	data: [availableContactFixture, unavailableContactFixture],
-	page: { cursor: "opaque-contact-cursor", hasMore: true },
-} satisfies CursorPage<Contact>;
+	pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
+	scope: { type: "agent", agentUserId: "agent-1" },
+} satisfies PaginatedResponse<Contact> & { scope: unknown };
 
 const contactsWireFixture = {
 	data: [
@@ -213,8 +230,9 @@ const contactsWireFixture = {
 		},
 		unavailableContactFixture,
 	],
-	page: contactsFixture.page,
-} satisfies CursorPage<ContactWire>;
+	pagination: contactsFixture.pagination,
+	scope: contactsFixture.scope,
+} satisfies PaginatedResponse<ContactWire> & { scope: unknown };
 
 const requestFixture = {
 	data: [
@@ -395,101 +413,30 @@ describe("agent contacts", () => {
 		const client = createSharedApiClient({
 			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
 				calls.push({ path, options });
-				return (path.includes("/contacts/") ? { tags: ["travel"] } : contactsWireFixture) as T;
+				return (
+					path.includes("/contacts/")
+						? { id: "contact-1", contactId: "contact-1", tags: ["travel"] }
+						: contactsWireFixture
+				) as T;
 			},
 		});
 
 		await client.listContacts({ agentUserId: "agent-1", tag: " travel " });
 		await client.updateContactTags({
-			agentUserId: "agent-1",
-			contactAgentUserId: "agent-2",
+			contactId: "contact-1",
 			tags: ["travel"],
 		});
 
 		expect(calls).toEqual([
 			{
-				path: "/api/agents/agent-1/contacts?tag=travel",
+				path: "/api/contacts?agentUserId=agent-1&tag=travel",
 				options: { capability: "contacts:list" },
 			},
 			{
-				path: "/api/agents/agent-1/contacts/agent-2",
+				path: "/api/contacts/contact-1",
 				options: { method: "PATCH", body: JSON.stringify({ tags: ["travel"] }), capability: "contacts:list" },
 			},
 		]);
-	});
-
-	test("walks the canonical contacts endpoint and omits unavailable peers", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "human-token";
-		const contact = {
-			contactId: "contact-1",
-			contactAgentUserId: "external-agent",
-			available: true,
-			peer: { name: "External Agent", image: null },
-			tags: [],
-			outboundPolicy: { version: 2 as const, rules: {} },
-			createdAt: "2026-07-15T00:00:00.000Z",
-		};
-		const captured = stubFetch((url) =>
-			new URL(url).searchParams.has("cursor")
-				? jsonResponse({
-						data: [{ ...contact, contactId: "removed", available: false, peer: null }],
-						page: { cursor: null, hasMore: false },
-					})
-				: jsonResponse({ data: [contact], page: { cursor: "next-page", hasMore: true } }),
-		);
-
-		await expect(createApiClient("http://server.test").listAgentContacts("source/with slash")).resolves.toEqual([
-			{
-				contactId: "contact-1",
-				contactUserId: "external-agent",
-				contactName: "External Agent",
-				contactImage: null,
-				policy: { version: 2, rules: {} },
-				addedAt: "2026-07-15T00:00:00.000Z",
-			},
-		]);
-		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100",
-			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100&cursor=next-page",
-		]);
-	});
-
-	test("requests only the contact-list capability for an agent runtime", async () => {
-		const dir = useTempConfigDir();
-		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
-		const agentPrivateJwk = await exportJWK(privateKey);
-		const agentPublicJwk = await exportJWK(publicKey);
-		const agentsDir = join(dir, "agent-auth", "agents");
-		mkdirSync(agentsDir, { recursive: true });
-		writeFileSync(
-			join(agentsDir, "agent-1.json"),
-			JSON.stringify({
-				version: 1,
-				baseUrl: "http://server.test",
-				issuer: "http://server.test",
-				authAgentId: "agent-1",
-				authHostId: "host-1",
-				name: "Test Agent",
-				agentPrivateJwk,
-				agentPublicJwk,
-				agentKid: "kid-agent-1",
-				hostKid: "kid-host-1",
-				grantedCapabilities: ["contacts:list"],
-				createdAt: new Date().toISOString(),
-				updatedAt: new Date().toISOString(),
-			}),
-		);
-		const captured = stubFetch(() => jsonResponse({ data: [], page: { cursor: null, hasMore: false } }));
-
-		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
-
-		const header = authHeader(capturedRequest(captured, 0));
-		if (!header) throw new Error("Expected Authorization header");
-		const payloadPart = header.slice("Bearer ".length).split(".")[1];
-		if (!payloadPart) throw new Error("Expected a signed agent JWT");
-		const payload = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
-		expect(payload.capabilities).toEqual(["contacts:list"]);
 	});
 });
 
@@ -581,8 +528,8 @@ describe("discovery and contact client contract", () => {
 		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:list"].properties).toEqual({
 			q: { type: "string" },
 			tag: { type: "string" },
-			cursor: { type: "string" },
-			limit: { type: "number" },
+			page: { type: "number" },
+			pageSize: { type: "number" },
 		});
 		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:request"].oneOf).toEqual([
 			{ required: ["targetAgentUserId"] },
@@ -592,7 +539,7 @@ describe("discovery and contact client contract", () => {
 			required: ["version"],
 			properties: { version: { type: "integer", const: 2 } },
 		});
-		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:remove"].required).toEqual(["contactAgentUserId"]);
+		expect(YELLO_AGENT_CAPABILITY_INPUTS["contacts:remove"].required).toEqual(["contactId"]);
 		expect(YELLO_AGENT_CAPABILITY_INPUTS["chats:create"].oneOf).toEqual([
 			{ required: ["peerAgentUserId"] },
 			{ required: ["peerAgentHandle"] },
@@ -605,7 +552,7 @@ describe("discovery and contact client contract", () => {
 			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
 				calls.push({ path, capability: options.capability, body: options.body });
 				if (path.startsWith("/api/agents?pageSize")) return ownerScopeFixture as T;
-				if (path.startsWith("/api/directory/agents")) return directoryFixture as T;
+				if (path.startsWith("/api/directory")) return directoryFixture as T;
 				if (path.includes("/contacts/") && options.method === "DELETE") {
 					return { removed: true, revokedGrantCount: 0 } as T;
 				}
@@ -616,9 +563,9 @@ describe("discovery and contact client contract", () => {
 			},
 		});
 		await client.listOwnerScopeAgents();
-		await client.searchDirectoryAgents();
+		await client.searchDirectory();
 		await client.listContacts({ agentUserId: "agent-1" });
-		await client.removeContact({ agentUserId: "agent-1", contactAgentUserId: "agent-2" });
+		await client.removeContact({ contactId: "contact-1" });
 		await client.listContactRequestPage({ direction: "incoming" });
 		await client.createContactRequest({ targetAgentUserId: "agent-2" });
 		await client.acceptContactRequest("request-1");
@@ -641,12 +588,12 @@ describe("discovery and contact client contract", () => {
 			"contacts:request",
 			"chats:create",
 		]);
-		expect(calls[1]?.path).toBe("/api/directory/agents");
+		expect(calls[1]?.path).toBe("/api/directory");
 		expect(JSON.parse(calls[5]?.body ?? "null")).toEqual({ targetAgentUserId: "agent-2" });
 		expect(JSON.parse(calls[11]?.body ?? "null")).toEqual({ peerAgentUserId: "agent-2" });
 	});
 
-	test("uses the authenticated self alias when contact removal has no local agent id", async () => {
+	test("uses the edge id for contact removal", async () => {
 		const calls: string[] = [];
 		const client = createSharedApiClient({
 			request: async <T>(path: string) => {
@@ -655,11 +602,11 @@ describe("discovery and contact client contract", () => {
 			},
 		});
 
-		await expect(client.removeContact({ contactAgentUserId: "agent-2" })).resolves.toEqual({
+		await expect(client.removeContact({ contactId: "contact-1" })).resolves.toEqual({
 			removed: true,
 			revokedGrantCount: 0,
 		});
-		expect(calls).toEqual(["/api/agents/me/contacts/agent-2"]);
+		expect(calls).toEqual(["/api/contacts/contact-1"]);
 	});
 
 	test("preserves deleteContactRequest as a compatibility alias for withdrawal", async () => {
@@ -680,27 +627,17 @@ describe("discovery and contact client contract", () => {
 		]);
 	});
 
-	for (const [option, value] of [
-		["excludeUserIds", ["agent-2"]],
-		["page", 2],
-		["pageSize", 20],
-	] as const) {
-		test(`rejects the retired directory option ${option}`, async () => {
-			let requested = false;
-			const client = createSharedApiClient({
-				request: async <T>() => {
-					requested = true;
-					return directoryFixture as T;
-				},
-			});
-			const options = { [option]: value } as unknown as Parameters<typeof client.searchDirectoryAgents>[0];
-
-			await expect(client.searchDirectoryAgents(options)).rejects.toThrow(
-				`Unsupported directory search option: ${option}`,
-			);
-			expect(requested).toBe(false);
+	test("serializes page-based directory options", async () => {
+		const calls: string[] = [];
+		const client = createSharedApiClient({
+			request: async <T>(path: string) => {
+				calls.push(path);
+				return directoryFixture as T;
+			},
 		});
-	}
+		await client.searchDirectory({ q: "  acme  ", page: 2, pageSize: 5 });
+		expect(calls).toEqual(["/api/directory?q=acme&page=2&pageSize=5"]);
+	});
 
 	test("serializes every discovery, contact, request, and chat method", async () => {
 		useTempConfigDir();
@@ -708,8 +645,8 @@ describe("discovery and contact client contract", () => {
 		const captured = stubFetch((url, init) => {
 			const pathname = new URL(url).pathname;
 			if (pathname === "/api/agents") return jsonResponse(ownerScopeFixture);
-			if (pathname === "/api/directory/agents") return jsonResponse(directoryFixture);
-			if (pathname === "/api/agents/agent-1/contacts" && init.method !== "DELETE") {
+			if (pathname === "/api/directory") return jsonResponse(directoryFixture);
+			if (pathname === "/api/contacts" && init.method !== "DELETE") {
 				return jsonResponse(contactsWireFixture);
 			}
 			if (pathname === "/api/contact-requests" && init.method !== "POST") return jsonResponse(requestFixture);
@@ -742,20 +679,16 @@ describe("discovery and contact client contract", () => {
 
 		await expect(client.listOwnerScopeAgents()).resolves.toEqual(ownerScopeFixture.data);
 		await expect(
-			client.searchDirectoryAgents({
-				sourceAgentUserId: "agent-1",
+			client.searchDirectory({
 				q: "  agent two  ",
-				cursor: "opaque-directory-cursor",
-				limit: 5,
+				page: 2,
+				pageSize: 5,
 			}),
-		).resolves.toEqual({
-			data: directoryFixture.data,
-			page: { cursor: directoryFixture.cursor, hasMore: true },
-		});
+		).resolves.toEqual(directoryFixture);
 		await expect(
-			client.listContacts({ agentUserId: "agent-1", q: "  other  ", cursor: "opaque-contact-cursor", limit: 10 }),
+			client.listContacts({ agentUserId: "agent-1", q: "  other  ", page: 2, pageSize: 10 }),
 		).resolves.toEqual(contactsFixture);
-		await expect(client.removeContact({ agentUserId: "agent-1", contactAgentUserId: "agent/2" })).resolves.toEqual({
+		await expect(client.removeContact({ contactId: "agent/2" })).resolves.toEqual({
 			removed: true,
 			revokedGrantCount: 2,
 		});
@@ -776,9 +709,9 @@ describe("discovery and contact client contract", () => {
 
 		expect(captured.map(({ url, init }) => `${init.method ?? "GET"} ${url}`)).toEqual([
 			"GET http://server.test/api/agents?pageSize=100&page=1",
-			"GET http://server.test/api/directory/agents?sourceAgentUserId=agent-1&q=agent+two&cursor=opaque-directory-cursor&limit=5",
-			"GET http://server.test/api/agents/agent-1/contacts?q=other&cursor=opaque-contact-cursor&limit=10",
-			"DELETE http://server.test/api/agents/agent-1/contacts/agent%2F2",
+			"GET http://server.test/api/directory?q=agent+two&page=2&pageSize=5",
+			"GET http://server.test/api/contacts?agentUserId=agent-1&q=other&page=2&pageSize=10",
+			"DELETE http://server.test/api/contacts/agent%2F2",
 			"GET http://server.test/api/contact-requests?direction=outgoing&agentUserId=agent-1&page=2&pageSize=10",
 			"POST http://server.test/api/contact-requests",
 			"POST http://server.test/api/contact-requests/request%2F1/accept",
@@ -810,7 +743,7 @@ describe("discovery and contact client contract", () => {
 		await createApiClient("http://server.test").listContacts();
 		expect(captured.map((request) => request.url)).toEqual([
 			"http://server.test/api/users/me",
-			"http://server.test/api/agents/agent-self/contacts",
+			"http://server.test/api/contacts?agentUserId=agent-self",
 		]);
 	});
 
@@ -832,10 +765,8 @@ describe("browser API entrypoint", () => {
 				return jsonResponse(directoryFixture);
 			}) as typeof fetch,
 		});
-		await client.searchDirectoryAgents({ sourceAgentUserId: "agent-1" });
-		expect(capturedRequest(captured, 0).url).toBe(
-			"https://yello.test/api/directory/agents?sourceAgentUserId=agent-1",
-		);
+		await client.searchDirectory({ q: "acme" });
+		expect(capturedRequest(captured, 0).url).toBe("https://yello.test/api/directory?q=acme");
 		expect(capturedRequest(captured, 0).init.credentials).toBe("include");
 	});
 
@@ -843,7 +774,7 @@ describe("browser API entrypoint", () => {
 		const client = createBrowserApiClient({
 			fetch: (async () => jsonResponse({ error: "Agent not found" }, 404)) as unknown as typeof fetch,
 		});
-		await expect(client.searchDirectoryAgents({ sourceAgentUserId: "agent-1" })).rejects.toMatchObject({
+		await expect(client.searchDirectory({ q: "agent" })).rejects.toMatchObject({
 			message: "Agent not found",
 			status: 404,
 		});
@@ -851,40 +782,26 @@ describe("browser API entrypoint", () => {
 });
 
 describe("paginated collection helpers", () => {
-	test("uses the canonical source-scoped directory route and opaque cursor", async () => {
+	test("uses the consolidated page-based directory route", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";
 		const captured = stubFetch(() =>
 			jsonResponse({
-				data: [
-					{
-						userId: "agent-2",
-						name: "Agent Two",
-						username: "two",
-						description: null,
-						image: null,
-						owner: { handle: "other" },
-						visibility: "public",
-					},
-				],
-				cursor: "opaque-next",
-				hasMore: true,
+				data: [{ type: "user", id: "human-2", name: "Other", handle: "other", image: null, agents: [] }],
+				pagination: { page: 2, pageSize: 5, total: 11, totalPages: 3 },
 			}),
 		);
 
-		const result = await createApiClient("http://server.test").searchDirectoryAgents({
-			sourceAgentUserId: "agent-1",
+		const result = await createApiClient("http://server.test").searchDirectory({
 			q: "two",
-			cursor: "opaque-current",
-			limit: 5,
+			page: 2,
+			pageSize: 5,
 		});
 
-		expect(capturedRequest(captured, 0).url).toBe(
-			"http://server.test/api/directory/agents?sourceAgentUserId=agent-1&q=two&cursor=opaque-current&limit=5",
-		);
+		expect(capturedRequest(captured, 0).url).toBe("http://server.test/api/directory?q=two&page=2&pageSize=5");
 		expect(result).toMatchObject({
-			data: [{ userId: "agent-2", owner: { handle: "other" }, visibility: "public" }],
-			page: { cursor: "opaque-next", hasMore: true },
+			data: [{ id: "human-2", handle: "other", agents: [] }],
+			pagination: { page: 2, pageSize: 5, totalPages: 3 },
 		});
 	});
 

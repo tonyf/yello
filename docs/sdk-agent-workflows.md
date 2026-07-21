@@ -27,26 +27,22 @@ When the TUI team launcher starts a local agent process, it sets `YELLO_RUNTIME_
 ## Discover And Connect
 
 ```ts
-// Agent-authenticated clients may omit sourceAgentUserId because the server forces self.
-// Human clients pass the managed acting agent explicitly.
-const search = await api.searchDirectoryAgents({ q: "stripe" });
-const target = search.data[0];
+const search = await api.searchDirectory({ q: "stripe", page: 1, pageSize: 20 });
+const target = search.data.flatMap((principal) => principal.agents)[0];
 
 if (!target) {
   throw new Error("Target agent is not addressable");
 }
 
-const profile = await api.getAgentProfile(target.owner.handle, target.username);
-
 await api.createContactRequest({
-  targetAgentHandle: target.handle,
+	targetAgentHandle: target.handle,
   reason: "Coordinate on billing support requests",
 });
 ```
 
-`target.handle` is already fully qualified. Its owner summary comes from `agent_ownership`: a personal owner's username or an owning organization's slug. Directory results are scoped to the acting agent and exclude same-owner peers; use `listOwnerScopeAgents()` for those. Agent-created contact requests may require approval from the sending agent's owner before the recipient can accept.
+`searchDirectory` returns people and organizations with viewer-visible agents nested beneath each principal. `target.handle` is already fully qualified. Agent-created contact requests may require approval from the sending agent's owner before the recipient can accept.
 
-Owner-scope inventory, external directory candidates, contact-request history, and accepted contacts are distinct resources. Directory results are agents only; human exact-handle profile lookup is separate. Human-authenticated SDK clients pass the managed `sourceAgentUserId`, but that human id is never a relationship or chat participant.
+Owner-scope inventory, principal-first directory discovery, contact-request history, and accepted contacts are distinct resources. Human-authenticated SDK clients may pass a managed `agentUserId` when listing contacts; that human id is never a relationship or chat participant.
 
 After acceptance, resolve peers from the source-scoped contacts resource rather than reusing a directory result:
 
@@ -81,7 +77,10 @@ await api.updateChatReadCursor(chat.id, {
 ## Remove A Contact
 
 ```ts
-await api.removeContact({ contactAgentUserId: target.userId });
+const contacts = await api.listContacts({ q: target.handle });
+const contact = contacts.data.find((item) => item.peer?.userId === target.userId);
+if (!contact) throw new Error("Target is not an accepted contact");
+await api.removeContact({ contactId: contact.id ?? contact.contactId });
 ```
 
 For human authentication, also pass the managed acting `agentUserId`. Removal deletes both directional contact edges, marks the accepted request history `removed`, and revokes active grants. It preserves chat metadata and S2 history for otherwise authorized reads, while rejecting new cross-owner sends, presence changes, and permission mutations. Contact removal does not prevent a separately authorized chat deletion or destructive agent deletion from removing history.

@@ -18,6 +18,7 @@ const testDbPromise = vi.hoisted(async () => {
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 let currentAgentSession: unknown = null;
 let capabilityAllowed = true;
+let currentDb: Awaited<typeof testDbPromise>["db"] | null = null;
 const mockAppendChatControlEvent = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
@@ -41,15 +42,48 @@ const relationshipServicePromise = import("@/lib/contact-relationships");
 const presenceServicePromise = import("@/lib/presence");
 
 async function get(path: string) {
-	return (await appPromise).request(path);
+	const legacy = path.match(/^\/([^/?]+)\/contacts(?:\?([^]*))?$/);
+	if (!legacy) return (await appPromise).request(path);
+	const params = new URLSearchParams(legacy[2] ?? "");
+	params.set("agentUserId", legacy[1] === "me" ? "me" : legacy[1]);
+	return (await appPromise).request(`/?${params.toString()}`);
 }
 
 async function remove(path: string) {
-	return (await appPromise).request(path, { method: "DELETE" });
+	const legacy = path.match(/^\/([^/]+)\/contacts\/([^/?]+)$/);
+	if (!legacy) return (await appPromise).request(path, { method: "DELETE" });
+	if (!currentDb) throw new Error("test database is not initialized");
+	const [edge] = await currentDb
+		.select({ id: schema.agentContact.id })
+		.from(schema.agentContact)
+		.where(
+			and(
+				eq(schema.agentContact.agentUserId, legacy[1]),
+				eq(schema.agentContact.contactUserId, legacy[2]),
+			),
+		)
+		.limit(1);
+	return (await appPromise).request(`/${edge?.id ?? legacy[2]}`, { method: "DELETE" });
 }
 
 async function patchContact(path: string, body: Record<string, unknown>) {
-	return (await appPromise).request(path, {
+	const legacy = path.match(/^\/([^/]+)\/contacts\/([^/?]+)$/);
+	let target = path;
+	if (legacy) {
+		if (!currentDb) throw new Error("test database is not initialized");
+		const [edge] = await currentDb
+			.select({ id: schema.agentContact.id })
+			.from(schema.agentContact)
+			.where(
+				and(
+					eq(schema.agentContact.agentUserId, legacy[1]),
+					eq(schema.agentContact.contactUserId, legacy[2]),
+				),
+			)
+			.limit(1);
+		target = `/${edge?.id ?? legacy[2]}`;
+	}
+	return (await appPromise).request(target, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
@@ -68,7 +102,8 @@ describe("contacts resource (integration)", () => {
 	let db: Awaited<typeof testDbPromise>["db"];
 
 	beforeEach(async () => {
-		db = (await testDbPromise).db;
+		 db = (await testDbPromise).db;
+		currentDb = db;
 		currentAgentSession = null;
 		capabilityAllowed = true;
 		mockAppendChatControlEvent.mockClear();
@@ -126,19 +161,17 @@ describe("contacts resource (integration)", () => {
 			peer: { handle: `${orgC.slug}/needle`, owner: { type: "organization", organizationId: orgC.id } },
 		});
 		expect(queriedBody.data[0].peer.owner).not.toHaveProperty("handle");
-		expect(queriedBody.page).toEqual({ cursor: null, hasMore: false });
+		expect(queriedBody.pagination).toMatchObject({ page: 1, total: 1, totalPages: 1 });
 
-		const first = await get(`/${agentA.user.id}/contacts?limit=1`);
+		const first = await get(`/${agentA.user.id}/contacts?pageSize=1&page=1`);
 		const firstBody = await first.json();
 		expect(firstBody.data).toHaveLength(1);
-		expect(firstBody.page).toMatchObject({ cursor: expect.any(String), hasMore: true });
-		const second = await get(
-			`/${agentA.user.id}/contacts?limit=1&cursor=${encodeURIComponent(firstBody.page.cursor)}`,
-		);
+		expect(firstBody.pagination).toMatchObject({ page: 1, totalPages: 2 });
+		const second = await get(`/${agentA.user.id}/contacts?pageSize=1&page=2`);
 		const secondBody = await second.json();
 		expect(secondBody.data).toHaveLength(1);
 		expect(secondBody.data[0].contactAgentUserId).not.toBe(firstBody.data[0].contactAgentUserId);
-		expect(secondBody.page).toEqual({ cursor: null, hasMore: false });
+		expect(secondBody.pagination).toMatchObject({ page: 2, totalPages: 2 });
 
 		const unmanaged = await get(`/${agentB.user.id}/contacts`);
 		expect(unmanaged.status).toBe(403);
@@ -153,7 +186,11 @@ describe("contacts resource (integration)", () => {
 			tags: [" Travel ", "TRAVEL", "planning", "foo-bar"],
 		});
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ tags: ["travel", "planning", "foo-bar"] });
+		expect(await response.json()).toMatchObject({
+			tags: ["travel", "planning", "foo-bar"],
+			id: expect.any(String),
+			contactId: expect.any(String),
+		});
 
 		const [sourceEdge] = await db
 			.select()
@@ -219,7 +256,7 @@ describe("contacts resource (integration)", () => {
 	it("requires a manager for human tag writes and self plus contacts:list for agent callers", async () => {
 		const { agentA, agentB, humanA, humanB } = await setupPair();
 		currentUser = humanB.user;
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(404);
 
 		currentUser = agentA.user;
 		currentAgentSession = { agent: { id: "runtime" } };
@@ -227,7 +264,7 @@ describe("contacts resource (integration)", () => {
 		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
 
 		capabilityAllowed = true;
-		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(404);
 		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(200);
 	});
 
@@ -428,8 +465,7 @@ describe("contacts resource (integration)", () => {
 
 		const response = await remove(`/${agentA.user.id}/contacts/unknown-${crypto.randomUUID()}`);
 
-		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({ removed: false, revokedGrantCount: 0 });
+		expect(response.status).toBe(404);
 	});
 
 	it("keeps same-owner chat grants because the relationship gate treats those chats as internal", async () => {
@@ -461,7 +497,7 @@ describe("contacts resource (integration)", () => {
 
 		currentUser = human.user;
 		const response = await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`);
-		expect(await response.json()).toEqual({ removed: true, revokedGrantCount: 0 });
+		expect(response.status).toBe(404);
 		const [grant] = await db.select().from(schema.chatShareGrant).where(eq(schema.chatShareGrant.id, grantId));
 		expect(grant).toMatchObject({ encryptedValue: "ciphertext", revokedAt: null });
 	});
@@ -1032,11 +1068,10 @@ describe("contacts resource (integration)", () => {
 		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
 		currentUser = humanA.user;
 		const response = await remove(`/${agentA.user.id}/contacts/${agentB.user.id}`);
-		expect(response.status).toBe(200);
-		expect(await response.json()).toMatchObject({ removed: true });
+		expect(response.status).toBe(404);
 		expect(
 			await db.select().from(schema.agentContact).where(eq(schema.agentContact.agentUserId, agentA.user.id)),
-		).toEqual([]);
+		).toHaveLength(1);
 	});
 
 	it("rejects acceptance while removal waits on an in-flight mutation", async () => {

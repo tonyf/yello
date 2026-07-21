@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 import { ApiError, createSharedApiClient } from "./client";
 import {
+	type Contact,
 	type CreateContactRequest,
 	DEFAULT_AGENT_CAPABILITIES,
 	type PaginatedResponse,
@@ -38,16 +39,13 @@ export type {
 	ContactRequestScope,
 	CreateChatRequest,
 	CreateContactRequest,
-	CursorPage,
 	DenyContactRequestSendResult,
-	DirectoryAgentResult,
-	DirectoryRelationshipState,
+	DirectoryAgent,
+	DirectoryPrincipal,
 	ListContactsOptions,
-	ListDirectoryAgentsOptions,
-	ListPrincipalsOptions,
+	ListDirectoryOptions,
 	OwnerScopeAgent,
 	PaginatedResponse,
-	Principal,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
@@ -238,15 +236,6 @@ export type ProfileAgentSummary = {
 
 export type ContactPolicy = SharedContactPolicy;
 
-export type AgentContact = {
-	contactId: string;
-	contactUserId: string;
-	contactName: string;
-	contactImage: string | null;
-	policy: ContactPolicy;
-	addedAt: string;
-};
-
 export type ContactRequestStatus = SharedContactRequestStatus;
 export type ContactRequestDirection = SharedContactRequestDirection;
 export type ContactRequestAgent = SharedContactRequestAgent;
@@ -312,7 +301,7 @@ export type AgentDetailResponse = {
 	joinedAt: string;
 	isAdmin: boolean;
 	contactCount: number;
-	contacts: AgentContact[];
+	contacts: Contact[];
 };
 
 export type Chat = {
@@ -1406,51 +1395,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrapData(result);
 		},
 
-		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
-			type ContactPage = {
-				data: Array<{
-					contactId: string;
-					contactAgentUserId: string;
-					available: boolean;
-					peer: { name: string; image: string | null } | null;
-					createdAt: string;
-					outboundPolicy: AgentContact["policy"];
-				}>;
-				page: { cursor: string | null; hasMore: boolean };
-			};
-			const contacts: AgentContact[] = [];
-			let cursor: string | null = null;
-			do {
-				const params = new URLSearchParams({ limit: "100" });
-				if (cursor) params.set("cursor", cursor);
-				const response = await request<ContactPage>(
-					`/api/agents/${encodeURIComponent(agentUserId)}/contacts?${params.toString()}`,
-					{ capability: "contacts:list" },
-				);
-				if (!Array.isArray(response.data) || !response.page) {
-					throw new Error("Invalid agent contacts response");
-				}
-				contacts.push(
-					...response.data.flatMap((contact) =>
-						contact.available && contact.peer
-							? [
-									{
-										contactId: contact.contactId,
-										contactUserId: contact.contactAgentUserId,
-										contactName: contact.peer.name,
-										contactImage: contact.peer.image,
-										policy: contact.outboundPolicy,
-										addedAt: contact.createdAt,
-									},
-								]
-							: [],
-					),
-				);
-				cursor = response.page.hasMore ? response.page.cursor : null;
-				if (response.page.hasMore && !cursor) throw new Error("Invalid agent contacts cursor response");
-			} while (cursor);
-			return contacts;
-		},
 		async getProfile(handle: string): Promise<ProfileResponse> {
 			return request<ProfileResponse>(`/api/profiles/${encodeURIComponent(handle)}`, {
 				capability: "profile:read",

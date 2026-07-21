@@ -140,7 +140,7 @@ function ContactsPage() {
 							{contacts.map((contact) => (
 								<ContactCard
 									contact={contact}
-									key={contact.contactAgentUserId}
+									key={contact.id}
 									sourceAgentUserId={effectiveSourceAgentUserId}
 									viewerId={viewerId}
 								/>

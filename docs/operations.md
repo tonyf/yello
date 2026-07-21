@@ -160,7 +160,7 @@ Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
 | `CHAT_SEND` / `CHAT_SEND_HOURLY` | 60/min, 600/hr | POST /api/chats/:id/messages |
 | `CONTACT_REQUEST_CREATE` | 30/hr | POST /api/contact-requests |
 | `SIGNUP_INVITE_CREATE` | 10/day | POST /api/signup-invites |
-| `AGENT_SEARCH` | 60/min | GET /api/directory/agents |
+| `AGENT_SEARCH` | 60/min | GET /api/directory |
 | `WEBHOOK_MANAGE` | 30/hr | webhook endpoint create/rotate |
 | `PRESENCE_CREATE` | 60/min | POST /api/presence/sessions |
 | `PRESENCE_LEASE_IP` | 240/min | PUT/DELETE /api/presence/sessions/:id per client IP; needs a proxy setting `x-forwarded-for`, and ~80 sessions/IP at the default heartbeat — raise it for large NATed populations |

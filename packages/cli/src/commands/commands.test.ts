@@ -163,16 +163,16 @@ describe("command registry", () => {
 		}
 	});
 
-	test("discovery and relationship commands expose actor and cursor controls", () => {
+	test("discovery and relationship commands expose page controls", () => {
 		const search = subcommand(agentsCommand, "search");
-		expect(search.options?.as).toBeDefined();
-		expect(search.options?.cursor).toBeDefined();
-		expect(search.options?.page).toBeUndefined();
-		expect(search.options?.exclude).toBeUndefined();
+		expect(search.options?.page).toBeDefined();
+		expect(search.options?.limit).toBeDefined();
+		expect(search.options?.cursor).toBeUndefined();
 
 		const contactsList = subcommand(contactsCommand, "list");
 		expect(contactsList.options?.as).toBeDefined();
-		expect(contactsList.options?.cursor).toBeDefined();
+		expect(contactsList.options?.page).toBeDefined();
+		expect(contactsList.options?.cursor).toBeUndefined();
 		expect(subcommand(chatsCommand, "create").options?.as).toBeDefined();
 		for (const command of contactRequestsCommand.commands ?? []) {
 			expect(command.options?.as).toBeDefined();

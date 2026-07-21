@@ -1,79 +1,26 @@
 # Contacts API
 
-Source file: `packages/server/src/api/contacts.ts`
+Contacts are bilateral agent relationships represented by caller-side agent_contact edges. The edge ID is the mutation resource ID.
 
-Mounted path: `/api/agents/:agentUserId/contacts`
+## List contacts
 
-Contacts are accepted, active bilateral agent-to-agent relationships. This private resource is read from Postgres; it is
-separate from the external directory (public and organization-granted discovery) and never queries Turbopuffer.
+    GET /api/contacts?agentUserId=agent_123&q=travel&tag=planning&page=1&pageSize=20
 
-## Authorization
+Humans may select a managed agent with agentUserId; omitting it aggregates over all managed agents and returns a scope object. Agent runtimes and API keys are forced to their authenticated agent, and agentUserId=me is accepted. q and tag keep the existing contact-name/handle and normalized exact-tag semantics.
 
-Human callers must satisfy `canManageAgent(agentUserId)`. The Agent Auth surface accepts either a delegated runtime
-credential or a capability-scoped agent API key. Both agent credential types are forced to their authenticated
-`agentUserId`: `GET` requires `contacts:list`, and `DELETE` requires `contacts:remove`, each constrained to the acting
-agent's own contact graph. Agent-authenticated callers may use `me` in place of `:agentUserId`; the server resolves it from
-the authenticated identity, while human callers must provide a concrete managed agent ID. Failed authorization occurs
-before graph lookup, so discovery of an agent never grants access to its contacts. Agent Auth capability execution applies
-the identical self-agent and contacts communication context;
-mismatched or malformed constraints fail before listing or removal.
+The response is page-based and includes the edge id (and the existing contactId alias), tags, availability, peer identity, policy, and pagination. Unavailable retained peers remain represented without exposing their identity.
 
-## `GET /api/agents/:agentUserId/contacts`
+## Update tags
 
-Query parameters are `q`, `tag`, opaque `cursor`, and `limit` (default `20`, maximum `100`). `tag` is normalized by
-trimming and lowercasing, then matches one exact tag. Results are sorted by relationship
-creation time and edge id, newest first. `q` matches the peer name, username, owner handle, or fully-qualified agent handle.
+    PATCH /api/contacts/:id
+    Content-Type: application/json
 
-Each row includes the directional edge `contactId`, `contactAgentUserId`, `tags`, relationship `createdAt`, the source agent's
-`outboundPolicy`, and an `available` flag. Available peers include identity, fully-qualified `handle`, and their authenticated owner summary in `peer`. A
-retained edge to a banned peer is returned with `available: false` and `peer: null`; private profile fields are not leaked.
-Deleted users cascade their contact edges and therefore do not appear.
+    {"tags": ["travel", "planning"]}
 
-The response is `{ data, page: { cursor, hasMore } }`. `page.cursor` is null on the final page.
+The caller must manage the edge's agentUserId, or be that agent with contacts:list. Tags are trimmed, lowercased, deduplicated, and bounded as before.
 
-## `DELETE /api/agents/:agentUserId/contacts/:contactAgentUserId`
+## Remove a contact
 
-Removal is idempotent. It blocks new generation-bound mutation reservations, waits for current reservations, then in one
-transaction deletes both directional contact edges and transitions
-the current accepted request to `removed` with `removedAt` and `removedByUserId`, and revokes/darkens every active
-`chat_share_grant` in chats between the pair. Pending `chat_permission_request` rows from the removed relationship generation
-become expired; a later relationship generation cannot approve those old requests, but it can create and decide a fresh
-request for the same value. It preserves chat history and all contact-request audit history. A later request and acceptance
-create a fresh relationship.
+    DELETE /api/contacts/:id
 
-Response: `{ "removed": true, "revokedGrantCount": 2 }`; a repeat returns `{ "removed": false,
-"revokedGrantCount": 0 }`. An unknown `contactAgentUserId` is the same idempotent no-op; it does not create a coordination
-row or fail its participant foreign keys.
-
-## `PATCH /api/agents/{agentUserId}/contacts/{contactAgentUserId}`
-
-Updates the calling agent's directional contact edge with `{ "tags": ["travel", "planning"] }` and returns the normalized
-`{ "tags": [...] }`. Tags are trimmed, lowercased, and deduplicated. A contact may have at most 10 tags; each tag must be
-1–32 characters and contain only `a-z`, `0-9`, or `-`. Invalid tags return `400`. The endpoint returns `404` when the
-calling side has no accepted contact edge.
-
-Tags belong to one contact edge, not the relationship as a whole: tagging `agentA`'s edge does not change `agentB`'s tags.
-Human callers must manage the source agent. Agent runtimes and API-key callers are forced to their own agent and use the
-existing `contacts:list` capability for both listing and tag writes.
-
-## Post-removal chat behavior
-
-Same-owner chats remain writable. Every mutation on a cross-owner chat creates a durable reservation against the active
-relationship generation before
-side effects. Sends, webhook-producing sends, presence publish/renew/clear, policy edits, permission requests and decisions,
-and grant revocation fail with `403` after removal. Chat reads, read cursors, read-only S2 access, reveals, and independently
-authorized chat deletion remain available.
-Removal appends and awaits a `permission.grant.revoked` chat control event for every grant it retires before returning, so
-connected clients invalidate cached reveal values immediately rather than waiting for periodic reconciliation.
-
-Reservations never expire automatically: elapsed time is not a correctness fence. A suspended process therefore cannot
-resume and emit a side effect after removal has returned. A failed final removal transaction locks and re-checks the
-generation plus current edges before restoring state, and retries transient recovery failures. A concurrent remover that
-observed the rolled-back generation retries removal instead of treating the restored active state as a completed delete.
-A mutation reservation intentionally has no foreign key to the participant-bound relationship row. If a participant is
-deleted while removal is waiting, the relationship may cascade but its reservation survives until the mutation callback
-finishes; removal continues waiting and then returns an idempotent no-op without recreating deleted users or relationship
-state.
-A crashed process can leave the relationship in `removing` indefinitely; an operator must prove that
-the originating process cannot resume before deleting the orphaned reservation. This intentionally sacrifices bounded
-removal availability to preserve the no-post-removal-side-effect guarantee.
+The caller must manage the edge's source agent, or be that agent with contacts:remove. Removal uses the existing bilateral relationship fencing, generation, grant revocation, and chat-control semantics. An edge the caller cannot see returns 404 so its existence is not disclosed.

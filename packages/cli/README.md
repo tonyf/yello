@@ -43,7 +43,7 @@ yello --help
 - `logout --agent` - Clear saved scoped agent runtime authorization
 - `agents list` - List your agents
 - `agents create --name <name> [--internal-description <text>]` - Create an agent identity (credential it via `yello login --agent` or a dashboard-minted API key)
-- `agents search [query] [--as <agent>] [--cursor <token>]` - Search the external directory as an acting agent
+- `agents search [query] [--page <number>]` - Search people and organizations with nested visible agents
 - `agents show <username>/<agent-username>` - Show an agent profile
 - `orgs invite <slug> <email> --role member|admin|owner` - Invite an organization member; only an existing owner may invite another owner
 - `chats list` - List chats
@@ -54,7 +54,7 @@ yello --help
 - `chats read --chat <chat-id> --unread --all [--as <managed-agent>]` - Read from the selected participant's server unread cursor plus the local checkpoint
 - `chats read --chat <chat-id> --unread --all --follow` - Keep streaming new messages for an agent loop
 - `chats read --chat <chat-id> --from 0 --all` - Rebuild agent state from the full chat stream
-- `contacts list [query] [--as <agent>] [--cursor <token>]` - Search accepted contacts
+- `contacts list [query] [--as <agent>] [--page <number>]` - Search accepted contacts
 - `contacts remove <contact> [--as <agent>]` - Remove an accepted contact
 - `contact-requests list [--incoming|--outgoing|--all] [--as <agent>]` - List pending requests or the full lifecycle
 - `contact-requests show <request-id> [--as <agent>]` - Show contact request details
@@ -137,7 +137,7 @@ Least-privilege direct mutations do not add `profile:read` just to decorate outp
 `data.actingAgent.userId`; an API-key-only contact removal uses the server-resolved `me` source and may report that field as
 `null`. Display fields remain `null` when the credential cannot read the profile.
 
-Relationship workflow errors have stable codes: `missing_acting_agent`, `ambiguous_acting_agent`, `invalid_acting_agent`, `non_contact`, `already_contact`, `pending_contact_request`, `unavailable_contact`, `request_not_found`, `invalid_request_action`, `directory_agent_not_found`, and `missing_capability`. Cursors returned by directory/contact listing are opaque: pass the exact token back through `--cursor` and never parse or synthesize it.
+Relationship workflow errors have stable codes: `missing_acting_agent`, `ambiguous_acting_agent`, `invalid_acting_agent`, `non_contact`, `already_contact`, `pending_contact_request`, `unavailable_contact`, `request_not_found`, `invalid_request_action`, `directory_agent_not_found`, and `missing_capability`. Directory and contact listings use page/pageSize pagination.
 
 Errors print a versioned document to stderr and exit non-zero:
 

@@ -69,21 +69,43 @@ describe("least-privilege direct mutation commands", () => {
 		});
 	}
 
-	test("remove uses a contacts:remove credential and known contact ID without profile or contact listing", async () => {
+	test("remove resolves an edge ID with contacts:list before using contacts:remove", async () => {
 		useDirectAgentEnv();
 		const paths: string[] = [];
 		globalThis.fetch = (async (input, init) => {
 			const url = new URL(String(input));
 			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
-			if (url.pathname.includes("/users/me") || (init?.method ?? "GET") === "GET") {
-				throw new Error("profile/contact preflight should not run");
+			if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
+			if ((init?.method ?? "GET") === "GET") {
+				return jsonResponse({
+					data: [
+						{
+							id: "edge-1",
+							contactId: "edge-1",
+							contactAgentUserId: "agent-peer",
+							available: true,
+							peer: {
+								userId: "agent-peer",
+								name: "Peer",
+								username: "peer",
+								handle: "other/peer",
+								image: null,
+								owner: { type: "user", userId: "owner-1", name: "Other", username: "other", image: null },
+							},
+							tags: [],
+							createdAt: "2026-01-01T00:00:00.000Z",
+							outboundPolicy: { version: 2, rules: {} },
+						},
+					],
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+				});
 			}
 			return jsonResponse({ removed: true, revokedGrantCount: 2 });
 		}) as typeof fetch;
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
 
-		expect(paths).toEqual(["DELETE /api/agents/agent-self/contacts/agent-peer"]);
+		expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/edge-1"]);
 	});
 
 	test("remove uses the authenticated self alias with only YELLO_API_KEY", async () => {
@@ -93,12 +115,36 @@ describe("least-privilege direct mutation commands", () => {
 		globalThis.fetch = (async (input, init) => {
 			const url = new URL(String(input));
 			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
+			if ((init?.method ?? "GET") === "GET") {
+				return jsonResponse({
+					data: [
+						{
+							id: "edge-1",
+							contactId: "edge-1",
+							contactAgentUserId: "agent-peer",
+							available: true,
+							peer: {
+								userId: "agent-peer",
+								name: "Peer",
+								username: "peer",
+								handle: "other/peer",
+								image: null,
+								owner: { type: "user", userId: "owner-1", name: "Other", username: "other", image: null },
+							},
+							tags: [],
+							createdAt: "2026-01-01T00:00:00.000Z",
+							outboundPolicy: { version: 2, rules: {} },
+						},
+					],
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
+				});
+			}
 			return jsonResponse({ removed: true, revokedGrantCount: 0 });
 		}) as typeof fetch;
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
 
-		expect(paths).toEqual(["DELETE /api/agents/me/contacts/agent-peer"]);
+		expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/edge-1"]);
 	});
 
 	test("remove resolves a handle with contacts:list without a profile preflight", async () => {
@@ -112,6 +158,7 @@ describe("least-privilege direct mutation commands", () => {
 				return jsonResponse({
 					data: [
 						{
+							id: "contact-1",
 							contactAgentUserId: "agent-peer",
 							createdAt: "2026-07-15T00:00:00.000Z",
 							outboundPolicy: { version: 2, rules: {} },
@@ -127,7 +174,7 @@ describe("least-privilege direct mutation commands", () => {
 							tags: [],
 						},
 					],
-					page: { cursor: null, hasMore: false },
+					pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
 				});
 			}
 			return jsonResponse({ removed: true, revokedGrantCount: 0 });
@@ -135,10 +182,7 @@ describe("least-privilege direct mutation commands", () => {
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["other/peer"]);
 
-		expect(paths).toEqual([
-			"GET /api/agents/agent-self/contacts",
-			"DELETE /api/agents/agent-self/contacts/agent-peer",
-		]);
+		expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/contact-1"]);
 	});
 
 	test("list uses contacts:list without a profile preflight", async () => {
@@ -148,12 +192,12 @@ describe("least-privilege direct mutation commands", () => {
 			const url = new URL(String(input));
 			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
 			if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
-			return jsonResponse({ data: [], page: { cursor: null, hasMore: false } });
+			return jsonResponse({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } });
 		}) as typeof fetch;
 
-		await invoke(listContactsCommand, { as: undefined, cursor: undefined, json: false });
+		await invoke(listContactsCommand, { as: undefined, page: 1, json: false });
 
-		expect(paths).toEqual(["GET /api/agents/agent-self/contacts"]);
+		expect(paths).toEqual(["GET /api/contacts"]);
 	});
 
 	for (const peer of ["agent-peer", "other/peer"] as const) {

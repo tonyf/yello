@@ -11,17 +11,13 @@ import type {
 	CreateChatRequest,
 	CreateContactRequest,
 	CreatedContactRequest,
-	CursorPage,
 	DenyContactRequestSendResult,
-	DirectoryAgentResult,
-	DirectoryAgentsWireResponse,
+	DirectoryPrincipal,
 	ListContactRequestsOptions,
 	ListContactsOptions,
-	ListDirectoryAgentsOptions,
-	ListPrincipalsOptions,
+	ListDirectoryOptions,
 	OwnerScopeAgent,
 	PaginatedResponse,
-	Principal,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
@@ -49,23 +45,6 @@ export type SharedApiClientOptions = {
 
 function addOptionalQuery(params: URLSearchParams, key: string, value: string | number | undefined) {
 	if (value !== undefined && value !== "") params.set(key, String(value));
-}
-
-const RETIRED_DIRECTORY_OPTIONS = ["excludeUserIds", "page", "pageSize"] as const;
-
-function rejectRetiredDirectoryOptions(options: ListDirectoryAgentsOptions): void {
-	const retiredOptions = RETIRED_DIRECTORY_OPTIONS.filter((key) => Object.hasOwn(options, key));
-	if (retiredOptions.length === 0) return;
-	throw new Error(
-		`Unsupported directory search option${retiredOptions.length === 1 ? "" : "s"}: ${retiredOptions.join(", ")}`,
-	);
-}
-
-async function actingAgentUserId(options: { agentUserId?: string }, client: SharedApiClientOptions) {
-	if (options.agentUserId) return options.agentUserId;
-	const runtimeAgentUserId = await client.resolveRuntimeAgentUserId?.();
-	if (runtimeAgentUserId) return runtimeAgentUserId;
-	throw new Error("agentUserId is required when the client is not linked to an agent runtime");
 }
 
 /**
@@ -114,43 +93,25 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			}
 		},
 
-		async searchPrincipals(options: ListPrincipalsOptions = {}): Promise<PaginatedResponse<Principal>> {
+		async searchDirectory(options: ListDirectoryOptions = {}): Promise<PaginatedResponse<DirectoryPrincipal>> {
 			const params = new URLSearchParams();
 			addOptionalQuery(params, "q", options.q?.trim());
 			addOptionalQuery(params, "page", options.page);
 			addOptionalQuery(params, "pageSize", options.pageSize);
 			const query = params.toString();
-			return request<PaginatedResponse<Principal>>(`/api/directory/principals${query ? `?${query}` : ""}`);
+			return request<PaginatedResponse<DirectoryPrincipal>>(`/api/directory${query ? `?${query}` : ""}`);
 		},
 
-		async searchDirectoryAgents(options: ListDirectoryAgentsOptions = {}): Promise<CursorPage<DirectoryAgentResult>> {
-			rejectRetiredDirectoryOptions(options);
+		async listContacts(options: ListContactsOptions = {}): Promise<PaginatedResponse<Contact> & { scope: unknown }> {
 			const params = new URLSearchParams();
-			addOptionalQuery(params, "sourceAgentUserId", options.sourceAgentUserId);
-			addOptionalQuery(params, "q", options.q?.trim());
-			addOptionalQuery(params, "cursor", options.cursor);
-			addOptionalQuery(params, "limit", options.limit);
-			const query = params.toString();
-			const response = await request<DirectoryAgentsWireResponse>(
-				`/api/directory/agents${query ? `?${query}` : ""}`,
-				{ capability: "contacts:list" },
-			);
-			return {
-				data: response.data,
-				page: { cursor: response.cursor, hasMore: response.hasMore },
-			};
-		},
-
-		async listContacts(options: ListContactsOptions = {}): Promise<CursorPage<Contact>> {
-			const agentUserId = await actingAgentUserId(options, client);
-			const params = new URLSearchParams();
+			addOptionalQuery(params, "agentUserId", options.agentUserId);
 			addOptionalQuery(params, "q", options.q?.trim());
 			addOptionalQuery(params, "tag", options.tag?.trim());
-			addOptionalQuery(params, "cursor", options.cursor);
-			addOptionalQuery(params, "limit", options.limit);
+			addOptionalQuery(params, "page", options.page);
+			addOptionalQuery(params, "pageSize", options.pageSize);
 			const query = params.toString();
-			const response = await request<CursorPage<ContactWire>>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts${query ? `?${query}` : ""}`,
+			const response = await request<PaginatedResponse<ContactWire> & { scope: unknown }>(
+				`/api/contacts${query ? `?${query}` : ""}`,
 				{ capability: "contacts:list" },
 			);
 			return {
@@ -169,23 +130,18 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
-			const agentUserId = options.agentUserId ?? "me";
-			return request<UpdateContactTagsResult>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
-				{
-					method: "PATCH",
-					body: JSON.stringify({ tags: options.tags }),
-					capability: "contacts:list",
-				},
-			);
+			return request<UpdateContactTagsResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ tags: options.tags }),
+				capability: "contacts:list",
+			});
 		},
 
 		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {
-			const agentUserId = options.agentUserId ?? "me";
-			return request<RemoveContactResult>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
-				{ method: "DELETE", capability: "contacts:remove" },
-			);
+			return request<RemoveContactResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
+				method: "DELETE",
+				capability: "contacts:remove",
+			});
 		},
 
 		async listContactRequestPage(

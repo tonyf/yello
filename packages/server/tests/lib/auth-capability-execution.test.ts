@@ -27,7 +27,7 @@ function runtimeSession(constraints: unknown, capability = "contacts:remove"): A
 }
 
 const removeContact = vi.fn(async () => ({ removed: true, revokedGrantCount: 0 }));
-const listContacts = vi.fn(async () => ({ data: [], cursor: null, hasMore: false }));
+const listContacts = vi.fn(async () => ({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }));
 const dependencies: Partial<YelloCapabilityExecutionDependencies> = {
 	resolveRuntime: async () => ({ yelloAgentUserId: "agent-1", user: {} }),
 	listContacts,
@@ -50,15 +50,14 @@ describe("Agent Auth contacts:remove execution", () => {
 			executeYelloAgentCapability(
 				{
 					capability: "contacts:remove",
-					arguments: { contactAgentUserId: "agent-2" },
+					arguments: { contactId: "contact-2" },
 					agentSession: runtimeSession({ scope: "self", communicationScope: "contacts" }),
 				},
 				dependencies,
 			),
 		).resolves.toEqual({ removed: true, revokedGrantCount: 0 });
 		expect(removeContact).toHaveBeenCalledWith({
-			agentUserId: "agent-1",
-			contactAgentUserId: "agent-2",
+			contactId: "contact-2",
 			removedByUserId: "agent-1",
 		});
 	});
@@ -68,7 +67,7 @@ describe("Agent Auth contacts:remove execution", () => {
 			executeYelloAgentCapability(
 				{
 					capability: "contacts:remove",
-					arguments: { contactAgentUserId: "agent-2" },
+					arguments: { contactId: "contact-2" },
 					agentSession: runtimeSession({ scope: "owner", communicationScope: "contacts" }),
 				},
 				dependencies,
@@ -82,7 +81,7 @@ describe("Agent Auth contacts:remove execution", () => {
 			executeYelloAgentCapability(
 				{
 					capability: "contacts:remove",
-					arguments: { contactAgentUserId: "agent-2" },
+					arguments: { contactId: "contact-2" },
 					agentSession: runtimeSession({ scope: [1], communicationScope: "contacts" }),
 				},
 				dependencies,

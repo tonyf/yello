@@ -27,16 +27,14 @@ async function resolveDirectContact(
 	agentUserId: string | null,
 	target: string,
 ) {
-	let cursor: string | undefined;
 	const query = target.includes("/") ? target : undefined;
 	const matches: Contact[] = [];
-	const seen = new Set<string>();
-	for (;;) {
+	for (let pageNumber = 1; ; pageNumber += 1) {
 		const page = await api.listContacts({
 			agentUserId: agentUserId ?? "me",
 			q: query,
-			cursor,
-			limit: 100,
+			page: pageNumber,
+			pageSize: 100,
 		});
 		matches.push(
 			...page.data.filter(
@@ -45,10 +43,7 @@ async function resolveDirectContact(
 					(contact.available && contact.peer.handle.toLowerCase() === target.trim().toLowerCase()),
 			),
 		);
-		if (!page.page.hasMore || !page.page.cursor) break;
-		if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-		seen.add(page.page.cursor);
-		cursor = page.page.cursor;
+		if (pageNumber >= page.pagination.totalPages) break;
 	}
 	if (matches.length === 1 && matches[0]) return matches[0];
 	if (matches.length > 1) throw new Error(`More than one contact matches "${target}"; pass a full handle or user ID.`);
@@ -91,8 +86,7 @@ const tagCommand = defineCommand({
 				const contact = await resolveDirectContact(directRuntime.api, agentUserId, target);
 				const tags = applyTagChanges(contact.tags, additions, removals);
 				const result = await directRuntime.api.updateContactTags({
-					agentUserId: agentUserId ?? "me",
-					contactAgentUserId: contact.contactAgentUserId,
+					contactId: contact.id ?? contact.contactId,
 					tags,
 				});
 				const updatedContact = { ...contact, tags: result.tags };
@@ -127,8 +121,7 @@ const tagCommand = defineCommand({
 			const contact = await resolveContact(runtime, actingAgent, target);
 			const tags = applyTagChanges(contact.tags, additions, removals);
 			const result = await runtime.api.updateContactTags({
-				agentUserId: actingAgent.userId,
-				contactAgentUserId: contact.contactAgentUserId,
+				contactId: contact.id ?? contact.contactId,
 				tags,
 			});
 			const updatedContact = { ...contact, tags: result.tags };

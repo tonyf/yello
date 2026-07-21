@@ -1,11 +1,4 @@
-import type {
-	Contact,
-	ContactRequest,
-	CreateChatRequest,
-	DirectoryAgentResult,
-	DirectoryRelationshipState,
-	OwnerScopeAgent,
-} from "@yellobook/core";
+import type { Contact, ContactRequest, CreateChatRequest, OwnerScopeAgent } from "@yellobook/core";
 
 export type ActingSource = OwnerScopeAgent;
 
@@ -34,7 +27,9 @@ export function sameOwner(left: OwnerScopeAgent, right: OwnerScopeAgent): boolea
 export function sameOwnerChatPeers(source: OwnerScopeAgent, agents: OwnerScopeAgent[]): ChatPeer[] {
 	return agents.flatMap((agent) => {
 		if (agent.userId === source.userId || !sameOwner(source, agent)) return [];
-		return [{ kind: "same_owner", userId: agent.userId, name: agent.name, handle: agent.handle ?? agent.userId } as const];
+		return [
+			{ kind: "same_owner", userId: agent.userId, name: agent.name, handle: agent.handle ?? agent.userId } as const,
+		];
 	});
 }
 
@@ -61,35 +56,6 @@ export function buildCreateChatRequest(input: {
 	return input.mode === "human"
 		? { agentUserId: input.source.userId, peerAgentUserId: input.peer.userId }
 		: { peerAgentUserId: input.peer.userId };
-}
-
-export function directoryRoute(state: DirectoryRelationshipState, mode: "human" | "agent"): DirectoryRoute {
-	switch (state) {
-		case "none":
-			return "request";
-		case "incoming_pending":
-			return "review_requests";
-		case "outgoing_approval":
-			return mode === "human" ? "review_requests" : "waiting";
-		case "outgoing_pending":
-			return "waiting";
-		case "contact":
-			return "contacts";
-	}
-}
-
-export function mergeDirectoryPage(
-	current: DirectoryAgentResult[],
-	next: DirectoryAgentResult[],
-	append: boolean,
-): DirectoryAgentResult[] {
-	const merged = append ? [...current] : [];
-	for (const candidate of next) {
-		const index = merged.findIndex((existing) => existing.userId === candidate.userId);
-		if (index >= 0) merged[index] = candidate;
-		else merged.push(candidate);
-	}
-	return merged;
 }
 
 export function contactPolicySummary(contact: Contact): string {

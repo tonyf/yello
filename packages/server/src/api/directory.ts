@@ -183,10 +183,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get("/", sValidator("query", ListDirectoryQuery, validationHook), async (c) => {
 		const query = c.req.valid("query");
 		return c.json(
-			await searchDirectory(parsePaginationParams(query), {
-				user: c.get("user"),
-				agentSession: c.get("agentSession"),
-			}),
+			await searchDirectory(
+				{ ...parsePaginationParams(query), q: query.q },
+				{
+					user: c.get("user"),
+					agentSession: c.get("agentSession"),
+				},
+			),
 		);
 	});
 

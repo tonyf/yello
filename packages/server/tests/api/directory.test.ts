@@ -32,7 +32,15 @@ vi.mock("@/db", () => ({ db: mockDb }));
 vi.mock("@/api/profiles", () => ({
 	listVisibleOwnerAgents: vi.fn(async (owner: { id: string }) =>
 		owner.id === "user-1"
-			? [{ userId: "agent-1", name: "Travel Bot", username: "travel", description: "travel planning", isPublic: true }]
+			? [
+					{
+						userId: "agent-1",
+						name: "Travel Bot",
+						username: "travel",
+						description: "travel planning",
+						isPublic: true,
+					},
+				]
 			: [],
 	),
 }));
@@ -49,8 +57,21 @@ vi.mock("@/db/schema", () => {
 	};
 });
 vi.mock("drizzle-orm", () => {
-	const op = (name: string) => (...args: unknown[]) => ({ _op: name, args });
-	return { and: op("and"), asc: op("asc"), count: () => ({ _op: "count" }), eq: op("eq"), ilike: op("ilike"), inArray: op("inArray"), isNull: op("isNull"), isNotNull: op("isNotNull"), ne: op("ne"), or: op("or") };
+	const op =
+		(name: string) =>
+		(...args: unknown[]) => ({ _op: name, args });
+	return {
+		and: op("and"),
+		asc: op("asc"),
+		count: () => ({ _op: "count" }),
+		eq: op("eq"),
+		ilike: op("ilike"),
+		inArray: op("inArray"),
+		isNull: op("isNull"),
+		isNotNull: op("isNotNull"),
+		ne: op("ne"),
+		or: op("or"),
+	};
 });
 vi.mock("@/lib/auth", () => ({
 	requireAuth: async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -59,7 +80,10 @@ vi.mock("@/lib/auth", () => ({
 		await next();
 	},
 }));
-vi.mock("@/lib/validators", () => ({ validationHook: (result: { success: boolean; issues?: Array<{ message: string }> }, c: { json: Function }) => result.success ? undefined : c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400) }));
+vi.mock("@/lib/validators", () => ({
+	validationHook: (result: { success: boolean; issues?: Array<{ message: string }> }, c: { json: Function }) =>
+		result.success ? undefined : c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400),
+}));
 
 const { default: directoryRouter } = await import("@/api/directory");
 const app = new Hono().route("/", directoryRouter);
@@ -82,7 +106,23 @@ describe("GET /directory", () => {
 		expect(await res.json()).toEqual({
 			data: [
 				{ type: "organization", id: "org-1", name: "Acme", handle: "acme", image: null, agents: [] },
-				{ type: "user", id: "user-1", name: "Alice", handle: "alice", image: null, agents: [{ userId: "agent-1", name: "Travel Bot", username: "travel", handle: "alice/travel", description: "travel planning", isPublic: true }] },
+				{
+					type: "user",
+					id: "user-1",
+					name: "Alice",
+					handle: "alice",
+					image: null,
+					agents: [
+						{
+							userId: "agent-1",
+							name: "Travel Bot",
+							username: "travel",
+							handle: "alice/travel",
+							description: "travel planning",
+							isPublic: true,
+						},
+					],
+				},
 			],
 			pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
 		});
@@ -97,6 +137,22 @@ describe("GET /directory", () => {
 		const res = await app.request("/?q=travel");
 		expect(res.status).toBe(200);
 		expect((await res.json()).data[0]).toMatchObject({ id: "user-1", agents: [{ name: "Travel Bot" }] });
+	});
+
+	test("q actually reaches the search pipeline: the agent-match arm executes (regression: q was dropped by parsePaginationParams)", async () => {
+		pushDbResult([], [], [], [{ count: 0 }], [{ count: 0 }]);
+		const before = dbResultIndex;
+		await app.request("/?q=travel");
+		const withQ = dbResultIndex - before;
+
+		pushDbResult([], [], [{ count: 0 }], [{ count: 0 }]);
+		const betweenRuns = dbResultIndex;
+		await app.request("/");
+		const withoutQ = dbResultIndex - betweenRuns;
+
+		// The agent-ownership match arm consumes one extra query only when q
+		// survives to searchDirectory.
+		expect(withQ).toBe(withoutQ + 1);
 	});
 
 	test("rejects an oversized query before querying the database", async () => {

@@ -32,7 +32,6 @@ import {
 	withChatMutationRelationship,
 } from "@/lib/chats";
 import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
-import { clearChatPresence, getChatPresence, upsertChatPresence } from "@/lib/presence";
 import { rateLimit } from "@/lib/rate-limit";
 import {
 	type ChatMessageRecordV1,
@@ -45,8 +44,6 @@ import {
 import { validationHook } from "@/lib/validators";
 import {
 	ChatParams,
-	ChatPresenceBody,
-	ChatPresenceParams,
 	CreateChatBody,
 	CreateChatMessageBody,
 	ListChatRejectionsQuery,
@@ -504,125 +501,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ chatId, senderUserId, rejections });
 		},
 	)
-
-	.post(
-		"/:chatId/presence",
-		sValidator("param", ChatParams, validationHook),
-		sValidator("json", ChatPresenceBody, validationHook),
-		async (c) => {
-			const { chatId } = c.req.valid("param");
-			const { clientId, state } = c.req.valid("json");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
-
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			const capabilityContext = chatCapabilityContext(communicationScope);
-			if (!agentSessionHasCapability(agentSession, "presence:write", capabilityContext)) {
-				return c.json(capabilityError("presence:write"), 403);
-			}
-			if (!isChatParticipant(chat, caller.id)) {
-				return c.json({ error: "Only chat participants can publish presence" }, 403);
-			}
-			try {
-				return await withChatMutationRelationship(
-					chat,
-					async () => {
-						await upsertChatPresence({
-							chatId: chat.id,
-							userId: caller.id,
-							role: caller.role ?? "participant",
-							clientId,
-							kind: agentSession || caller.role === "agent" ? "agent" : "web",
-							state,
-						});
-						if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
-							return c.json({ chatId: chat.id, clientId, updated: true as const });
-						}
-						const presence = await getChatPresence({
-							chatId: chat.id,
-							participantUserIds: [chat.userAId, chat.userBId],
-						});
-						return c.json(presence);
-					},
-					"presence.legacy.publish",
-					`chat:${chat.id}:client:${clientId}`,
-				);
-			} catch (error) {
-				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
-				return c.json({ error: error instanceof Error ? error.message : "Failed to update chat presence" }, 503);
-			}
-		},
-	)
-
-	.get("/:chatId/presence", sValidator("param", ChatParams, validationHook), async (c) => {
-		const { chatId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const chat = await getChatDetail(chatId);
-
-		if (!chat) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		const capabilityContext = chatCapabilityContext(communicationScope);
-		if (!agentSessionHasCapability(agentSession, "presence:read", capabilityContext)) {
-			return c.json(capabilityError("presence:read"), 403);
-		}
-		if (!(await canAccessChat(caller, chat, { agentSession }))) {
-			return c.json({ error: "You do not have permission to view this chat" }, 403);
-		}
-
-		try {
-			const presence = await getChatPresence({
-				chatId: chat.id,
-				participantUserIds: [chat.userAId, chat.userBId],
-			});
-			return c.json(presence);
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to load chat presence" }, 503);
-		}
-	})
-
-	.delete("/:chatId/presence/:clientId", sValidator("param", ChatPresenceParams, validationHook), async (c) => {
-		const { chatId, clientId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const chat = await getChatDetail(chatId);
-
-		if (!chat) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		const capabilityContext = chatCapabilityContext(communicationScope);
-		if (!agentSessionHasCapability(agentSession, "presence:write", capabilityContext)) {
-			return c.json(capabilityError("presence:write"), 403);
-		}
-		if (!isChatParticipant(chat, caller.id)) {
-			return c.json({ error: "Only chat participants can clear presence" }, 403);
-		}
-		try {
-			return await withChatMutationRelationship(
-				chat,
-				async () => {
-					await clearChatPresence({
-						chatId: chat.id,
-						clientId,
-						userId: caller.id,
-					}).catch(() => null);
-					return c.json({ chatId: chat.id, clientId, cleared: true });
-				},
-				"presence.legacy.clear",
-				`chat:${chat.id}:client:${clientId}`,
-			);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
-			throw error;
-		}
-	})
 
 	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");

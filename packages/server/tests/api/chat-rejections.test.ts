@@ -204,11 +204,6 @@ vi.mock("@/lib/chat-send-outbox", () => ({
 	ChatSendRelationshipGenerationError: class ChatSendRelationshipGenerationError extends Error {},
 	sendRecoverableChatMessage: async (input: { prepare: () => Promise<unknown> }) => input.prepare(),
 }));
-vi.mock("@/lib/presence", () => ({
-	clearChatPresence: vi.fn(),
-	getChatPresence: vi.fn(),
-	upsertChatPresence: vi.fn(),
-}));
 vi.mock("@/lib/chats", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/lib/chats")>()),
 	assertChatMutationAllowed: vi.fn(async () => "contacts"),

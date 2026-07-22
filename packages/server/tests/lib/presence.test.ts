@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-	clearChatPresence,
 	createPresenceSession,
 	deletePresenceSession,
 	type PresenceAdapter,
@@ -10,7 +9,6 @@ import {
 	setPresenceAdapterForTest,
 	shouldRotatePresenceLeaseToken,
 	signPresenceLeaseToken,
-	upsertChatPresence,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
 } from "@/lib/presence";
@@ -165,33 +163,6 @@ describe("presence store seam", () => {
 		await createPresenceSession({ userId: "user-1", kind: "web", nowMs: 1_000 });
 		await deletePresenceSession({ sessionId: "missing", userId: "user-1", nowMs: 2_000 });
 		expect(adapter.sessions.get("user-1")?.size).toBe(1);
-	});
-
-	test("keeps legacy chat presence scoped per chat for a reused clientId", async () => {
-		const adapter = new MemoryPresenceAdapter();
-		setPresenceAdapterForTest(adapter);
-
-		await upsertChatPresence({
-			chatId: "chat-a",
-			userId: "user-1",
-			clientId: "client-1",
-			kind: "web",
-			state: "active",
-		});
-		await upsertChatPresence({
-			chatId: "chat-b",
-			userId: "user-1",
-			clientId: "client-1",
-			kind: "web",
-			state: "active",
-		});
-		expect(adapter.sessions.get("user-1")?.size).toBe(2);
-
-		await clearChatPresence({ chatId: "chat-a", clientId: "client-1", userId: "user-1" });
-
-		const remaining = [...(adapter.sessions.get("user-1")?.values() ?? [])];
-		expect(remaining).toHaveLength(1);
-		expect(remaining[0]?.contextChatId).toBe("chat-b");
 	});
 
 	test("uses one bounded adapter batch for multi-user queries", async () => {

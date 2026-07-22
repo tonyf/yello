@@ -48,11 +48,6 @@ async function get(path: string) {
 	return app.request(path);
 }
 
-async function remove(path: string) {
-	const app = await appPromise;
-	return app.request(path, { method: "DELETE" });
-}
-
 describe("contact requests (integration)", () => {
 	let db: Awaited<typeof testDbPromise>["db"];
 
@@ -528,27 +523,4 @@ describe("contact requests (integration)", () => {
 		expect(response.status).toBe(201);
 	});
 
-	it("refuses to hard-delete accepted request history", async () => {
-		const { agentA, agentB, humanA } = await setupCrossOrgPair();
-		const request = await makeContactRequest(db, {
-			sourceAgentUserId: agentA.user.id,
-			targetAgentUserId: agentB.user.id,
-			status: "accepted",
-		});
-		await makeContactEdge(db, { agentUserId: agentA.user.id, contactUserId: agentB.user.id });
-		await makeContactEdge(db, { agentUserId: agentB.user.id, contactUserId: agentA.user.id });
-
-		currentUser = humanA.user;
-		const response = await remove(`/${request.id}`);
-		expect(response.status).toBe(400);
-		expect(await response.json()).toEqual({ error: "Accepted contact relationship history cannot be deleted" });
-		expect(
-			await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id)),
-		).toHaveLength(1);
-		const contacts = await db
-			.select()
-			.from(schema.agentContact)
-			.where(inArray(schema.agentContact.agentUserId, [agentA.user.id, agentB.user.id]));
-		expect(contacts).toHaveLength(2);
-	});
 });

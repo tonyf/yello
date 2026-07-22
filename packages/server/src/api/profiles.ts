@@ -5,8 +5,8 @@ import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
-import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import { type AgentOwner, getOwnerHandle } from "@/lib/agent-ownership";
+import { getAgentStats } from "@/lib/agent-stats";
 import { type AuthType, agentSessionHasCapability } from "@/lib/auth";
 import { normalizeUsername } from "@/lib/username";
 import { validationHook } from "@/lib/validators";
@@ -184,14 +184,11 @@ function activityBucket(lastActiveAt: Date | null) {
 }
 
 async function getPublicAgentStats(agentUserId: string, memberSince: Date) {
-	const [[contactCount], lastUsedAt] = await Promise.all([
-		db.select({ count: count() }).from(schema.agentContact).where(eq(schema.agentContact.agentUserId, agentUserId)),
-		getLatestAgentLastUsedAt(agentUserId),
-	]);
+	const { contactCount, lastActiveAt } = await getAgentStats(agentUserId);
 
 	return {
-		activity: activityBucket(lastUsedAt),
-		contactCount: contactCount?.count ?? 0,
+		activity: activityBucket(lastActiveAt),
+		contactCount,
 		memberSince,
 	};
 }

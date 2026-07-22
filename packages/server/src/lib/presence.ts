@@ -38,26 +38,6 @@ export type PresenceSnapshotResponse = {
 	snapshots: PresenceSnapshot[];
 };
 
-export type ChatPresenceParticipant = {
-	userId: string;
-	status: PresencePublicStatus;
-	state: PresenceState | null;
-	kind: PresenceKind | null;
-	chatStatus: PresenceChatStatus;
-	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
-	connectionCount?: number;
-	/** @deprecated Presence v2 has no durable last-seen history. */
-	lastSeenAt: null;
-};
-
-export type ChatPresenceResponse = {
-	chatId: string;
-	expiresInSeconds: number;
-	available: boolean;
-	asOf: string;
-	participants: ChatPresenceParticipant[];
-};
-
 export type PresenceCreateResult = {
 	sessionId: string;
 	token: string;
@@ -422,53 +402,6 @@ export async function queryPresenceSnapshots(input: {
 	}
 }
 
-export async function getChatPresence(input: {
-	organizationId?: string;
-	chatId: string;
-	participantUserIds: string[];
-	nowMs?: number;
-}) {
-	const response = await queryPresenceSnapshots({
-		userIds: input.participantUserIds,
-		chatId: input.chatId,
-		nowMs: input.nowMs,
-	});
-	return toChatPresenceResponse(response, input.chatId);
-}
-
-export async function upsertChatPresence(input: {
-	organizationId?: string;
-	chatId: string;
-	userId: string;
-	role?: string;
-	clientId: string;
-	kind: PresenceKind;
-	state: PresenceState;
-}) {
-	return upsertPresenceSession({
-		sessionId: legacyChatPresenceSessionId(input.clientId, input.chatId),
-		userId: input.userId,
-		kind: input.kind,
-		state: input.state,
-		context: { chatId: input.chatId },
-	});
-}
-
-export async function clearChatPresence(input: { chatId?: string; clientId: string; userId: string }) {
-	await deletePresenceSession({
-		sessionId: legacyChatPresenceSessionId(input.clientId, input.chatId),
-		userId: input.userId,
-	});
-	return true;
-}
-
-// v1 presence was keyed per (chat, client); v2 sessions are user-global. Fold the chat id
-// into the compatibility session id so a legacy client reusing one clientId across chats
-// holds independent leases and a delete for chat A cannot drop the chat B lease.
-function legacyChatPresenceSessionId(clientId: string, chatId: string | undefined) {
-	return chatId ? `legacy:${chatId}:${clientId}` : clientId;
-}
-
 export function projectPresenceSnapshots(input: {
 	userIds: string[];
 	sessionsByUser: Map<string, PresenceSessionRecord[]>;
@@ -517,23 +450,6 @@ export function projectPresenceSnapshots(input: {
 				: {}),
 		};
 	});
-}
-
-export function toChatPresenceResponse(response: PresenceSnapshotResponse, chatId: string): ChatPresenceResponse {
-	return {
-		chatId,
-		expiresInSeconds: PRESENCE_LEASE_TTL_SECONDS,
-		available: response.available,
-		asOf: response.asOf,
-		participants: response.snapshots.map((snapshot) => ({
-			userId: snapshot.userId,
-			status: snapshot.status,
-			state: snapshot.state,
-			kind: snapshot.kind,
-			chatStatus: snapshot.chatStatus ?? (snapshot.status === "unknown" ? "unknown" : "offline"),
-			lastSeenAt: null,
-		})),
-	};
 }
 
 export function signPresenceLeaseToken(input: {

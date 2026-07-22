@@ -319,7 +319,6 @@ export type AcceptContactRequestResult = { accepted: true };
 export type RejectContactRequestResult = { rejected: true };
 export type ApproveContactRequestSendResult = { approved: true };
 export type DenyContactRequestSendResult = { denied: true };
-export type WithdrawContactRequestResult = { deleted: true };
 
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
 export const YELLO_AGENT_CAPABILITY_INPUTS = {

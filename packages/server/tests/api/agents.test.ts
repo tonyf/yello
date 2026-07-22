@@ -131,6 +131,11 @@ vi.mock("@/lib/contact-relationships", () => ({
 	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
 }));
 
+const mockGetAgentStats = vi.fn();
+vi.mock("@/lib/agent-stats", () => ({
+	getAgentStats: (...args: unknown[]) => mockGetAgentStats(...args),
+}));
+
 const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
@@ -432,6 +437,7 @@ beforeEach(() => {
 	mockHasOrganizationPlan.mockResolvedValue(true);
 	mockTrackAgentDelta.mockResolvedValue(undefined);
 	mockDeleteAgentAfterRelationshipMutations.mockResolvedValue(true);
+	mockGetAgentStats.mockResolvedValue({ contactCount: 0, lastActiveAt: null });
 	mockCanManageAgent.mockResolvedValue(true);
 	mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
 	mockListManagedAgentUserIds.mockResolvedValue([]);
@@ -497,32 +503,6 @@ describe("GET /me", () => {
 			name: "Human Admin",
 			email: "admin@example.com",
 		});
-	});
-});
-
-// ===========================================================================
-// GET /:id (raw self-read)
-// ===========================================================================
-
-describe("GET /:id", () => {
-	test("agent self-read never includes the internal description (YELLO-122)", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				id: "agent-1",
-				name: "Agent Bot",
-				role: "agent",
-				agentDescription: "external",
-				agentInternalDescription: "owner-only note",
-			},
-		]);
-
-		const res = await app.request("/agent-1");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toMatchObject({ id: "agent-1", agentDescription: "external" });
-		expect(body).not.toHaveProperty("agentInternalDescription");
 	});
 });
 
@@ -1875,9 +1855,10 @@ describe("GET /:id/detail", () => {
 	};
 
 	test("human views agent detail", async () => {
+		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 0, lastActiveAt: new Date("2025-06-15") });
 		pushDbResult([agentUserRow]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([]);
+		pushDbResult([], [{ lastUsedAt: new Date("2025-06-15") }], [{ lastUsedAt: new Date("2025-06-15") }]);
 
 		const res = await app.request("/agent-u-1/detail");
 
@@ -1887,12 +1868,13 @@ describe("GET /:id/detail", () => {
 		expect(body.agentInternalDescription).toBe("Private manager context");
 		expect(body.ownerHandle).toBe("human-admin");
 		expect(body.isAdmin).toBe(true);
+		expect(body.lastActiveAt).toBe("2025-06-15T00:00:00.000Z");
 	});
 
 	test("detail response uses the agent user id", async () => {
 		pushDbResult([agentUserRow]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([]);
+		pushDbResult([], [], []);
 
 		const res = await app.request("/agent-u-1/detail");
 
@@ -1907,7 +1889,7 @@ describe("GET /:id/detail", () => {
 		setCurrentUser(agentUser);
 		pushDbResult([{ ...agentUserRow, isPublic: true }]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([]);
+		pushDbResult([], []);
 
 		const res = await app.request("/agent-u-1/detail");
 
@@ -1919,9 +1901,10 @@ describe("GET /:id/detail", () => {
 
 	test("public viewers receive aggregate contact count but not private contacts or runtime identity", async () => {
 		mockCanManageAgent.mockResolvedValue(false);
+		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 7, lastActiveAt: null });
 		pushDbResult([{ ...agentUserRow, isPublic: true }]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([{ count: 7 }]);
+		pushDbResult([{ count: 7 }], [{ count: 7 }]);
 
 		const res = await app.request("/agent-u-1/detail");
 
@@ -1938,9 +1921,10 @@ describe("GET /:id/detail", () => {
 		setCurrentUser({ ...agentUser, id: "agent-u-1" });
 		currentAgentSession = { agent: { id: "runtime-1" } };
 		mockAgentSessionHasCapability.mockImplementation((_session, capability) => capability === "profile:read");
+		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 3, lastActiveAt: null });
 		pushDbResult([agentUserRow]);
 		pushDbResult([ownershipRow]);
-		pushDbResult([{ count: 3 }]);
+		pushDbResult([{ count: 3 }], [{ count: 3 }]);
 
 		const res = await app.request("/agent-u-1/detail");
 
@@ -2006,106 +1990,6 @@ describe("GET /:id/detail", () => {
 		pushDbResult([]);
 
 		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// GET /:id/stats
-// ===========================================================================
-
-describe("GET /:id/stats", () => {
-	test("human views agent stats", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "user",
-				ownerUserId: "human-1",
-				ownerOrgId: null,
-				teamId: null,
-				createdAt: new Date("2025-01-02"),
-			},
-		]);
-		pushDbResult([{ count: 5 }]);
-		pushDbResult([{ lastUsedAt: new Date("2025-06-15") }]);
-
-		const res = await app.request("/agent-u-1/stats");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.contactCount).toBe(5);
-		expect(body.lastActiveAt).toBeTruthy();
-		expect(body.memberSince).toBeTruthy();
-	});
-
-	test("agent views own stats", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "bot-a",
-				agentAuthId: null,
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-1",
-				ownerType: "user",
-				ownerUserId: "human-1",
-				ownerOrgId: null,
-				teamId: null,
-				createdAt: new Date("2025-01-02"),
-			},
-		]);
-		pushDbResult([{ count: 0 }]);
-
-		const res = await app.request("/agent-1/stats");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.lastActiveAt).toBeNull();
-	});
-
-	test("agent cannot view another agent's stats", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				id: "other-agent",
-				username: "other",
-				agentAuthId: "auth-2",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-
-		const res = await app.request("/other-agent/stats");
-
-		expect(res.status).toBe(403);
-	});
-
-	test("returns 404 when agent not found", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/nonexistent/stats");
 
 		expect(res.status).toBe(404);
 	});

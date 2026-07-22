@@ -430,51 +430,6 @@ describe("webhook endpoint registry", () => {
 		expect(dbOps.some((op) => op.method === "insert")).toBe(false);
 	});
 
-	test("updating an active endpoint changes metadata without returning the secret", async () => {
-		const createdAt = new Date("2026-05-15T00:00:00.000Z");
-		const updatedAt = new Date("2026-05-15T00:10:00.000Z");
-		pushDbResult(
-			[
-				{
-					id: "endpoint-1",
-					yelloAgentUserId: "agent-1",
-					status: "active",
-				},
-			],
-			[
-				{
-					id: "endpoint-1",
-					yelloAgentUserId: "agent-1",
-					url: "https://agent.example.com/yello-v2",
-					deliveryMode: "webhook",
-					status: "active",
-					createdAt,
-					updatedAt,
-					revokedAt: null,
-				},
-			],
-		);
-
-		const res = await app.request("/endpoint-1", {
-			method: "PATCH",
-			body: JSON.stringify({ url: "https://agent.example.com/yello-v2", deliveryMode: "webhook" }),
-			headers: new Headers({ "Content-Type": "application/json" }),
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toMatchObject({
-			id: "endpoint-1",
-			url: "https://agent.example.com/yello-v2",
-			deliveryMode: "webhook",
-			status: "active",
-			revokedAt: null,
-		});
-		expect(body.signingSecret).toBeUndefined();
-		expect(body).not.toHaveProperty("organizationId");
-		expect(dbOps.some((op) => op.method === "update")).toBe(true);
-	});
-
 	test("lists delivery attempts for debugging without exposing payloads or secrets", async () => {
 		const createdAt = new Date("2026-05-15T00:00:00.000Z");
 		const nextAttemptAt = new Date("2026-05-15T00:01:00.000Z");

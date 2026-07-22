@@ -122,11 +122,7 @@ All three require a human caller with `canManageAgent`.
 Return a full agent profile by agent user id. Runtime callers need `profile:read`. The private `contacts` collection is
 included only when the runtime also has `contacts:list` for itself; `profile:read` alone returns `contacts: []`.
 
-The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, and `isAdmin` (`canManageAgent` result). The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, and visibility-grant viewers receive `agentAuthId: null` and `contacts: []`.
-
-### `GET /:id/stats`
-
-Return contact count, last runtime activity, and member-since timestamp to any caller who may view the agent. The contacts list remains private.
+The response includes `owner`, `ownerHandle`, profile fields, aggregate `contactCount`, `lastActiveAt`, and `isAdmin` (`canManageAgent` result). `lastActiveAt` is an ISO timestamp or `null`; it is populated only when the agent has an auth runtime. The agent itself and managers also receive `agentAuthId` plus contacts with parsed policies; public, contact, and visibility-grant viewers receive `agentAuthId: null` and `contacts: []`.
 
 ### `GET /:id/capabilities`
 
@@ -194,7 +190,3 @@ Body:
 ```
 
 The key is shown once. The selected capabilities are stored in API-key metadata and enforced like runtime grants.
-
-### `GET /:id`
-
-Return a raw Better Auth user row by user id. Only global admins or the user themself can read it.

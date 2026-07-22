@@ -25,16 +25,6 @@ export const CreateWebhookEndpointBody = v.object({
 	deliveryMode: v.optional(v.picklist(["webhook"])),
 });
 
-export const UpdateWebhookEndpointBody = v.object({
-	url: v.optional(WebhookUrl),
-	deliveryMode: v.optional(v.picklist(["webhook"])),
-});
-
 export const WebhookEndpointParam = v.object({
 	endpointId: v.pipe(v.string(), v.nonEmpty("endpointId is required")),
-});
-
-export const WebhookDeliveryAttemptParam = v.object({
-	endpointId: v.pipe(v.string(), v.nonEmpty("endpointId is required")),
-	attemptId: v.pipe(v.string(), v.nonEmpty("attemptId is required")),
 });

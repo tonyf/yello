@@ -1,12 +1,11 @@
 import "dotenv/config";
-import { aliasedTable, and, count, eq, inArray } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getAgentViewerAccess } from "@/lib/agent-access";
-import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 import {
 	type AgentOwnershipRow,
 	canManageAgent,
@@ -15,6 +14,7 @@ import {
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
 } from "@/lib/agent-ownership";
+import { getAgentStats } from "@/lib/agent-stats";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
@@ -36,7 +36,6 @@ import {
 	CreateAgentUserBody,
 	CreateAgentVisibilityGrantBody,
 	UpdateUserBody,
-	UserIdParam,
 	UserScopesResponse,
 	VisibilityGrantParam,
 } from "@/schemas/users";
@@ -580,7 +579,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			targetUserId: agentUserId,
 			isSelf: caller.id === agentUserId,
 		});
-		const [contacts, contactCount] = await Promise.all([
+		const [contacts, stats] = await Promise.all([
 			canViewPrivateDetails && canListContacts
 				? db
 						.select({
@@ -595,10 +594,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						.innerJoin(schema.user, eq(schema.user.id, schema.agentContact.contactUserId))
 						.where(eq(schema.agentContact.agentUserId, agentUserId))
 				: Promise.resolve([]),
-			db
-				.select({ count: count() })
-				.from(schema.agentContact)
-				.where(eq(schema.agentContact.agentUserId, agentUserId)),
+			getAgentStats(agentUserId, { includeLastActiveAt: targetUser.agentAuthId !== null }),
 		]);
 
 		return c.json({
@@ -614,56 +610,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			image: targetUser.image,
 			joinedAt: ownership.createdAt ?? targetUser.createdAt,
 			isAdmin: access.canManage,
-			contactCount: contactCount[0]?.count ?? 0,
+			contactCount: stats.contactCount,
+			lastActiveAt: targetUser.agentAuthId ? (stats.lastActiveAt?.toISOString() ?? null) : null,
 			contacts: contacts.map((contact) => ({
 				...contact,
 				policy: parseContactPolicy(contact.policy),
 			})),
-		});
-	})
-
-	/** GET /:id/stats - Aggregate metrics for the agent profile. */
-	.get("/:id/stats", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: agentUserId } = c.req.valid("param");
-		const caller = c.get("user");
-		const targetUser = await getAgentUser(agentUserId);
-		if (!targetUser) {
-			return c.json({ error: "Agent user not found" }, 404);
-		}
-		if (
-			!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-				targetUserId: agentUserId,
-				agentUserId: caller.id,
-				isSelf: caller.id === agentUserId,
-				scope: caller.id === agentUserId ? "self" : "owner",
-			})
-		) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
-		const access = await getAgentViewerAccess(caller, agentUserId, targetUser.isPublic);
-		if (!access.canView) {
-			return c.json({ error: "You do not have permission to view this user's stats" }, 403);
-		}
-
-		const ownership = await getAgentOwnership(agentUserId);
-		const [contactCount] = await db
-			.select({ count: count() })
-			.from(schema.agentContact)
-			.where(eq(schema.agentContact.agentUserId, agentUserId));
-
-		let lastActiveAt: string | null = null;
-		if (targetUser.agentAuthId) {
-			const lastUsedAt = await getLatestAgentLastUsedAt(agentUserId);
-			if (lastUsedAt) {
-				lastActiveAt = lastUsedAt.toISOString();
-			}
-		}
-
-		return c.json({
-			contactCount: contactCount?.count ?? 0,
-			lastActiveAt,
-			memberSince: (ownership?.createdAt ?? targetUser.createdAt)?.toISOString() ?? null,
 		});
 	})
 
@@ -824,31 +776,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			return c.json({ key: data?.key, capabilities: grantedCapabilities });
 		},
-	)
-
-	/**
-	 * GET /:id - Return a Better Auth user by user ID. Restricted to global admins
-	 * and the user themselves.
-	 */
-	.get("/:id", sValidator("param", UserIdParam, validationHook), async (c) => {
-		const { id } = c.req.valid("param");
-		const user = c.get("user");
-		if (user.role !== "admin" && user.id !== id) {
-			return c.json({ error: "Unauthorized" }, 401);
-		}
-
-		const [target] = await db.select().from(schema.user).where(eq(schema.user.id, id));
-
-		if (!target) {
-			return c.json({ error: "User not found" }, 404);
-		}
-		// The internal description is owner-only: an agent runtime/API key reading its
-		// own row must not receive it (parity with /me and inventory projections).
-		if (user.role !== "admin") {
-			const { agentInternalDescription: _internal, ...rest } = target;
-			return c.json(rest);
-		}
-		return c.json(target);
-	});
+	);
 
 export default app;

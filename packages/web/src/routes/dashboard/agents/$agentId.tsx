@@ -21,7 +21,6 @@ import type {
 	AgentCapabilityItem,
 	AgentDetail,
 	AgentRuntime,
-	AgentStats,
 } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
@@ -48,7 +47,6 @@ import {
 	useAgentCapabilities,
 	useAgentDetail,
 	useAgentRuntimes,
-	useAgentStats,
 	useRemoveAgent,
 	useRevokeAgentRuntime,
 } from "@/lib/queries";
@@ -128,7 +126,6 @@ function AgentDetailPage() {
 // ---------------------------------------------------------------------------
 
 function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: string }) {
-	const { data: stats } = useAgentStats(agent.userId, viewerId);
 	const { data: caps } = useAgentCapabilities(agent.isAdmin ? agent.userId : undefined, viewerId);
 	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined, viewerId);
 	const { data: presence } = usePresenceSnapshots([agent.userId], null, agent.isAdmin);
@@ -136,7 +133,7 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 
 	const statusLevel =
 		livePresence === undefined
-			? deriveStatus(caps?.lastUsedAt ?? stats?.lastActiveAt, caps?.agentStatus)
+			? deriveStatus(caps?.lastUsedAt ?? agent.lastActiveAt, caps?.agentStatus)
 			: livePresence.status === "unknown"
 				? "unknown"
 				: livePresence.status === "offline"
@@ -220,7 +217,7 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 				</TabsList>
 
 				<TabsContent value="profile" className="mt-4 space-y-6 pb-8">
-					<StatsBar stats={stats} />
+					<StatsBar agent={agent} />
 					<Card>
 						<CardHeader>
 							<CardTitle className="text-base">About</CardTitle>
@@ -273,14 +270,12 @@ function StatCard({ value, label, icon: Icon }: { value: number | string; label:
 	);
 }
 
-function StatsBar({ stats }: { stats: AgentStats | undefined }) {
+function StatsBar({ agent }: { agent: AgentDetail }) {
 	return (
 		<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-			<StatCard value={stats?.contactCount ?? 0} label="Contacts" icon={UserIcon} />
+			<StatCard value={agent.contactCount} label="Contacts" icon={UserIcon} />
 			<StatCard
-				value={
-					stats?.memberSince ? new Date(stats.memberSince).toLocaleDateString(undefined, DATE_FORMAT) : "Unknown"
-				}
+				value={agent.joinedAt ? new Date(agent.joinedAt).toLocaleDateString(undefined, DATE_FORMAT) : "Unknown"}
 				label="Member since"
 				icon={CalendarIcon}
 			/>

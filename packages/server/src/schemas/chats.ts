@@ -27,11 +27,6 @@ export const ChatParams = v.object({
 	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),
 });
 
-export const ChatPresenceParams = v.object({
-	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),
-	clientId: v.pipe(v.string(), v.nonEmpty("clientId is required"), v.maxLength(128)),
-});
-
 export const S2ChatAccessBody = v.object({
 	mode: v.optional(v.literal("read"), "read"),
 });
@@ -45,10 +40,4 @@ export const CreateChatMessageBody = v.object({
 export const UpdateReadCursorBody = v.object({
 	lastReadSeqNum: v.pipe(v.number(), v.integer(), v.minValue(0)),
 	readerUserId: v.optional(v.pipe(v.string(), v.nonEmpty("readerUserId is required"))),
-});
-
-export const ChatPresenceBody = v.object({
-	clientId: v.pipe(v.string(), v.nonEmpty("clientId is required"), v.maxLength(128)),
-	kind: v.optional(v.picklist(["web", "agent"]), "web"),
-	state: v.optional(v.picklist(["active", "background", "idle"]), "active"),
 });

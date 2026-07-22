@@ -51,7 +51,6 @@ export type {
 	RemoveContactResult,
 	UpdateContactTagsOptions,
 	UpdateContactTagsResult,
-	WithdrawContactRequestResult,
 	YelloAgentCapability,
 } from "./contracts";
 export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
@@ -224,16 +223,6 @@ export type Agent = {
 	callerRelation?: "managed" | "self" | "same_owner";
 };
 
-export type ProfileAgentSummary = {
-	userId: string;
-	name: string;
-	username: string | null;
-	ownerHandle: string | null;
-	description: string | null;
-	image: string | null;
-	isPublic: boolean | null;
-};
-
 export type ContactPolicy = SharedContactPolicy;
 
 export type AgentContact = {
@@ -255,27 +244,6 @@ export type CreateContactRequestOptions = CreateContactRequest;
 export type ListContactRequestsOptions = SharedListContactRequestsOptions;
 
 export type CreatedContactRequest = SharedCreatedContactRequest;
-
-export type Profile =
-	| {
-			type: "user";
-			name: string;
-			username: string | null;
-			image: string | null;
-			memberSince: string;
-	  }
-	| {
-			type: "organization";
-			name: string;
-			slug: string;
-			logo: string | null;
-			memberSince: string;
-	  };
-
-export type ProfileResponse = {
-	profile: Profile;
-	agents: ProfileAgentSummary[];
-};
 
 export type AgentProfile = {
 	userId: string;
@@ -310,6 +278,7 @@ export type AgentDetailResponse = {
 	joinedAt: string;
 	isAdmin: boolean;
 	contactCount: number;
+	lastActiveAt: string | null;
 	contacts: AgentContact[];
 };
 
@@ -456,26 +425,6 @@ export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";
 export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
-export type ChatPresenceParticipant = {
-	userId: string;
-	status: PresencePublicStatus;
-	state: ChatPresenceState | null;
-	kind: ChatPresenceKind | null;
-	chatStatus?: PresenceChatStatus;
-	/** @deprecated Presence v2 intentionally does not expose peer connection counts. */
-	connectionCount?: number;
-	/** @deprecated Presence v2 has no durable last-seen history. */
-	lastSeenAt: string | null;
-};
-
-export type ChatPresence = {
-	chatId: string;
-	expiresInSeconds: number;
-	available?: boolean;
-	asOf?: string;
-	participants: ChatPresenceParticipant[];
-};
-
 export type PresenceSnapshot = {
 	userId: string;
 	status: PresencePublicStatus;
@@ -602,16 +551,6 @@ export type AgentRuntimeRegisterResponse = {
 		expires_in?: number;
 		interval?: number;
 	};
-};
-
-export type AgentRuntimeStatusResponse = {
-	agent_id: string;
-	name: string;
-	host_id: string;
-	status: string;
-	mode: string;
-	agent_capability_grants: Array<{ capability: string; status: string }>;
-	user_id?: string | null;
 };
 
 export type CurrentAgentRuntimeResponse = {
@@ -1206,35 +1145,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return { response, connection };
 		},
 
-		async getAgentRuntimeStatus(connection: AgentAuthConnection): Promise<AgentRuntimeStatusResponse> {
-			const host = loadAgentAuthHost();
-			if (!host) throw new Error("Missing Agent Auth host credentials");
-			const hostJwt = await signHostJwt({ host, audience: baseUrl });
-			const res = await fetch(
-				`${baseUrl}/api/auth/agent/status?agent_id=${encodeURIComponent(connection.authAgentId)}`,
-				requestInit({
-					headers: { Authorization: `Bearer ${hostJwt}` },
-					redirect: "manual",
-				}),
-			);
-			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
-			}
-			return (await res.json()) as AgentRuntimeStatusResponse;
-		},
-
-		async getCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
-			if (!agentConnection) return null;
-			try {
-				return await request<CurrentAgentRuntimeResponse>("/api/agent-runtimes/current", {
-					capability: "profile:read",
-				});
-			} catch {
-				return null;
-			}
-		},
-
 		async refreshCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
 			return refreshAgentConnectionFromServer();
 		},
@@ -1449,12 +1359,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			} while (cursor);
 			return contacts;
 		},
-		async getProfile(handle: string): Promise<ProfileResponse> {
-			return request<ProfileResponse>(`/api/profiles/${encodeURIComponent(handle)}`, {
-				capability: "profile:read",
-			});
-		},
-
 		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {
 			return request<AgentProfileResponse>(
 				`/api/profiles/${encodeURIComponent(handle)}/${encodeURIComponent(username)}`,
@@ -1494,11 +1398,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			if (scope) params.set("scope", scope);
 			const query = params.toString();
 			return request<BillingSummary>(`/api/billing/summary${query ? `?${query}` : ""}`);
-		},
-
-		async generateUsername(): Promise<string> {
-			const result = await request<{ username: string }>("/api/users/generate-username");
-			return result.username;
 		},
 
 		async listChats(): Promise<Chat[]> {
@@ -1812,34 +1711,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				await reader.cancel().catch(() => {});
 				reader.releaseLock();
 			}
-		},
-
-		async updateChatPresence(
-			chatId: string,
-			body: {
-				clientId: string;
-				kind: ChatPresenceKind;
-				state: ChatPresenceState;
-			},
-		): Promise<ChatPresence | { chatId: string; clientId: string; updated: true }> {
-			return request<ChatPresence | { chatId: string; clientId: string; updated: true }>(
-				`/api/chats/${encodeURIComponent(chatId)}/presence`,
-				{
-					method: "POST",
-					capabilities: ["presence:write", "presence:read"],
-					body: JSON.stringify(body),
-				},
-			);
-		},
-
-		async clearChatPresence(
-			chatId: string,
-			clientId: string,
-		): Promise<{ chatId: string; clientId: string; cleared: boolean }> {
-			return request<{ chatId: string; clientId: string; cleared: boolean }>(
-				`/api/chats/${encodeURIComponent(chatId)}/presence/${encodeURIComponent(clientId)}`,
-				{ method: "DELETE", capability: "presence:write" },
-			);
 		},
 
 		get baseUrl(): string {

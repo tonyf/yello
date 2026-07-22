@@ -454,8 +454,8 @@ describe("agent contacts", () => {
 			},
 		]);
 		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/contacts?agentUserId=source%2Fwith%20slash&limit=100",
-			"http://server.test/api/contacts?agentUserId=source%2Fwith%20slash&limit=100&cursor=next-page",
+			"http://server.test/api/contacts?agentUserId=source%2Fwith+slash&limit=100",
+			"http://server.test/api/contacts?agentUserId=source%2Fwith+slash&limit=100&cursor=next-page",
 		]);
 	});
 

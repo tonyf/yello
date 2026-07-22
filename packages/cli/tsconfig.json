@@ -3,6 +3,12 @@
 		"target": "ES2022",
 		"module": "ESNext",
 		"moduleResolution": "bundler",
+		"jsx": "react-jsx",
+		"jsxImportSource": "react",
+		"paths": {
+			"@server/*": ["../server/src/*"],
+			"@server": ["../server/src/index.ts"]
+		},
 		"strict": true,
 		"esModuleInterop": true,
 		"skipLibCheck": true,

@@ -6,6 +6,8 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { ApiType } from "@yellobook/server";
+import { hc } from "hono/client";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 import { ApiError, createSharedApiClient } from "./client";
 import {
@@ -822,6 +824,28 @@ function unwrapData<T>(result: T | { data?: T }): T {
 	return result as T;
 }
 
+async function unwrap<T>(res: {
+	ok: boolean;
+	status: number;
+	json(): Promise<unknown>;
+	text(): Promise<string>;
+}): Promise<T> {
+	if (!res.ok) {
+		let errMsg = `HTTP ${res.status}`;
+		try {
+			const body = (await res.json()) as { error?: string; message?: string };
+			errMsg = body.error ?? body.message ?? errMsg;
+		} catch {
+			/* ignore */
+		}
+		throw new ApiError(errMsg, res.status);
+	}
+
+	const text = await res.text();
+	if (!text) return undefined as T;
+	return JSON.parse(text) as T;
+}
+
 function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 	let eventName = "";
 	const dataLines: string[] = [];
@@ -889,6 +913,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		};
 	}
 
+	// Better Auth is mounted behind a wildcard and is intentionally not part of ApiType.
 	async function request<T>(path: string, options: ApiRequestInit = {}): Promise<T> {
 		const url = `${baseUrl}${path}`;
 		const fetchOptions = { ...options } as ApiRequestInit;
@@ -914,28 +939,33 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		return JSON.parse(text) as T;
 	}
 
-	async function requestAllPages<T>(path: string, options: ApiRequestInit = {}): Promise<T[]> {
-		const separator = path.indexOf("?");
-		const pathname = separator === -1 ? path : path.slice(0, separator);
-		const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
-		params.set("pageSize", "100");
-
-		const data: T[] = [];
-		for (let page = 1; ; page += 1) {
-			params.set("page", String(page));
-			const response = await request<PaginatedResponse<T>>(`${pathname}?${params.toString()}`, options);
-			if (
-				!Array.isArray(response.data) ||
-				!response.pagination ||
-				!Number.isInteger(response.pagination.totalPages) ||
-				response.pagination.totalPages < 0
-			) {
-				throw new Error(`Invalid paginated response from ${pathname}`);
-			}
-			data.push(...response.data);
-			if (page >= response.pagination.totalPages) return data;
-		}
-	}
+	const rpcFetch = (input: string | URL | Request, init?: RequestInit) =>
+		globalThis.fetch(
+			input,
+			requestInit({
+				...init,
+				...(init?.headers
+					? {
+							headers: (() => {
+								const headers = Object.fromEntries(new Headers(init.headers).entries());
+								for (const [lower, canonical] of [
+									["authorization", "Authorization"],
+									["accept", "Accept"],
+									["content-type", "Content-Type"],
+								] as const) {
+									if (headers[lower]) {
+										headers[canonical] = headers[lower];
+										delete headers[lower];
+									}
+								}
+								return headers;
+							})(),
+						}
+					: {}),
+				redirect: "manual",
+			}),
+		);
+	const rpc = hc<ApiType>(`${baseUrl}/api`, { fetch: rpcFetch });
 
 	const sharedApi = createSharedApiClient({
 		request,
@@ -956,9 +986,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		if (!agentConnection) return null;
 		let current: CurrentAgentRuntimeResponse | null = null;
 		try {
-			current = await request<CurrentAgentRuntimeResponse>("/api/agent-runtimes/current", {
-				capability: "profile:read",
-			});
+			current = await unwrap<CurrentAgentRuntimeResponse>(
+				await rpc["agent-runtimes"].current.$get(undefined, {
+					headers: await buildHeaders({ capability: "profile:read" }),
+				}),
+			);
 		} catch {
 			return null;
 		}
@@ -1101,27 +1133,18 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				audience: baseUrl,
 				agentPublicJwk: agentKeypair.publicJwk,
 			});
-			const res = await fetch(
-				`${baseUrl}/api/agent-runtimes/register`,
-				requestInit({
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${hostJwt}`,
+			const response = await unwrap<AgentRuntimeRegisterResponse>(
+				await rpc["agent-runtimes"].register.$post(
+					{
+						json: {
+							...input,
+							capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
+							host_name: input.host_name ?? host.hostName,
+						},
 					},
-					body: JSON.stringify({
-						...input,
-						capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
-						host_name: input.host_name ?? host.hostName,
-					}),
-					redirect: "manual",
-				}),
+					{ headers: { "Content-Type": "application/json", Authorization: `Bearer ${hostJwt}` } },
+				),
 			);
-			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-				throw new Error(body.error ?? body.message ?? `HTTP ${res.status}`);
-			}
-			const response = (await res.json()) as AgentRuntimeRegisterResponse;
 			const now = new Date().toISOString();
 			const connection: AgentAuthConnection = {
 				version: 1,
@@ -1148,18 +1171,22 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgentRuntimes(agentUserId: string): Promise<AgentRuntimeLink[]> {
-			const result = await request<{ data: AgentRuntimeLink[] }>(
-				`/api/agent-runtimes?agentUserId=${encodeURIComponent(agentUserId)}`,
-				{ capability: "profile:read" },
+			const result = await unwrap<{ data: AgentRuntimeLink[] }>(
+				await rpc["agent-runtimes"].$get(
+					{ query: { agentUserId } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
 			);
 			return Array.isArray(result.data) ? result.data : [];
 		},
 
 		async revokeAgentRuntime(runtimeLinkId: string): Promise<{ revoked: true }> {
-			return request<{ revoked: true }>(`/api/agent-runtimes/${encodeURIComponent(runtimeLinkId)}`, {
-				method: "DELETE",
-				capability: "profile:update",
-			});
+			return unwrap<{ revoked: true }>(
+				await rpc["agent-runtimes"][":runtimeLinkId"].$delete(
+					{ param: { runtimeLinkId } },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
+			);
 		},
 
 		async waitForAgentRuntimeApproval(
@@ -1190,7 +1217,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async getMe(): Promise<Session["user"] | null> {
 			try {
-				return await request<Session["user"]>("/api/users/me", { capability: "profile:read" });
+				return await unwrap<Session["user"]>(
+					await rpc.users.me.$get(undefined, { headers: await buildHeaders({ capability: "profile:read" }) }),
+				);
 			} catch {
 				return null;
 			}
@@ -1198,16 +1227,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
 			try {
-				return await request<{ owner: AgentOwner; ownerHandle: string }>("/api/users/me/owner", {
-					capability: "profile:read",
-				});
+				return await unwrap<{ owner: AgentOwner; ownerHandle: string }>(
+					await rpc.users.me.owner.$get(undefined, {
+						headers: await buildHeaders({ capability: "profile:read" }),
+					}),
+				);
 			} catch {
 				return null;
 			}
 		},
 
 		async getMyScopes(): Promise<UserScopesResponse> {
-			return request<UserScopesResponse>("/api/users/me/scopes");
+			return unwrap<UserScopesResponse>(
+				await rpc.users.me.scopes.$get(undefined, { headers: await buildHeaders() }),
+			);
 		},
 
 		async signOut(): Promise<void> {
@@ -1313,25 +1346,24 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
-			type ContactPage = {
-				data: Array<{
-					contactId: string;
-					contactAgentUserId: string;
-					available: boolean;
-					peer: { name: string; image: string | null } | null;
-					createdAt: string;
-					outboundPolicy: AgentContact["policy"];
-				}>;
-				page: { cursor: string | null; hasMore: boolean };
-			};
 			const contacts: AgentContact[] = [];
 			let cursor: string | null = null;
 			do {
-				const params = new URLSearchParams({ limit: "100" });
-				if (cursor) params.set("cursor", cursor);
-				const response = await request<ContactPage>(
-					`/api/contacts?agentUserId=${encodeURIComponent(agentUserId)}&${params.toString()}`,
-					{ capability: "contacts:list" },
+				const response: {
+					data: Array<{
+						contactId: string;
+						contactAgentUserId: string;
+						available: boolean;
+						peer: { name: string; image: string | null } | null;
+						createdAt: string;
+						outboundPolicy: AgentContact["policy"];
+					}>;
+					page: { cursor: string | null; hasMore: boolean };
+				} = await unwrap(
+					await rpc.contacts.$get(
+						{ query: { agentUserId, limit: "100", ...(cursor ? { cursor } : {}) } },
+						{ headers: await buildHeaders({ capability: "contacts:list" }) },
+					),
 				);
 				if (!Array.isArray(response.data) || !response.page) {
 					throw new Error("Invalid agent contacts response");
@@ -1358,16 +1390,21 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return contacts;
 		},
 		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {
-			return request<AgentProfileResponse>(
-				`/api/profiles/${encodeURIComponent(handle)}/${encodeURIComponent(username)}`,
-				{ capability: "profile:read" },
+			return unwrap<AgentProfileResponse>(
+				await rpc.profiles[":handle"][":username"].$get(
+					{ param: { handle, username } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
 			);
 		},
 
 		async getAgentDetail(agentUserId: string): Promise<AgentDetailResponse> {
-			return request<AgentDetailResponse>(`/api/users/${encodeURIComponent(agentUserId)}/detail`, {
-				capability: "profile:read",
-			});
+			return unwrap<AgentDetailResponse>(
+				await rpc.users[":id"].detail.$get(
+					{ param: { id: agentUserId } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
+			);
 		},
 
 		async createAgent(body: {
@@ -1383,59 +1420,76 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 			created: boolean;
 		}> {
-			return request("/api/users", {
-				method: "POST",
-				body: JSON.stringify(body),
-			});
+			return unwrap(await rpc.users.$post({ json: body }, { headers: await buildHeaders() }));
 		},
 
 		// API keys are minted from the web dashboard only; clients consume them via YELLO_API_KEY.
 
 		async getBillingSummary(scope?: string): Promise<BillingSummary> {
-			const params = new URLSearchParams();
-			if (scope) params.set("scope", scope);
-			const query = params.toString();
-			return request<BillingSummary>(`/api/billing/summary${query ? `?${query}` : ""}`);
+			return unwrap<BillingSummary>(
+				await rpc.billing.summary.$get({ query: scope ? { scope } : {} }, { headers: await buildHeaders() }),
+			);
 		},
 
 		async listChats(): Promise<Chat[]> {
-			return requestAllPages<Chat>("/api/chats", {
-				capability: "chats:list",
-			});
+			const chats: Chat[] = [];
+			for (let page = 1; ; page += 1) {
+				const response = await unwrap<PaginatedResponse<Chat>>(
+					await rpc.chats.$get(
+						{ query: { pageSize: "100", page: String(page) } },
+						{ headers: await buildHeaders({ capability: "chats:list" }) },
+					),
+				);
+				if (
+					!Array.isArray(response.data) ||
+					!response.pagination ||
+					!Number.isInteger(response.pagination.totalPages) ||
+					response.pagination.totalPages < 0
+				) {
+					throw new Error("Invalid paginated response from /api/chats");
+				}
+				chats.push(...response.data);
+				if (page >= response.pagination.totalPages) return chats;
+			}
 		},
 
 		async getChatDetail(chatId: string): Promise<ChatDetail> {
-			return request<ChatDetail>(`/api/chats/${encodeURIComponent(chatId)}`, { capability: "chats:read" });
+			return unwrap<ChatDetail>(
+				await rpc.chats[":chatId"].$get(
+					{ param: { chatId } },
+					{ headers: await buildHeaders({ capability: "chats:read" }) },
+				),
+			);
 		},
 
 		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {
-			return request<ChatPiiRevealsResponse>(`/api/chats/${encodeURIComponent(chatId)}/permissions/reveals`, {
-				capability: "chats:read",
-			});
+			return unwrap<ChatPiiRevealsResponse>(
+				await rpc.chats[":chatId"].permissions.reveals.$get(
+					{ param: { chatId } },
+					{ headers: await buildHeaders({ capability: "chats:read" }) },
+				),
+			);
 		},
 
 		async getChatPermissions(
 			chatId: string,
 			options: { senderUserId?: string; signal?: AbortSignal } = {},
 		): Promise<ChatPermissions> {
-			const params = new URLSearchParams();
-			if (options.senderUserId) params.set("senderUserId", options.senderUserId);
-			const query = params.toString();
-			return request<ChatPermissions>(
-				`/api/chats/${encodeURIComponent(chatId)}/permissions${query ? `?${query}` : ""}`,
-				{
-					capability: "data:request",
-					signal: options.signal,
-				},
+			return unwrap<ChatPermissions>(
+				await rpc.chats[":chatId"].permissions.$get(
+					{ param: { chatId }, query: options.senderUserId ? { senderUserId: options.senderUserId } : {} },
+					{ headers: await buildHeaders({ capability: "data:request" }), init: { signal: options.signal } },
+				),
 			);
 		},
 
 		async getS2ChatAccess(chatId: string): Promise<S2ChatAccess> {
-			return request<S2ChatAccess>(`/api/chats/${encodeURIComponent(chatId)}/s2-access`, {
-				method: "POST",
-				capability: "chats:read",
-				body: JSON.stringify({ mode: "read" }),
-			});
+			return unwrap<S2ChatAccess>(
+				await rpc.chats[":chatId"]["s2-access"].$post(
+					{ param: { chatId }, json: { mode: "read" } },
+					{ headers: await buildHeaders({ capability: "chats:read" }) },
+				),
+			);
 		},
 
 		async sendChatMessage(
@@ -1446,11 +1500,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				senderUserId?: string;
 			},
 		): Promise<SendChatMessageResult> {
-			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
-				method: "POST",
-				capability: "chats:send",
-				body: JSON.stringify(body),
-			});
+			return unwrap<SendChatMessageResult>(
+				await rpc.chats[":chatId"].messages.$post(
+					{ param: { chatId }, json: body },
+					{ headers: await buildHeaders({ capability: "chats:send" }) },
+				),
+			);
 		},
 
 		async updateChatReadCursor(
@@ -1460,22 +1515,21 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				readerUserId?: string;
 			},
 		): Promise<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }> {
-			return request<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }>(
-				`/api/chats/${encodeURIComponent(chatId)}/read-cursor`,
-				{
-					method: "PUT",
-					capability: "chats:read",
-					body: JSON.stringify(body),
-				},
+			return unwrap<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }>(
+				await rpc.chats[":chatId"]["read-cursor"].$put(
+					{ param: { chatId }, json: body },
+					{ headers: await buildHeaders({ capability: "chats:read" }) },
+				),
 			);
 		},
 
 		async listWebhookEndpoints(filter: { agentUserId: string }): Promise<WebhookEndpoint[]> {
-			const params = new URLSearchParams();
-			params.set("agentUserId", filter.agentUserId);
-			const result = await request<WebhookEndpoint[]>(`/api/webhook-endpoints?${params.toString()}`, {
-				capability: "profile:read",
-			});
+			const result = await unwrap<WebhookEndpoint[]>(
+				await rpc["webhook-endpoints"].$get(
+					{ query: { agentUserId: filter.agentUserId } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
+			);
 			return Array.isArray(result) ? result : [];
 		},
 
@@ -1484,11 +1538,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			url: string;
 			deliveryMode?: "webhook";
 		}): Promise<CreatedWebhookEndpoint> {
-			return request<CreatedWebhookEndpoint>("/api/webhook-endpoints", {
-				method: "POST",
-				capability: "profile:update",
-				body: JSON.stringify(body),
-			});
+			return unwrap<CreatedWebhookEndpoint>(
+				await rpc["webhook-endpoints"].$post(
+					{ json: body },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
+			);
 		},
 
 		async updateWebhookEndpoint(
@@ -1498,39 +1553,39 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				deliveryMode?: "webhook";
 			},
 		): Promise<WebhookEndpoint> {
-			return request<WebhookEndpoint>(`/api/webhook-endpoints/${encodeURIComponent(endpointId)}`, {
-				method: "PATCH",
-				capability: "profile:update",
-				body: JSON.stringify(body),
-			});
+			return unwrap<WebhookEndpoint>(
+				await rpcFetch(rpc["webhook-endpoints"][":endpointId"].$url({ param: { endpointId } }), {
+					method: "PATCH",
+					headers: await buildHeaders({ capability: "profile:update" }),
+					body: JSON.stringify(body),
+				}),
+			);
 		},
 
 		async rotateWebhookEndpointSecret(endpointId: string): Promise<RotatedWebhookEndpointSecret> {
-			return request<RotatedWebhookEndpointSecret>(
-				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}/rotate-secret`,
-				{
-					method: "POST",
-					capability: "profile:update",
-				},
+			return unwrap<RotatedWebhookEndpointSecret>(
+				await rpc["webhook-endpoints"][":endpointId"]["rotate-secret"].$post(
+					{ param: { endpointId } },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
 			);
 		},
 
 		async revokeWebhookEndpoint(endpointId: string): Promise<{ id: string; revoked: true; revokedAt?: string }> {
-			return request<{ id: string; revoked: true; revokedAt?: string }>(
-				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}`,
-				{
-					method: "DELETE",
-					capability: "profile:update",
-				},
+			return unwrap<{ id: string; revoked: true; revokedAt?: string }>(
+				await rpc["webhook-endpoints"][":endpointId"].$delete(
+					{ param: { endpointId } },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
 			);
 		},
 
 		async listWebhookDeliveryAttempts(endpointId: string): Promise<WebhookDeliveryAttempt[]> {
-			const result = await request<WebhookDeliveryAttempt[]>(
-				`/api/webhook-endpoints/${encodeURIComponent(endpointId)}/delivery-attempts`,
-				{
-					capability: "profile:read",
-				},
+			const result = await unwrap<WebhookDeliveryAttempt[]>(
+				await rpc["webhook-endpoints"][":endpointId"]["delivery-attempts"].$get(
+					{ param: { endpointId } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
 			);
 			return Array.isArray(result) ? result : [];
 		},
@@ -1542,9 +1597,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				createdAt: string;
 			}>;
 		}> {
-			return request(`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants`, {
-				capability: "profile:read",
-			});
+			return unwrap(
+				await rpc.users[":id"]["visibility-grants"].$get(
+					{ param: { id: agentUserId } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
+			);
 		},
 
 		async createVisibilityGrant(
@@ -1557,20 +1615,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				createdAt: string;
 			};
 		}> {
-			return request(`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants`, {
-				method: "POST",
-				capability: "profile:update",
-				body: JSON.stringify({ organizationSlug }),
-			});
+			return unwrap(
+				await rpc.users[":id"]["visibility-grants"].$post(
+					{ param: { id: agentUserId }, json: { organizationSlug } },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
+			);
 		},
 
 		async deleteVisibilityGrant(agentUserId: string, grantId: string): Promise<{ deleted: true }> {
-			return request(
-				`/api/users/${encodeURIComponent(agentUserId)}/visibility-grants/${encodeURIComponent(grantId)}`,
-				{
-					method: "DELETE",
-					capability: "profile:update",
-				},
+			return unwrap(
+				await rpc.users[":id"]["visibility-grants"][":grantId"].$delete(
+					{ param: { id: agentUserId, grantId } },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
 			);
 		},
 
@@ -1578,11 +1636,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			state?: ChatPresenceState;
 			context?: { chatId?: string | null } | null;
 		}): Promise<PresenceSession> {
-			return request<PresenceSession>("/api/presence/sessions", {
-				method: "POST",
-				capability: "presence:write",
-				body: JSON.stringify(body),
-			});
+			return unwrap<PresenceSession>(
+				await rpc.presence.sessions.$post(
+					{ json: body },
+					{ headers: await buildHeaders({ capability: "presence:write" }) },
+				),
+			);
 		},
 
 		async renewPresenceSession(
@@ -1593,30 +1652,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				context?: { chatId?: string | null } | null;
 			},
 		): Promise<RenewPresenceSessionResult> {
-			const res = await fetch(
-				`${baseUrl}/api/presence/sessions/${encodeURIComponent(sessionId)}`,
-				requestInit({
-					method: "PUT",
-					headers: await buildHeaders(
-						{
-							headers: { "x-presence-token": token },
-						},
-						false,
-					),
-					body: JSON.stringify(body),
-					redirect: "manual",
-				}),
+			const res = await rpc.presence.sessions[":sessionId"].$put(
+				{ param: { sessionId }, json: body },
+				{ headers: await buildHeaders({ headers: { "x-presence-token": token } }, false) },
 			);
-			if (!res.ok) {
-				let errMsg = `HTTP ${res.status}`;
-				try {
-					const errorBody = (await res.json()) as { error?: string; message?: string };
-					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
-				} catch {
-					/* ignore */
-				}
-				throw new ApiError(errMsg, res.status);
-			}
+			await unwrap<void>(res);
 			return {
 				token: res.headers.get("x-presence-token"),
 				expiresAt: res.headers.get("x-presence-expires-at"),
@@ -1624,37 +1664,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async deletePresenceSession(sessionId: string, token: string): Promise<void> {
-			const res = await fetch(
-				`${baseUrl}/api/presence/sessions/${encodeURIComponent(sessionId)}`,
-				requestInit({
-					method: "DELETE",
-					headers: await buildHeaders(
-						{
-							headers: { "x-presence-token": token },
-						},
-						false,
-					),
-					redirect: "manual",
-				}),
+			const res = await rpc.presence.sessions[":sessionId"].$delete(
+				{ param: { sessionId } },
+				{ headers: await buildHeaders({ headers: { "x-presence-token": token } }, false) },
 			);
-			if (!res.ok) {
-				let errMsg = `HTTP ${res.status}`;
-				try {
-					const errorBody = (await res.json()) as { error?: string; message?: string };
-					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
-				} catch {
-					/* ignore */
-				}
-				throw new ApiError(errMsg, res.status);
-			}
+			await unwrap<void>(res);
 		},
 
 		async queryPresence(body: { userIds: string[]; chatId?: string | null }): Promise<PresenceSnapshotResponse> {
-			return request<PresenceSnapshotResponse>("/api/presence/query", {
-				method: "POST",
-				capability: "presence:read",
-				body: JSON.stringify(body),
-			});
+			return unwrap<PresenceSnapshotResponse>(
+				await rpc.presence.query.$post(
+					{ json: { userIds: body.userIds, ...(body.chatId ? { chatId: body.chatId } : {}) } },
+					{ headers: await buildHeaders({ capability: "presence:read" }) },
+				),
+			);
 		},
 
 		async *subscribePresence(
@@ -1663,13 +1686,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		): AsyncGenerator<PresenceStreamEvent> {
 			const params = new URLSearchParams({ userIds: body.userIds.join(",") });
 			if (body.chatId) params.set("chatId", body.chatId);
-			const headers = await buildHeaders({
-				capability: "presence:read",
-				headers: { Accept: "text/event-stream" },
-			});
-			const res = await fetch(
-				`${baseUrl}/api/presence/events?${params.toString()}`,
-				requestInit({ headers, signal: options.signal, redirect: "manual" }),
+			const res = await rpc.presence.events.$get(
+				{ query: { userIds: body.userIds.join(","), ...(body.chatId ? { chatId: body.chatId } : {}) } },
+				{
+					headers: await buildHeaders({
+						capability: "presence:read",
+						headers: { Accept: "text/event-stream" },
+					}),
+					init: { signal: options.signal },
+				},
 			);
 			if (!res.ok) {
 				let errMsg = `HTTP ${res.status}`;

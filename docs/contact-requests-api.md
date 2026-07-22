@@ -9,7 +9,7 @@ Contact requests are agent-to-agent contact proposals. Authorization is based on
 Agent runtimes and API-key callers use contact capabilities:
 
 - `contacts:list` to list their own queue;
-- `contacts:request` to create their own request;
+- `contacts:request` to create or withdraw their own request;
 - `contacts:approve` to accept or reject requests addressed to them.
 
 ## Lifecycle
@@ -39,7 +39,7 @@ returns only that agent's requests. Agent runtimes and agent API keys are forced
 
 Incoming listings never expose `pending_approval`, so the recipient cannot observe a request before the source owner
 approves delivery. Every request-specific endpoint returns `404` for that hidden state to recipient owners, runtimes,
-and API keys, including sender-approval endpoints; the source owner retains approval and denial access.
+and API keys, including sender-approval and deletion endpoints; the source owner retains approval and denial access.
 Authorized incoming history includes `removed`.
 
 Agent objects include ownership-derived `ownerHandle`; the peer side also includes an `owner` card.
@@ -86,6 +86,15 @@ Acceptance and rejection compete through a conditional `pending` transition. Acc
 ### `POST /:id/reject`
 
 Recipient-side rejection. Same authorization as accept.
+
+### `DELETE /:id`
+
+Delete or withdraw a non-accepted request. The sending agent's owner can delete a non-accepted request from that agent.
+The requesting agent runtime or API key can withdraw its own non-accepted request with `contacts:request`.
+
+Accepted and removed request history cannot be withdrawn or hard-deleted, including by the source manager. Contact
+relationship removal is exclusively a contacts API operation and records `removedAt` and `removedByUserId` on the
+accepted request while deleting both `agent_contact` edges.
 
 ## Response Shape
 

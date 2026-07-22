@@ -650,6 +650,39 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 
 		return c.json({ rejected: true });
+	})
+
+	/** DELETE /:id — Delete a contact request. */
+	.delete("/:id", sValidator("param", IdParam, validationHook), async (c) => {
+		const { id: requestId } = c.req.valid("param");
+		const caller = c.get("user");
+		const agentSession = c.get("agentSession");
+		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+
+		if (!request) {
+			return c.json({ error: "Contact request not found" }, 404);
+		}
+
+		const callerScope = await resolveRequestCallerScope(caller, request);
+		if (pendingApprovalIsHidden(request, callerScope)) {
+			return c.json({ error: "Contact request not found" }, 404);
+		}
+		const canWithdraw =
+			callerScope.isSourceAgent &&
+			(!agentSession ||
+				agentHasContactCapability(agentSession, "contacts:request", caller.id, request.sourceAgentUserId));
+
+		if (!callerScope.canManageSource && !canWithdraw) {
+			return c.json({ error: "You do not have permission to delete this contact request" }, 403);
+		}
+
+		if (request.status === "accepted" || request.status === "removed") {
+			return c.json({ error: "Accepted contact relationship history cannot be deleted" }, 400);
+		}
+
+		await db.delete(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+
+		return c.json({ deleted: true });
 	});
 
 export default app;

@@ -625,6 +625,7 @@ describe("discovery and contact client contract", () => {
 		await client.rejectContactRequest("request-1");
 		await client.approveContactRequestSend("request-1");
 		await client.denyContactRequestSend("request-1");
+		await client.withdrawContactRequest("request-1");
 		await client.createChat({ peerAgentUserId: "agent-2" });
 		expect(calls.map((call) => call.capability)).toEqual([
 			"contacts:list",
@@ -637,11 +638,12 @@ describe("discovery and contact client contract", () => {
 			"contacts:approve",
 			"contacts:approve",
 			"contacts:approve",
+			"contacts:request",
 			"chats:create",
 		]);
 		expect(calls[1]?.path).toBe("/api/directory/agents");
 		expect(JSON.parse(calls[5]?.body ?? "null")).toEqual({ targetAgentUserId: "agent-2" });
-		expect(JSON.parse(calls[10]?.body ?? "null")).toEqual({ peerAgentUserId: "agent-2" });
+		expect(JSON.parse(calls[11]?.body ?? "null")).toEqual({ peerAgentUserId: "agent-2" });
 	});
 
 	test("uses the authenticated self alias when contact removal has no local agent id", async () => {
@@ -751,6 +753,7 @@ describe("discovery and contact client contract", () => {
 		await client.rejectContactRequest("request/1");
 		await client.approveContactRequestSend("request/1", { policy: { version: 2, rules: {} } });
 		await client.denyContactRequestSend("request/1");
+		await client.withdrawContactRequest("request/1");
 		await client.createChat({ agentUserId: "agent-1", peerAgentHandle: "other/two" });
 
 		expect(captured.map(({ url, init }) => `${init.method ?? "GET"} ${url}`)).toEqual([
@@ -764,6 +767,7 @@ describe("discovery and contact client contract", () => {
 			"POST http://server.test/api/contact-requests/request%2F1/reject",
 			"POST http://server.test/api/contact-requests/request%2F1/approve-send",
 			"POST http://server.test/api/contact-requests/request%2F1/deny-send",
+			"DELETE http://server.test/api/contact-requests/request%2F1",
 			"POST http://server.test/api/chats",
 		]);
 		expect(JSON.parse(String(capturedRequest(captured, 5).init.body))).toEqual({
@@ -771,7 +775,7 @@ describe("discovery and contact client contract", () => {
 			targetAgentHandle: "other/two",
 			reason: "Hello",
 		});
-		expect(JSON.parse(String(capturedRequest(captured, 10).init.body))).toEqual({
+		expect(JSON.parse(String(capturedRequest(captured, 11).init.body))).toEqual({
 			agentUserId: "agent-1",
 			peerAgentHandle: "other/two",
 		});

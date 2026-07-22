@@ -25,6 +25,7 @@ import type {
 	RemoveContactResult,
 	UpdateContactTagsOptions,
 	UpdateContactTagsResult,
+	WithdrawContactRequestResult,
 	YelloAgentCapability,
 } from "./contracts";
 
@@ -71,6 +72,13 @@ async function actingAgentUserId(options: { agentUserId?: string }, client: Shar
  */
 export function createSharedApiClient(client: SharedApiClientOptions) {
 	const { request } = client;
+	async function withdrawContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
+		return request<WithdrawContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+			method: "DELETE",
+			capability: "contacts:request",
+		});
+	}
+
 	async function requestContactRequestPage(
 		options: ListContactRequestsOptions & { direction: ContactRequestDirection },
 	): Promise<ContactRequestListResponse> {
@@ -229,6 +237,8 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 				{ method: "POST", capability: "contacts:approve" },
 			);
 		},
+
+		withdrawContactRequest,
 
 		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {
 			return request<Chat & { created?: boolean }>("/api/chats", {

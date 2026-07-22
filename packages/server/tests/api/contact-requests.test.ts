@@ -86,10 +86,10 @@ const mockDb = {
 	},
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
@@ -107,7 +107,7 @@ vi.mock("@/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -118,7 +118,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
@@ -129,11 +129,11 @@ vi.mock("@/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
-vi.mock("@/lib/agent-handles", () => ({
+vi.mock("@server/lib/agent-handles", () => ({
 	resolveAgentIdentifier: mockResolveAgentIdentifier,
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const t: Record<string, unknown> = { _name: name };
 		for (const col of cols) t[col] = { _col: `${name}.${col}` };
@@ -174,7 +174,7 @@ vi.mock("drizzle-orm", () => ({
 	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
 }));
 
-vi.mock("@/lib/contact-relationships", () => {
+vi.mock("@server/lib/contact-relationships", () => {
 	class ContactRelationshipInactiveError extends Error {}
 	return {
 		ContactRelationshipInactiveError,
@@ -196,8 +196,8 @@ vi.mock("@/lib/contact-relationships", () => {
 	};
 });
 
-const { default: contactRequestsRouter } = await import("@/api/contact-requests");
-const { DEFAULT_PII_MODES } = await import("@/lib/contact-policy");
+const { default: contactRequestsRouter } = await import("@server/api/contact-requests");
+const { DEFAULT_PII_MODES } = await import("@server/lib/contact-policy");
 const app = new Hono().route("/", contactRequestsRouter);
 
 function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {

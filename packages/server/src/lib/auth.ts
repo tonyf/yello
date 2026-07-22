@@ -2,6 +2,49 @@ import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
 import { dash } from "@better-auth/infra";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import {
+	type CapabilityConstraintContext,
+	capabilityGrantMatchesContext,
+} from "@server/lib/agent-capability-constraints";
+import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@server/lib/authorization";
+import { hasOrganizationPlan, isOrgBillingManager } from "@server/lib/billing";
+import { contactCapabilityContext } from "@server/lib/contact-capability-context";
+import {
+	deleteAgentAfterRelationshipMutations,
+	type ListAgentContactsInput,
+	listAgentContacts,
+	type RemoveAgentContactInput,
+	removeAgentContact,
+} from "@server/lib/contact-relationships";
+import {
+	sendCollaboratorInviteEmail,
+	sendEmail,
+	sendResetPasswordEmail,
+	sendVerificationEmail,
+} from "@server/lib/email";
+import {
+	canUserCreateOrganization,
+	organizationAccessControl,
+	organizationRoles,
+} from "@server/lib/organization-access";
+import { getPortlessTrustedOrigins, getWebUrl } from "@server/lib/portless";
+import {
+	acceptReservedSignupInvite,
+	isSignupInviteRequired,
+	normalizeInviteEmail,
+	releaseSignupInviteReservation,
+	reserveSignupInviteForEmail,
+	type SignupInviteReservation,
+} from "@server/lib/signup-invites";
+import {
+	decideUsernameUpdate,
+	generateUniqueUsername,
+	isUsernameAvailable,
+	isValidUsername,
+	normalizeUsername,
+} from "@server/lib/username";
 import { YELLO_AGENT_CAPABILITY_INPUTS } from "@yellobook/core/contracts";
 import { autumn } from "autumn-js/better-auth";
 import { APIError, betterAuth } from "better-auth";
@@ -11,41 +54,10 @@ import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { type CapabilityConstraintContext, capabilityGrantMatchesContext } from "@/lib/agent-capability-constraints";
-import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@/lib/authorization";
-import { hasOrganizationPlan, isOrgBillingManager } from "@/lib/billing";
-import { contactCapabilityContext } from "@/lib/contact-capability-context";
-import {
-	deleteAgentAfterRelationshipMutations,
-	type ListAgentContactsInput,
-	listAgentContacts,
-	type RemoveAgentContactInput,
-	removeAgentContact,
-} from "@/lib/contact-relationships";
-import { sendCollaboratorInviteEmail, sendEmail, sendResetPasswordEmail, sendVerificationEmail } from "@/lib/email";
-import { canUserCreateOrganization, organizationAccessControl, organizationRoles } from "@/lib/organization-access";
-import { getPortlessTrustedOrigins, getWebUrl } from "@/lib/portless";
-import {
-	acceptReservedSignupInvite,
-	isSignupInviteRequired,
-	normalizeInviteEmail,
-	releaseSignupInviteReservation,
-	reserveSignupInviteForEmail,
-	type SignupInviteReservation,
-} from "@/lib/signup-invites";
-import {
-	decideUsernameUpdate,
-	generateUniqueUsername,
-	isUsernameAvailable,
-	isValidUsername,
-	normalizeUsername,
-} from "@/lib/username";
 
-export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capabilities";
+export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@server/lib/capabilities";
 
-import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@server/lib/capabilities";
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 
@@ -546,7 +558,7 @@ export const auth = betterAuth({
 	// proxy uses. BETTER_AUTH_URL always wins and is required in production.
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
-	// Per-IP limits on auth endpoints (sign-in/sign-up/etc.); custom API limits live in @/lib/rate-limit.
+	// Per-IP limits on auth endpoints (sign-in/sign-up/etc.); custom API limits live in @server/lib/rate-limit.
 	// get-session gets its own generous rule: it is a cookie-authenticated read the web app
 	// issues on route-guard navigations, not a brute-force surface — the blanket 60/min meant
 	// for credential endpoints was 429ing normal tab navigation in prod (YELLO-117).

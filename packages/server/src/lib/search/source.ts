@@ -1,3 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { formatAgentHandle } from "@server/lib/agent-handles";
 import {
 	aliasedTable,
 	and,
@@ -14,9 +17,6 @@ import {
 	or,
 	sql,
 } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { formatAgentHandle } from "@/lib/agent-handles";
 import type {
 	AgentSearchSourceRow,
 	DirectoryAgent,

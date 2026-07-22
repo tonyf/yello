@@ -20,7 +20,7 @@ const mockIsOrgMember = vi.fn<(...args: unknown[]) => Promise<boolean>>();
 
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
 		c.set("session", currentSession);
@@ -29,12 +29,12 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/lib/billing", () => ({
 	getBillingSummary: (...args: unknown[]) => mockGetBillingSummary(...args),
 	isOrgMember: (...args: unknown[]) => mockIsOrgMember(...args),
 }));
 
-const { default: billingRouter } = await import("@/api/billing");
+const { default: billingRouter } = await import("@server/api/billing");
 const app = new Hono().route("/", billingRouter);
 
 const FREE_SUMMARY = {

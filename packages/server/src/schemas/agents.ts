@@ -1,5 +1,5 @@
+import { PaginationQueryFields } from "@server/schemas/pagination";
 import * as v from "valibot";
-import { PaginationQueryFields } from "@/schemas/pagination";
 
 export const ListAgentsQuery = v.object({
 	...PaginationQueryFields,

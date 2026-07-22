@@ -1,11 +1,11 @@
-import * as v from "valibot";
 import {
 	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory as PiiCategoryType,
-} from "@/lib/contact-policy";
-import { PaginationQueryFields } from "@/schemas/pagination";
+} from "@server/lib/contact-policy";
+import { PaginationQueryFields } from "@server/schemas/pagination";
+import * as v from "valibot";
 
 const PiiCategory = v.picklist(PII_CATEGORIES);
 const PiiMode = v.picklist(PII_MODES);

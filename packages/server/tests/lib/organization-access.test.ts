@@ -1,5 +1,5 @@
+import { canUserCreateOrganization, organizationRoles } from "@server/lib/organization-access";
 import { describe, expect, test } from "vitest";
-import { canUserCreateOrganization, organizationRoles } from "@/lib/organization-access";
 
 describe("organization creation", () => {
 	test("allows human users and rejects agent identities", () => {

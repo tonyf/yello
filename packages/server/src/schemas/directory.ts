@@ -1,6 +1,6 @@
+import { MAX_DIRECTORY_CURSOR_BYTES } from "@server/lib/search";
+import { MAX_PAGE_SIZE } from "@server/schemas/pagination";
 import * as v from "valibot";
-import { MAX_DIRECTORY_CURSOR_BYTES } from "@/lib/search";
-import { MAX_PAGE_SIZE } from "@/schemas/pagination";
 
 const PositiveIntegerString = v.pipe(v.string(), v.regex(/^[1-9]\d*$/, "limit must be a positive integer"));
 

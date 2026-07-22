@@ -1,8 +1,8 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
-import { dbPool } from "@/db";
-import { validateEnv } from "@/lib/env";
-import { deliverDueWebhookAttempts } from "@/lib/webhook-delivery";
+import { dbPool } from "@server/db";
+import { validateEnv } from "@server/lib/env";
+import { deliverDueWebhookAttempts } from "@server/lib/webhook-delivery";
 
 validateEnv({ profile: "webhook-worker" });
 

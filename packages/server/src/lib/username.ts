@@ -1,6 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/;
 

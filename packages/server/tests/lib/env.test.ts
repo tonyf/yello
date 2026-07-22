@@ -1,5 +1,5 @@
+import { validateEnv } from "@server/lib/env";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { validateEnv } from "@/lib/env";
 
 const REQUIRED_ENV = {
 	DATABASE_URL: "postgres://localhost/yello",

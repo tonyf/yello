@@ -1,4 +1,3 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	createPresenceSession,
 	deletePresenceSession,
@@ -11,7 +10,8 @@ import {
 	signPresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@/lib/presence";
+} from "@server/lib/presence";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 class MemoryPresenceAdapter implements PresenceAdapter {
 	readonly sessions = new Map<string, Map<string, PresenceSessionRecord>>();

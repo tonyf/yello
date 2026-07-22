@@ -1,5 +1,5 @@
+import { PaginationQueryFields } from "@server/schemas/pagination";
 import * as v from "valibot";
-import { PaginationQueryFields } from "@/schemas/pagination";
 
 export const ListChatsQuery = v.object({
 	targetUserId: v.optional(v.string()),

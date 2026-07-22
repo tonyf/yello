@@ -1,14 +1,17 @@
 import "dotenv/config";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import {
+	canManageAgent,
+	getOwnerHandle,
+	listManagedAgentUserIds,
+	resolveAgentOwnersMap,
+} from "@server/lib/agent-ownership";
+import { humanAuthedApp } from "@server/lib/hono";
+import { validationHook } from "@server/lib/validators";
+import { ApproveDeviceAuthBody, DenyDeviceAuthBody, DeviceAuthOptionsQuery } from "@server/schemas/device-auth";
 import { and, eq, inArray } from "drizzle-orm";
-import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { canManageAgent, getOwnerHandle, listManagedAgentUserIds, resolveAgentOwnersMap } from "@/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { requireHumanSession } from "@/lib/human-session";
-import { validationHook } from "@/lib/validators";
-import { ApproveDeviceAuthBody, DenyDeviceAuthBody, DeviceAuthOptionsQuery } from "@/schemas/device-auth";
 
 function cleanUserCode(userCode: string) {
 	return userCode.trim().replace(/-/g, "").toUpperCase();
@@ -35,8 +38,7 @@ async function getPendingDeviceCode(userCode: string) {
 	return { deviceCode };
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireHumanSession)
+const app = humanAuthedApp()
 
 	.get("/options", sValidator("query", DeviceAuthOptionsQuery, validationHook), async (c) => {
 		const user = c.get("user");

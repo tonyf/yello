@@ -1,11 +1,11 @@
-import { and, eq, inArray, or } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import {
 	type AgentOwnershipRow,
 	agentOwnershipRowsShareOwner,
 	getAgentOwnerAccessForTargets,
-} from "@/lib/agent-ownership";
+} from "@server/lib/agent-ownership";
+import { and, eq, inArray, or } from "drizzle-orm";
 
 /**
  * Effective-visibility evaluation shared by the users and profiles APIs:

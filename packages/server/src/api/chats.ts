@@ -1,21 +1,17 @@
-import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
-import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { resolveAgentIdentifier } from "@/lib/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@/lib/agent-ownership";
-import { agentHandleErrorResponse } from "@/lib/api-error-responses";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { listChatMessageRejections, recordChatMessageRejection } from "@/lib/chat-rejections";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { resolveAgentIdentifier } from "@server/lib/agent-handles";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agent-ownership";
+import { agentHandleErrorResponse } from "@server/lib/api-error-responses";
+import { agentSessionHasCapability } from "@server/lib/auth";
+import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat-rejections";
 import {
 	ChatSendConflictError,
 	ChatSendRecoveringError,
 	ChatSendRelationshipGenerationError,
 	recoverExistingChatMessage,
 	sendRecoverableChatMessage,
-} from "@/lib/chat-send-outbox";
+} from "@server/lib/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
 	ContactRelationshipRequiredError,
@@ -30,9 +26,10 @@ import {
 	isChatParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
-} from "@/lib/chats";
-import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
-import { rateLimit } from "@/lib/rate-limit";
+} from "@server/lib/chats";
+import { authedApp } from "@server/lib/hono";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
+import { rateLimit } from "@server/lib/rate-limit";
 import {
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
@@ -40,8 +37,8 @@ import {
 	readLocalS2ChatMessages,
 	sha256Base64Url,
 	signChatMessage,
-} from "@/lib/s2-chat";
-import { validationHook } from "@/lib/validators";
+} from "@server/lib/s2-chat";
+import { validationHook } from "@server/lib/validators";
 import {
 	ChatParams,
 	CreateChatBody,
@@ -50,7 +47,9 @@ import {
 	ListChatsQuery,
 	S2ChatAccessBody,
 	UpdateReadCursorBody,
-} from "@/schemas/chats";
+} from "@server/schemas/chats";
+import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
+import { validator as sValidator } from "hono-openapi";
 
 const userB = aliasedTable(schema.user, "user_b");
 
@@ -67,8 +66,7 @@ async function hashOriginalMessageContent(content: string) {
 	return Buffer.from(digest).toString("base64url");
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
 		const query = c.req.valid("query");
@@ -620,12 +618,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			return c.json(cursor);
 		},
-	);
+	)
 
-// The in-memory S2 reader exists only for the isolated E2E server. Do not mount
-// or publish it as part of the production API surface.
-if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
-	app.get("/:chatId/messages", sValidator("param", ChatParams, validationHook), async (c) => {
+	// The in-memory S2 reader exists only for the isolated E2E server. Do not mount
+	// or publish it as part of the production API surface.
+	.get("/:chatId/messages/*", sValidator("param", ChatParams, validationHook), async (c) => {
+		if (process.env.NODE_ENV === "production" || process.env.YELLO_E2E_LOCAL_S2 !== "1") {
+			return c.json({ error: "Not found" }, 404);
+		}
 		const { chatId } = c.req.valid("param");
 		const chat = await getChatDetail(chatId);
 		if (!chat) return c.json({ error: "Chat not found" }, 404);
@@ -634,6 +634,5 @@ if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === 
 		}
 		return c.json({ messages: readLocalS2ChatMessages(chatId) });
 	});
-}
 
 export default app;

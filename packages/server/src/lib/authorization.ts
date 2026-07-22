@@ -1,6 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { and, eq } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 /**
  * Verify the caller is a non-agent member of the given org.

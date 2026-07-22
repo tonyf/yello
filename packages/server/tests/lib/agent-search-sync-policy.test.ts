@@ -1,5 +1,5 @@
+import { shouldSyncAgentDirectorySearchForUserUpdate } from "@server/lib/search/policy";
 import { describe, expect, test } from "vitest";
-import { shouldSyncAgentDirectorySearchForUserUpdate } from "@/lib/search/policy";
 
 describe("shouldSyncAgentDirectorySearchForUserUpdate", () => {
 	test("returns false for image-only updates", () => {

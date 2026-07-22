@@ -1,21 +1,21 @@
-import { auth } from "@/lib/auth";
+import { auth } from "@server/lib/auth";
 import "dotenv/config";
-import { Hono } from "hono";
-import { createMiddleware } from "hono/factory";
 import {
 	isManagedAgentUser,
 	isPersonalAgentOwnerUser,
 	isRequiredAgentOrganizationManager,
 	isYelloLifecycleProtectedUser,
-} from "@/lib/agent-ownership";
-import type { AuthType } from "@/lib/auth";
+} from "@server/lib/agent-ownership";
+import type { AuthType } from "@server/lib/auth";
 import {
 	canAssignOrganizationRoles,
 	canCancelInvitation,
 	canCreateOrResendInvitation,
 	requireOrgAdmin,
-} from "@/lib/authorization";
-import { requireHumanSession } from "@/lib/human-session";
+} from "@server/lib/authorization";
+import { requireHumanSession } from "@server/lib/human-session";
+import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 
 type AgentAuthRouteExposure = "allow" | "deny";
 

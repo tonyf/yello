@@ -1,10 +1,9 @@
-import { Hono } from "hono";
 import "dotenv/config";
 import { Scalar } from "@scalar/hono-api-reference";
+import { setupAuth } from "@server/lib/auth";
+import { apiApp } from "@server/lib/hono";
+import { openApiDocumentation } from "@server/openapi";
 import { openAPIRouteHandler } from "hono-openapi";
-import type { AuthType } from "@/lib/auth";
-import { setupAuth } from "@/lib/auth";
-import { openApiDocumentation } from "@/openapi";
 import agentRuntimes from "./agent-runtimes";
 import agents from "./agents";
 import auth from "./auth";
@@ -22,45 +21,43 @@ import signupInvites from "./signup-invites";
 import users from "./users";
 import webhookEndpoints from "./webhook-endpoints";
 
-const app = new Hono<{ Variables: AuthType }>({
-	strict: false,
-});
+const app = apiApp({ strict: false });
 
-app.get(
-	"/openapi",
-	openAPIRouteHandler(app, {
-		documentation: openApiDocumentation,
-		exclude: ["/openapi", "/docs"],
-		includeEmptyPaths: true,
-	}),
-);
+const routes = app
+	.get(
+		"/openapi",
+		openAPIRouteHandler(app, {
+			documentation: openApiDocumentation,
+			exclude: ["/openapi", "/docs"],
+			includeEmptyPaths: true,
+		}),
+	)
+	.get(
+		"/docs",
+		Scalar({
+			url: "/openapi",
+			pageTitle: "Yello API Reference",
+		}),
+	)
+	.route("/presence", presenceLeaseRoutes)
+	.use("*", setupAuth)
+	.route("/auth", auth)
+	.route("/device-auth", deviceAuth)
+	.route("/signup-invites", signupInvites)
+	.route("/directory", directory)
+	.route("/agents", agents)
+	.route("/users", users)
+	.route("/profiles", profiles)
+	.route("/contact-requests", contactRequests)
+	.route("/contacts", contacts)
+	.route("/chats", chats)
+	.route("/presence", presenceAuthenticatedRoutes)
+	.route("/chats", permissions)
+	.route("/permission-requests", permissionRequests)
+	.route("/agent-runtimes", agentRuntimes)
+	.route("/webhook-endpoints", webhookEndpoints)
+	.route("/billing", billing)
+	.route("/enroll", enroll);
 
-app.get(
-	"/docs",
-	Scalar({
-		url: "/openapi",
-		pageTitle: "Yello API Reference",
-	}),
-);
-
-app.route("/presence", presenceLeaseRoutes);
-app.use("*", setupAuth);
-app.route("/auth", auth);
-app.route("/device-auth", deviceAuth);
-app.route("/signup-invites", signupInvites);
-app.route("/directory", directory);
-app.route("/agents", agents);
-app.route("/users", users);
-app.route("/profiles", profiles);
-app.route("/contact-requests", contactRequests);
-app.route("/contacts", contacts);
-app.route("/chats", chats);
-app.route("/presence", presenceAuthenticatedRoutes);
-app.route("/chats", permissions);
-app.route("/permission-requests", permissionRequests);
-app.route("/agent-runtimes", agentRuntimes);
-app.route("/webhook-endpoints", webhookEndpoints);
-app.route("/billing", billing);
-app.route("/enroll", enroll);
-
-export default app;
+export type ApiType = typeof routes;
+export default routes;

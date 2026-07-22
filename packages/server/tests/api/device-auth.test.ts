@@ -47,10 +47,10 @@ const mockGetOwnerHandle = vi.fn((owner: { type: string; username?: string; slug
 	owner.type === "user" ? owner.username : owner.slug,
 );
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({}));
-vi.mock("@/lib/human-session", () => ({
+vi.mock("@server/lib/auth", () => ({}));
+vi.mock("@server/lib/human-session", () => ({
 	requireHumanSession: vi.fn(
 		async (
 			c: { set: (key: string, value: unknown) => void; json: (body: unknown, status: number) => Response },
@@ -66,13 +66,13 @@ vi.mock("@/lib/human-session", () => ({
 		},
 	),
 }));
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getOwnerHandle: (...args: [{ type: string; username?: string; slug?: string }]) => mockGetOwnerHandle(...args),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwnersMap: (...args: unknown[]) => mockResolveAgentOwnersMap(...args),
 }));
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -80,7 +80,7 @@ vi.mock("@/lib/validators", () => ({
 		if (!result.success) return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
 	},
 }));
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const table = (name: string, columns: string[]) => {
 		const result: Record<string, unknown> = {};
 		for (const column of columns) result[column] = { _column: `${name}.${column}` };
@@ -97,7 +97,7 @@ vi.mock("drizzle-orm", () => ({
 	inArray: (...args: unknown[]) => ({ args }),
 }));
 
-const { default: deviceAuthRouter } = await import("@/api/device-auth");
+const { default: deviceAuthRouter } = await import("@server/api/device-auth");
 const app = new Hono().route("/", deviceAuthRouter);
 
 const pending = {

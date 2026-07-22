@@ -1,18 +1,18 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { ChatMessageRecordV1 } from "@/lib/s2-chat";
-import { encryptSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
+import type { ChatMessageRecordV1 } from "@server/lib/s2-chat";
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/secret-encryption";
 import {
 	buildWebhookDeliveryPayload,
 	createWebhookDeliverySignature,
 	deliverDueWebhookAttempts,
 	getWebhookRetryState,
-} from "@/lib/webhook-delivery";
+} from "@server/lib/webhook-delivery";
 import {
 	isPublicIpAddress,
 	resolveWebhookDestination,
 	sendPinnedWebhookRequest,
 	type WebhookRequest,
-} from "@/lib/webhook-destination";
+} from "@server/lib/webhook-destination";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -75,9 +75,9 @@ const mockDb = vi.hoisted(() => ({
 	}),
 }));
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };

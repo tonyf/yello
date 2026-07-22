@@ -1,8 +1,8 @@
+import { CreateChatBody } from "@server/schemas/chats";
+import { ContactRequestPolicyBody, CreateContactRequestBody } from "@server/schemas/contact-requests";
+import { CreatePermissionRequestBody, SetChatPolicyBody } from "@server/schemas/permissions";
 import * as v from "valibot";
 import { describe, expect, test } from "vitest";
-import { CreateChatBody } from "@/schemas/chats";
-import { ContactRequestPolicyBody, CreateContactRequestBody } from "@/schemas/contact-requests";
-import { CreatePermissionRequestBody, SetChatPolicyBody } from "@/schemas/permissions";
 
 const tier2Message = "person, address, and date PII categories only support allow or redact modes";
 

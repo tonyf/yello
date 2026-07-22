@@ -1,6 +1,6 @@
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/secret-encryption";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { encryptSecret, resetSecretEncryptionKeyCache } from "@/lib/secret-encryption";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");
 
@@ -64,9 +64,9 @@ const mockDb = {
 	transaction: async (callback: (tx: typeof mockDb) => Promise<unknown>) => callback(mockDb),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -107,7 +107,7 @@ vi.mock("drizzle-orm", () => ({
 
 const mockAgentSessionHasCapability = vi.fn(() => true);
 const mockCanManageAgent = vi.fn(async () => true);
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: (...a: unknown[]) => mockAgentSessionHasCapability(...a),
 	requireAuth: vi.fn(async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -116,7 +116,7 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canManageAgent: (...a: unknown[]) => mockCanManageAgent(...(a as [])),
 }));
 
@@ -126,7 +126,7 @@ const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const
 class MockContactRelationshipRequiredError extends Error {}
 const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 let relationshipMutationActive = false;
-vi.mock("@/lib/chats", () => ({
+vi.mock("@server/lib/chats", () => ({
 	assertChatMutationAllowed: (...a: unknown[]) => mockAssertChatMutationAllowed(...a),
 	withChatMutationRelationship: async (
 		chat: unknown,
@@ -157,14 +157,14 @@ vi.mock("@/lib/chats", () => ({
 		chat.userAId === userId || chat.userBId === userId,
 }));
 
-vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
+vi.mock("@server/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
 
 const mockAppendChatControlEvent = vi.fn(async () => {});
-vi.mock("@/lib/s2-chat", () => ({
+vi.mock("@server/lib/s2-chat", () => ({
 	appendChatControlEvent: (...a: unknown[]) => mockAppendChatControlEvent(...(a as [])),
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },
@@ -173,8 +173,8 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-const { default: permissionsRouter, permissionRequests } = await import("@/api/permissions");
-const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
+const { default: permissionsRouter, permissionRequests } = await import("@server/api/permissions");
+const { hashShareValueForCategory } = await import("@server/lib/chat-permissions");
 const app = new Hono().route("/chats", permissionsRouter).route("/permission-requests", permissionRequests);
 
 function req(method: string, path: string, body?: Record<string, unknown>) {

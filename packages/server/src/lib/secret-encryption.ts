@@ -28,7 +28,10 @@ function getEncryptionKey(): Promise<CryptoKey> {
 			throw new Error("SECRETS_ENCRYPTION_KEY is required to encrypt or decrypt secrets");
 		} else {
 			const keyBytes = decodeSecretEncryptionKey(raw);
-			cachedKey = crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+			cachedKey = crypto.subtle.importKey("raw", keyBytes as unknown as ArrayBuffer, { name: "AES-GCM" }, false, [
+				"encrypt",
+				"decrypt",
+			]);
 		}
 	}
 	return cachedKey;

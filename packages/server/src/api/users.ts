@@ -1,11 +1,7 @@
 import "dotenv/config";
-import { aliasedTable, and, eq, inArray } from "drizzle-orm";
-import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import * as v from "valibot";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { getAgentViewerAccess } from "@/lib/agent-access";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { getAgentViewerAccess } from "@server/lib/agent-access";
 import {
 	type AgentOwnershipRow,
 	canManageAgent,
@@ -14,25 +10,25 @@ import {
 	getUserScopes,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
-} from "@/lib/agent-ownership";
-import { getAgentStats } from "@/lib/agent-stats";
-import { getAgentUser, getUserById } from "@/lib/agent-users";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
-import { requireOrgAdmin } from "@/lib/authorization";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
-import { isYelloAgentCapability } from "@/lib/capabilities";
-import { parseContactPolicy } from "@/lib/contact-policy";
-import { deleteAgentAfterRelationshipMutations } from "@/lib/contact-relationships";
+} from "@server/lib/agent-ownership";
+import { getAgentStats } from "@server/lib/agent-stats";
+import { getAgentUser, getUserById } from "@server/lib/agent-users";
+import { agentSessionHasCapability, auth } from "@server/lib/auth";
+import { requireOrgAdmin } from "@server/lib/authorization";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
+import { isYelloAgentCapability } from "@server/lib/capabilities";
+import { parseContactPolicy } from "@server/lib/contact-policy";
+import { deleteAgentAfterRelationshipMutations } from "@server/lib/contact-relationships";
+import { authedApp } from "@server/lib/hono";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
 	isUsernameAvailable,
 	isValidUsername,
 	normalizeUsername,
-} from "@/lib/username";
-import { validationHook } from "@/lib/validators";
-import { IdParam } from "@/schemas/common";
+} from "@server/lib/username";
+import { validationHook } from "@server/lib/validators";
+import { IdParam } from "@server/schemas/common";
 import {
 	CreateAgentApiKeyBody,
 	CreateAgentUserBody,
@@ -40,7 +36,10 @@ import {
 	UpdateUserBody,
 	UserScopesResponse,
 	VisibilityGrantParam,
-} from "@/schemas/users";
+} from "@server/schemas/users";
+import { aliasedTable, and, eq, inArray } from "drizzle-orm";
+import { validator as sValidator } from "hono-openapi";
+import * as v from "valibot";
 
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
@@ -106,8 +105,7 @@ async function createAgentUser(input: {
 /**
  * Authenticated routes for user and agent account operations.
  */
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	/** GET /me - Return the authenticated user's profile. */
 	.get("/me", async (c) => {

@@ -57,14 +57,14 @@ const mockNamespace = {
 };
 const mockGetTurbopufferNamespace = vi.fn<(...args: unknown[]) => typeof mockNamespace | null>(() => mockNamespace);
 
-vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/lib/turbopuffer", () => ({
+vi.mock("@server/db", () => ({ db: mockDb }));
+vi.mock("@server/lib/turbopuffer", () => ({
 	createEmbedding: (...args: unknown[]) => mockCreateEmbedding(...args),
 	getMissingTurbopufferConfig: (...args: unknown[]) => mockGetMissingTurbopufferConfig(...args),
 	getTurbopufferNamespace: (...args: unknown[]) => mockGetTurbopufferNamespace(...args),
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -170,8 +170,8 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { removeAgentDirectorySearchDocument, searchDirectoryAgents, syncAgentDirectorySearchDocumentByUserId } =
-	await import("@/lib/search");
-const { decodeDirectoryCursor } = await import("@/lib/search/cursor");
+	await import("@server/lib/search");
+const { decodeDirectoryCursor } = await import("@server/lib/search/cursor");
 
 function directoryAgent(overrides: Record<string, unknown> = {}) {
 	return {

@@ -72,10 +72,10 @@ const mockDb = {
 	},
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: mockAgentSessionHasCapability,
 	requireAuth: vi.fn(
 		async (
@@ -92,12 +92,12 @@ vi.mock("@/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canManageAgent: mockCanManageAgent,
 	resolveAgentOwner: mockResolveAgentOwner,
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -108,11 +108,11 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/lib/billing", () => ({
 	hasWebhooks: mockHasWebhooks,
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -156,8 +156,8 @@ vi.mock("drizzle-orm", () => ({
 	desc: (...args: unknown[]) => ({ _op: "desc", args }),
 }));
 
-const { default: webhookEndpointsRouter } = await import("@/api/webhook-endpoints");
-const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+const { default: webhookEndpointsRouter } = await import("@server/api/webhook-endpoints");
+const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 const app = new Hono().route("/", webhookEndpointsRouter);
 
 function jsonPost(path: string, body?: Record<string, unknown>) {

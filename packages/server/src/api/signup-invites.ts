@@ -1,17 +1,18 @@
 import "dotenv/config";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { requireAuth } from "@server/lib/auth";
+import { sendSignupInviteEmail } from "@server/lib/email";
+import { apiApp } from "@server/lib/hono";
+import { getWebUrl } from "@server/lib/portless";
+import { rateLimit } from "@server/lib/rate-limit";
+import { createSignupInvite, getUsableSignupInviteByToken } from "@server/lib/signup-invites";
+import { validationHook } from "@server/lib/validators";
+import { CreateSignupInviteBody, SignupInviteIdParam, SignupInviteTokenQuery } from "@server/schemas/signup-invites";
 import { and, desc, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import type { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import type { AuthenticatedAuthType, AuthType } from "@/lib/auth";
-import { requireAuth } from "@/lib/auth";
-import { sendSignupInviteEmail } from "@/lib/email";
-import { getWebUrl } from "@/lib/portless";
-import { rateLimit } from "@/lib/rate-limit";
-import { createSignupInvite, getUsableSignupInviteByToken } from "@/lib/signup-invites";
-import { validationHook } from "@/lib/validators";
-import { CreateSignupInviteBody, SignupInviteIdParam, SignupInviteTokenQuery } from "@/schemas/signup-invites";
 
 function signupUrl(token: string) {
 	const webUrl = getWebUrl();
@@ -20,7 +21,7 @@ function signupUrl(token: string) {
 	return url.toString();
 }
 
-const app = new Hono<{ Variables: AuthType }>()
+const app = apiApp()
 	.get("/verify", sValidator("query", SignupInviteTokenQuery, validationHook), async (c) => {
 		const invite = await getUsableSignupInviteByToken(c.req.valid("query").token);
 		if (!invite) {

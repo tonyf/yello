@@ -1,5 +1,5 @@
+import { YELLO_AGENT_CAPABILITIES } from "@server/lib/capabilities";
 import * as v from "valibot";
-import { YELLO_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 export const EnrollAgentBody = v.object({
 	agentAuthId: v.pipe(v.string(), v.nonEmpty("agentAuthId is required")),

@@ -5,11 +5,11 @@ const testDbPromise = vi.hoisted(async () => {
 	return createTestDb();
 });
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 
 const { db } = await testDbPromise;
-const schema = await import("@/db/schema");
-const { getLatestAgentLastUsedAt } = await import("@/lib/agent-activity");
+const schema = await import("@server/db/schema");
+const { getLatestAgentLastUsedAt } = await import("@server/lib/agent-activity");
 const { makeUser } = await import("../helpers/test-db");
 
 describe("getLatestAgentLastUsedAt", () => {

@@ -1,10 +1,7 @@
 import "dotenv/config";
-import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { resolveAgentIdentifier } from "@/lib/agent-handles";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { resolveAgentIdentifier } from "@server/lib/agent-handles";
 import {
 	canAgentDiscoverAgent,
 	canManageAgent,
@@ -12,22 +9,25 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
-} from "@/lib/agent-ownership";
-import { agentHandleErrorResponse } from "@/lib/api-error-responses";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { parseContactPolicy, serializeContactPolicy } from "@/lib/contact-policy";
-import { ContactRelationshipInactiveError, withContactRelationshipExclusive } from "@/lib/contact-relationships";
-import { notifyContactRequestCreated } from "@/lib/notifications";
-import { buildPaginatedResponse, parsePaginationParams } from "@/lib/pagination";
-import { rateLimit } from "@/lib/rate-limit";
-import { validationHook } from "@/lib/validators";
-import { IdParam } from "@/schemas/common";
+} from "@server/lib/agent-ownership";
+import { agentHandleErrorResponse } from "@server/lib/api-error-responses";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { agentSessionHasCapability } from "@server/lib/auth";
+import { parseContactPolicy, serializeContactPolicy } from "@server/lib/contact-policy";
+import { ContactRelationshipInactiveError, withContactRelationshipExclusive } from "@server/lib/contact-relationships";
+import { authedApp } from "@server/lib/hono";
+import { notifyContactRequestCreated } from "@server/lib/notifications";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
+import { rateLimit } from "@server/lib/rate-limit";
+import { validationHook } from "@server/lib/validators";
+import { IdParam } from "@server/schemas/common";
 import {
 	ContactRequestTransitionBody,
 	CreateContactRequestBody,
 	ListContactRequestsQuery,
-} from "@/schemas/contact-requests";
+} from "@server/schemas/contact-requests";
+import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { validator as sValidator } from "hono-openapi";
 
 const visibleIncomingStatuses = ["pending", "accepted", "rejected", "removed"] as const;
 const reusableTerminalStatuses = new Set(["rejected", "denied", "removed"]);
@@ -107,8 +107,7 @@ function isUniqueViolation(error: unknown) {
 	return false;
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	/**
 	 * GET / — List contact requests in the caller's managed agent scope.

@@ -14,7 +14,7 @@
 		"jsxImportSource": "react",
 		"types": ["bun"],
 		"paths": {
-			"@/*": ["./src/*"]
+			"@server/*": ["./src/*"]
 		}
 	},
 	"include": ["src"]

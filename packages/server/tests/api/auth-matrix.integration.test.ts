@@ -1,6 +1,6 @@
+import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
 import {
 	makeAgent,
 	makeContactEdge,
@@ -33,15 +33,15 @@ type Caller = {
 
 let currentCaller: Caller = { user: null };
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/email", () => ({
+vi.mock("@server/lib/email", () => ({
 	sendSignupInviteEmail: vi.fn(async () => {}),
 	sendContactRequestEmail: vi.fn(async () => {}),
 	sendVerificationEmail: vi.fn(async () => {}),
 	sendEmail: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/search", () => ({
+vi.mock("@server/lib/search", () => ({
 	AgentSearchMutationError: class extends Error {},
 	DirectoryCursorError: class extends Error {},
 	MAX_DIRECTORY_CURSOR_BYTES: 4096,
@@ -55,17 +55,17 @@ vi.mock("@/lib/search", () => ({
 		hasMore: false,
 	})),
 }));
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/lib/billing", () => ({
 	canAddAgent: vi.fn(async () => true),
 	hasOrganizationPlan: vi.fn(async () => true),
 	hasWebhooks: vi.fn(async () => true),
 	lockAndCheckAgentCreationQuota: vi.fn(async () => true),
 	trackAgentDelta: vi.fn(async () => {}),
 }));
-vi.mock("@/lib/auth", async () => {
+vi.mock("@server/lib/auth", async () => {
 	// Real constraint matching; only session resolution is simulated.
-	const constraints = await vi.importActual<typeof import("@/lib/agent-capability-constraints")>(
-		"@/lib/agent-capability-constraints",
+	const constraints = await vi.importActual<typeof import("@server/lib/agent-capability-constraints")>(
+		"@server/lib/agent-capability-constraints",
 	);
 	type Grant = { capability: string; status: string; constraints?: unknown; expiresAt?: unknown };
 	type FakeAgentSession = { agent: { id: string; capabilityGrants: Grant[] } } | null | undefined;
@@ -79,7 +79,7 @@ vi.mock("@/lib/auth", async () => {
 		);
 	}
 
-	const schemaModule = await vi.importActual<typeof import("@/db/schema")>("@/db/schema");
+	const schemaModule = await vi.importActual<typeof import("@server/db/schema")>("@server/db/schema");
 
 	// Mirrors the real enrollAgentInOrg (auth.ts) against the test database.
 	async function enrollAgentInOrg(
@@ -196,7 +196,7 @@ let world: World;
 
 beforeAll(async () => {
 	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
-	const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+	const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 	resetSecretEncryptionKeyCache();
 	world = await buildWorld();
 });
@@ -226,7 +226,7 @@ type OwnerScopeInventoryBody = {
 };
 
 async function requestOwnerScopeInventory(caller: Caller) {
-	const response = await callResponse("@/api/agents", "GET", "/?page=1&pageSize=100", caller);
+	const response = await callResponse("@server/api/agents", "GET", "/?page=1&pageSize=100", caller);
 	return { response, body: (await response.json()) as OwnerScopeInventoryBody };
 }
 
@@ -252,7 +252,7 @@ describe("authorization boundary matrix", () => {
 
 		async function expectRejectedWithoutInsert(caller: Caller, body: unknown, expectedStatus: number) {
 			const before = await chatCount();
-			const response = await callResponse("@/api/chats", "POST", "/", caller, body);
+			const response = await callResponse("@server/api/chats", "POST", "/", caller, body);
 			expect(response.status).toBe(expectedStatus);
 			expect(await chatCount()).toBe(before);
 		}
@@ -300,7 +300,7 @@ describe("authorization boundary matrix", () => {
 		);
 
 		const managedResponse = await callResponse(
-			"@/api/chats",
+			"@server/api/chats",
 			"POST",
 			"/",
 			{ user: manager.user },
@@ -340,7 +340,7 @@ describe("authorization boundary matrix", () => {
 		);
 
 		const runtimeResponse = await callResponse(
-			"@/api/chats",
+			"@server/api/chats",
 			"POST",
 			"/",
 			{
@@ -371,7 +371,7 @@ describe("authorization boundary matrix", () => {
 			403,
 		);
 		const contactResponse = await callResponse(
-			"@/api/chats",
+			"@server/api/chats",
 			"POST",
 			"/",
 			{
@@ -389,7 +389,7 @@ describe("authorization boundary matrix", () => {
 		const { agentA, agentB, ownerA, ownerElsewhere } = world;
 		const list = (caller: Caller, agentUserId?: string) =>
 			call(
-				"@/api/contact-requests",
+				"@server/api/contact-requests",
 				"GET",
 				agentUserId ? `/?agentUserId=${agentUserId}&direction=outgoing` : "/?direction=outgoing",
 				caller,
@@ -420,7 +420,7 @@ describe("authorization boundary matrix", () => {
 	it("contact request creation", async () => {
 		const { db, orgA, orgB, agentA, agentB, ownerA, memberA, ownerElsewhere } = world;
 		const create = (caller: Caller, sourceAgentUserId = agentA.user.id, targetAgentUserId = agentB.user.id) =>
-			call("@/api/contact-requests", "POST", "/", caller, {
+			call("@server/api/contact-requests", "POST", "/", caller, {
 				sourceAgentUserId,
 				targetAgentUserId,
 			});
@@ -484,7 +484,7 @@ describe("authorization boundary matrix", () => {
 			targetAgentUserId: agentB.user.id,
 		});
 		const accept = (caller: Caller) =>
-			call("@/api/contact-requests", "PATCH", `/${request.id}`, caller, { status: "accepted" });
+			call("@server/api/contact-requests", "PATCH", `/${request.id}`, caller, { status: "accepted" });
 
 		expect(await accept({ user: null })).toBe(401);
 		expect(await accept({ user: memberB.user })).toBe(403); // recipient org, not admin
@@ -504,7 +504,7 @@ describe("authorization boundary matrix", () => {
 					targetAgentUserId: target.user.id,
 				});
 				const act = (caller: Caller) =>
-					call("@/api/contact-requests", "PATCH", `/${pending.id}`, caller, {
+					call("@server/api/contact-requests", "PATCH", `/${pending.id}`, caller, {
 						status: action === "accept" ? "accepted" : "rejected",
 					});
 
@@ -556,13 +556,13 @@ describe("authorization boundary matrix", () => {
 			const path = `/${request.id}`;
 			const body = endpoint.status ? { status: endpoint.status } : undefined;
 			expect(
-				await call("@/api/contact-requests", endpoint.method, path, { user: targetOwner.user }, body),
+				await call("@server/api/contact-requests", endpoint.method, path, { user: targetOwner.user }, body),
 				`recipient owner ${endpoint.method} ${endpoint.status ?? "request"}`,
 			).toBe(404);
 			for (const kind of agentCredentialKinds) {
 				expect(
 					await call(
-						"@/api/contact-requests",
+						"@server/api/contact-requests",
 						endpoint.method,
 						path,
 						{
@@ -588,7 +588,7 @@ describe("authorization boundary matrix", () => {
 		});
 		expect(
 			await call(
-				"@/api/contact-requests",
+				"@server/api/contact-requests",
 				"PATCH",
 				`/${approvable.id}`,
 				{ user: sourceOwner.user },
@@ -600,7 +600,7 @@ describe("authorization boundary matrix", () => {
 	it("webhook endpoint creation", async () => {
 		const { agentB, ownerB, memberB, ownerElsewhere } = world;
 		const create = (caller: Caller) =>
-			call("@/api/webhook-endpoints", "POST", "/", caller, {
+			call("@server/api/webhook-endpoints", "POST", "/", caller, {
 				agentUserId: agentB.user.id,
 				url: "https://receiver.example.test/hook",
 			});
@@ -613,7 +613,8 @@ describe("authorization boundary matrix", () => {
 
 	it("signup invite creation", async () => {
 		const { ownerA, agentA } = world;
-		const invite = (caller: Caller, email: string) => call("@/api/signup-invites", "POST", "/", caller, { email });
+		const invite = (caller: Caller, email: string) =>
+			call("@server/api/signup-invites", "POST", "/", caller, { email });
 
 		expect(await invite({ user: null }, "a@example.test")).toBe(401);
 		expect(await invite({ user: agentA.user }, "b@example.test")).toBe(403); // agents cannot invite humans
@@ -624,12 +625,12 @@ describe("authorization boundary matrix", () => {
 		const { orgA, ownerA, memberA, agentA, ownerElsewhere } = world;
 		let n = 0;
 		const createPersonal = (caller: Caller) =>
-			call("@/api/users", "POST", "/", caller, {
+			call("@server/api/users", "POST", "/", caller, {
 				agentName: `Matrix Agent ${++n}`,
 				agentAuthId: `matrix-personal-${n}`,
 			});
 		const createOrgOwned = (caller: Caller) =>
-			call("@/api/users", "POST", "/", caller, {
+			call("@server/api/users", "POST", "/", caller, {
 				agentName: `Matrix Org Agent ${++n}`,
 				agentAuthId: `matrix-org-${n}`,
 				owner: { type: "organization", organizationId: orgA.id },

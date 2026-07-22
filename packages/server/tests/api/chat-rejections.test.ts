@@ -68,10 +68,10 @@ const mockDb = {
 	},
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -149,7 +149,7 @@ vi.mock("drizzle-orm", () => ({
 
 const mockAgentSessionHasCapability = vi.fn(() => true);
 const mockCanManageAgent = vi.fn(async () => false);
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -159,7 +159,7 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...(args as [])),
 	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
 		const allowed = await Promise.all(
@@ -175,8 +175,8 @@ vi.mock("@/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: vi.fn(async () => ({})),
 }));
 
-vi.mock("@/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -187,7 +187,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 const mockAppendChatControlEvent = vi.fn(async () => {});
-vi.mock("@/lib/s2-chat", () => ({
+vi.mock("@server/lib/s2-chat", () => ({
 	appendChatControlEvent: (...a: unknown[]) => mockAppendChatControlEvent(...(a as [])),
 	appendChatMessage: vi.fn(),
 	deleteS2ChatStream: vi.fn(),
@@ -195,17 +195,17 @@ vi.mock("@/lib/s2-chat", () => ({
 	sha256Base64Url: vi.fn(),
 	signChatMessage: vi.fn(),
 }));
-vi.mock("@/lib/webhook-delivery", () => ({
+vi.mock("@server/lib/webhook-delivery", () => ({
 	enqueueWebhookDeliveriesForMessage: vi.fn(),
 }));
-vi.mock("@/lib/chat-send-outbox", () => ({
+vi.mock("@server/lib/chat-send-outbox", () => ({
 	ChatSendConflictError: class ChatSendConflictError extends Error {},
 	ChatSendRecoveringError: class ChatSendRecoveringError extends Error {},
 	ChatSendRelationshipGenerationError: class ChatSendRelationshipGenerationError extends Error {},
 	sendRecoverableChatMessage: async (input: { prepare: () => Promise<unknown> }) => input.prepare(),
 }));
-vi.mock("@/lib/chats", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@/lib/chats")>()),
+vi.mock("@server/lib/chats", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/chats")>()),
 	assertChatMutationAllowed: vi.fn(async () => "contacts"),
 	withChatMutationRelationship: async (
 		_chat: unknown,
@@ -213,10 +213,10 @@ vi.mock("@/lib/chats", async (importOriginal) => ({
 	) => callback("contacts", 1),
 }));
 
-const { PermissionDeniedError } = await import("@/lib/chat-permissions");
-const { recordChatMessageRejection } = await import("@/lib/chat-rejections");
-const { ConversationPolicyUnavailableError } = await import("@/lib/conversation-policy");
-const { default: chatsRouter } = await import("@/api/chats");
+const { PermissionDeniedError } = await import("@server/lib/chat-permissions");
+const { recordChatMessageRejection } = await import("@server/lib/chat-rejections");
+const { ConversationPolicyUnavailableError } = await import("@server/lib/conversation-policy");
+const { default: chatsRouter } = await import("@server/api/chats");
 const app = new Hono().route("/", chatsRouter);
 
 const chatRow = {

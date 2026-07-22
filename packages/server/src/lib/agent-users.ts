@@ -1,6 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 export type AgentUserRow = {
 	id: string;

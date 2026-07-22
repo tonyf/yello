@@ -1,7 +1,7 @@
+import type { AuthType } from "@server/lib/auth";
+import { requireHumanSession } from "@server/lib/human-session";
 import { Hono } from "hono";
 import { describe, expect, test } from "vitest";
-import type { AuthType } from "@/lib/auth";
-import { requireHumanSession } from "@/lib/human-session";
 
 type Caller = {
 	user: AuthType["user"];

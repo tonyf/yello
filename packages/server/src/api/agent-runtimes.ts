@@ -1,9 +1,6 @@
 import "dotenv/config";
-import { and, eq, inArray, lt, or } from "drizzle-orm";
-import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import {
 	canManageAgent,
 	getOwnerHandle,
@@ -11,8 +8,8 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
-} from "@/lib/agent-ownership";
-import { activeCapabilityNames } from "@/lib/agent-runtime-helpers";
+} from "@server/lib/agent-ownership";
+import { activeCapabilityNames } from "@server/lib/agent-runtime-helpers";
 import {
 	callAuth,
 	getPendingRuntime,
@@ -20,18 +17,20 @@ import {
 	readAuthJson,
 	validateCapabilityList,
 	verifyRuntimeUserCode,
-} from "@/lib/agent-runtimes";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { isYelloAgentCapability } from "@/lib/capabilities";
-import { validationHook } from "@/lib/validators";
+} from "@server/lib/agent-runtimes";
+import { agentSessionHasCapability, requireAuth } from "@server/lib/auth";
+import { isYelloAgentCapability } from "@server/lib/capabilities";
+import { authedApp } from "@server/lib/hono";
+import { validationHook } from "@server/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
 	AgentRuntimesQuery,
 	ApproveAgentRuntimeBody,
 	DenyAgentRuntimeBody,
 	RuntimeLinkParam,
-} from "@/schemas/agent-runtimes";
+} from "@server/schemas/agent-runtimes";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
+import { validator as sValidator } from "hono-openapi";
 
 function profileCapabilityContext(callerUserId: string, targetAgentUserId: string, grantableCapabilities?: string[]) {
 	const isSelf = callerUserId === targetAgentUserId;
@@ -115,7 +114,7 @@ function ownsRuntimeLinkClaim(linkId: string, claimToken: string) {
 	);
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+const app = authedApp({ requireAuth: false })
 	.post("/register", sValidator("json", AgentRuntimeRegisterBody, validationHook), async (c) => {
 		const body = c.req.valid("json");
 		const capabilities = body.capabilities ?? [];

@@ -122,10 +122,24 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		renderPage();
 
 		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/agents?pageSize=100&page=1", { credentials: "include" });
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/chats?targetUserId=target-1&pageSize=100&page=1", {
-			credentials: "include",
-		});
+		expect(mocks.fetch).toHaveBeenCalledWith(
+			"/api/agents?pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
+		expect(mocks.fetch).toHaveBeenCalledWith(
+			"/api/chats?targetUserId=target-1&pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 		expect(mocks.fetch).not.toHaveBeenCalledWith("/api/chats", expect.anything());
 	});
 
@@ -135,7 +149,15 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		renderPage();
 
 		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
-		expect(mocks.fetch).toHaveBeenCalledWith("/api/agents?pageSize=100&page=1", { credentials: "include" });
+		expect(mocks.fetch).toHaveBeenCalledWith(
+			"/api/agents?pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("does not reuse a prior session's warm auxiliary cache after logout", async () => {

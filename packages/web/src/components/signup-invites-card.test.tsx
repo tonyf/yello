@@ -65,7 +65,7 @@ describe("SignupInvitesCard", () => {
 	test("renders invite rows with email, status, and expiry", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/signup-invites" && !init?.method) {
+			if (url === "/api/signup-invites" && init?.method === "GET") {
 				return jsonResponse(invites);
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -88,7 +88,7 @@ describe("SignupInvitesCard", () => {
 	test("revoking an invite calls the revoke endpoint and refreshes the list", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/signup-invites" && !init?.method) {
+			if (url === "/api/signup-invites" && init?.method === "GET") {
 				return jsonResponse(invites);
 			}
 			if (url === "/api/signup-invites/inv-pending/revoke" && init?.method === "POST") {

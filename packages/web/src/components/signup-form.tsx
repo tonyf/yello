@@ -3,9 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api-client";
 import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
-const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 const SIGNUP_INVITE_REQUIRED = !["0", "false", "no", "off"].includes(
 	String(import.meta.env.VITE_SIGNUP_INVITE_REQUIRED ?? "true")
 		.trim()
@@ -15,6 +15,15 @@ const SIGNUP_INVITE_REQUIRED = !["0", "false", "no", "off"].includes(
 type SignupFormProps = React.ComponentProps<typeof Card> & {
 	inviteToken?: string;
 };
+
+type SignupInviteVerifyClient = {
+	$get: (input: { query: { token: string } }) => Promise<Response>;
+};
+
+// This route is exported through a broad Hono type, so its runtime client path is typed locally until ApiType includes it.
+const signupInviteVerifyApi = (api as unknown as { "signup-invites": { verify: SignupInviteVerifyClient } })[
+	"signup-invites"
+].verify;
 
 export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 	const [error, setError] = useState<string | null>(null);
@@ -38,7 +47,8 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 		let cancelled = false;
 		setInviteLoading(true);
 
-		fetch(`${SERVER}/api/signup-invites/verify?token=${encodeURIComponent(token)}`)
+		signupInviteVerifyApi
+			.$get({ query: { token } })
 			.then(async (res) => {
 				const data = await res.json().catch(() => ({}));
 				if (!res.ok) {

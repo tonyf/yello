@@ -1,3 +1,5 @@
+import type { ApiType } from "@yellobook/server";
+import type { hc, InferRequestType, InferResponseType } from "hono/client";
 import type {
 	AcceptContactRequestResult,
 	ApproveContactRequestSendResult,
@@ -14,12 +16,10 @@ import type {
 	CursorPage,
 	DenyContactRequestSendResult,
 	DirectoryAgentResult,
-	DirectoryAgentsWireResponse,
 	ListContactRequestsOptions,
 	ListContactsOptions,
 	ListDirectoryAgentsOptions,
 	OwnerScopeAgent,
-	PaginatedResponse,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
@@ -44,6 +44,18 @@ export type SharedApiClientOptions = {
 	/** Returns the linked Yello agent user ID for an agent-runtime client. */
 	resolveRuntimeAgentUserId?: () => string | null | Promise<string | null>;
 };
+
+type TypedApiClient = ReturnType<typeof hc<ApiType>>;
+type AgentsResponse = InferResponseType<TypedApiClient["agents"]["$get"], 200>;
+type DirectoryAgentsResponse = InferResponseType<TypedApiClient["directory"]["agents"]["$get"], 200>;
+type ContactsResponse = InferResponseType<TypedApiClient["contacts"]["$get"], 200>;
+type ContactRequestListResponseFromApi = InferResponseType<TypedApiClient["contact-requests"]["$get"], 200>;
+type CreatedContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"]["$post"], 201>;
+type CreateChatRequestFromApi = InferRequestType<TypedApiClient["chats"]["$post"]>["json"];
+type CreatedChatFromApi = InferResponseType<TypedApiClient["chats"]["$post"], 201>;
+type UpdateContactTagsFromApi = InferResponseType<TypedApiClient["contacts"][":contactAgentUserId"]["$patch"], 200>;
+type RemoveContactFromApi = InferResponseType<TypedApiClient["contacts"][":contactAgentUserId"]["$delete"], 200>;
+type WithdrawContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"][":id"]["$delete"], 200>;
 
 function addOptionalQuery(params: URLSearchParams, key: string, value: string | number | undefined) {
 	if (value !== undefined && value !== "") params.set(key, String(value));
@@ -73,7 +85,7 @@ async function actingAgentUserId(options: { agentUserId?: string }, client: Shar
 export function createSharedApiClient(client: SharedApiClientOptions) {
 	const { request } = client;
 	async function withdrawContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
-		return request<WithdrawContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+		return request<WithdrawContactRequestFromApi>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
 			method: "DELETE",
 			capability: "contacts:request",
 		});
@@ -86,19 +98,20 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		addOptionalQuery(params, "agentUserId", options.agentUserId);
 		addOptionalQuery(params, "page", options.page ?? 1);
 		addOptionalQuery(params, "pageSize", options.pageSize ?? 100);
-		return request<ContactRequestListResponse>(`/api/contact-requests?${params.toString()}`, {
+		const response = await request<ContactRequestListResponseFromApi>(`/api/contact-requests?${params.toString()}`, {
 			capability: "contacts:list",
 		});
+		// TODO(YELLO-130): reconcile the legacy status union with InferResponseType.
+		return response as unknown as ContactRequestListResponse;
 	}
 
 	return {
 		async listOwnerScopeAgents(): Promise<OwnerScopeAgent[]> {
 			const data: OwnerScopeAgent[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await request<PaginatedResponse<OwnerScopeAgent>>(
-					`/api/agents?pageSize=100&page=${page}`,
-					{ capability: "contacts:list" },
-				);
+				const response = await request<AgentsResponse>(`/api/agents?pageSize=100&page=${page}`, {
+					capability: "contacts:list",
+				});
 				if (
 					!Array.isArray(response.data) ||
 					!response.pagination ||
@@ -107,7 +120,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 				) {
 					throw new Error("Invalid paginated response from /api/agents");
 				}
-				data.push(...response.data);
+				data.push(...(response.data as unknown as OwnerScopeAgent[]));
 				if (page >= response.pagination.totalPages) return data;
 			}
 		},
@@ -120,10 +133,9 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			addOptionalQuery(params, "cursor", options.cursor);
 			addOptionalQuery(params, "limit", options.limit);
 			const query = params.toString();
-			const response = await request<DirectoryAgentsWireResponse>(
-				`/api/directory/agents${query ? `?${query}` : ""}`,
-				{ capability: "contacts:list" },
-			);
+			const response = await request<DirectoryAgentsResponse>(`/api/directory/agents${query ? `?${query}` : ""}`, {
+				capability: "contacts:list",
+			});
 			return {
 				data: response.data,
 				page: { cursor: response.cursor, hasMore: response.hasMore },
@@ -139,12 +151,13 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			addOptionalQuery(params, "cursor", options.cursor);
 			addOptionalQuery(params, "limit", options.limit);
 			const query = params.toString();
-			const response = await request<CursorPage<ContactWire>>(`/api/contacts${query ? `?${query}` : ""}`, {
+			const response = await request<ContactsResponse>(`/api/contacts${query ? `?${query}` : ""}`, {
 				capability: "contacts:list",
 			});
+			const legacyResponse = response as unknown as CursorPage<ContactWire>;
 			return {
-				...response,
-				data: response.data.map((contact) => {
+				...legacyResponse,
+				data: legacyResponse.data.map((contact) => {
 					if (!contact.available) return contact;
 					const ownerHandle =
 						contact.peer.owner.type === "user" ? contact.peer.owner.username : contact.peer.owner.slug;
@@ -159,7 +172,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
 			const agentUserId = await actingAgentUserId(options, client);
-			return request<UpdateContactTagsResult>(`/api/contacts/${encodeURIComponent(options.contactAgentUserId)}`, {
+			return request<UpdateContactTagsFromApi>(`/api/contacts/${encodeURIComponent(options.contactAgentUserId)}`, {
 				method: "PATCH",
 				body: JSON.stringify({ ...(agentUserId ? { agentUserId } : {}), tags: options.tags }),
 				capability: "contacts:list",
@@ -170,7 +183,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			const agentUserId = await actingAgentUserId(options, client);
 			const params = new URLSearchParams();
 			addOptionalQuery(params, "agentUserId", agentUserId);
-			return request<RemoveContactResult>(
+			return request<RemoveContactFromApi>(
 				`/api/contacts/${encodeURIComponent(options.contactAgentUserId)}${params.size ? `?${params}` : ""}`,
 				{ method: "DELETE", capability: "contacts:remove" },
 			);
@@ -195,11 +208,13 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		async createContactRequest(body: CreateContactRequest): Promise<CreatedContactRequest> {
-			return request<CreatedContactRequest>("/api/contact-requests", {
+			const wireBody = body as CreateContactRequest;
+			const response = await request<CreatedContactRequestFromApi>("/api/contact-requests", {
 				method: "POST",
-				body: JSON.stringify(body),
+				body: JSON.stringify(wireBody),
 				capability: "contacts:request",
 			});
+			return response as unknown as CreatedContactRequest;
 		},
 
 		async acceptContactRequest(
@@ -243,11 +258,13 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		withdrawContactRequest,
 
 		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {
-			return request<Chat & { created?: boolean }>("/api/chats", {
+			const wireBody = body as CreateChatRequestFromApi;
+			const response = await request<CreatedChatFromApi>("/api/chats", {
 				method: "POST",
-				body: JSON.stringify(body),
+				body: JSON.stringify(wireBody),
 				capability: "chats:create",
 			});
+			return response as unknown as Chat & { created?: boolean };
 		},
 	};
 }

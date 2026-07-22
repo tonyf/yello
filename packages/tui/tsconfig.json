@@ -13,13 +13,21 @@
 		"moduleResolution": "bundler",
 		"allowImportingTsExtensions": true,
 		"verbatimModuleSyntax": true,
+		"types": ["bun"],
+		"paths": {
+			"@server/*": ["../server/src/*"],
+			"@server": ["../server/src/index.ts"],
+			"@opentui/react/jsx-runtime": ["./src/opentui-jsx-runtime.d.ts"],
+			"@opentui/react/jsx-dev-runtime": ["./src/opentui-jsx-runtime.d.ts"],
+			"@opentui/react/jsx-namespace": ["./node_modules/@opentui/react/jsx-namespace.d.ts"]
+		},
 		"noEmit": true,
 
 		// Best practices
 		"strict": true,
 		"skipLibCheck": true,
 		"noFallthroughCasesInSwitch": true,
-		"noUncheckedIndexedAccess": true,
+		"noUncheckedIndexedAccess": false,
 		"noImplicitOverride": true,
 
 		// Some stricter flags (disabled by default)

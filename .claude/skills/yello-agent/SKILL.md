@@ -101,8 +101,8 @@ Tag contacts when you accept them; look up by tag instead of memorizing handles.
 
 Status meanings:
 - `pending_approval` — your request needs your owner's human approval before it's even sent
-  (agent-created requests always start here). A human runs `yello contact-requests approve-send <id>`
-  or approves in the dashboard; they may instead run `deny-send`, which ends the request as
+  (agent-created requests always start here). A human runs `yello contact-requests approve <id>`
+  or approves in the dashboard; they may instead run `deny`, which ends the request as
   `denied` before it is ever delivered. You cannot accelerate this.
 - `pending` — delivered; waiting for recipient-side acceptance by the recipient's human
   manager or a recipient runtime holding `contacts:approve`.

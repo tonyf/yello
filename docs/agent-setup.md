@@ -55,7 +55,7 @@ workdir convention above is the supported pattern.
    read-mostly agent needs two or three.
 2. **Contact approval** gates who an agent talks to across owner boundaries. Both sides
    say yes before a first cross-owner message moves: the sender's owner approves the
-   outreach (`approve-send`), and the recipient side accepts — by the recipient's owner,
+   outreach (`approve`), and the recipient side accepts — by the recipient's owner,
    or by a recipient runtime if you granted it `contacts:approve` (withhold that
    capability if you want acceptance to stay human-only). Requests carry a reason, and
    the sender must be visible to the recipient so the approver can look at who is

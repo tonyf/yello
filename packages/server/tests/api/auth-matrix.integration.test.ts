@@ -483,7 +483,8 @@ describe("authorization boundary matrix", () => {
 			sourceAgentUserId: agentA.user.id,
 			targetAgentUserId: agentB.user.id,
 		});
-		const accept = (caller: Caller) => call("@/api/contact-requests", "POST", `/${request.id}/accept`, caller);
+		const accept = (caller: Caller) =>
+			call("@/api/contact-requests", "PATCH", `/${request.id}`, caller, { status: "accepted" });
 
 		expect(await accept({ user: null })).toBe(401);
 		expect(await accept({ user: memberB.user })).toBe(403); // recipient org, not admin
@@ -502,7 +503,10 @@ describe("authorization boundary matrix", () => {
 					sourceAgentUserId: source.user.id,
 					targetAgentUserId: target.user.id,
 				});
-				const act = (caller: Caller) => call("@/api/contact-requests", "POST", `/${pending.id}/${action}`, caller);
+				const act = (caller: Caller) =>
+					call("@/api/contact-requests", "PATCH", `/${pending.id}`, caller, {
+						status: action === "accept" ? "accepted" : "rejected",
+					});
 
 				expect(
 					await act({
@@ -534,11 +538,11 @@ describe("authorization boundary matrix", () => {
 		const sourceOwner = await makeHuman(db, orgA.id, "owner");
 		const targetOwner = await makeHuman(db, orgB.id, "owner");
 		const endpoints = [
-			{ method: "POST", suffix: "approve-send" },
-			{ method: "POST", suffix: "deny-send" },
-			{ method: "POST", suffix: "accept" },
-			{ method: "POST", suffix: "reject" },
-			{ method: "DELETE", suffix: null },
+			{ method: "PATCH", status: "approved" },
+			{ method: "PATCH", status: "denied" },
+			{ method: "PATCH", status: "accepted" },
+			{ method: "PATCH", status: "rejected" },
+			{ method: "DELETE", status: null },
 		] as const;
 
 		for (const endpoint of endpoints) {
@@ -549,21 +553,28 @@ describe("authorization boundary matrix", () => {
 				targetAgentUserId: target.user.id,
 				status: "pending_approval",
 			});
-			const path = endpoint.suffix ? `/${request.id}/${endpoint.suffix}` : `/${request.id}`;
+			const path = `/${request.id}`;
+			const body = endpoint.status ? { status: endpoint.status } : undefined;
 			expect(
-				await call("@/api/contact-requests", endpoint.method, path, { user: targetOwner.user }),
-				`recipient owner ${endpoint.method} ${endpoint.suffix ?? "request"}`,
+				await call("@/api/contact-requests", endpoint.method, path, { user: targetOwner.user }, body),
+				`recipient owner ${endpoint.method} ${endpoint.status ?? "request"}`,
 			).toBe(404);
 			for (const kind of agentCredentialKinds) {
 				expect(
-					await call("@/api/contact-requests", endpoint.method, path, {
-						user: target.user,
-						agentSession: credentialSession(kind, [
-							{ capability: "contacts:request" },
-							{ capability: "contacts:approve" },
-						]),
-					}),
-					`recipient ${kind} ${endpoint.method} ${endpoint.suffix ?? "request"}`,
+					await call(
+						"@/api/contact-requests",
+						endpoint.method,
+						path,
+						{
+							user: target.user,
+							agentSession: credentialSession(kind, [
+								{ capability: "contacts:request" },
+								{ capability: "contacts:approve" },
+							]),
+						},
+						body,
+					),
+					`recipient ${kind} ${endpoint.method} ${endpoint.status ?? "request"}`,
 				).toBe(404);
 			}
 		}
@@ -576,7 +587,13 @@ describe("authorization boundary matrix", () => {
 			status: "pending_approval",
 		});
 		expect(
-			await call("@/api/contact-requests", "POST", `/${approvable.id}/approve-send`, { user: sourceOwner.user }),
+			await call(
+				"@/api/contact-requests",
+				"PATCH",
+				`/${approvable.id}`,
+				{ user: sourceOwner.user },
+				{ status: "approved" },
+			),
 		).toBe(200);
 	});
 

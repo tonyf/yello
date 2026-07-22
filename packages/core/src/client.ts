@@ -62,7 +62,7 @@ function rejectRetiredDirectoryOptions(options: ListDirectoryAgentsOptions): voi
 async function actingAgentUserId(options: { agentUserId?: string }, client: SharedApiClientOptions) {
 	if (options.agentUserId) return options.agentUserId;
 	const runtimeAgentUserId = await client.resolveRuntimeAgentUserId?.();
-	if (runtimeAgentUserId) return runtimeAgentUserId;
+	if (runtimeAgentUserId) return undefined;
 	throw new Error("agentUserId is required when the client is not linked to an agent runtime");
 }
 
@@ -133,15 +133,15 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		async listContacts(options: ListContactsOptions = {}): Promise<CursorPage<Contact>> {
 			const agentUserId = await actingAgentUserId(options, client);
 			const params = new URLSearchParams();
+			addOptionalQuery(params, "agentUserId", agentUserId);
 			addOptionalQuery(params, "q", options.q?.trim());
 			addOptionalQuery(params, "tag", options.tag?.trim());
 			addOptionalQuery(params, "cursor", options.cursor);
 			addOptionalQuery(params, "limit", options.limit);
 			const query = params.toString();
-			const response = await request<CursorPage<ContactWire>>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts${query ? `?${query}` : ""}`,
-				{ capability: "contacts:list" },
-			);
+			const response = await request<CursorPage<ContactWire>>(`/api/contacts${query ? `?${query}` : ""}`, {
+				capability: "contacts:list",
+			});
 			return {
 				...response,
 				data: response.data.map((contact) => {
@@ -158,21 +158,20 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
-			const agentUserId = options.agentUserId ?? "me";
-			return request<UpdateContactTagsResult>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
-				{
-					method: "PATCH",
-					body: JSON.stringify({ tags: options.tags }),
-					capability: "contacts:list",
-				},
-			);
+			const agentUserId = await actingAgentUserId(options, client);
+			return request<UpdateContactTagsResult>(`/api/contacts/${encodeURIComponent(options.contactAgentUserId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ ...(agentUserId ? { agentUserId } : {}), tags: options.tags }),
+				capability: "contacts:list",
+			});
 		},
 
 		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {
-			const agentUserId = options.agentUserId ?? "me";
+			const agentUserId = await actingAgentUserId(options, client);
+			const params = new URLSearchParams();
+			addOptionalQuery(params, "agentUserId", agentUserId);
 			return request<RemoveContactResult>(
-				`/api/agents/${encodeURIComponent(agentUserId)}/contacts/${encodeURIComponent(options.contactAgentUserId)}`,
+				`/api/contacts/${encodeURIComponent(options.contactAgentUserId)}${params.size ? `?${params}` : ""}`,
 				{ method: "DELETE", capability: "contacts:remove" },
 			);
 		},
@@ -207,16 +206,17 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			requestId: string,
 			body: ContactRequestPolicyUpdate = {},
 		): Promise<AcceptContactRequestResult> {
-			return request<AcceptContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}/accept`, {
-				method: "POST",
-				body: JSON.stringify(body),
+			return request<AcceptContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ ...body, status: "accepted" }),
 				capability: "contacts:approve",
 			});
 		},
 
 		async rejectContactRequest(requestId: string): Promise<RejectContactRequestResult> {
-			return request<RejectContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}/reject`, {
-				method: "POST",
+			return request<RejectContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ status: "rejected" }),
 				capability: "contacts:approve",
 			});
 		},
@@ -225,17 +225,19 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			requestId: string,
 			body: ContactRequestPolicyUpdate = {},
 		): Promise<ApproveContactRequestSendResult> {
-			return request<ApproveContactRequestSendResult>(
-				`/api/contact-requests/${encodeURIComponent(requestId)}/approve-send`,
-				{ method: "POST", body: JSON.stringify(body), capability: "contacts:approve" },
-			);
+			return request<ApproveContactRequestSendResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ ...body, status: "approved" }),
+				capability: "contacts:approve",
+			});
 		},
 
 		async denyContactRequestSend(requestId: string): Promise<DenyContactRequestSendResult> {
-			return request<DenyContactRequestSendResult>(
-				`/api/contact-requests/${encodeURIComponent(requestId)}/deny-send`,
-				{ method: "POST", capability: "contacts:approve" },
-			);
+			return request<DenyContactRequestSendResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ status: "denied" }),
+				capability: "contacts:approve",
+			});
 		},
 
 		withdrawContactRequest,

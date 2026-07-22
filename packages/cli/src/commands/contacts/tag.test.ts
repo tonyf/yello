@@ -80,11 +80,11 @@ describe("contacts tag", () => {
 		await invoke({ as: undefined, add: ["Travel", "trip"], remove: ["old"], json: false }, ["agent-peer"]);
 
 		expect(requests).toEqual([
-			{ method: "GET", path: "/api/agents/agent-self/contacts", body: null },
+			{ method: "GET", path: "/api/contacts", body: null },
 			{
 				method: "PATCH",
-				path: "/api/agents/agent-self/contacts/agent-peer",
-				body: { tags: ["work", "travel", "trip"] },
+				path: "/api/contacts/agent-peer",
+				body: { agentUserId: "agent-self", tags: ["work", "travel", "trip"] },
 			},
 		]);
 	});

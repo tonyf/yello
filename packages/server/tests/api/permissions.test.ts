@@ -173,15 +173,19 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-const { default: permissionsRouter } = await import("@/api/permissions");
+const { default: permissionsRouter, permissionRequests } = await import("@/api/permissions");
 const { hashShareValueForCategory } = await import("@/lib/chat-permissions");
-const app = new Hono().route("/", permissionsRouter);
+const app = new Hono().route("/chats", permissionsRouter).route("/permission-requests", permissionRequests);
 
 function req(method: string, path: string, body?: Record<string, unknown>) {
-	return app.request(path, {
-		method,
+	const decision = path.match(/^\/permissions\/requests\/([^/]+)\/(approve|deny)$/);
+	const requestPath = decision ? `/permission-requests/${decision[1]}` : path;
+	const requestMethod = decision ? "PATCH" : method;
+	const requestBody = decision ? { status: decision[2] === "approve" ? "approved" : "denied" } : body;
+	return app.request(requestPath, {
+		method: requestMethod,
 		headers: new Headers({ "Content-Type": "application/json" }),
-		body: body ? JSON.stringify(body) : undefined,
+		body: requestBody ? JSON.stringify(requestBody) : undefined,
 	});
 }
 

@@ -4,13 +4,14 @@ import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentOwner } from "@/lib/agent-ownership";
+import { getAgentUser } from "@/lib/agent-users";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { requireAuth } from "@/lib/auth";
 import { hasWebhooks } from "@/lib/billing";
 import { rateLimit } from "@/lib/rate-limit";
 import { encryptSecret } from "@/lib/secret-encryption";
 import { validationHook } from "@/lib/validators";
-import { canManageAgentEndpoint, createWebhookSigningSecret, getAgentUser } from "@/lib/webhook-endpoints";
+import { canManageAgentEndpoint, createWebhookSigningSecret } from "@/lib/webhook-endpoints";
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
@@ -63,7 +64,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ error: "agentUserId is required" }, 400);
 		}
 
-		const agent = await getAgentUser(agentUserId);
+		const agent = await getAgentUser(agentUserId, { includeBanned: true });
 		if (!agent) return c.json({ error: "Agent not found" }, 404);
 		if (
 			!(await canManageAgentEndpoint({
@@ -107,7 +108,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		async (c) => {
 			const caller = c.get("user");
 			const body = c.req.valid("json");
-			const agent = await getAgentUser(body.agentUserId);
+			const agent = await getAgentUser(body.agentUserId, { includeBanned: true });
 			if (!agent) return c.json({ error: "Agent not found" }, 404);
 			if (
 				!(await canManageAgentEndpoint({

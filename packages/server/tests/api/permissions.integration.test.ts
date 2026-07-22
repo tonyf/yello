@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import { hashShareValueForCategory } from "@/lib/chat-permissions";
@@ -24,7 +25,11 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/s2-chat", () => ({ appendChatControlEvent: vi.fn(async () => {}) }));
 
-const { default: permissionsRouter } = await import("@/api/permissions");
+const { default: chatPermissionsRouter, permissionRequests } = await import("@/api/permissions");
+const permissionsRouter = new Hono()
+	.route("/chats", chatPermissionsRouter)
+	.route("/permission-requests", permissionRequests);
+const permissionsApp = permissionsRouter;
 const { removeAgentContact } = await import("@/lib/contact-relationships");
 
 type TestDb = Awaited<typeof testDbPromise>["db"];
@@ -70,7 +75,11 @@ async function seedRequest() {
 }
 
 async function decide(requestId: string, decision: "approve" | "deny") {
-	return permissionsRouter.request(`/permissions/requests/${requestId}/${decision}`, { method: "POST" });
+	return permissionsApp.request(`/permission-requests/${requestId}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ status: decision === "approve" ? "approved" : "denied" }),
+	});
 }
 
 async function persistedState(requestId: string, valueHash: string) {
@@ -390,5 +399,9 @@ describe("permission decision serialization", () => {
 });
 
 async function decideExternal(requestId: string, decision: "approve" | "deny") {
-	return permissionsRouter.request(`/permissions/requests/${requestId}/${decision}`, { method: "POST" });
+	return permissionsRouter.request(`/permission-requests/${requestId}`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ status: decision === "approve" ? "approved" : "denied" }),
+	});
 }

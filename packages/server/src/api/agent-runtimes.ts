@@ -27,10 +27,9 @@ import { isYelloAgentCapability } from "@/lib/capabilities";
 import { validationHook } from "@/lib/validators";
 import {
 	AgentRuntimeRegisterBody,
+	AgentRuntimesQuery,
 	ApproveAgentRuntimeBody,
 	DenyAgentRuntimeBody,
-	PendingAgentRuntimeQuery,
-	RuntimeAgentParam,
 	RuntimeLinkParam,
 } from "@/schemas/agent-runtimes";
 
@@ -204,9 +203,133 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		});
 	})
 
-	.get("/pending", sValidator("query", PendingAgentRuntimeQuery, validationHook), async (c) => {
+	.get("/", sValidator("query", AgentRuntimesQuery, validationHook), async (c) => {
 		const user = c.get("user");
-		const { authAgentId } = c.req.valid("query");
+		const { agentUserId, status } = c.req.valid("query");
+		if (status === "pending") {
+			if (user.role === "agent") return c.json({ error: "Only humans can approve agent runtimes" }, 403);
+			const requestedIds = agentUserId
+				? [agentUserId]
+				: Array.from(
+						new Set(
+							(
+								await db
+									.select({ authAgentId: schema.approvalRequest.agentId })
+									.from(schema.approvalRequest)
+									.where(
+										and(
+											eq(schema.approvalRequest.method, "device_authorization"),
+											inArray(schema.approvalRequest.status, ["pending", "approved"]),
+										),
+									)
+							)
+								.map((row) => row.authAgentId)
+								.filter((id): id is string => !!id),
+						),
+					);
+			const manageableAgentIds = await listManagedAgentUserIds(user.id);
+			const creatableScopes = (await getUserScopes(user.id)).filter(
+				(scope) => scope.type === "personal" || scope.canManage,
+			);
+			const [agents, owners] = await Promise.all([
+				db
+					.select({ userId: schema.user.id, name: schema.user.name, username: schema.user.username })
+					.from(schema.user)
+					.where(and(inArray(schema.user.id, manageableAgentIds), eq(schema.user.role, "agent"))),
+				resolveAgentOwnersMap(manageableAgentIds),
+			]);
+			const data = [];
+			for (const authAgentId of requestedIds) {
+				const intent = await readLiveRuntimeLink(authAgentId);
+				const pending =
+					intent && intent.status !== "active"
+						? await getRuntimeApproval(authAgentId, intent.approvalRequestId)
+						: intent
+							? null
+							: await getPendingRuntime(authAgentId);
+				if (!pending || !["pending", "approved"].includes(pending.approvalStatus)) continue;
+				data.push({
+					runtime: pending.runtime,
+					capabilities: pending.capabilities,
+					requestedCapabilities: [...pending.requestedCapabilities],
+					creatableScopes,
+					manageableAgents: agents.map((agent) => ({
+						userId: agent.userId,
+						name: agent.name,
+						username: agent.username,
+						ownerHandle: owners[agent.userId] ? getOwnerHandle(owners[agent.userId]) : null,
+					})),
+				});
+			}
+			return c.json({ data });
+		}
+
+		if (!agentUserId) return c.json({ data: [] });
+		const agent = await readAgentUser(agentUserId);
+		if (!agent) return c.json({ error: "Agent not found" }, 404);
+		if (user.id !== agentUserId && !(await canManageAgent(user.id, agentUserId))) {
+			return c.json({ error: "You do not have permission to view runtimes for this agent" }, 403);
+		}
+		if (
+			c.get("agentSession") &&
+			!agentSessionHasCapability(
+				c.get("agentSession"),
+				"profile:read",
+				profileCapabilityContext(user.id, agentUserId),
+			)
+		) {
+			return c.json({ error: "Agent runtime requires profile:read" }, 403);
+		}
+		const rows = await db
+			.select({
+				id: schema.agentRuntimeLink.id,
+				status: schema.agentRuntimeLink.status,
+				createdAt: schema.agentRuntimeLink.createdAt,
+				revokedAt: schema.agentRuntimeLink.revokedAt,
+				authAgentId: schema.agentRuntimeLink.authAgentId,
+				authHostId: schema.agentRuntimeLink.authHostId,
+				runtimeName: schema.agent.name,
+				runtimeStatus: schema.agent.status,
+				runtimeMode: schema.agent.mode,
+				lastUsedAt: schema.agent.lastUsedAt,
+				hostName: schema.agentHost.name,
+			})
+			.from(schema.agentRuntimeLink)
+			.innerJoin(schema.agent, eq(schema.agent.id, schema.agentRuntimeLink.authAgentId))
+			.innerJoin(schema.agentHost, eq(schema.agentHost.id, schema.agentRuntimeLink.authHostId))
+			.where(
+				and(
+					eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId),
+					inArray(schema.agentRuntimeLink.status, ["active", "revoked"]),
+				),
+			);
+		const agentIds = rows.map((row) => row.authAgentId);
+		const grants =
+			agentIds.length > 0
+				? await db
+						.select({
+							agentId: schema.agentCapabilityGrant.agentId,
+							capability: schema.agentCapabilityGrant.capability,
+							status: schema.agentCapabilityGrant.status,
+						})
+						.from(schema.agentCapabilityGrant)
+						.where(inArray(schema.agentCapabilityGrant.agentId, agentIds))
+				: [];
+		return c.json({
+			data: rows.map((row) => ({
+				...row,
+				createdAt: row.createdAt.toISOString(),
+				revokedAt: row.revokedAt?.toISOString() ?? null,
+				lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+				capabilities: grants
+					.filter((grant) => grant.agentId === row.authAgentId && isYelloAgentCapability(grant.capability))
+					.map(({ capability, status }) => ({ capability, status })),
+			})),
+		});
+	})
+
+	/*
+	.get("/retired-runtime-list", sValidator("query", AgentRuntimesQuery, validationHook), async (c) => {
 		const intent = await readLiveRuntimeLink(authAgentId);
 		const pending =
 			intent && intent.status !== "active"
@@ -252,6 +375,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			})),
 		});
 	})
+	*/
 
 	.post("/approve", sValidator("json", ApproveAgentRuntimeBody, validationHook), async (c) => {
 		const user = c.get("user");
@@ -514,7 +638,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		return c.json(denialJson, denialRes.status as 200);
 	})
 
-	.get("/by-agent/:agentUserId", sValidator("param", RuntimeAgentParam, validationHook), async (c) => {
+	/*
+	.get("/retired-runtime-links/:agentUserId", sValidator("param", AgentRuntimesQuery, validationHook), async (c) => {
 		const caller = c.get("user");
 		const { agentUserId } = c.req.valid("param");
 		const agent = await readAgentUser(agentUserId);
@@ -585,6 +710,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			})),
 		);
 	})
+	*/
 
 	.delete("/:runtimeLinkId", sValidator("param", RuntimeLinkParam, validationHook), async (c) => {
 		const caller = c.get("user");

@@ -248,7 +248,7 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 				const { text } = (await req.json()) as { text: string };
 				if (text === "") return new Response("text must not be empty", { status: 400 });
 				if (text.includes("boom")) return new Response("internal server error", { status: 500 });
-				if (text.includes("legacy-shape")) {
+				if (text.includes("compat-shape")) {
 					return Response.json({ detected_spans: [{ category: "EMAIL", start: 13, end: 19, score: 0.99 }] });
 				}
 				if (text.includes("malformed-span")) return Response.json({ spans: [{ category: "EMAIL", start: 0 }] });
@@ -323,8 +323,8 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 
 	test("redactOutboundText falls back to regex when the daemon returns a legacy shape", async () => {
 		const client = new PrivacyFilterClient(socketPath);
-		const result = await redactOutboundText(client, { email: "redact" }, "legacy-shape a@b.co");
-		expect(result).toEqual({ text: "legacy-shape [redacted email]", redacted: true });
+		const result = await redactOutboundText(client, { email: "redact" }, "compat-shape a@b.co");
+		expect(result).toEqual({ text: "compat-shape [redacted email]", redacted: true });
 	});
 
 	test("redactOutboundText falls back to regex when the daemon returns malformed spans", async () => {

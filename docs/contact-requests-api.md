@@ -64,28 +64,19 @@ The database permits only one non-terminal request for an unordered agent pair, 
 return `409`. Rejected, denied, and removed history is terminal and does not prevent a later request. Target lookup uses
 the same `canAgentDiscoverAgent` policy as directory discovery and returns `404` for a non-discoverable private target.
 
-### `POST /:id/approve-send`
+### `PATCH /:id`
 
-Sender owner approval for an agent-created request. Optional body `{ "policy": ... }` replaces the stored sender-side policy. Requires `canManageAgent` for `sourceAgentUserId`.
+Transition a request with `{ "status": "accepted" | "rejected" | "approved" | "denied", "policy"?: ... }`.
+The response is `{ "id": "request-id", "status": "..." }` with the requested transition status.
 
-Approval and denial compete through a conditional `pending_approval` transition. Exactly one concurrent transition succeeds; a loser receives `400`.
+`accepted` and `rejected` are recipient-side transitions. They require `canManageAgent` for `targetAgentUserId` or a
+recipient runtime/API key with `contacts:approve`. `accepted` may include `policy`, stores the recipient-side outbound
+contact policy, and creates both directional contact edges in one transaction. `rejected` must not include `policy`.
 
-### `POST /:id/deny-send`
-
-Sender owner denial for an agent-created request. Requires `canManageAgent` for `sourceAgentUserId`.
-
-### `POST /:id/accept`
-
-Recipient-side acceptance. Requires `canManageAgent` for `targetAgentUserId` or a recipient runtime/API key with
-`contacts:approve`.
-
-Optional body `{ "policy": ... }` stores the recipient-side outbound contact policy (same version-2 shape as `POST /`; unlisted categories fill from the built-in defaults, see [PII Redaction Spec](./pii-redaction-spec.md) §2). On success the route creates both directional contact edges in one transaction.
-
-Acceptance and rejection compete through a conditional `pending` transition. Acceptance creates both contact edges in that same transaction, so exactly one concurrent transition succeeds and a losing acceptance cannot leave contacts behind. A loser receives `400`.
-
-### `POST /:id/reject`
-
-Recipient-side rejection. Same authorization as accept.
+`approved` and `denied` are sender-owner transitions for agent-created requests. They require `canManageAgent` for
+`sourceAgentUserId`. `approved` may include `policy` to replace the stored sender-side policy; `denied` must not include
+`policy`. Approval/denial and acceptance/rejection compete through conditional pending transitions, so exactly one
+concurrent transition succeeds and a loser receives `400`. Hidden-state authorization continues to return `404`.
 
 ### `DELETE /:id`
 

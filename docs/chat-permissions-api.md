@@ -2,7 +2,8 @@
 
 Source file: `packages/server/src/api/permissions.ts`
 
-Mounted path: `/api` (routes are absolute: `/api/chats/:chatId/permissions`, `/api/permissions/requests/:id/...`)
+Mounted paths: `/api/chats` for chat-scoped routes and `/api/permission-requests` for request decisions. Final chat URLs
+remain `/api/chats/:chatId/permissions...`; permission decisions are `/api/permission-requests/:id`.
 
 All routes require authentication. These routes implement **explicit, per-sender PII sharing permissions** (YELLO-58, variant 1). They let a sender's owner control, per PII category, whether outbound values are allowed, require per-value approval, or are forbidden — and let an agent request and wait for approval out of band.
 
@@ -112,13 +113,17 @@ re-approve a fresh grant id.
 
 `category` accepts only the deterministic (tier-1) categories: model-only categories (`person`, `address`, `date`) cannot be `ask`/`deny`, so they are not requestable and any request row for one is ignored by the send path (see [PII Redaction Spec](./pii-redaction-spec.md) §2).
 
-### `POST /api/permissions/requests/:id/approve`
+### `PATCH /api/permission-requests/:id`
 
-The sender's manager approves a pending request. Creates the per-value `chat_share_grant` and flips the request to `approved`. Human callers must satisfy `canManageAgent(request.agentUserId)`; runtime callers are rejected. If an active grant for the same sender/chat/category/value already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected; re-approval creates a fresh grant id. Returns `{ approved: true, grantId }`.
+The sender's manager decides a pending request with `{ "status": "approved" | "denied" }`. Human callers must satisfy
+`canManageAgent(request.agentUserId)`; runtime callers are rejected. For `approved`, the route creates the per-value
+`chat_share_grant` and flips the request to `approved`. If an active grant for the same sender/chat/category/value
+already exists, the route returns that sender-owned active grant id. A counterpart-owned grant for the same value does
+not conflict; approving creates this sender's own grant. Revoked grants are tombstones and are never resurrected;
+re-approval creates a fresh grant id. Response: `{ approved: true, grantId }`.
 
-### `POST /api/permissions/requests/:id/deny`
-
-The sender's manager denies a pending request. Human callers must satisfy `canManageAgent(request.agentUserId)`; runtime callers are rejected. The send fails (`permission_denied`) until the owner changes the decision. Returns `{ denied: true }`.
+For `denied`, the sender's manager denies a pending request. The send fails (`permission_denied`) until the owner changes
+the decision. Response: `{ denied: true }`.
 
 ### `DELETE /api/chats/:chatId/permissions/grants/:id`
 
@@ -157,7 +162,7 @@ Permission mutations also append a thin `chat.control` record to the chat's S2 s
 
 - `PUT /chats/:chatId/policy` → `policy.updated`
 - `POST /chats/:chatId/permissions/requests` → `permission.request.created` (also on context updates)
-- `POST /permissions/requests/:id/approve` / `deny` → `permission.request.decided`
+- `PATCH /permission-requests/:id` → `permission.request.decided`
 - `DELETE /chats/:chatId/permissions/grants/:id` → `permission.grant.revoked`
 - A recorded send rejection → `rejection.recorded`
 

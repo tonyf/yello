@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
 import {
@@ -35,32 +36,49 @@ vi.mock("@/lib/s2-chat", () => ({
 	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...(args as [])),
 }));
 
-const appPromise = import("@/api/contacts").then((module) => module.default);
+const appPromise = import("@/api/contacts").then((module) => new Hono().route("/contacts", module.default));
 const contactRequestsAppPromise = import("@/api/contact-requests").then((module) => module.default);
 const relationshipServicePromise = import("@/lib/contact-relationships");
 const presenceServicePromise = import("@/lib/presence");
 
+function normalizeContactPath(path: string) {
+	const match = path.match(/^\/([^/?]+)\/contacts(?:\/([^?]+))?(.*)$/);
+	if (!match) return path;
+	const [, agentUserId, contactAgentUserId, query] = match;
+	const separator = query ? (query.startsWith("?") ? "&" : "?") : "?";
+	const actingQuery = `agentUserId=${encodeURIComponent(agentUserId)}`;
+	return contactAgentUserId
+		? `/contacts/${contactAgentUserId}${query ? `${query}${separator}${actingQuery}` : `?${actingQuery}`}`
+		: `/contacts?${actingQuery}${query ? `&${query.slice(1)}` : ""}`;
+}
+
 async function get(path: string) {
-	return (await appPromise).request(path);
+	return (await appPromise).request(normalizeContactPath(path));
 }
 
 async function remove(path: string) {
-	return (await appPromise).request(path, { method: "DELETE" });
+	return (await appPromise).request(normalizeContactPath(path), { method: "DELETE" });
 }
 
 async function patchContact(path: string, body: Record<string, unknown>) {
-	return (await appPromise).request(path, {
+	const normalizedPath = normalizeContactPath(path);
+	const match = path.match(/^\/([^/?]+)\/contacts\//);
+	const requestBody = match && body.agentUserId === undefined ? { ...body, agentUserId: match[1] } : body;
+	return (await appPromise).request(normalizedPath, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
+		body: JSON.stringify(requestBody),
 	});
 }
 
 async function postContactRequest(path: string, body: Record<string, unknown> = {}) {
-	return (await contactRequestsAppPromise).request(path, {
-		method: "POST",
+	const transition = path.match(/^\/([^/]+)\/(accept|reject)$/);
+	const requestPath = transition ? `/${transition[1]}` : path;
+	const requestBody = transition ? { ...body, status: transition[2] === "accept" ? "accepted" : "rejected" } : body;
+	return (await contactRequestsAppPromise).request(requestPath, {
+		method: transition ? "PATCH" : "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify(body),
+		body: JSON.stringify(requestBody),
 	});
 }
 
@@ -219,16 +237,24 @@ describe("contacts resource (integration)", () => {
 	it("requires a manager for human tag writes and self plus contacts:list for agent callers", async () => {
 		const { agentA, agentB, humanA, humanB } = await setupPair();
 		currentUser = humanB.user;
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
 
 		currentUser = agentA.user;
 		currentAgentSession = { agent: { id: "runtime" } };
 		capabilityAllowed = false;
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
 
 		capabilityAllowed = true;
-		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(403);
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(200);
+		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			200,
+		);
 	});
 
 	it("requires a capability-bearing delegated runtime and forces agent callers to self", async () => {
@@ -241,7 +267,7 @@ describe("contacts resource (integration)", () => {
 		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(403);
 		capabilityAllowed = true;
 		expect((await get(`/${agentA.user.id}/contacts`)).status).toBe(200);
-		expect((await get("/me/contacts")).status).toBe(200);
+		expect((await get("/contacts")).status).toBe(200);
 		expect((await get(`/${agentB.user.id}/contacts`)).status).toBe(403);
 	});
 

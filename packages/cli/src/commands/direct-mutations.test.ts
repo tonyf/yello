@@ -60,12 +60,12 @@ describe("least-privilege direct mutation commands", () => {
 				const url = new URL(String(input));
 				paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
 				if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
-				return jsonResponse(action === "accept" ? { accepted: true } : { rejected: true });
+				return jsonResponse({ id: "request-1", status: action === "accept" ? "accepted" : "rejected" });
 			}) as typeof fetch;
 
 			await invoke(defineContactRequestAction(action), { as: undefined, json: false }, ["request-1"]);
 
-			expect(paths).toEqual([`POST /api/contact-requests/request-1/${action}`]);
+			expect(paths).toEqual(["PATCH /api/contact-requests/request-1"]);
 		});
 	}
 
@@ -83,7 +83,7 @@ describe("least-privilege direct mutation commands", () => {
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
 
-		expect(paths).toEqual(["DELETE /api/agents/agent-self/contacts/agent-peer"]);
+		expect(paths).toEqual(["DELETE /api/contacts/agent-peer"]);
 	});
 
 	test("remove uses the authenticated self alias with only YELLO_API_KEY", async () => {
@@ -98,7 +98,7 @@ describe("least-privilege direct mutation commands", () => {
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
 
-		expect(paths).toEqual(["DELETE /api/agents/me/contacts/agent-peer"]);
+		expect(paths).toEqual(["DELETE /api/contacts/agent-peer"]);
 	});
 
 	test("remove resolves a handle with contacts:list without a profile preflight", async () => {
@@ -135,10 +135,7 @@ describe("least-privilege direct mutation commands", () => {
 
 		await invoke(removeContactCommand, { as: undefined, json: false }, ["other/peer"]);
 
-		expect(paths).toEqual([
-			"GET /api/agents/agent-self/contacts",
-			"DELETE /api/agents/agent-self/contacts/agent-peer",
-		]);
+		expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/agent-peer"]);
 	});
 
 	test("list uses contacts:list without a profile preflight", async () => {
@@ -153,7 +150,7 @@ describe("least-privilege direct mutation commands", () => {
 
 		await invoke(listContactsCommand, { as: undefined, cursor: undefined, json: false });
 
-		expect(paths).toEqual(["GET /api/agents/agent-self/contacts"]);
+		expect(paths).toEqual(["GET /api/contacts"]);
 	});
 
 	for (const peer of ["agent-peer", "other/peer"] as const) {

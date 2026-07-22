@@ -1,7 +1,8 @@
 import * as v from "valibot";
 
-export const PendingAgentRuntimeQuery = v.object({
-	authAgentId: v.pipe(v.string(), v.nonEmpty("authAgentId is required")),
+export const AgentRuntimesQuery = v.object({
+	agentUserId: v.optional(v.pipe(v.string(), v.nonEmpty("agentUserId is required"))),
+	status: v.optional(v.literal("pending")),
 });
 
 export const AgentRuntimeRegisterBody = v.object({
@@ -25,10 +26,6 @@ export const DenyAgentRuntimeBody = v.object({
 	userCode: v.pipe(v.string(), v.nonEmpty("userCode is required")),
 	yelloAgentUserId: v.optional(v.string()),
 	reason: v.optional(v.string()),
-});
-
-export const RuntimeAgentParam = v.object({
-	agentUserId: v.pipe(v.string(), v.nonEmpty("agentUserId is required")),
 });
 
 export const RuntimeLinkParam = v.object({

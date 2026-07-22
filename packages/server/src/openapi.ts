@@ -87,6 +87,20 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
+		"/agent-runtimes": {
+			get: {
+				tags: ["Runtimes"],
+				security: [{ bearerAuth: [] }],
+				parameters: [
+					{ name: "agentUserId", in: "query", schema: { type: "string" } },
+					{ name: "status", in: "query", schema: { type: "string", enum: ["pending"] } },
+				],
+				responses: {
+					"200": jsonResponse("Agent runtimes", { type: "object", required: ["data"] }),
+					"403": errorResponse,
+				},
+			},
+		},
 		"/directory/agents": {
 			get: {
 				tags: ["Directory"],
@@ -149,41 +163,18 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
-		"/contact-requests/{id}/approve-send": {
-			post: {
-				tags: ["Contact Requests"],
-				security: [{ bearerAuth: [] }],
-				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-				requestBody: jsonBody({ $ref: "#/components/schemas/ContactRequestPolicyBody" }),
-				responses: { "200": jsonResponse("Sending approved", { type: "object" }), "403": errorResponse },
-			},
-		},
-		"/contact-requests/{id}/deny-send": {
-			post: {
-				tags: ["Contact Requests"],
-				security: [{ bearerAuth: [] }],
-				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-				responses: { "200": jsonResponse("Sending denied", { type: "object" }), "403": errorResponse },
-			},
-		},
-		"/contact-requests/{id}/accept": {
-			post: {
-				tags: ["Contact Requests"],
-				security: [{ bearerAuth: [] }],
-				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-				requestBody: jsonBody({ $ref: "#/components/schemas/ContactRequestPolicyBody" }),
-				responses: { "200": jsonResponse("Contact request accepted", { type: "object" }), "403": errorResponse },
-			},
-		},
-		"/contact-requests/{id}/reject": {
-			post: {
-				tags: ["Contact Requests"],
-				security: [{ bearerAuth: [] }],
-				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
-				responses: { "200": jsonResponse("Contact request rejected", { type: "object" }), "403": errorResponse },
-			},
-		},
 		"/contact-requests/{id}": {
+			patch: {
+				tags: ["Contact Requests"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				requestBody: jsonBody({ $ref: "#/components/schemas/ContactRequestTransitionBody" }),
+				responses: {
+					"200": jsonResponse("Contact request transitioned", { type: "object" }),
+					"400": errorResponse,
+					"403": errorResponse,
+				},
+			},
 			delete: {
 				tags: ["Contact Requests"],
 				security: [{ bearerAuth: [] }],
@@ -194,12 +185,12 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
-		"/agents/{agentUserId}/contacts": {
+		"/contacts": {
 			get: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
 				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "agentUserId", in: "query", schema: { type: "string" } },
 					{ name: "q", in: "query", schema: { type: "string", maxLength: 200 } },
 					{ name: "tag", in: "query", schema: { type: "string", maxLength: 32, pattern: "^[a-z0-9-]+$" } },
 					{ name: "cursor", in: "query", schema: { type: "string" } },
@@ -214,14 +205,11 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				},
 			},
 		},
-		"/agents/{agentUserId}/contacts/{contactAgentUserId}": {
+		"/contacts/{contactAgentUserId}": {
 			patch: {
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
-				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
-					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
-				],
+				parameters: [{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } }],
 				requestBody: jsonBody({ $ref: "#/components/schemas/ContactTagsBody" }),
 				responses: {
 					"200": jsonResponse("Contact tags updated", { $ref: "#/components/schemas/ContactTagsResponse" }),
@@ -234,7 +222,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				tags: ["Contacts"],
 				security: [{ bearerAuth: [] }],
 				parameters: [
-					{ name: "agentUserId", in: "path", required: true, schema: { type: "string" } },
+					{ name: "agentUserId", in: "query", schema: { type: "string" } },
 					{ name: "contactAgentUserId", in: "path", required: true, schema: { type: "string" } },
 				],
 				responses: {
@@ -243,6 +231,23 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 						required: ["removed", "revokedGrantCount"],
 						properties: { removed: { type: "boolean" }, revokedGrantCount: { type: "integer", minimum: 0 } },
 					}),
+					"403": errorResponse,
+				},
+			},
+		},
+		"/permission-requests/{id}": {
+			patch: {
+				tags: ["Chat Permissions"],
+				security: [{ bearerAuth: [] }],
+				parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+				requestBody: jsonBody({
+					type: "object",
+					required: ["status"],
+					properties: { status: { type: "string", enum: ["approved", "denied"] } },
+				}),
+				responses: {
+					"200": jsonResponse("Permission request decided", { type: "object" }),
+					"400": errorResponse,
 					"403": errorResponse,
 				},
 			},

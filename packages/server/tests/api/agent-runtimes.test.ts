@@ -258,20 +258,18 @@ beforeEach(() => {
 
 describe("agent runtimes API", () => {
 	test("pending lists manageable agents by user id with owner handles", async () => {
-		pushDbResult(
-			[],
-			[
-				{ userId: "agent-1", name: "Agent One", username: "one" },
-				{ userId: "agent-2", name: "Agent Two", username: "two" },
-			],
-		);
+		pushDbResult([
+			{ userId: "agent-1", name: "Agent One", username: "one" },
+			{ userId: "agent-2", name: "Agent Two", username: "two" },
+		]);
 
-		const res = await app.request("/pending?authAgentId=auth-agent-1");
+		const res = await app.request("/?status=pending&agentUserId=auth-agent-1");
 
 		expect(res.status).toBe(200);
 		const body = await res.json();
-		expect(body.manageableOrganizations).toBeUndefined();
-		expect(body.creatableScopes).toEqual([
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].manageableOrganizations).toBeUndefined();
+		expect(body.data[0].creatableScopes).toEqual([
 			{ type: "personal" },
 			{
 				type: "organization",
@@ -284,7 +282,7 @@ describe("agent runtimes API", () => {
 				teams: [],
 			},
 		]);
-		expect(body.manageableAgents).toEqual([
+		expect(body.data[0].manageableAgents).toEqual([
 			{ userId: "agent-1", name: "Agent One", username: "one", ownerHandle: "org-one" },
 			{ userId: "agent-2", name: "Agent Two", username: "two", ownerHandle: "owner-two" },
 		]);
@@ -295,10 +293,13 @@ describe("agent runtimes API", () => {
 		mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
 		pushDbResult([]);
 
-		const res = await app.request("/pending?authAgentId=auth-agent-1");
+		const res = await app.request("/?status=pending&agentUserId=auth-agent-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({ manageableAgents: [], creatableScopes: [{ type: "personal" }] });
+		expect((await res.json()).data[0]).toMatchObject({
+			manageableAgents: [],
+			creatableScopes: [{ type: "personal" }],
+		});
 	});
 
 	test("pending excludes organization scopes the user cannot manage", async () => {
@@ -317,10 +318,10 @@ describe("agent runtimes API", () => {
 		]);
 		pushDbResult([]);
 
-		const res = await app.request("/pending?authAgentId=auth-agent-1");
+		const res = await app.request("/?status=pending&agentUserId=auth-agent-1");
 
 		expect(res.status).toBe(200);
-		expect((await res.json()).creatableScopes).toEqual([{ type: "personal" }]);
+		expect((await res.json()).data[0].creatableScopes).toEqual([{ type: "personal" }]);
 	});
 
 	test("current returns owner shape instead of organization", async () => {
@@ -789,10 +790,10 @@ describe("agent runtimes API", () => {
 	test("by-agent path is keyed by agent user id", async () => {
 		pushDbResult([{ userId: "agent-1", name: "Agent One", username: "one", role: "agent" }], []);
 
-		const res = await app.request("/by-agent/agent-1");
+		const res = await app.request("/?agentUserId=agent-1");
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual([]);
+		expect(await res.json()).toEqual({ data: [] });
 		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
 	});
 

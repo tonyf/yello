@@ -39,6 +39,27 @@ export type AgentOwnershipRow = {
 	ownerOrgId: string | null;
 };
 
+export type AgentOwnershipDetailsRow = AgentOwnershipRow & {
+	teamId: string | null;
+	createdAt: Date;
+};
+
+export async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipDetailsRow | null> {
+	const [ownership] = await db
+		.select({
+			agentUserId: schema.agentOwnership.agentUserId,
+			ownerType: schema.agentOwnership.ownerType,
+			ownerUserId: schema.agentOwnership.ownerUserId,
+			ownerOrgId: schema.agentOwnership.ownerOrgId,
+			teamId: schema.agentOwnership.teamId,
+			createdAt: schema.agentOwnership.createdAt,
+		})
+		.from(schema.agentOwnership)
+		.where(eq(schema.agentOwnership.agentUserId, agentUserId))
+		.limit(1);
+	return ownership ?? null;
+}
+
 export function agentOwnershipRowsShareOwner(left: AgentOwnershipRow, right: AgentOwnershipRow) {
 	if (left.ownerType !== right.ownerType) return false;
 	return left.ownerType === "user"

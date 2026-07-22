@@ -9,7 +9,7 @@ const testDbPromise = vi.hoisted(async () => {
 	return createTestDb();
 });
 
-let currentUser: { id: string; role?: string | null } = { id: "unset" };
+const currentUser: { id: string; role?: string | null } = { id: "unset" };
 
 vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));

@@ -1,3 +1,3 @@
 import { defineContactRequestAction } from "./action.js";
 
-export default defineContactRequestAction("approve-send");
+export default defineContactRequestAction("deny");

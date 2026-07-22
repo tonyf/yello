@@ -15,27 +15,27 @@ import {
 } from "../../lib/relationships.js";
 import { type ApiClient, directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
-export type ContactRequestAction = "accept" | "reject" | "approve-send" | "deny-send";
+export type ContactRequestAction = "accept" | "reject" | "approve" | "deny";
 
 const descriptions: Record<ContactRequestAction, string> = {
 	accept: "Accept an incoming contact request",
 	reject: "Reject an incoming contact request",
-	"approve-send": "Approve an owner-gated outgoing contact request",
-	"deny-send": "Deny an owner-gated outgoing contact request",
+	approve: "Approve an owner-gated outgoing contact request",
+	deny: "Deny an owner-gated outgoing contact request",
 };
 
 const verbs: Record<ContactRequestAction, string> = {
 	accept: "Accepted",
 	reject: "Rejected",
-	"approve-send": "Approved",
-	"deny-send": "Denied",
+	approve: "Approved",
+	deny: "Denied",
 };
 
 const resultingStatus: Record<ContactRequestAction, ContactRequest["status"]> = {
 	accept: "accepted",
 	reject: "rejected",
-	"approve-send": "pending",
-	"deny-send": "denied",
+	approve: "pending",
+	deny: "denied",
 };
 
 export function projectTransitionedContactRequest(request: ContactRequest) {
@@ -43,13 +43,13 @@ export function projectTransitionedContactRequest(request: ContactRequest) {
 }
 
 export function contactRequestActionPrefersHuman(action: ContactRequestAction, explicitActingAgent: boolean) {
-	return explicitActingAgent || action === "approve-send" || action === "deny-send";
+	return explicitActingAgent || action === "approve" || action === "deny";
 }
 
 async function performAction(action: ContactRequestAction, runtime: { api: ApiClient }, request: ContactRequest) {
 	if (action === "accept") return runtime.api.acceptContactRequest(request.id);
 	if (action === "reject") return runtime.api.rejectContactRequest(request.id);
-	if (action === "approve-send") return runtime.api.approveContactRequestSend(request.id);
+	if (action === "approve") return runtime.api.approveContactRequestSend(request.id);
 	return runtime.api.denyContactRequestSend(request.id);
 }
 

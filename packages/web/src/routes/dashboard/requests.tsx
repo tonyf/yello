@@ -266,7 +266,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 	const rejectMutation = useRejectContactRequest();
 	const approveSendMutation = useApproveContactRequestSend();
 	const denySendMutation = useDenyContactRequestSend();
-	const [ruleAction, setRuleAction] = useState<"accept" | "approve-send" | null>(null);
+	const [ruleAction, setRuleAction] = useState<"accept" | "approve" | null>(null);
 	const isPending = request.status === "pending";
 	const isPendingApproval = request.status === "pending_approval";
 	const canManage = true;
@@ -413,12 +413,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 
 				{isPendingApproval && canManage && isOutgoing && (
 					<div className="flex items-center gap-2 shrink-0 sm:ml-4">
-						<Button
-							size="sm"
-							variant="default"
-							disabled={isMutating}
-							onClick={() => setRuleAction("approve-send")}
-						>
+						<Button size="sm" variant="default" disabled={isMutating} onClick={() => setRuleAction("approve")}>
 							{approveSendMutation.isPending ? (
 								<Spinner data-icon="inline-start" />
 							) : (
@@ -462,7 +457,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 					if (ruleAction === "accept") {
 						acceptMutation.mutate({ requestId: request.id, policy }, { onSuccess: () => setRuleAction(null) });
 					}
-					if (ruleAction === "approve-send") {
+					if (ruleAction === "approve") {
 						approveSendMutation.mutate(
 							{ requestId: request.id, policy },
 							{ onSuccess: () => setRuleAction(null) },
@@ -483,7 +478,7 @@ function RuleDefinitionDialog({
 	onSubmit,
 }: {
 	open: boolean;
-	action: "accept" | "approve-send" | null;
+	action: "accept" | "approve" | null;
 	request: ContactRequest;
 	isPending: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -522,9 +517,9 @@ function RuleDefinitionDialog({
 		};
 	}
 
-	const title = action === "approve-send" ? "Approve outbound request" : "Accept contact request";
+	const title = action === "approve" ? "Approve outbound request" : "Accept contact request";
 	const description =
-		action === "approve-send"
+		action === "approve"
 			? `Rules for messages ${request.sourceAgent.name} sends to ${request.targetAgent.name}.`
 			: `Rules for messages ${request.targetAgent.name} sends to ${request.sourceAgent.name}.`;
 

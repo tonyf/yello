@@ -38,7 +38,9 @@ const listCommand = defineCommand({
 			const actingAgent = runtime ? await resolveActingAgent(runtime, flags.as) : null;
 			const query = positional.join(" ").trim();
 			const result = await directRuntime.api.listContacts({
-				agentUserId: actingAgent?.userId ?? directAgentUserId ?? "me",
+				...((actingAgent?.userId ?? directAgentUserId)
+					? { agentUserId: actingAgent?.userId ?? directAgentUserId ?? undefined }
+					: {}),
 				q: query || undefined,
 				tag: flags.tag,
 				cursor: flags.cursor,

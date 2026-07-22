@@ -307,10 +307,10 @@ describe("relationship resolution", () => {
 		const outgoing = pendingRequest();
 		expect(() => assertContactRequestAction(outgoing, "accept")).toThrow(WorkflowError);
 		const approval = { ...outgoing, status: "pending_approval" as const };
-		expect(() => assertContactRequestAction(approval, "approve-send")).not.toThrow();
+		expect(() => assertContactRequestAction(approval, "approve")).not.toThrow();
 		const incoming = { ...outgoing, direction: "incoming" as const };
 		expect(() => assertContactRequestAction(incoming, "accept")).not.toThrow();
-		expect(() => assertContactRequestAction(incoming, "approve-send")).toThrow(WorkflowError);
+		expect(() => assertContactRequestAction(incoming, "approve")).toThrow(WorkflowError);
 	});
 
 	test("aggregate request dedupe preserves the actionable perspective", () => {

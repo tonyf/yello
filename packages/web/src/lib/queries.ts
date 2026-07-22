@@ -371,17 +371,22 @@ export function useAgentCapabilities(userId: string | undefined, viewerId: strin
 }
 
 export function usePendingAgentRuntime(authAgentId: string | undefined) {
-	return useQuery<PendingAgentRuntime>({
+	return useQuery<PendingAgentRuntime | null>({
 		queryKey: queryKeys.agents.pendingRuntime(authAgentId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/pending?authAgentId=${authAgentId}`, {
-				credentials: "include",
-			});
+			if (!authAgentId) throw new Error("authAgentId is required");
+			const res = await fetch(
+				`${SERVER}/api/agent-runtimes?status=pending&agentUserId=${encodeURIComponent(authAgentId)}`,
+				{
+					credentials: "include",
+				},
+			);
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load runtime request");
 			}
-			return res.json();
+			const payload = (await res.json()) as { data?: PendingAgentRuntime[] };
+			return payload.data?.[0] ?? null;
 		},
 		enabled: !!authAgentId,
 	});
@@ -391,14 +396,16 @@ export function useAgentRuntimes(userId: string | undefined, viewerId: string | 
 	return useQuery<AgentRuntime[]>({
 		queryKey: queryKeys.agents.runtimes(userId ?? "", viewerId),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/by-agent/${userId}`, {
+			if (!userId) throw new Error("agentUserId is required");
+			const res = await fetch(`${SERVER}/api/agent-runtimes?agentUserId=${encodeURIComponent(userId)}`, {
 				credentials: "include",
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent runtimes");
 			}
-			return res.json();
+			const payload = (await res.json()) as { data?: AgentRuntime[] };
+			return payload.data ?? [];
 		},
 		enabled: !!userId && !!viewerId,
 	});
@@ -955,9 +962,11 @@ export function useApprovePermissionRequest(chatId: string | undefined, senderUs
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/permissions/requests/${requestId}/approve`, {
-				method: "POST",
+			const res = await fetch(`${SERVER}/api/permission-requests/${requestId}`, {
+				method: "PATCH",
 				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ status: "approved" }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -977,9 +986,11 @@ export function useDenyPermissionRequest(chatId: string | undefined, senderUserI
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/permissions/requests/${requestId}/deny`, {
-				method: "POST",
+			const res = await fetch(`${SERVER}/api/permission-requests/${requestId}`, {
+				method: "PATCH",
 				credentials: "include",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ status: "denied" }),
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));

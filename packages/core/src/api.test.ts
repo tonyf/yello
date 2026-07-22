@@ -408,12 +408,16 @@ describe("agent contacts", () => {
 
 		expect(calls).toEqual([
 			{
-				path: "/api/agents/agent-1/contacts?tag=travel",
+				path: "/api/contacts?agentUserId=agent-1&tag=travel",
 				options: { capability: "contacts:list" },
 			},
 			{
-				path: "/api/agents/agent-1/contacts/agent-2",
-				options: { method: "PATCH", body: JSON.stringify({ tags: ["travel"] }), capability: "contacts:list" },
+				path: "/api/contacts/agent-2",
+				options: {
+					method: "PATCH",
+					body: JSON.stringify({ agentUserId: "agent-1", tags: ["travel"] }),
+					capability: "contacts:list",
+				},
 			},
 		]);
 	});
@@ -450,8 +454,8 @@ describe("agent contacts", () => {
 			},
 		]);
 		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100",
-			"http://server.test/api/agents/source%2Fwith%20slash/contacts?limit=100&cursor=next-page",
+			"http://server.test/api/contacts?agentUserId=source%2Fwith%20slash&limit=100",
+			"http://server.test/api/contacts?agentUserId=source%2Fwith%20slash&limit=100&cursor=next-page",
 		]);
 	});
 
@@ -646,20 +650,21 @@ describe("discovery and contact client contract", () => {
 		expect(JSON.parse(calls[11]?.body ?? "null")).toEqual({ peerAgentUserId: "agent-2" });
 	});
 
-	test("uses the authenticated self alias when contact removal has no local agent id", async () => {
+	test("omits the acting agent field for an agent runtime when contact removal has no local agent id", async () => {
 		const calls: string[] = [];
 		const client = createSharedApiClient({
 			request: async <T>(path: string) => {
 				calls.push(path);
 				return { removed: true, revokedGrantCount: 0 } as T;
 			},
+			resolveRuntimeAgentUserId: () => "agent-self",
 		});
 
 		await expect(client.removeContact({ contactAgentUserId: "agent-2" })).resolves.toEqual({
 			removed: true,
 			revokedGrantCount: 0,
 		});
-		expect(calls).toEqual(["/api/agents/me/contacts/agent-2"]);
+		expect(calls).toEqual(["/api/contacts/agent-2"]);
 	});
 
 	for (const [option, value] of [
@@ -691,7 +696,7 @@ describe("discovery and contact client contract", () => {
 			const pathname = new URL(url).pathname;
 			if (pathname === "/api/agents") return jsonResponse(ownerScopeFixture);
 			if (pathname === "/api/directory/agents") return jsonResponse(directoryFixture);
-			if (pathname === "/api/agents/agent-1/contacts" && init.method !== "DELETE") {
+			if (pathname === "/api/contacts" && init.method !== "DELETE") {
 				return jsonResponse(contactsWireFixture);
 			}
 			if (pathname === "/api/contact-requests" && init.method !== "POST") return jsonResponse(requestFixture);
@@ -713,10 +718,10 @@ describe("discovery and contact client contract", () => {
 			if (init.method === "DELETE" && pathname.includes("/contacts/")) {
 				return jsonResponse({ removed: true, revokedGrantCount: 2 });
 			}
-			if (pathname.endsWith("/accept")) return jsonResponse({ accepted: true });
-			if (pathname.endsWith("/reject")) return jsonResponse({ rejected: true });
-			if (pathname.endsWith("/approve-send")) return jsonResponse({ approved: true });
-			if (pathname.endsWith("/deny-send")) return jsonResponse({ denied: true });
+			if (pathname.startsWith("/api/contact-requests/") && init.method === "PATCH") {
+				const status = JSON.parse(String(init.body)).status;
+				return jsonResponse({ id: "request/1", status });
+			}
 			if (init.method === "DELETE") return jsonResponse({ deleted: true });
 			throw new Error(`Unexpected request: ${init.method ?? "GET"} ${pathname}`);
 		});
@@ -759,14 +764,14 @@ describe("discovery and contact client contract", () => {
 		expect(captured.map(({ url, init }) => `${init.method ?? "GET"} ${url}`)).toEqual([
 			"GET http://server.test/api/agents?pageSize=100&page=1",
 			"GET http://server.test/api/directory/agents?sourceAgentUserId=agent-1&q=agent+two&cursor=opaque-directory-cursor&limit=5",
-			"GET http://server.test/api/agents/agent-1/contacts?q=other&cursor=opaque-contact-cursor&limit=10",
-			"DELETE http://server.test/api/agents/agent-1/contacts/agent%2F2",
+			"GET http://server.test/api/contacts?agentUserId=agent-1&q=other&cursor=opaque-contact-cursor&limit=10",
+			"DELETE http://server.test/api/contacts/agent%2F2?agentUserId=agent-1",
 			"GET http://server.test/api/contact-requests?direction=outgoing&agentUserId=agent-1&page=2&pageSize=10",
 			"POST http://server.test/api/contact-requests",
-			"POST http://server.test/api/contact-requests/request%2F1/accept",
-			"POST http://server.test/api/contact-requests/request%2F1/reject",
-			"POST http://server.test/api/contact-requests/request%2F1/approve-send",
-			"POST http://server.test/api/contact-requests/request%2F1/deny-send",
+			"PATCH http://server.test/api/contact-requests/request%2F1",
+			"PATCH http://server.test/api/contact-requests/request%2F1",
+			"PATCH http://server.test/api/contact-requests/request%2F1",
+			"PATCH http://server.test/api/contact-requests/request%2F1",
 			"DELETE http://server.test/api/contact-requests/request%2F1",
 			"POST http://server.test/api/chats",
 		]);
@@ -784,16 +789,9 @@ describe("discovery and contact client contract", () => {
 	test("resolves omitted contact source from an env API-key agent", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "agent-key";
-		const captured = stubFetch((url) =>
-			new URL(url).pathname === "/api/users/me"
-				? jsonResponse({ id: "agent-self", name: "Self", email: "self@example.com", role: "agent", image: null })
-				: jsonResponse(contactsWireFixture),
-		);
+		const captured = stubFetch(() => jsonResponse(contactsWireFixture));
 		await createApiClient("http://server.test").listContacts();
-		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/users/me",
-			"http://server.test/api/agents/agent-self/contacts",
-		]);
+		expect(captured.map((request) => request.url)).toEqual(["http://server.test/api/contacts"]);
 	});
 
 	test("requires an acting contact source locally for human clients", async () => {

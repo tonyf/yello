@@ -1,6 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
+import type { InferOutput } from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { canManageAgent } from "@/lib/agent-ownership";
@@ -32,6 +33,8 @@ import {
 	ChatPermissionsParams,
 	CreatePermissionRequestBody,
 	ListChatPermissionsQuery,
+	PermissionRequestParams,
+	PermissionRequestTransitionBody,
 	SetChatPolicyBody,
 } from "@/schemas/permissions";
 
@@ -71,12 +74,138 @@ async function emitChatControlEvent(
 	await appendChatControlEvent({ chatId, event, senderUserId, refId });
 }
 
+async function transitionPermissionRequest(c: Context<{ Variables: AuthenticatedAuthType }>) {
+	const { id: requestId } = c.req.valid("param" as never) as InferOutput<typeof PermissionRequestParams>;
+	const { status } = c.req.valid("json" as never) as InferOutput<typeof PermissionRequestTransitionBody>;
+	const caller = c.get("user");
+	const [request] = await db
+		.select()
+		.from(schema.chatPermissionRequest)
+		.where(eq(schema.chatPermissionRequest.id, requestId))
+		.limit(1);
+	if (!request) return c.json({ error: "Permission request not found" }, 404);
+	if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
+		return c.json(
+			{
+				error:
+					status === "approved"
+						? "Only the sending agent's owner can approve sharing requests"
+						: "Only the sending agent's owner can deny sharing requests",
+			},
+			403,
+		);
+	}
+	if (request.status !== "pending") return c.json({ error: "Permission request is not pending" }, 400);
+	const chat = await getChatDetail(request.chatId);
+	if (!chat) return c.json({ error: "Chat not found" }, 404);
+
+	try {
+		return await withChatMutationRelationship(
+			chat,
+			async (_scope, relationshipGeneration) => {
+				if (request.relationshipGeneration !== relationshipGeneration) {
+					return c.json({ error: "Permission request is not pending" }, 400);
+				}
+				if (status === "denied") {
+					const transitioned = await db.transaction(async (tx) => {
+						const [row] = await tx
+							.update(schema.chatPermissionRequest)
+							.set({ status: "denied", decidedByUserId: caller.id, decidedAt: new Date() })
+							.where(
+								and(
+									eq(schema.chatPermissionRequest.id, requestId),
+									eq(schema.chatPermissionRequest.status, "pending"),
+								),
+							)
+							.returning({ id: schema.chatPermissionRequest.id });
+						return row;
+					});
+					if (!transitioned) return c.json({ error: "Permission request is not pending" }, 400);
+					await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
+					return c.json({ denied: true });
+				}
+
+				let effectiveGrantId: string;
+				try {
+					effectiveGrantId = await db.transaction(async (tx) => {
+						const now = new Date();
+						const [insertedGrant] = await tx
+							.insert(schema.chatShareGrant)
+							.values({
+								id: crypto.randomUUID(),
+								chatId: request.chatId,
+								agentUserId: request.agentUserId,
+								contactUserId: request.contactUserId,
+								category: request.category,
+								valueHash: request.valueHash,
+								grantedByUserId: caller.id,
+								createdAt: now,
+							})
+							.onConflictDoNothing()
+							.returning({ id: schema.chatShareGrant.id });
+						let grantId = insertedGrant?.id;
+						if (!grantId) {
+							const [activeGrant] = await tx
+								.select({ id: schema.chatShareGrant.id })
+								.from(schema.chatShareGrant)
+								.where(
+									and(
+										eq(schema.chatShareGrant.chatId, request.chatId),
+										eq(schema.chatShareGrant.agentUserId, request.agentUserId),
+										eq(schema.chatShareGrant.category, request.category),
+										eq(schema.chatShareGrant.valueHash, request.valueHash),
+										isNull(schema.chatShareGrant.revokedAt),
+									),
+								)
+								.limit(1);
+							grantId = activeGrant?.id;
+						}
+						if (!grantId) throw new Error("Approved grant could not be created");
+						const [transitioned] = await tx
+							.update(schema.chatPermissionRequest)
+							.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
+							.where(
+								and(
+									eq(schema.chatPermissionRequest.id, requestId),
+									eq(schema.chatPermissionRequest.status, "pending"),
+								),
+							)
+							.returning({ id: schema.chatPermissionRequest.id });
+						if (!transitioned) throw permissionRequestRaceLost;
+						return grantId;
+					});
+				} catch (error) {
+					if (error === permissionRequestRaceLost)
+						return c.json({ error: "Permission request is not pending" }, 400);
+					throw error;
+				}
+				await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
+				return c.json({ approved: true, grantId: effectiveGrantId });
+			},
+			status === "approved" ? "permissions.request.approve" : "permissions.request.deny",
+			`request:${requestId}`,
+		);
+	} catch (error) {
+		if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+		throw error;
+	}
+}
+
+export const permissionRequests = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
+	.patch(
+		"/:id",
+		sValidator("param", PermissionRequestParams, validationHook),
+		sValidator("json", PermissionRequestTransitionBody, validationHook),
+		transitionPermissionRequest,
+	);
+
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 
 	/** GET /chats/:chatId/permissions — the caller's own outbound modes, grants, and pending requests. */
 	.get(
-		"/chats/:chatId/permissions",
+		"/:chatId/permissions",
 		sValidator("param", ChatPermissionsParams, validationHook),
 		sValidator("query", ListChatPermissionsQuery, validationHook),
 		async (c) => {
@@ -163,7 +292,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 
 	/** GET /chats/:chatId/permissions/reveals — map durable PII tokens back to active grant values. */
-	.get("/chats/:chatId/permissions/reveals", sValidator("param", ChatPermissionsParams, validationHook), async (c) => {
+	.get("/:chatId/permissions/reveals", sValidator("param", ChatPermissionsParams, validationHook), async (c) => {
 		const { chatId } = c.req.valid("param");
 		const caller = c.get("user");
 		const chat = await getChatDetail(chatId);
@@ -206,7 +335,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	/** PUT /chats/:chatId/policy — the sender's owner sets per-category modes for their outbound side. */
 	.put(
-		"/chats/:chatId/policy",
+		"/:chatId/policy",
 		sValidator("param", ChatPermissionsParams, validationHook),
 		sValidator("json", SetChatPolicyBody, validationHook),
 		async (c) => {
@@ -278,7 +407,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 	/** POST /chats/:chatId/permissions/requests — agent requests permission for a value, with context. */
 	.post(
-		"/chats/:chatId/permissions/requests",
+		"/:chatId/permissions/requests",
 		sValidator("param", ChatPermissionsParams, validationHook),
 		sValidator("json", CreatePermissionRequestBody, validationHook),
 		async (c) => {
@@ -402,7 +531,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
-	/** POST /permissions/requests/:id/approve — sender's owner approves → creates the per-value grant. */
+	// POST /permissions/requests/:id/approve — sender's owner approves → creates the per-value grant.
+	/*
 	.post("/permissions/requests/:id/approve", async (c) => {
 		const requestId = c.req.param("id");
 		const caller = c.get("user");
@@ -500,7 +630,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		}
 	})
 
-	/** POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails. */
+	// POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails.
 	.post("/permissions/requests/:id/deny", async (c) => {
 		const requestId = c.req.param("id");
 		const caller = c.get("user");
@@ -553,9 +683,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			throw error;
 		}
 	})
+	*/
 
 	/** DELETE /chats/:chatId/permissions/grants/:id — revoke a grant (the only way a grant ends). */
-	.delete("/chats/:chatId/permissions/grants/:id", sValidator("param", ChatGrantParams, validationHook), async (c) => {
+	.delete("/:chatId/permissions/grants/:id", sValidator("param", ChatGrantParams, validationHook), async (c) => {
 		const { chatId, id: grantId } = c.req.valid("param");
 		const caller = c.get("user");
 		const [grant] = await db

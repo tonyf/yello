@@ -1,6 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { eq, inArray } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 export async function listContactUserIdsForAgent(agentUserId: string) {
 	const contacts = await db

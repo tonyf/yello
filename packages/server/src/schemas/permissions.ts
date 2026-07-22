@@ -1,11 +1,11 @@
-import * as v from "valibot";
 import {
 	DETERMINISTIC_PII_CATEGORIES,
 	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory as PiiCategoryType,
-} from "@/lib/contact-policy";
+} from "@server/lib/contact-policy";
+import * as v from "valibot";
 
 const PiiCategory = v.picklist(PII_CATEGORIES);
 const PiiMode = v.picklist(PII_MODES);

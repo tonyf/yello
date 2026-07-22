@@ -1,5 +1,5 @@
+import { validateWebhookUrl } from "@server/lib/webhook-destination";
 import * as v from "valibot";
-import { validateWebhookUrl } from "@/lib/webhook-destination";
 
 const WebhookUrl = v.pipe(
 	v.string(),

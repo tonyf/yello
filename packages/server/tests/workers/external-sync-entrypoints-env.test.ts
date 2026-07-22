@@ -13,8 +13,8 @@ vi.mock("@sentry/bun", () => ({
 	captureException: vi.fn(),
 	flush: vi.fn(async () => true),
 }));
-vi.mock("@/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
-vi.mock("@/lib/external-sync", () => ({ reconcileExternalSyncJobs: reconcileSpy }));
+vi.mock("@server/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
+vi.mock("@server/lib/external-sync", () => ({ reconcileExternalSyncJobs: reconcileSpy }));
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -24,8 +24,8 @@ afterEach(() => {
 
 describe("external-sync worker startup validation", () => {
 	test.each([
-		["long-lived worker", "@/workers/external-sync"],
-		["one-shot cron", "@/workers/external-sync-once"],
+		["long-lived worker", "@server/workers/external-sync"],
+		["one-shot cron", "@server/workers/external-sync-once"],
 	])("%s fails before claiming work without S2 configuration when NODE_ENV is unset", async (_name, entrypoint) => {
 		vi.stubEnv("NODE_ENV", "");
 		vi.stubEnv("DATABASE_URL", "postgres://localhost/yello");
@@ -46,7 +46,7 @@ describe("external-sync worker startup validation", () => {
 		vi.stubEnv("S2_BASIN", "test-basin");
 		vi.stubEnv("S2_ACCESS_TOKEN", "test-token");
 
-		await expect(import("@/workers/external-sync-once")).resolves.toBeDefined();
+		await expect(import("@server/workers/external-sync-once")).resolves.toBeDefined();
 		expect(reconcileSpy).toHaveBeenCalledOnce();
 	});
 });

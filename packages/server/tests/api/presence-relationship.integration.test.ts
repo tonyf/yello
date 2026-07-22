@@ -1,5 +1,5 @@
+import * as schema from "@server/db/schema";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
 import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 const testDbPromise = vi.hoisted(async () => {
@@ -22,9 +22,9 @@ const presenceWrites = vi.hoisted(() => ({
 
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -33,8 +33,8 @@ vi.mock("@/lib/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@/lib/presence", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@/lib/presence")>();
+vi.mock("@server/lib/presence", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/lib/presence")>();
 	return {
 		...actual,
 		createPresenceSession: presenceWrites.create,
@@ -45,8 +45,8 @@ vi.mock("@/lib/presence", async (importOriginal) => {
 	};
 });
 
-const routesPromise = import("@/api/presence");
-const relationshipServicePromise = import("@/lib/contact-relationships");
+const routesPromise = import("@server/api/presence");
+const relationshipServicePromise = import("@server/lib/contact-relationships");
 
 describe("presence relationship fencing (integration)", () => {
 	let chatId: string;

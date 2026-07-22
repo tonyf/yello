@@ -1,7 +1,6 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { detectPiiSpans } from "@/lib/chat-sanitization";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { detectPiiSpans } from "@server/lib/chat-sanitization";
 import {
 	type ContactPolicy,
 	DEFAULT_PII_MODES,
@@ -13,8 +12,9 @@ import {
 	type PiiCategoryModes,
 	type PiiMode,
 	piiModesForCategory,
-} from "@/lib/contact-policy";
-import { notifyPiiShareRequested } from "@/lib/notifications";
+} from "@server/lib/contact-policy";
+import { notifyPiiShareRequested } from "@server/lib/notifications";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 export const CHAT_POLICY_VERSION = 1;
 

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 const validateEnvSpy = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/env", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@/lib/env")>();
+vi.mock("@server/lib/env", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/lib/env")>();
 	return {
 		...actual,
 		validateEnv: (...args: Parameters<typeof actual.validateEnv>) => {
@@ -18,8 +18,8 @@ vi.mock("@sentry/bun", () => ({
 	captureException: vi.fn(),
 	flush: vi.fn(async () => true),
 }));
-vi.mock("@/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
-vi.mock("@/lib/webhook-delivery", () => ({
+vi.mock("@server/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
+vi.mock("@server/lib/webhook-delivery", () => ({
 	deliverDueWebhookAttempts: vi.fn(async () => ({ processed: 0, delivered: 0, retried: 0, deadLettered: 0 })),
 }));
 
@@ -58,15 +58,15 @@ afterEach(() => {
 
 describe("webhook worker startup validation", () => {
 	test.each([
-		["long-lived worker", "@/workers/webhook-delivery"],
-		["one-shot cron", "@/workers/webhook-delivery-once"],
+		["long-lived worker", "@server/workers/webhook-delivery"],
+		["one-shot cron", "@server/workers/webhook-delivery-once"],
 	])("%s fails before processing without SECRETS_ENCRYPTION_KEY", async (_name, entrypoint) => {
 		stubProductionWithoutEncryptionKey();
 
 		await expect(import(entrypoint)).rejects.toThrow(
 			"[env] Missing required environment variables: SECRETS_ENCRYPTION_KEY",
 		);
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		expect(deliverDueWebhookAttempts).not.toHaveBeenCalled();
 		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
 	});
@@ -78,9 +78,9 @@ describe("webhook worker startup validation", () => {
 		vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64url"));
 		stubServerOnlyRequiredEnvAsMissing();
 
-		await expect(import("@/workers/webhook-delivery-once")).resolves.toBeDefined();
+		await expect(import("@server/workers/webhook-delivery-once")).resolves.toBeDefined();
 
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		expect(deliverDueWebhookAttempts).toHaveBeenCalledOnce();
 		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
 	});

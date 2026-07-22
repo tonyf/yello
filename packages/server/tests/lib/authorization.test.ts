@@ -36,7 +36,7 @@ const mockDb = {
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
 const {
 	canonicalizeOrganizationRoles,
@@ -49,7 +49,7 @@ const {
 	requireHumanUser,
 	requireOrgAdmin,
 	requireOrgMember,
-} = await import("@/lib/authorization");
+} = await import("@server/lib/authorization");
 
 describe("authorization helpers", () => {
 	beforeEach(() => {

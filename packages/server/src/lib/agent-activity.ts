@@ -1,6 +1,6 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 export async function getLatestAgentLastUsedAt(agentUserId: string): Promise<Date | null> {
 	const [row] = await db

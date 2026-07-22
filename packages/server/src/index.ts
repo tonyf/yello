@@ -1,16 +1,18 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
+import api from "@server/api/index";
+import { dbPool } from "@server/db";
+import type { AuthType } from "@server/lib/auth";
+import { auth } from "@server/lib/auth";
+import { validateEnv } from "@server/lib/env";
+import { logger, serializeError } from "@server/lib/logger";
+import { closeRedisClient, getRedisClient } from "@server/lib/redis";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
+import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
-import api from "@/api/index";
-import { dbPool } from "@/db";
-import type { AuthType } from "@/lib/auth";
-import { auth } from "@/lib/auth";
-import { validateEnv } from "@/lib/env";
-import { logger, serializeError } from "@/lib/logger";
-import { closeRedisClient, getRedisClient } from "@/lib/redis";
+import { timeout } from "hono/timeout";
 
 validateEnv();
 
@@ -68,9 +70,9 @@ const app = new Hono<{ Variables: AuthType }>({
 		}),
 	)
 	// Request id + structured request log for API traffic.
+	.use("/api/*", requestId({ headerName: "X-Request-Id" }))
 	.use("/api/*", async (c, next) => {
-		const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
-		c.header("X-Request-Id", requestId);
+		const requestId = c.get("requestId");
 		const startedAt = performance.now();
 		await next();
 		logger.info("request", {
@@ -80,6 +82,10 @@ const app = new Hono<{ Variables: AuthType }>({
 			status: c.res.status,
 			durationMs: Math.round(performance.now() - startedAt),
 		});
+	})
+	.use("/api/*", async (c, next) => {
+		if (c.req.path.startsWith("/api/presence/events")) return next();
+		return timeout(30_000)(c, next);
 	})
 	.use(
 		"/api/*",
@@ -143,7 +149,7 @@ app.onError((error, c) => {
 	logger.error("unhandled route error", {
 		method: c.req.method,
 		path: c.req.path,
-		requestId: c.res.headers.get("X-Request-Id") ?? undefined,
+		requestId: c.var.requestId,
 		...serializeError(error),
 	});
 	if (process.env.SENTRY_DSN) {
@@ -190,3 +196,4 @@ if (import.meta.main) {
 
 export { app };
 export type AppType = typeof app;
+export type { ApiType } from "@server/api/index";

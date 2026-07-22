@@ -78,7 +78,7 @@ const mockDb = {
 	transaction: vi.fn(async (callback: (tx: Record<string, unknown>) => unknown) => callback(mockDb)),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
 vi.mock("dotenv/config", () => ({}));
 
@@ -88,7 +88,7 @@ const mockCreateApiKey = vi
 	.mockResolvedValue({ key: "agent-api-key" });
 const mockEnrollAgentInOrg = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("agent-user-1");
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 	auth: {
 		api: {
@@ -119,7 +119,7 @@ vi.mock("@/lib/auth", () => ({
 const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
 const mockRequireOrgAdmin = vi.fn<(...args: unknown[]) => Promise<{ id: string; role: string } | null>>();
 
-vi.mock("@/lib/authorization", () => ({
+vi.mock("@server/lib/authorization", () => ({
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
@@ -127,12 +127,12 @@ vi.mock("@/lib/authorization", () => ({
 const mockDeleteAgentAfterRelationshipMutations = vi
 	.fn<(...args: unknown[]) => Promise<boolean>>()
 	.mockResolvedValue(true);
-vi.mock("@/lib/contact-relationships", () => ({
+vi.mock("@server/lib/contact-relationships", () => ({
 	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
 }));
 
 const mockGetAgentStats = vi.fn();
-vi.mock("@/lib/agent-stats", () => ({
+vi.mock("@server/lib/agent-stats", () => ({
 	getAgentStats: (...args: unknown[]) => mockGetAgentStats(...args),
 }));
 
@@ -140,7 +140,7 @@ const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockRe
 const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
 
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/lib/billing", () => ({
 	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
 	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
 	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
@@ -177,7 +177,7 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 	},
 });
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	getAgentOwnership: async () => nextDbResult()[0] ?? null,
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
@@ -208,7 +208,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 
 const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
 
-vi.mock("@/lib/username", () => ({
+vi.mock("@server/lib/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
 	isHandleRegistryConflict: () => false,
 	normalizeUsername: (value: string) =>
@@ -249,7 +249,7 @@ const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; re
 	}
 });
 
-vi.mock("@/lib/search", () => ({
+vi.mock("@server/lib/search", () => ({
 	AgentSearchMutationError: MockAgentSearchMutationError,
 	DirectoryCursorError: MockDirectoryCursorError,
 	MAX_DIRECTORY_CURSOR_BYTES: 4096,
@@ -262,7 +262,7 @@ vi.mock("@/lib/search", () => ({
 	removeAgentDirectorySearchDocument: (...args: unknown[]) => mockRemoveAgentDirectorySearchDocument(...args),
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },
@@ -273,7 +273,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const t: Record<string, unknown> = { _name: name };
 		for (const col of cols) t[col] = { _col: `${name}.${col}` };
@@ -379,9 +379,9 @@ vi.mock("drizzle-orm", () => ({
 // ---------------------------------------------------------------------------
 
 const [{ default: agentsRouter }, { default: directoryRouter }, { default: usersRouter }] = await Promise.all([
-	import("@/api/agents"),
-	import("@/api/directory"),
-	import("@/api/users"),
+	import("@server/api/agents"),
+	import("@server/api/directory"),
+	import("@server/api/users"),
 ]);
 
 // Wrap in a parent app so we can call app.request("/...")

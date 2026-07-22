@@ -1,6 +1,6 @@
+import { rateLimit, resetRateLimitMemory } from "@server/lib/rate-limit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { rateLimit, resetRateLimitMemory } from "@/lib/rate-limit";
 
 function makeApp(options?: { limit?: number; windowSeconds?: number; user?: { id: string } | null }) {
 	const app = new Hono();

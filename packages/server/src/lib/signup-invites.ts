@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { and, eq, gt, isNull, lt, or } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 
 const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const RESERVATION_TTL_MS = 10 * 60 * 1000;

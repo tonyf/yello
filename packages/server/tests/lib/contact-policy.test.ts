@@ -1,4 +1,3 @@
-import { describe, expect, test } from "vitest";
 import {
 	DEFAULT_CONTACT_POLICY,
 	DEFAULT_PII_MODES,
@@ -8,7 +7,8 @@ import {
 	PII_CATEGORIES,
 	parseContactPolicy,
 	serializeContactPolicy,
-} from "@/lib/contact-policy";
+} from "@server/lib/contact-policy";
+import { describe, expect, test } from "vitest";
 
 const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 

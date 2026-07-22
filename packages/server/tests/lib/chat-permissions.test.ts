@@ -53,8 +53,8 @@ const mockDb = {
 	},
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db", () => ({ db: mockDb }));
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -94,7 +94,7 @@ vi.mock("drizzle-orm", () => ({
 
 const mockDetectPiiSpans = vi.fn();
 const mockSanitizeChatMessageContent = vi.fn();
-vi.mock("@/lib/chat-sanitization", () => ({
+vi.mock("@server/lib/chat-sanitization", () => ({
 	REDACTION_LABELS: {
 		email: "[redacted email]",
 		phone: "[redacted phone]",
@@ -114,7 +114,7 @@ vi.mock("@/lib/chat-sanitization", () => ({
 }));
 
 const mockNotify = vi.fn();
-vi.mock("@/lib/notifications", () => ({
+vi.mock("@server/lib/notifications", () => ({
 	notifyPiiShareRequested: (...a: unknown[]) => mockNotify(...a),
 }));
 
@@ -131,12 +131,12 @@ const {
 	hashShareValueForCategory,
 	PermissionDeniedError,
 	PermissionRequiredError,
-} = await import("@/lib/chat-permissions");
-const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@/lib/contact-policy");
+} = await import("@server/lib/chat-permissions");
+const { DEFAULT_PII_MODES, PII_CATEGORIES } = await import("@server/lib/contact-policy");
 const { applyOutboundConversationPolicy, ConversationPolicyRejectedError, persistGrantReveals } = await import(
-	"@/lib/conversation-policy"
+	"@server/lib/conversation-policy"
 );
-const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 
 const DEFAULT_REDACT_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 const DEFAULT_ALLOW_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "allow");
@@ -782,7 +782,7 @@ describe("applyOutboundConversationPolicy", () => {
 		expect(dbOps.filter((op) => op.method === "update")).toHaveLength(1);
 		// The value is stored encrypted and can only be recovered with the configured key.
 		const stored = dbOps.find((op) => op.method === "set")?.args[0] as { encryptedValue: string };
-		const { decryptSecret } = await import("@/lib/secret-encryption");
+		const { decryptSecret } = await import("@server/lib/secret-encryption");
 		expect(await decryptSecret(stored.encryptedValue)).toBe("tony@example.com");
 		const wherePayload = JSON.stringify(dbOps.find((op) => op.method === "where")?.args);
 		expect(wherePayload).toContain("chatShareGrant.id");

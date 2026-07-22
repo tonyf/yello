@@ -1,4 +1,3 @@
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
 	appendChatControlEvent,
 	appendChatMessage,
@@ -9,7 +8,8 @@ import {
 	getS2ChatStreamName,
 	issueS2ChatAccessToken,
 	signChatMessage,
-} from "@/lib/s2-chat";
+} from "@server/lib/s2-chat";
+import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 
 let privateJwk: JsonWebKey;
 

@@ -1,4 +1,4 @@
-import { getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
+import { getMissingTurbopufferConfig, getTurbopufferNamespace } from "@server/lib/turbopuffer";
 import { AGENT_SEARCH_SCHEMA, getAgentSearchNamespaceName } from "./constants";
 import { type AgentSearchSourceDb, loadAgentSearchSourceByUserId } from "./source";
 import { buildTurbopufferRow } from "./turbopuffer";

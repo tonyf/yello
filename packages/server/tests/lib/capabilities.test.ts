@@ -1,5 +1,5 @@
+import { isYelloAgentCapability, parseStoredCapabilities } from "@server/lib/capabilities";
 import { describe, expect, it } from "vitest";
-import { isYelloAgentCapability, parseStoredCapabilities } from "@/lib/capabilities";
 
 describe("parseStoredCapabilities", () => {
 	it("keeps known capabilities and deduplicates", () => {

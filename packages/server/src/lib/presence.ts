@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { logger, serializeError } from "@server/lib/logger";
+import { getRedisClient } from "@server/lib/redis";
 import type { RedisClient } from "bun";
-import { logger, serializeError } from "@/lib/logger";
-import { getRedisClient } from "@/lib/redis";
 
 export type PresenceKind = "web" | "agent";
 export type PresenceState = "active" | "background" | "idle";

@@ -1,20 +1,16 @@
-import { and, eq, isNull } from "drizzle-orm";
-import { type Context, Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import type { InferOutput } from "valibot";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { canManageAgent } from "@/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { canManageAgent } from "@server/lib/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { agentSessionHasCapability } from "@server/lib/auth";
 import {
 	getChatPolicy,
 	hashShareValueForCategory,
 	PERMISSION_REQUEST_TTL_MS,
 	resolveCategoryModes,
 	serializeChatPolicy,
-} from "@/lib/chat-permissions";
-import { maskPiiValue } from "@/lib/chat-sanitization";
+} from "@server/lib/chat-permissions";
+import { maskPiiValue } from "@server/lib/chat-sanitization";
 import {
 	ContactRelationshipRequiredError,
 	canAccessChat,
@@ -23,11 +19,12 @@ import {
 	getDirectionalContactPolicy,
 	isChatParticipant,
 	withChatMutationRelationship,
-} from "@/lib/chats";
-import type { PiiCategory } from "@/lib/contact-policy";
-import { appendChatControlEvent, type ChatControlEvent } from "@/lib/s2-chat";
-import { decryptSecret } from "@/lib/secret-encryption";
-import { validationHook } from "@/lib/validators";
+} from "@server/lib/chats";
+import type { PiiCategory } from "@server/lib/contact-policy";
+import { authedApp } from "@server/lib/hono";
+import { appendChatControlEvent, type ChatControlEvent } from "@server/lib/s2-chat";
+import { decryptSecret } from "@server/lib/secret-encryption";
+import { validationHook } from "@server/lib/validators";
 import {
 	ChatGrantParams,
 	ChatPermissionsParams,
@@ -36,7 +33,11 @@ import {
 	PermissionRequestParams,
 	PermissionRequestTransitionBody,
 	SetChatPolicyBody,
-} from "@/schemas/permissions";
+} from "@server/schemas/permissions";
+import { and, eq, isNull } from "drizzle-orm";
+import type { Context } from "hono";
+import { validator as sValidator } from "hono-openapi";
+import type { InferOutput } from "valibot";
 
 type Chat = NonNullable<Awaited<ReturnType<typeof getChatDetail>>>;
 
@@ -191,17 +192,14 @@ async function transitionPermissionRequest(c: Context<{ Variables: Authenticated
 	}
 }
 
-export const permissionRequests = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
-	.patch(
-		"/:id",
-		sValidator("param", PermissionRequestParams, validationHook),
-		sValidator("json", PermissionRequestTransitionBody, validationHook),
-		transitionPermissionRequest,
-	);
+export const permissionRequests = authedApp().patch(
+	"/:id",
+	sValidator("param", PermissionRequestParams, validationHook),
+	sValidator("json", PermissionRequestTransitionBody, validationHook),
+	transitionPermissionRequest,
+);
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	/** GET /chats/:chatId/permissions — the caller's own outbound modes, grants, and pending requests. */
 	.get(

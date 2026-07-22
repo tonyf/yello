@@ -1,6 +1,6 @@
+import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import * as schema from "@/db/schema";
 import { createTestDb, makeAgent, makeOrg, makePersonalAgent, makeUser } from "../helpers/test-db";
 
 async function jobs(db: Awaited<ReturnType<typeof createTestDb>>["db"]) {

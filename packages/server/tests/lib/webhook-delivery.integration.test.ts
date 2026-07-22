@@ -1,6 +1,6 @@
+import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
 import { makeAgent, makeHuman, makeOrg } from "../helpers/test-db";
 
 // Real PGlite database; outbound HTTP via an injected fetchFn. Auth mocked only for the retry route.
@@ -11,9 +11,9 @@ const testDbPromise = vi.hoisted(async () => {
 
 const currentUser: { id: string; role?: string | null } = { id: "unset" };
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -63,19 +63,19 @@ describe("webhook delivery worker (integration)", () => {
 	beforeEach(async () => {
 		db = (await testDbPromise).db;
 		process.env.SECRETS_ENCRYPTION_KEY = TEST_KEY;
-		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 		resetSecretEncryptionKeyCache();
 	});
 
 	afterEach(async () => {
 		delete process.env.SECRETS_ENCRYPTION_KEY;
-		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 		resetSecretEncryptionKeyCache();
 	});
 
 	async function seedEndpointWithMessage() {
-		const { encryptSecret } = await import("@/lib/secret-encryption");
-		const { enqueueWebhookDeliveriesForMessage } = await import("@/lib/webhook-delivery");
+		const { encryptSecret } = await import("@server/lib/secret-encryption");
+		const { enqueueWebhookDeliveriesForMessage } = await import("@server/lib/webhook-delivery");
 
 		const org = await makeOrg(db);
 		const sender = await makeAgent(db, org.id);
@@ -136,7 +136,7 @@ describe("webhook delivery worker (integration)", () => {
 	}
 
 	it("delivers with a verifiable HMAC signature over the exact stored payload", async () => {
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const { endpoint, attempt, plaintextSecret } = await seedEndpointWithMessage();
 
 		const receiver = makeReceiver([200]);
@@ -170,8 +170,10 @@ describe("webhook delivery worker (integration)", () => {
 	// YELLO-75: one agent has ONE webhook endpoint; deliveries from different chats must be
 	// distinguishable by the receiver (Hermes-style per-chat routing off the payload alone).
 	it("disambiguates two chats through a single endpoint with verifiable signatures", async () => {
-		const { encryptSecret } = await import("@/lib/secret-encryption");
-		const { deliverDueWebhookAttempts, enqueueWebhookDeliveriesForMessage } = await import("@/lib/webhook-delivery");
+		const { encryptSecret } = await import("@server/lib/secret-encryption");
+		const { deliverDueWebhookAttempts, enqueueWebhookDeliveriesForMessage } = await import(
+			"@server/lib/webhook-delivery"
+		);
 
 		const org = await makeOrg(db);
 		const senderOne = await makeAgent(db, org.id);
@@ -273,7 +275,7 @@ describe("webhook delivery worker (integration)", () => {
 	});
 
 	it("backs off on failure and dead-letters after max attempts", async () => {
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const { attempt } = await seedEndpointWithMessage();
 
 		const receiver = makeReceiver([503]);
@@ -309,7 +311,7 @@ describe("webhook delivery worker (integration)", () => {
 	});
 
 	it("claims disjoint batches, skips active leases, and recovers expired leases", async () => {
-		const { claimDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { claimDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const first = await seedEndpointWithMessage();
 		const second = await seedEndpointWithMessage();
 		const now = new Date();
@@ -333,7 +335,7 @@ describe("webhook delivery worker (integration)", () => {
 	});
 
 	it("prevents a stale lease owner from overwriting a newer completion", async () => {
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const { attempt } = await seedEndpointWithMessage();
 		const now = new Date();
 		let releaseFirst: ((response: Response) => void) | undefined;
@@ -368,7 +370,7 @@ describe("webhook delivery worker (integration)", () => {
 	});
 
 	it("delivers a mixed batch with bounded concurrency and independent failures", async () => {
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		await Promise.all(Array.from({ length: 5 }, () => seedEndpointWithMessage()));
 		let active = 0;
 		let maxActive = 0;
@@ -400,7 +402,7 @@ describe("webhook delivery worker (integration)", () => {
 	});
 
 	it("rechecks endpoint state after a claim waits for a delivery slot", async () => {
-		const { deliverDueWebhookAttempts } = await import("@/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const first = await seedEndpointWithMessage();
 		const second = await seedEndpointWithMessage();
 		let disabled = false;

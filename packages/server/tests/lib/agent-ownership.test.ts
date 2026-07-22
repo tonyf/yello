@@ -36,9 +36,9 @@ const mockDb = {
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -68,7 +68,7 @@ const {
 	resolveAgentOwnerFromRow,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
-} = await import("@/lib/agent-ownership");
+} = await import("@server/lib/agent-ownership");
 
 describe("agent ownership helpers", () => {
 	beforeEach(() => {

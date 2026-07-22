@@ -1,8 +1,8 @@
+import * as schema from "@server/db/schema";
+import type { AuthType } from "@server/lib/auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import * as schema from "@/db/schema";
-import type { AuthType } from "@/lib/auth";
 import { makeAgent, makeMember, makeOrg, makePersonalAgent, makeUser } from "../helpers/test-db";
 
 const { mockAuthHandler, testDbPromise } = vi.hoisted(() => ({
@@ -13,13 +13,13 @@ const { mockAuthHandler, testDbPromise } = vi.hoisted(() => ({
 	})(),
 }));
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/lib/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
 vi.mock("dotenv/config", () => ({}));
 
-const { default: authRouter } = await import("@/api/auth");
+const { default: authRouter } = await import("@server/api/auth");
 const admin = { id: "global-admin", role: "admin" } as NonNullable<AuthType["user"]>;
 const session = { id: "admin-session", userId: admin.id } as NonNullable<AuthType["session"]>;
 const app = new Hono<{ Variables: AuthType }>()

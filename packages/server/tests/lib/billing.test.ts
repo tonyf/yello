@@ -47,14 +47,14 @@ const mockDb = {
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/db/schema", () => ({
+vi.mock("@server/db", () => ({ db: mockDb }));
+vi.mock("@server/db/schema", () => ({
 	agentOwnership: { ownerOrgId: {}, ownerType: {}, ownerUserId: {} },
 	member: { organizationId: {}, role: {}, userId: {} },
 	organization: { id: {} },
 	user: { id: {} },
 }));
-vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("@server/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("autumn-js", () => ({
 	Autumn: vi.fn(() => ({
 		check: autumnMocks.check,
@@ -70,7 +70,7 @@ const {
 	isOrgBillingManager,
 	lockAndCheckAgentCreationQuota,
 	trackAgentBillingDifference,
-} = await import("@/lib/billing");
+} = await import("@server/lib/billing");
 
 describe("hasOrganizationPlan", () => {
 	beforeEach(() => {

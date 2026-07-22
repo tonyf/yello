@@ -1,8 +1,6 @@
-import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { listManagedAgentUserIds } from "@/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
+import { listManagedAgentUserIds } from "@server/lib/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { agentSessionHasCapability } from "@server/lib/auth";
 import {
 	assertChatMutationAllowed,
 	ContactRelationshipRequiredError,
@@ -12,8 +10,9 @@ import {
 	getChatDetail,
 	isChatParticipant,
 	withChatMutationRelationship,
-} from "@/lib/chats";
-import { logger, serializeError } from "@/lib/logger";
+} from "@server/lib/chats";
+import { authedApp } from "@server/lib/hono";
+import { logger, serializeError } from "@server/lib/logger";
 import {
 	addPresenceInvalidationListener,
 	createPresenceSession,
@@ -25,15 +24,18 @@ import {
 	shouldRotatePresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@/lib/presence";
-import { rateLimit } from "@/lib/rate-limit";
-import { validationHook } from "@/lib/validators";
+} from "@server/lib/presence";
+import { rateLimit } from "@server/lib/rate-limit";
+import { validationHook } from "@server/lib/validators";
 import {
 	CreatePresenceSessionBody,
 	PresenceSessionParams,
 	QueryPresenceBody,
 	UpdatePresenceSessionBody,
-} from "@/schemas/presence";
+} from "@server/schemas/presence";
+import { Hono } from "hono";
+import { validator as sValidator } from "hono-openapi";
+import * as v from "valibot";
 
 const MAX_SSE_USERS = 100;
 const SSE_RECONCILE_MS = 60_000;
@@ -41,6 +43,25 @@ const SSE_KEEPALIVE_MS = 25_000;
 const SSE_INVALIDATION_BATCH_MS = 100;
 const MAX_SSE_STREAMS_PER_USER = 10;
 const activeEventStreamsByUser = new Map<string, number>();
+
+const PresenceEventsQuery = v.pipe(
+	v.object({
+		userId: v.optional(v.union([v.string(), v.array(v.string())])),
+		userIds: v.optional(v.union([v.string(), v.array(v.string())])),
+		chatId: v.optional(v.string()),
+	}),
+	v.transform(({ userId, userIds, chatId }) => {
+		const repeatedUserIds = userId === undefined ? [] : Array.isArray(userId) ? userId : [userId];
+		const commaSeparatedUserIds = (Array.isArray(userIds) ? userIds[0] : (userIds ?? ""))
+			.split(",")
+			.map((value) => value.trim())
+			.filter(Boolean);
+		return {
+			userIds: dedupeUserIds([...repeatedUserIds, ...commaSeparatedUserIds]),
+			chatId: chatId ?? null,
+		};
+	}),
+);
 
 type VisibilityResult =
 	| { ok: true; chat: Awaited<ReturnType<typeof getChatDetail>> | null }
@@ -131,8 +152,7 @@ export const presenceLeaseRoutes = new Hono()
 		return c.body(null, 204);
 	});
 
-export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+export const presenceAuthenticatedRoutes = authedApp()
 	.post(
 		"/sessions",
 		rateLimit({ name: "presence-create", limit: 60, windowSeconds: 60 }),
@@ -188,49 +208,60 @@ export const presenceAuthenticatedRoutes = new Hono<{ Variables: AuthenticatedAu
 			return c.json(snapshots);
 		},
 	)
-	.get("/events", rateLimit({ name: "presence-events", limit: 60, windowSeconds: 60 }), async (c) => {
-		const parsed = parseEventsQuery(c.req.raw.url);
-		if (parsed.error) return c.json({ error: parsed.error }, 400);
-
-		const visibility = await authorizePresenceRequest(c, {
-			userIds: parsed.userIds,
-			chatId: parsed.chatId,
-			capability: "presence:read",
-		});
-		if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
-		const caller = c.get("user");
-		const releaseStream = reservePresenceEventStream(caller.id);
-		if (!releaseStream) return c.json({ error: "Too many active presence event streams" }, 429);
-
-		let stream: ReadableStream<Uint8Array>;
-		try {
-			stream = createPresenceEventStream({
-				userIds: parsed.userIds,
-				chatId: parsed.chatId,
-				signal: c.req.raw.signal,
-				releaseStream,
-				reauthorize: async () =>
-					(
-						await authorizePresenceRequest(c, {
-							userIds: parsed.userIds,
-							chatId: parsed.chatId,
-							capability: "presence:read",
-						})
-					).ok,
+	.get(
+		"/events",
+		rateLimit({ name: "presence-events", limit: 60, windowSeconds: 60 }),
+		sValidator("query", PresenceEventsQuery, validationHook),
+		async (c) => {
+			const { userIds, chatId } = c.req.valid("query");
+			if (userIds.length === 0) return c.json({ error: "At least one userId is required" }, 400);
+			if (userIds.length > MAX_SSE_USERS) {
+				return c.json({ error: "Presence events supports at most 100 users" }, 400);
+			}
+			if (userIds.some((userId) => userId.length > 128)) {
+				return c.json({ error: "Presence events userIds cannot exceed 128 characters" }, 400);
+			}
+			if (chatId && chatId.length > 128) return c.json({ error: "Presence events chatId is too long" }, 400);
+			const visibility = await authorizePresenceRequest(c, {
+				userIds,
+				chatId,
+				capability: "presence:read",
 			});
-		} catch (error) {
-			releaseStream();
-			throw error;
-		}
+			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
+			const caller = c.get("user");
+			const releaseStream = reservePresenceEventStream(caller.id);
+			if (!releaseStream) return c.json({ error: "Too many active presence event streams" }, 429);
 
-		return new Response(stream, {
-			headers: {
-				"content-type": "text/event-stream; charset=utf-8",
-				"cache-control": "no-cache, no-transform",
-				connection: "keep-alive",
-			},
-		});
-	});
+			let stream: ReadableStream<Uint8Array>;
+			try {
+				stream = createPresenceEventStream({
+					userIds,
+					chatId,
+					signal: c.req.raw.signal,
+					releaseStream,
+					reauthorize: async () =>
+						(
+							await authorizePresenceRequest(c, {
+								userIds,
+								chatId,
+								capability: "presence:read",
+							})
+						).ok,
+				});
+			} catch (error) {
+				releaseStream();
+				throw error;
+			}
+
+			return new Response(stream, {
+				headers: {
+					"content-type": "text/event-stream; charset=utf-8",
+					"cache-control": "no-cache, no-transform",
+					connection: "keep-alive",
+				},
+			});
+		},
+	);
 
 class PresenceChatUnavailableError extends Error {
 	constructor() {
@@ -353,26 +384,6 @@ async function getVisiblePresenceUserIds(input: {
 
 function dedupeUserIds(userIds: string[]) {
 	return Array.from(new Set(userIds));
-}
-
-function parseEventsQuery(rawUrl: string): { userIds: string[]; chatId: string | null; error?: string } {
-	const url = new URL(rawUrl);
-	const userIds = dedupeUserIds([
-		...url.searchParams.getAll("userId"),
-		...(url.searchParams.get("userIds") ?? "")
-			.split(",")
-			.map((userId) => userId.trim())
-			.filter(Boolean),
-	]);
-	const chatId = url.searchParams.get("chatId");
-
-	if (userIds.length === 0) return { userIds, chatId, error: "At least one userId is required" };
-	if (userIds.length > MAX_SSE_USERS) return { userIds, chatId, error: "Presence events supports at most 100 users" };
-	if (userIds.some((userId) => userId.length > 128)) {
-		return { userIds, chatId, error: "Presence events userIds cannot exceed 128 characters" };
-	}
-	if (chatId && chatId.length > 128) return { userIds, chatId, error: "Presence events chatId is too long" };
-	return { userIds, chatId };
 }
 
 function createPresenceEventStream(input: {

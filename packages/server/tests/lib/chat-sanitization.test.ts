@@ -1,5 +1,5 @@
+import { detectPiiSpans, maskPiiValue, sanitizeChatMessageContent } from "@server/lib/chat-sanitization";
 import { describe, expect, test } from "vitest";
-import { detectPiiSpans, maskPiiValue, sanitizeChatMessageContent } from "@/lib/chat-sanitization";
 
 describe("sanitizeChatMessageContent", () => {
 	test("redacts common PII markers from chat content", async () => {

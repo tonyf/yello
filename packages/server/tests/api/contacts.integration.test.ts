@@ -1,7 +1,7 @@
+import * as schema from "@server/db/schema";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
 import {
 	makeAgent,
 	makeContactEdge,
@@ -21,9 +21,9 @@ let currentAgentSession: unknown = null;
 let capabilityAllowed = true;
 const mockAppendChatControlEvent = vi.hoisted(() => vi.fn(async () => undefined));
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => capabilityAllowed),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -32,14 +32,14 @@ vi.mock("@/lib/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@/lib/s2-chat", () => ({
+vi.mock("@server/lib/s2-chat", () => ({
 	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...(args as [])),
 }));
 
-const appPromise = import("@/api/contacts").then((module) => new Hono().route("/contacts", module.default));
-const contactRequestsAppPromise = import("@/api/contact-requests").then((module) => module.default);
-const relationshipServicePromise = import("@/lib/contact-relationships");
-const presenceServicePromise = import("@/lib/presence");
+const appPromise = import("@server/api/contacts").then((module) => new Hono().route("/contacts", module.default));
+const contactRequestsAppPromise = import("@server/api/contact-requests").then((module) => module.default);
+const relationshipServicePromise = import("@server/lib/contact-relationships");
+const presenceServicePromise = import("@server/lib/presence");
 
 function normalizeContactPath(path: string) {
 	const match = path.match(/^\/([^/?]+)\/contacts(?:\/([^?]+))?(.*)$/);
@@ -287,7 +287,7 @@ describe("contacts resource (integration)", () => {
 
 	it("treats reciprocal edges as contacts only while the relationship row is active", async () => {
 		const { agentA, agentB } = await setupPair();
-		const { assertChatMutationAllowed, usersAreContacts } = await import("@/lib/chats");
+		const { assertChatMutationAllowed, usersAreContacts } = await import("@server/lib/chats");
 		expect(await usersAreContacts(agentA.user.id, agentB.user.id)).toBe(true);
 
 		await db

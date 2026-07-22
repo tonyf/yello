@@ -22,8 +22,8 @@ function createChainableMock() {
 	return proxy;
 }
 
-vi.mock("@/db", () => ({ db: { select: () => createChainableMock() } }));
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db", () => ({ db: { select: () => createChainableMock() } }));
+vi.mock("@server/db/schema", () => {
 	const table = (name: string, columns: string[]) =>
 		Object.fromEntries(columns.map((column) => [column, `${name}.${column}`]));
 	return {
@@ -44,12 +44,12 @@ vi.mock("drizzle-orm", () => ({
 	and: (...args: unknown[]) => args,
 	eq: (...args: unknown[]) => args,
 }));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	auth: { handler: vi.fn() },
 	YELLO_AGENT_CAPABILITY_SET: new Set(["profile:read", "chats:read"]),
 }));
 
-const { getPendingRuntime, validateCapabilityList } = await import("@/lib/agent-runtimes");
+const { getPendingRuntime, validateCapabilityList } = await import("@server/lib/agent-runtimes");
 
 beforeEach(() => {
 	dbResults = [];

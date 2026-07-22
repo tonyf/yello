@@ -1,25 +1,25 @@
-import { aliasedTable, and, eq, or } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import {
 	type AgentOwnershipRow,
 	agentOwnershipRowsShareOwner,
 	getAgentOwnerAccessForTargets,
 	listManagedAgentUserIds,
-} from "@/lib/agent-ownership";
-import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@/lib/chat-permissions";
-import { parseContactPolicy } from "@/lib/contact-policy";
+} from "@server/lib/agent-ownership";
+import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@server/lib/chat-permissions";
+import { parseContactPolicy } from "@server/lib/contact-policy";
 import {
 	ContactRelationshipInactiveError,
 	isActiveContactRelationship,
 	withChatParticipantMutation,
 	withContactRelationshipMutation,
-} from "@/lib/contact-relationships";
+} from "@server/lib/contact-relationships";
 import {
 	applyOutboundConversationPolicy,
 	ConversationPolicyRejectedError,
 	ConversationPolicyUnavailableError,
-} from "@/lib/conversation-policy";
+} from "@server/lib/conversation-policy";
+import { aliasedTable, and, eq, or } from "drizzle-orm";
 
 const userB = aliasedTable(schema.user, "user_b");
 

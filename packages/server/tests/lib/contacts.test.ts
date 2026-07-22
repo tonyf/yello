@@ -37,9 +37,9 @@ const mockDb = {
 	select: vi.fn(() => createChainableMock()),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -55,7 +55,7 @@ vi.mock("drizzle-orm", () => ({
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 }));
 
-const { listContactUserIdsForAgent, listContactUserIdsForAgents } = await import("@/lib/contacts");
+const { listContactUserIdsForAgent, listContactUserIdsForAgents } = await import("@server/lib/contacts");
 
 beforeEach(() => {
 	dbResults = [];

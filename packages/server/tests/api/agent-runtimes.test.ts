@@ -90,10 +90,10 @@ const mockDb = {
 	},
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@/lib/agent-runtimes", () => ({
+vi.mock("@server/lib/agent-runtimes", () => ({
 	activeCapabilityNames: mockActiveCapabilityNames,
 	callAuth: mockCallAuth,
 	getPendingRuntime: mockGetPendingRuntime,
@@ -103,7 +103,7 @@ vi.mock("@/lib/agent-runtimes", () => ({
 	verifyRuntimeUserCode: mockVerifyRuntimeUserCode,
 }));
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: mockGetOwnerHandle,
 	getUserScopes: mockGetUserScopes,
@@ -112,7 +112,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: mockAgentSessionHasCapability,
 	requireAuth: vi.fn(
 		async (
@@ -129,7 +129,7 @@ vi.mock("@/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -140,7 +140,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -196,7 +196,7 @@ vi.mock("drizzle-orm", () => ({
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 }));
 
-const { default: agentRuntimesRouter } = await import("@/api/agent-runtimes");
+const { default: agentRuntimesRouter } = await import("@server/api/agent-runtimes");
 const app = new Hono().route("/", agentRuntimesRouter);
 
 function pendingRuntime() {

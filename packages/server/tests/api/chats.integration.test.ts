@@ -1,7 +1,7 @@
+import * as schema from "@server/db/schema";
+import { hashShareValueForCategory } from "@server/lib/chat-permissions";
 import { and, eq, or, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
-import { hashShareValueForCategory } from "@/lib/chat-permissions";
 import { makeAgent, makeContactEdge, makeContactRequest, makeHuman, makeOrg } from "../helpers/test-db";
 
 // Real PGlite database + in-memory S2 fake; auth mocked, everything else real.
@@ -23,9 +23,9 @@ const failureInjection = vi.hoisted(() => ({
 
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/s2-chat", async () => {
+vi.mock("@server/lib/s2-chat", async () => {
 	const fake = await s2FakePromise;
 	const append = fake.appendChatMessage;
 	return {
@@ -52,8 +52,8 @@ vi.mock("@/lib/s2-chat", async () => {
 		},
 	};
 });
-vi.mock("@/lib/webhook-delivery", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@/lib/webhook-delivery")>();
+vi.mock("@server/lib/webhook-delivery", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/lib/webhook-delivery")>();
 	return {
 		...actual,
 		enqueueWebhookDeliveriesForMessage: async (
@@ -72,7 +72,7 @@ vi.mock("@/lib/webhook-delivery", async (importOriginal) => {
 		},
 	};
 });
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -88,9 +88,9 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-const appPromise = import("@/api/chats").then((m) => m.default);
-const relationshipServicePromise = import("@/lib/contact-relationships");
-const chatServicePromise = import("@/lib/chats");
+const appPromise = import("@server/api/chats").then((m) => m.default);
+const relationshipServicePromise = import("@server/lib/contact-relationships");
+const chatServicePromise = import("@server/lib/chats");
 
 async function send(path: string, body: unknown, method = "POST") {
 	const app = await appPromise;
@@ -115,13 +115,13 @@ describe("chats (integration)", () => {
 			webhookAfter: 0,
 		});
 		process.env.SECRETS_ENCRYPTION_KEY = encryptionKey;
-		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 		resetSecretEncryptionKeyCache();
 	});
 
 	afterEach(async () => {
 		delete process.env.SECRETS_ENCRYPTION_KEY;
-		const { resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 		resetSecretEncryptionKeyCache();
 	});
 
@@ -411,7 +411,7 @@ describe("chats (integration)", () => {
 		});
 		currentUser = agentA.user;
 		delete process.env.SECRETS_ENCRYPTION_KEY;
-		const { decryptSecret, resetSecretEncryptionKeyCache } = await import("@/lib/secret-encryption");
+		const { decryptSecret, resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
 		resetSecretEncryptionKeyCache();
 		const body = { content: `Email ${plaintext}`, clientMessageId: "reveal-message" };
 

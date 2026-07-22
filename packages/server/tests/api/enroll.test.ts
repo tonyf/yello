@@ -34,33 +34,33 @@ const mockCanAddAgent = vi.hoisted(() => vi.fn());
 const mockHasOrganizationPlan = vi.hoisted(() => vi.fn());
 const mockTrackAgentDelta = vi.hoisted(() => vi.fn());
 
-vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/db/schema", () => ({ user: { id: {}, agentAuthId: {} } }));
+vi.mock("@server/db", () => ({ db: mockDb }));
+vi.mock("@server/db/schema", () => ({ user: { id: {}, agentAuthId: {} } }));
 vi.mock("drizzle-orm", () => ({ eq: (...args: unknown[]) => ({ args }) }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	auth: { api: { verifyApiKey: mockVerifyApiKey } },
 	enrollAgentInOrg: mockEnrollAgentInOrg,
 }));
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/lib/billing", () => ({
 	canAddAgent: mockCanAddAgent,
 	hasOrganizationPlan: mockHasOrganizationPlan,
 	lockAndCheckAgentCreationQuota: mockCanAddAgent,
 	trackAgentDelta: mockTrackAgentDelta,
 }));
-vi.mock("@/lib/search", () => ({
+vi.mock("@server/lib/search", () => ({
 	AgentSearchMutationError: class AgentSearchMutationError extends Error {},
 	assertAgentSearchMutationSucceeded: vi.fn(),
 	syncAgentDirectorySearchDocumentByUserId: vi.fn(async () => ({ ok: true, action: "upsert" })),
 }));
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
 	) => (!result.success ? c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400) : undefined),
 }));
 
-const { default: enrollRouter } = await import("@/api/enroll");
+const { default: enrollRouter } = await import("@server/api/enroll");
 const app = new Hono().route("/", enrollRouter);
 
 beforeEach(() => {

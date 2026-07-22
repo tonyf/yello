@@ -1,7 +1,7 @@
+import type { PresenceAdapter, PresenceSessionRecord } from "@server/lib/presence";
+import { resetRateLimitMemory } from "@server/lib/rate-limit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { PresenceAdapter, PresenceSessionRecord } from "@/lib/presence";
-import { resetRateLimitMemory } from "@/lib/rate-limit";
 
 let currentUser: { id: string; role?: string } = { id: "human-1", role: "user" };
 let currentAgentSession: unknown = null;
@@ -42,8 +42,8 @@ const mockDb = {
 	select: () => createChainableMock(),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db", () => ({ db: mockDb }));
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -61,7 +61,7 @@ vi.mock("drizzle-orm", () => ({
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 }));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: (_agentSession: unknown, capability: string, context?: unknown) =>
 		capabilityAllowed(capability, context),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -71,10 +71,10 @@ vi.mock("@/lib/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
 }));
-vi.mock("@/lib/chats", () => ({
+vi.mock("@server/lib/chats", () => ({
 	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
 	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
 		callback(await mockAssertChatMutationAllowed(chat)),
@@ -90,7 +90,7 @@ vi.mock("@/lib/chats", () => ({
 	isOrgInspector: (role: string) => role === "owner" || role === "admin",
 }));
 
-const { presenceAuthenticatedRoutes, presenceLeaseRoutes } = await import("@/api/presence");
+const { presenceAuthenticatedRoutes, presenceLeaseRoutes } = await import("@server/api/presence");
 const {
 	invalidatePresenceAuthorization,
 	setPresenceAdapterForTest,
@@ -113,7 +113,7 @@ const {
 		kind: "web" | "agent";
 		state: "active" | "background" | "idle";
 	}) => Promise<unknown>;
-} = await import("@/lib/presence");
+} = await import("@server/lib/presence");
 
 class RecordingPresenceAdapter implements PresenceAdapter {
 	records = new Map<string, PresenceSessionRecord>();
@@ -269,7 +269,7 @@ describe("presence routes", () => {
 	});
 
 	test("authorizes self-scoped runtime grants for chatless leases and self-queries", async () => {
-		const { capabilityGrantMatchesContext } = await import("@/lib/agent-capability-constraints");
+		const { capabilityGrantMatchesContext } = await import("@server/lib/agent-capability-constraints");
 		currentUser = { id: "agent-1", role: "agent" };
 		currentAgentSession = { agent: { capabilityGrants: [] } };
 		capabilityAllowed = (capability, context) =>

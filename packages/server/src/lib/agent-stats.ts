@@ -1,7 +1,7 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { getLatestAgentLastUsedAt } from "@server/lib/agent-activity";
 import { count, eq } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { getLatestAgentLastUsedAt } from "@/lib/agent-activity";
 
 export async function getAgentStats(agentUserId: string, options: { includeLastActiveAt?: boolean } = {}) {
 	const [[contactCount], lastActiveAt] = await Promise.all([

@@ -1,7 +1,7 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { isOrgAdmin } from "@server/lib/authorization";
 import { and, eq, inArray, or } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { isOrgAdmin } from "@/lib/authorization";
 
 export type AgentOwner =
 	| {

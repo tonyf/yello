@@ -1,11 +1,15 @@
+import * as schema from "@server/db/schema";
+import {
+	type ClaimedExternalSyncJob,
+	type ExternalSyncAdapters,
+	processExternalSyncJob,
+} from "@server/lib/external-sync";
 import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
-import * as schema from "@/db/schema";
-import { type ClaimedExternalSyncJob, type ExternalSyncAdapters, processExternalSyncJob } from "@/lib/external-sync";
 import { createS2ChatFake } from "../helpers/fake-s2";
 import { createTestDb, makeAgent, makeContactEdge, makeContactRequest, makeOrg, makeUser } from "../helpers/test-db";
 
-vi.mock("@/db", () => ({ db: {}, dbPool: {} }));
+vi.mock("@server/db", () => ({ db: {}, dbPool: {} }));
 
 type TestDatabase = Awaited<ReturnType<typeof createTestDb>>;
 

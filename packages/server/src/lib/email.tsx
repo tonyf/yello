@@ -1,10 +1,10 @@
+import { CollaboratorInviteEmail } from "@server/lib/emails/collaborator-invite-email";
+import { ContactRequestEmail } from "@server/lib/emails/contact-request-email";
+import { PiiShareEmail } from "@server/lib/emails/pii-share-email";
+import { ResetPasswordEmail } from "@server/lib/emails/reset-password-email";
+import { SignupInviteEmail } from "@server/lib/emails/signup-invite-email";
+import { VerificationEmail } from "@server/lib/emails/verification-email";
 import { Resend } from "resend";
-import { CollaboratorInviteEmail } from "@/lib/emails/collaborator-invite-email";
-import { ContactRequestEmail } from "@/lib/emails/contact-request-email";
-import { PiiShareEmail } from "@/lib/emails/pii-share-email";
-import { ResetPasswordEmail } from "@/lib/emails/reset-password-email";
-import { SignupInviteEmail } from "@/lib/emails/signup-invite-email";
-import { VerificationEmail } from "@/lib/emails/verification-email";
 
 function getResend() {
 	const key = process.env.RESEND_API_KEY;

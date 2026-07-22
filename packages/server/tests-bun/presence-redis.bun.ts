@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { RedisMemoryServer } from "redis-memory-server";
 import {
 	createPresenceSession,
 	deletePresenceSession,
@@ -7,8 +6,9 @@ import {
 	queryPresenceSnapshots,
 	setPresenceAdapterForTest,
 	upsertPresenceSession,
-} from "@/lib/presence";
-import { closeRedisClient, getRedisClient } from "@/lib/redis";
+} from "@server/lib/presence";
+import { closeRedisClient, getRedisClient } from "@server/lib/redis";
+import { RedisMemoryServer } from "redis-memory-server";
 
 let redisServer: RedisMemoryServer;
 

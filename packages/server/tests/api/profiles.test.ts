@@ -44,18 +44,18 @@ const mockDb = {
 		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
 };
 
-vi.mock("@/db", () => ({ db: mockDb }));
+vi.mock("@server/db", () => ({ db: mockDb }));
 
 const mockAgentSessionHasCapability = vi.fn<(...args: unknown[]) => boolean>(() => true);
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 }));
 
 const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
 const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
 
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
 		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
@@ -71,7 +71,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 }));
 
-vi.mock("@/lib/validators", () => ({
+vi.mock("@server/lib/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },
@@ -82,7 +82,7 @@ vi.mock("@/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@/db/schema", () => {
+vi.mock("@server/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
 		const table: Record<string, unknown> = { _name: name };
 		for (const col of cols) table[col] = { _col: `${name}.${col}` };
@@ -147,7 +147,7 @@ vi.mock("drizzle-orm", () => ({
 	not: (...args: unknown[]) => ({ _op: "not", args }),
 }));
 
-const { default: profilesRouter } = await import("@/api/profiles");
+const { default: profilesRouter } = await import("@server/api/profiles");
 
 const app = new Hono()
 	.use("*", async (c, next) => {

@@ -2,19 +2,19 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const poolQuery = vi.hoisted(() => vi.fn());
 const mockSyncAgentDirectorySearchDocumentByUserId = vi.hoisted(() => vi.fn());
-vi.mock("@/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
-vi.mock("@/db/schema", () => ({ agentOwnership: {} }));
-vi.mock("@/lib/billing", () => ({
+vi.mock("@server/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
+vi.mock("@server/db/schema", () => ({ agentOwnership: {} }));
+vi.mock("@server/lib/billing", () => ({
 	getAgentBillingUsage: vi.fn(),
 	trackAgentBillingDifference: vi.fn(),
 }));
-vi.mock("@/lib/search", () => ({
+vi.mock("@server/lib/search", () => ({
 	syncAgentDirectorySearchDocumentByUserId: mockSyncAgentDirectorySearchDocumentByUserId,
 }));
-vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
+vi.mock("@server/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
 const { claimExternalSyncJobs, externalSyncIdempotencyKey, processExternalSyncJob } = await import(
-	"@/lib/external-sync"
+	"@server/lib/external-sync"
 );
 
 function job(overrides: Record<string, unknown> = {}) {

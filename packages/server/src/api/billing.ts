@@ -1,15 +1,12 @@
-import { Hono } from "hono";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { requireAuth } from "@/lib/auth";
-import { getBillingSummary, isOrgMember } from "@/lib/billing";
+import { getBillingSummary, isOrgMember } from "@server/lib/billing";
+import { authedApp } from "@server/lib/hono";
 
 /**
  * Read endpoints for the billing dashboard. Checkout (`attach`) and the Stripe
  * customer portal go through the Autumn Better Auth plugin (`/api/auth/autumn/*`)
  * straight from the frontend, so no custom mutation routes live here.
  */
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	/** GET /summary — Current plan, agent allowance, and webhook entitlement for the caller's account. */
 	.get("/summary", async (c) => {

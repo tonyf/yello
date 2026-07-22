@@ -1,9 +1,14 @@
 import { describe, expect, test, vi } from "vitest";
 
-// username.ts imports @/db for availability checks; decideUsernameUpdate itself is pure.
-vi.mock("@/db", () => ({ db: {} }));
+// username.ts imports @server/db for availability checks; decideUsernameUpdate itself is pure.
+vi.mock("@server/db", () => ({ db: {} }));
 
-import { decideUsernameUpdate, isHandleRegistryConflict, isValidUsername, normalizeUsername } from "@/lib/username";
+import {
+	decideUsernameUpdate,
+	isHandleRegistryConflict,
+	isValidUsername,
+	normalizeUsername,
+} from "@server/lib/username";
 
 describe("decideUsernameUpdate", () => {
 	test("passes through when the update does not touch username", () => {

@@ -1,22 +1,22 @@
-import { desc, eq } from "drizzle-orm";
-import { type Context, Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { resolveAgentOwner } from "@/lib/agent-ownership";
-import { getAgentUser } from "@/lib/agent-users";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { requireAuth } from "@/lib/auth";
-import { hasWebhooks } from "@/lib/billing";
-import { rateLimit } from "@/lib/rate-limit";
-import { encryptSecret } from "@/lib/secret-encryption";
-import { validationHook } from "@/lib/validators";
-import { canManageAgentEndpoint, createWebhookSigningSecret } from "@/lib/webhook-endpoints";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { resolveAgentOwner } from "@server/lib/agent-ownership";
+import { getAgentUser } from "@server/lib/agent-users";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { hasWebhooks } from "@server/lib/billing";
+import { authedApp } from "@server/lib/hono";
+import { rateLimit } from "@server/lib/rate-limit";
+import { encryptSecret } from "@server/lib/secret-encryption";
+import { validationHook } from "@server/lib/validators";
+import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/lib/webhook-endpoints";
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
 	WebhookEndpointParam,
-} from "@/schemas/webhook-endpoints";
+} from "@server/schemas/webhook-endpoints";
+import { desc, eq } from "drizzle-orm";
+import type { Context } from "hono";
+import { validator as sValidator } from "hono-openapi";
 
 async function ownerCustomerIdForAgent(agentUserId: string) {
 	const owner = await resolveAgentOwner(agentUserId);
@@ -55,8 +55,7 @@ async function getManageableEndpoint(
 	return { endpoint };
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 
 	.get("/", sValidator("query", ListWebhookEndpointsQuery, validationHook), async (c) => {
 		const { agentUserId } = c.req.valid("query");

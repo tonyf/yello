@@ -1,7 +1,7 @@
 import { agentAuth } from "@better-auth/agent-auth";
+import type { AuthType } from "@server/lib/auth";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AuthType } from "@/lib/auth";
 
 const {
 	mockAuthHandler,
@@ -31,16 +31,16 @@ const {
 	mockRequireOrgAdmin: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
-vi.mock("@/lib/authorization", () => ({
+vi.mock("@server/lib/authorization", () => ({
 	canAssignOrganizationRoles: (...args: unknown[]) => mockCanAssignOrganizationRoles(...args),
 	canCancelInvitation: (...args: unknown[]) => mockCanCancelInvitation(...args),
 	canCreateOrResendInvitation: (...args: unknown[]) => mockCanCreateOrResendInvitation(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
-vi.mock("@/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agent-ownership", () => ({
 	isManagedAgentUser: (...args: unknown[]) => mockIsManagedAgentUser(...args),
 	isPersonalAgentOwnerUser: (...args: unknown[]) => mockIsPersonalAgentOwnerUser(...args),
 	isRequiredAgentOrganizationManager: (...args: unknown[]) => mockIsRequiredAgentOrganizationManager(...args),
@@ -48,7 +48,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 }));
 vi.mock("dotenv/config", () => ({}));
 
-const { AGENT_AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
+const { AGENT_AUTH_ROUTE_POLICY, default: authRouter } = await import("@server/api/auth");
 
 const human = { id: "human-1", role: "user" } as NonNullable<AuthType["user"]>;
 const globalAdmin = { id: "global-admin", role: "admin" } as NonNullable<AuthType["user"]>;

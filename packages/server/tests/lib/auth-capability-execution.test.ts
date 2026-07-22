@@ -1,11 +1,11 @@
 import type { AgentSession } from "@better-auth/agent-auth";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
 	deleteOwnedAgentsAfterRelationshipMutations as DeleteOwnedAgentsAfterRelationshipMutations,
 	executeYelloAgentCapability as ExecuteYelloAgentCapability,
 	OwnedAgentDeletionDependencies,
 	YelloCapabilityExecutionDependencies,
-} from "@/lib/auth";
+} from "@server/lib/auth";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 let executeYelloAgentCapability: typeof ExecuteYelloAgentCapability;
 let deleteOwnedAgentsAfterRelationshipMutations: typeof DeleteOwnedAgentsAfterRelationshipMutations;
@@ -36,7 +36,7 @@ const dependencies: Partial<YelloCapabilityExecutionDependencies> = {
 
 beforeAll(async () => {
 	process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_auth_capability_execution";
-	({ executeYelloAgentCapability, deleteOwnedAgentsAfterRelationshipMutations } = await import("@/lib/auth"));
+	({ executeYelloAgentCapability, deleteOwnedAgentsAfterRelationshipMutations } = await import("@server/lib/auth"));
 });
 
 beforeEach(() => {

@@ -5,11 +5,11 @@ const testDbPromise = vi.hoisted(async () => {
 	return createTestDb();
 });
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 
 const { db } = await testDbPromise;
-const schema = await import("@/db/schema");
-const { getAgentViewerAccessMap } = await import("@/lib/agent-access");
+const schema = await import("@server/db/schema");
+const { getAgentViewerAccessMap } = await import("@server/lib/agent-access");
 const { makeAgent, makeContactEdge, makeMember, makeOrg, makePersonalAgent, makeUser } = await import(
 	"../helpers/test-db"
 );

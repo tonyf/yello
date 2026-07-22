@@ -1,16 +1,16 @@
 import "dotenv/config";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import type { AuthType } from "@server/lib/auth";
+import { auth, enrollAgentInOrg } from "@server/lib/auth";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
+import { isHandleRegistryConflict } from "@server/lib/username";
+import { validationHook } from "@server/lib/validators";
+import { EnrollAgentBody } from "@server/schemas/users";
 import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import type { AuthType } from "@/lib/auth";
-import { auth, enrollAgentInOrg } from "@/lib/auth";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@/lib/billing";
-import { isHandleRegistryConflict } from "@/lib/username";
-import { validationHook } from "@/lib/validators";
-import { EnrollAgentBody } from "@/schemas/users";
 
 /**
  * POST /enroll — Agent-facing endpoint.

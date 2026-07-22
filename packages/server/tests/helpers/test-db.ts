@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
+import * as schema from "@server/db/schema";
 import { drizzle } from "drizzle-orm/pglite";
-import * as schema from "@/db/schema";
 
 /**
  * In-memory Postgres (PGlite) seeded with the real Drizzle migrations, so integration
@@ -15,7 +15,7 @@ import * as schema from "@/db/schema";
  *     const { createTestDb } = await import("../helpers/test-db");
  *     return createTestDb();
  *   });
- *   vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+ *   vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
  */
 export async function createTestDb() {
 	const pglite = await PGlite.create();

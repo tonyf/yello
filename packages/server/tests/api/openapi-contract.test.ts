@@ -16,7 +16,7 @@ function openApiPath(path: string) {
 describe("OpenAPI contract", () => {
 	test("documents every mounted API route and detailed launch contracts", async () => {
 		process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_openapi_contract";
-		const { default: app } = await import("@/api");
+		const { default: app } = await import("@server/api");
 		const response = await app.request("/openapi");
 		expect(response.status).toBe(200);
 		const document = (await response.json()) as OpenApiDocument;
@@ -161,7 +161,7 @@ describe("OpenAPI contract", () => {
 		)?.content?.["application/json"]?.schema;
 		expect(chatMessageSchema?.properties).toHaveProperty("senderUserId");
 
-		const { YELLO_AGENT_CAPABILITY_DEFS } = await import("@/lib/auth");
+		const { YELLO_AGENT_CAPABILITY_DEFS } = await import("@server/lib/auth");
 		const chatCreateCapability = YELLO_AGENT_CAPABILITY_DEFS.find((definition) => definition.name === "chats:create");
 		expect(chatCreateCapability?.input).toMatchObject({
 			type: "object",

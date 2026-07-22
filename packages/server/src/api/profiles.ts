@@ -1,15 +1,15 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import { getAgentViewerAccess, getAgentViewerAccessMap } from "@server/lib/agent-access";
+import { type AgentOwner, getOwnerHandle } from "@server/lib/agent-ownership";
+import { getAgentStats } from "@server/lib/agent-stats";
+import { type AuthType, agentSessionHasCapability } from "@server/lib/auth";
+import { apiApp } from "@server/lib/hono";
+import { normalizeUsername } from "@server/lib/username";
+import { validationHook } from "@server/lib/validators";
 import { and, count, eq, isNull, or } from "drizzle-orm";
-import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { getAgentViewerAccess, getAgentViewerAccessMap } from "@/lib/agent-access";
-import { type AgentOwner, getOwnerHandle } from "@/lib/agent-ownership";
-import { getAgentStats } from "@/lib/agent-stats";
-import { type AuthType, agentSessionHasCapability } from "@/lib/auth";
-import { normalizeUsername } from "@/lib/username";
-import { validationHook } from "@/lib/validators";
 
 const ProfileHandleParam = v.object({
 	handle: v.pipe(v.string(), v.nonEmpty("handle is required")),
@@ -209,7 +209,7 @@ function canUseAuthenticatedProfileVisibility(
 	});
 }
 
-const app = new Hono<{ Variables: AuthType }>()
+const app = apiApp()
 	.get("/:handle", sValidator("param", ProfileHandleParam, validationHook), async (c) => {
 		const { handle } = c.req.valid("param");
 		const owner = await resolveProfileOwner(handle);

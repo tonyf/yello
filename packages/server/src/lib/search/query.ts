@@ -1,5 +1,5 @@
+import { createEmbedding, getMissingTurbopufferConfig, getTurbopufferNamespace } from "@server/lib/turbopuffer";
 import type { Namespace } from "@turbopuffer/turbopuffer/resources";
-import { createEmbedding, getMissingTurbopufferConfig, getTurbopufferNamespace } from "@/lib/turbopuffer";
 import { getAgentSearchNamespaceName } from "./constants";
 import { DirectoryCursorError, decodeDirectoryCursor, encodeDirectoryCursor } from "./cursor";
 import { getHybridCandidateLimit, reciprocalRankFusion } from "./ranking";

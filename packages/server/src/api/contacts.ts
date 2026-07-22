@@ -1,9 +1,7 @@
-import { type Context, Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
-import { canManageAgent } from "@/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@/lib/auth";
-import { agentSessionHasCapability, requireAuth } from "@/lib/auth";
-import { contactCapabilityContext } from "@/lib/contact-capability-context";
+import { canManageAgent } from "@server/lib/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth";
+import { agentSessionHasCapability } from "@server/lib/auth";
+import { contactCapabilityContext } from "@server/lib/contact-capability-context";
 import {
 	InvalidContactCursorError,
 	InvalidContactTagsError,
@@ -13,9 +11,12 @@ import {
 	normalizeContactTags,
 	removeAgentContact,
 	updateAgentContactTags,
-} from "@/lib/contact-relationships";
-import { validationHook } from "@/lib/validators";
-import { ContactAgentParams, ListAgentContactsQuery, UpdateAgentContactTagsBody } from "@/schemas/contacts";
+} from "@server/lib/contact-relationships";
+import { authedApp } from "@server/lib/hono";
+import { validationHook } from "@server/lib/validators";
+import { ContactAgentParams, ListAgentContactsQuery, UpdateAgentContactTagsBody } from "@server/schemas/contacts";
+import type { Context } from "hono";
+import { validator as sValidator } from "hono-openapi";
 
 async function authorizeSourceAgent(
 	c: Context<{ Variables: AuthenticatedAuthType }>,
@@ -40,8 +41,7 @@ function resolveActingAgent(c: Context<{ Variables: AuthenticatedAuthType }>, re
 	return caller.role === "agent" ? caller.id : null;
 }
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
-	.use("*", requireAuth)
+const app = authedApp()
 	.get("/", sValidator("query", ListAgentContactsQuery, validationHook), async (c) => {
 		const { agentUserId: requestedAgentUserId } = c.req.valid("query");
 		const agentUserId = resolveActingAgent(c, requestedAgentUserId);

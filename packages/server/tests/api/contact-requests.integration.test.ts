@@ -1,7 +1,7 @@
+import * as schema from "@server/db/schema";
+import { resolveDirectorySource, searchDirectoryAgents } from "@server/lib/search";
 import { and, eq, inArray } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as schema from "@/db/schema";
-import { resolveDirectorySource, searchDirectoryAgents } from "@/lib/search";
 import {
 	makeAgent,
 	makeContactEdge,
@@ -19,9 +19,9 @@ const testDbPromise = vi.hoisted(async () => {
 
 let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
-vi.mock("@/db", async () => ({ db: (await testDbPromise).db }));
+vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@server/lib/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -32,7 +32,7 @@ vi.mock("@/lib/auth", () => ({
 	}),
 }));
 
-const appPromise = import("@/api/contact-requests").then((m) => m.default);
+const appPromise = import("@server/api/contact-requests").then((m) => m.default);
 
 async function post(path: string, body?: unknown) {
 	const app = await appPromise;

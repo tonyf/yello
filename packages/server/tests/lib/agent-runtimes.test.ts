@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
 import {
 	activeCapabilityNames,
 	buildAuthRequestHeaders,
 	normalizeRuntimeUserCode,
 	verifyRuntimeUserCode,
-} from "@/lib/agent-runtime-helpers";
+} from "@server/lib/agent-runtime-helpers";
+import { describe, expect, it } from "vitest";
 
 describe("buildAuthRequestHeaders", () => {
 	it("preserves browser provenance for Better Auth CSRF checks", () => {

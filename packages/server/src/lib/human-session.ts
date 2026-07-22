@@ -1,5 +1,5 @@
+import type { AuthType } from "@server/lib/auth";
 import { createMiddleware } from "hono/factory";
-import type { AuthType } from "@/lib/auth";
 
 /**
  * Require an authenticated human account backed by a normal Better Auth session.

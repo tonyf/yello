@@ -1,6 +1,3 @@
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
 import { canManageAgent } from "@/lib/agent-ownership";
 import { agentSessionHasCapability } from "@/lib/auth";
 
@@ -10,19 +7,7 @@ export function createWebhookSigningSecret() {
 	return Buffer.from(bytes).toString("base64url");
 }
 
-export async function getAgentUser(agentUserId: string) {
-	const [agent] = await db
-		.select({
-			userId: schema.user.id,
-			userRole: schema.user.role,
-			name: schema.user.name,
-		})
-		.from(schema.user)
-		.where(eq(schema.user.id, agentUserId))
-		.limit(1);
-
-	return agent?.userRole === "agent" ? agent : null;
-}
+export { getAgentUser } from "@/lib/agent-users";
 
 export async function canManageAgentEndpoint(input: {
 	caller: { id: string };

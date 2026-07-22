@@ -410,10 +410,7 @@ export async function refreshContactRequestPerspective(
 	return refreshed;
 }
 
-export function assertContactRequestAction(
-	request: ContactRequest,
-	action: "accept" | "reject" | "approve-send" | "deny-send",
-) {
+export function assertContactRequestAction(request: ContactRequest, action: "accept" | "reject" | "approve" | "deny") {
 	const recipientAction = action === "accept" || action === "reject";
 	const valid = recipientAction
 		? request.direction === "incoming" && request.status === "pending"
@@ -430,11 +427,11 @@ export function requestActingAgent(
 	runtime: AuthenticatedRuntime,
 	scope: RequestScope,
 	request: ContactRequest,
-	action?: "accept" | "reject" | "approve-send" | "deny-send",
+	action?: "accept" | "reject" | "approve" | "deny",
 ): ActingAgent {
 	if (scope.actingAgent) return scope.actingAgent;
 	if (runtime.mode === "agent") return runtimeActingAgent(runtime);
-	const sourceAction = action === "approve-send" || action === "deny-send";
+	const sourceAction = action === "approve" || action === "deny";
 	const agent = sourceAction
 		? request.sourceAgent
 		: action

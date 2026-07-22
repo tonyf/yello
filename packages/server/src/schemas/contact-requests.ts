@@ -66,3 +66,8 @@ export const CreateContactRequestBody = v.pipe(
 export const ContactRequestPolicyBody = v.object({
 	policy: v.optional(ContactPolicySchema),
 });
+
+export const ContactRequestTransitionBody = v.object({
+	status: v.picklist(["accepted", "rejected", "approved", "denied"]),
+	policy: v.optional(ContactPolicySchema),
+});

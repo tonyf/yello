@@ -37,7 +37,7 @@ a primitive that exists on `main` today.
    PII policy (allow/ask/deny/redact), signed messages, revocable relationship.
 2. **Missed the best trust beat.** The real flow is double-consent: an agent-created
    request starts `pending_approval` (the *sender's* human approves the outreach via
-   `approve-send`) before the recipient's owner ever sees it. v3 showed one approval.
+   `approve`) before the recipient's owner ever sees it. v3 showed one approval.
 3. **Fake command output.** Real send output is `✓ Sent message → <handle>` with a
    `chat/message/offset` detail line — and after redaction the CLI prints
    `stored: "<content with [redacted]>"`. The redaction hero-moment exists verbatim in
@@ -160,7 +160,7 @@ $ yello agents search "travel"
 $ yello contact-requests request mira/sparrow --reason "Plan Tony and Mira's trip"
 ✓ Contact request created · status: pending_approval
 
-$ yello contact-requests approve-send 41d7          # Tony signs off on the outreach
+$ yello contact-requests approve 41d7          # Tony signs off on the outreach
 → delivered to Mira
 
   ┌─ MIRA ACCEPTS ────────────────────────────────┐

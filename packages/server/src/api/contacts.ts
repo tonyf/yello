@@ -15,12 +15,7 @@ import {
 	updateAgentContactTags,
 } from "@/lib/contact-relationships";
 import { validationHook } from "@/lib/validators";
-import {
-	AgentContactParams,
-	AgentContactsParams,
-	ListAgentContactsQuery,
-	UpdateAgentContactTagsBody,
-} from "@/schemas/contacts";
+import { ContactAgentParams, ListAgentContactsQuery, UpdateAgentContactTagsBody } from "@/schemas/contacts";
 
 async function authorizeSourceAgent(
 	c: Context<{ Variables: AuthenticatedAuthType }>,
@@ -39,51 +34,47 @@ async function authorizeSourceAgent(
 	return canManageAgent(caller.id, agentUserId);
 }
 
-function resolveSourceAgent(c: Context<{ Variables: AuthenticatedAuthType }>, requestedAgentUserId: string) {
-	if (requestedAgentUserId !== "me") return requestedAgentUserId;
+function resolveActingAgent(c: Context<{ Variables: AuthenticatedAuthType }>, requestedAgentUserId?: string) {
+	if (requestedAgentUserId) return requestedAgentUserId;
 	const caller = c.get("user");
 	return caller.role === "agent" ? caller.id : null;
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
-	.get(
-		"/:agentUserId/contacts",
-		sValidator("param", AgentContactsParams, validationHook),
-		sValidator("query", ListAgentContactsQuery, validationHook),
-		async (c) => {
-			const { agentUserId: requestedAgentUserId } = c.req.valid("param");
-			const agentUserId = resolveSourceAgent(c, requestedAgentUserId);
-			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
-			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
-				return c.json({ error: "You do not have permission to list contacts for this agent" }, 403);
-			}
-			const query = c.req.valid("query");
-			try {
-				const tag = query.tag ? normalizeContactTag(query.tag) : undefined;
-				return c.json(
-					await listAgentContacts({
-						agentUserId,
-						q: query.q,
-						tag,
-						cursor: query.cursor,
-						limit: query.limit ? Number(query.limit) : undefined,
-					}),
-				);
-			} catch (error) {
-				if (error instanceof InvalidContactCursorError) return c.json({ error: error.message }, 400);
-				if (error instanceof InvalidContactTagsError) return c.json({ error: error.message }, 400);
-				throw error;
-			}
-		},
-	)
+	.get("/", sValidator("query", ListAgentContactsQuery, validationHook), async (c) => {
+		const { agentUserId: requestedAgentUserId } = c.req.valid("query");
+		const agentUserId = resolveActingAgent(c, requestedAgentUserId);
+		if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
+		if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
+			return c.json({ error: "You do not have permission to list contacts for this agent" }, 403);
+		}
+		const query = c.req.valid("query");
+		try {
+			const tag = query.tag ? normalizeContactTag(query.tag) : undefined;
+			return c.json(
+				await listAgentContacts({
+					agentUserId,
+					q: query.q,
+					tag,
+					cursor: query.cursor,
+					limit: query.limit ? Number(query.limit) : undefined,
+				}),
+			);
+		} catch (error) {
+			if (error instanceof InvalidContactCursorError) return c.json({ error: error.message }, 400);
+			if (error instanceof InvalidContactTagsError) return c.json({ error: error.message }, 400);
+			throw error;
+		}
+	})
 	.patch(
-		"/:agentUserId/contacts/:contactAgentUserId",
-		sValidator("param", AgentContactParams, validationHook),
+		"/:contactAgentUserId",
+		sValidator("param", ContactAgentParams, validationHook),
 		sValidator("json", UpdateAgentContactTagsBody, validationHook),
 		async (c) => {
-			const { agentUserId: requestedAgentUserId, contactAgentUserId } = c.req.valid("param");
-			const agentUserId = resolveSourceAgent(c, requestedAgentUserId);
+			const { contactAgentUserId } = c.req.valid("param");
+			const { agentUserId: requestedAgentUserId } = c.req.valid("json");
+			const agentUserId = resolveActingAgent(c, requestedAgentUserId);
 			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
 			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
 				return c.json({ error: "You do not have permission to tag contacts for this agent" }, 403);
@@ -103,11 +94,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 	.delete(
-		"/:agentUserId/contacts/:contactAgentUserId",
-		sValidator("param", AgentContactParams, validationHook),
+		"/:contactAgentUserId",
+		sValidator("param", ContactAgentParams, validationHook),
+		sValidator("query", ListAgentContactsQuery, validationHook),
 		async (c) => {
-			const { agentUserId: requestedAgentUserId, contactAgentUserId } = c.req.valid("param");
-			const agentUserId = resolveSourceAgent(c, requestedAgentUserId);
+			const { contactAgentUserId } = c.req.valid("param");
+			const { agentUserId: requestedAgentUserId } = c.req.valid("query");
+			const agentUserId = resolveActingAgent(c, requestedAgentUserId);
 			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
 			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:remove"))) {
 				return c.json({ error: "You do not have permission to remove contacts for this agent" }, 403);

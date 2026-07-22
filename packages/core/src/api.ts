@@ -943,9 +943,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			const linkedAgentUserId = agentConnection?.linkedYelloAgentUserId;
 			if (linkedAgentUserId) return linkedAgentUserId;
 			if (authSource === "env" && accessToken) {
-				const current = await request<Session["user"]>("/api/users/me", { capability: "profile:read" });
-				if (current.role === "agent") return current.id;
-				throw new Error("The configured API key does not authenticate an agent identity");
+				return "agent-api-key";
 			}
 			if (clientOptions.auth !== "agent") return null;
 			throw new Error(
@@ -1150,11 +1148,11 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async listAgentRuntimes(agentUserId: string): Promise<AgentRuntimeLink[]> {
-			const result = await request<AgentRuntimeLink[]>(
-				`/api/agent-runtimes/by-agent/${encodeURIComponent(agentUserId)}`,
+			const result = await request<{ data: AgentRuntimeLink[] }>(
+				`/api/agent-runtimes?agentUserId=${encodeURIComponent(agentUserId)}`,
 				{ capability: "profile:read" },
 			);
-			return Array.isArray(result) ? result : [];
+			return Array.isArray(result.data) ? result.data : [];
 		},
 
 		async revokeAgentRuntime(runtimeLinkId: string): Promise<{ revoked: true }> {
@@ -1332,7 +1330,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				const params = new URLSearchParams({ limit: "100" });
 				if (cursor) params.set("cursor", cursor);
 				const response = await request<ContactPage>(
-					`/api/agents/${encodeURIComponent(agentUserId)}/contacts?${params.toString()}`,
+					`/api/contacts?agentUserId=${encodeURIComponent(agentUserId)}&${params.toString()}`,
 					{ capability: "contacts:list" },
 				);
 				if (!Array.isArray(response.data) || !response.page) {

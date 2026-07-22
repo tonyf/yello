@@ -36,7 +36,7 @@ const removeCommand = defineCommand({
 					const seen = new Set<string>();
 					for (;;) {
 						const page = await directRuntime.api.listContacts({
-							agentUserId: agentUserId ?? "me",
+							...(agentUserId ? { agentUserId } : {}),
 							q: target,
 							cursor,
 							limit: 100,

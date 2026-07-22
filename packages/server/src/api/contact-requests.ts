@@ -1,8 +1,7 @@
 import "dotenv/config";
 import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { type Context, Hono } from "hono";
+import { Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
-import * as v from "valibot";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { resolveAgentIdentifier } from "@/lib/agent-handles";
@@ -25,7 +24,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { validationHook } from "@/lib/validators";
 import { IdParam } from "@/schemas/common";
 import {
-	ContactRequestPolicyBody,
+	ContactRequestTransitionBody,
 	CreateContactRequestBody,
 	ListContactRequestsQuery,
 } from "@/schemas/contact-requests";
@@ -33,6 +32,13 @@ import {
 const visibleIncomingStatuses = ["pending", "accepted", "rejected", "removed"] as const;
 const reusableTerminalStatuses = new Set(["rejected", "denied", "removed"]);
 const relationshipRemovalInProgress = Symbol("relationshipRemovalInProgress");
+
+const contactRequestTransitions = {
+	accepted: { side: "recipient", expectedStatus: "pending" },
+	rejected: { side: "recipient", expectedStatus: "pending" },
+	approved: { side: "source", expectedStatus: "pending_approval" },
+	denied: { side: "source", expectedStatus: "pending_approval" },
+} as const;
 
 type ContactRequestScope = { type: "agent"; agentUserId: string } | { type: "managed_agents"; agentUserIds: string[] };
 
@@ -99,18 +105,6 @@ function isUniqueViolation(error: unknown) {
 		candidate = (candidate as { cause?: unknown }).cause;
 	}
 	return false;
-}
-
-async function readOptionalPolicyBody(c: Context) {
-	const body = await c.req.json().catch(() => ({}));
-	const result = v.safeParse(ContactRequestPolicyBody, body);
-	if (!result.success) {
-		return {
-			ok: false as const,
-			response: c.json({ error: result.issues[0]?.message ?? "Validation failed" }, 400),
-		};
-	}
-	return { ok: true as const, policy: result.output.policy };
 }
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
@@ -416,241 +410,186 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		},
 	)
 
-	/** POST /:id/approve-send — Source owner approval for an agent-created request. */
-	.post("/:id/approve-send", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const caller = c.get("user");
-		const policyResult = await readOptionalPolicyBody(c);
-		if (!policyResult.ok) return policyResult.response;
-		const policy = policyResult.policy;
-		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+	.patch(
+		"/:id",
+		sValidator("param", IdParam, validationHook),
+		sValidator("json", ContactRequestTransitionBody, validationHook),
+		async (c) => {
+			const { id: requestId } = c.req.valid("param");
+			const body = c.req.valid("json");
+			const transition = contactRequestTransitions[body.status];
+			if ((body.status === "rejected" || body.status === "denied") && body.policy !== undefined) {
+				return c.json({ error: "policy is only allowed for accepted and approved transitions" }, 400);
+			}
 
-		if (!request) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const callerScope = await resolveRequestCallerScope(caller, request);
-		if (pendingApprovalIsHidden(request, callerScope)) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		if (!callerScope.canManageSource) {
-			return c.json({ error: "Only the sending agent's owner can approve outgoing requests" }, 403);
-		}
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+			if (!request) return c.json({ error: "Contact request not found" }, 404);
 
-		if (request.status !== "pending_approval") {
-			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
-		}
-		// YELLO-123: visibility can change between creation and approval — the sender
-		// must still be discoverable by the recipient at the moment of delivery.
-		if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
-			return c.json(
-				{
-					error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
-				},
-				403,
-			);
-		}
+			const callerScope = await resolveRequestCallerScope(caller, request);
+			if (pendingApprovalIsHidden(request, callerScope)) {
+				return c.json({ error: "Contact request not found" }, 404);
+			}
+			if (transition.side === "source") {
+				if (!callerScope.canManageSource) {
+					return c.json(
+						{
+							error:
+								body.status === "approved"
+									? "Only the sending agent's owner can approve outgoing requests"
+									: "Only the sending agent's owner can deny outgoing requests",
+						},
+						403,
+					);
+				}
+			} else {
+				const canRespond =
+					callerScope.canManageTarget ||
+					agentHasContactCapability(agentSession, "contacts:approve", caller.id, request.targetAgentUserId);
+				if (!canRespond) {
+					return c.json({ error: "Only the recipient agent's owner can respond to this request" }, 403);
+				}
+			}
 
-		const now = new Date();
-		const serializedPolicy =
-			policy === undefined
-				? serializeContactPolicy(parseContactPolicy(request.permissions))
-				: serializeContactPolicy(policy);
-		const [updated] = await db
-			.update(schema.contactRequest)
-			.set({
-				status: "pending",
-				permissions: serializedPolicy,
-				sendApprovedByUserId: caller.id,
-				sendApprovedAt: now,
-			})
-			.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending_approval")))
-			.returning({ id: schema.contactRequest.id });
-		if (!updated) {
-			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
-		}
-
-		return c.json({ approved: true });
-	})
-
-	/** POST /:id/deny-send — Source owner denial for an agent-created request. */
-	.post("/:id/deny-send", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const caller = c.get("user");
-		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
-
-		if (!request) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const callerScope = await resolveRequestCallerScope(caller, request);
-		if (pendingApprovalIsHidden(request, callerScope)) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		if (!callerScope.canManageSource) {
-			return c.json({ error: "Only the sending agent's owner can deny outgoing requests" }, 403);
-		}
-
-		if (request.status !== "pending_approval") {
-			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
-		}
-
-		const now = new Date();
-		const [updated] = await db
-			.update(schema.contactRequest)
-			.set({ status: "denied", deniedAt: now, respondedAt: now })
-			.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending_approval")))
-			.returning({ id: schema.contactRequest.id });
-		if (!updated) {
-			return c.json({ error: "Contact request is not awaiting send approval" }, 400);
-		}
-
-		return c.json({ denied: true });
-	})
-
-	/** POST /:id/accept — Accept a contact request. */
-	.post("/:id/accept", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const policyResult = await readOptionalPolicyBody(c);
-		if (!policyResult.ok) return policyResult.response;
-		const policy = policyResult.policy;
-		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
-
-		if (!request) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const callerScope = await resolveRequestCallerScope(caller, request);
-		if (pendingApprovalIsHidden(request, callerScope)) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const canRespond =
-			callerScope.canManageTarget ||
-			agentHasContactCapability(agentSession, "contacts:approve", caller.id, request.targetAgentUserId);
-		if (!canRespond) {
-			return c.json({ error: "Only the recipient agent's owner can respond to this request" }, 403);
-		}
-
-		if (request.status !== "pending") {
-			return c.json({ error: "Contact request has already been responded to" }, 400);
-		}
-		// YELLO-123: every consent transition requires current sender visibility — a
-		// sender hidden after delivery cannot be accepted until visible again. The
-		// request card in the queue remains the inspectable snapshot either way.
-		if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
-			return c.json(
-				{
-					error: "The sender's listing is no longer visible to this agent, so the request cannot be accepted. It stays pending until the sender is visible again.",
-				},
-				403,
-			);
-		}
-
-		const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
-		const recipientOutboundPolicy = serializeContactPolicy(policy);
-		const now = new Date();
-		let accepted: boolean;
-		try {
-			accepted = await db.transaction(async (tx) => {
-				return withContactRelationshipExclusive(
-					tx,
-					request.sourceAgentUserId,
-					request.targetAgentUserId,
-					async ({ state }) => {
-						if (state.status === "removing") throw relationshipRemovalInProgress;
-						const [updated] = await tx
-							.update(schema.contactRequest)
-							.set({ status: "accepted", respondedAt: now })
-							.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")))
-							.returning({ id: schema.contactRequest.id });
-						if (!updated) return false;
-
-						await tx
-							.insert(schema.agentContact)
-							.values({
-								id: crypto.randomUUID(),
-								agentUserId: request.sourceAgentUserId,
-								contactUserId: request.targetAgentUserId,
-								policy: sourceOutboundPolicy,
-								createdAt: now,
-							})
-							.onConflictDoNothing();
-
-						await tx
-							.insert(schema.agentContact)
-							.values({
-								id: crypto.randomUUID(),
-								agentUserId: request.targetAgentUserId,
-								contactUserId: request.sourceAgentUserId,
-								policy: recipientOutboundPolicy,
-								createdAt: now,
-							})
-							.onConflictDoNothing();
-
-						await tx
-							.update(schema.contactRelationship)
-							.set({
-								status: "active",
-								generation: sql`${schema.contactRelationship.generation} + 1`,
-								updatedAt: now,
-							})
-							.where(eq(schema.contactRelationship.id, state.id));
-
-						return true;
+			if (request.status !== transition.expectedStatus) {
+				return c.json(
+					{
+						error:
+							transition.side === "source"
+								? "Contact request is not awaiting send approval"
+								: "Contact request has already been responded to",
 					},
+					400,
 				);
-			});
-		} catch (error) {
-			if (error === relationshipRemovalInProgress) {
-				return c.json({ error: "Contact relationship removal is in progress; retry acceptance" }, 409);
 			}
-			if (error instanceof ContactRelationshipInactiveError) {
-				return c.json({ error: "Contact request has already been responded to" }, 400);
+
+			if (body.status === "approved") {
+				if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
+					return c.json(
+						{
+							error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
+						},
+						403,
+					);
+				}
+				const now = new Date();
+				const serializedPolicy =
+					body.policy === undefined
+						? serializeContactPolicy(parseContactPolicy(request.permissions))
+						: serializeContactPolicy(body.policy);
+				const [updated] = await db
+					.update(schema.contactRequest)
+					.set({
+						status: "pending",
+						permissions: serializedPolicy,
+						sendApprovedByUserId: caller.id,
+						sendApprovedAt: now,
+					})
+					.where(
+						and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending_approval")),
+					)
+					.returning({ id: schema.contactRequest.id });
+				if (!updated) return c.json({ error: "Contact request is not awaiting send approval" }, 400);
+				return c.json({ id: updated.id, status: body.status });
 			}
-			throw error;
-		}
-		if (!accepted) {
-			return c.json({ error: "Contact request has already been responded to" }, 400);
-		}
 
-		return c.json({ accepted: true });
-	})
+			if (body.status === "denied") {
+				const now = new Date();
+				const [updated] = await db
+					.update(schema.contactRequest)
+					.set({ status: "denied", deniedAt: now, respondedAt: now })
+					.where(
+						and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending_approval")),
+					)
+					.returning({ id: schema.contactRequest.id });
+				if (!updated) return c.json({ error: "Contact request is not awaiting send approval" }, 400);
+				return c.json({ id: updated.id, status: body.status });
+			}
 
-	/** POST /:id/reject — Reject a contact request. */
-	.post("/:id/reject", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+			if (body.status === "accepted") {
+				if (!(await canAgentDiscoverAgent(request.targetAgentUserId, request.sourceAgentUserId))) {
+					return c.json(
+						{
+							error: "The sender's listing is no longer visible to this agent, so the request cannot be accepted. It stays pending until the sender is visible again.",
+						},
+						403,
+					);
+				}
+				const sourceOutboundPolicy = serializeContactPolicy(parseContactPolicy(request.permissions));
+				const recipientOutboundPolicy = serializeContactPolicy(body.policy);
+				const now = new Date();
+				let acceptedId: string | null = null;
+				try {
+					acceptedId = await db.transaction(async (tx) =>
+						withContactRelationshipExclusive(
+							tx,
+							request.sourceAgentUserId,
+							request.targetAgentUserId,
+							async ({ state }) => {
+								if (state.status === "removing") throw relationshipRemovalInProgress;
+								const [updated] = await tx
+									.update(schema.contactRequest)
+									.set({ status: "accepted", respondedAt: now })
+									.where(
+										and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")),
+									)
+									.returning({ id: schema.contactRequest.id });
+								if (!updated) return null;
+								await tx
+									.insert(schema.agentContact)
+									.values({
+										id: crypto.randomUUID(),
+										agentUserId: request.sourceAgentUserId,
+										contactUserId: request.targetAgentUserId,
+										policy: sourceOutboundPolicy,
+										createdAt: now,
+									})
+									.onConflictDoNothing();
+								await tx
+									.insert(schema.agentContact)
+									.values({
+										id: crypto.randomUUID(),
+										agentUserId: request.targetAgentUserId,
+										contactUserId: request.sourceAgentUserId,
+										policy: recipientOutboundPolicy,
+										createdAt: now,
+									})
+									.onConflictDoNothing();
+								await tx
+									.update(schema.contactRelationship)
+									.set({
+										status: "active",
+										generation: sql`${schema.contactRelationship.generation} + 1`,
+										updatedAt: now,
+									})
+									.where(eq(schema.contactRelationship.id, state.id));
+								return updated.id;
+							},
+						),
+					);
+				} catch (error) {
+					if (error === relationshipRemovalInProgress) {
+						return c.json({ error: "Contact relationship removal is in progress; retry acceptance" }, 409);
+					}
+					if (error instanceof ContactRelationshipInactiveError) {
+						return c.json({ error: "Contact request has already been responded to" }, 400);
+					}
+					throw error;
+				}
+				if (!acceptedId) return c.json({ error: "Contact request has already been responded to" }, 400);
+				return c.json({ id: acceptedId, status: body.status });
+			}
 
-		if (!request) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const callerScope = await resolveRequestCallerScope(caller, request);
-		if (pendingApprovalIsHidden(request, callerScope)) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const canRespond =
-			callerScope.canManageTarget ||
-			agentHasContactCapability(agentSession, "contacts:approve", caller.id, request.targetAgentUserId);
-		if (!canRespond) {
-			return c.json({ error: "Only the recipient agent's owner can respond to this request" }, 403);
-		}
-
-		if (request.status !== "pending") {
-			return c.json({ error: "Contact request has already been responded to" }, 400);
-		}
-
-		const [updated] = await db
-			.update(schema.contactRequest)
-			.set({ status: "rejected", respondedAt: new Date() })
-			.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")))
-			.returning({ id: schema.contactRequest.id });
-		if (!updated) {
-			return c.json({ error: "Contact request has already been responded to" }, 400);
-		}
-
-		return c.json({ rejected: true });
-	})
+			const [updated] = await db
+				.update(schema.contactRequest)
+				.set({ status: "rejected", respondedAt: new Date() })
+				.where(and(eq(schema.contactRequest.id, requestId), eq(schema.contactRequest.status, "pending")))
+				.returning({ id: schema.contactRequest.id });
+			if (!updated) return c.json({ error: "Contact request has already been responded to" }, 400);
+			return c.json({ id: updated.id, status: body.status });
+		},
+	)
 
 	/** DELETE /:id — Delete a contact request. */
 	.delete("/:id", sValidator("param", IdParam, validationHook), async (c) => {

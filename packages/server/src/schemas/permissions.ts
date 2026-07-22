@@ -53,3 +53,11 @@ export const CreatePermissionRequestBody = v.object({
 	value: v.optional(v.pipe(v.string(), v.maxLength(4000))),
 	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
 });
+
+export const PermissionRequestParams = v.object({
+	id: v.pipe(v.string(), v.nonEmpty("permission request id is required")),
+});
+
+export const PermissionRequestTransitionBody = v.object({
+	status: v.picklist(["approved", "denied"]),
+});

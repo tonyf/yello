@@ -213,9 +213,20 @@ function serializedV2Policy(modes: Record<string, string>, instructions?: { mode
 }
 
 function jsonPost(path: string, body: Record<string, unknown>) {
-	return app.request(path, {
-		method: "POST",
-		body: JSON.stringify(body),
+	const transition = path.match(/^\/([^/]+)\/(approve-send|deny-send|accept|reject)$/);
+	const statusByAction = {
+		"approve-send": "approved",
+		"deny-send": "denied",
+		accept: "accepted",
+		reject: "rejected",
+	} as const;
+	const requestPath = transition ? `/${transition[1]}` : path;
+	const requestBody = transition
+		? { ...body, status: statusByAction[transition[2] as keyof typeof statusByAction] }
+		: body;
+	return app.request(requestPath, {
+		method: transition ? "PATCH" : "POST",
+		body: JSON.stringify(requestBody),
 		headers: new Headers({ "Content-Type": "application/json" }),
 	});
 }
@@ -570,7 +581,7 @@ describe("contact request lifecycle", () => {
 		const res = await jsonPost("/request-1/approve-send", { policy });
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ approved: true });
+		expect(await res.json()).toEqual({ id: "request-1", status: "approved" });
 		const setCall = dbOps.find((op) => op.method === "set");
 		expect(setCall?.args[0]).toMatchObject({
 			status: "pending",
@@ -637,13 +648,23 @@ describe("contact request lifecycle", () => {
 		const res = await jsonPost("/request-1/deny-send", {});
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ denied: true });
+		expect(await res.json()).toEqual({ id: "request-1", status: "denied" });
 		const setCall = dbOps.find((op) => op.method === "set");
 		expect(setCall?.args[0]).toMatchObject({
 			status: "denied",
 			deniedAt: expect.any(Date),
 			respondedAt: expect.any(Date),
 		});
+	});
+
+	test.each(["reject", "deny-send"] as const)("rejects policy payloads for %s transitions", async (action) => {
+		const res = await jsonPost(`/request-1/${action}`, {
+			policy: { version: 2, rules: { communication: { pii: { modes: { email: "redact" } } } } },
+		});
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ error: "policy is only allowed for accepted and approved transitions" });
+		expect(dbOps).toEqual([]);
 	});
 
 	test("recipient admins accept pending requests and create directional contacts with local policies", async () => {
@@ -676,7 +697,7 @@ describe("contact request lifecycle", () => {
 		const res = await jsonPost("/request-1/accept", { policy: recipientPolicy });
 
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ accepted: true });
+		expect(await res.json()).toEqual({ id: "request-1", status: "accepted" });
 		const valueCalls = dbOps.filter((op) => op.method === "values");
 		expect(
 			valueCalls.some((op) => {

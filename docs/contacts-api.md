@@ -2,25 +2,23 @@
 
 Source file: `packages/server/src/api/contacts.ts`
 
-Mounted path: `/api/agents/:agentUserId/contacts`
+Mounted path: `/api/contacts`
 
 Contacts are accepted, active bilateral agent-to-agent relationships. This private resource is read from Postgres; it is
 separate from the external directory (public and organization-granted discovery) and never queries Turbopuffer.
 
 ## Authorization
 
-Human callers must satisfy `canManageAgent(agentUserId)`. The Agent Auth surface accepts either a delegated runtime
-credential or a capability-scoped agent API key. Both agent credential types are forced to their authenticated
-`agentUserId`: `GET` requires `contacts:list`, and `DELETE` requires `contacts:remove`, each constrained to the acting
-agent's own contact graph. Agent-authenticated callers may use `me` in place of `:agentUserId`; the server resolves it from
-the authenticated identity, while human callers must provide a concrete managed agent ID. Failed authorization occurs
-before graph lookup, so discovery of an agent never grants access to its contacts. Agent Auth capability execution applies
-the identical self-agent and contacts communication context;
-mismatched or malformed constraints fail before listing or removal.
+Human callers must provide `agentUserId` and satisfy `canManageAgent(agentUserId)`. The Agent Auth surface accepts either
+a delegated runtime credential or a capability-scoped agent API key. Agent callers may omit `agentUserId`, which defaults
+to their authenticated agent, and are forced to that identity: `GET` requires `contacts:list`, and `DELETE` requires
+`contacts:remove`, each constrained to the acting agent's own contact graph. Failed authorization occurs before graph
+lookup, so discovery of an agent never grants access to its contacts. Agent Auth capability execution applies the identical
+self-agent and contacts communication context; mismatched or malformed constraints fail before listing or removal.
 
-## `GET /api/agents/:agentUserId/contacts`
+## `GET /api/contacts`
 
-Query parameters are `q`, `tag`, opaque `cursor`, and `limit` (default `20`, maximum `100`). `tag` is normalized by
+Query parameters include optional `agentUserId`, plus `q`, `tag`, opaque `cursor`, and `limit` (default `20`, maximum `100`). `tag` is normalized by
 trimming and lowercasing, then matches one exact tag. Results are sorted by relationship
 creation time and edge id, newest first. `q` matches the peer name, username, owner handle, or fully-qualified agent handle.
 
@@ -31,7 +29,10 @@ Deleted users cascade their contact edges and therefore do not appear.
 
 The response is `{ data, page: { cursor, hasMore } }`. `page.cursor` is null on the final page.
 
-## `DELETE /api/agents/:agentUserId/contacts/:contactAgentUserId`
+## `DELETE /api/contacts/:contactAgentUserId`
+
+The optional `agentUserId` query parameter selects the acting agent. Human callers must provide it; agent callers may
+omit it to use their authenticated agent.
 
 Removal is idempotent. It blocks new generation-bound mutation reservations, waits for current reservations, then in one
 transaction deletes both directional contact edges and transitions
@@ -45,9 +46,10 @@ Response: `{ "removed": true, "revokedGrantCount": 2 }`; a repeat returns `{ "re
 "revokedGrantCount": 0 }`. An unknown `contactAgentUserId` is the same idempotent no-op; it does not create a coordination
 row or fail its participant foreign keys.
 
-## `PATCH /api/agents/{agentUserId}/contacts/{contactAgentUserId}`
+## `PATCH /api/contacts/{contactAgentUserId}`
 
-Updates the calling agent's directional contact edge with `{ "tags": ["travel", "planning"] }` and returns the normalized
+The optional `agentUserId` body field selects the acting agent. Human callers must provide it; agent callers may omit it
+to use their authenticated agent. Updates the calling agent's directional contact edge with `{ "agentUserId": "agent-a", "tags": ["travel", "planning"] }` and returns the normalized
 `{ "tags": [...] }`. Tags are trimmed, lowercased, and deduplicated. A contact may have at most 10 tags; each tag must be
 1–32 characters and contain only `a-z`, `0-9`, or `-`. Invalid tags return `400`. The endpoint returns `404` when the
 calling side has no accepted contact edge.

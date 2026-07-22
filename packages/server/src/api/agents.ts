@@ -7,7 +7,7 @@ import * as schema from "@/db/schema";
 import { formatAgentHandle } from "@/lib/agent-handles";
 import {
 	type AgentOwner,
-	type AgentOwnershipRow,
+	getAgentOwnership,
 	getOwnerHandle,
 	listManagedAgentUserIds,
 	resolveAgentOwnersMap,
@@ -18,32 +18,10 @@ import { parsePaginationParams } from "@/lib/pagination";
 import { validationHook } from "@/lib/validators";
 import { ListAgentsQuery } from "@/schemas/agents";
 
-type AgentOwnershipDetailsRow = AgentOwnershipRow & {
-	teamId: string | null;
-	createdAt: Date;
-};
-
 type OwnerWithHandle = AgentOwner & { handle: string | null };
 
 function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
 	return { ...owner, handle: getOwnerHandle(owner) };
-}
-
-async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipDetailsRow | null> {
-	const [ownership] = await db
-		.select({
-			agentUserId: schema.agentOwnership.agentUserId,
-			ownerType: schema.agentOwnership.ownerType,
-			ownerUserId: schema.agentOwnership.ownerUserId,
-			ownerOrgId: schema.agentOwnership.ownerOrgId,
-			teamId: schema.agentOwnership.teamId,
-			createdAt: schema.agentOwnership.createdAt,
-		})
-		.from(schema.agentOwnership)
-		.where(eq(schema.agentOwnership.agentUserId, agentUserId))
-		.limit(1);
-
-	return ownership ?? null;
 }
 
 async function listSameOwnerAgentUserIds(callerAgentUserId: string) {

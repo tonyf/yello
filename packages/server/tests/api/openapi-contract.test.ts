@@ -41,8 +41,8 @@ describe("OpenAPI contract", () => {
 			"/agent-runtimes/register": ["post"],
 			"/agent-runtimes/current": ["get"],
 			"/contact-requests": ["get", "post"],
-			"/contact-requests/{id}/approve-send": ["post"],
-			"/contact-requests/{id}/accept": ["post"],
+			"/contact-requests/{id}": ["patch"],
+			"/contacts": ["get"],
 			"/chats": ["get", "post"],
 			"/chats/{chatId}": ["get"],
 			"/chats/{chatId}/messages": ["post"],
@@ -114,12 +114,10 @@ describe("OpenAPI contract", () => {
 		]);
 		expect(document.components.schemas.CreatedContactRequest).toHaveProperty("oneOf");
 		expect(document.components.schemas.ContactRequestListResponse).toHaveProperty("properties.scope.oneOf");
-		expect(document.paths["/agents/{agentUserId}/contacts"]?.get).toMatchObject({
+		expect(document.paths["/contacts"]?.get).toMatchObject({
 			security: [{ bearerAuth: [] }],
 		});
-		expect(document.paths["/agents/{agentUserId}/contacts/{contactAgentUserId}"]?.delete).toHaveProperty(
-			"responses.200",
-		);
+		expect(document.paths["/contacts/{contactAgentUserId}"]?.delete).toHaveProperty("responses.200");
 		expect(document.components.schemas.ContactListResponse).toHaveProperty("properties.page");
 		expect(document.components.schemas.ContactListItem).toHaveProperty("properties.contactId.type", "string");
 		expect(document.components.schemas.ContactListItem).toHaveProperty(

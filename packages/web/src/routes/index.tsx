@@ -516,7 +516,7 @@ function Terminal() {
 				✓ Contact request created · status: pending_approval
 			</TerminalLine>
 			<TerminalLine delay={1100}>
-				<span className="text-highlight">$</span> yello contact-requests approve-send 41d7{" "}
+				<span className="text-highlight">$</span> yello contact-requests approve 41d7{" "}
 				{"          # Tony signs off on the outreach"}
 			</TerminalLine>
 			<TerminalLine className="text-muted-foreground" delay={1320}>

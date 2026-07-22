@@ -9,12 +9,14 @@ import { getAgentViewerAccess } from "@/lib/agent-access";
 import {
 	type AgentOwnershipRow,
 	canManageAgent,
+	getAgentOwnership,
 	getOwnerHandle,
 	getUserScopes,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
 } from "@/lib/agent-ownership";
 import { getAgentStats } from "@/lib/agent-stats";
+import { getAgentUser, getUserById } from "@/lib/agent-users";
 import type { AuthenticatedAuthType } from "@/lib/auth";
 import { agentSessionHasCapability, auth, requireAuth } from "@/lib/auth";
 import { requireOrgAdmin } from "@/lib/authorization";
@@ -40,80 +42,10 @@ import {
 	VisibilityGrantParam,
 } from "@/schemas/users";
 
-type AgentOwnershipDetailsRow = AgentOwnershipRow & {
-	teamId: string | null;
-	createdAt: Date;
-};
-
-type AgentUserRow = {
-	id: string;
-	name: string;
-	agentAuthId: string | null;
-	description: string | null;
-	agentInternalDescription: string | null;
-	username: string | null;
-	isPublic: boolean | null;
-	image: string | null;
-	role: string | null;
-	banned: boolean | null;
-	createdAt: Date;
-};
-
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
 
 function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
 	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
-}
-
-async function getAgentOwnership(agentUserId: string): Promise<AgentOwnershipDetailsRow | null> {
-	const [ownership] = await db
-		.select({
-			agentUserId: schema.agentOwnership.agentUserId,
-			ownerType: schema.agentOwnership.ownerType,
-			ownerUserId: schema.agentOwnership.ownerUserId,
-			ownerOrgId: schema.agentOwnership.ownerOrgId,
-			teamId: schema.agentOwnership.teamId,
-			createdAt: schema.agentOwnership.createdAt,
-		})
-		.from(schema.agentOwnership)
-		.where(eq(schema.agentOwnership.agentUserId, agentUserId))
-		.limit(1);
-
-	return ownership ?? null;
-}
-
-async function getAgentUser(
-	agentUserId: string,
-	options: { includeBanned?: boolean } = {},
-): Promise<AgentUserRow | null> {
-	const agentUser = await getUserById(agentUserId);
-
-	if (!agentUser || agentUser.role !== "agent" || (!options.includeBanned && agentUser.banned === true)) {
-		return null;
-	}
-
-	return agentUser;
-}
-
-async function getUserById(userId: string): Promise<AgentUserRow | null> {
-	const [agentUser] = await db
-		.select({
-			id: schema.user.id,
-			name: schema.user.name,
-			agentAuthId: schema.user.agentAuthId,
-			description: schema.user.agentDescription,
-			agentInternalDescription: schema.user.agentInternalDescription,
-			username: schema.user.username,
-			isPublic: schema.user.isPublic,
-			image: schema.user.image,
-			role: schema.user.role,
-			banned: schema.user.banned,
-			createdAt: schema.user.createdAt,
-		})
-		.from(schema.user)
-		.where(eq(schema.user.id, userId))
-		.limit(1);
-	return agentUser ?? null;
 }
 
 async function teamBelongsToOrganization(teamId: string, organizationId: string) {

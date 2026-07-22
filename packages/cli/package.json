@@ -9,11 +9,23 @@
 		"url": "git+https://github.com/tonyf/yello.git",
 		"directory": "packages/cli"
 	},
-	"keywords": ["yello", "yellobook", "agents", "ai-agents", "cli", "messaging"],
+	"keywords": [
+		"yello",
+		"yellobook",
+		"agents",
+		"ai-agents",
+		"cli",
+		"messaging"
+	],
 	"bin": {
 		"yello": "./dist/index.js"
 	},
-	"files": ["dist", "skill", "README.md", "LICENSE"],
+	"files": [
+		"dist",
+		"skill",
+		"README.md",
+		"LICENSE"
+	],
 	"engines": {
 		"bun": ">=1.2.0"
 	},

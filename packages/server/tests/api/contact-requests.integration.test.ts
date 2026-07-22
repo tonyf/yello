@@ -36,10 +36,24 @@ const appPromise = import("@/api/contact-requests").then((m) => m.default);
 
 async function post(path: string, body?: unknown) {
 	const app = await appPromise;
-	return app.request(path, {
-		method: "POST",
+	const transition = path.match(/^\/([^/]+)\/(approve-send|deny-send|accept|reject)$/);
+	const statusByAction = {
+		"approve-send": "approved",
+		"deny-send": "denied",
+		accept: "accepted",
+		reject: "rejected",
+	} as const;
+	const requestPath = transition ? `/${transition[1]}` : path;
+	const requestBody = transition
+		? {
+				...(body && typeof body === "object" ? body : {}),
+				status: statusByAction[transition[2] as keyof typeof statusByAction],
+			}
+		: body;
+	return app.request(requestPath, {
+		method: transition ? "PATCH" : "POST",
 		headers: { "content-type": "application/json" },
-		...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		...(requestBody === undefined ? {} : { body: JSON.stringify(requestBody) }),
 	});
 }
 
@@ -193,7 +207,7 @@ describe("contact requests (integration)", () => {
 		currentUser = humanB.user;
 		const res = await post(`/${request.id}/accept`);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ accepted: true });
+		expect(await res.json()).toEqual({ id: request.id, status: "accepted" });
 
 		const [stored] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id));
 		expect(stored?.status).toBe("accepted");
@@ -352,7 +366,7 @@ describe("contact requests (integration)", () => {
 		currentUser = humanA.user;
 		const res = await post(`/${request.id}/approve-send`);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ approved: true });
+		expect(await res.json()).toEqual({ id: request.id, status: "approved" });
 
 		const [stored] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, request.id));
 		expect(stored?.status).toBe("pending");

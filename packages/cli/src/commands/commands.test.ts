@@ -68,8 +68,8 @@ describe("command registry", () => {
 		expect(contactRequestsCommand.name).toBe("contact-requests");
 		expect(subcommandNames(contactRequestsCommand)).toEqual([
 			"accept",
-			"approve-send",
-			"deny-send",
+			"approve",
+			"deny",
 			"list",
 			"reject",
 			"request",
@@ -138,8 +138,8 @@ describe("command registry", () => {
 			subcommand(contactsCommand, "list"),
 			subcommand(contactsCommand, "remove"),
 			subcommand(contactRequestsCommand, "accept"),
-			subcommand(contactRequestsCommand, "approve-send"),
-			subcommand(contactRequestsCommand, "deny-send"),
+			subcommand(contactRequestsCommand, "approve"),
+			subcommand(contactRequestsCommand, "deny"),
 			subcommand(contactRequestsCommand, "list"),
 			subcommand(contactRequestsCommand, "reject"),
 			subcommand(contactRequestsCommand, "request"),

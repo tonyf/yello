@@ -178,6 +178,7 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 });
 
 vi.mock("@/lib/agent-ownership", () => ({
+	getAgentOwnership: async () => nextDbResult()[0] ?? null,
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
 		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },

@@ -44,13 +44,18 @@ Return the active runtime link for authenticated runtime credentials.
 }
 ```
 
-### `GET /pending`
+### `GET /`
 
-Show a pending Better Auth runtime request, the agents the current human can manage, and scopes where the human can create a new agent. A user with no existing agents can still approve their first runtime by creating a personal or managed-organization agent.
+List runtime information. With `status=pending`, show a pending Better Auth runtime request, the agents the current human
+can manage, and scopes where the human can create a new agent. A user with no existing agents can still approve their first
+runtime by creating a personal or managed-organization agent. With `agentUserId` and no status, list runtime links for
+that agent user.
 
-Query: `authAgentId`.
+Query: optional `status=pending` and optional `agentUserId`. Human pending requests may also pass `agentUserId` to scope
+the manageable-agent information. Agent-link reads require the same `canManageAgent`/`profile:read` authorization as the
+former agent-scoped route.
 
-Response includes `runtime`, `capabilities`, `requestedCapabilities`, and:
+Responses always use `{ "data": [...] }`. Pending items include `runtime`, `capabilities`, `requestedCapabilities`, and:
 
 ```json
 {
@@ -110,10 +115,6 @@ The server normalizes and hashes `userCode` using the Agent Auth device-code gra
 requires it to match the exact pending approval before forwarding the denial. A wrong
 code leaves the request pending. Dependency responses containing an `error` field are
 returned as failed HTTP responses even if the dependency used a 2xx status.
-
-### `GET /by-agent/:agentUserId`
-
-List runtime links for an agent user. The agent itself can read its own links; humans need `canManageAgent`; runtime callers also need `profile:read`.
 
 ### `DELETE /:runtimeLinkId`
 

@@ -315,10 +315,11 @@ export type RemoveContactResult = {
 };
 
 export type ContactRequestPolicyUpdate = { policy?: ContactPolicyInput };
-export type AcceptContactRequestResult = { accepted: true };
-export type RejectContactRequestResult = { rejected: true };
-export type ApproveContactRequestSendResult = { approved: true };
-export type DenyContactRequestSendResult = { denied: true };
+export type ContactRequestTransitionResult = { id: string; status: "accepted" | "rejected" | "approved" | "denied" };
+export type AcceptContactRequestResult = ContactRequestTransitionResult;
+export type RejectContactRequestResult = ContactRequestTransitionResult;
+export type ApproveContactRequestSendResult = ContactRequestTransitionResult;
+export type DenyContactRequestSendResult = ContactRequestTransitionResult;
 export type WithdrawContactRequestResult = { deleted: true };
 
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */

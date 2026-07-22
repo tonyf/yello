@@ -76,10 +76,6 @@ Body:
 
 Response includes one-time `signingSecret`.
 
-### `PATCH /:endpointId`
-
-Update `url` and/or `deliveryMode` for an active endpoint. Does not rotate the signing secret.
-
 ### `POST /:endpointId/rotate-secret`
 
 Rotate an active endpoint signing secret and return the new one-time secret.
@@ -87,10 +83,6 @@ Rotate an active endpoint signing secret and return the new one-time secret.
 ### `GET /:endpointId/delivery-attempts`
 
 List the 50 most recent attempts for a manageable endpoint. Response omits raw payloads and signing secrets.
-
-### `POST /:endpointId/delivery-attempts/:attemptId/retry`
-
-Requeue a `dead_letter` attempt for an active endpoint.
 
 Delivery attempts are leased atomically by workers. Active leases cannot be manually retried, and completion is accepted
 only from the worker that owns the current lease. Expired leases are recoverable; the stable `Yello-Delivery-Id` remains

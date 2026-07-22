@@ -84,7 +84,3 @@ export const ActivityQuery = v.object({
 	limit: v.optional(v.string()),
 	before: v.optional(v.string()),
 });
-
-export const UserIdParam = v.object({
-	id: v.pipe(v.string(), v.nonEmpty("id is required")),
-});

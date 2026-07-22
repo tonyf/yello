@@ -529,41 +529,6 @@ describe("authorization boundary matrix", () => {
 		}
 	});
 
-	it("contact request withdrawal", async () => {
-		const { db, orgA, orgB } = world;
-		for (const kind of agentCredentialKinds) {
-			const source = await makeAgent(db, orgA.id);
-			const target = await makeAgent(db, orgB.id);
-			const request = await makeContactRequest(db, {
-				sourceAgentUserId: source.user.id,
-				targetAgentUserId: target.user.id,
-			});
-			const withdraw = (caller: Caller) => call("@/api/contact-requests", "DELETE", `/${request.id}`, caller);
-
-			expect(
-				await withdraw({
-					user: source.user,
-					agentSession: credentialSession(kind, [{ capability: "contacts:list" }]),
-				}),
-				`${kind} withdrawal without contacts:request`,
-			).toBe(403);
-			expect(
-				await withdraw({
-					user: target.user,
-					agentSession: credentialSession(kind, [{ capability: "contacts:request" }]),
-				}),
-				`${kind} withdrawal for another agent`,
-			).toBe(403);
-			expect(
-				await withdraw({
-					user: source.user,
-					agentSession: credentialSession(kind, [{ capability: "contacts:request" }]),
-				}),
-				`${kind} withdrawal as self`,
-			).toBe(200);
-		}
-	});
-
 	it("hides pending source approval from every recipient-side request endpoint", async () => {
 		const { db, orgA, orgB } = world;
 		const sourceOwner = await makeHuman(db, orgA.id, "owner");

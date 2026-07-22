@@ -662,24 +662,6 @@ describe("discovery and contact client contract", () => {
 		expect(calls).toEqual(["/api/agents/me/contacts/agent-2"]);
 	});
 
-	test("preserves deleteContactRequest as a compatibility alias for withdrawal", async () => {
-		const calls: Array<{ path: string; options: SharedApiRequestOptions }> = [];
-		const client = createSharedApiClient({
-			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
-				calls.push({ path, options });
-				return { deleted: true } as T;
-			},
-		});
-
-		await expect(client.deleteContactRequest("request/1")).resolves.toEqual({ deleted: true });
-		expect(calls).toEqual([
-			{
-				path: "/api/contact-requests/request%2F1",
-				options: { method: "DELETE", capability: "contacts:request" },
-			},
-		]);
-	});
-
 	for (const [option, value] of [
 		["excludeUserIds", ["agent-2"]],
 		["page", 2],
@@ -1038,41 +1020,10 @@ describe("agent runtime auth", () => {
 		expect(payload.sub).toBe("agent-1");
 		expect(payload.aud).toBe("http://server.test");
 		expect(payload.capabilities).toEqual(["profile:read"]);
-
-		await client.updateChatPresence("chat-1", { clientId: "client-1", kind: "agent", state: "active" });
-		const presenceRequest = capturedRequest(captured, 1);
-		const presenceHeader = authHeader(presenceRequest);
-		if (!presenceHeader) throw new Error("Expected presence Authorization header");
-		const presencePayloadPart = presenceHeader.slice("Bearer ".length).split(".")[1];
-		if (!presencePayloadPart) throw new Error("Expected a signed presence JWT");
-		const presencePayload = JSON.parse(Buffer.from(presencePayloadPart, "base64url").toString());
-
-		expect(presencePayload.capabilities).toEqual(["presence:write", "presence:read"]);
-		expect("capability" in presenceRequest.init).toBe(false);
-		expect("capabilities" in presenceRequest.init).toBe(false);
 	});
 });
 
 describe("presence API methods", () => {
-	test("updates and clears chat presence through the current endpoints", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "env-key";
-		const captured = stubFetch((_url, init) =>
-			init.method === "DELETE"
-				? jsonResponse({ chatId: "chat-1", clientId: "client-1", cleared: true })
-				: jsonResponse({ chatId: "chat-1", participants: [] }),
-		);
-
-		const client = createApiClient("http://server.test");
-		await client.updateChatPresence("chat-1", { clientId: "client-1", kind: "agent", state: "active" });
-		await client.clearChatPresence("chat-1", "client-1");
-
-		expect(captured[0]?.url).toBe("http://server.test/api/chats/chat-1/presence");
-		expect(captured[0]?.init.method).toBe("POST");
-		expect(captured[1]?.url).toBe("http://server.test/api/chats/chat-1/presence/client-1");
-		expect(captured[1]?.init.method).toBe("DELETE");
-	});
-
 	test("creates and queries presence with normal auth", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";

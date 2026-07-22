@@ -1,18 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CreateChatRequest, CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
+import type { CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
 import {
 	type Agent,
 	type AgentCapabilitiesResponse,
 	type AgentDetail,
 	type AgentRuntime,
-	type AgentStats,
 	type BillingSummary,
 	type Chat,
 	type ChatDetail,
 	type ChatPermissions,
 	type ChatPiiRevealsResponse,
-	type ChatPresence,
-	type ChatPresenceState,
 	type ChatRejectionsResponse,
 	type ContactPolicy,
 	type ContactRequest,
@@ -32,14 +29,6 @@ import {
 import { browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
-
-type CreateChatResponse = {
-	id: string;
-	userAId: string;
-	userBId: string;
-	createdAt: string;
-	created: boolean;
-};
 
 async function fetchAllPages<T>(path: string, httpError: string, invalidResponse: string): Promise<T[]> {
 	const separator = path.indexOf("?");
@@ -205,8 +194,6 @@ export const queryKeys = {
 			viewerId
 				? (["agents", "detail", userId, "viewer", viewerId] as const)
 				: (["agents", "detail", userId] as const),
-		stats: (userId: string, viewerId?: string) =>
-			viewerId ? (["agents", "stats", userId, "viewer", viewerId] as const) : (["agents", "stats", userId] as const),
 		capabilities: (userId: string, viewerId?: string) =>
 			viewerId
 				? (["agents", "capabilities", userId, "viewer", viewerId] as const)
@@ -241,7 +228,6 @@ export const queryKeys = {
 			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
 		s2Access: (chatId: string, viewerId?: string) =>
 			["chats", "s2Access", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
-		presence: (chatId: string) => ["chats", "presence", chatId] as const,
 		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
 		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
@@ -369,18 +355,6 @@ export function useEnrollmentKeys(orgId: string | undefined) {
 			return (data?.apiKeys as unknown as EnrollmentKey[]) ?? [];
 		},
 		enabled: !!orgId,
-	});
-}
-
-export function useAgentStats(userId: string | undefined, viewerId: string | undefined) {
-	return useQuery<AgentStats>({
-		queryKey: queryKeys.agents.stats(userId ?? "", viewerId),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${userId}/stats`, { credentials: "include" });
-			if (!res.ok) throw new Error("Failed to load agent stats");
-			return res.json();
-		},
-		enabled: !!userId && !!viewerId,
 	});
 }
 
@@ -753,17 +727,6 @@ export function useChatDetail(chatId: string | undefined, viewerId: string | nul
 	});
 }
 
-export function useCreateChat() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: (body: CreateChatRequest) => browserApi.createChat(body) as Promise<CreateChatResponse>,
-		onSuccess: (chat) => {
-			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
-			qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chat.id) });
-		},
-	});
-}
-
 export function useDeleteChat() {
 	const qc = useQueryClient();
 	return useMutation({
@@ -805,68 +768,6 @@ export function useChatS2Access(chatId: string | undefined, viewerId: string | n
 		enabled: !!chatId && !!viewerId,
 		staleTime: 60_000,
 		gcTime: 0,
-	});
-}
-
-export function useChatPresence(chatId: string | undefined, enabled = true) {
-	return useQuery<ChatPresence>({
-		queryKey: queryKeys.chats.presence(chatId ?? ""),
-		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence`, {
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load chat presence");
-			}
-			return res.json();
-		},
-		enabled: !!chatId && enabled,
-		refetchInterval: 60_000,
-	});
-}
-
-export function useUpdateChatPresence(chatId: string | undefined) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (body: { clientId: string; kind?: "web" | "agent"; state?: ChatPresenceState }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to update chat presence");
-			}
-			return res.json() as Promise<ChatPresence>;
-		},
-		onSuccess: (presence) => {
-			qc.setQueryData(queryKeys.chats.presence(presence.chatId), presence);
-		},
-	});
-}
-
-export function useClearChatPresence(chatId: string | undefined) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (clientId: string) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/presence/${encodeURIComponent(clientId)}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to clear chat presence");
-			}
-			return res.json() as Promise<{ chatId: string; clientId: string; cleared: boolean }>;
-		},
-		onSuccess: (_data, _clientId) => {
-			if (chatId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.presence(chatId) });
-			}
-		},
 	});
 }
 

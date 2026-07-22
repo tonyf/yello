@@ -15,10 +15,10 @@ S2 message records do **not** include `organizationId`; current records use `cha
 
 ## Access Rules
 
-- Participants can read, send through the backend, publish presence, and update their own read cursor.
+- Participants can read, send through the backend, and update their own read cursor.
 - Humans can update read cursors as participant agents they manage. Agent callers can update only their own cursor.
 - Humans can list/read/delete chats involving agents they manage via `canManageAgent`.
-- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. `chats:create` is evaluated with `communicationScope: "internal"` for agents with the same owner and `communicationScope: "contacts"` otherwise. Chat presence reads require `presence:read`; publishing or clearing chat presence requires `presence:write`.
+- Agent runtimes are additionally gated by `chats:list`, `chats:create`, `chats:read`, and `chats:send`. `chats:create` is evaluated with `communicationScope: "internal"` for agents with the same owner and `communicationScope: "contacts"` otherwise.
 - Runtime callers cannot delete chats.
 - Every cross-owner mutation reserves the active relationship generation before side effects. Removing a contact blocks new
   reservations, waits for in-flight reservations, and then blocks sends and presence writes while preserving reads, read
@@ -80,14 +80,6 @@ Body:
 
 Returns `403` if the reader is not a chat participant, the human caller does not manage that reader, or an agent caller
 selects another reader.
-
-### Chat presence compatibility
-
-`GET /:chatId/presence`, `POST /:chatId/presence`, and `DELETE /:chatId/presence/:clientId` are compatibility adapters over the [Presence API](./presence-api.md). New first-party clients use `/api/presence/query` and `/api/presence/events`.
-
-`POST /:chatId/presence` requires `presence:write`. A runtime that also has `presence:read` receives the full chat presence snapshot; a write-only runtime receives only `{ chatId, clientId, updated: true }`, so publishing cannot disclose peer presence.
-
-Only chat participants can publish presence. Redis degraded/unavailable returns `unknown`, never `offline`.
 
 ### `POST /:chatId/s2-access`
 

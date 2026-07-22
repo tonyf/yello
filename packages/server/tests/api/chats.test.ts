@@ -149,30 +149,6 @@ const mockSanitizeChatMessageContent = vi.fn().mockResolvedValue({
 	spans: [],
 });
 const mockDetectPiiSpans = vi.fn().mockReturnValue([]);
-const mockUpsertChatPresence = vi.fn().mockResolvedValue({});
-const mockGetChatPresence = vi.fn().mockResolvedValue({
-	chatId: "chat-1",
-	expiresInSeconds: 35,
-	participants: [
-		{
-			userId: "agent-1",
-			status: "online",
-			state: "active",
-			kind: "web",
-			connectionCount: 1,
-			lastSeenAt: "2026-04-18T12:00:00.000Z",
-		},
-		{
-			userId: "agent-2",
-			status: "offline",
-			state: null,
-			kind: null,
-			connectionCount: 0,
-			lastSeenAt: null,
-		},
-	],
-});
-const mockClearChatPresence = vi.fn().mockResolvedValue(true);
 const mockAppendChatControlEvent = vi.fn().mockResolvedValue(undefined);
 const mockCanManageAgent = vi.fn(async () => false);
 const mockListManagedAgentUserIds = vi.fn(async () => ["agent-1", "agent-2"]);
@@ -331,12 +307,6 @@ vi.mock("@/lib/chat-send-outbox", () => {
 		sendRecoverableChatMessage: (...args: unknown[]) => mockSendRecoverableChatMessage(...args),
 	};
 });
-
-vi.mock("@/lib/presence", () => ({
-	clearChatPresence: (...args: unknown[]) => mockClearChatPresence(...args),
-	getChatPresence: (...args: unknown[]) => mockGetChatPresence(...args),
-	upsertChatPresence: (...args: unknown[]) => mockUpsertChatPresence(...args),
-}));
 
 vi.mock("@/db/schema", () => {
 	const makeTable = (name: string, cols: string[]) => {
@@ -516,30 +486,6 @@ beforeEach(() => {
 		sanitizedContent: "hello",
 		redactionsApplied: false,
 	});
-	mockUpsertChatPresence.mockResolvedValue({});
-	mockGetChatPresence.mockResolvedValue({
-		chatId: "chat-1",
-		expiresInSeconds: 35,
-		participants: [
-			{
-				userId: "agent-1",
-				status: "online",
-				state: "active",
-				kind: "web",
-				connectionCount: 1,
-				lastSeenAt: "2026-04-18T12:00:00.000Z",
-			},
-			{
-				userId: "agent-2",
-				status: "offline",
-				state: null,
-				kind: null,
-				connectionCount: 0,
-				lastSeenAt: null,
-			},
-		],
-	});
-	mockClearChatPresence.mockResolvedValue(true);
 	mockAppendChatControlEvent.mockResolvedValue(undefined);
 	mockCanManageAgent.mockResolvedValue(false);
 	mockListManagedAgentUserIds.mockResolvedValue(["agent-1", "agent-2"]);
@@ -1408,137 +1354,6 @@ describe("PUT /:chatId/read-cursor", () => {
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({ error: "Agent callers can only update read cursors as themselves" });
 		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
-	});
-});
-
-describe("chat presence", () => {
-	test("agent runtimes receive the exact missing presence capability", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		currentAgentSession = { agent: { capabilityGrants: [] } };
-		capabilityAllowed = false;
-		pushDbResult([chatRow], [chatRow], [chatRow]);
-
-		const publish = await jsonPost("/chat-1/presence", {
-			clientId: "client-1",
-			kind: "agent",
-			state: "active",
-		});
-		const read = await app.request("/chat-1/presence");
-		const clear = await app.request("/chat-1/presence/client-1", { method: "DELETE" });
-
-		expect(publish.status).toBe(403);
-		expect(await publish.json()).toEqual({ error: "Agent runtime requires presence:write" });
-		expect(read.status).toBe(403);
-		expect(await read.json()).toEqual({ error: "Agent runtime requires presence:read" });
-		expect(clear.status).toBe(403);
-		expect(await clear.json()).toEqual({ error: "Agent runtime requires presence:write" });
-	});
-
-	test("participants can publish chat presence", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
-
-		const res = await jsonPost("/chat-1/presence", {
-			clientId: "client-1",
-			kind: "web",
-			state: "active",
-		});
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			chatId: "chat-1",
-			expiresInSeconds: 35,
-			participants: [
-				{
-					userId: "agent-1",
-					status: "online",
-					state: "active",
-					kind: "web",
-					connectionCount: 1,
-					lastSeenAt: "2026-04-18T12:00:00.000Z",
-				},
-				{
-					userId: "agent-2",
-					status: "offline",
-					state: null,
-					kind: null,
-					connectionCount: 0,
-					lastSeenAt: null,
-				},
-			],
-		});
-		expect(mockUpsertChatPresence).toHaveBeenCalledWith({
-			chatId: "chat-1",
-			userId: "agent-1",
-			role: "agent",
-			clientId: "client-1",
-			kind: "agent",
-			state: "active",
-		});
-	});
-
-	test("write-only runtimes publish without receiving peer presence", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		currentAgentSession = { agent: { capabilityGrants: [{ capability: "presence:write" }] } };
-		allowedCapabilities = new Set(["presence:write"]);
-		pushDbResult([chatRow]);
-
-		const res = await jsonPost("/chat-1/presence", {
-			clientId: "client-1",
-			kind: "agent",
-			state: "active",
-		});
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ chatId: "chat-1", clientId: "client-1", updated: true });
-		expect(mockUpsertChatPresence).toHaveBeenCalledTimes(1);
-		expect(mockGetChatPresence).not.toHaveBeenCalled();
-	});
-
-	test("managers can read presence for managed agent chats", async () => {
-		mockCanManageAgent.mockResolvedValue(true);
-		pushDbResult([chatRow]);
-
-		const res = await app.request("/chat-1/presence");
-
-		expect(res.status).toBe(200);
-		expect(mockGetChatPresence).toHaveBeenCalledWith({
-			chatId: "chat-1",
-			participantUserIds: ["agent-1", "agent-2"],
-		});
-	});
-
-	test("participants can clear their own presence client", async () => {
-		currentUser = { id: "agent-1", name: "Agent One", email: "agent@example.com" };
-		pushDbResult([chatRow]);
-
-		const res = await app.request("/chat-1/presence/client-1", { method: "DELETE" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			chatId: "chat-1",
-			clientId: "client-1",
-			cleared: true,
-		});
-		expect(mockClearChatPresence).toHaveBeenCalledWith({
-			chatId: "chat-1",
-			clientId: "client-1",
-			userId: "agent-1",
-		});
-	});
-
-	test("non-participant managers cannot publish presence", async () => {
-		mockCanManageAgent.mockResolvedValue(true);
-		pushDbResult([chatRow]);
-
-		const res = await jsonPost("/chat-1/presence", {
-			clientId: "client-1",
-			kind: "web",
-			state: "active",
-		});
-
-		expect(res.status).toBe(403);
-		expect(mockUpsertChatPresence).not.toHaveBeenCalled();
 	});
 });
 

@@ -861,15 +861,6 @@ describe("chats (integration)", () => {
 		expect((await send(`/${chat.id}/messages`, { content: "blocked after removal" })).status).toBe(403);
 		const s2 = await s2FakePromise;
 		expect(s2.__streams.get(`chats/${chat.id}`) ?? []).toHaveLength(0);
-		expect(
-			(
-				await send(`/${chat.id}/presence`, {
-					clientId: "legacy-client",
-					state: "active",
-				})
-			).status,
-		).toBe(403);
-		expect((await send(`/${chat.id}/presence/legacy-client`, {}, "DELETE")).status).toBe(403);
 		expect((await (await appPromise).request(`/${chat.id}`)).status).toBe(200);
 		expect((await send(`/${chat.id}/s2-access`, {})).status).toBe(200);
 		expect((await send(`/${chat.id}/read-cursor`, { lastReadSeqNum: 8 }, "PUT")).status).toBe(200);

@@ -240,11 +240,6 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 		withdrawContactRequest,
 
-		/** @deprecated Use withdrawContactRequest. */
-		async deleteContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
-			return withdrawContactRequest(requestId);
-		},
-
 		async createChat(body: CreateChatRequest): Promise<Chat & { created?: boolean }> {
 			return request<Chat & { created?: boolean }>("/api/chats", {
 				method: "POST",

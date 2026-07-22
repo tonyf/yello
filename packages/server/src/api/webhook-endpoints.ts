@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { validator as sValidator } from "hono-openapi";
 import { db } from "@/db";
@@ -14,8 +14,6 @@ import { canManageAgentEndpoint, createWebhookSigningSecret, getAgentUser } from
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
-	UpdateWebhookEndpointBody,
-	WebhookDeliveryAttemptParam,
 	WebhookEndpointParam,
 } from "@/schemas/webhook-endpoints";
 
@@ -202,96 +200,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			})),
 		);
 	})
-
-	/** POST /:endpointId/delivery-attempts/:attemptId/retry — Requeue a dead-lettered delivery. */
-	.post(
-		"/:endpointId/delivery-attempts/:attemptId/retry",
-		sValidator("param", WebhookDeliveryAttemptParam, validationHook),
-		async (c) => {
-			const { endpointId, attemptId } = c.req.valid("param");
-			const result = await getManageableEndpoint(c, endpointId);
-			if (result.response) return result.response;
-			const endpoint = result.endpoint;
-
-			if (endpoint.status !== "active") {
-				return c.json({ error: "Only active webhook endpoints can retry deliveries" }, 400);
-			}
-
-			const [attempt] = await db
-				.select({
-					id: schema.agentWebhookDeliveryAttempt.id,
-					status: schema.agentWebhookDeliveryAttempt.status,
-				})
-				.from(schema.agentWebhookDeliveryAttempt)
-				.where(
-					and(
-						eq(schema.agentWebhookDeliveryAttempt.id, attemptId),
-						eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId),
-					),
-				)
-				.limit(1);
-
-			if (!attempt) return c.json({ error: "Delivery attempt not found" }, 404);
-			if (attempt.status !== "dead_letter") {
-				return c.json({ error: "Only dead-lettered deliveries can be retried" }, 400);
-			}
-
-			const now = new Date();
-			await db
-				.update(schema.agentWebhookDeliveryAttempt)
-				.set({ status: "pending", nextAttemptAt: now, updatedAt: now })
-				.where(eq(schema.agentWebhookDeliveryAttempt.id, attemptId));
-
-			return c.json({ requeued: true });
-		},
-	)
-
-	.patch(
-		"/:endpointId",
-		sValidator("param", WebhookEndpointParam, validationHook),
-		sValidator("json", UpdateWebhookEndpointBody, validationHook),
-		async (c) => {
-			const { endpointId } = c.req.valid("param");
-			const body = c.req.valid("json");
-			const result = await getManageableEndpoint(c, endpointId);
-			if (result.response) return result.response;
-			const endpoint = result.endpoint;
-
-			if (endpoint.status !== "active") {
-				return c.json({ error: "Only active webhook endpoints can be updated" }, 400);
-			}
-			if (!body.url && !body.deliveryMode) {
-				return c.json({ error: "url or deliveryMode is required" }, 400);
-			}
-
-			const updatedAt = new Date();
-			const [updated] = await db
-				.update(schema.agentWebhookEndpoint)
-				.set({
-					...(body.url ? { url: body.url } : {}),
-					...(body.deliveryMode ? { deliveryMode: body.deliveryMode } : {}),
-					updatedAt,
-				})
-				.where(eq(schema.agentWebhookEndpoint.id, endpointId))
-				.returning({
-					id: schema.agentWebhookEndpoint.id,
-					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-					url: schema.agentWebhookEndpoint.url,
-					deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
-					status: schema.agentWebhookEndpoint.status,
-					createdAt: schema.agentWebhookEndpoint.createdAt,
-					updatedAt: schema.agentWebhookEndpoint.updatedAt,
-					revokedAt: schema.agentWebhookEndpoint.revokedAt,
-				});
-
-			return c.json({
-				...updated,
-				createdAt: updated.createdAt.toISOString(),
-				updatedAt: updated.updatedAt.toISOString(),
-				revokedAt: updated.revokedAt?.toISOString() ?? null,
-			});
-		},
-	)
 
 	.post(
 		"/:endpointId/rotate-secret",

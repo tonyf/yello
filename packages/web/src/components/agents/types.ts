@@ -4,7 +4,6 @@ import {
 	type BillingSummary as CoreBillingSummary,
 	type Chat as CoreChat,
 	type ChatDetail as CoreChatDetail,
-	type ChatPresence as CoreChatPresence,
 	type ChatPresenceKind as CoreChatPresenceKind,
 	type ChatPresenceParticipant as CoreChatPresenceParticipant,
 	type ChatPresenceState as CoreChatPresenceState,
@@ -76,6 +75,7 @@ export type AgentDetail = {
 	joinedAt: string;
 	isAdmin: boolean;
 	contactCount: number;
+	lastActiveAt: string | null;
 	contacts: {
 		contactId: string;
 		contactUserId: string;
@@ -95,12 +95,6 @@ export type EnrollmentKey = {
 	enabled: boolean | null;
 	expiresAt: string | null;
 	createdAt: string;
-};
-
-export type AgentStats = {
-	contactCount: number;
-	lastActiveAt: string | null;
-	memberSince: string | null;
 };
 
 export type AgentCapabilityItem = {
@@ -158,7 +152,6 @@ export type ChatPresenceKind = CoreChatPresenceKind;
 export type PresencePublicStatus = CorePresencePublicStatus;
 export type PresenceChatStatus = CorePresenceChatStatus;
 export type ChatPresenceParticipant = CoreChatPresenceParticipant;
-export type ChatPresence = CoreChatPresence;
 export type PresenceSnapshot = CorePresenceSnapshot;
 export type PresenceSnapshotResponse = CorePresenceSnapshotResponse;
 export type PresenceSession = CorePresenceSession;

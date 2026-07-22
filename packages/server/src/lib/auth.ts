@@ -1,7 +1,6 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { apiKey } from "@better-auth/api-key";
-import { dash } from "@better-auth/infra";
 import { YELLO_AGENT_CAPABILITY_INPUTS } from "@yellobook/core/contracts";
 import { autumn } from "autumn-js/better-auth";
 import { APIError, betterAuth } from "better-auth";
@@ -821,7 +820,6 @@ export const auth = betterAuth({
 		}),
 		bearer(),
 		openAPI(),
-		dash(),
 	],
 	// Signup Methods
 	emailAndPassword: {

@@ -6,7 +6,6 @@ export default defineConfig({
 		alias: {
 			"@": path.resolve(__dirname, "./src"),
 			"#": path.resolve(__dirname, "./src"),
-			"@better-auth/infra/client": path.resolve(__dirname, "./vitest-stubs/better-auth-infra-client.ts"),
 		},
 	},
 	test: {

@@ -125,7 +125,7 @@ describe("mounted Better Auth managed-agent policy", () => {
 		);
 	});
 
-	test("allows a personal agent owner's non-agent global role change", async () => {
+	test("denies a personal agent owner's otherwise safe non-agent global role change", async () => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const owner = await makeUser(db, { id: `admin-owner-${suffix}`, username: `admin-owner-${suffix}` });
@@ -144,10 +144,10 @@ describe("mounted Better Auth managed-agent policy", () => {
 			body: JSON.stringify({ userId: owner.id, role: "admin" }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(response.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 		expect(await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual(
-			[{ role: "admin" }],
+			[{ role: owner.role }],
 		);
 	});
 
@@ -200,7 +200,7 @@ describe("mounted Better Auth managed-agent policy", () => {
 	test.each([
 		["agent role assignment", "/admin/set-role", { role: "agent,user" }, "role"],
 		["ban", "/admin/ban-user", { banReason: "test" }, "ban"],
-	] as const)("allows a replaceable organization manager's %s", async (_label, path, payload, mutation) => {
+	] as const)("denies a replaceable organization manager's %s at the exact-route boundary", async (_label, path, payload, mutation) => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const organization = await makeOrg(db, { id: `safe-org-${suffix}`, slug: `safe-org-${suffix}` });
@@ -223,19 +223,17 @@ describe("mounted Better Auth managed-agent policy", () => {
 			body: JSON.stringify({ userId: owner.id, ...payload }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(response.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 		expect(
 			await db
 				.select({ role: schema.user.role, banned: schema.user.banned })
 				.from(schema.user)
 				.where(eq(schema.user.id, owner.id)),
-		).toEqual([
-			mutation === "role" ? { role: "agent,user", banned: owner.banned } : { role: owner.role, banned: true },
-		]);
+		).toEqual([{ role: owner.role, banned: owner.banned }]);
 	});
 
-	test("allows banning the final organization manager when the organization owns no agents", async () => {
+	test("denies banning the final organization manager when the organization owns no agents", async () => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const organization = await makeOrg(db, { id: `ban-empty-org-${suffix}`, slug: `ban-empty-org-${suffix}` });
@@ -252,11 +250,11 @@ describe("mounted Better Auth managed-agent policy", () => {
 			body: JSON.stringify({ userId: owner.id, banReason: "test" }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(response.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 		expect(
 			await db.select({ banned: schema.user.banned }).from(schema.user).where(eq(schema.user.id, owner.id)),
-		).toEqual([{ banned: true }]);
+		).toEqual([{ banned: owner.banned }]);
 	});
 
 	test("rejects deleting the final live manager of an agent-owning organization", async () => {
@@ -291,7 +289,7 @@ describe("mounted Better Auth managed-agent policy", () => {
 		).toEqual([{ id: agent.user.id }]);
 	});
 
-	test("allows deleting an organization manager when another live human manager remains", async () => {
+	test("denies deleting an organization manager when another live human manager remains", async () => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const organization = await makeOrg(db, { id: `shared-org-${suffix}`, slug: `shared-org-${suffix}` });
@@ -318,15 +316,17 @@ describe("mounted Better Auth managed-agent policy", () => {
 			body: JSON.stringify({ userId: owner.id }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
-		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([]);
+		expect(response.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([
+			{ id: owner.id },
+		]);
 		expect(
 			await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, agent.user.id)),
 		).toEqual([{ id: agent.user.id }]);
 	});
 
-	test("allows deleting the final organization manager when the organization owns no agents", async () => {
+	test("denies deleting the final organization manager when the organization owns no agents", async () => {
 		const { db } = await testDbPromise;
 		const suffix = crypto.randomUUID();
 		const organization = await makeOrg(db, { id: `empty-org-${suffix}`, slug: `empty-org-${suffix}` });
@@ -344,8 +344,10 @@ describe("mounted Better Auth managed-agent policy", () => {
 			body: JSON.stringify({ userId: owner.id }),
 		});
 
-		expect(response.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
-		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([]);
+		expect(response.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
+		expect(await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, owner.id))).toEqual([
+			{ id: owner.id },
+		]);
 	});
 });

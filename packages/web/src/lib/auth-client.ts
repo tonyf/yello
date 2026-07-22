@@ -1,6 +1,5 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { apiKeyClient } from "@better-auth/api-key/client";
-import { sentinelClient } from "@better-auth/infra/client";
 import { queryOptions } from "@tanstack/react-query";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
@@ -41,7 +40,6 @@ export const authClient = createAuthClient({
 		agentAuthClient(),
 		apiKeyClient(),
 		organizationClient({ teams: { enabled: true } }),
-		sentinelClient(),
 	],
 	baseURL: import.meta.env.VITE_SERVER_URL ?? "",
 });

@@ -217,18 +217,26 @@ describe("contacts resource (integration)", () => {
 	});
 
 	it("requires a manager for human tag writes and self plus contacts:list for agent callers", async () => {
-		const { agentA, agentB, humanA, humanB } = await setupPair();
+		const { agentA, agentB, humanB } = await setupPair();
 		currentUser = humanB.user;
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
 
 		currentUser = agentA.user;
 		currentAgentSession = { agent: { id: "runtime" } };
 		capabilityAllowed = false;
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(403);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
 
 		capabilityAllowed = true;
-		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(403);
-		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(200);
+		expect((await patchContact(`/${agentB.user.id}/contacts/${agentA.user.id}`, { tags: ["travel"] })).status).toBe(
+			403,
+		);
+		expect((await patchContact(`/${agentA.user.id}/contacts/${agentB.user.id}`, { tags: ["travel"] })).status).toBe(
+			200,
+		);
 	});
 
 	it("requires a capability-bearing delegated runtime and forces agent callers to self", async () => {

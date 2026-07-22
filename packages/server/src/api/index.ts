@@ -30,7 +30,7 @@ app.get(
 	"/openapi",
 	openAPIRouteHandler(app, {
 		documentation: openApiDocumentation,
-		exclude: ["/openapi", "/docs"],
+		exclude: ["/openapi", "/docs", /^\/auth(?:\/|$)/],
 		includeEmptyPaths: true,
 	}),
 );

@@ -29,11 +29,11 @@ describe("OpenAPI contract", () => {
 			const method = route.method.toLowerCase();
 			if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
 			if (route.path === "/openapi" || route.path === "/docs") continue;
-			// Better Auth owns a wildcard dispatch route; its concrete provider endpoints are runtime-defined.
-			if (route.path.includes("*")) continue;
+			if (route.path.startsWith("/auth") || route.path.includes("*")) continue;
 			const path = openApiPath(route.path);
 			expect(document.paths[path]?.[method], `${route.method} ${route.path}`).toBeDefined();
 		}
+		expect(Object.keys(document.paths).some((path) => path.startsWith("/auth"))).toBe(false);
 
 		const detailed = {
 			"/agents": ["get"],

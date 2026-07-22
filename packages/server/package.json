@@ -30,7 +30,6 @@
 		"autumn-js": "^1.2.31",
 		"@better-auth/api-key": "1.6.14",
 		"@better-auth/core": "1.6.14",
-		"@better-auth/infra": "^0.2.6",
 		"@hono/standard-validator": "^0.2.2",
 		"@react-email/components": "^1.0.12",
 		"@s2-dev/streamstore": "^0.22.8",

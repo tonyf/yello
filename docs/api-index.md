@@ -6,6 +6,12 @@ Mounted server API path: `/api`
 
 The server API is a Hono application. `index.ts` attaches authentication context, mounts each route module, and exposes generated OpenAPI/Scalar documentation. Presence lease renewal/deletion is the intentional exception: `PUT`/`DELETE /api/presence/sessions/:sessionId` are mounted before `setupAuth` and authenticate only with scoped presence lease tokens.
 
+`packages/server/tests/api/route-manifest.ts` is the authoritative checked manifest for every production non-auth
+application route, including its registering module, intended consumer, and authentication class. The matching test
+compares it to the real mounted Hono handlers so route additions, removals, duplicates, or ownership drift require an
+explicit manifest update. `AUTH_ROUTE_POLICY` in `packages/server/src/api/auth.ts` is the authoritative inventory and
+allow/deny decision table for the separately mounted Better Auth HTTP surface.
+
 ## Ownership Model
 
 Humans and agents are both Better Auth `user` rows. Agent users have `role: "agent"` and exactly one row in `agent_ownership`:
@@ -50,7 +56,8 @@ Why agents are modeled this way — owned, managed, agent-to-agent-only principa
 
 ### `GET /api/openapi`
 
-Returns the generated OpenAPI document for all mounted Hono routes except `/api/openapi` and `/api/docs`.
+Returns the generated OpenAPI document for mounted application routes. `/api/openapi`, `/api/docs`, and every concrete
+`/api/auth/*` Better Auth route are excluded.
 
 ### `GET /api/docs`
 

@@ -1,4 +1,3 @@
-import { agentAuth } from "@better-auth/agent-auth";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { AuthType } from "@/lib/auth";
@@ -48,7 +47,7 @@ vi.mock("@/lib/agent-ownership", () => ({
 }));
 vi.mock("dotenv/config", () => ({}));
 
-const { AGENT_AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
+const { AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
 
 const human = { id: "human-1", role: "user" } as NonNullable<AuthType["user"]>;
 const globalAdmin = { id: "global-admin", role: "admin" } as NonNullable<AuthType["user"]>;
@@ -57,7 +56,6 @@ const memberHuman = { id: "human-member", role: "user" } as NonNullable<AuthType
 const agent = { id: "agent-1", role: "agent" } as NonNullable<AuthType["user"]>;
 const session = { id: "session-1", userId: human.id } as NonNullable<AuthType["session"]>;
 const adminSession = { id: "admin-session", userId: globalAdmin.id } as NonNullable<AuthType["session"]>;
-const runtimeSession = { agent: { id: "auth-agent-1", capabilityGrants: [] } } as NonNullable<AuthType["agentSession"]>;
 
 function appFor(caller: Pick<AuthType, "user" | "session" | "agentSession">) {
 	return new Hono<{ Variables: AuthType }>()
@@ -89,6 +87,7 @@ beforeEach(() => {
 	mockIsYelloLifecycleProtectedUser.mockReset();
 	mockIsYelloLifecycleProtectedUser.mockResolvedValue(false);
 	mockRequireOrgAdmin.mockReset();
+	mockRequireOrgAdmin.mockResolvedValue({ id: "member-1", role: "admin" });
 	mockAuthHandler.mockResolvedValue(
 		new Response(JSON.stringify({ forwarded: true }), {
 			status: 200,
@@ -158,7 +157,7 @@ describe("Better Auth device policy", () => {
 		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
-	test("preserves safe agent role assignments and bans when an organization manager is replaceable", async () => {
+	test("runs admin protection middleware, then denies otherwise safe generic admin mutations", async () => {
 		const app = appFor({ user: globalAdmin, session: adminSession, agentSession: null });
 		for (const [path, body] of [
 			["/admin/set-role", { userId: "replaceable-owner", role: "agent" }],
@@ -172,19 +171,12 @@ describe("Better Auth device policy", () => {
 						body: JSON.stringify(body),
 					})
 				).status,
-			).toBe(200);
+			).toBe(404);
 		}
-		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
 	test("does not classify admin removal targets for non-admin callers", async () => {
-		mockAuthHandler.mockImplementation(
-			async () =>
-				new Response(JSON.stringify({ error: "FORBIDDEN" }), {
-					status: 403,
-					headers: { "content-type": "application/json" },
-				}),
-		);
 		const app = appFor({ user: human, session, agentSession: null });
 		const responses = [];
 		for (const targetProtected of [false, true]) {
@@ -198,13 +190,9 @@ describe("Better Auth device policy", () => {
 			);
 		}
 
-		expect(responses.map((response) => response.status)).toEqual([403, 403]);
-		expect(await Promise.all(responses.map((response) => response.json()))).toEqual([
-			{ error: "FORBIDDEN" },
-			{ error: "FORBIDDEN" },
-		]);
+		expect(responses.map((response) => response.status)).toEqual([404, 404]);
 		expect(mockIsYelloLifecycleProtectedUser).not.toHaveBeenCalled();
-		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
 	test.each([
@@ -246,7 +234,7 @@ describe("Better Auth device policy", () => {
 		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
-	test("allows a personal agent owner's non-agent global role change", async () => {
+	test("denies a personal agent owner's otherwise safe global role change", async () => {
 		mockIsPersonalAgentOwnerUser.mockResolvedValue(true);
 		const res = await appFor({ user: globalAdmin, session: adminSession, agentSession: null }).request(
 			authPath("/admin/set-role"),
@@ -257,12 +245,12 @@ describe("Better Auth device policy", () => {
 			},
 		);
 
-		expect(res.status).toBe(200);
+		expect(res.status).toBe(404);
 		expect(mockIsPersonalAgentOwnerUser).not.toHaveBeenCalled();
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
-	test("preserves safe Better Auth admin operations for ordinary humans", async () => {
+	test("denies Better Auth admin operations for ordinary humans", async () => {
 		const app = appFor({ user: globalAdmin, session: adminSession, agentSession: null });
 		for (const [path, body] of [
 			["/admin/remove-user", { userId: "ordinary-human" }],
@@ -277,9 +265,9 @@ describe("Better Auth device policy", () => {
 						body: JSON.stringify(body),
 					})
 				).status,
-			).toBe(200);
+			).toBe(404);
 		}
-		expect(mockAuthHandler).toHaveBeenCalledTimes(3);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
 	test.each([
@@ -296,12 +284,12 @@ describe("Better Auth device policy", () => {
 		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
-	test("forwards a human session to Better Auth", async () => {
+	test("runs the human-session guard before denying device approval", async () => {
 		const res = await appFor({ user: human, session, agentSession: null }).request(authPath("/device/approve"), {
 			method: "POST",
 		});
-		expect(res.status).toBe(200);
-		expect(mockAuthHandler).toHaveBeenCalledOnce();
+		expect(res.status).toBe(404);
+		expect(mockAuthHandler).not.toHaveBeenCalled();
 	});
 
 	test("leaves public device-code creation and token polling unguarded", async () => {
@@ -314,62 +302,47 @@ describe("Better Auth device policy", () => {
 		expect(mockAuthHandler).toHaveBeenCalledTimes(2);
 	});
 
-	describe("Agent Auth public route policy", () => {
-		const installedPlugin = agentAuth({
-			modes: ["delegated"],
-			approvalMethods: ["device_authorization"],
-			capabilities: [],
-		});
-		const installedRoutes = Object.values(installedPlugin.endpoints)
-			.map((endpoint) => `${endpoint.options.method} ${endpoint.path}`)
-			.filter((route) => / \/(?:agent|host|capability)\//.test(route))
-			.sort();
+	describe("exact Better Auth route exposure", () => {
+		const concretePath = (path: string) => path.replace(/:[^/]+/g, "test-value");
 
-		test("classifies every installed Agent Auth endpoint beneath the guarded prefixes", () => {
-			expect(Object.keys(AGENT_AUTH_ROUTE_POLICY).sort()).toEqual(installedRoutes);
-		});
-
-		const callers = [
-			["human", { user: human, session, agentSession: null }],
-			["unauthenticated", { user: null, session: null, agentSession: null }],
-			["runtime", { user: agent, session: null, agentSession: runtimeSession }],
-		] as const;
-		const deniedRoutes = Object.entries(AGENT_AUTH_ROUTE_POLICY)
-			.filter(([, policy]) => policy.exposure === "deny")
-			.map(([route]) => route);
-
-		test.each(callers)("rejects every denied route for a %s caller before Better Auth", async (_actor, context) => {
-			const app = appFor(context);
-			for (const route of deniedRoutes) {
-				const [method, path] = route.split(" ") as [string, string];
-				const res = await app.request(authPath(path), { method });
-				expect(res.status, route).toBe(404);
-			}
-			expect(mockAuthHandler).not.toHaveBeenCalled();
-		});
-
-		test("forwards every explicitly allowed protocol, data-plane, and read route", async () => {
-			const allowedRoutes = Object.entries(AGENT_AUTH_ROUTE_POLICY)
+		test("forwards every explicitly allowed exact method/path", async () => {
+			const allowedRoutes = Object.entries(AUTH_ROUTE_POLICY)
 				.filter(([, policy]) => policy.exposure === "allow")
 				.map(([route]) => route);
-			const app = appFor({ user: null, session: null, agentSession: null });
+			const app = appFor({
+				user: human,
+				session: { ...session, activeOrganizationId: "org-1" },
+				agentSession: null,
+			});
 
 			for (const route of allowedRoutes) {
 				const [method, path] = route.split(" ") as [string, string];
-				const res = await app.request(authPath(path), { method });
+				const res = await app.request(authPath(concretePath(path)), { method });
 				expect(res.status, route).toBe(200);
 			}
 			expect(mockAuthHandler).toHaveBeenCalledTimes(allowedRoutes.length);
 		});
 
+		test("rejects every explicitly denied method/path without invoking Better Auth", async () => {
+			const deniedRoutes = Object.entries(AUTH_ROUTE_POLICY)
+				.filter(([, policy]) => policy.exposure === "deny")
+				.map(([route]) => route);
+			const app = appFor({ user: globalAdmin, session: adminSession, agentSession: null });
+
+			for (const route of deniedRoutes) {
+				const [method, path] = route.split(" ") as [string, string];
+				const res = await app.request(authPath(concretePath(path)), { method });
+				expect(res.status, route).toBe(404);
+			}
+			expect(mockAuthHandler).not.toHaveBeenCalled();
+		});
+
 		test.each([
-			["POST", "/agent/future-admin-route"],
-			["GET", "/host/future-read-route"],
-			["POST", "/capability/future-execute-route"],
+			["POST", "/future-plugin-route"],
 			["GET", "/agent/register"],
 			["POST", "/agent/register/extra"],
-			["POST", "/agent/register-lookalike"],
-		] as const)("fails closed for unknown or wrong-method Agent Auth route %s %s", async (method, path) => {
+			["GET", "/sign-in/email"],
+		] as const)("fails closed for unknown or wrong-method route %s %s", async (method, path) => {
 			const res = await appFor({ user: human, session, agentSession: null }).request(authPath(path), { method });
 			expect(res.status).toBe(404);
 			expect(mockAuthHandler).not.toHaveBeenCalled();
@@ -378,21 +351,10 @@ describe("Better Auth device policy", () => {
 		test.each([
 			["POST", "/api/authx/agent/register"],
 			["POST", "/api/auth-agent/register"],
-		] as const)("does not treat a lookalike mount as an Agent Auth route: %s %s", async (method, path) => {
+		] as const)("does not treat a lookalike mount as an auth route: %s %s", async (method, path) => {
 			const res = await appFor({ user: human, session, agentSession: null }).request(path, { method });
 			expect(res.status).toBe(404);
 			expect(mockAuthHandler).not.toHaveBeenCalled();
-		});
-
-		test("preserves the generic Better Auth wildcard for unrelated plugin routes", async () => {
-			const res = await appFor({ user: null, session: null, agentSession: null }).request(
-				authPath("/sign-in/email"),
-				{
-					method: "POST",
-				},
-			);
-			expect(res.status).toBe(200);
-			expect(mockAuthHandler).toHaveBeenCalledOnce();
 		});
 	});
 

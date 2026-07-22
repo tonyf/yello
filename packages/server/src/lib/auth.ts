@@ -41,6 +41,7 @@ import {
 	isValidUsername,
 	normalizeUsername,
 } from "@/lib/username";
+import { FULLY_DISABLED_AUTH_PATHS } from "./auth-route-policy";
 
 export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@/lib/capabilities";
 
@@ -537,7 +538,12 @@ delete (yelloAgentAuthPlugin.endpoints as Record<string, unknown>).deviceCode;
 /**
  * The BetterAuth instance.
  */
+// better-auth 1.6.14 enforces disabledPaths at runtime (exact-pathname 404 before any handler)
+// but does not yet type the option; the spread keeps the literal free of excess-property casts.
+const disabledPathsOption = { disabledPaths: FULLY_DISABLED_AUTH_PATHS };
+
 export const auth = betterAuth({
+	...disabledPathsOption,
 	appName: "yello",
 	// Configuration
 	// Emailed auth links (reset password, verification) are built from baseURL, so it must be

@@ -4,10 +4,15 @@ Source file: `packages/server/src/api/auth.ts`
 
 Mounted path: `/api/auth`
 
-The behavior is configured in `packages/server/src/api/auth.ts`. The public mount is an exhaustive, exact method/path
-allowlist in `AUTH_ROUTE_POLICY`; there is no Better Auth wildcard forwarder. Each installed `auth.api` endpoint is
-classified as allow or deny. Only allowed pairs are registered, and the final catch-all returns 404. Unknown paths,
-wrong methods, newly added plugin endpoints, and every explicit deny therefore fail closed without invoking Better Auth.
+The public mount is an exhaustive, exact method/path allowlist in `AUTH_ROUTE_POLICY`
+(`packages/server/src/lib/auth-route-policy.ts`, registered in `packages/server/src/api/auth.ts`); there is no Better
+Auth wildcard forwarder. Each installed `auth.api` endpoint is classified as allow or deny. Only allowed pairs are
+registered, and the final catch-all returns 404. Unknown paths, wrong methods, newly added plugin endpoints, and every
+explicit deny therefore fail closed without invoking Better Auth.
+
+Denies are enforced twice. Every parameter-free path whose methods are all denied is also passed to the Better Auth
+`disabledPaths` option (`FULLY_DISABLED_AUTH_PATHS`), so Better Auth itself returns 404 for those paths even if a
+request reached `auth.handler` outside the router allowlist.
 
 The checked endpoint manifest is `packages/server/tests/api/auth-route-manifest.test.ts`. A Better Auth upgrade that
 adds, removes, or changes a routable endpoint must be accompanied by an explicit policy decision.

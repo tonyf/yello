@@ -47,7 +47,8 @@ vi.mock("@/lib/agent-ownership", () => ({
 }));
 vi.mock("dotenv/config", () => ({}));
 
-const { AUTH_ROUTE_POLICY, default: authRouter } = await import("@/api/auth");
+const { default: authRouter } = await import("@/api/auth");
+const { AUTH_ROUTE_POLICY } = await import("@/lib/auth-route-policy");
 
 const human = { id: "human-1", role: "user" } as NonNullable<AuthType["user"]>;
 const globalAdmin = { id: "global-admin", role: "admin" } as NonNullable<AuthType["user"]>;

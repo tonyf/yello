@@ -2,8 +2,14 @@ import { describe, expect, test } from "vitest";
 
 process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_auth_route_manifest";
 
-const [{ AUTH_ROUTE_POLICY }, { auth }] = await Promise.all([import("@/api/auth"), import("@/lib/auth")]);
+const [{ AUTH_ROUTE_POLICY, FULLY_DISABLED_AUTH_PATHS }, { auth }] = await Promise.all([
+	import("@/lib/auth-route-policy"),
+	import("@/lib/auth"),
+]);
 
+// Endpoint `.path` and `.options.method` are better-call internals rather than documented Better
+// Auth public API. If an upgrade changes their shape this enumeration collapses and the equality
+// assertions below fail loudly, which is the intended failure mode: re-verify and re-pin.
 type AuthApiEndpoint = {
 	path?: string;
 	options: { method: string | string[] };
@@ -67,5 +73,24 @@ describe("Better Auth exact route policy", () => {
 		for (const route of AGENT_ALLOW_KEYS) {
 			expect(AUTH_ROUTE_POLICY[route]?.exposure, route).toBe("allow");
 		}
+	});
+
+	test("passes every fully denied concrete path to Better Auth disabledPaths", () => {
+		// Independent re-derivation from the policy: a path belongs in disabledPaths exactly when it
+		// is parameter-free (disabledPaths matches exact pathnames only) and no method allows it.
+		const exposuresByPath = new Map<string, string[]>();
+		for (const [route, policy] of Object.entries(AUTH_ROUTE_POLICY)) {
+			const path = route.slice(route.indexOf(" ") + 1);
+			exposuresByPath.set(path, [...(exposuresByPath.get(path) ?? []), policy.exposure]);
+		}
+		const expected = [...exposuresByPath.entries()]
+			.filter(([path, exposures]) => !path.includes(":") && exposures.every((exposure) => exposure === "deny"))
+			.map(([path]) => path)
+			.sort();
+
+		expect(FULLY_DISABLED_AUTH_PATHS).toEqual(expected);
+		expect(FULLY_DISABLED_AUTH_PATHS.length).toBeGreaterThan(0);
+		// The runtime option must actually be wired into the live auth instance.
+		expect((auth.options as { disabledPaths?: string[] }).disabledPaths).toEqual(FULLY_DISABLED_AUTH_PATHS);
 	});
 });

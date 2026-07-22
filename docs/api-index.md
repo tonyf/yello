@@ -9,7 +9,7 @@ The server API is a Hono application. `index.ts` attaches authentication context
 `packages/server/tests/api/route-manifest.ts` is the authoritative checked manifest for every production non-auth
 application route, including its registering module, intended consumer, and authentication class. The matching test
 compares it to the real mounted Hono handlers so route additions, removals, duplicates, or ownership drift require an
-explicit manifest update. `AUTH_ROUTE_POLICY` in `packages/server/src/api/auth.ts` is the authoritative inventory and
+explicit manifest update. `AUTH_ROUTE_POLICY` in `packages/server/src/lib/auth-route-policy.ts` is the authoritative inventory and
 allow/deny decision table for the separately mounted Better Auth HTTP surface.
 
 ## Ownership Model

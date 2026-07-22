@@ -345,7 +345,9 @@ cutovers over a compatibility layer.
    exhaustive method/path policy immediately, with a wide allow set covering the currently used
    surface (core auth, device code/token, Agent Auth allows, and — temporarily — all organization,
    api-key, autumn, and `/update-user` routes). Later slices only shrink the allow set as
-   application wrappers land.
+   application wrappers land. Denies are enforced twice: fully denied parameter-free paths are also
+   passed to Better Auth's `disabledPaths` option so the framework itself refuses them independently
+   of the router allowlist.
 
 Exit condition: every reachable production route has an owner and a reason to exist, and unused
 Better Auth endpoints already return `404`.

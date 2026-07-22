@@ -28,7 +28,8 @@ const apiMocks = vi.hoisted(() => ({
 	rejectContactRequest: vi.fn(),
 }));
 
-vi.mock("@/lib/api-client", () => ({
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/api-client")>()),
 	browserApi: apiMocks,
 }));
 
@@ -81,12 +82,15 @@ describe("authenticated list queries", () => {
 			senderUserId: "agent-1",
 		});
 
-		expect(fetchMock).toHaveBeenCalledWith("/api/chats/chat-1/messages", {
-			method: "POST",
-			credentials: "include",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ content: "hello", clientMessageId: "message-1", senderUserId: "agent-1" }),
-		});
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/chats/chat-1/messages",
+			expect.objectContaining({
+				method: "POST",
+				credentials: "include",
+				body: JSON.stringify({ content: "hello", clientMessageId: "message-1", senderUserId: "agent-1" }),
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("serializes the managed participant as the read-cursor reader", async () => {
@@ -95,12 +99,15 @@ describe("authenticated list queries", () => {
 
 		await result.current.mutateAsync({ lastReadSeqNum: 12, readerUserId: "agent-1" });
 
-		expect(fetchMock).toHaveBeenCalledWith("/api/chats/chat-1/read-cursor", {
-			method: "PUT",
-			credentials: "include",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ lastReadSeqNum: 12, readerUserId: "agent-1" }),
-		});
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/chats/chat-1/read-cursor",
+			expect.objectContaining({
+				method: "PUT",
+				credentials: "include",
+				body: JSON.stringify({ lastReadSeqNum: 12, readerUserId: "agent-1" }),
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("disabled agent and chat queries do not fetch", async () => {
@@ -127,8 +134,24 @@ describe("authenticated list queries", () => {
 		);
 
 		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-		expect(fetchMock).toHaveBeenCalledWith("/api/agents?pageSize=100&page=1", { credentials: "include" });
-		expect(fetchMock).toHaveBeenCalledWith("/api/chats?pageSize=100&page=1", { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents?pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/chats?pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("loads every page for collection-backed dashboard queries", async () => {
@@ -143,8 +166,26 @@ describe("authenticated list queries", () => {
 		const { result } = renderHook(() => useChats().data, { wrapper });
 
 		await waitFor(() => expect(result.current).toHaveLength(2));
-		expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/chats?pageSize=100&page=1", { credentials: "include" });
-		expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/chats?pageSize=100&page=2", { credentials: "include" });
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			1,
+			"/api/chats?pageSize=100&page=1",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/chats?pageSize=100&page=2",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("scopes viewer-dependent caches by viewer", async () => {
@@ -313,7 +354,15 @@ describe("authenticated list queries", () => {
 		const { result } = renderHook(() => useHook().error, { wrapper });
 
 		await waitFor(() => expect(result.current).toEqual(new Error("Access denied")));
-		expect(fetchMock).toHaveBeenCalledWith(expectedUrl, { credentials: "include" });
+		expect(fetchMock).toHaveBeenCalledWith(
+			expectedUrl,
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test.each([

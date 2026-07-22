@@ -59,7 +59,7 @@ describe("WebhookEndpointsCard", () => {
 	test("renders the endpoint list with status badges", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && !init?.method) {
+			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && init?.method === "GET") {
 				return jsonResponse([activeEndpoint, revokedEndpoint]);
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -81,7 +81,7 @@ describe("WebhookEndpointsCard", () => {
 		const secret = "whsec_test_secret_value";
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && !init?.method) {
+			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && init?.method === "GET") {
 				return jsonResponse([]);
 			}
 			if (url === "/api/webhook-endpoints" && init?.method === "POST") {

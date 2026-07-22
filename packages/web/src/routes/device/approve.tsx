@@ -2,7 +2,6 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { Bot, CheckCircle2, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { SERVER } from "@/components/agents/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import {
 	RuntimeApprovalError,
@@ -103,11 +103,8 @@ export function DeviceApprovePage() {
 					if (newAgentCreationUncertain) {
 						throw new Error("Agent creation could not be confirmed. Refresh your agents before trying again.");
 					}
-					const res = await fetch(`${SERVER}/api/users`, {
-						method: "POST",
-						credentials: "include",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
+					const res = await api.users.$post({
+						json: {
 							agentName: newAgentName.trim(),
 							owner:
 								selectedScope.type === "personal"
@@ -116,7 +113,7 @@ export function DeviceApprovePage() {
 							username: newAgentUsername.trim() || undefined,
 							description: newAgentDescription.trim() || undefined,
 							isPublic: newAgentPublic,
-						}),
+						},
 					});
 					if (!res.ok) {
 						const err = await res.json().catch(() => ({}));
@@ -146,10 +143,7 @@ export function DeviceApprovePage() {
 		} catch (err) {
 			let rollbackFailed = false;
 			if (createdAgentUserId && err instanceof RuntimeApprovalError && err.canRollbackNewAgent) {
-				const rollback = await fetch(`${SERVER}/api/users/${createdAgentUserId}`, {
-					method: "DELETE",
-					credentials: "include",
-				}).catch(() => null);
+				const rollback = await api.users[":id"].$delete({ param: { id: createdAgentUserId } }).catch(() => null);
 				rollbackFailed = !rollback?.ok;
 				if (!rollbackFailed) {
 					setPendingCreatedAgentUserId(null);

@@ -2,12 +2,12 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { Bot, CheckCircle2, Loader2, Monitor, User, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { SERVER } from "@/components/agents/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import { type DeviceAuthOptions, deviceAuthScopeFromSelection, formatDeviceAgentLabel } from "@/lib/device-auth";
 
@@ -56,9 +56,7 @@ function DeviceAuthorizePage() {
 		setErrorMsg("");
 
 		try {
-			const res = await fetch(`${SERVER}/api/device-auth/options?userCode=${encodeURIComponent(normalizedCode)}`, {
-				credentials: "include",
-			});
+			const res = await api["device-auth"].options.$get({ query: { userCode: normalizedCode } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load device request");
@@ -90,12 +88,7 @@ function DeviceAuthorizePage() {
 			setErrorMsg("");
 
 			try {
-				const res = await fetch(
-					`${SERVER}/api/device-auth/options?userCode=${encodeURIComponent(normalizedCode)}`,
-					{
-						credentials: "include",
-					},
-				);
+				const res = await api["device-auth"].options.$get({ query: { userCode: normalizedCode } });
 				if (!res.ok) {
 					const err = await res.json().catch(() => ({}));
 					throw new Error((err as { error?: string }).error ?? "Failed to load device request");
@@ -131,14 +124,11 @@ function DeviceAuthorizePage() {
 
 		try {
 			const scope = deviceAuthScopeFromSelection(selectedScope);
-			const res = await fetch(`${SERVER}/api/device-auth/approve`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
+			const res = await api["device-auth"].approve.$post({
+				json: {
 					userCode: cleanUserCode(code),
 					scope,
-				}),
+				},
 			});
 
 			if (!res.ok) {
@@ -159,12 +149,7 @@ function DeviceAuthorizePage() {
 	async function handleDeny() {
 		setState("approving");
 		try {
-			await fetch(`${SERVER}/api/device-auth/deny`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ userCode: cleanUserCode(code) }),
-			});
+			await api["device-auth"].deny.$post({ json: { userCode: cleanUserCode(code) } });
 			setState("denied");
 			toast.info("Device request denied");
 		} catch {

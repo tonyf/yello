@@ -24,6 +24,7 @@ import {
 	type PiiCategory,
 	type PiiMode,
 } from "@yellobook/core/contracts";
+import { api } from "@/lib/api-client";
 
 export type { PiiCategory, PiiMode };
 export { DEFAULT_PII_MODES, MODEL_ONLY_PII_CATEGORIES, PII_CATEGORIES };
@@ -298,9 +299,7 @@ export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 export type BillingSummary = CoreBillingSummary;
 
 export async function fetchGeneratedUsername(): Promise<string> {
-	const res = await fetch(`${SERVER}/api/users/generate-username`, {
-		credentials: "include",
-	});
+	const res = await api.users["generate-username"].$get();
 	const data = await res.json();
 	return (data as { username: string }).username;
 }

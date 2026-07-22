@@ -1,12 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-
-const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
+import { api } from "@/lib/api-client";
 
 export const Route = createFileRoute("/me")({
 	loader: async () => {
-		const res = await fetch(`${SERVER}/api/users/me`, {
-			credentials: "include",
-		});
+		const res = await api.users.me.$get();
 		if (!res.ok) {
 			return { user: null, error: res.status };
 		}

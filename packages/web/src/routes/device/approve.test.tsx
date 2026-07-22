@@ -203,10 +203,11 @@ describe("DeviceApprovePage", () => {
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
 		expect(await screen.findByText("Code expired")).toBeInTheDocument();
-		expect(mocks.fetch).toHaveBeenNthCalledWith(2, "/api/users/created-agent-1", {
-			method: "DELETE",
-			credentials: "include",
-		});
+		expect(mocks.fetch).toHaveBeenNthCalledWith(
+			2,
+			"/api/users/created-agent-1",
+			expect.objectContaining({ method: "DELETE", credentials: "include", body: undefined }),
+		);
 		expect(mocks.toast.error).toHaveBeenCalledWith("Code expired");
 	});
 

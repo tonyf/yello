@@ -25,6 +25,7 @@ function VerifyEmailPage() {
 		const verify = async () => {
 			try {
 				const params = new URLSearchParams({ token });
+				// Better Auth mounts this wildcard route outside ApiType, so it intentionally remains a raw fetch.
 				const response = await fetch(`/api/auth/verify-email?${params.toString()}`, { redirect: "manual" });
 
 				if (response.ok || response.status === 302 || response.type === "opaqueredirect") {

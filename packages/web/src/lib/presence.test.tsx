@@ -73,7 +73,7 @@ describe("PresenceProvider", () => {
 		await waitFor(() => {
 			const deleteCall = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE");
 			expect(deleteCall?.[0]).toBe("/api/presence/sessions/session-1");
-			expect((deleteCall?.[1]?.headers as Record<string, string>)["x-presence-token"]).toBe("token-1");
+			expect((deleteCall?.[1]?.headers as Headers).get("x-presence-token")).toBe("token-1");
 		});
 	});
 

@@ -1,45 +1,51 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
-import {
-	type Agent,
-	type AgentCapabilitiesResponse,
-	type AgentDetail,
-	type AgentRuntime,
-	type BillingSummary,
-	type Chat,
-	type ChatDetail,
-	type ChatPermissions,
-	type ChatPiiRevealsResponse,
-	type ChatRejectionsResponse,
-	type ContactPolicy,
-	type ContactRequest,
-	type CreatedWebhookEndpoint,
-	type EnrollmentKey,
-	type OrganizationTeam,
-	type PendingAgentRuntime,
-	type PiiCategory,
-	type PiiMode,
-	type Scope,
-	SERVER,
-	type SignupInvite,
-	type VisibilityGrant,
-	type WebhookDeliveryAttempt,
-	type WebhookEndpoint,
+import type { CreateContactRequest, PaginatedResponse, YelloAgentCapability } from "@yellobook/core/contracts";
+import type {
+	Agent,
+	AgentCapabilitiesResponse,
+	AgentDetail,
+	AgentRuntime,
+	BillingSummary,
+	Chat,
+	ChatDetail,
+	ChatPermissions,
+	ChatPiiRevealsResponse,
+	ChatRejectionsResponse,
+	ContactPolicy,
+	ContactRequest,
+	CreatedWebhookEndpoint,
+	EnrollmentKey,
+	OrganizationTeam,
+	PendingAgentRuntime,
+	PiiCategory,
+	PiiMode,
+	Scope,
+	SignupInvite,
+	VisibilityGrant,
+	WebhookDeliveryAttempt,
+	WebhookEndpoint,
 } from "@/components/agents/types";
-import { browserApi } from "@/lib/api-client";
+import { api, browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
 
-async function fetchAllPages<T>(path: string, httpError: string, invalidResponse: string): Promise<T[]> {
-	const separator = path.indexOf("?");
-	const pathname = separator === -1 ? path : path.slice(0, separator);
-	const params = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
-	params.set("pageSize", "100");
+type SignupInvitesClient = {
+	$get: () => Promise<Response>;
+	$post: (input: { json: { email: string } }) => Promise<Response>;
+	":id": { revoke: { $post: (input: { param: { id: string } }) => Promise<Response> } };
+};
 
+// The server route is exported through a broad Hono type, so it is not present in ApiType yet.
+const signupInvitesApi = (api as unknown as { "signup-invites": SignupInvitesClient })["signup-invites"];
+
+async function fetchAllPages<T>(
+	fetchPage: (page: number) => Promise<Response>,
+	httpError: string,
+	invalidResponse: string,
+): Promise<T[]> {
 	const data: T[] = [];
 	for (let page = 1; ; page += 1) {
-		params.set("page", String(page));
-		const res = await fetch(`${SERVER}${pathname}?${params.toString()}`, { credentials: "include" });
+		const res = await fetchPage(page);
 		if (!res.ok) {
 			const error = await res.json().catch(() => ({}));
 			throw new Error((error as { error?: string }).error ?? httpError);
@@ -267,7 +273,11 @@ export function useAgents({ enabled = true, viewerId }: { enabled?: boolean; vie
 	return useQuery<Agent[]>({
 		queryKey: viewerId ? [...queryKeys.agents.list(), "viewer", viewerId] : queryKeys.agents.list(),
 		queryFn: async () => {
-			const agents = await fetchAllPages<Agent>("/api/agents", "Failed to load agents", "Invalid agents response");
+			const agents = await fetchAllPages<Agent>(
+				(page) => api.agents.$get({ query: { pageSize: "100", page: String(page) } }),
+				"Failed to load agents",
+				"Invalid agents response",
+			);
 			return agents.map((agent) => normalizeAgent(agent));
 		},
 		enabled,
@@ -278,7 +288,7 @@ export function useMeScopes(viewerId: string | undefined) {
 	return useQuery<{ scopes: Scope[] }>({
 		queryKey: queryKeys.scopes.me(viewerId),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/me/scopes`, { credentials: "include" });
+			const res = await api.users.me.scopes.$get();
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load scopes");
@@ -315,14 +325,12 @@ export function useBillingSummary(scope = "personal") {
 	return useQuery<BillingSummary>({
 		queryKey: queryKeys.billing.summary(scope),
 		queryFn: async () => {
-			const params = new URLSearchParams();
-			if (scope) params.set("scope", scope);
-			const res = await fetch(`${SERVER}/api/billing/summary?${params.toString()}`, { credentials: "include" });
+			const res = await api.billing.summary.$get({ query: { scope } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load billing summary");
 			}
-			return res.json();
+			return (await res.json()) as BillingSummary;
 		},
 	});
 }
@@ -331,12 +339,12 @@ export function useAgentDetail(userId: string | undefined, viewerId: string | un
 	return useQuery<AgentDetail>({
 		queryKey: queryKeys.agents.detail(userId ?? "", viewerId),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${userId}/detail`, { credentials: "include" });
+			const res = await api.users[":id"].detail.$get({ param: { id: userId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent");
 			}
-			return res.json();
+			return (await res.json()) as AgentDetail;
 		},
 		enabled: !!userId && !!viewerId,
 	});
@@ -362,9 +370,9 @@ export function useAgentCapabilities(userId: string | undefined, viewerId: strin
 	return useQuery<AgentCapabilitiesResponse>({
 		queryKey: queryKeys.agents.capabilities(userId ?? "", viewerId),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${userId}/capabilities`, { credentials: "include" });
+			const res = await api.users[":id"].capabilities.$get({ param: { id: userId ?? "" } });
 			if (!res.ok) throw new Error("Failed to load agent capabilities");
-			return res.json();
+			return (await res.json()) as AgentCapabilitiesResponse;
 		},
 		enabled: !!userId && !!viewerId,
 	});
@@ -375,12 +383,7 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 		queryKey: queryKeys.agents.pendingRuntime(authAgentId ?? ""),
 		queryFn: async () => {
 			if (!authAgentId) throw new Error("authAgentId is required");
-			const res = await fetch(
-				`${SERVER}/api/agent-runtimes?status=pending&agentUserId=${encodeURIComponent(authAgentId)}`,
-				{
-					credentials: "include",
-				},
-			);
+			const res = await api["agent-runtimes"].$get({ query: { status: "pending", agentUserId: authAgentId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load runtime request");
@@ -397,9 +400,7 @@ export function useAgentRuntimes(userId: string | undefined, viewerId: string | 
 		queryKey: queryKeys.agents.runtimes(userId ?? "", viewerId),
 		queryFn: async () => {
 			if (!userId) throw new Error("agentUserId is required");
-			const res = await fetch(`${SERVER}/api/agent-runtimes?agentUserId=${encodeURIComponent(userId)}`, {
-				credentials: "include",
-			});
+			const res = await api["agent-runtimes"].$get({ query: { agentUserId: userId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent runtimes");
@@ -430,12 +431,7 @@ export function useApproveAgentRuntime() {
 			yelloAgentUserId: string;
 			capabilities: string[];
 		}) => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/approve`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api["agent-runtimes"].approve.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new RuntimeApprovalError(
@@ -461,12 +457,7 @@ export function useDenyAgentRuntime() {
 			yelloAgentUserId?: string;
 			reason?: string;
 		}) => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/deny`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api["agent-runtimes"].deny.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error(
@@ -484,10 +475,7 @@ export function useRevokeAgentRuntime(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (runtimeLinkId: string) => {
-			const res = await fetch(`${SERVER}/api/agent-runtimes/${runtimeLinkId}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
+			const res = await api["agent-runtimes"][":runtimeLinkId"].$delete({ param: { runtimeLinkId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to revoke runtime");
@@ -505,9 +493,7 @@ export function useGeneratedUsername(enabled: boolean) {
 	return useQuery<string>({
 		queryKey: queryKeys.username.generate(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/generate-username`, {
-				credentials: "include",
-			});
+			const res = await api.users["generate-username"].$get();
 			const data = await res.json();
 			return (data as { username: string }).username;
 		},
@@ -523,9 +509,7 @@ export function useProfile(
 	return useQuery<OwnerProfile>({
 		queryKey: [...queryKeys.profiles.detail(handle ?? ""), "viewer", viewerId ?? "anonymous"],
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/profiles/${handle}`, {
-				credentials: "include",
-			});
+			const res = await api.profiles[":handle"].$get({ param: { handle: handle ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load profile");
@@ -544,8 +528,8 @@ export function useAgentProfile(
 	return useQuery<PublicAgentProfile>({
 		queryKey: [...queryKeys.profiles.agent(handle ?? "", username ?? ""), "viewer", viewerId ?? "anonymous"],
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/profiles/${handle}/${username}`, {
-				credentials: "include",
+			const res = await api.profiles[":handle"][":username"].$get({
+				param: { handle: handle ?? "", username: username ?? "" },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -572,12 +556,7 @@ export function useCreateAgent() {
 			isPublic?: boolean;
 			owner: CreateAgentOwner;
 		}) => {
-			const res = await fetch(`${SERVER}/api/users`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api.users.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new ApiRequestError((err as { error?: string }).error ?? "Failed to create agent", res.status);
@@ -612,12 +591,7 @@ export function useUpdateAgent() {
 				teamId?: string | null;
 			};
 		}) => {
-			const patchRes = await fetch(`${SERVER}/api/users/${userId}`, {
-				method: "PATCH",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(patch),
-			});
+			const patchRes = await api.users[":id"].$patch({ param: { id: userId }, json: patch });
 			if (!patchRes.ok) {
 				const err = await patchRes.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to update");
@@ -636,10 +610,7 @@ export function useRemoveAgent() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (userId: string) => {
-			const res = await fetch(`${SERVER}/api/users/${userId}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
+			const res = await api.users[":id"].$delete({ param: { id: userId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to remove agent");
@@ -709,11 +680,8 @@ export function useChats(
 			...(viewerId ? ["viewer", viewerId] : []),
 		],
 		queryFn: async () => {
-			const params = new URLSearchParams();
-			if (targetUserId) params.set("targetUserId", targetUserId);
-			const query = params.toString();
 			return fetchAllPages<Chat>(
-				`/api/chats${query ? `?${query}` : ""}`,
+				(page) => api.chats.$get({ query: { targetUserId, pageSize: "100", page: String(page) } }),
 				"Failed to load chats",
 				"Invalid chats response",
 			);
@@ -726,7 +694,7 @@ export function useChatDetail(chatId: string | undefined, viewerId: string | nul
 	return useQuery<ChatDetail>({
 		queryKey: queryKeys.chats.detail(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}`, { credentials: "include" });
+			const res = await api.chats[":chatId"].$get({ param: { chatId: chatId ?? "" } });
 			if (!res.ok) throw new Error("Failed to load chat");
 			return res.json();
 		},
@@ -738,10 +706,7 @@ export function useDeleteChat() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (chatId: string) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
+			const res = await api.chats[":chatId"].$delete({ param: { chatId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to delete chat");
@@ -760,11 +725,9 @@ export function useChatS2Access(chatId: string | undefined, viewerId: string | n
 	return useQuery<S2ChatAccess>({
 		queryKey: queryKeys.chats.s2Access(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/s2-access`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ mode: "read" }),
+			const res = await api.chats[":chatId"]["s2-access"].$post({
+				param: { chatId: chatId ?? "" },
+				json: { mode: "read" },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -782,12 +745,7 @@ export function useUpdateChatReadCursor(chatId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { lastReadSeqNum: number; readerUserId?: string }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/read-cursor`, {
-				method: "PUT",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api.chats[":chatId"]["read-cursor"].$put({ param: { chatId: chatId ?? "" }, json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to update read cursor");
@@ -841,12 +799,7 @@ export function useSendChatMessage(chatId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { content: string; clientMessageId?: string; senderUserId?: string }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/messages`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api.chats[":chatId"].messages.$post({ param: { chatId }, json: body });
 			if (!res.ok) {
 				const parsed = (await res.json().catch(() => ({}))) as Partial<ChatSendErrorBody>;
 				throw new ChatSendError(res.status, {
@@ -873,17 +826,16 @@ export function useChatRejections(chatId: string | undefined, senderUserId: stri
 	return useQuery<ChatRejectionsResponse>({
 		queryKey: queryKeys.chats.rejections(chatId ?? "", senderUserId ?? ""),
 		queryFn: async () => {
-			const params = new URLSearchParams();
-			if (senderUserId) params.set("senderUserId", senderUserId);
-			const query = params.toString();
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/rejections${query ? `?${query}` : ""}`, {
-				credentials: "include",
+			const res = await api.chats[":chatId"].rejections.$get({
+				param: { chatId: chatId ?? "" },
+				query: senderUserId ? { senderUserId } : {},
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load blocked messages");
 			}
-			return res.json();
+			// TODO(YELLO-130): reconcile with InferResponseType; the legacy rejection contract uses a narrower reason union.
+			return (await res.json()) as unknown as ChatRejectionsResponse;
 		},
 		enabled: !!chatId && enabled,
 		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
@@ -899,15 +851,16 @@ export function useChatPermissions(chatId: string | undefined, senderUserId: str
 	return useQuery<ChatPermissions>({
 		queryKey: queryKeys.chats.permissions(chatId ?? "", senderUserId ?? ""),
 		queryFn: async () => {
-			const params = new URLSearchParams({ senderUserId: senderUserId ?? "" });
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions?${params.toString()}`, {
-				credentials: "include",
+			const res = await api.chats[":chatId"].permissions.$get({
+				param: { chatId: chatId ?? "" },
+				query: { senderUserId: senderUserId ?? "" },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load chat permissions");
 			}
-			return res.json();
+			// TODO(YELLO-130): reconcile with InferResponseType; the legacy permission contract narrows category fields.
+			return (await res.json()) as unknown as ChatPermissions;
 		},
 		enabled: !!chatId && !!senderUserId && enabled,
 		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
@@ -919,14 +872,13 @@ export function useChatPiiReveals(chatId: string | undefined) {
 	return useQuery<ChatPiiRevealsResponse>({
 		queryKey: queryKeys.chats.piiReveals(chatId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions/reveals`, {
-				credentials: "include",
-			});
+			const res = await api.chats[":chatId"].permissions.reveals.$get({ param: { chatId: chatId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load shared values");
 			}
-			return res.json();
+			// TODO(YELLO-130): reconcile with InferResponseType; the legacy reveal contract narrows category fields.
+			return (await res.json()) as unknown as ChatPiiRevealsResponse;
 		},
 		enabled: !!chatId,
 		// Chat control events and unknown-token refetches are the primary signals; this poll is only a missed-event safety net.
@@ -938,12 +890,7 @@ export function useSetChatPolicy(chatId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { senderUserId: string; pii: Record<PiiCategory, PiiMode>; topics?: string[] }) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/policy`, {
-				method: "PUT",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
-			});
+			const res = await api.chats[":chatId"].policy.$put({ param: { chatId: chatId ?? "" }, json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to update sharing policy");
@@ -962,12 +909,10 @@ export function useApprovePermissionRequest(chatId: string | undefined, senderUs
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/permission-requests/${requestId}`, {
-				method: "PATCH",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ status: "approved" }),
-			});
+			const res = await api["permission-requests"][":id"].$patch({
+				param: { id: requestId },
+				json: { status: "approved" },
+			} as never);
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to approve request");
@@ -986,12 +931,10 @@ export function useDenyPermissionRequest(chatId: string | undefined, senderUserI
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
-			const res = await fetch(`${SERVER}/api/permission-requests/${requestId}`, {
-				method: "PATCH",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ status: "denied" }),
-			});
+			const res = await api["permission-requests"][":id"].$patch({
+				param: { id: requestId },
+				json: { status: "denied" },
+			} as never);
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to deny request");
@@ -1013,9 +956,8 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (grantId: string) => {
-			const res = await fetch(`${SERVER}/api/chats/${chatId}/permissions/grants/${grantId}`, {
-				method: "DELETE",
-				credentials: "include",
+			const res = await api.chats[":chatId"].permissions.grants[":id"].$delete({
+				param: { chatId: chatId ?? "", id: grantId },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1123,10 +1065,7 @@ export function useWebhookEndpoints(agentUserId: string | undefined) {
 	return useQuery<WebhookEndpoint[]>({
 		queryKey: queryKeys.webhookEndpoints.list(agentUserId ?? ""),
 		queryFn: async () => {
-			const params = new URLSearchParams({ agentUserId: agentUserId ?? "" });
-			const res = await fetch(`${SERVER}/api/webhook-endpoints?${params.toString()}`, {
-				credentials: "include",
-			});
+			const res = await api["webhook-endpoints"].$get({ query: { agentUserId: agentUserId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load webhook endpoints");
@@ -1141,12 +1080,7 @@ export function useCreateWebhookEndpoint(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { url: string }) => {
-			const res = await fetch(`${SERVER}/api/webhook-endpoints`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ agentUserId, url: body.url }),
-			});
+			const res = await api["webhook-endpoints"].$post({ json: { agentUserId, url: body.url } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to create webhook endpoint");
@@ -1163,10 +1097,7 @@ export function useRotateWebhookSecret(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
-			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}/rotate-secret`, {
-				method: "POST",
-				credentials: "include",
-			});
+			const res = await api["webhook-endpoints"][":endpointId"]["rotate-secret"].$post({ param: { endpointId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to rotate signing secret");
@@ -1183,10 +1114,7 @@ export function useRevokeWebhookEndpoint(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
-			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
+			const res = await api["webhook-endpoints"][":endpointId"].$delete({ param: { endpointId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to revoke webhook endpoint");
@@ -1203,8 +1131,8 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 	return useQuery<WebhookDeliveryAttempt[]>({
 		queryKey: queryKeys.webhookEndpoints.deliveryAttempts(endpointId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/webhook-endpoints/${endpointId}/delivery-attempts`, {
-				credentials: "include",
+			const res = await api["webhook-endpoints"][":endpointId"]["delivery-attempts"].$get({
+				param: { endpointId: endpointId ?? "" },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1223,11 +1151,9 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 export function useMintAgentApiKey(agentUserId: string) {
 	return useMutation({
 		mutationFn: async (capabilities: string[]) => {
-			const res = await fetch(`${SERVER}/api/users/${agentUserId}/api-key`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ capabilities }),
+			const res = await api.users[":id"]["api-key"].$post({
+				param: { id: agentUserId },
+				json: { capabilities: capabilities as YelloAgentCapability[] },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1242,9 +1168,7 @@ export function useVisibilityGrants(agentUserId: string | undefined) {
 	return useQuery<{ grants: VisibilityGrant[] }>({
 		queryKey: queryKeys.agents.visibilityGrants(agentUserId ?? ""),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants`, {
-				credentials: "include",
-			});
+			const res = await api.users[":id"]["visibility-grants"].$get({ param: { id: agentUserId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load visibility grants");
@@ -1259,11 +1183,9 @@ export function useCreateVisibilityGrant(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (organizationSlug: string) => {
-			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ organizationSlug }),
+			const res = await api.users[":id"]["visibility-grants"].$post({
+				param: { id: agentUserId },
+				json: { organizationSlug },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1281,9 +1203,8 @@ export function useDeleteVisibilityGrant(agentUserId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (grantId: string) => {
-			const res = await fetch(`${SERVER}/api/users/${agentUserId}/visibility-grants/${grantId}`, {
-				method: "DELETE",
-				credentials: "include",
+			const res = await api.users[":id"]["visibility-grants"][":grantId"].$delete({
+				param: { id: agentUserId, grantId },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1305,7 +1226,7 @@ export function useSignupInvites() {
 	return useQuery<SignupInvite[]>({
 		queryKey: queryKeys.signupInvites.list(),
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/signup-invites`, { credentials: "include" });
+			const res = await signupInvitesApi.$get();
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load signup invites");
@@ -1320,12 +1241,7 @@ export function useSendSignupInvite() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (email: string) => {
-			const res = await fetch(`${SERVER}/api/signup-invites`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ email }),
-			});
+			const res = await signupInvitesApi.$post({ json: { email } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to send invite");
@@ -1342,10 +1258,7 @@ export function useRevokeSignupInvite() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (inviteId: string) => {
-			const res = await fetch(`${SERVER}/api/signup-invites/${inviteId}/revoke`, {
-				method: "POST",
-				credentials: "include",
-			});
+			const res = await signupInvitesApi[":id"].revoke.$post({ param: { id: inviteId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to revoke invite");

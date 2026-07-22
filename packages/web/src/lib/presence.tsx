@@ -8,6 +8,7 @@ import type {
 	PresenceSnapshotResponse,
 } from "@/components/agents/types";
 import { SERVER } from "@/components/agents/types";
+import { api } from "@/lib/api-client";
 import { queryKeys } from "@/lib/queries";
 
 type PresenceContextValue = {
@@ -50,37 +51,33 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
 		});
 		try {
 			if (!leaseRef.current || !tokenRef.current) {
-				const res = await fetch(`${SERVER}/api/presence/sessions`, {
-					method: "POST",
-					credentials: "include",
-					headers: { "Content-Type": "application/json" },
-					body,
-				});
+				const res = await api.presence.sessions.$post({ json: JSON.parse(body) });
 				if (!res.ok) return;
 				leaseRef.current = (await res.json()) as PresenceSession;
 				tokenRef.current = leaseRef.current.token;
 				return;
 			}
-			const res = await fetch(`${SERVER}/api/presence/sessions/${encodeURIComponent(leaseRef.current.sessionId)}`, {
-				method: "PUT",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
-					"x-presence-token": tokenRef.current,
+			const res = await api.presence.sessions[":sessionId"].$put(
+				{
+					param: { sessionId: leaseRef.current.sessionId },
+					json: JSON.parse(body),
 				},
-				body,
-			});
+				{ headers: { "x-presence-token": tokenRef.current } },
+			);
 			if (res.status === 401 || res.status === 403) {
 				const staleLease = leaseRef.current;
 				const staleToken = tokenRef.current;
 				leaseRef.current = null;
 				tokenRef.current = null;
 				if (res.status === 403 && staleLease && staleToken) {
-					void fetch(`${SERVER}/api/presence/sessions/${encodeURIComponent(staleLease.sessionId)}`, {
-						method: "DELETE",
-						credentials: "include",
-						headers: { "x-presence-token": staleToken },
-					}).catch(() => {});
+					void api.presence.sessions[":sessionId"]
+						.$delete(
+							{
+								param: { sessionId: staleLease.sessionId },
+							},
+							{ headers: { "x-presence-token": staleToken } },
+						)
+						.catch(() => {});
 				}
 				publishRequestedRef.current = true;
 				return;
@@ -170,11 +167,14 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
 			const lease = leaseRef.current;
 			const token = tokenRef.current;
 			if (lease && token) {
-				void fetch(`${SERVER}/api/presence/sessions/${encodeURIComponent(lease.sessionId)}`, {
-					method: "DELETE",
-					credentials: "include",
-					headers: { "x-presence-token": token },
-				}).catch(() => {});
+				void api.presence.sessions[":sessionId"]
+					.$delete(
+						{
+							param: { sessionId: lease.sessionId },
+						},
+						{ headers: { "x-presence-token": token } },
+					)
+					.catch(() => {});
 			}
 			leaseRef.current = null;
 			tokenRef.current = null;
@@ -205,12 +205,7 @@ export function usePresenceSnapshots(userIds: string[], chatId: string | null | 
 	const query = useQuery<PresenceSnapshotResponse>({
 		queryKey: key,
 		queryFn: async () => {
-			const res = await fetch(`${SERVER}/api/presence/query`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ userIds: sortedUserIds, chatId: chatId ?? undefined }),
-			});
+			const res = await api.presence.query.$post({ json: { userIds: sortedUserIds, chatId: chatId ?? undefined } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new PresenceQueryError((err as { error?: string }).error ?? "Failed to load presence", res.status);

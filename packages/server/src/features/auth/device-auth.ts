@@ -2,7 +2,7 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { eq } from "drizzle-orm";
 
-export function cleanUserCode(userCode: string) {
+function cleanUserCode(userCode: string) {
 	return userCode.trim().replace(/-/g, "").toUpperCase();
 }
 

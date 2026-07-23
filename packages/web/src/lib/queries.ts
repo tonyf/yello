@@ -389,7 +389,11 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 				throw new Error((err as { error?: string }).error ?? "Failed to load runtime request");
 			}
 			const payload = (await res.json()) as { data?: PendingAgentRuntime[] };
-			return payload.data?.[0] ?? null;
+			const runtime = payload.data?.[0];
+			// An empty list for a specific authAgentId means the approval link is stale or
+			// expired — surface it as an error instead of rendering an empty approval page.
+			if (!runtime) throw new Error("Runtime request not found or expired");
+			return runtime;
 		},
 		enabled: !!authAgentId,
 	});

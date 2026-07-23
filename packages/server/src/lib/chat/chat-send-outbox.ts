@@ -1,16 +1,16 @@
 import { SeqNumMismatchError } from "@s2-dev/streamstore";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { PendingGrantReveal } from "@server/lib/conversation-policy";
+import type { PendingGrantReveal } from "@server/lib/chat/conversation-policy";
 import {
 	appendChatMessage,
 	type ChatMessageAppendResult,
 	type ChatMessageRecordV1,
 	getS2ChatTail,
 	readS2ChatRecordAt,
-} from "@server/lib/s2-chat";
-import { encryptSecret, isEncryptedSecret } from "@server/lib/secret-encryption";
-import { enqueueWebhookDeliveriesForMessage } from "@server/lib/webhook-delivery";
+} from "@server/lib/chat/s2-chat";
+import { encryptSecret, isEncryptedSecret } from "@server/lib/platform/secret-encryption";
+import { enqueueWebhookDeliveriesForMessage } from "@server/lib/webhooks/webhook-delivery";
 import { and, eq, isNull } from "drizzle-orm";
 
 type ChatSendIntent = typeof schema.chatSendIntent.$inferSelect;

@@ -6,8 +6,8 @@ import {
 	queryPresenceSnapshots,
 	setPresenceAdapterForTest,
 	upsertPresenceSession,
-} from "@server/lib/presence";
-import { closeRedisClient, getRedisClient } from "@server/lib/redis";
+} from "@server/lib/chat/presence";
+import { closeRedisClient, getRedisClient } from "@server/lib/platform/redis";
 import { RedisMemoryServer } from "redis-memory-server";
 
 let redisServer: RedisMemoryServer;

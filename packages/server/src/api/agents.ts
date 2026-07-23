@@ -1,18 +1,18 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { formatAgentHandle } from "@server/lib/agent-handles";
+import { formatAgentHandle } from "@server/lib/agents/agent-handles";
 import {
 	type AgentOwner,
 	getAgentOwnership,
 	getOwnerHandle,
 	listManagedAgentUserIds,
 	resolveAgentOwnersMap,
-} from "@server/lib/agent-ownership";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { authedApp } from "@server/lib/hono";
-import { parsePaginationParams } from "@server/lib/pagination";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { authedApp } from "@server/lib/platform/hono";
+import { parsePaginationParams } from "@server/lib/platform/pagination";
+import { validationHook } from "@server/lib/platform/validators";
 import { ListAgentsQuery, ListAgentsResponse } from "@server/schemas/agents";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";

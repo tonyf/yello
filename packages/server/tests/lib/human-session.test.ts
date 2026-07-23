@@ -1,5 +1,5 @@
-import type { AuthType } from "@server/lib/auth";
-import { requireHumanSession } from "@server/lib/human-session";
+import type { AuthType } from "@server/lib/auth/auth";
+import { requireHumanSession } from "@server/lib/auth/human-session";
 import { Hono } from "hono";
 import { describe, expect, test } from "vitest";
 

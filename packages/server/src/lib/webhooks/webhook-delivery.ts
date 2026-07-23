@@ -1,9 +1,13 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { logger } from "@server/lib/logger";
-import type { ChatMessageAppendResult, ChatMessageRecordV1 } from "@server/lib/s2-chat";
-import { decryptSecret } from "@server/lib/secret-encryption";
-import { sendPinnedWebhookRequest, type WebhookRequest, type WebhookResolver } from "@server/lib/webhook-destination";
+import type { ChatMessageAppendResult, ChatMessageRecordV1 } from "@server/lib/chat/s2-chat";
+import { logger } from "@server/lib/platform/logger";
+import { decryptSecret } from "@server/lib/platform/secret-encryption";
+import {
+	sendPinnedWebhookRequest,
+	type WebhookRequest,
+	type WebhookResolver,
+} from "@server/lib/webhooks/webhook-destination";
 import { and, asc, eq, inArray, isNull, lte, or } from "drizzle-orm";
 
 const WEBHOOK_SIGNATURE_VERSION = "yello.webhook.delivery.v1";

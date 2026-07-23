@@ -1,4 +1,4 @@
-import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/secret-encryption";
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/platform/secret-encryption";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -107,7 +107,7 @@ vi.mock("drizzle-orm", () => ({
 
 const mockAgentSessionHasCapability = vi.fn(() => true);
 const mockCanManageAgent = vi.fn(async () => true);
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/lib/auth/auth", () => ({
 	agentSessionHasCapability: (...a: unknown[]) => mockAgentSessionHasCapability(...a),
 	requireAuth: vi.fn(async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -116,7 +116,7 @@ vi.mock("@server/lib/auth", () => ({
 	}),
 }));
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agents/agent-ownership", () => ({
 	canManageAgent: (...a: unknown[]) => mockCanManageAgent(...(a as [])),
 }));
 
@@ -126,7 +126,7 @@ const mockGetAgentChatCommunicationScope = vi.fn(async () => "contacts" as const
 class MockContactRelationshipRequiredError extends Error {}
 const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 let relationshipMutationActive = false;
-vi.mock("@server/lib/chats", () => ({
+vi.mock("@server/lib/chat/chats", () => ({
 	assertChatMutationAllowed: (...a: unknown[]) => mockAssertChatMutationAllowed(...a),
 	withChatMutationRelationship: async (
 		chat: unknown,
@@ -160,11 +160,11 @@ vi.mock("@server/lib/chats", () => ({
 vi.mock("@server/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
 
 const mockAppendChatControlEvent = vi.fn(async () => {});
-vi.mock("@server/lib/s2-chat", () => ({
+vi.mock("@server/lib/chat/s2-chat", () => ({
 	appendChatControlEvent: (...a: unknown[]) => mockAppendChatControlEvent(...(a as [])),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/lib/platform/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },
@@ -174,7 +174,7 @@ vi.mock("@server/lib/validators", () => ({
 }));
 
 const { default: permissionsRouter, permissionRequests } = await import("@server/api/permissions");
-const { hashShareValueForCategory } = await import("@server/lib/chat-permissions");
+const { hashShareValueForCategory } = await import("@server/lib/chat/chat-permissions");
 const app = new Hono().route("/chats", permissionsRouter).route("/permission-requests", permissionRequests);
 
 function req(method: string, path: string, body?: Record<string, unknown>) {

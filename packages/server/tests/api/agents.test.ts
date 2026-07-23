@@ -88,7 +88,7 @@ const mockCreateApiKey = vi
 	.mockResolvedValue({ key: "agent-api-key" });
 const mockEnrollAgentInOrg = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("agent-user-1");
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/lib/auth/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 	auth: {
 		api: {
@@ -119,7 +119,7 @@ vi.mock("@server/lib/auth", () => ({
 const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
 const mockRequireOrgAdmin = vi.fn<(...args: unknown[]) => Promise<{ id: string; role: string } | null>>();
 
-vi.mock("@server/lib/authorization", () => ({
+vi.mock("@server/lib/auth/authorization", () => ({
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
@@ -127,12 +127,12 @@ vi.mock("@server/lib/authorization", () => ({
 const mockDeleteAgentAfterRelationshipMutations = vi
 	.fn<(...args: unknown[]) => Promise<boolean>>()
 	.mockResolvedValue(true);
-vi.mock("@server/lib/contact-relationships", () => ({
+vi.mock("@server/lib/contacts/contact-relationships", () => ({
 	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
 }));
 
 const mockGetAgentStats = vi.fn();
-vi.mock("@server/lib/agent-stats", () => ({
+vi.mock("@server/lib/agents/agent-stats", () => ({
 	getAgentStats: (...args: unknown[]) => mockGetAgentStats(...args),
 }));
 
@@ -177,7 +177,7 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 	},
 });
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agents/agent-ownership", () => ({
 	getAgentOwnership: async () => nextDbResult()[0] ?? null,
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
@@ -208,7 +208,7 @@ vi.mock("@server/lib/agent-ownership", () => ({
 
 const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
 
-vi.mock("@server/lib/username", () => ({
+vi.mock("@server/lib/agents/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
 	isHandleRegistryConflict: () => false,
 	normalizeUsername: (value: string) =>
@@ -262,7 +262,7 @@ vi.mock("@server/lib/search", () => ({
 	removeAgentDirectorySearchDocument: (...args: unknown[]) => mockRemoveAgentDirectorySearchDocument(...args),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/lib/platform/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },

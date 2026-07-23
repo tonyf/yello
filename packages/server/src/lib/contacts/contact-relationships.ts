@@ -1,10 +1,10 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { formatAgentHandle } from "@server/lib/agent-handles";
-import { agentOwnershipRowsShareOwner } from "@server/lib/agent-ownership";
-import { parseContactPolicy } from "@server/lib/contact-policy";
-import { invalidatePresenceAuthorization } from "@server/lib/presence";
-import { appendChatControlEvent } from "@server/lib/s2-chat";
+import { formatAgentHandle } from "@server/lib/agents/agent-handles";
+import { agentOwnershipRowsShareOwner } from "@server/lib/agents/agent-ownership";
+import { invalidatePresenceAuthorization } from "@server/lib/chat/presence";
+import { appendChatControlEvent } from "@server/lib/chat/s2-chat";
+import { parseContactPolicy } from "@server/lib/contacts/contact-policy";
 import { aliasedTable, and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 const ownerUser = aliasedTable(schema.user, "contact_owner_user");

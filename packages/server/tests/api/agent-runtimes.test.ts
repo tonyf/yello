@@ -93,7 +93,7 @@ const mockDb = {
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/agent-runtimes", () => ({
+vi.mock("@server/lib/agents/agent-runtimes", () => ({
 	activeCapabilityNames: mockActiveCapabilityNames,
 	callAuth: mockCallAuth,
 	getPendingRuntime: mockGetPendingRuntime,
@@ -103,7 +103,7 @@ vi.mock("@server/lib/agent-runtimes", () => ({
 	verifyRuntimeUserCode: mockVerifyRuntimeUserCode,
 }));
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agents/agent-ownership", () => ({
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: mockGetOwnerHandle,
 	getUserScopes: mockGetUserScopes,
@@ -112,7 +112,7 @@ vi.mock("@server/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/lib/auth/auth", () => ({
 	agentSessionHasCapability: mockAgentSessionHasCapability,
 	requireAuth: vi.fn(
 		async (
@@ -129,7 +129,7 @@ vi.mock("@server/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/lib/platform/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },

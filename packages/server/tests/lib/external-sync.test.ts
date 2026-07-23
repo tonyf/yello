@@ -11,7 +11,7 @@ vi.mock("@server/lib/billing", () => ({
 vi.mock("@server/lib/search", () => ({
 	syncAgentDirectorySearchDocumentByUserId: mockSyncAgentDirectorySearchDocumentByUserId,
 }));
-vi.mock("@server/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
+vi.mock("@server/lib/platform/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
 const { claimExternalSyncJobs, externalSyncIdempotencyKey, processExternalSyncJob } = await import(
 	"@server/lib/external-sync"

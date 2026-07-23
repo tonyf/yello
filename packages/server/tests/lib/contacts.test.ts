@@ -55,7 +55,7 @@ vi.mock("drizzle-orm", () => ({
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 }));
 
-const { listContactUserIdsForAgent, listContactUserIdsForAgents } = await import("@server/lib/contacts");
+const { listContactUserIdsForAgent, listContactUserIdsForAgents } = await import("@server/lib/contacts/contacts");
 
 beforeEach(() => {
 	dbResults = [];

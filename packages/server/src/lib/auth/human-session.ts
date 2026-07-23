@@ -1,4 +1,4 @@
-import type { AuthType } from "@server/lib/auth";
+import type { AuthType } from "@server/lib/auth/auth";
 import { createMiddleware } from "hono/factory";
 
 /**

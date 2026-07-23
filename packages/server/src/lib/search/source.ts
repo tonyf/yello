@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { formatAgentHandle } from "@server/lib/agent-handles";
+import { formatAgentHandle } from "@server/lib/agents/agent-handles";
 import {
 	aliasedTable,
 	and,

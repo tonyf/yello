@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/lib/agent-handles";
+import { resolveAgentIdentifier } from "@server/lib/agents/agent-handles";
 import {
 	canAgentDiscoverAgent,
 	canManageAgent,
@@ -9,17 +9,20 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
-} from "@server/lib/agent-ownership";
-import { agentHandleErrorResponse } from "@server/lib/api-error-responses";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { parseContactPolicy, serializeContactPolicy } from "@server/lib/contact-policy";
-import { ContactRelationshipInactiveError, withContactRelationshipExclusive } from "@server/lib/contact-relationships";
-import { authedApp } from "@server/lib/hono";
+} from "@server/lib/agents/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
+import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { parseContactPolicy, serializeContactPolicy } from "@server/lib/contacts/contact-policy";
+import {
+	ContactRelationshipInactiveError,
+	withContactRelationshipExclusive,
+} from "@server/lib/contacts/contact-relationships";
 import { notifyContactRequestCreated } from "@server/lib/notifications";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
-import { rateLimit } from "@server/lib/rate-limit";
-import { validationHook } from "@server/lib/validators";
+import { agentHandleErrorResponse } from "@server/lib/platform/api-error-responses";
+import { authedApp } from "@server/lib/platform/hono";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/platform/pagination";
+import { rateLimit } from "@server/lib/platform/rate-limit";
+import { validationHook } from "@server/lib/platform/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ContactRequestListResponse,

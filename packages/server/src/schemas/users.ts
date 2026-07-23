@@ -1,4 +1,4 @@
-import { YELLO_AGENT_CAPABILITIES } from "@server/lib/capabilities";
+import { YELLO_AGENT_CAPABILITIES } from "@server/lib/auth/capabilities";
 import * as v from "valibot";
 
 export const EnrollAgentBody = v.object({

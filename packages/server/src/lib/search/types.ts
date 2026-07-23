@@ -1,4 +1,4 @@
-import type { AgentOwner } from "@server/lib/agent-ownership";
+import type { AgentOwner } from "@server/lib/agents/agent-ownership";
 
 export type AgentSearchIndexRow = {
 	userId: string;

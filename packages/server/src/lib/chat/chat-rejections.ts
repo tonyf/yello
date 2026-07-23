@@ -1,11 +1,11 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { PermissionDeniedError, PermissionRequiredError } from "@server/lib/chat-permissions";
-import { sanitizeChatMessageContent } from "@server/lib/chat-sanitization";
-import { EmptySanitizedMessageError } from "@server/lib/chats";
-import type { PiiCategory } from "@server/lib/contact-policy";
-import { ConversationPolicyRejectedError } from "@server/lib/conversation-policy";
-import { appendChatControlEvent } from "@server/lib/s2-chat";
+import { PermissionDeniedError, PermissionRequiredError } from "@server/lib/chat/chat-permissions";
+import { sanitizeChatMessageContent } from "@server/lib/chat/chat-sanitization";
+import { EmptySanitizedMessageError } from "@server/lib/chat/chats";
+import { ConversationPolicyRejectedError } from "@server/lib/chat/conversation-policy";
+import { appendChatControlEvent } from "@server/lib/chat/s2-chat";
+import type { PiiCategory } from "@server/lib/contacts/contact-policy";
 import { and, asc, eq, gt } from "drizzle-orm";
 
 export const CHAT_MESSAGE_REJECTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;

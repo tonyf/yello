@@ -1,5 +1,5 @@
-import { canManageAgent } from "@server/lib/agent-ownership";
-import { agentSessionHasCapability } from "@server/lib/auth";
+import { canManageAgent } from "@server/lib/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/lib/auth/auth";
 
 export function createWebhookSigningSecret() {
 	const bytes = new Uint8Array(32);
@@ -7,7 +7,7 @@ export function createWebhookSigningSecret() {
 	return Buffer.from(bytes).toString("base64url");
 }
 
-export { getAgentUser } from "@server/lib/agent-users";
+export { getAgentUser } from "@server/lib/agents/agent-users";
 
 export async function canManageAgentEndpoint(input: {
 	caller: { id: string };

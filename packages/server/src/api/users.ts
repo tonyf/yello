@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getAgentViewerAccess } from "@server/lib/agent-access";
+import { getAgentViewerAccess } from "@server/lib/agents/agent-access";
 import {
 	type AgentOwnershipRow,
 	canManageAgent,
@@ -10,24 +10,24 @@ import {
 	getUserScopes,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
-} from "@server/lib/agent-ownership";
-import { getAgentStats } from "@server/lib/agent-stats";
-import { getAgentUser, getUserById } from "@server/lib/agent-users";
-import { agentSessionHasCapability, auth } from "@server/lib/auth";
-import { requireOrgAdmin } from "@server/lib/authorization";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
-import { isYelloAgentCapability } from "@server/lib/capabilities";
-import { parseContactPolicy } from "@server/lib/contact-policy";
-import { deleteAgentAfterRelationshipMutations } from "@server/lib/contact-relationships";
-import { authedApp } from "@server/lib/hono";
+} from "@server/lib/agents/agent-ownership";
+import { getAgentStats } from "@server/lib/agents/agent-stats";
+import { getAgentUser, getUserById } from "@server/lib/agents/agent-users";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
 	isUsernameAvailable,
 	isValidUsername,
 	normalizeUsername,
-} from "@server/lib/username";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/agents/username";
+import { agentSessionHasCapability, auth } from "@server/lib/auth/auth";
+import { requireOrgAdmin } from "@server/lib/auth/authorization";
+import { isYelloAgentCapability } from "@server/lib/auth/capabilities";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
+import { parseContactPolicy } from "@server/lib/contacts/contact-policy";
+import { deleteAgentAfterRelationshipMutations } from "@server/lib/contacts/contact-relationships";
+import { authedApp } from "@server/lib/platform/hono";
+import { validationHook } from "@server/lib/platform/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateAgentApiKeyBody,

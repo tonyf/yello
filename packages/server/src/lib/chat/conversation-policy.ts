@@ -5,10 +5,10 @@ import {
 	resolvePiiShareDecision,
 	type SendContext,
 	type TokenAction,
-} from "@server/lib/chat-permissions";
-import { REDACTION_LABELS, sanitizeChatMessageContent } from "@server/lib/chat-sanitization";
-import { type ContactPolicy, getConversationInstructions } from "@server/lib/contact-policy";
-import { encryptSecret } from "@server/lib/secret-encryption";
+} from "@server/lib/chat/chat-permissions";
+import { REDACTION_LABELS, sanitizeChatMessageContent } from "@server/lib/chat/chat-sanitization";
+import { type ContactPolicy, getConversationInstructions } from "@server/lib/contacts/contact-policy";
+import { encryptSecret } from "@server/lib/platform/secret-encryption";
 import { and, eq, isNull } from "drizzle-orm";
 
 export type ConversationPolicyResult = {

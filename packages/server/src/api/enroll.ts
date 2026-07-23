@@ -1,11 +1,11 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { AuthType } from "@server/lib/auth";
-import { auth, enrollAgentInOrg } from "@server/lib/auth";
+import { isHandleRegistryConflict } from "@server/lib/agents/username";
+import type { AuthType } from "@server/lib/auth/auth";
+import { auth, enrollAgentInOrg } from "@server/lib/auth/auth";
 import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
-import { isHandleRegistryConflict } from "@server/lib/username";
-import { validationHook } from "@server/lib/validators";
+import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { EnrollAgentBody, EnrollAgentResponse } from "@server/schemas/users";
 import { APIError } from "better-auth";

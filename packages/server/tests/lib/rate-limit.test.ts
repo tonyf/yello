@@ -1,4 +1,4 @@
-import { rateLimit, resetRateLimitMemory } from "@server/lib/rate-limit";
+import { rateLimit, resetRateLimitMemory } from "@server/lib/platform/rate-limit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 

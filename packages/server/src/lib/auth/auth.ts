@@ -7,29 +7,20 @@ import * as schema from "@server/db/schema";
 import {
 	type CapabilityConstraintContext,
 	capabilityGrantMatchesContext,
-} from "@server/lib/agent-capability-constraints";
-import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@server/lib/authorization";
-import { hasOrganizationPlan, isOrgBillingManager } from "@server/lib/billing";
-import { contactCapabilityContext } from "@server/lib/contact-capability-context";
+} from "@server/lib/agents/agent-capability-constraints";
 import {
-	deleteAgentAfterRelationshipMutations,
-	type ListAgentContactsInput,
-	listAgentContacts,
-	type RemoveAgentContactInput,
-	removeAgentContact,
-} from "@server/lib/contact-relationships";
-import {
-	sendCollaboratorInviteEmail,
-	sendEmail,
-	sendResetPasswordEmail,
-	sendVerificationEmail,
-} from "@server/lib/email";
+	decideUsernameUpdate,
+	generateUniqueUsername,
+	isUsernameAvailable,
+	isValidUsername,
+	normalizeUsername,
+} from "@server/lib/agents/username";
+import { canManageInvitationRole, canonicalizeOrganizationRoles } from "@server/lib/auth/authorization";
 import {
 	canUserCreateOrganization,
 	organizationAccessControl,
 	organizationRoles,
-} from "@server/lib/organization-access";
-import { getPortlessTrustedOrigins, getWebUrl } from "@server/lib/portless";
+} from "@server/lib/auth/organization-access";
 import {
 	acceptReservedSignupInvite,
 	isSignupInviteRequired,
@@ -37,14 +28,23 @@ import {
 	releaseSignupInviteReservation,
 	reserveSignupInviteForEmail,
 	type SignupInviteReservation,
-} from "@server/lib/signup-invites";
+} from "@server/lib/auth/signup-invites";
+import { hasOrganizationPlan, isOrgBillingManager } from "@server/lib/billing";
+import { contactCapabilityContext } from "@server/lib/contacts/contact-capability-context";
 import {
-	decideUsernameUpdate,
-	generateUniqueUsername,
-	isUsernameAvailable,
-	isValidUsername,
-	normalizeUsername,
-} from "@server/lib/username";
+	deleteAgentAfterRelationshipMutations,
+	type ListAgentContactsInput,
+	listAgentContacts,
+	type RemoveAgentContactInput,
+	removeAgentContact,
+} from "@server/lib/contacts/contact-relationships";
+import {
+	sendCollaboratorInviteEmail,
+	sendEmail,
+	sendResetPasswordEmail,
+	sendVerificationEmail,
+} from "@server/lib/email";
+import { getPortlessTrustedOrigins, getWebUrl } from "@server/lib/platform/portless";
 import { YELLO_AGENT_CAPABILITY_INPUTS } from "@yellobook/core/contracts";
 import { autumn } from "autumn-js/better-auth";
 import { APIError, betterAuth } from "better-auth";
@@ -55,9 +55,9 @@ import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 
-export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@server/lib/capabilities";
+export { YELLO_AGENT_CAPABILITIES, type YelloAgentCapability } from "@server/lib/auth/capabilities";
 
-import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@server/lib/capabilities";
+import { parseStoredCapabilities, YELLO_AGENT_CAPABILITIES } from "@server/lib/auth/capabilities";
 
 export const YELLO_AGENT_CAPABILITY_SET = new Set<string>(YELLO_AGENT_CAPABILITIES);
 

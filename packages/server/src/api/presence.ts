@@ -1,6 +1,6 @@
-import { listManagedAgentUserIds } from "@server/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { agentSessionHasCapability } from "@server/lib/auth";
+import { listManagedAgentUserIds } from "@server/lib/agents/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
+import { agentSessionHasCapability } from "@server/lib/auth/auth";
 import {
 	assertChatMutationAllowed,
 	ContactRelationshipRequiredError,
@@ -10,9 +10,7 @@ import {
 	getChatDetail,
 	isChatParticipant,
 	withChatMutationRelationship,
-} from "@server/lib/chats";
-import { authedApp } from "@server/lib/hono";
-import { logger, serializeError } from "@server/lib/logger";
+} from "@server/lib/chat/chats";
 import {
 	addPresenceInvalidationListener,
 	createPresenceSession,
@@ -24,9 +22,11 @@ import {
 	shouldRotatePresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@server/lib/presence";
-import { rateLimit } from "@server/lib/rate-limit";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/chat/presence";
+import { authedApp } from "@server/lib/platform/hono";
+import { logger, serializeError } from "@server/lib/platform/logger";
+import { rateLimit } from "@server/lib/platform/rate-limit";
+import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse, openApiNoContentResponse } from "@server/schemas/common";
 import {
 	CreatePresenceSessionBody,

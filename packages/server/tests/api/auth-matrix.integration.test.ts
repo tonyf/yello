@@ -62,10 +62,10 @@ vi.mock("@server/lib/billing", () => ({
 	lockAndCheckAgentCreationQuota: vi.fn(async () => true),
 	trackAgentDelta: vi.fn(async () => {}),
 }));
-vi.mock("@server/lib/auth", async () => {
+vi.mock("@server/lib/auth/auth", async () => {
 	// Real constraint matching; only session resolution is simulated.
-	const constraints = await vi.importActual<typeof import("@server/lib/agent-capability-constraints")>(
-		"@server/lib/agent-capability-constraints",
+	const constraints = await vi.importActual<typeof import("@server/lib/agents/agent-capability-constraints")>(
+		"@server/lib/agents/agent-capability-constraints",
 	);
 	type Grant = { capability: string; status: string; constraints?: unknown; expiresAt?: unknown };
 	type FakeAgentSession = { agent: { id: string; capabilityGrants: Grant[] } } | null | undefined;
@@ -196,7 +196,7 @@ let world: World;
 
 beforeAll(async () => {
 	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
-	const { resetSecretEncryptionKeyCache } = await import("@server/lib/secret-encryption");
+	const { resetSecretEncryptionKeyCache } = await import("@server/lib/platform/secret-encryption");
 	resetSecretEncryptionKeyCache();
 	world = await buildWorld();
 });

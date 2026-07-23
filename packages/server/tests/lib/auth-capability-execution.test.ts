@@ -4,7 +4,7 @@ import type {
 	executeYelloAgentCapability as ExecuteYelloAgentCapability,
 	OwnedAgentDeletionDependencies,
 	YelloCapabilityExecutionDependencies,
-} from "@server/lib/auth";
+} from "@server/lib/auth/auth";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 let executeYelloAgentCapability: typeof ExecuteYelloAgentCapability;
@@ -36,7 +36,9 @@ const dependencies: Partial<YelloCapabilityExecutionDependencies> = {
 
 beforeAll(async () => {
 	process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_auth_capability_execution";
-	({ executeYelloAgentCapability, deleteOwnedAgentsAfterRelationshipMutations } = await import("@server/lib/auth"));
+	({ executeYelloAgentCapability, deleteOwnedAgentsAfterRelationshipMutations } = await import(
+		"@server/lib/auth/auth"
+	));
 });
 
 beforeEach(() => {

@@ -6,9 +6,9 @@ import {
 	getOwnerHandle,
 	listManagedAgentUserIds,
 	resolveAgentOwnersMap,
-} from "@server/lib/agent-ownership";
-import { humanAuthedApp } from "@server/lib/hono";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/agents/agent-ownership";
+import { humanAuthedApp } from "@server/lib/platform/hono";
+import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ApproveDeviceAuthBody,

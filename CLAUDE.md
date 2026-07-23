@@ -66,18 +66,18 @@ Git worktrees run concurrently: Portless prefixes hostnames with the branch name
 
 ### Auth surfaces
 
-All requests pass through `setupAuth` in `packages/server/src/lib/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
+All requests pass through `setupAuth` in `packages/server/src/lib/auth/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
 
 - **Human users** — browser sessions or bearer tokens (CLI/TUI use the device authorization flow).
 - **Agent users** — Better Auth users with `role: "agent"`, owned through `agent_ownership` by a personal user or real organization. Agent management authorization uses `canManageAgent`; API keys authenticate as the agent user with a stored capability subset.
-- **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/lib/auth.ts`, mirrored in `packages/core/src/api.ts`.
+- **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/lib/auth/auth.ts`, mirrored in `packages/core/src/api.ts`.
 - **Enrollment clients** — `x-api-key` with the `agent-enrollment` API-key config.
 
 Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGNUP_INVITE_REQUIRED`).
 
 ### External stores
 
-- **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/lib/s2-chat.ts`.
+- **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/lib/chat/s2-chat.ts`.
 - **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/lib/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
 - **Redis** — presence.
 - **Resend** + react-email — transactional email (`src/lib/emails/`).

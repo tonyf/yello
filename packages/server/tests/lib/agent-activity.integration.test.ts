@@ -9,7 +9,7 @@ vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 
 const { db } = await testDbPromise;
 const schema = await import("@server/db/schema");
-const { getLatestAgentLastUsedAt } = await import("@server/lib/agent-activity");
+const { getLatestAgentLastUsedAt } = await import("@server/lib/agents/agent-activity");
 const { makeUser } = await import("../helpers/test-db");
 
 describe("getLatestAgentLastUsedAt", () => {

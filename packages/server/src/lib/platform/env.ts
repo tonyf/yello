@@ -3,7 +3,7 @@
  * so misconfigured deployments fail fast instead of erroring on first use.
  */
 
-import { decodeSecretEncryptionKey } from "@server/lib/secret-encryption";
+import { decodeSecretEncryptionKey } from "@server/lib/platform/secret-encryption";
 
 const SERVER_REQUIRED_IN_PRODUCTION = [
 	"DATABASE_URL",

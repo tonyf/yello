@@ -1,19 +1,19 @@
-import { auth } from "@server/lib/auth";
+import { auth } from "@server/lib/auth/auth";
 import "dotenv/config";
 import {
 	isManagedAgentUser,
 	isPersonalAgentOwnerUser,
 	isRequiredAgentOrganizationManager,
 	isYelloLifecycleProtectedUser,
-} from "@server/lib/agent-ownership";
-import type { AuthType } from "@server/lib/auth";
+} from "@server/lib/agents/agent-ownership";
+import type { AuthType } from "@server/lib/auth/auth";
 import {
 	canAssignOrganizationRoles,
 	canCancelInvitation,
 	canCreateOrResendInvitation,
 	requireOrgAdmin,
-} from "@server/lib/authorization";
-import { requireHumanSession } from "@server/lib/human-session";
+} from "@server/lib/auth/authorization";
+import { requireHumanSession } from "@server/lib/auth/human-session";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 

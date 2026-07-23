@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getLatestAgentLastUsedAt } from "@server/lib/agent-activity";
+import { getLatestAgentLastUsedAt } from "@server/lib/agents/agent-activity";
 import { count, eq } from "drizzle-orm";
 
 export async function getAgentStats(agentUserId: string, options: { includeLastActiveAt?: boolean } = {}) {

@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { isValidUsername, normalizeUsername } from "@server/lib/username";
+import { isValidUsername, normalizeUsername } from "@server/lib/agents/username";
 import { and, eq, isNull, or } from "drizzle-orm";
 
 export type ResolvedAgentHandle = {

@@ -4,7 +4,7 @@
  * embed it without key material.
  *
  * Use inside a vi.mock factory:
- *   vi.mock("@server/lib/s2-chat", async () => (await import("../helpers/fake-s2")).createS2ChatFake());
+ *   vi.mock("@server/lib/chat/s2-chat", async () => (await import("../helpers/fake-s2")).createS2ChatFake());
  */
 export function createS2ChatFake() {
 	const streams = new Map<string, unknown[]>();

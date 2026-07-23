@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { isOrgAdmin } from "@server/lib/authorization";
+import { isOrgAdmin } from "@server/lib/auth/authorization";
 import { and, eq, inArray, or } from "drizzle-orm";
 
 export type AgentOwner =

@@ -20,7 +20,7 @@ const mockIsOrgMember = vi.fn<(...args: unknown[]) => Promise<boolean>>();
 
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/lib/auth/auth", () => ({
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
 		c.set("session", currentSession);

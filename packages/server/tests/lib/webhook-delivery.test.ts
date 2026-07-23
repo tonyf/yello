@@ -1,17 +1,17 @@
-import type { ChatMessageRecordV1 } from "@server/lib/s2-chat";
-import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/secret-encryption";
+import type { ChatMessageRecordV1 } from "@server/lib/chat/s2-chat";
+import { encryptSecret, resetSecretEncryptionKeyCache } from "@server/lib/platform/secret-encryption";
 import {
 	buildWebhookDeliveryPayload,
 	createWebhookDeliverySignature,
 	deliverDueWebhookAttempts,
 	getWebhookRetryState,
-} from "@server/lib/webhook-delivery";
+} from "@server/lib/webhooks/webhook-delivery";
 import {
 	isPublicIpAddress,
 	resolveWebhookDestination,
 	sendPinnedWebhookRequest,
 	type WebhookRequest,
-} from "@server/lib/webhook-destination";
+} from "@server/lib/webhooks/webhook-destination";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64url");

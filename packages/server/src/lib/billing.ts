@@ -19,8 +19,8 @@
 
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { isOrgAdmin } from "@server/lib/authorization";
-import { logger } from "@server/lib/logger";
+import { isOrgAdmin } from "@server/lib/auth/authorization";
+import { logger } from "@server/lib/platform/logger";
 import { Autumn } from "autumn-js";
 import { and, count, eq } from "drizzle-orm";
 

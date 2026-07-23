@@ -1,8 +1,8 @@
 import { db, dbPool } from "@server/db";
 import * as schema from "@server/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@server/lib/billing";
-import { logger } from "@server/lib/logger";
-import { deleteS2ChatStream } from "@server/lib/s2-chat";
+import { deleteS2ChatStream } from "@server/lib/chat/s2-chat";
+import { logger } from "@server/lib/platform/logger";
 import { syncAgentDirectorySearchDocumentByUserId } from "@server/lib/search";
 import { and, count, eq, or } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";

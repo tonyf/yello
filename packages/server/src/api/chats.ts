@@ -1,17 +1,16 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/lib/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agent-ownership";
-import { agentHandleErrorResponse } from "@server/lib/api-error-responses";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat-rejections";
+import { resolveAgentIdentifier } from "@server/lib/agents/agent-handles";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat/chat-rejections";
 import {
 	ChatSendConflictError,
 	ChatSendRecoveringError,
 	ChatSendRelationshipGenerationError,
 	recoverExistingChatMessage,
 	sendRecoverableChatMessage,
-} from "@server/lib/chat-send-outbox";
+} from "@server/lib/chat/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
 	ContactRelationshipRequiredError,
@@ -26,10 +25,7 @@ import {
 	isChatParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
-} from "@server/lib/chats";
-import { authedApp } from "@server/lib/hono";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
-import { rateLimit } from "@server/lib/rate-limit";
+} from "@server/lib/chat/chats";
 import {
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
@@ -37,8 +33,12 @@ import {
 	readLocalS2ChatMessages,
 	sha256Base64Url,
 	signChatMessage,
-} from "@server/lib/s2-chat";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/chat/s2-chat";
+import { agentHandleErrorResponse } from "@server/lib/platform/api-error-responses";
+import { authedApp } from "@server/lib/platform/hono";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/platform/pagination";
+import { rateLimit } from "@server/lib/platform/rate-limit";
+import { validationHook } from "@server/lib/platform/validators";
 import {
 	ChatCreateResponse,
 	ChatDeleteResponse,

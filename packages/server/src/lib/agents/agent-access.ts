@@ -4,7 +4,7 @@ import {
 	type AgentOwnershipRow,
 	agentOwnershipRowsShareOwner,
 	getAgentOwnerAccessForTargets,
-} from "@server/lib/agent-ownership";
+} from "@server/lib/agents/agent-ownership";
 import { and, eq, inArray, or } from "drizzle-orm";
 
 /**

@@ -80,7 +80,7 @@ const mockDb = {
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/lib/auth/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) =>
 		mockAgentSessionHasCapability(...(args as [unknown, string, { communicationScope?: string } | undefined])),
 	requireAgentCapability: vi.fn(() => null),
@@ -100,7 +100,7 @@ vi.mock("@server/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/lib/platform/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -224,11 +224,11 @@ const mockResolveAgentIdentifier = vi.fn(
 	},
 );
 
-vi.mock("@server/lib/agent-handles", () => ({
+vi.mock("@server/lib/agents/agent-handles", () => ({
 	resolveAgentIdentifier: (...args: unknown[]) => mockResolveAgentIdentifier(...(args as [])),
 }));
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/lib/agents/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
 		const allowed = await Promise.all(
@@ -245,8 +245,8 @@ vi.mock("@server/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: (userIds: string[]) => mockResolveAgentOwnersMap(userIds),
 }));
 
-vi.mock("@server/lib/chats", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@server/lib/chats")>();
+vi.mock("@server/lib/chat/chats", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/lib/chat/chats")>();
 	return {
 		...actual,
 		activeChatAgentsShareOwner: (...args: unknown[]) => mockActiveChatAgentsShareOwner(...(args as [])),
@@ -263,7 +263,7 @@ vi.mock("@server/lib/chats", async (importOriginal) => {
 	};
 });
 
-vi.mock("@server/lib/s2-chat", () => ({
+vi.mock("@server/lib/chat/s2-chat", () => ({
 	appendChatMessage: (...args: unknown[]) => mockAppendChatMessage(...args),
 	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...args),
 	deleteS2ChatStream: (...args: unknown[]) => mockDeleteS2ChatStream(...args),
@@ -272,7 +272,7 @@ vi.mock("@server/lib/s2-chat", () => ({
 	signChatMessage: (...args: unknown[]) => mockSignChatMessage(...args),
 }));
 
-vi.mock("@server/lib/chat-sanitization", () => ({
+vi.mock("@server/lib/chat/chat-sanitization", () => ({
 	REDACTION_LABELS: {
 		email: "[redacted email]",
 		phone: "[redacted phone]",
@@ -291,11 +291,11 @@ vi.mock("@server/lib/chat-sanitization", () => ({
 	maskPiiValue: (category: string, value: string) => `masked:${category}:${value}`,
 }));
 
-vi.mock("@server/lib/webhook-delivery", () => ({
+vi.mock("@server/lib/webhooks/webhook-delivery", () => ({
 	enqueueWebhookDeliveriesForMessage: (...args: unknown[]) => mockEnqueueWebhookDeliveriesForMessage(...args),
 }));
 
-vi.mock("@server/lib/chat-send-outbox", () => {
+vi.mock("@server/lib/chat/chat-send-outbox", () => {
 	class ChatSendConflictError extends Error {}
 	class ChatSendRecoveringError extends Error {}
 	class ChatSendRelationshipGenerationError extends Error {}
@@ -371,8 +371,8 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: chatsRouter } = await import("@server/api/chats");
-const { ContactRelationshipRequiredError } = await import("@server/lib/chats");
-const { ChatSendRecoveringError } = await import("@server/lib/chat-send-outbox");
+const { ContactRelationshipRequiredError } = await import("@server/lib/chat/chats");
+const { ChatSendRecoveringError } = await import("@server/lib/chat/chat-send-outbox");
 const app = new Hono().route("/", chatsRouter);
 
 // A contact policy that redacts only phone; every other category is explicitly allowed.
@@ -466,7 +466,7 @@ beforeEach(() => {
 		const prepared = await input.prepare();
 		const append = await mockAppendChatMessage({ record: prepared.message });
 		try {
-			const { persistGrantReveals } = await import("@server/lib/conversation-policy");
+			const { persistGrantReveals } = await import("@server/lib/chat/conversation-policy");
 			await persistGrantReveals(prepared.pendingReveals);
 		} catch (error) {
 			console.error("[chat-reveals] Failed to persist chat grant reveals", {

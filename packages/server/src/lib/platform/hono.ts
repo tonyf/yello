@@ -1,6 +1,6 @@
-import type { AuthenticatedAuthType, AuthType } from "@server/lib/auth";
-import { requireAuth } from "@server/lib/auth";
-import { requireHumanSession } from "@server/lib/human-session";
+import type { AuthenticatedAuthType, AuthType } from "@server/lib/auth/auth";
+import { requireAuth } from "@server/lib/auth/auth";
+import { requireHumanSession } from "@server/lib/auth/human-session";
 import { Hono } from "hono";
 import { createFactory } from "hono/factory";
 

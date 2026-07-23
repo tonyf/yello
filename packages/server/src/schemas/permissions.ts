@@ -4,7 +4,7 @@ import {
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory as PiiCategoryType,
-} from "@server/lib/contact-policy";
+} from "@server/lib/contacts/contact-policy";
 import * as v from "valibot";
 
 const PiiCategory = v.picklist(PII_CATEGORIES);

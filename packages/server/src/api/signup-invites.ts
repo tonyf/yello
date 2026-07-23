@@ -1,14 +1,14 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { requireAuth } from "@server/lib/auth";
+import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
+import { requireAuth } from "@server/lib/auth/auth";
+import { createSignupInvite, getUsableSignupInviteByToken } from "@server/lib/auth/signup-invites";
 import { sendSignupInviteEmail } from "@server/lib/email";
-import { apiApp } from "@server/lib/hono";
-import { getWebUrl } from "@server/lib/portless";
-import { rateLimit } from "@server/lib/rate-limit";
-import { createSignupInvite, getUsableSignupInviteByToken } from "@server/lib/signup-invites";
-import { validationHook } from "@server/lib/validators";
+import { apiApp } from "@server/lib/platform/hono";
+import { getWebUrl } from "@server/lib/platform/portless";
+import { rateLimit } from "@server/lib/platform/rate-limit";
+import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateSignupInviteBody,

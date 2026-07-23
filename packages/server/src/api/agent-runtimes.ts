@@ -8,8 +8,8 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
-} from "@server/lib/agent-ownership";
-import { activeCapabilityNames } from "@server/lib/agent-runtime-helpers";
+} from "@server/lib/agents/agent-ownership";
+import { activeCapabilityNames } from "@server/lib/agents/agent-runtime-helpers";
 import {
 	callAuth,
 	getPendingRuntime,
@@ -17,11 +17,11 @@ import {
 	readAuthJson,
 	validateCapabilityList,
 	verifyRuntimeUserCode,
-} from "@server/lib/agent-runtimes";
-import { agentSessionHasCapability, requireAuth } from "@server/lib/auth";
-import { isYelloAgentCapability } from "@server/lib/capabilities";
-import { authedApp } from "@server/lib/hono";
-import { validationHook } from "@server/lib/validators";
+} from "@server/lib/agents/agent-runtimes";
+import { agentSessionHasCapability, requireAuth } from "@server/lib/auth/auth";
+import { isYelloAgentCapability } from "@server/lib/auth/capabilities";
+import { authedApp } from "@server/lib/platform/hono";
+import { validationHook } from "@server/lib/platform/validators";
 import {
 	AgentRuntimeRegisterBody,
 	AgentRuntimesQuery,

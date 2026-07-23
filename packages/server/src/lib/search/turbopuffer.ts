@@ -1,4 +1,4 @@
-import { formatAgentHandle } from "@server/lib/agent-handles";
+import { formatAgentHandle } from "@server/lib/agents/agent-handles";
 import { createEmbedding } from "@server/lib/turbopuffer";
 import type { Filter, Row } from "@turbopuffer/turbopuffer/resources";
 import { AGENT_SEARCH_INDEX_NAME, AGENT_SEARCH_READ_INDEX_NAMES } from "./constants";

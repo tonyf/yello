@@ -239,7 +239,7 @@ const app = authedApp({ requireAuth: false })
 			security: [{ bearerAuth: [] }],
 			responses: {
 				"200": openApiJsonResponse("Agent runtimes", AgentRuntimesResponse),
-				...openApiErrorResponses([401, 403, 404]),
+				...openApiErrorResponses([400, 401, 403, 404]),
 			},
 		}),
 		sValidator("query", AgentRuntimesQuery, validationHook),
@@ -248,25 +248,12 @@ const app = authedApp({ requireAuth: false })
 			const { agentUserId, status } = c.req.valid("query");
 			if (status === "pending") {
 				if (user.role === "agent") return c.json({ error: "Only humans can approve agent runtimes" }, 403);
-				const requestedIds = agentUserId
-					? [agentUserId]
-					: Array.from(
-							new Set(
-								(
-									await db
-										.select({ authAgentId: schema.approvalRequest.agentId })
-										.from(schema.approvalRequest)
-										.where(
-											and(
-												eq(schema.approvalRequest.method, "device_authorization"),
-												inArray(schema.approvalRequest.status, ["pending", "approved"]),
-											),
-										)
-								)
-									.map((row) => row.authAgentId)
-									.filter((id): id is string => !!id),
-							),
-						);
+				// Pending runtimes are not owned yet: the device-approval link's authAgentId is
+				// the lookup capability. Never enumerate other users' in-flight registrations.
+				if (!agentUserId) {
+					return c.json({ error: "agentUserId is required when listing pending runtimes" }, 400);
+				}
+				const requestedIds = [agentUserId];
 				const manageableAgentIds = await listManagedAgentUserIds(user.id);
 				const creatableScopes = (await getUserScopes(user.id)).filter(
 					(scope) => scope.type === "personal" || scope.canManage,

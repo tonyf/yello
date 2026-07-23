@@ -73,6 +73,8 @@ delivery pipeline.
    itself) — status, attemptCount, lastError, responseStatus.
 2. Fix the receiver (or rotate its secret if signatures fail:
    `POST /api/webhook-endpoints/:endpointId/rotate-secret`).
+3. Requeue: `POST /api/webhook-endpoints/:endpointId/delivery-attempts/:attemptId/retry`
+   (dead-lettered attempts only; endpoint must be active). The next worker tick picks it up.
 
 ## External desired-state reconciliation
 

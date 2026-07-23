@@ -44,6 +44,15 @@ export const WebhookEndpointResponse = v.looseObject({
 export const WebhookEndpointListResponse = v.array(WebhookEndpointResponse);
 export const WebhookDeliveryAttemptsResponse = v.array(v.unknown());
 
+export const WebhookDeliveryAttemptParam = v.object({
+	endpointId: v.pipe(v.string(), v.nonEmpty("endpointId is required")),
+	attemptId: v.pipe(v.string(), v.nonEmpty("attemptId is required")),
+});
+
+export const WebhookRetryResponse = v.object({
+	requeued: v.literal(true),
+});
+
 export const WebhookSecretRotationResponse = v.object({
 	id: v.string(),
 	signingSecret: v.string(),

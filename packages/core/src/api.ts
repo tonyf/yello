@@ -1546,22 +1546,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
-		async updateWebhookEndpoint(
-			endpointId: string,
-			body: {
-				url?: string;
-				deliveryMode?: "webhook";
-			},
-		): Promise<WebhookEndpoint> {
-			return unwrap<WebhookEndpoint>(
-				await rpcFetch(rpc["webhook-endpoints"][":endpointId"].$url({ param: { endpointId } }), {
-					method: "PATCH",
-					headers: await buildHeaders({ capability: "profile:update" }),
-					body: JSON.stringify(body),
-				}),
-			);
-		},
-
 		async rotateWebhookEndpointSecret(endpointId: string): Promise<RotatedWebhookEndpointSecret> {
 			return unwrap<RotatedWebhookEndpointSecret>(
 				await rpc["webhook-endpoints"][":endpointId"]["rotate-secret"].$post(

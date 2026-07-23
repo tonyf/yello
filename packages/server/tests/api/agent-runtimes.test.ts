@@ -257,6 +257,14 @@ beforeEach(() => {
 });
 
 describe("agent runtimes API", () => {
+	test("pending listing without agentUserId is rejected", async () => {
+		const res = await app.request("/?status=pending");
+
+		expect(res.status).toBe(400);
+		const body = await res.json();
+		expect(body.error).toContain("agentUserId is required");
+	});
+
 	test("pending lists manageable agents by user id with owner handles", async () => {
 		pushDbResult([
 			{ userId: "agent-1", name: "Agent One", username: "one" },

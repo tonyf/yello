@@ -13,14 +13,16 @@ import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/comm
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
+	WebhookDeliveryAttemptParam,
 	WebhookDeliveryAttemptsResponse,
 	WebhookEndpointListResponse,
 	WebhookEndpointParam,
 	WebhookEndpointResponse,
+	WebhookRetryResponse,
 	WebhookRevocationResponse,
 	WebhookSecretRotationResponse,
 } from "@server/schemas/webhook-endpoints";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
 
@@ -236,6 +238,57 @@ const app = authedApp()
 					deliveredAt: attempt.deliveredAt?.toISOString() ?? null,
 				})),
 			);
+		},
+	)
+
+	/** POST /:endpointId/delivery-attempts/:attemptId/retry — Requeue a dead-lettered delivery. */
+	.post(
+		"/:endpointId/delivery-attempts/:attemptId/retry",
+		describeRoute({
+			description: "Requeue a dead-lettered delivery attempt for an active webhook endpoint.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Delivery attempt requeued", WebhookRetryResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
+		sValidator("param", WebhookDeliveryAttemptParam, validationHook),
+		async (c) => {
+			const { endpointId, attemptId } = c.req.valid("param");
+			const result = await getManageableEndpoint(c, endpointId);
+			if (result.response) return result.response;
+			const endpoint = result.endpoint;
+
+			if (endpoint.status !== "active") {
+				return c.json({ error: "Only active webhook endpoints can retry deliveries" }, 400);
+			}
+
+			const [attempt] = await db
+				.select({
+					id: schema.agentWebhookDeliveryAttempt.id,
+					status: schema.agentWebhookDeliveryAttempt.status,
+				})
+				.from(schema.agentWebhookDeliveryAttempt)
+				.where(
+					and(
+						eq(schema.agentWebhookDeliveryAttempt.id, attemptId),
+						eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId),
+					),
+				)
+				.limit(1);
+
+			if (!attempt) return c.json({ error: "Delivery attempt not found" }, 404);
+			if (attempt.status !== "dead_letter") {
+				return c.json({ error: "Only dead-lettered deliveries can be retried" }, 400);
+			}
+
+			const now = new Date();
+			await db
+				.update(schema.agentWebhookDeliveryAttempt)
+				.set({ status: "pending", nextAttemptAt: now, updatedAt: now })
+				.where(eq(schema.agentWebhookDeliveryAttempt.id, attemptId));
+
+			return c.json({ requeued: true as const });
 		},
 	)
 

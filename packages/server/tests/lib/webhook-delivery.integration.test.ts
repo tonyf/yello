@@ -310,6 +310,39 @@ describe("webhook delivery worker (integration)", () => {
 		expect(receiver.received).toHaveLength(3);
 	});
 
+	it("requeues a dead-lettered attempt via the retry route and redelivers it", async () => {
+		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
+		const { org, endpoint, attempt } = await seedEndpointWithMessage();
+
+		// Drive to dead-letter quickly.
+		const failing = makeReceiver([500]);
+		await deliverDueWebhookAttempts({ fetchFn: failing.fetchFn, maxAttempts: 1 });
+		let [row] = await db
+			.select()
+			.from(schema.agentWebhookDeliveryAttempt)
+			.where(eq(schema.agentWebhookDeliveryAttempt.id, attempt.id));
+		expect(row?.status).toBe("dead_letter");
+
+		// Org owner requeues through the API route.
+		const owner = await makeHuman(db, org.id, "owner");
+		currentUser.id = owner.user.id;
+		currentUser.role = owner.user.role ?? null;
+		const app = (await import("@server/api/webhook-endpoints")).default;
+		const res = await app.request(`/${endpoint.id}/delivery-attempts/${attempt.id}/retry`, { method: "POST" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ requeued: true });
+
+		[row] = await db
+			.select()
+			.from(schema.agentWebhookDeliveryAttempt)
+			.where(eq(schema.agentWebhookDeliveryAttempt.id, attempt.id));
+		expect(row?.status).toBe("pending");
+
+		// Receiver fixed: redelivery succeeds.
+		const healthy = makeReceiver([200]);
+		expect(await deliverDueWebhookAttempts({ fetchFn: healthy.fetchFn })).toMatchObject({ delivered: 1 });
+	});
+
 	it("claims disjoint batches, skips active leases, and recovers expired leases", async () => {
 		const { claimDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
 		const first = await seedEndpointWithMessage();

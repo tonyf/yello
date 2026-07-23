@@ -2,7 +2,7 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { buildAuthRequestHeaders } from "@server/lib/agents/agent-runtime-helpers";
 import { auth, YELLO_AGENT_CAPABILITY_SET } from "@server/lib/auth/auth";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
 
 export { normalizeRuntimeUserCode, verifyRuntimeUserCode } from "@server/lib/agents/agent-runtime-helpers";
 
@@ -127,4 +127,90 @@ export async function getPendingRuntime(authAgentId: string) {
 	return !approval || approval.approvalStatus !== "pending" || approval.approvalExpiresAt < new Date()
 		? null
 		: approval;
+}
+
+export function profileCapabilityContext(
+	callerUserId: string,
+	targetAgentUserId: string,
+	grantableCapabilities?: string[],
+) {
+	const isSelf = callerUserId === targetAgentUserId;
+	return {
+		scope: isSelf ? "self" : "owner",
+		agentUserId: callerUserId,
+		targetUserId: targetAgentUserId,
+		isSelf,
+		...(grantableCapabilities ? { grantableCapabilities } : {}),
+	};
+}
+
+export async function readAgentUser(agentUserId: string) {
+	const [agent] = await db
+		.select({
+			userId: schema.user.id,
+			name: schema.user.name,
+			username: schema.user.username,
+			role: schema.user.role,
+		})
+		.from(schema.user)
+		.where(eq(schema.user.id, agentUserId))
+		.limit(1);
+	return agent?.role === "agent" ? agent : null;
+}
+
+const RUNTIME_APPROVAL_LEASE_MS = 30_000;
+
+export async function readLiveRuntimeLink(authAgentId: string) {
+	const [link] = await db
+		.select({
+			id: schema.agentRuntimeLink.id,
+			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
+			authAgentId: schema.agentRuntimeLink.authAgentId,
+			authHostId: schema.agentRuntimeLink.authHostId,
+			approvalRequestId: schema.agentRuntimeLink.approvalRequestId,
+			approvedByUserId: schema.agentRuntimeLink.approvedByUserId,
+			status: schema.agentRuntimeLink.status,
+			claimToken: schema.agentRuntimeLink.claimToken,
+			updatedAt: schema.agentRuntimeLink.updatedAt,
+		})
+		.from(schema.agentRuntimeLink)
+		.where(
+			and(
+				eq(schema.agentRuntimeLink.authAgentId, authAgentId),
+				inArray(schema.agentRuntimeLink.status, ["pending", "approving", "active"]),
+			),
+		)
+		.limit(1);
+	return link ?? null;
+}
+
+export async function claimRuntimeLinkIntent(linkId: string) {
+	const now = new Date();
+	const claimToken = crypto.randomUUID();
+	const leaseExpiredBefore = new Date(now.getTime() - RUNTIME_APPROVAL_LEASE_MS);
+	const [claimed] = await db
+		.update(schema.agentRuntimeLink)
+		.set({ status: "approving", claimToken, updatedAt: now })
+		.where(
+			and(
+				eq(schema.agentRuntimeLink.id, linkId),
+				or(
+					eq(schema.agentRuntimeLink.status, "pending"),
+					and(
+						eq(schema.agentRuntimeLink.status, "approving"),
+						lt(schema.agentRuntimeLink.updatedAt, leaseExpiredBefore),
+					),
+				),
+			),
+		)
+		.returning();
+	return claimed ?? null;
+}
+
+export function ownsRuntimeLinkClaim(linkId: string, claimToken: string) {
+	return and(
+		eq(schema.agentRuntimeLink.id, linkId),
+		eq(schema.agentRuntimeLink.status, "approving"),
+		eq(schema.agentRuntimeLink.claimToken, claimToken),
+	);
 }

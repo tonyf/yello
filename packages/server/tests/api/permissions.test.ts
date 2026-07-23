@@ -155,6 +155,25 @@ vi.mock("@server/lib/chat/chats", () => ({
 	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
 		chat.userAId === userId || chat.userBId === userId,
+	otherParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
+		chat.userAId === userId ? chat.userBId : chat.userAId,
+	permissionRequestCapabilityContext: async (
+		agentSession: unknown,
+		chat: { userAId: string; userBId: string },
+		agentUserId: string,
+	) => {
+		const communicationScope = agentSession ? await mockGetAgentChatCommunicationScope(agentSession, chat) : undefined;
+		return {
+			scope: "self",
+			agentUserId,
+			targetUserId: agentUserId,
+			isSelf: true,
+			...(communicationScope ? { communicationScope } : {}),
+		};
+	},
+	emitChatControlEvent: async (chatId: string, event: string, senderUserId: string, refId: string | null) => {
+		await mockAppendChatControlEvent({ chatId, event, senderUserId, refId });
+	},
 }));
 
 vi.mock("@server/lib/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));

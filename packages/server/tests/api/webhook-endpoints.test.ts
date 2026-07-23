@@ -108,7 +108,8 @@ vi.mock("@server/lib/platform/validators", () => ({
 	},
 }));
 
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/lib/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/billing")>()),
 	hasWebhooks: mockHasWebhooks,
 }));
 

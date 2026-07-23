@@ -119,7 +119,8 @@ vi.mock("@server/lib/auth/auth", () => ({
 const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
 const mockRequireOrgAdmin = vi.fn<(...args: unknown[]) => Promise<{ id: string; role: string } | null>>();
 
-vi.mock("@server/lib/auth/authorization", () => ({
+vi.mock("@server/lib/auth/authorization", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/auth/authorization")>()),
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
@@ -140,7 +141,8 @@ const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockRe
 const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
 
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/lib/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/billing")>()),
 	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
 	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
 	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
@@ -177,7 +179,8 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 	},
 });
 
-vi.mock("@server/lib/agents/agent-ownership", () => ({
+vi.mock("@server/lib/agents/agent-ownership", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/agents/agent-ownership")>()),
 	getAgentOwnership: async () => nextDbResult()[0] ?? null,
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },

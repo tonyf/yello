@@ -3,10 +3,9 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
 import { requireAuth } from "@server/lib/auth/auth";
-import { createSignupInvite, getUsableSignupInviteByToken } from "@server/lib/auth/signup-invites";
+import { createSignupInvite, getUsableSignupInviteByToken, signupUrl } from "@server/lib/auth/signup-invites";
 import { sendSignupInviteEmail } from "@server/lib/email";
 import { apiApp } from "@server/lib/platform/hono";
-import { getWebUrl } from "@server/lib/platform/portless";
 import { rateLimit } from "@server/lib/platform/rate-limit";
 import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
@@ -21,13 +20,6 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-function signupUrl(token: string) {
-	const webUrl = getWebUrl();
-	const url = new URL("/sign-up", webUrl);
-	url.searchParams.set("invite", token);
-	return url.toString();
-}
 
 const app = apiApp()
 	.get(

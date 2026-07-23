@@ -34,7 +34,9 @@ const {
 vi.mock("@server/lib/auth/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
-vi.mock("@server/lib/auth/authorization", () => ({
+vi.mock("@server/db", () => ({ db: {} }));
+vi.mock("@server/lib/auth/authorization", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/auth/authorization")>()),
 	canAssignOrganizationRoles: (...args: unknown[]) => mockCanAssignOrganizationRoles(...args),
 	canCancelInvitation: (...args: unknown[]) => mockCanCancelInvitation(...args),
 	canCreateOrResendInvitation: (...args: unknown[]) => mockCanCreateOrResendInvitation(...args),

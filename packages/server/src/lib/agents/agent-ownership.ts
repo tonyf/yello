@@ -655,3 +655,42 @@ export async function getUserScopes(userId: string): Promise<UserScope[]> {
 export function getOwnerHandle(owner: AgentOwner): string | null {
 	return owner.type === "user" ? owner.username : owner.slug;
 }
+
+export type OwnerWithHandle = AgentOwner & { handle: string | null };
+
+export function ownerWithHandle(owner: AgentOwner): OwnerWithHandle {
+	return { ...owner, handle: getOwnerHandle(owner) };
+}
+
+export async function listSameOwnerAgentUserIds(callerAgentUserId: string) {
+	const ownership = await getAgentOwnership(callerAgentUserId);
+	if (!ownership) {
+		return [];
+	}
+
+	const ownerCondition =
+		ownership.ownerType === "user"
+			? ownership.ownerUserId
+				? and(
+						eq(schema.agentOwnership.ownerType, "user"),
+						eq(schema.agentOwnership.ownerUserId, ownership.ownerUserId),
+					)
+				: null
+			: ownership.ownerOrgId
+				? and(
+						eq(schema.agentOwnership.ownerType, "organization"),
+						eq(schema.agentOwnership.ownerOrgId, ownership.ownerOrgId),
+					)
+				: null;
+
+	if (!ownerCondition) {
+		return [];
+	}
+
+	const rows = await db
+		.select({ agentUserId: schema.agentOwnership.agentUserId })
+		.from(schema.agentOwnership)
+		.where(ownerCondition);
+
+	return rows.map((row) => row.agentUserId);
+}

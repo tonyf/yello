@@ -3,7 +3,6 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { getAgentViewerAccess } from "@server/lib/agents/agent-access";
 import {
-	type AgentOwnershipRow,
 	canManageAgent,
 	getAgentOwnership,
 	getOwnerHandle,
@@ -12,7 +11,7 @@ import {
 	resolveAgentOwnerFromRow,
 } from "@server/lib/agents/agent-ownership";
 import { getAgentStats } from "@server/lib/agents/agent-stats";
-import { getAgentUser, getUserById } from "@server/lib/agents/agent-users";
+import { createAgentUser, getAgentUser, getUserById } from "@server/lib/agents/agent-users";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
@@ -21,9 +20,9 @@ import {
 	normalizeUsername,
 } from "@server/lib/agents/username";
 import { agentSessionHasCapability, auth } from "@server/lib/auth/auth";
-import { requireOrgAdmin } from "@server/lib/auth/authorization";
+import { requireOrgAdmin, teamBelongsToOrganization } from "@server/lib/auth/authorization";
 import { isYelloAgentCapability } from "@server/lib/auth/capabilities";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota, ownerCustomerId } from "@server/lib/billing";
 import { parseContactPolicy } from "@server/lib/contacts/contact-policy";
 import { deleteAgentAfterRelationshipMutations } from "@server/lib/contacts/contact-relationships";
 import { authedApp } from "@server/lib/platform/hono";
@@ -55,65 +54,6 @@ import { describeRoute, validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
-
-function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
-	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
-}
-
-async function teamBelongsToOrganization(teamId: string, organizationId: string) {
-	const [team] = await db
-		.select({ id: schema.team.id })
-		.from(schema.team)
-		.where(and(eq(schema.team.id, teamId), eq(schema.team.organizationId, organizationId)))
-		.limit(1);
-
-	return !!team;
-}
-
-async function createAgentUser(input: {
-	agentAuthId: string;
-	agentName: string;
-	callerUserId: string;
-	database?: Pick<typeof db, "insert">;
-	description?: string;
-	internalDescription?: string;
-	isPublic?: boolean;
-	owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string | undefined };
-	username: string;
-}) {
-	const database = input.database ?? db;
-	const userId = crypto.randomUUID();
-	const now = new Date();
-
-	await database.insert(schema.user).values({
-		id: userId,
-		name: input.agentName,
-		email: `${input.agentAuthId}@agents.yello.dev`,
-		emailVerified: true,
-		role: "agent",
-		agentAuthId: input.agentAuthId,
-		agentDescription: input.description ?? null,
-		agentInternalDescription: input.internalDescription ?? null,
-		username: input.username,
-		isPublic: input.isPublic ?? false,
-		createdAt: now,
-		updatedAt: now,
-	});
-
-	await database.insert(schema.agentOwnership).values({
-		id: crypto.randomUUID(),
-		agentUserId: userId,
-		ownerType: input.owner.type,
-		ownerUserId: input.owner.type === "user" ? input.callerUserId : null,
-		ownerOrgId: input.owner.type === "organization" ? input.owner.organizationId : null,
-		teamId: input.owner.type === "organization" ? (input.owner.teamId ?? null) : null,
-		createdByUserId: input.callerUserId,
-		createdAt: now,
-		updatedAt: now,
-	});
-
-	return userId;
-}
 
 /**
  * Authenticated routes for user and agent account operations.

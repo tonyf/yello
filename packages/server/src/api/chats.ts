@@ -3,6 +3,7 @@ import * as schema from "@server/db/schema";
 import { resolveAgentIdentifier } from "@server/lib/agents/agent-handles";
 import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agents/agent-ownership";
 import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { chatCapabilityContext } from "@server/lib/chat/chat-permissions";
 import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat/chat-rejections";
 import {
 	ChatSendConflictError,
@@ -22,7 +23,9 @@ import {
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	getChatWriteEligibility,
+	hashOriginalMessageContent,
 	isChatParticipant,
+	otherParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
 } from "@server/lib/chat/chats";
@@ -61,19 +64,6 @@ import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
 import { describeRoute, validator as sValidator } from "hono-openapi";
 
 const userB = aliasedTable(schema.user, "user_b");
-
-function chatCapabilityContext(communicationScope?: string) {
-	return { scope: "owner", ...(communicationScope ? { communicationScope } : {}) };
-}
-
-function otherParticipant(chat: { userAId: string; userBId: string }, userId: string) {
-	return chat.userAId === userId ? chat.userBId : chat.userAId;
-}
-
-async function hashOriginalMessageContent(content: string) {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
-	return Buffer.from(digest).toString("base64url");
-}
 
 const app = authedApp()
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { getWebUrl } from "@server/lib/platform/portless";
 import { and, eq, gt, isNull, lt, or } from "drizzle-orm";
 
 const INVITE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -172,4 +173,11 @@ export async function releaseSignupInviteReservation(reservation: SignupInviteRe
 				eq(schema.accountSignupInvite.reservedBy, reservation.reservationId),
 			),
 		);
+}
+
+export function signupUrl(token: string) {
+	const webUrl = getWebUrl();
+	const url = new URL("/sign-up", webUrl);
+	url.searchParams.set("invite", token);
+	return url.toString();
 }

@@ -14,13 +14,16 @@ import { maskPiiValue } from "@server/lib/chat/chat-sanitization";
 import {
 	ContactRelationshipRequiredError,
 	canAccessChat,
+	emitChatControlEvent,
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	getDirectionalContactPolicy,
 	isChatParticipant,
+	otherParticipant,
+	permissionRequestCapabilityContext,
 	withChatMutationRelationship,
 } from "@server/lib/chat/chats";
-import { appendChatControlEvent, type ChatControlEvent } from "@server/lib/chat/s2-chat";
+import { appendChatControlEvent } from "@server/lib/chat/s2-chat";
 import type { PiiCategory } from "@server/lib/contacts/contact-policy";
 import { authedApp } from "@server/lib/platform/hono";
 import { decryptSecret } from "@server/lib/platform/secret-encryption";
@@ -46,41 +49,7 @@ import type { Context } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
 import type { InferOutput } from "valibot";
 
-type Chat = NonNullable<Awaited<ReturnType<typeof getChatDetail>>>;
-
 const permissionRequestRaceLost = Symbol("permissionRequestRaceLost");
-
-function otherParticipant(chat: Chat, userId: string) {
-	return chat.userAId === userId ? chat.userBId : chat.userAId;
-}
-
-async function permissionRequestCapabilityContext(
-	agentSession: AuthenticatedAuthType["agentSession"],
-	chat: Chat,
-	agentUserId: string,
-) {
-	const communicationScope = agentSession ? await getAgentChatCommunicationScope(agentSession, chat) : undefined;
-	return {
-		scope: "self",
-		agentUserId,
-		targetUserId: agentUserId,
-		isSelf: true,
-		...(communicationScope ? { communicationScope } : {}),
-	};
-}
-
-/**
- * Awaited chat.control emit so the relationship serialization boundary covers the S2 side effect.
- * The stream is advisory only: append failures are swallowed by the S2 helper.
- */
-async function emitChatControlEvent(
-	chatId: string,
-	event: ChatControlEvent,
-	senderUserId: string,
-	refId: string | null,
-) {
-	await appendChatControlEvent({ chatId, event, senderUserId, refId });
-}
 
 async function transitionPermissionRequest(c: Context<{ Variables: AuthenticatedAuthType }>) {
 	const { id: requestId } = c.req.valid("param" as never) as InferOutput<typeof PermissionRequestParams>;

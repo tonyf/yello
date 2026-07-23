@@ -19,6 +19,7 @@
 
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { type AgentOwnershipRow, resolveAgentOwner } from "@server/lib/agents/agent-ownership";
 import { isOrgAdmin } from "@server/lib/auth/authorization";
 import { logger } from "@server/lib/platform/logger";
 import { Autumn } from "autumn-js";
@@ -297,4 +298,15 @@ export async function getBillingSummary(customerId: string): Promise<BillingSumm
 		// reporting a misleading Free/webhooks-off summary.
 		return { enabled: true, available: false, plan: null, agents: null, webhooks: false };
 	}
+}
+
+/** Autumn customer id for an owner scope: personal user id or organization id. */
+export function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
+	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
+}
+
+export async function ownerCustomerIdForAgent(agentUserId: string) {
+	const owner = await resolveAgentOwner(agentUserId);
+	if (!owner) return null;
+	return owner.type === "user" ? owner.userId : owner.organizationId;
 }

@@ -10,17 +10,23 @@ import {
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
 } from "@server/lib/agents/agent-ownership";
-import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
-import { agentSessionHasCapability } from "@server/lib/auth/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@server/lib/contacts/contact-policy";
 import {
 	ContactRelationshipInactiveError,
 	withContactRelationshipExclusive,
 } from "@server/lib/contacts/contact-relationships";
+import {
+	agentHasContactCapability,
+	type ContactRequestScope,
+	paginatedContactRequests,
+	pendingApprovalIsHidden,
+	resolveRequestCallerScope,
+} from "@server/lib/contacts/contact-requests";
 import { notifyContactRequestCreated } from "@server/lib/notifications";
 import { agentHandleErrorResponse } from "@server/lib/platform/api-error-responses";
+import { isUniqueViolation } from "@server/lib/platform/db-errors";
 import { authedApp } from "@server/lib/platform/hono";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/platform/pagination";
+import { parsePaginationParams } from "@server/lib/platform/pagination";
 import { rateLimit } from "@server/lib/platform/rate-limit";
 import { validationHook } from "@server/lib/platform/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
@@ -46,73 +52,6 @@ const contactRequestTransitions = {
 	approved: { side: "source", expectedStatus: "pending_approval" },
 	denied: { side: "source", expectedStatus: "pending_approval" },
 } as const;
-
-type ContactRequestScope = { type: "agent"; agentUserId: string } | { type: "managed_agents"; agentUserIds: string[] };
-
-type ContactRequestRecord = typeof schema.contactRequest.$inferSelect;
-
-async function resolveRequestCallerScope(caller: AuthenticatedAuthType["user"], request: ContactRequestRecord) {
-	const [canManageSource, canManageTarget] = await Promise.all([
-		canManageAgent(caller.id, request.sourceAgentUserId),
-		canManageAgent(caller.id, request.targetAgentUserId),
-	]);
-	return {
-		canManageSource,
-		canManageTarget,
-		isSourceAgent: caller.role === "agent" && caller.id === request.sourceAgentUserId,
-		isTargetAgent: caller.role === "agent" && caller.id === request.targetAgentUserId,
-	};
-}
-
-function pendingApprovalIsHidden(
-	request: ContactRequestRecord,
-	scope: Awaited<ReturnType<typeof resolveRequestCallerScope>>,
-) {
-	return (
-		request.status === "pending_approval" && !scope.canManageSource && (scope.canManageTarget || scope.isTargetAgent)
-	);
-}
-
-function paginatedContactRequests<T>(
-	data: T[],
-	total: number,
-	pagination: ReturnType<typeof parsePaginationParams>,
-	scope: ContactRequestScope,
-) {
-	return { ...buildPaginatedResponse(data, total, pagination), scope };
-}
-
-function contactCapabilityContext(agentUserId: string) {
-	return {
-		scope: "self",
-		communicationScope: "contacts",
-		agentUserId,
-		targetUserId: agentUserId,
-		isSelf: true,
-	};
-}
-
-function agentHasContactCapability(
-	agentSession: AuthenticatedAuthType["agentSession"],
-	capability: "contacts:list" | "contacts:request" | "contacts:approve",
-	callerUserId: string,
-	targetAgentUserId: string,
-) {
-	return (
-		!!agentSession &&
-		callerUserId === targetAgentUserId &&
-		agentSessionHasCapability(agentSession, capability, contactCapabilityContext(targetAgentUserId))
-	);
-}
-
-function isUniqueViolation(error: unknown) {
-	let candidate: unknown = error;
-	for (let depth = 0; depth < 4 && candidate && typeof candidate === "object"; depth++) {
-		if ((candidate as { code?: unknown }).code === "23505") return true;
-		candidate = (candidate as { cause?: unknown }).cause;
-	}
-	return false;
-}
 
 const app = authedApp()
 

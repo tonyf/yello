@@ -55,7 +55,8 @@ vi.mock("@server/lib/search", () => ({
 		hasMore: false,
 	})),
 }));
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/lib/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/billing")>()),
 	canAddAgent: vi.fn(async () => true),
 	hasOrganizationPlan: vi.fn(async () => true),
 	hasWebhooks: vi.fn(async () => true),

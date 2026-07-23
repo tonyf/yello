@@ -18,6 +18,10 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 
 export const CHAT_POLICY_VERSION = 1;
 
+export function chatCapabilityContext(communicationScope?: string) {
+	return { scope: "owner", ...(communicationScope ? { communicationScope } : {}) };
+}
+
 /** Undecided requests stay pending for this long before they may be treated as expired. */
 export const PERMISSION_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 

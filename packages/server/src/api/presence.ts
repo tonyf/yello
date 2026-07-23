@@ -1,28 +1,20 @@
-import { listManagedAgentUserIds } from "@server/lib/agents/agent-ownership";
-import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
-import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/lib/chat/chats";
 import {
-	assertChatMutationAllowed,
-	ContactRelationshipRequiredError,
-	canAccessChat,
-	capabilityError,
-	getAgentChatCommunicationScope,
-	getChatDetail,
-	isChatParticipant,
-	withChatMutationRelationship,
-} from "@server/lib/chat/chats";
-import {
-	addPresenceInvalidationListener,
 	createPresenceSession,
-	decrementPresenceActiveStreams,
 	deletePresenceSession,
-	incrementPresenceActiveStreams,
-	type PresenceKind,
 	queryPresenceSnapshots,
 	shouldRotatePresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
 } from "@server/lib/chat/presence";
+import {
+	authorizePresenceRequest,
+	dedupeUserIds,
+	derivePresenceKind,
+	PresenceChatUnavailableError,
+	withLeaseChatMutation,
+} from "@server/lib/chat/presence-access";
+import { createPresenceEventStream, reservePresenceEventStream } from "@server/lib/chat/presence-stream";
 import { authedApp } from "@server/lib/platform/hono";
 import { logger, serializeError } from "@server/lib/platform/logger";
 import { rateLimit } from "@server/lib/platform/rate-limit";
@@ -41,11 +33,6 @@ import { describeRoute, validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 
 const MAX_SSE_USERS = 100;
-const SSE_RECONCILE_MS = 60_000;
-const SSE_KEEPALIVE_MS = 25_000;
-const SSE_INVALIDATION_BATCH_MS = 100;
-const MAX_SSE_STREAMS_PER_USER = 10;
-const activeEventStreamsByUser = new Map<string, number>();
 
 const PresenceEventsQuery = v.pipe(
 	v.object({
@@ -65,10 +52,6 @@ const PresenceEventsQuery = v.pipe(
 		};
 	}),
 );
-
-type VisibilityResult =
-	| { ok: true; chat: Awaited<ReturnType<typeof getChatDetail>> | null }
-	| { ok: false; status: 403 | 404; error: string };
 
 export const presenceLeaseRoutes = new Hono()
 	.use(
@@ -312,301 +295,6 @@ export const presenceAuthenticatedRoutes = authedApp()
 			});
 		},
 	);
-
-class PresenceChatUnavailableError extends Error {
-	constructor() {
-		super("Presence chat context is no longer available");
-		this.name = "PresenceChatUnavailableError";
-	}
-}
-
-async function withLeaseChatMutation<T>(
-	userId: string,
-	chatId: string | null,
-	operation: string,
-	operationRef: string,
-	callback: () => Promise<T>,
-) {
-	if (!chatId) return callback();
-	const chat = await getChatDetail(chatId);
-	if (!chat || !isChatParticipant(chat, userId)) throw new PresenceChatUnavailableError();
-	return withChatMutationRelationship(chat, callback, operation, operationRef);
-}
-function derivePresenceKind(c: {
-	get: (key: "user" | "agentSession") => AuthenticatedAuthType["user"] | AuthenticatedAuthType["agentSession"];
-}): PresenceKind {
-	const user = c.get("user") as AuthenticatedAuthType["user"];
-	return c.get("agentSession") || user.role === "agent" ? "agent" : "web";
-}
-
-async function authorizePresenceRequest(
-	c: { get: (key: "user" | "agentSession") => AuthenticatedAuthType["user"] | AuthenticatedAuthType["agentSession"] },
-	input: { userIds: string[]; chatId?: string | null; capability: "presence:read" | "presence:write" },
-): Promise<VisibilityResult> {
-	const caller = c.get("user") as AuthenticatedAuthType["user"];
-	const agentSession = c.get("agentSession") as AuthenticatedAuthType["agentSession"];
-	const userIds = dedupeUserIds(input.userIds);
-	// Leases always target the caller, and self-only queries target no one else, so
-	// runtime grants constrained to { scope: "self" } must authorize them.
-	const isSelf = userIds.every((userId) => userId === caller.id);
-	let chat: Awaited<ReturnType<typeof getChatDetail>> | null = null;
-	let communicationScope: "internal" | "contacts" | undefined;
-
-	if (input.chatId) {
-		chat = await getChatDetail(input.chatId);
-		if (!chat) return { ok: false, status: 404, error: "Chat not found" };
-		communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-		if (input.capability === "presence:write" && !isChatParticipant(chat, caller.id)) {
-			return { ok: false, status: 403, error: "Only chat participants can publish presence for this chat" };
-		}
-		if (!(await canAccessChat(caller, chat, { agentSession }))) {
-			return { ok: false, status: 403, error: "You do not have permission to view this chat" };
-		}
-		try {
-			await assertChatMutationAllowed(chat);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) {
-				return { ok: false, status: 403, error: "You do not have permission to view presence for this chat" };
-			}
-			throw error;
-		}
-	}
-
-	if (
-		agentSession &&
-		!agentSessionHasCapability(agentSession, input.capability, {
-			scope: isSelf ? "self" : chat ? "owner" : undefined,
-			communicationScope,
-			isSelf,
-		})
-	) {
-		return { ok: false, status: 403, error: capabilityError(input.capability).error };
-	}
-
-	const visible = await getVisiblePresenceUserIds({ callerId: caller.id, userIds, chat });
-	const unauthorized = userIds.filter((userId) => !visible.has(userId));
-	if (unauthorized.length > 0) {
-		return { ok: false, status: 403, error: "You do not have permission to view presence for one or more users" };
-	}
-
-	return { ok: true, chat };
-}
-
-async function getVisiblePresenceUserIds(input: {
-	callerId: string;
-	userIds: string[];
-	chat: Awaited<ReturnType<typeof getChatDetail>> | null;
-}) {
-	const visible = new Set<string>();
-	for (const userId of input.userIds) {
-		if (userId === input.callerId) visible.add(userId);
-	}
-
-	if (input.chat) {
-		for (const userId of input.userIds) {
-			if (isChatParticipant(input.chat, userId)) visible.add(userId);
-		}
-	}
-
-	const candidates = input.userIds.filter((userId) => !visible.has(userId));
-	if (candidates.length === 0) return visible;
-
-	const managedAgentUserIds = new Set(await listManagedAgentUserIds(input.callerId));
-	for (const userId of candidates) {
-		if (managedAgentUserIds.has(userId)) visible.add(userId);
-	}
-	const withoutAdminVisibility = candidates.filter((userId) => !visible.has(userId));
-	if (withoutAdminVisibility.length === 0) return visible;
-
-	await Promise.all(
-		withoutAdminVisibility.map(async (userId) => {
-			try {
-				await assertChatMutationAllowed({ userAId: input.callerId, userBId: userId });
-				visible.add(userId);
-			} catch (error) {
-				if (!(error instanceof ContactRelationshipRequiredError)) throw error;
-			}
-		}),
-	);
-
-	return visible;
-}
-
-function dedupeUserIds(userIds: string[]) {
-	return Array.from(new Set(userIds));
-}
-
-function createPresenceEventStream(input: {
-	userIds: string[];
-	chatId: string | null;
-	signal: AbortSignal;
-	releaseStream: () => void;
-	reauthorize: () => Promise<boolean>;
-}) {
-	const encoder = new TextEncoder();
-	const watched = new Set(input.userIds);
-	let cleanup: (() => void) | null = null;
-	let keepalive: ReturnType<typeof setInterval> | null = null;
-	let reconcile: ReturnType<typeof setInterval> | null = null;
-	let invalidationBatch: ReturnType<typeof setTimeout> | null = null;
-	let stopped = false;
-	let lastAvailable: boolean | null = null;
-	let pendingSnapshotEvent: string | null = null;
-	let pendingSnapshotUserIds = new Set<string>();
-	const dirtyUserIds = new Set<string>();
-	let snapshotTask: Promise<void> | null = null;
-	let closeStream = () => {};
-	let authorizationRevision = 0;
-	let streamReleased = false;
-	const releaseStream = () => {
-		if (streamReleased) return;
-		streamReleased = true;
-		input.releaseStream();
-	};
-
-	return new ReadableStream<Uint8Array>({
-		start(controller) {
-			incrementPresenceActiveStreams();
-
-			const write = (chunk: string) => {
-				if (!stopped) controller.enqueue(encoder.encode(chunk));
-			};
-			const sendEvent = (event: string, data: unknown) => {
-				write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-			};
-			const sendSnapshot = async (event: string, userIds: string[]) => {
-				while (!stopped) {
-					const checkedRevision = authorizationRevision;
-					if (!(await input.reauthorize())) {
-						sendEvent("presence-revoked", {
-							userIds: input.userIds,
-							chatId: input.chatId,
-						});
-						closeStream();
-						return;
-					}
-					let snapshot = await queryPresenceSnapshots({ userIds, chatId: input.chatId });
-					if (!snapshot.available && userIds.length < input.userIds.length) {
-						snapshot = {
-							...snapshot,
-							snapshots: input.userIds.map((userId) => ({
-								userId,
-								status: "unknown",
-								state: null,
-								kind: null,
-								...(input.chatId ? { chatStatus: "unknown" as const } : {}),
-							})),
-						};
-					} else if (lastAvailable === false && snapshot.available && userIds.length < input.userIds.length) {
-						// A partial invalidation detected recovery. Refresh the full subscription once so
-						// users marked unknown during the outage do not remain stale until reconciliation.
-						snapshot = await queryPresenceSnapshots({ userIds: input.userIds, chatId: input.chatId });
-					}
-					// Contact removal dispatches this marker synchronously. If it landed
-					// during either async read, discard the snapshot and reauthorize it
-					// against the new relationship state before emitting any peer data.
-					if (checkedRevision !== authorizationRevision) continue;
-					if (lastAvailable !== null && lastAvailable !== snapshot.available) {
-						sendEvent(snapshot.available ? "presence-recovered" : "presence-degraded", {
-							available: snapshot.available,
-							asOf: snapshot.asOf,
-						});
-					}
-					lastAvailable = snapshot.available;
-					sendEvent(event, snapshot);
-					return;
-				}
-			};
-			const queueSnapshot = (event: string, userIds: string[]) => {
-				if (stopped) return;
-				if (!pendingSnapshotEvent) {
-					pendingSnapshotEvent = event;
-					pendingSnapshotUserIds = new Set(userIds);
-				} else if (pendingSnapshotEvent === "presence" && event === "presence") {
-					for (const userId of userIds) pendingSnapshotUserIds.add(userId);
-				} else if (event !== "presence") {
-					pendingSnapshotEvent = event;
-					pendingSnapshotUserIds = new Set(input.userIds);
-				}
-				if (snapshotTask) return;
-				snapshotTask = (async () => {
-					while (!stopped && pendingSnapshotEvent) {
-						const nextEvent = pendingSnapshotEvent;
-						const nextUserIds = [...pendingSnapshotUserIds];
-						pendingSnapshotEvent = null;
-						pendingSnapshotUserIds.clear();
-						try {
-							await sendSnapshot(nextEvent, nextUserIds);
-						} catch (error) {
-							sendEvent("presence-degraded", {
-								available: false,
-								error: error instanceof Error ? error.message : "unknown",
-							});
-						}
-					}
-				})().finally(() => {
-					snapshotTask = null;
-					if (!stopped && pendingSnapshotEvent) {
-						queueSnapshot(pendingSnapshotEvent, [...pendingSnapshotUserIds]);
-					}
-				});
-			};
-			closeStream = () => {
-				if (stopped) return;
-				stopped = true;
-				cleanup?.();
-				if (keepalive) clearInterval(keepalive);
-				if (reconcile) clearInterval(reconcile);
-				if (invalidationBatch) clearTimeout(invalidationBatch);
-				decrementPresenceActiveStreams();
-				releaseStream();
-				controller.close();
-			};
-
-			cleanup = addPresenceInvalidationListener((event) => {
-				if (!watched.has(event.userId)) return;
-				if (event.authorizationChanged) authorizationRevision += 1;
-				dirtyUserIds.add(event.userId);
-				if (invalidationBatch) return;
-				invalidationBatch = setTimeout(() => {
-					invalidationBatch = null;
-					const userIds = [...dirtyUserIds];
-					dirtyUserIds.clear();
-					queueSnapshot("presence", userIds);
-				}, SSE_INVALIDATION_BATCH_MS);
-			});
-			keepalive = setInterval(() => write(": keepalive\n\n"), SSE_KEEPALIVE_MS);
-			reconcile = setInterval(() => queueSnapshot("presence-reconcile", input.userIds), SSE_RECONCILE_MS);
-			input.signal.addEventListener("abort", closeStream, { once: true });
-			queueSnapshot("presence-initial", input.userIds);
-		},
-		cancel() {
-			if (cleanup) cleanup();
-			if (keepalive) clearInterval(keepalive);
-			if (reconcile) clearInterval(reconcile);
-			if (invalidationBatch) clearTimeout(invalidationBatch);
-			if (!stopped) {
-				stopped = true;
-				decrementPresenceActiveStreams();
-			}
-			releaseStream();
-		},
-	});
-}
-
-function reservePresenceEventStream(userId: string) {
-	const current = activeEventStreamsByUser.get(userId) ?? 0;
-	if (current >= MAX_SSE_STREAMS_PER_USER) return null;
-	activeEventStreamsByUser.set(userId, current + 1);
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		const remaining = Math.max(0, (activeEventStreamsByUser.get(userId) ?? 1) - 1);
-		if (remaining === 0) activeEventStreamsByUser.delete(userId);
-		else activeEventStreamsByUser.set(userId, remaining);
-	};
-}
 
 function presenceWriteUnavailable(
 	c: { json: (body: { error: string }, status: 503) => Response },

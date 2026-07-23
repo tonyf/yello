@@ -1,9 +1,8 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentOwner } from "@server/lib/agents/agent-ownership";
 import { getAgentUser } from "@server/lib/agents/agent-users";
 import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
-import { hasWebhooks } from "@server/lib/billing";
+import { hasWebhooks, ownerCustomerIdForAgent } from "@server/lib/billing";
 import { authedApp } from "@server/lib/platform/hono";
 import { rateLimit } from "@server/lib/platform/rate-limit";
 import { encryptSecret } from "@server/lib/platform/secret-encryption";
@@ -25,12 +24,6 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-async function ownerCustomerIdForAgent(agentUserId: string) {
-	const owner = await resolveAgentOwner(agentUserId);
-	if (!owner) return null;
-	return owner.type === "user" ? owner.userId : owner.organizationId;
-}
 
 async function getManageableEndpoint(
 	c: Context<{ Variables: AuthenticatedAuthType }>,

@@ -93,7 +93,8 @@ const mockDb = {
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/agents/agent-runtimes", () => ({
+vi.mock("@server/lib/agents/agent-runtimes", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/lib/agents/agent-runtimes")>()),
 	activeCapabilityNames: mockActiveCapabilityNames,
 	callAuth: mockCallAuth,
 	getPendingRuntime: mockGetPendingRuntime,
@@ -113,6 +114,8 @@ vi.mock("@server/lib/agents/agent-ownership", () => ({
 }));
 
 vi.mock("@server/lib/auth/auth", () => ({
+	auth: { handler: vi.fn() },
+	YELLO_AGENT_CAPABILITY_SET: new Set<string>(),
 	agentSessionHasCapability: mockAgentSessionHasCapability,
 	requireAuth: vi.fn(
 		async (

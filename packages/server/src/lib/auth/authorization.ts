@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 
 /**
  * Verify the caller is a non-agent member of the given org.
@@ -127,4 +127,54 @@ export async function requireOrgMember(userId: string, organizationId: string) {
 		.from(schema.member)
 		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)));
 	return membership ?? null;
+}
+
+export async function getOrganizationHumanMemberCount(organizationId: string) {
+	const [row] = await db
+		.select({ count: count() })
+		.from(schema.member)
+		.where(eq(schema.member.organizationId, organizationId));
+
+	return row?.count ?? 0;
+}
+
+export async function teamBelongsToOrganization(teamId: string, organizationId: string) {
+	const [team] = await db
+		.select({ id: schema.team.id })
+		.from(schema.team)
+		.where(and(eq(schema.team.id, teamId), eq(schema.team.organizationId, organizationId)))
+		.limit(1);
+
+	return !!team;
+}
+
+export function readAdminTarget(
+	body: unknown,
+): { userId: string; changesRole: boolean; assignsAgentRole: boolean; bansUser: boolean } | null {
+	if (!body || typeof body !== "object") return null;
+	const record = body as Record<string, unknown>;
+	if (typeof record.userId !== "string") return null;
+	const data = record.data;
+	const hasTopLevelRole = Object.hasOwn(record, "role");
+	const hasNestedRole = !!data && typeof data === "object" && Object.hasOwn(data, "role");
+	const requestedRoleValues = [
+		...(hasTopLevelRole ? [record.role] : []),
+		...(hasNestedRole ? [(data as Record<string, unknown>).role] : []),
+	].flatMap((role) => (Array.isArray(role) ? role : [role]));
+	const requestedRoles = requestedRoleValues
+		.filter((role): role is string => typeof role === "string")
+		.flatMap((role) => role.split(","))
+		.map((role) => role.trim());
+	return {
+		userId: record.userId,
+		changesRole: hasTopLevelRole || hasNestedRole,
+		assignsAgentRole: requestedRoles.includes("agent"),
+		bansUser:
+			record.banned === true ||
+			(!!data && typeof data === "object" && (data as Record<string, unknown>).banned === true),
+	};
+}
+
+export function hasGlobalAdminRole(role: string | null | undefined): boolean {
+	return role?.split(",").some((candidate) => candidate.trim() === "admin") ?? false;
 }

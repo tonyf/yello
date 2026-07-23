@@ -7,6 +7,7 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwnersMap,
 } from "@server/lib/agents/agent-ownership";
+import { getPendingDeviceCode } from "@server/lib/auth/device-auth";
 import { humanAuthedApp } from "@server/lib/platform/hono";
 import { validationHook } from "@server/lib/platform/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
@@ -19,31 +20,6 @@ import {
 } from "@server/schemas/device-auth";
 import { and, eq, inArray } from "drizzle-orm";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-function cleanUserCode(userCode: string) {
-	return userCode.trim().replace(/-/g, "").toUpperCase();
-}
-
-async function getPendingDeviceCode(userCode: string) {
-	const [deviceCode] = await db
-		.select({
-			id: schema.deviceCode.id,
-			userCode: schema.deviceCode.userCode,
-			status: schema.deviceCode.status,
-			expiresAt: schema.deviceCode.expiresAt,
-			clientId: schema.deviceCode.clientId,
-			scope: schema.deviceCode.scope,
-		})
-		.from(schema.deviceCode)
-		.where(eq(schema.deviceCode.userCode, cleanUserCode(userCode)))
-		.limit(1);
-
-	if (!deviceCode) return { error: "Invalid device code", status: 404 as const };
-	if (deviceCode.expiresAt < new Date()) return { error: "Device code expired", status: 400 as const };
-	if (deviceCode.status !== "pending")
-		return { error: "Device code has already been processed", status: 400 as const };
-	return { deviceCode };
-}
 
 const app = humanAuthedApp()
 

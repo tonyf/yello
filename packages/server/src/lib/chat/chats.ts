@@ -6,12 +6,14 @@ import {
 	getAgentOwnerAccessForTargets,
 	listManagedAgentUserIds,
 } from "@server/lib/agents/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
 import { getChatPolicy, PermissionDeniedError, PermissionRequiredError } from "@server/lib/chat/chat-permissions";
 import {
 	applyOutboundConversationPolicy,
 	ConversationPolicyRejectedError,
 	ConversationPolicyUnavailableError,
 } from "@server/lib/chat/conversation-policy";
+import { appendChatControlEvent, type ChatControlEvent } from "@server/lib/chat/s2-chat";
 import { parseContactPolicy } from "@server/lib/contacts/contact-policy";
 import {
 	ContactRelationshipInactiveError,
@@ -344,4 +346,41 @@ export async function getAccessibleChatParticipantIds(caller: { id: string; role
 		return [caller.id];
 	}
 	return Array.from(new Set([caller.id, ...(await listManagedAgentUserIds(caller.id))]));
+}
+
+export function otherParticipant(chat: { userAId: string; userBId: string }, userId: string) {
+	return chat.userAId === userId ? chat.userBId : chat.userAId;
+}
+
+export async function hashOriginalMessageContent(content: string) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+	return Buffer.from(digest).toString("base64url");
+}
+
+export async function permissionRequestCapabilityContext(
+	agentSession: AuthenticatedAuthType["agentSession"],
+	chat: { userAId: string; userBId: string },
+	agentUserId: string,
+) {
+	const communicationScope = agentSession ? await getAgentChatCommunicationScope(agentSession, chat) : undefined;
+	return {
+		scope: "self",
+		agentUserId,
+		targetUserId: agentUserId,
+		isSelf: true,
+		...(communicationScope ? { communicationScope } : {}),
+	};
+}
+
+/**
+ * Awaited chat.control emit so the relationship serialization boundary covers the S2 side effect.
+ * The stream is advisory only: append failures are swallowed by the S2 helper.
+ */
+export async function emitChatControlEvent(
+	chatId: string,
+	event: ChatControlEvent,
+	senderUserId: string,
+	refId: string | null,
+) {
+	await appendChatControlEvent({ chatId, event, senderUserId, refId });
 }

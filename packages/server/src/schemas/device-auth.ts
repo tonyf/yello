@@ -20,3 +20,13 @@ export const ApproveDeviceAuthBody = v.object({
 export const DenyDeviceAuthBody = v.object({
 	userCode: v.pipe(v.string(), v.nonEmpty("userCode is required")),
 });
+
+export const DeviceAuthOptionsResponse = v.looseObject({
+	request: v.record(v.string(), v.unknown()),
+	user: v.record(v.string(), v.unknown()),
+	manageableAgents: v.array(v.unknown()),
+});
+
+export const DeviceAuthDecisionResponse = v.object({
+	success: v.boolean(),
+});

@@ -61,3 +61,41 @@ export const PermissionRequestParams = v.object({
 export const PermissionRequestTransitionBody = v.object({
 	status: v.picklist(["approved", "denied"]),
 });
+
+export const ChatPermissionsResponse = v.looseObject({
+	chatId: v.string(),
+	senderUserId: v.string(),
+	recipientUserId: v.string(),
+	modes: v.record(v.string(), v.unknown()),
+	policy: v.record(v.string(), v.unknown()),
+	grants: v.array(v.unknown()),
+	requests: v.array(v.unknown()),
+});
+
+export const ChatPermissionRevealsResponse = v.object({
+	chatId: v.string(),
+	reveals: v.array(v.unknown()),
+});
+
+export const ChatPolicyResponse = v.looseObject({
+	chatId: v.string(),
+	senderUserId: v.string(),
+	policy: v.record(v.string(), v.unknown()),
+	modes: v.record(v.string(), v.unknown()),
+});
+
+export const PermissionRequestResponse = v.looseObject({
+	id: v.string(),
+	status: v.string(),
+});
+
+export const PermissionDecisionResponse = v.looseObject({
+	approved: v.optional(v.boolean()),
+	denied: v.optional(v.boolean()),
+	grantId: v.optional(v.string()),
+});
+
+export const RevokedGrantResponse = v.object({
+	id: v.string(),
+	revoked: v.boolean(),
+});

@@ -5,12 +5,21 @@ import { authedApp } from "@server/lib/hono";
 import { rateLimit } from "@server/lib/rate-limit";
 import { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } from "@server/lib/search";
 import { validationHook } from "@server/lib/validators";
-import { ListDirectoryAgentsQuery } from "@server/schemas/directory";
-import { validator as sValidator } from "hono-openapi";
+import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
+import { DirectoryAgentsResponse, ListDirectoryAgentsQuery } from "@server/schemas/directory";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 const app = authedApp().get(
 	"/agents",
 	rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
+	describeRoute({
+		description: "Search public or organization-granted agents as one acting source agent.",
+		security: [{ bearerAuth: [] }],
+		responses: {
+			"200": openApiJsonResponse("Directory results", DirectoryAgentsResponse),
+			...openApiErrorResponses([400, 401, 403, 404]),
+		},
+	}),
 	sValidator("query", ListDirectoryAgentsQuery, validationHook),
 	async (c) => {
 		const caller = c.get("user");

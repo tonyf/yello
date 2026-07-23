@@ -27,14 +27,17 @@ import {
 } from "@server/lib/presence";
 import { rateLimit } from "@server/lib/rate-limit";
 import { validationHook } from "@server/lib/validators";
+import { openApiErrorResponses, openApiJsonResponse, openApiNoContentResponse } from "@server/schemas/common";
 import {
 	CreatePresenceSessionBody,
+	PresenceQueryResponse,
 	PresenceSessionParams,
+	PresenceSessionResponse,
 	QueryPresenceBody,
 	UpdatePresenceSessionBody,
 } from "@server/schemas/presence";
 import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 
 const MAX_SSE_USERS = 100;
@@ -87,6 +90,14 @@ export const presenceLeaseRoutes = new Hono()
 	)
 	.put(
 		"/sessions/:sessionId",
+		describeRoute({
+			description: "Renew a presence lease with its scoped presence token.",
+			security: [{ presenceLeaseToken: [] }],
+			responses: {
+				"204": openApiNoContentResponse,
+				...openApiErrorResponses([401, 403, 503]),
+			},
+		}),
 		sValidator("param", PresenceSessionParams, validationHook),
 		sValidator("json", UpdatePresenceSessionBody, validationHook),
 		async (c) => {
@@ -129,33 +140,53 @@ export const presenceLeaseRoutes = new Hono()
 			}
 		},
 	)
-	.delete("/sessions/:sessionId", sValidator("param", PresenceSessionParams, validationHook), async (c) => {
-		const { sessionId } = c.req.valid("param");
-		const leaseToken = c.req.header("x-presence-token");
-		if (!leaseToken) return c.json({ error: "x-presence-token is required" }, 401);
+	.delete(
+		"/sessions/:sessionId",
+		describeRoute({
+			description: "Delete a presence lease with its scoped presence token.",
+			security: [{ presenceLeaseToken: [] }],
+			responses: {
+				"204": openApiNoContentResponse,
+				...openApiErrorResponses([401, 403, 503]),
+			},
+		}),
+		sValidator("param", PresenceSessionParams, validationHook),
+		async (c) => {
+			const { sessionId } = c.req.valid("param");
+			const leaseToken = c.req.header("x-presence-token");
+			if (!leaseToken) return c.json({ error: "x-presence-token is required" }, 401);
 
-		const payload = verifyPresenceLeaseToken(leaseToken, { sessionId });
-		if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
-		try {
-			await withLeaseChatMutation(
-				payload.userId,
-				payload.contextChatId,
-				"presence.lease.delete",
-				`session:${sessionId}`,
-				() => deletePresenceSession({ sessionId, userId: payload.userId }),
-			);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
-			if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
-			return presenceWriteUnavailable(c, "delete", error);
-		}
-		return c.body(null, 204);
-	});
+			const payload = verifyPresenceLeaseToken(leaseToken, { sessionId });
+			if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
+			try {
+				await withLeaseChatMutation(
+					payload.userId,
+					payload.contextChatId,
+					"presence.lease.delete",
+					`session:${sessionId}`,
+					() => deletePresenceSession({ sessionId, userId: payload.userId }),
+				);
+			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+				if (error instanceof PresenceChatUnavailableError) return c.json({ error: error.message }, 403);
+				return presenceWriteUnavailable(c, "delete", error);
+			}
+			return c.body(null, 204);
+		},
+	);
 
 export const presenceAuthenticatedRoutes = authedApp()
 	.post(
 		"/sessions",
 		rateLimit({ name: "presence-create", limit: 60, windowSeconds: 60 }),
+		describeRoute({
+			description: "Create an authenticated presence session and scoped lease token.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"201": openApiJsonResponse("Presence lease", PresenceSessionResponse),
+				...openApiErrorResponses([401, 403, 404, 503]),
+			},
+		}),
 		sValidator("json", CreatePresenceSessionBody, validationHook),
 		async (c) => {
 			const caller = c.get("user");
@@ -193,6 +224,14 @@ export const presenceAuthenticatedRoutes = authedApp()
 	.post(
 		"/query",
 		rateLimit({ name: "presence-query", limit: 300, windowSeconds: 60 }),
+		describeRoute({
+			description: "Query visible presence snapshots for one or more users.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Presence snapshots", PresenceQueryResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
 		sValidator("json", QueryPresenceBody, validationHook),
 		async (c) => {
 			const body = c.req.valid("json");
@@ -211,6 +250,17 @@ export const presenceAuthenticatedRoutes = authedApp()
 	.get(
 		"/events",
 		rateLimit({ name: "presence-events", limit: 60, windowSeconds: 60 }),
+		describeRoute({
+			description: "Stream visible presence snapshots as server-sent events.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": {
+					description: "Presence event stream",
+					content: { "text/event-stream": { schema: { type: "string" } } },
+				},
+				...openApiErrorResponses([400, 401, 403, 404, 429]),
+			},
+		}),
 		sValidator("query", PresenceEventsQuery, validationHook),
 		async (c) => {
 			const { userIds, chatId } = c.req.valid("query");

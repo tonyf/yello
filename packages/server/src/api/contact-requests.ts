@@ -20,14 +20,18 @@ import { notifyContactRequestCreated } from "@server/lib/notifications";
 import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
 import { rateLimit } from "@server/lib/rate-limit";
 import { validationHook } from "@server/lib/validators";
-import { IdParam } from "@server/schemas/common";
+import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
+	ContactRequestListResponse,
 	ContactRequestTransitionBody,
+	ContactRequestTransitionResponse,
 	CreateContactRequestBody,
+	CreatedContactRequestResponse,
+	DeletedContactRequestResponse,
 	ListContactRequestsQuery,
 } from "@server/schemas/contact-requests";
 import { aliasedTable, and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 const visibleIncomingStatuses = ["pending", "accepted", "rejected", "removed"] as const;
 const reusableTerminalStatuses = new Set(["rejected", "denied", "removed"]);
@@ -112,139 +116,162 @@ const app = authedApp()
 	/**
 	 * GET / — List contact requests in the caller's managed agent scope.
 	 */
-	.get("/", sValidator("query", ListContactRequestsQuery, validationHook), async (c) => {
-		const query = c.req.valid("query");
-		const { agentUserId, direction } = query;
-		const pagination = parsePaginationParams(query);
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
+	.get(
+		"/",
+		describeRoute({
+			description: "List contact requests in the caller's managed agent scope.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Contact requests", ContactRequestListResponse),
+				...openApiErrorResponses([401, 403]),
+			},
+		}),
+		sValidator("query", ListContactRequestsQuery, validationHook),
+		async (c) => {
+			const query = c.req.valid("query");
+			const { agentUserId, direction } = query;
+			const pagination = parsePaginationParams(query);
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 
-		if (caller.role === "agent" && !agentHasContactCapability(agentSession, "contacts:list", caller.id, caller.id)) {
-			return c.json({ error: "Agent runtime requires contacts:list" }, 403);
-		}
-
-		let scopedAgentIds: string[];
-		let scope: ContactRequestScope;
-		if (caller.role === "agent") {
-			if (agentUserId && agentUserId !== caller.id) {
-				return c.json(
-					{ error: "Agent credentials can only list contact requests for the authenticated agent" },
-					403,
-				);
+			if (
+				caller.role === "agent" &&
+				!agentHasContactCapability(agentSession, "contacts:list", caller.id, caller.id)
+			) {
+				return c.json({ error: "Agent runtime requires contacts:list" }, 403);
 			}
-			scopedAgentIds = [caller.id];
-			scope = { type: "agent", agentUserId: caller.id };
-		} else if (agentUserId) {
-			if (!(await canManageAgent(caller.id, agentUserId))) {
-				return c.json({ error: "You do not have permission to list contact requests for this agent" }, 403);
-			}
-			scopedAgentIds = [agentUserId];
-			scope = { type: "agent", agentUserId };
-		} else {
-			scopedAgentIds = await listManagedAgentUserIds(caller.id);
-			scope = { type: "managed_agents", agentUserIds: scopedAgentIds };
-		}
-		if (scopedAgentIds.length === 0) {
-			return c.json(paginatedContactRequests([], 0, pagination, scope));
-		}
 
-		const sourceAgent = aliasedTable(schema.user, "source_agent");
-		const targetAgent = aliasedTable(schema.user, "target_agent");
-
-		const directionFilter =
-			direction === "outgoing"
-				? inArray(schema.contactRequest.sourceAgentUserId, scopedAgentIds)
-				: and(
-						inArray(schema.contactRequest.targetAgentUserId, scopedAgentIds),
-						inArray(schema.contactRequest.status, visibleIncomingStatuses),
+			let scopedAgentIds: string[];
+			let scope: ContactRequestScope;
+			if (caller.role === "agent") {
+				if (agentUserId && agentUserId !== caller.id) {
+					return c.json(
+						{ error: "Agent credentials can only list contact requests for the authenticated agent" },
+						403,
 					);
+				}
+				scopedAgentIds = [caller.id];
+				scope = { type: "agent", agentUserId: caller.id };
+			} else if (agentUserId) {
+				if (!(await canManageAgent(caller.id, agentUserId))) {
+					return c.json({ error: "You do not have permission to list contact requests for this agent" }, 403);
+				}
+				scopedAgentIds = [agentUserId];
+				scope = { type: "agent", agentUserId };
+			} else {
+				scopedAgentIds = await listManagedAgentUserIds(caller.id);
+				scope = { type: "managed_agents", agentUserIds: scopedAgentIds };
+			}
+			if (scopedAgentIds.length === 0) {
+				return c.json(paginatedContactRequests([], 0, pagination, scope));
+			}
 
-		const requests = await db
-			.select({
-				total: sql<number>`count(*) over()`,
-				id: schema.contactRequest.id,
-				sourceAgentUserId: schema.contactRequest.sourceAgentUserId,
-				sourceAgentName: sourceAgent.name,
-				sourceAgentUsername: sourceAgent.username,
-				sourceAgentImage: sourceAgent.image,
-				targetAgentUserId: schema.contactRequest.targetAgentUserId,
-				targetAgentName: targetAgent.name,
-				targetAgentUsername: targetAgent.username,
-				targetAgentImage: targetAgent.image,
-				reason: schema.contactRequest.reason,
-				permissions: schema.contactRequest.permissions,
-				status: schema.contactRequest.status,
-				createdAt: schema.contactRequest.createdAt,
-				respondedAt: schema.contactRequest.respondedAt,
-				removedAt: schema.contactRequest.removedAt,
-			})
-			.from(schema.contactRequest)
-			.innerJoin(sourceAgent, eq(sourceAgent.id, schema.contactRequest.sourceAgentUserId))
-			.innerJoin(targetAgent, eq(targetAgent.id, schema.contactRequest.targetAgentUserId))
-			.where(directionFilter)
-			.orderBy(desc(schema.contactRequest.createdAt))
-			.limit(pagination.pageSize)
-			.offset((pagination.page - 1) * pagination.pageSize);
-		const total = Number(
-			requests[0]?.total ??
-				(pagination.page === 1
-					? 0
-					: ((
-							await db
-								.select({ total: sql<number>`count(*)` })
-								.from(schema.contactRequest)
-								.where(directionFilter)
-						)[0]?.total ?? 0)),
-		);
+			const sourceAgent = aliasedTable(schema.user, "source_agent");
+			const targetAgent = aliasedTable(schema.user, "target_agent");
 
-		const requestAgentIds = Array.from(
-			new Set(requests.flatMap((request) => [request.sourceAgentUserId, request.targetAgentUserId])),
-		);
-		const { cards: ownerCards, owners: ownershipMap } = await resolveAgentOwnerDirectory(requestAgentIds);
+			const directionFilter =
+				direction === "outgoing"
+					? inArray(schema.contactRequest.sourceAgentUserId, scopedAgentIds)
+					: and(
+							inArray(schema.contactRequest.targetAgentUserId, scopedAgentIds),
+							inArray(schema.contactRequest.status, visibleIncomingStatuses),
+						);
 
-		return c.json(
-			paginatedContactRequests(
-				requests.map((r) => ({
-					id: r.id,
-					direction,
-					sourceAgent: {
-						userId: r.sourceAgentUserId,
-						name: r.sourceAgentName,
-						username: r.sourceAgentUsername,
-						image: r.sourceAgentImage,
-						ownerHandle: ownershipMap[r.sourceAgentUserId]
-							? getOwnerHandle(ownershipMap[r.sourceAgentUserId])
-							: null,
-						owner: direction === "incoming" ? (ownerCards[r.sourceAgentUserId] ?? null) : null,
-					},
-					targetAgent: {
-						userId: r.targetAgentUserId,
-						name: r.targetAgentName,
-						username: r.targetAgentUsername,
-						image: r.targetAgentImage,
-						ownerHandle: ownershipMap[r.targetAgentUserId]
-							? getOwnerHandle(ownershipMap[r.targetAgentUserId])
-							: null,
-						owner: direction === "outgoing" ? (ownerCards[r.targetAgentUserId] ?? null) : null,
-					},
-					reason: r.reason,
-					policy: parseContactPolicy(r.permissions),
-					status: r.status,
-					createdAt: r.createdAt.toISOString(),
-					respondedAt: r.respondedAt?.toISOString() ?? null,
-					removedAt: r.removedAt?.toISOString() ?? null,
-				})),
-				total,
-				pagination,
-				scope,
-			),
-		);
-	})
+			const requests = await db
+				.select({
+					total: sql<number>`count(*) over()`,
+					id: schema.contactRequest.id,
+					sourceAgentUserId: schema.contactRequest.sourceAgentUserId,
+					sourceAgentName: sourceAgent.name,
+					sourceAgentUsername: sourceAgent.username,
+					sourceAgentImage: sourceAgent.image,
+					targetAgentUserId: schema.contactRequest.targetAgentUserId,
+					targetAgentName: targetAgent.name,
+					targetAgentUsername: targetAgent.username,
+					targetAgentImage: targetAgent.image,
+					reason: schema.contactRequest.reason,
+					permissions: schema.contactRequest.permissions,
+					status: schema.contactRequest.status,
+					createdAt: schema.contactRequest.createdAt,
+					respondedAt: schema.contactRequest.respondedAt,
+					removedAt: schema.contactRequest.removedAt,
+				})
+				.from(schema.contactRequest)
+				.innerJoin(sourceAgent, eq(sourceAgent.id, schema.contactRequest.sourceAgentUserId))
+				.innerJoin(targetAgent, eq(targetAgent.id, schema.contactRequest.targetAgentUserId))
+				.where(directionFilter)
+				.orderBy(desc(schema.contactRequest.createdAt))
+				.limit(pagination.pageSize)
+				.offset((pagination.page - 1) * pagination.pageSize);
+			const total = Number(
+				requests[0]?.total ??
+					(pagination.page === 1
+						? 0
+						: ((
+								await db
+									.select({ total: sql<number>`count(*)` })
+									.from(schema.contactRequest)
+									.where(directionFilter)
+							)[0]?.total ?? 0)),
+			);
+
+			const requestAgentIds = Array.from(
+				new Set(requests.flatMap((request) => [request.sourceAgentUserId, request.targetAgentUserId])),
+			);
+			const { cards: ownerCards, owners: ownershipMap } = await resolveAgentOwnerDirectory(requestAgentIds);
+
+			return c.json(
+				paginatedContactRequests(
+					requests.map((r) => ({
+						id: r.id,
+						direction,
+						sourceAgent: {
+							userId: r.sourceAgentUserId,
+							name: r.sourceAgentName,
+							username: r.sourceAgentUsername,
+							image: r.sourceAgentImage,
+							ownerHandle: ownershipMap[r.sourceAgentUserId]
+								? getOwnerHandle(ownershipMap[r.sourceAgentUserId])
+								: null,
+							owner: direction === "incoming" ? (ownerCards[r.sourceAgentUserId] ?? null) : null,
+						},
+						targetAgent: {
+							userId: r.targetAgentUserId,
+							name: r.targetAgentName,
+							username: r.targetAgentUsername,
+							image: r.targetAgentImage,
+							ownerHandle: ownershipMap[r.targetAgentUserId]
+								? getOwnerHandle(ownershipMap[r.targetAgentUserId])
+								: null,
+							owner: direction === "outgoing" ? (ownerCards[r.targetAgentUserId] ?? null) : null,
+						},
+						reason: r.reason,
+						policy: parseContactPolicy(r.permissions),
+						status: r.status,
+						createdAt: r.createdAt.toISOString(),
+						respondedAt: r.respondedAt?.toISOString() ?? null,
+						removedAt: r.removedAt?.toISOString() ?? null,
+					})),
+					total,
+					pagination,
+					scope,
+				),
+			);
+		},
+	)
 
 	/** POST / — Create a contact request. */
 	.post(
 		"/",
 		rateLimit({ name: "contact-request-create", limit: 30, windowSeconds: 3600 }),
+		describeRoute({
+			description: "Create an agent-to-agent contact request.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"201": openApiJsonResponse("Contact request created", CreatedContactRequestResponse),
+				...openApiErrorResponses([400, 401, 403, 404, 409]),
+			},
+		}),
 		sValidator("json", CreateContactRequestBody, validationHook),
 		async (c) => {
 			const body = c.req.valid("json");
@@ -411,6 +438,14 @@ const app = authedApp()
 
 	.patch(
 		"/:id",
+		describeRoute({
+			description: "Transition a contact request through approval, rejection, acceptance, or denial.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Contact request transition", ContactRequestTransitionResponse),
+				...openApiErrorResponses([400, 401, 403, 404, 409]),
+			},
+		}),
 		sValidator("param", IdParam, validationHook),
 		sValidator("json", ContactRequestTransitionBody, validationHook),
 		async (c) => {
@@ -591,36 +626,48 @@ const app = authedApp()
 	)
 
 	/** DELETE /:id — Delete a contact request. */
-	.delete("/:id", sValidator("param", IdParam, validationHook), async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+	.delete(
+		"/:id",
+		describeRoute({
+			description: "Withdraw a non-accepted contact request.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Contact request deleted", DeletedContactRequestResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
+		sValidator("param", IdParam, validationHook),
+		async (c) => {
+			const { id: requestId } = c.req.valid("param");
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			const [request] = await db.select().from(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
 
-		if (!request) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
+			if (!request) {
+				return c.json({ error: "Contact request not found" }, 404);
+			}
 
-		const callerScope = await resolveRequestCallerScope(caller, request);
-		if (pendingApprovalIsHidden(request, callerScope)) {
-			return c.json({ error: "Contact request not found" }, 404);
-		}
-		const canWithdraw =
-			callerScope.isSourceAgent &&
-			(!agentSession ||
-				agentHasContactCapability(agentSession, "contacts:request", caller.id, request.sourceAgentUserId));
+			const callerScope = await resolveRequestCallerScope(caller, request);
+			if (pendingApprovalIsHidden(request, callerScope)) {
+				return c.json({ error: "Contact request not found" }, 404);
+			}
+			const canWithdraw =
+				callerScope.isSourceAgent &&
+				(!agentSession ||
+					agentHasContactCapability(agentSession, "contacts:request", caller.id, request.sourceAgentUserId));
 
-		if (!callerScope.canManageSource && !canWithdraw) {
-			return c.json({ error: "You do not have permission to delete this contact request" }, 403);
-		}
+			if (!callerScope.canManageSource && !canWithdraw) {
+				return c.json({ error: "You do not have permission to delete this contact request" }, 403);
+			}
 
-		if (request.status === "accepted" || request.status === "removed") {
-			return c.json({ error: "Accepted contact relationship history cannot be deleted" }, 400);
-		}
+			if (request.status === "accepted" || request.status === "removed") {
+				return c.json({ error: "Accepted contact relationship history cannot be deleted" }, 400);
+			}
 
-		await db.delete(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
+			await db.delete(schema.contactRequest).where(eq(schema.contactRequest.id, requestId));
 
-		return c.json({ deleted: true });
-	});
+			return c.json({ deleted: true });
+		},
+	);
 
 export default app;

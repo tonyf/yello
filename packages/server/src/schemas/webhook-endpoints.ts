@@ -28,3 +28,30 @@ export const CreateWebhookEndpointBody = v.object({
 export const WebhookEndpointParam = v.object({
 	endpointId: v.pipe(v.string(), v.nonEmpty("endpointId is required")),
 });
+
+export const WebhookEndpointResponse = v.looseObject({
+	id: v.string(),
+	yelloAgentUserId: v.string(),
+	url: v.string(),
+	deliveryMode: v.string(),
+	status: v.string(),
+	createdAt: v.string(),
+	updatedAt: v.string(),
+	revokedAt: v.optional(v.nullable(v.string())),
+	signingSecret: v.optional(v.string()),
+});
+
+export const WebhookEndpointListResponse = v.array(WebhookEndpointResponse);
+export const WebhookDeliveryAttemptsResponse = v.array(v.unknown());
+
+export const WebhookSecretRotationResponse = v.object({
+	id: v.string(),
+	signingSecret: v.string(),
+	updatedAt: v.string(),
+});
+
+export const WebhookRevocationResponse = v.looseObject({
+	id: v.string(),
+	revoked: v.boolean(),
+	revokedAt: v.optional(v.string()),
+});

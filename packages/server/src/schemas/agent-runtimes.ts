@@ -31,3 +31,31 @@ export const DenyAgentRuntimeBody = v.object({
 export const RuntimeLinkParam = v.object({
 	runtimeLinkId: v.pipe(v.string(), v.nonEmpty("runtimeLinkId is required")),
 });
+
+export const RuntimeRegisterResponse = v.record(v.string(), v.unknown());
+
+export const CurrentRuntimeResponse = v.looseObject({
+	runtimeLinkId: v.string(),
+	authAgentId: v.string(),
+	authHostId: v.string(),
+	yelloAgentUserId: v.string(),
+	owner: v.record(v.string(), v.unknown()),
+	ownerHandle: v.nullable(v.string()),
+	grantedCapabilities: v.array(v.string()),
+});
+
+export const AgentRuntimesResponse = v.object({
+	data: v.array(v.unknown()),
+});
+
+export const RuntimeApprovalResponse = v.looseObject({
+	status: v.optional(v.string()),
+	runtimeLinkId: v.optional(v.string()),
+	recovered: v.optional(v.boolean()),
+});
+
+export const RuntimeDenialResponse = v.record(v.string(), v.unknown());
+
+export const RuntimeRevocationResponse = v.object({
+	revoked: v.boolean(),
+});

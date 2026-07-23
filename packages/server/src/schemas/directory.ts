@@ -21,3 +21,8 @@ export const ListDirectoryAgentsQuery = v.object({
 		),
 	),
 });
+
+export const DirectoryAgentsResponse = v.looseObject({
+	data: v.array(v.unknown()),
+	nextCursor: v.optional(v.nullable(v.string())),
+});

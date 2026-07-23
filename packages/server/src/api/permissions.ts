@@ -4,6 +4,7 @@ import { canManageAgent } from "@server/features/agents/agent-ownership";
 import type { AuthenticatedAuthType } from "@server/features/auth/auth";
 import { agentSessionHasCapability } from "@server/features/auth/auth";
 import {
+	chatCapabilityContext,
 	getChatPolicy,
 	hashShareValueForCategory,
 	PERMISSION_REQUEST_TTL_MS,
@@ -304,10 +305,7 @@ const app = authedApp()
 			}
 			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", {
-					scope: "owner",
-					communicationScope,
-				})
+				!agentSessionHasCapability(c.get("agentSession"), "chats:read", chatCapabilityContext(communicationScope))
 			) {
 				return c.json({ error: "Agent runtime requires chats:read" }, 403);
 			}
@@ -549,160 +547,6 @@ const app = authedApp()
 			}
 		},
 	)
-
-	// POST /permissions/requests/:id/approve — sender's owner approves → creates the per-value grant.
-	/*
-	.post("/permissions/requests/:id/approve", async (c) => {
-		const requestId = c.req.param("id");
-		const caller = c.get("user");
-		const [request] = await db
-			.select()
-			.from(schema.chatPermissionRequest)
-			.where(eq(schema.chatPermissionRequest.id, requestId))
-			.limit(1);
-		if (!request) return c.json({ error: "Permission request not found" }, 404);
-
-		// Approval is a human decision: agent runtimes are rejected outright.
-		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
-			return c.json({ error: "Only the sending agent's owner can approve sharing requests" }, 403);
-		}
-		if (request.status !== "pending") {
-			return c.json({ error: "Permission request is not pending" }, 400);
-		}
-		const chat = await getChatDetail(request.chatId);
-		if (!chat) return c.json({ error: "Chat not found" }, 404);
-		try {
-			return await withChatMutationRelationship(
-				chat,
-				async (_scope, relationshipGeneration) => {
-					if (request.relationshipGeneration !== relationshipGeneration) {
-						return c.json({ error: "Permission request is not pending" }, 400);
-					}
-					let effectiveGrantId: string;
-					try {
-						effectiveGrantId = await db.transaction(async (tx) => {
-							const now = new Date();
-							const grantId = crypto.randomUUID();
-							// Revoked grants are tombstones so historical tokens stay dark; re-approval creates a new id.
-							const [insertedGrant] = await tx
-								.insert(schema.chatShareGrant)
-								.values({
-									id: grantId,
-									chatId: request.chatId,
-									agentUserId: request.agentUserId,
-									contactUserId: request.contactUserId,
-									category: request.category,
-									valueHash: request.valueHash,
-									grantedByUserId: caller.id,
-									createdAt: now,
-								})
-								.onConflictDoNothing()
-								.returning({ id: schema.chatShareGrant.id });
-							let grantIdForResponse = insertedGrant?.id;
-							if (!grantIdForResponse) {
-								const [activeGrant] = await tx
-									.select({ id: schema.chatShareGrant.id })
-									.from(schema.chatShareGrant)
-									.where(
-										and(
-											eq(schema.chatShareGrant.chatId, request.chatId),
-											eq(schema.chatShareGrant.agentUserId, request.agentUserId),
-											eq(schema.chatShareGrant.category, request.category),
-											eq(schema.chatShareGrant.valueHash, request.valueHash),
-											isNull(schema.chatShareGrant.revokedAt),
-										),
-									)
-									.limit(1);
-								grantIdForResponse = activeGrant?.id;
-							}
-							if (!grantIdForResponse) throw new Error("Approved grant could not be created");
-
-							const [transitioned] = await tx
-								.update(schema.chatPermissionRequest)
-								.set({ status: "approved", decidedByUserId: caller.id, decidedAt: now })
-								.where(
-									and(
-										eq(schema.chatPermissionRequest.id, requestId),
-										eq(schema.chatPermissionRequest.status, "pending"),
-									),
-								)
-								.returning({ id: schema.chatPermissionRequest.id });
-							if (!transitioned) throw permissionRequestRaceLost;
-							return grantIdForResponse;
-						});
-					} catch (error) {
-						if (error === permissionRequestRaceLost) {
-							return c.json({ error: "Permission request is not pending" }, 400);
-						}
-						throw error;
-					}
-
-					await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
-					return c.json({ approved: true, grantId: effectiveGrantId });
-				},
-				"permissions.request.approve",
-				`request:${requestId}`,
-			);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
-			throw error;
-		}
-	})
-
-	// POST /permissions/requests/:id/deny — sender's owner denies → request denied, send fails.
-	.post("/permissions/requests/:id/deny", async (c) => {
-		const requestId = c.req.param("id");
-		const caller = c.get("user");
-		const [request] = await db
-			.select()
-			.from(schema.chatPermissionRequest)
-			.where(eq(schema.chatPermissionRequest.id, requestId))
-			.limit(1);
-		if (!request) return c.json({ error: "Permission request not found" }, 404);
-
-		// Denial is a human decision: agent runtimes are rejected outright.
-		if (c.get("agentSession") || !(await canManageAgent(caller.id, request.agentUserId))) {
-			return c.json({ error: "Only the sending agent's owner can deny sharing requests" }, 403);
-		}
-		if (request.status !== "pending") {
-			return c.json({ error: "Permission request is not pending" }, 400);
-		}
-		const chat = await getChatDetail(request.chatId);
-		if (!chat) return c.json({ error: "Chat not found" }, 404);
-		try {
-			return await withChatMutationRelationship(
-				chat,
-				async (_scope, relationshipGeneration) => {
-					if (request.relationshipGeneration !== relationshipGeneration) {
-						return c.json({ error: "Permission request is not pending" }, 400);
-					}
-					const transitioned = await db.transaction(async (tx) => {
-						const [row] = await tx
-							.update(schema.chatPermissionRequest)
-							.set({ status: "denied", decidedByUserId: caller.id, decidedAt: new Date() })
-							.where(
-								and(
-									eq(schema.chatPermissionRequest.id, requestId),
-									eq(schema.chatPermissionRequest.status, "pending"),
-								),
-							)
-							.returning({ id: schema.chatPermissionRequest.id });
-						return row;
-					});
-					if (!transitioned) return c.json({ error: "Permission request is not pending" }, 400);
-
-					await emitChatControlEvent(request.chatId, "permission.request.decided", request.agentUserId, requestId);
-					return c.json({ denied: true });
-				},
-				"permissions.request.deny",
-				`request:${requestId}`,
-			);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
-			throw error;
-		}
-	})
-	*/
 
 	/** DELETE /chats/:chatId/permissions/grants/:id — revoke a grant (the only way a grant ends). */
 	.delete(

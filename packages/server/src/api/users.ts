@@ -10,6 +10,7 @@ import {
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
 } from "@server/features/agents/agent-ownership";
+import { profileCapabilityContext } from "@server/features/agents/agent-runtimes";
 import { getAgentStats } from "@server/features/agents/agent-stats";
 import { createAgentUser, getAgentUser, getUserById } from "@server/features/agents/agent-users";
 import {
@@ -267,12 +268,11 @@ const app = authedApp()
 
 			const isSelf = user.id === agentUserId;
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-					targetUserId: agentUserId,
-					agentUserId: user.id,
-					isSelf,
-					scope: isSelf ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:update",
+					profileCapabilityContext(user.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:update" }, 403);
 			}
@@ -539,12 +539,11 @@ const app = authedApp()
 				return c.json({ error: "Agent user not found" }, 404);
 			}
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-					targetUserId: agentUserId,
-					agentUserId: caller.id,
-					isSelf: caller.id === agentUserId,
-					scope: caller.id === agentUserId ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:read",
+					profileCapabilityContext(caller.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:read" }, 403);
 			}
@@ -628,12 +627,11 @@ const app = authedApp()
 				return c.json({ error: "Agent user not found" }, 404);
 			}
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-					targetUserId: agentUserId,
-					agentUserId: caller.id,
-					isSelf: caller.id === agentUserId,
-					scope: caller.id === agentUserId ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:read",
+					profileCapabilityContext(caller.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:read" }, 403);
 			}

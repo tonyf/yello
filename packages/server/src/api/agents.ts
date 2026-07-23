@@ -1,17 +1,17 @@
 import "dotenv/config";
-import { formatAgentHandle } from "@server/lib/agents/agent-handles";
+import { formatAgentHandle } from "@server/features/agents/agent-handles";
 import {
 	getOwnerHandle,
 	listManagedAgentUserIds,
 	listSameOwnerAgentUserIds,
 	ownerWithHandle,
 	resolveAgentOwnersMap,
-} from "@server/lib/agents/agent-ownership";
-import { listAgentUserRows } from "@server/lib/agents/agent-users";
-import { agentSessionHasCapability } from "@server/lib/auth/auth";
-import { authedApp } from "@server/lib/platform/hono";
-import { parsePaginationParams } from "@server/lib/platform/pagination";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/agents/agent-ownership";
+import { listAgentUserRows } from "@server/features/agents/agent-users";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
+import { authedApp } from "@server/infra/hono";
+import { parsePaginationParams } from "@server/infra/pagination";
+import { validationHook } from "@server/infra/validators";
 import { ListAgentsQuery, ListAgentsResponse } from "@server/schemas/agents";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { describeRoute, validator as sValidator } from "hono-openapi";

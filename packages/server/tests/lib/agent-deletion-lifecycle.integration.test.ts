@@ -3,7 +3,7 @@ import {
 	type ClaimedExternalSyncJob,
 	type ExternalSyncAdapters,
 	processExternalSyncJob,
-} from "@server/lib/external-sync";
+} from "@server/infra/external-sync";
 import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import { createS2ChatFake } from "../helpers/fake-s2";

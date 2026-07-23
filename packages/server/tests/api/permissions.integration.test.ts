@@ -1,5 +1,5 @@
 import * as schema from "@server/db/schema";
-import { hashShareValueForCategory } from "@server/lib/chat/chat-permissions";
+import { hashShareValueForCategory } from "@server/features/chat/chat-permissions";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ let currentUser: { id: string; role?: string | null };
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -23,14 +23,14 @@ vi.mock("@server/lib/auth/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@server/lib/chat/s2-chat", () => ({ appendChatControlEvent: vi.fn(async () => {}) }));
+vi.mock("@server/features/chat/s2-chat", () => ({ appendChatControlEvent: vi.fn(async () => {}) }));
 
 const { default: chatPermissionsRouter, permissionRequests } = await import("@server/api/permissions");
 const permissionsRouter = new Hono()
 	.route("/chats", chatPermissionsRouter)
 	.route("/permission-requests", permissionRequests);
 const permissionsApp = permissionsRouter;
-const { removeAgentContact } = await import("@server/lib/contacts/contact-relationships");
+const { removeAgentContact } = await import("@server/features/contacts/contact-relationships");
 
 type TestDb = Awaited<typeof testDbPromise>["db"];
 

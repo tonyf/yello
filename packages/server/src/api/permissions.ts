@@ -1,16 +1,16 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { canManageAgent } from "@server/lib/agents/agent-ownership";
-import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
-import { agentSessionHasCapability } from "@server/lib/auth/auth";
+import { canManageAgent } from "@server/features/agents/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/features/auth/auth";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
 import {
 	getChatPolicy,
 	hashShareValueForCategory,
 	PERMISSION_REQUEST_TTL_MS,
 	resolveCategoryModes,
 	serializeChatPolicy,
-} from "@server/lib/chat/chat-permissions";
-import { maskPiiValue } from "@server/lib/chat/chat-sanitization";
+} from "@server/features/chat/chat-permissions";
+import { maskPiiValue } from "@server/features/chat/chat-sanitization";
 import {
 	ContactRelationshipRequiredError,
 	canAccessChat,
@@ -22,12 +22,12 @@ import {
 	otherParticipant,
 	permissionRequestCapabilityContext,
 	withChatMutationRelationship,
-} from "@server/lib/chat/chats";
-import { appendChatControlEvent } from "@server/lib/chat/s2-chat";
-import type { PiiCategory } from "@server/lib/contacts/contact-policy";
-import { authedApp } from "@server/lib/platform/hono";
-import { decryptSecret } from "@server/lib/platform/secret-encryption";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/chat/chats";
+import { appendChatControlEvent } from "@server/features/chat/s2-chat";
+import type { PiiCategory } from "@server/features/contacts/contact-policy";
+import { authedApp } from "@server/infra/hono";
+import { decryptSecret } from "@server/infra/secret-encryption";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ChatGrantParams,

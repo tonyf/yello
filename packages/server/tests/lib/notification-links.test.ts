@@ -1,4 +1,4 @@
-import { contactRequestDashboardPath } from "@server/lib/notification-links";
+import { contactRequestDashboardPath } from "@server/features/notification-links";
 import { describe, expect, test } from "vitest";
 
 describe("contact request notification links", () => {

@@ -1,5 +1,5 @@
 import * as schema from "@server/db/schema";
-import { resolveDirectorySource, searchDirectoryAgents } from "@server/lib/search";
+import { resolveDirectorySource, searchDirectoryAgents } from "@server/infra/search";
 import { and, eq, inArray } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,7 +21,7 @@ let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {

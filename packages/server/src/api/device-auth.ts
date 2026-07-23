@@ -6,10 +6,10 @@ import {
 	getOwnerHandle,
 	listManagedAgentUserIds,
 	resolveAgentOwnersMap,
-} from "@server/lib/agents/agent-ownership";
-import { getPendingDeviceCode } from "@server/lib/auth/device-auth";
-import { humanAuthedApp } from "@server/lib/platform/hono";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/agents/agent-ownership";
+import { getPendingDeviceCode } from "@server/features/auth/device-auth";
+import { humanAuthedApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ApproveDeviceAuthBody,

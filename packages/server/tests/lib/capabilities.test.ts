@@ -1,4 +1,4 @@
-import { isYelloAgentCapability, parseStoredCapabilities } from "@server/lib/auth/capabilities";
+import { isYelloAgentCapability, parseStoredCapabilities } from "@server/features/auth/capabilities";
 import { describe, expect, it } from "vitest";
 
 describe("parseStoredCapabilities", () => {

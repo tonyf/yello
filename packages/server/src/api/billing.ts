@@ -1,5 +1,5 @@
-import { getBillingSummary, isOrgMember } from "@server/lib/billing";
-import { authedApp } from "@server/lib/platform/hono";
+import { getBillingSummary, isOrgMember } from "@server/features/billing";
+import { authedApp } from "@server/infra/hono";
 import { BillingSummaryResponse } from "@server/schemas/billing";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { describeRoute } from "hono-openapi";

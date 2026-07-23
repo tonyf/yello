@@ -38,22 +38,22 @@ vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("@server/db/schema", () => ({ user: { id: {}, agentAuthId: {} } }));
 vi.mock("drizzle-orm", () => ({ eq: (...args: unknown[]) => ({ args }) }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	auth: { api: { verifyApiKey: mockVerifyApiKey } },
 	enrollAgentInOrg: mockEnrollAgentInOrg,
 }));
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/features/billing", () => ({
 	canAddAgent: mockCanAddAgent,
 	hasOrganizationPlan: mockHasOrganizationPlan,
 	lockAndCheckAgentCreationQuota: mockCanAddAgent,
 	trackAgentDelta: mockTrackAgentDelta,
 }));
-vi.mock("@server/lib/search", () => ({
+vi.mock("@server/infra/search", () => ({
 	AgentSearchMutationError: class AgentSearchMutationError extends Error {},
 	assertAgentSearchMutationSucceeded: vi.fn(),
 	syncAgentDirectorySearchDocumentByUserId: vi.fn(async () => ({ ok: true, action: "upsert" })),
 }));
-vi.mock("@server/lib/platform/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },

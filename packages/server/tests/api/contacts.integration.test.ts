@@ -23,7 +23,7 @@ const mockAppendChatControlEvent = vi.hoisted(() => vi.fn(async () => undefined)
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => capabilityAllowed),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -32,14 +32,14 @@ vi.mock("@server/lib/auth/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@server/lib/chat/s2-chat", () => ({
+vi.mock("@server/features/chat/s2-chat", () => ({
 	appendChatControlEvent: (...args: unknown[]) => mockAppendChatControlEvent(...(args as [])),
 }));
 
 const appPromise = import("@server/api/contacts").then((module) => new Hono().route("/contacts", module.default));
 const contactRequestsAppPromise = import("@server/api/contact-requests").then((module) => module.default);
-const relationshipServicePromise = import("@server/lib/contacts/contact-relationships");
-const presenceServicePromise = import("@server/lib/chat/presence");
+const relationshipServicePromise = import("@server/features/contacts/contact-relationships");
+const presenceServicePromise = import("@server/features/chat/presence");
 
 function normalizeContactPath(path: string) {
 	const match = path.match(/^\/([^/?]+)\/contacts(?:\/([^?]+))?(.*)$/);
@@ -287,7 +287,7 @@ describe("contacts resource (integration)", () => {
 
 	it("treats reciprocal edges as contacts only while the relationship row is active", async () => {
 		const { agentA, agentB } = await setupPair();
-		const { assertChatMutationAllowed, usersAreContacts } = await import("@server/lib/chat/chats");
+		const { assertChatMutationAllowed, usersAreContacts } = await import("@server/features/chat/chats");
 		expect(await usersAreContacts(agentA.user.id, agentB.user.id)).toBe(true);
 
 		await db

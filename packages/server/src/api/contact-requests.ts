@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/lib/agents/agent-handles";
+import { resolveAgentIdentifier } from "@server/features/agents/agent-handles";
 import {
 	canAgentDiscoverAgent,
 	canManageAgent,
@@ -9,26 +9,26 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
-} from "@server/lib/agents/agent-ownership";
-import { parseContactPolicy, serializeContactPolicy } from "@server/lib/contacts/contact-policy";
+} from "@server/features/agents/agent-ownership";
+import { parseContactPolicy, serializeContactPolicy } from "@server/features/contacts/contact-policy";
 import {
 	ContactRelationshipInactiveError,
 	withContactRelationshipExclusive,
-} from "@server/lib/contacts/contact-relationships";
+} from "@server/features/contacts/contact-relationships";
 import {
 	agentHasContactCapability,
 	type ContactRequestScope,
 	paginatedContactRequests,
 	pendingApprovalIsHidden,
 	resolveRequestCallerScope,
-} from "@server/lib/contacts/contact-requests";
-import { notifyContactRequestCreated } from "@server/lib/notifications";
-import { agentHandleErrorResponse } from "@server/lib/platform/api-error-responses";
-import { isUniqueViolation } from "@server/lib/platform/db-errors";
-import { authedApp } from "@server/lib/platform/hono";
-import { parsePaginationParams } from "@server/lib/platform/pagination";
-import { rateLimit } from "@server/lib/platform/rate-limit";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/contacts/contact-requests";
+import { notifyContactRequestCreated } from "@server/features/notifications";
+import { agentHandleErrorResponse } from "@server/infra/api-error-responses";
+import { isUniqueViolation } from "@server/infra/db-errors";
+import { authedApp } from "@server/infra/hono";
+import { parsePaginationParams } from "@server/infra/pagination";
+import { rateLimit } from "@server/infra/rate-limit";
+import { validationHook } from "@server/infra/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ContactRequestListResponse,

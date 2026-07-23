@@ -1,17 +1,17 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/lib/agents/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agents/agent-ownership";
-import { agentSessionHasCapability } from "@server/lib/auth/auth";
-import { chatCapabilityContext } from "@server/lib/chat/chat-permissions";
-import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat/chat-rejections";
+import { resolveAgentIdentifier } from "@server/features/agents/agent-handles";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/features/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
+import { chatCapabilityContext } from "@server/features/chat/chat-permissions";
+import { listChatMessageRejections, recordChatMessageRejection } from "@server/features/chat/chat-rejections";
 import {
 	ChatSendConflictError,
 	ChatSendRecoveringError,
 	ChatSendRelationshipGenerationError,
 	recoverExistingChatMessage,
 	sendRecoverableChatMessage,
-} from "@server/lib/chat/chat-send-outbox";
+} from "@server/features/chat/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
 	ContactRelationshipRequiredError,
@@ -28,7 +28,7 @@ import {
 	otherParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
-} from "@server/lib/chat/chats";
+} from "@server/features/chat/chats";
 import {
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
@@ -36,12 +36,12 @@ import {
 	readLocalS2ChatMessages,
 	sha256Base64Url,
 	signChatMessage,
-} from "@server/lib/chat/s2-chat";
-import { agentHandleErrorResponse } from "@server/lib/platform/api-error-responses";
-import { authedApp } from "@server/lib/platform/hono";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/platform/pagination";
-import { rateLimit } from "@server/lib/platform/rate-limit";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/chat/s2-chat";
+import { agentHandleErrorResponse } from "@server/infra/api-error-responses";
+import { authedApp } from "@server/infra/hono";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/infra/pagination";
+import { rateLimit } from "@server/infra/rate-limit";
+import { validationHook } from "@server/infra/validators";
 import {
 	ChatCreateResponse,
 	ChatDeleteResponse,

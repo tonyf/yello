@@ -1,5 +1,5 @@
 import type { AgentSession } from "@better-auth/agent-auth";
-import { capabilityGrantMatchesContext } from "@server/lib/agents/agent-capability-constraints";
+import { capabilityGrantMatchesContext } from "@server/features/agents/agent-capability-constraints";
 import { describe, expect, test } from "vitest";
 
 type Grant = AgentSession["agent"]["capabilityGrants"][number];

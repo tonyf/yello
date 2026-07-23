@@ -44,12 +44,12 @@ vi.mock("drizzle-orm", () => ({
 	and: (...args: unknown[]) => args,
 	eq: (...args: unknown[]) => args,
 }));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	auth: { handler: vi.fn() },
 	YELLO_AGENT_CAPABILITY_SET: new Set(["profile:read", "chats:read"]),
 }));
 
-const { getPendingRuntime, validateCapabilityList } = await import("@server/lib/agents/agent-runtimes");
+const { getPendingRuntime, validateCapabilityList } = await import("@server/features/agents/agent-runtimes");
 
 beforeEach(() => {
 	dbResults = [];

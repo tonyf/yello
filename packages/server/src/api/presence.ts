@@ -1,4 +1,4 @@
-import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/lib/chat/chats";
+import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/features/chat/chats";
 import {
 	createPresenceSession,
 	deletePresenceSession,
@@ -6,19 +6,19 @@ import {
 	shouldRotatePresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@server/lib/chat/presence";
+} from "@server/features/chat/presence";
 import {
 	authorizePresenceRequest,
 	dedupeUserIds,
 	derivePresenceKind,
 	PresenceChatUnavailableError,
 	withLeaseChatMutation,
-} from "@server/lib/chat/presence-access";
-import { createPresenceEventStream, reservePresenceEventStream } from "@server/lib/chat/presence-stream";
-import { authedApp } from "@server/lib/platform/hono";
-import { logger, serializeError } from "@server/lib/platform/logger";
-import { rateLimit } from "@server/lib/platform/rate-limit";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/chat/presence-access";
+import { createPresenceEventStream, reservePresenceEventStream } from "@server/features/chat/presence-stream";
+import { authedApp } from "@server/infra/hono";
+import { logger, serializeError } from "@server/infra/logger";
+import { rateLimit } from "@server/infra/rate-limit";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse, openApiNoContentResponse } from "@server/schemas/common";
 import {
 	CreatePresenceSessionBody,

@@ -8,7 +8,7 @@ import {
 	getS2ChatStreamName,
 	issueS2ChatAccessToken,
 	signChatMessage,
-} from "@server/lib/chat/s2-chat";
+} from "@server/features/chat/s2-chat";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 
 let privateJwk: JsonWebKey;

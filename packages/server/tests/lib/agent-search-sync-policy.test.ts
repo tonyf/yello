@@ -1,4 +1,4 @@
-import { shouldSyncAgentDirectorySearchForUserUpdate } from "@server/lib/search/policy";
+import { shouldSyncAgentDirectorySearchForUserUpdate } from "@server/infra/search/policy";
 import { describe, expect, test } from "vitest";
 
 describe("shouldSyncAgentDirectorySearchForUserUpdate", () => {

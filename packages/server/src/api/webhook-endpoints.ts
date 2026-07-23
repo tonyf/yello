@@ -1,13 +1,13 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getAgentUser } from "@server/lib/agents/agent-users";
-import type { AuthenticatedAuthType } from "@server/lib/auth/auth";
-import { hasWebhooks, ownerCustomerIdForAgent } from "@server/lib/billing";
-import { authedApp } from "@server/lib/platform/hono";
-import { rateLimit } from "@server/lib/platform/rate-limit";
-import { encryptSecret } from "@server/lib/platform/secret-encryption";
-import { validationHook } from "@server/lib/platform/validators";
-import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/lib/webhooks/webhook-endpoints";
+import { getAgentUser } from "@server/features/agents/agent-users";
+import type { AuthenticatedAuthType } from "@server/features/auth/auth";
+import { hasWebhooks, ownerCustomerIdForAgent } from "@server/features/billing";
+import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/features/webhooks/webhook-endpoints";
+import { authedApp } from "@server/infra/hono";
+import { rateLimit } from "@server/infra/rate-limit";
+import { encryptSecret } from "@server/infra/secret-encryption";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateWebhookEndpointBody,

@@ -49,8 +49,8 @@ const mockGetOwnerHandle = vi.fn((owner: { type: string; username?: string; slug
 
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({}));
-vi.mock("@server/lib/auth/human-session", () => ({
+vi.mock("@server/features/auth/auth", () => ({}));
+vi.mock("@server/features/auth/human-session", () => ({
 	requireHumanSession: vi.fn(
 		async (
 			c: { set: (key: string, value: unknown) => void; json: (body: unknown, status: number) => Response },
@@ -66,13 +66,13 @@ vi.mock("@server/lib/auth/human-session", () => ({
 		},
 	),
 }));
-vi.mock("@server/lib/agents/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
 	getOwnerHandle: (...args: [{ type: string; username?: string; slug?: string }]) => mockGetOwnerHandle(...args),
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 	resolveAgentOwnersMap: (...args: unknown[]) => mockResolveAgentOwnersMap(...args),
 }));
-vi.mock("@server/lib/platform/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },

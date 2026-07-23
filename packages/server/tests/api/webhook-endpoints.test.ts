@@ -75,7 +75,7 @@ const mockDb = {
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: mockAgentSessionHasCapability,
 	requireAuth: vi.fn(
 		async (
@@ -92,12 +92,12 @@ vi.mock("@server/lib/auth/auth", () => ({
 	),
 }));
 
-vi.mock("@server/lib/agents/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	canManageAgent: mockCanManageAgent,
 	resolveAgentOwner: mockResolveAgentOwner,
 }));
 
-vi.mock("@server/lib/platform/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -108,8 +108,8 @@ vi.mock("@server/lib/platform/validators", () => ({
 	},
 }));
 
-vi.mock("@server/lib/billing", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/lib/billing")>()),
+vi.mock("@server/features/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/billing")>()),
 	hasWebhooks: mockHasWebhooks,
 }));
 
@@ -158,7 +158,7 @@ vi.mock("drizzle-orm", () => ({
 }));
 
 const { default: webhookEndpointsRouter } = await import("@server/api/webhook-endpoints");
-const { resetSecretEncryptionKeyCache } = await import("@server/lib/platform/secret-encryption");
+const { resetSecretEncryptionKeyCache } = await import("@server/infra/secret-encryption");
 const app = new Hono().route("/", webhookEndpointsRouter);
 
 function jsonPost(path: string, body?: Record<string, unknown>) {

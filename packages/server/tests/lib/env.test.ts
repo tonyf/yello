@@ -1,4 +1,4 @@
-import { validateEnv } from "@server/lib/platform/env";
+import { validateEnv } from "@server/infra/env";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 const REQUIRED_ENV = {

@@ -24,7 +24,7 @@ let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
@@ -33,8 +33,8 @@ vi.mock("@server/lib/auth/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@server/lib/chat/presence", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@server/lib/chat/presence")>();
+vi.mock("@server/features/chat/presence", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/features/chat/presence")>();
 	return {
 		...actual,
 		createPresenceSession: presenceWrites.create,
@@ -46,7 +46,7 @@ vi.mock("@server/lib/chat/presence", async (importOriginal) => {
 });
 
 const routesPromise = import("@server/api/presence");
-const relationshipServicePromise = import("@server/lib/contacts/contact-relationships");
+const relationshipServicePromise = import("@server/features/contacts/contact-relationships");
 
 describe("presence relationship fencing (integration)", () => {
 	let chatId: string;

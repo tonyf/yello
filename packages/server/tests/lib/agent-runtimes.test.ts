@@ -3,7 +3,7 @@ import {
 	buildAuthRequestHeaders,
 	normalizeRuntimeUserCode,
 	verifyRuntimeUserCode,
-} from "@server/lib/agents/agent-runtime-helpers";
+} from "@server/features/agents/agent-runtime-helpers";
 import { describe, expect, it } from "vitest";
 
 describe("buildAuthRequestHeaders", () => {

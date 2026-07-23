@@ -35,13 +35,13 @@ let currentCaller: Caller = { user: null };
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/lib/email", () => ({
+vi.mock("@server/infra/email", () => ({
 	sendSignupInviteEmail: vi.fn(async () => {}),
 	sendContactRequestEmail: vi.fn(async () => {}),
 	sendVerificationEmail: vi.fn(async () => {}),
 	sendEmail: vi.fn(async () => {}),
 }));
-vi.mock("@server/lib/search", () => ({
+vi.mock("@server/infra/search", () => ({
 	AgentSearchMutationError: class extends Error {},
 	DirectoryCursorError: class extends Error {},
 	MAX_DIRECTORY_CURSOR_BYTES: 4096,
@@ -55,18 +55,18 @@ vi.mock("@server/lib/search", () => ({
 		hasMore: false,
 	})),
 }));
-vi.mock("@server/lib/billing", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/lib/billing")>()),
+vi.mock("@server/features/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/billing")>()),
 	canAddAgent: vi.fn(async () => true),
 	hasOrganizationPlan: vi.fn(async () => true),
 	hasWebhooks: vi.fn(async () => true),
 	lockAndCheckAgentCreationQuota: vi.fn(async () => true),
 	trackAgentDelta: vi.fn(async () => {}),
 }));
-vi.mock("@server/lib/auth/auth", async () => {
+vi.mock("@server/features/auth/auth", async () => {
 	// Real constraint matching; only session resolution is simulated.
-	const constraints = await vi.importActual<typeof import("@server/lib/agents/agent-capability-constraints")>(
-		"@server/lib/agents/agent-capability-constraints",
+	const constraints = await vi.importActual<typeof import("@server/features/agents/agent-capability-constraints")>(
+		"@server/features/agents/agent-capability-constraints",
 	);
 	type Grant = { capability: string; status: string; constraints?: unknown; expiresAt?: unknown };
 	type FakeAgentSession = { agent: { id: string; capabilityGrants: Grant[] } } | null | undefined;
@@ -197,7 +197,7 @@ let world: World;
 
 beforeAll(async () => {
 	process.env.SECRETS_ENCRYPTION_KEY = TEST_ENCRYPTION_KEY;
-	const { resetSecretEncryptionKeyCache } = await import("@server/lib/platform/secret-encryption");
+	const { resetSecretEncryptionKeyCache } = await import("@server/infra/secret-encryption");
 	resetSecretEncryptionKeyCache();
 	world = await buildWorld();
 });

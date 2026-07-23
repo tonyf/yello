@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getAgentViewerAccess } from "@server/lib/agents/agent-access";
+import { getAgentViewerAccess } from "@server/features/agents/agent-access";
 import {
 	canManageAgent,
 	getAgentOwnership,
@@ -9,24 +9,24 @@ import {
 	getUserScopes,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
-} from "@server/lib/agents/agent-ownership";
-import { getAgentStats } from "@server/lib/agents/agent-stats";
-import { createAgentUser, getAgentUser, getUserById } from "@server/lib/agents/agent-users";
+} from "@server/features/agents/agent-ownership";
+import { getAgentStats } from "@server/features/agents/agent-stats";
+import { createAgentUser, getAgentUser, getUserById } from "@server/features/agents/agent-users";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
 	isUsernameAvailable,
 	isValidUsername,
 	normalizeUsername,
-} from "@server/lib/agents/username";
-import { agentSessionHasCapability, auth } from "@server/lib/auth/auth";
-import { requireOrgAdmin, teamBelongsToOrganization } from "@server/lib/auth/authorization";
-import { isYelloAgentCapability } from "@server/lib/auth/capabilities";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota, ownerCustomerId } from "@server/lib/billing";
-import { parseContactPolicy } from "@server/lib/contacts/contact-policy";
-import { deleteAgentAfterRelationshipMutations } from "@server/lib/contacts/contact-relationships";
-import { authedApp } from "@server/lib/platform/hono";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/agents/username";
+import { agentSessionHasCapability, auth } from "@server/features/auth/auth";
+import { requireOrgAdmin, teamBelongsToOrganization } from "@server/features/auth/authorization";
+import { isYelloAgentCapability } from "@server/features/auth/capabilities";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota, ownerCustomerId } from "@server/features/billing";
+import { parseContactPolicy } from "@server/features/contacts/contact-policy";
+import { deleteAgentAfterRelationshipMutations } from "@server/features/contacts/contact-relationships";
+import { authedApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateAgentApiKeyBody,

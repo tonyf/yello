@@ -1,5 +1,5 @@
-import { getAgentViewerAccess, getAgentViewerAccessMap } from "@server/lib/agents/agent-access";
-import { getOwnerHandle } from "@server/lib/agents/agent-ownership";
+import { getAgentViewerAccess, getAgentViewerAccessMap } from "@server/features/agents/agent-access";
+import { getOwnerHandle } from "@server/features/agents/agent-ownership";
 import {
 	canUseAuthenticatedProfileVisibility,
 	findOwnerAgent,
@@ -7,11 +7,11 @@ import {
 	listOwnerAgents,
 	resolveProfileOwner,
 	toAgentOwner,
-} from "@server/lib/agents/profiles";
-import { normalizeUsername } from "@server/lib/agents/username";
-import { getOrganizationHumanMemberCount } from "@server/lib/auth/authorization";
-import { apiApp } from "@server/lib/platform/hono";
-import { validationHook } from "@server/lib/platform/validators";
+} from "@server/features/agents/profiles";
+import { normalizeUsername } from "@server/features/agents/username";
+import { getOrganizationHumanMemberCount } from "@server/features/auth/authorization";
+import { apiApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { AgentProfileResponse, ProfileResponse } from "@server/schemas/profiles";
 import { describeRoute, validator as sValidator } from "hono-openapi";

@@ -20,7 +20,7 @@ const mockIsOrgMember = vi.fn<(...args: unknown[]) => Promise<boolean>>();
 
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/auth/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
 		c.set("user", currentUser);
 		c.set("session", currentSession);
@@ -29,7 +29,7 @@ vi.mock("@server/lib/auth/auth", () => ({
 	}),
 }));
 
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/features/billing", () => ({
 	getBillingSummary: (...args: unknown[]) => mockGetBillingSummary(...args),
 	isOrgMember: (...args: unknown[]) => mockIsOrgMember(...args),
 }));

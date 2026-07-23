@@ -3,7 +3,7 @@ import {
 	encryptSecret,
 	isEncryptedSecret,
 	resetSecretEncryptionKeyCache,
-} from "@server/lib/platform/secret-encryption";
+} from "@server/infra/secret-encryption";
 import { afterEach, describe, expect, it } from "vitest";
 
 const TEST_KEY = Buffer.from(new Uint8Array(32).fill(7)).toString("base64url");

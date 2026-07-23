@@ -41,3 +41,52 @@ export const UpdateReadCursorBody = v.object({
 	lastReadSeqNum: v.pipe(v.number(), v.integer(), v.minValue(0)),
 	readerUserId: v.optional(v.pipe(v.string(), v.nonEmpty("readerUserId is required"))),
 });
+
+export const PaginatedChatsResponse = v.object({
+	data: v.array(v.unknown()),
+	pagination: v.looseObject({
+		page: v.number(),
+		pageSize: v.number(),
+		total: v.number(),
+		totalPages: v.number(),
+	}),
+});
+
+export const ChatCreateResponse = v.looseObject({
+	id: v.string(),
+	userAId: v.string(),
+	userBId: v.string(),
+	created: v.boolean(),
+});
+
+export const S2ChatAccessResponse = v.record(v.string(), v.unknown());
+
+export const ChatMessageResponse = v.looseObject({
+	message: v.record(v.string(), v.unknown()),
+	append: v.record(v.string(), v.unknown()),
+});
+
+export const ChatRejectionsResponse = v.looseObject({
+	chatId: v.string(),
+	senderUserId: v.string(),
+	rejections: v.array(v.unknown()),
+});
+
+export const ChatDeleteResponse = v.looseObject({
+	id: v.string(),
+	deleted: v.boolean(),
+});
+
+export const ChatDetailResponse = v.looseObject({
+	id: v.string(),
+	userAId: v.string(),
+	userBId: v.string(),
+	readCursors: v.record(v.string(), v.number()),
+	writeEligibility: v.record(v.string(), v.unknown()),
+});
+
+export const ReadCursorResponse = v.record(v.string(), v.unknown());
+
+export const LocalChatMessagesResponse = v.object({
+	messages: v.array(v.unknown()),
+});

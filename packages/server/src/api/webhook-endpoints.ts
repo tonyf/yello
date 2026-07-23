@@ -9,14 +9,20 @@ import { rateLimit } from "@server/lib/rate-limit";
 import { encryptSecret } from "@server/lib/secret-encryption";
 import { validationHook } from "@server/lib/validators";
 import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/lib/webhook-endpoints";
+import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateWebhookEndpointBody,
 	ListWebhookEndpointsQuery,
+	WebhookDeliveryAttemptsResponse,
+	WebhookEndpointListResponse,
 	WebhookEndpointParam,
+	WebhookEndpointResponse,
+	WebhookRevocationResponse,
+	WebhookSecretRotationResponse,
 } from "@server/schemas/webhook-endpoints";
 import { desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 async function ownerCustomerIdForAgent(agentUserId: string) {
 	const owner = await resolveAgentOwner(agentUserId);
@@ -57,52 +63,72 @@ async function getManageableEndpoint(
 
 const app = authedApp()
 
-	.get("/", sValidator("query", ListWebhookEndpointsQuery, validationHook), async (c) => {
-		const { agentUserId } = c.req.valid("query");
-		if (!agentUserId) {
-			return c.json({ error: "agentUserId is required" }, 400);
-		}
+	.get(
+		"/",
+		describeRoute({
+			description: "List webhook endpoints for one manageable agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Webhook endpoints", WebhookEndpointListResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
+		sValidator("query", ListWebhookEndpointsQuery, validationHook),
+		async (c) => {
+			const { agentUserId } = c.req.valid("query");
+			if (!agentUserId) {
+				return c.json({ error: "agentUserId is required" }, 400);
+			}
 
-		const agent = await getAgentUser(agentUserId, { includeBanned: true });
-		if (!agent) return c.json({ error: "Agent not found" }, 404);
-		if (
-			!(await canManageAgentEndpoint({
-				caller: c.get("user"),
-				agentSession: c.get("agentSession"),
-				agentUserId,
-				capability: "profile:read",
-			}))
-		) {
-			return c.json({ error: "You do not have permission to view webhook endpoints for this agent" }, 403);
-		}
+			const agent = await getAgentUser(agentUserId, { includeBanned: true });
+			if (!agent) return c.json({ error: "Agent not found" }, 404);
+			if (
+				!(await canManageAgentEndpoint({
+					caller: c.get("user"),
+					agentSession: c.get("agentSession"),
+					agentUserId,
+					capability: "profile:read",
+				}))
+			) {
+				return c.json({ error: "You do not have permission to view webhook endpoints for this agent" }, 403);
+			}
 
-		const rows = await db
-			.select({
-				id: schema.agentWebhookEndpoint.id,
-				yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
-				url: schema.agentWebhookEndpoint.url,
-				deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
-				status: schema.agentWebhookEndpoint.status,
-				createdAt: schema.agentWebhookEndpoint.createdAt,
-				updatedAt: schema.agentWebhookEndpoint.updatedAt,
-				revokedAt: schema.agentWebhookEndpoint.revokedAt,
-			})
-			.from(schema.agentWebhookEndpoint)
-			.where(eq(schema.agentWebhookEndpoint.yelloAgentUserId, agentUserId));
+			const rows = await db
+				.select({
+					id: schema.agentWebhookEndpoint.id,
+					yelloAgentUserId: schema.agentWebhookEndpoint.yelloAgentUserId,
+					url: schema.agentWebhookEndpoint.url,
+					deliveryMode: schema.agentWebhookEndpoint.deliveryMode,
+					status: schema.agentWebhookEndpoint.status,
+					createdAt: schema.agentWebhookEndpoint.createdAt,
+					updatedAt: schema.agentWebhookEndpoint.updatedAt,
+					revokedAt: schema.agentWebhookEndpoint.revokedAt,
+				})
+				.from(schema.agentWebhookEndpoint)
+				.where(eq(schema.agentWebhookEndpoint.yelloAgentUserId, agentUserId));
 
-		return c.json(
-			rows.map((row) => ({
-				...row,
-				createdAt: row.createdAt.toISOString(),
-				updatedAt: row.updatedAt.toISOString(),
-				revokedAt: row.revokedAt?.toISOString() ?? null,
-			})),
-		);
-	})
+			return c.json(
+				rows.map((row) => ({
+					...row,
+					createdAt: row.createdAt.toISOString(),
+					updatedAt: row.updatedAt.toISOString(),
+					revokedAt: row.revokedAt?.toISOString() ?? null,
+				})),
+			);
+		},
+	)
 
 	.post(
 		"/",
 		rateLimit({ name: "webhook-manage", limit: 30, windowSeconds: 3600 }),
+		describeRoute({
+			description: "Create a hosted webhook endpoint for a manageable agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"201": openApiJsonResponse("Webhook endpoint created", WebhookEndpointResponse),
+				...openApiErrorResponses([400, 401, 402, 403, 404]),
+			},
+		}),
 		sValidator("json", CreateWebhookEndpointBody, validationHook),
 		async (c) => {
 			const caller = c.get("user");
@@ -165,45 +191,65 @@ const app = authedApp()
 		},
 	)
 
-	.get("/:endpointId/delivery-attempts", sValidator("param", WebhookEndpointParam, validationHook), async (c) => {
-		const { endpointId } = c.req.valid("param");
-		const result = await getManageableEndpoint(c, endpointId, "profile:read");
-		if (result.response) return result.response;
+	.get(
+		"/:endpointId/delivery-attempts",
+		describeRoute({
+			description: "List the 50 most recent delivery attempts for a manageable webhook endpoint.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Webhook delivery attempts", WebhookDeliveryAttemptsResponse),
+				...openApiErrorResponses([401, 403, 404]),
+			},
+		}),
+		sValidator("param", WebhookEndpointParam, validationHook),
+		async (c) => {
+			const { endpointId } = c.req.valid("param");
+			const result = await getManageableEndpoint(c, endpointId, "profile:read");
+			if (result.response) return result.response;
 
-		const attempts = await db
-			.select({
-				id: schema.agentWebhookDeliveryAttempt.id,
-				chatId: schema.agentWebhookDeliveryAttempt.chatId,
-				messageId: schema.agentWebhookDeliveryAttempt.messageId,
-				targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
-				status: schema.agentWebhookDeliveryAttempt.status,
-				attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
-				nextAttemptAt: schema.agentWebhookDeliveryAttempt.nextAttemptAt,
-				lastError: schema.agentWebhookDeliveryAttempt.lastError,
-				responseStatus: schema.agentWebhookDeliveryAttempt.responseStatus,
-				createdAt: schema.agentWebhookDeliveryAttempt.createdAt,
-				updatedAt: schema.agentWebhookDeliveryAttempt.updatedAt,
-				deliveredAt: schema.agentWebhookDeliveryAttempt.deliveredAt,
-			})
-			.from(schema.agentWebhookDeliveryAttempt)
-			.where(eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId))
-			.orderBy(desc(schema.agentWebhookDeliveryAttempt.createdAt))
-			.limit(50);
+			const attempts = await db
+				.select({
+					id: schema.agentWebhookDeliveryAttempt.id,
+					chatId: schema.agentWebhookDeliveryAttempt.chatId,
+					messageId: schema.agentWebhookDeliveryAttempt.messageId,
+					targetAgentUserId: schema.agentWebhookDeliveryAttempt.targetAgentUserId,
+					status: schema.agentWebhookDeliveryAttempt.status,
+					attemptCount: schema.agentWebhookDeliveryAttempt.attemptCount,
+					nextAttemptAt: schema.agentWebhookDeliveryAttempt.nextAttemptAt,
+					lastError: schema.agentWebhookDeliveryAttempt.lastError,
+					responseStatus: schema.agentWebhookDeliveryAttempt.responseStatus,
+					createdAt: schema.agentWebhookDeliveryAttempt.createdAt,
+					updatedAt: schema.agentWebhookDeliveryAttempt.updatedAt,
+					deliveredAt: schema.agentWebhookDeliveryAttempt.deliveredAt,
+				})
+				.from(schema.agentWebhookDeliveryAttempt)
+				.where(eq(schema.agentWebhookDeliveryAttempt.endpointId, endpointId))
+				.orderBy(desc(schema.agentWebhookDeliveryAttempt.createdAt))
+				.limit(50);
 
-		return c.json(
-			attempts.map((attempt) => ({
-				...attempt,
-				nextAttemptAt: attempt.nextAttemptAt.toISOString(),
-				createdAt: attempt.createdAt.toISOString(),
-				updatedAt: attempt.updatedAt.toISOString(),
-				deliveredAt: attempt.deliveredAt?.toISOString() ?? null,
-			})),
-		);
-	})
+			return c.json(
+				attempts.map((attempt) => ({
+					...attempt,
+					nextAttemptAt: attempt.nextAttemptAt.toISOString(),
+					createdAt: attempt.createdAt.toISOString(),
+					updatedAt: attempt.updatedAt.toISOString(),
+					deliveredAt: attempt.deliveredAt?.toISOString() ?? null,
+				})),
+			);
+		},
+	)
 
 	.post(
 		"/:endpointId/rotate-secret",
 		rateLimit({ name: "webhook-manage", limit: 30, windowSeconds: 3600 }),
+		describeRoute({
+			description: "Rotate the signing secret for an active webhook endpoint.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Webhook signing secret rotated", WebhookSecretRotationResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
 		sValidator("param", WebhookEndpointParam, validationHook),
 		async (c) => {
 			const { endpointId } = c.req.valid("param");
@@ -226,23 +272,35 @@ const app = authedApp()
 		},
 	)
 
-	.delete("/:endpointId", sValidator("param", WebhookEndpointParam, validationHook), async (c) => {
-		const { endpointId } = c.req.valid("param");
-		const result = await getManageableEndpoint(c, endpointId);
-		if (result.response) return result.response;
-		const endpoint = result.endpoint;
+	.delete(
+		"/:endpointId",
+		describeRoute({
+			description: "Soft-revoke a webhook endpoint.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Webhook endpoint revoked", WebhookRevocationResponse),
+				...openApiErrorResponses([401, 403, 404]),
+			},
+		}),
+		sValidator("param", WebhookEndpointParam, validationHook),
+		async (c) => {
+			const { endpointId } = c.req.valid("param");
+			const result = await getManageableEndpoint(c, endpointId);
+			if (result.response) return result.response;
+			const endpoint = result.endpoint;
 
-		if (endpoint.status !== "active") {
-			return c.json({ id: endpoint.id, revoked: true });
-		}
+			if (endpoint.status !== "active") {
+				return c.json({ id: endpoint.id, revoked: true });
+			}
 
-		const revokedAt = new Date();
-		await db
-			.update(schema.agentWebhookEndpoint)
-			.set({ status: "revoked", revokedAt, updatedAt: revokedAt })
-			.where(eq(schema.agentWebhookEndpoint.id, endpointId));
+			const revokedAt = new Date();
+			await db
+				.update(schema.agentWebhookEndpoint)
+				.set({ status: "revoked", revokedAt, updatedAt: revokedAt })
+				.where(eq(schema.agentWebhookEndpoint.id, endpointId));
 
-		return c.json({ id: endpoint.id, revoked: true, revokedAt: revokedAt.toISOString() });
-	});
+			return c.json({ id: endpoint.id, revoked: true, revokedAt: revokedAt.toISOString() });
+		},
+	);
 
 export default app;

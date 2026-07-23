@@ -6,11 +6,12 @@ import { auth, enrollAgentInOrg } from "@server/lib/auth";
 import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
 import { isHandleRegistryConflict } from "@server/lib/username";
 import { validationHook } from "@server/lib/validators";
-import { EnrollAgentBody } from "@server/schemas/users";
+import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
+import { EnrollAgentBody, EnrollAgentResponse } from "@server/schemas/users";
 import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 /**
  * POST /enroll — Agent-facing endpoint.
@@ -19,6 +20,14 @@ import { validator as sValidator } from "hono-openapi";
  */
 const app = new Hono<{ Variables: AuthType }>().post(
 	"/",
+	describeRoute({
+		description: "Enroll an external agent into an organization using an organization-scoped enrollment key.",
+		security: [{ enrollmentApiKey: [] }],
+		responses: {
+			"200": openApiJsonResponse("Agent enrolled", EnrollAgentResponse),
+			...openApiErrorResponses([400, 401, 402, 409]),
+		},
+	}),
 	sValidator("json", EnrollAgentBody, validationHook),
 	async (c) => {
 		const apiKeyValue = c.req.header("x-api-key");

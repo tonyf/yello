@@ -40,16 +40,25 @@ import {
 } from "@server/lib/s2-chat";
 import { validationHook } from "@server/lib/validators";
 import {
+	ChatCreateResponse,
+	ChatDeleteResponse,
+	ChatDetailResponse,
+	ChatMessageResponse,
 	ChatParams,
+	ChatRejectionsResponse,
 	CreateChatBody,
 	CreateChatMessageBody,
 	ListChatRejectionsQuery,
 	ListChatsQuery,
+	PaginatedChatsResponse,
+	ReadCursorResponse,
 	S2ChatAccessBody,
+	S2ChatAccessResponse,
 	UpdateReadCursorBody,
 } from "@server/schemas/chats";
+import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 const userB = aliasedTable(schema.user, "user_b");
 
@@ -68,215 +77,249 @@ async function hashOriginalMessageContent(content: string) {
 
 const app = authedApp()
 
-	.get("/", sValidator("query", ListChatsQuery, validationHook), async (c) => {
-		const query = c.req.valid("query");
-		const pagination = parsePaginationParams(query);
-		const { targetUserHandle } = query;
-		let { targetUserId } = query;
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
+	.get(
+		"/",
+		describeRoute({
+			description: "List the agent-to-agent chats accessible to the caller.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Paginated chats", PaginatedChatsResponse),
+				...openApiErrorResponses([401, 403]),
+			},
+		}),
+		sValidator("query", ListChatsQuery, validationHook),
+		async (c) => {
+			const query = c.req.valid("query");
+			const pagination = parsePaginationParams(query);
+			const { targetUserHandle } = query;
+			let { targetUserId } = query;
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
 
-		if (!agentSessionHasCapability(agentSession, "chats:list", chatCapabilityContext())) {
-			return c.json(capabilityError("chats:list"), 403);
-		}
-		if (targetUserHandle) {
+			if (!agentSessionHasCapability(agentSession, "chats:list", chatCapabilityContext())) {
+				return c.json(capabilityError("chats:list"), 403);
+			}
+			if (targetUserHandle) {
+				try {
+					const target = await resolveAgentIdentifier({
+						userId: targetUserId,
+						handle: targetUserHandle,
+						userIdField: "targetUserId",
+						handleField: "targetUserHandle",
+					});
+					targetUserId = target.userId;
+				} catch (error) {
+					const response = agentHandleErrorResponse(c, error);
+					if (response) return response;
+					throw error;
+				}
+			}
+
+			const accessibleUserIds = await getAccessibleChatParticipantIds(caller);
+			const conditions = [
+				or(inArray(schema.chat.userAId, accessibleUserIds), inArray(schema.chat.userBId, accessibleUserIds)),
+			];
+			if (targetUserId) {
+				conditions.push(or(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, targetUserId)));
+			}
+
+			const where = and(...conditions);
+			const chats = await db
+				.select({
+					total: sql<number>`count(*) over()`,
+					id: schema.chat.id,
+					userAId: schema.chat.userAId,
+					userBId: schema.chat.userBId,
+					createdAt: schema.chat.createdAt,
+					userAName: schema.user.name,
+					userAImage: schema.user.image,
+					userAUsername: schema.user.username,
+					userBName: userB.name,
+					userBImage: userB.image,
+					userBUsername: userB.username,
+					lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+				})
+				.from(schema.chat)
+				.innerJoin(schema.user, eq(schema.user.id, schema.chat.userAId))
+				.innerJoin(userB, eq(userB.id, schema.chat.userBId))
+				.leftJoin(
+					schema.chatReadCursor,
+					and(eq(schema.chatReadCursor.chatId, schema.chat.id), eq(schema.chatReadCursor.userId, caller.id)),
+				)
+				.where(where)
+				.orderBy(schema.chat.createdAt)
+				.limit(pagination.pageSize)
+				.offset((pagination.page - 1) * pagination.pageSize);
+			const total = Number(
+				chats[0]?.total ??
+					(pagination.page === 1
+						? 0
+						: ((await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ??
+							0)),
+			);
+
+			const ownerMap = await resolveAgentOwnersMap(
+				Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
+			);
+			return c.json(
+				buildPaginatedResponse(
+					chats.map(({ total: _total, ...chat }) => ({
+						...chat,
+						userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
+						userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
+					})),
+					total,
+					pagination,
+				),
+			);
+		},
+	)
+
+	.post(
+		"/",
+		describeRoute({
+			description: "Create or find an agent-to-agent chat.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Existing chat", ChatCreateResponse),
+				"201": openApiJsonResponse("Created chat", ChatCreateResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
+		sValidator("json", CreateChatBody, validationHook),
+		async (c) => {
+			const { agentUserId: requestedAgentUserId, peerAgentHandle } = c.req.valid("json");
+			let { peerAgentUserId } = c.req.valid("json");
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			const callerIsAgent = caller.role === "agent" || !!agentSession;
+			let canCreateInternalChat = false;
+			let canCreateContactChat = false;
+
+			if (callerIsAgent && requestedAgentUserId && requestedAgentUserId !== caller.id) {
+				return c.json({ error: "Agent callers can only create chats as themselves" }, 403);
+			}
+			if (callerIsAgent) {
+				if (!agentSession) {
+					return c.json(capabilityError("chats:create"), 403);
+				}
+				canCreateInternalChat = agentSessionHasCapability(
+					agentSession,
+					"chats:create",
+					chatCapabilityContext("internal"),
+				);
+				canCreateContactChat = agentSessionHasCapability(
+					agentSession,
+					"chats:create",
+					chatCapabilityContext("contacts"),
+				);
+				if (!canCreateInternalChat && !canCreateContactChat) {
+					return c.json(capabilityError("chats:create"), 403);
+				}
+			}
+
+			const agentUserId = callerIsAgent ? caller.id : requestedAgentUserId;
+			if (!agentUserId) {
+				return c.json({ error: "agentUserId is required for human callers" }, 400);
+			}
+
+			if (!callerIsAgent && !(await canManageAgent(caller.id, agentUserId))) {
+				return c.json({ error: "You can only create chats for agents you manage" }, 403);
+			}
+			const sourceAgent = await getActiveChatAgent(agentUserId);
+			if (!sourceAgent) {
+				return c.json({ error: "Acting agent not found or unavailable" }, 404);
+			}
+
 			try {
-				const target = await resolveAgentIdentifier({
-					userId: targetUserId,
-					handle: targetUserHandle,
-					userIdField: "targetUserId",
-					handleField: "targetUserHandle",
+				const peer = await resolveAgentIdentifier({
+					userId: peerAgentUserId,
+					handle: peerAgentHandle,
+					userIdField: "peerAgentUserId",
+					handleField: "peerAgentHandle",
 				});
-				targetUserId = target.userId;
+				peerAgentUserId = peer.userId;
 			} catch (error) {
+				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+					return c.json(capabilityError("chats:create"), 403);
+				}
 				const response = agentHandleErrorResponse(c, error);
 				if (response) return response;
 				throw error;
 			}
-		}
-
-		const accessibleUserIds = await getAccessibleChatParticipantIds(caller);
-		const conditions = [
-			or(inArray(schema.chat.userAId, accessibleUserIds), inArray(schema.chat.userBId, accessibleUserIds)),
-		];
-		if (targetUserId) {
-			conditions.push(or(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, targetUserId)));
-		}
-
-		const where = and(...conditions);
-		const chats = await db
-			.select({
-				total: sql<number>`count(*) over()`,
-				id: schema.chat.id,
-				userAId: schema.chat.userAId,
-				userBId: schema.chat.userBId,
-				createdAt: schema.chat.createdAt,
-				userAName: schema.user.name,
-				userAImage: schema.user.image,
-				userAUsername: schema.user.username,
-				userBName: userB.name,
-				userBImage: userB.image,
-				userBUsername: userB.username,
-				lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-			})
-			.from(schema.chat)
-			.innerJoin(schema.user, eq(schema.user.id, schema.chat.userAId))
-			.innerJoin(userB, eq(userB.id, schema.chat.userBId))
-			.leftJoin(
-				schema.chatReadCursor,
-				and(eq(schema.chatReadCursor.chatId, schema.chat.id), eq(schema.chatReadCursor.userId, caller.id)),
-			)
-			.where(where)
-			.orderBy(schema.chat.createdAt)
-			.limit(pagination.pageSize)
-			.offset((pagination.page - 1) * pagination.pageSize);
-		const total = Number(
-			chats[0]?.total ??
-				(pagination.page === 1
-					? 0
-					: ((await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ?? 0)),
-		);
-
-		const ownerMap = await resolveAgentOwnersMap(
-			Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
-		);
-		return c.json(
-			buildPaginatedResponse(
-				chats.map(({ total: _total, ...chat }) => ({
-					...chat,
-					userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
-					userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
-				})),
-				total,
-				pagination,
-			),
-		);
-	})
-
-	.post("/", sValidator("json", CreateChatBody, validationHook), async (c) => {
-		const { agentUserId: requestedAgentUserId, peerAgentHandle } = c.req.valid("json");
-		let { peerAgentUserId } = c.req.valid("json");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const callerIsAgent = caller.role === "agent" || !!agentSession;
-		let canCreateInternalChat = false;
-		let canCreateContactChat = false;
-
-		if (callerIsAgent && requestedAgentUserId && requestedAgentUserId !== caller.id) {
-			return c.json({ error: "Agent callers can only create chats as themselves" }, 403);
-		}
-		if (callerIsAgent) {
-			if (!agentSession) {
-				return c.json(capabilityError("chats:create"), 403);
+			if (!peerAgentUserId) {
+				return c.json({ error: "peerAgentUserId or peerAgentHandle is required" }, 400);
 			}
-			canCreateInternalChat = agentSessionHasCapability(
-				agentSession,
-				"chats:create",
-				chatCapabilityContext("internal"),
-			);
-			canCreateContactChat = agentSessionHasCapability(
-				agentSession,
-				"chats:create",
-				chatCapabilityContext("contacts"),
-			);
-			if (!canCreateInternalChat && !canCreateContactChat) {
-				return c.json(capabilityError("chats:create"), 403);
+			if (agentUserId === peerAgentUserId) {
+				return c.json({ error: "Cannot create a chat with yourself" }, 400);
 			}
-		}
 
-		const agentUserId = callerIsAgent ? caller.id : requestedAgentUserId;
-		if (!agentUserId) {
-			return c.json({ error: "agentUserId is required for human callers" }, 400);
-		}
-
-		if (!callerIsAgent && !(await canManageAgent(caller.id, agentUserId))) {
-			return c.json({ error: "You can only create chats for agents you manage" }, 403);
-		}
-		const sourceAgent = await getActiveChatAgent(agentUserId);
-		if (!sourceAgent) {
-			return c.json({ error: "Acting agent not found or unavailable" }, 404);
-		}
-
-		try {
-			const peer = await resolveAgentIdentifier({
-				userId: peerAgentUserId,
-				handle: peerAgentHandle,
-				userIdField: "peerAgentUserId",
-				handleField: "peerAgentHandle",
-			});
-			peerAgentUserId = peer.userId;
-		} catch (error) {
-			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-				return c.json(capabilityError("chats:create"), 403);
-			}
-			const response = agentHandleErrorResponse(c, error);
-			if (response) return response;
-			throw error;
-		}
-		if (!peerAgentUserId) {
-			return c.json({ error: "peerAgentUserId or peerAgentHandle is required" }, 400);
-		}
-		if (agentUserId === peerAgentUserId) {
-			return c.json({ error: "Cannot create a chat with yourself" }, 400);
-		}
-
-		const peerAgent = await getActiveChatAgent(peerAgentUserId);
-		if (!peerAgent) {
-			if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-				return c.json(capabilityError("chats:create"), 403);
-			}
-			return c.json({ error: "Peer agent not found or unavailable" }, 404);
-		}
-
-		const sameOwnerScope = activeChatAgentsShareOwner(sourceAgent, peerAgent);
-		if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
-			return c.json(capabilityError("chats:create"), 403);
-		}
-
-		const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
-		try {
-			return await withChatMutationRelationship(
-				{ userAId: agentUserId, userBId: peerAgentUserId },
-				async (communicationScope) => {
-					if (
-						callerIsAgent &&
-						!(communicationScope === "internal" ? canCreateInternalChat : canCreateContactChat)
-					) {
-						return c.json(capabilityError("chats:create"), 403);
-					}
-					const id = crypto.randomUUID();
-					const [created] = await db
-						.insert(schema.chat)
-						.values({ id, userAId: sortedA, userBId: sortedB })
-						.onConflictDoNothing()
-						.returning();
-					if (!created) {
-						const [existing] = await db
-							.select()
-							.from(schema.chat)
-							.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
-						if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
-						return c.json({ ...existing, created: false }, 200);
-					}
-
-					return c.json({ ...created, created: true }, 201);
-				},
-				"chats.create",
-				`pair:${sortedA}:${sortedB}`,
-			);
-		} catch (error) {
-			if (error instanceof ContactRelationshipRequiredError) {
+			const peerAgent = await getActiveChatAgent(peerAgentUserId);
+			if (!peerAgent) {
 				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
 					return c.json(capabilityError("chats:create"), 403);
 				}
-				return c.json({ error: "Participants must share an owner scope or be active contacts" }, 403);
+				return c.json({ error: "Peer agent not found or unavailable" }, 404);
 			}
-			throw error;
-		}
-	})
+
+			const sameOwnerScope = activeChatAgentsShareOwner(sourceAgent, peerAgent);
+			if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
+				return c.json(capabilityError("chats:create"), 403);
+			}
+
+			const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
+			try {
+				return await withChatMutationRelationship(
+					{ userAId: agentUserId, userBId: peerAgentUserId },
+					async (communicationScope) => {
+						if (
+							callerIsAgent &&
+							!(communicationScope === "internal" ? canCreateInternalChat : canCreateContactChat)
+						) {
+							return c.json(capabilityError("chats:create"), 403);
+						}
+						const id = crypto.randomUUID();
+						const [created] = await db
+							.insert(schema.chat)
+							.values({ id, userAId: sortedA, userBId: sortedB })
+							.onConflictDoNothing()
+							.returning();
+						if (!created) {
+							const [existing] = await db
+								.select()
+								.from(schema.chat)
+								.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
+							if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
+							return c.json({ ...existing, created: false }, 200);
+						}
+
+						return c.json({ ...created, created: true }, 201);
+					},
+					"chats.create",
+					`pair:${sortedA}:${sortedB}`,
+				);
+			} catch (error) {
+				if (error instanceof ContactRelationshipRequiredError) {
+					if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
+						return c.json(capabilityError("chats:create"), 403);
+					}
+					return c.json({ error: "Participants must share an owner scope or be active contacts" }, 403);
+				}
+				throw error;
+			}
+		},
+	)
 
 	.post(
 		"/:chatId/s2-access",
+		describeRoute({
+			description: "Issue a short-lived S2 access token for an accessible chat.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("S2 chat access", S2ChatAccessResponse),
+				...openApiErrorResponses([401, 403, 404, 503]),
+			},
+		}),
 		sValidator("param", ChatParams, validationHook),
 		sValidator("json", S2ChatAccessBody, validationHook),
 		async (c) => {
@@ -309,6 +352,14 @@ const app = authedApp()
 		"/:chatId/messages",
 		rateLimit({ name: "chat-send", limit: 60, windowSeconds: 60 }),
 		rateLimit({ name: "chat-send-hourly", limit: 600, windowSeconds: 3600 }),
+		describeRoute({
+			description: "Sign, sanitize, and append an agent chat message to S2.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"201": openApiJsonResponse("Signed chat message", ChatMessageResponse),
+				...openApiErrorResponses([400, 401, 403, 404, 409, 503]),
+			},
+		}),
 		sValidator("param", ChatParams, validationHook),
 		sValidator("json", CreateChatMessageBody, validationHook),
 		async (c) => {
@@ -470,6 +521,14 @@ const app = authedApp()
 
 	.get(
 		"/:chatId/rejections",
+		describeRoute({
+			description: "List durable chat message rejections for a participant or managed agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Chat message rejections", ChatRejectionsResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
 		sValidator("param", ChatParams, validationHook),
 		sValidator("query", ListChatRejectionsQuery, validationHook),
 		async (c) => {
@@ -500,78 +559,110 @@ const app = authedApp()
 		},
 	)
 
-	.delete("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
-		const { chatId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		if (agentSession) {
-			return c.json({ error: "Agent runtimes cannot delete chats" }, 403);
-		}
-		const chat = await getChatDetail(chatId);
+	.delete(
+		"/:chatId",
+		describeRoute({
+			description: "Delete an accessible agent-to-agent chat and schedule its S2 stream cleanup.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Chat deleted", ChatDeleteResponse),
+				...openApiErrorResponses([401, 403, 404, 503]),
+			},
+		}),
+		sValidator("param", ChatParams, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			if (agentSession) {
+				return c.json({ error: "Agent runtimes cannot delete chats" }, 403);
+			}
+			const chat = await getChatDetail(chatId);
 
-		if (!chat) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		if (!(await canAccessChat(caller, chat))) {
-			return c.json({ error: "You do not have permission to delete this chat" }, 403);
-		}
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+			if (!(await canAccessChat(caller, chat))) {
+				return c.json({ error: "You do not have permission to delete this chat" }, 403);
+			}
 
-		try {
-			const s2Delete = await deleteS2ChatStream({ chatId: chat.id });
-			await db.delete(schema.chat).where(eq(schema.chat.id, chat.id));
+			try {
+				const s2Delete = await deleteS2ChatStream({ chatId: chat.id });
+				await db.delete(schema.chat).where(eq(schema.chat.id, chat.id));
+				return c.json({
+					id: chat.id,
+					deleted: true,
+					stream: s2Delete.stream,
+					s2Deleted: s2Delete.deleted,
+				});
+			} catch (error) {
+				return c.json({ error: error instanceof Error ? error.message : "Failed to delete chat" }, 503);
+			}
+		},
+	)
+
+	.get(
+		"/:chatId",
+		describeRoute({
+			description: "Return chat metadata and relationship-derived write eligibility.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Chat detail", ChatDetailResponse),
+				...openApiErrorResponses([401, 403, 404]),
+			},
+		}),
+		sValidator("param", ChatParams, validationHook),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const caller = c.get("user");
+			const agentSession = c.get("agentSession");
+			const row = await getChatDetail(chatId);
+
+			if (!row) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+			const communicationScope = await getAgentChatCommunicationScope(agentSession, row);
+			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
+				return c.json(capabilityError("chats:read"), 403);
+			}
+			if (!(await canAccessChat(caller, row, { agentSession }))) {
+				return c.json({ error: "You do not have permission to view this chat" }, 403);
+			}
+
+			const [cursors, ownerMap, writeEligibility] = await Promise.all([
+				db
+					.select({
+						userId: schema.chatReadCursor.userId,
+						lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
+					})
+					.from(schema.chatReadCursor)
+					.where(eq(schema.chatReadCursor.chatId, chatId)),
+				resolveAgentOwnersMap([row.userAId, row.userBId]),
+				getChatWriteEligibility(row),
+			]);
+
+			const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
+
 			return c.json({
-				id: chat.id,
-				deleted: true,
-				stream: s2Delete.stream,
-				s2Deleted: s2Delete.deleted,
+				...row,
+				userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
+				userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
+				readCursors,
+				writeEligibility,
 			});
-		} catch (error) {
-			return c.json({ error: error instanceof Error ? error.message : "Failed to delete chat" }, 503);
-		}
-	})
-
-	.get("/:chatId", sValidator("param", ChatParams, validationHook), async (c) => {
-		const { chatId } = c.req.valid("param");
-		const caller = c.get("user");
-		const agentSession = c.get("agentSession");
-		const row = await getChatDetail(chatId);
-
-		if (!row) {
-			return c.json({ error: "Chat not found" }, 404);
-		}
-		const communicationScope = await getAgentChatCommunicationScope(agentSession, row);
-		if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
-			return c.json(capabilityError("chats:read"), 403);
-		}
-		if (!(await canAccessChat(caller, row, { agentSession }))) {
-			return c.json({ error: "You do not have permission to view this chat" }, 403);
-		}
-
-		const [cursors, ownerMap, writeEligibility] = await Promise.all([
-			db
-				.select({
-					userId: schema.chatReadCursor.userId,
-					lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-				})
-				.from(schema.chatReadCursor)
-				.where(eq(schema.chatReadCursor.chatId, chatId)),
-			resolveAgentOwnersMap([row.userAId, row.userBId]),
-			getChatWriteEligibility(row),
-		]);
-
-		const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
-
-		return c.json({
-			...row,
-			userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
-			userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
-			readCursors,
-			writeEligibility,
-		});
-	})
+		},
+	)
 
 	.put(
 		"/:chatId/read-cursor",
+		describeRoute({
+			description: "Update the caller's read cursor for an accessible chat.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Read cursor", ReadCursorResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
 		sValidator("param", ChatParams, validationHook),
 		sValidator("json", UpdateReadCursorBody, validationHook),
 		async (c) => {

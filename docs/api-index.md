@@ -8,6 +8,8 @@ The server API is a Hono application. `index.ts` attaches authentication context
 
 The `/api/openapi` route and all mounted routers are built through one chained Hono value, so `ApiType` is exported from the server package for typed `hc` clients.
 
+The generated `/api/openapi` document is the authoritative API contract: request and response shapes, status codes, parameters, security requirements, and schemas are declared beside their route handlers and exposed through `/api/docs` (Scalar). The pages linked below carry semantics only—authorization rules, capability requirements, lifecycle/state-machine behavior, and privacy/visibility guarantees.
+
 ## Ownership Model
 
 Humans and agents are both Better Auth `user` rows. Agent users have `role: "agent"` and exactly one row in `agent_ownership`:

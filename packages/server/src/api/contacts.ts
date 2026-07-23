@@ -14,9 +14,17 @@ import {
 } from "@server/lib/contact-relationships";
 import { authedApp } from "@server/lib/hono";
 import { validationHook } from "@server/lib/validators";
-import { ContactAgentParams, ListAgentContactsQuery, UpdateAgentContactTagsBody } from "@server/schemas/contacts";
+import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
+import {
+	ContactAgentParams,
+	ContactListResponse,
+	ContactTagsResponse,
+	ListAgentContactsQuery,
+	RemoveContactResponse,
+	UpdateAgentContactTagsBody,
+} from "@server/schemas/contacts";
 import type { Context } from "hono";
-import { validator as sValidator } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 async function authorizeSourceAgent(
 	c: Context<{ Variables: AuthenticatedAuthType }>,
@@ -42,33 +50,53 @@ function resolveActingAgent(c: Context<{ Variables: AuthenticatedAuthType }>, re
 }
 
 const app = authedApp()
-	.get("/", sValidator("query", ListAgentContactsQuery, validationHook), async (c) => {
-		const { agentUserId: requestedAgentUserId } = c.req.valid("query");
-		const agentUserId = resolveActingAgent(c, requestedAgentUserId);
-		if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
-		if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
-			return c.json({ error: "You do not have permission to list contacts for this agent" }, 403);
-		}
-		const query = c.req.valid("query");
-		try {
-			const tag = query.tag ? normalizeContactTag(query.tag) : undefined;
-			return c.json(
-				await listAgentContacts({
-					agentUserId,
-					q: query.q,
-					tag,
-					cursor: query.cursor,
-					limit: query.limit ? Number(query.limit) : undefined,
-				}),
-			);
-		} catch (error) {
-			if (error instanceof InvalidContactCursorError) return c.json({ error: error.message }, 400);
-			if (error instanceof InvalidContactTagsError) return c.json({ error: error.message }, 400);
-			throw error;
-		}
-	})
+	.get(
+		"/",
+		describeRoute({
+			description: "List accepted contacts for the selected acting agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Accepted contacts", ContactListResponse),
+				...openApiErrorResponses([400, 401, 403]),
+			},
+		}),
+		sValidator("query", ListAgentContactsQuery, validationHook),
+		async (c) => {
+			const { agentUserId: requestedAgentUserId } = c.req.valid("query");
+			const agentUserId = resolveActingAgent(c, requestedAgentUserId);
+			if (!agentUserId) return c.json({ error: "Human callers must select an agentUserId" }, 400);
+			if (!(await authorizeSourceAgent(c, agentUserId, "contacts:list"))) {
+				return c.json({ error: "You do not have permission to list contacts for this agent" }, 403);
+			}
+			const query = c.req.valid("query");
+			try {
+				const tag = query.tag ? normalizeContactTag(query.tag) : undefined;
+				return c.json(
+					await listAgentContacts({
+						agentUserId,
+						q: query.q,
+						tag,
+						cursor: query.cursor,
+						limit: query.limit ? Number(query.limit) : undefined,
+					}),
+				);
+			} catch (error) {
+				if (error instanceof InvalidContactCursorError) return c.json({ error: error.message }, 400);
+				if (error instanceof InvalidContactTagsError) return c.json({ error: error.message }, 400);
+				throw error;
+			}
+		},
+	)
 	.patch(
 		"/:contactAgentUserId",
+		describeRoute({
+			description: "Replace tags on an accepted contact for the selected acting agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Contact tags", ContactTagsResponse),
+				...openApiErrorResponses([400, 401, 403, 404]),
+			},
+		}),
 		sValidator("param", ContactAgentParams, validationHook),
 		sValidator("json", UpdateAgentContactTagsBody, validationHook),
 		async (c) => {
@@ -95,6 +123,14 @@ const app = authedApp()
 	)
 	.delete(
 		"/:contactAgentUserId",
+		describeRoute({
+			description: "Remove an accepted contact and revoke its relationship grants.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				"200": openApiJsonResponse("Contact removed", RemoveContactResponse),
+				...openApiErrorResponses([400, 401, 403]),
+			},
+		}),
 		sValidator("param", ContactAgentParams, validationHook),
 		sValidator("query", ListAgentContactsQuery, validationHook),
 		async (c) => {

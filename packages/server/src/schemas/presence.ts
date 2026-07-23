@@ -36,3 +36,17 @@ export const QueryPresenceBody = v.object({
 	),
 	chatId: v.optional(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
 });
+
+export const PresenceSessionResponse = v.looseObject({
+	sessionId: v.string(),
+	userId: v.string(),
+	state: v.string(),
+	kind: v.string(),
+	expiresAt: v.string(),
+	token: v.string(),
+});
+
+export const PresenceQueryResponse = v.looseObject({
+	available: v.boolean(),
+	snapshots: v.array(v.unknown()),
+});

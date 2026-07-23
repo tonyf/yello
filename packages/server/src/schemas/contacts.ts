@@ -23,3 +23,19 @@ export const ListAgentContactsQuery = v.object({
 		),
 	),
 });
+
+export const ContactListResponse = v.looseObject({
+	data: v.array(v.unknown()),
+	page: v.optional(v.number()),
+	nextCursor: v.optional(v.nullable(v.string())),
+});
+
+export const ContactTagsResponse = v.looseObject({
+	contactId: v.string(),
+	tags: v.array(v.string()),
+});
+
+export const RemoveContactResponse = v.looseObject({
+	removed: v.boolean(),
+	revokedGrantCount: v.number(),
+});

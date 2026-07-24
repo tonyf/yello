@@ -1,8 +1,9 @@
 import { getBillingSummary, isOrgMember } from "@server/features/billing";
 import { authedApp } from "@server/infra/hono";
-import { BillingSummaryResponse } from "@server/schemas/billing";
+import { validationHook } from "@server/infra/validators";
+import { BillingSummaryQuery, BillingSummaryResponse } from "@server/schemas/billing";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
-import { describeRoute } from "hono-openapi";
+import { describeRoute, validator as sValidator } from "hono-openapi";
 
 /**
  * Read endpoints for the billing dashboard. Checkout (`attach`) and the Stripe
@@ -19,12 +20,13 @@ const app = authedApp()
 			security: [{ bearerAuth: [] }],
 			responses: {
 				"200": openApiJsonResponse("Billing summary", BillingSummaryResponse),
-				...openApiErrorResponses([401, 403]),
+				...openApiErrorResponses([400, 401, 403]),
 			},
 		}),
+		sValidator("query", BillingSummaryQuery, validationHook),
 		async (c) => {
 			const user = c.get("user");
-			const scope = c.req.query("scope");
+			const { scope } = c.req.valid("query");
 			// Agents don't own a billing account; only their human owner does.
 			if (user.role === "agent") {
 				return c.json({ error: "Billing is managed by the account owner" }, 403);

@@ -1,14 +1,12 @@
-import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { requireAuth } from "@server/lib/auth";
-import { sendSignupInviteEmail } from "@server/lib/email";
-import { apiApp } from "@server/lib/hono";
-import { getWebUrl } from "@server/lib/portless";
-import { rateLimit } from "@server/lib/rate-limit";
-import { createSignupInvite, getUsableSignupInviteByToken } from "@server/lib/signup-invites";
-import { validationHook } from "@server/lib/validators";
+import type { AuthenticatedAuthType } from "@server/features/auth/auth";
+import { requireAuth } from "@server/features/auth/auth";
+import { createSignupInvite, getUsableSignupInviteByToken, signupUrl } from "@server/features/auth/signup-invites";
+import { sendSignupInviteEmail } from "@server/infra/email";
+import { apiApp } from "@server/infra/hono";
+import { rateLimit } from "@server/infra/rate-limit";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateSignupInviteBody,
@@ -21,13 +19,6 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Hono } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-function signupUrl(token: string) {
-	const webUrl = getWebUrl();
-	const url = new URL("/sign-up", webUrl);
-	url.searchParams.set("invite", token);
-	return url.toString();
-}
 
 const app = apiApp()
 	.get(

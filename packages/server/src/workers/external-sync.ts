@@ -1,8 +1,8 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
 import { dbPool } from "@server/db";
-import { validateEnv } from "@server/lib/env";
-import { reconcileExternalSyncJobs } from "@server/lib/external-sync";
+import { validateEnv } from "@server/infra/env";
+import { reconcileExternalSyncJobs } from "@server/infra/external-sync";
 
 validateEnv({ profile: "external-sync-worker", requireAll: true });
 

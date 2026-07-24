@@ -1,33 +1,32 @@
-import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getAgentViewerAccess } from "@server/lib/agent-access";
+import { getAgentViewerAccess } from "@server/features/agents/agent-access";
 import {
-	type AgentOwnershipRow,
 	canManageAgent,
 	getAgentOwnership,
 	getOwnerHandle,
 	getUserScopes,
 	resolveAgentOwner,
 	resolveAgentOwnerFromRow,
-} from "@server/lib/agent-ownership";
-import { getAgentStats } from "@server/lib/agent-stats";
-import { getAgentUser, getUserById } from "@server/lib/agent-users";
-import { agentSessionHasCapability, auth } from "@server/lib/auth";
-import { requireOrgAdmin } from "@server/lib/authorization";
-import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/lib/billing";
-import { isYelloAgentCapability } from "@server/lib/capabilities";
-import { parseContactPolicy } from "@server/lib/contact-policy";
-import { deleteAgentAfterRelationshipMutations } from "@server/lib/contact-relationships";
-import { authedApp } from "@server/lib/hono";
+} from "@server/features/agents/agent-ownership";
+import { profileCapabilityContext } from "@server/features/agents/agent-runtimes";
+import { getAgentStats } from "@server/features/agents/agent-stats";
+import { createAgentUser, getAgentUser, getUserById } from "@server/features/agents/agent-users";
 import {
 	generateUniqueUsername,
 	isHandleRegistryConflict,
 	isUsernameAvailable,
 	isValidUsername,
 	normalizeUsername,
-} from "@server/lib/username";
-import { validationHook } from "@server/lib/validators";
+} from "@server/features/agents/username";
+import { agentSessionHasCapability, auth } from "@server/features/auth/auth";
+import { requireOrgAdmin, teamBelongsToOrganization } from "@server/features/auth/authorization";
+import { isYelloAgentCapability } from "@server/features/auth/capabilities";
+import { hasOrganizationPlan, lockAndCheckAgentCreationQuota, ownerCustomerId } from "@server/features/billing";
+import { parseContactPolicy } from "@server/features/contacts/contact-policy";
+import { deleteAgentAfterRelationshipMutations } from "@server/features/contacts/contact-relationships";
+import { authedApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import { IdParam, openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateAgentApiKeyBody,
@@ -55,65 +54,6 @@ import { describeRoute, validator as sValidator } from "hono-openapi";
 import * as v from "valibot";
 
 const ORG_PLAN_REQUIRED_MESSAGE = "This organization needs the Org plan";
-
-function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
-	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
-}
-
-async function teamBelongsToOrganization(teamId: string, organizationId: string) {
-	const [team] = await db
-		.select({ id: schema.team.id })
-		.from(schema.team)
-		.where(and(eq(schema.team.id, teamId), eq(schema.team.organizationId, organizationId)))
-		.limit(1);
-
-	return !!team;
-}
-
-async function createAgentUser(input: {
-	agentAuthId: string;
-	agentName: string;
-	callerUserId: string;
-	database?: Pick<typeof db, "insert">;
-	description?: string;
-	internalDescription?: string;
-	isPublic?: boolean;
-	owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string | undefined };
-	username: string;
-}) {
-	const database = input.database ?? db;
-	const userId = crypto.randomUUID();
-	const now = new Date();
-
-	await database.insert(schema.user).values({
-		id: userId,
-		name: input.agentName,
-		email: `${input.agentAuthId}@agents.yello.dev`,
-		emailVerified: true,
-		role: "agent",
-		agentAuthId: input.agentAuthId,
-		agentDescription: input.description ?? null,
-		agentInternalDescription: input.internalDescription ?? null,
-		username: input.username,
-		isPublic: input.isPublic ?? false,
-		createdAt: now,
-		updatedAt: now,
-	});
-
-	await database.insert(schema.agentOwnership).values({
-		id: crypto.randomUUID(),
-		agentUserId: userId,
-		ownerType: input.owner.type,
-		ownerUserId: input.owner.type === "user" ? input.callerUserId : null,
-		ownerOrgId: input.owner.type === "organization" ? input.owner.organizationId : null,
-		teamId: input.owner.type === "organization" ? (input.owner.teamId ?? null) : null,
-		createdByUserId: input.callerUserId,
-		createdAt: now,
-		updatedAt: now,
-	});
-
-	return userId;
-}
 
 /**
  * Authenticated routes for user and agent account operations.
@@ -327,12 +267,11 @@ const app = authedApp()
 
 			const isSelf = user.id === agentUserId;
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:update", {
-					targetUserId: agentUserId,
-					agentUserId: user.id,
-					isSelf,
-					scope: isSelf ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:update",
+					profileCapabilityContext(user.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:update" }, 403);
 			}
@@ -599,12 +538,11 @@ const app = authedApp()
 				return c.json({ error: "Agent user not found" }, 404);
 			}
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-					targetUserId: agentUserId,
-					agentUserId: caller.id,
-					isSelf: caller.id === agentUserId,
-					scope: caller.id === agentUserId ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:read",
+					profileCapabilityContext(caller.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:read" }, 403);
 			}
@@ -688,12 +626,11 @@ const app = authedApp()
 				return c.json({ error: "Agent user not found" }, 404);
 			}
 			if (
-				!agentSessionHasCapability(c.get("agentSession"), "profile:read", {
-					targetUserId: agentUserId,
-					agentUserId: caller.id,
-					isSelf: caller.id === agentUserId,
-					scope: caller.id === agentUserId ? "self" : "owner",
-				})
+				!agentSessionHasCapability(
+					c.get("agentSession"),
+					"profile:read",
+					profileCapabilityContext(caller.id, agentUserId),
+				)
 			) {
 				return c.json({ error: "Agent runtime requires profile:read" }, 403);
 			}

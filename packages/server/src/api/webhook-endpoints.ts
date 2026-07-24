@@ -1,14 +1,13 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentOwner } from "@server/lib/agent-ownership";
-import { getAgentUser } from "@server/lib/agent-users";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { hasWebhooks } from "@server/lib/billing";
-import { authedApp } from "@server/lib/hono";
-import { rateLimit } from "@server/lib/rate-limit";
-import { encryptSecret } from "@server/lib/secret-encryption";
-import { validationHook } from "@server/lib/validators";
-import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/lib/webhook-endpoints";
+import { getAgentUser } from "@server/features/agents/agent-users";
+import type { AuthenticatedAuthType } from "@server/features/auth/auth";
+import { hasWebhooks, ownerCustomerIdForAgent } from "@server/features/billing";
+import { canManageAgentEndpoint, createWebhookSigningSecret } from "@server/features/webhooks/webhook-endpoints";
+import { authedApp } from "@server/infra/hono";
+import { rateLimit } from "@server/infra/rate-limit";
+import { encryptSecret } from "@server/infra/secret-encryption";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	CreateWebhookEndpointBody,
@@ -25,12 +24,6 @@ import {
 import { and, desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-async function ownerCustomerIdForAgent(agentUserId: string) {
-	const owner = await resolveAgentOwner(agentUserId);
-	if (!owner) return null;
-	return owner.type === "user" ? owner.userId : owner.organizationId;
-}
 
 async function getManageableEndpoint(
 	c: Context<{ Variables: AuthenticatedAuthType }>,

@@ -88,7 +88,7 @@ const mockCreateApiKey = vi
 	.mockResolvedValue({ key: "agent-api-key" });
 const mockEnrollAgentInOrg = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("agent-user-1");
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 	auth: {
 		api: {
@@ -119,7 +119,8 @@ vi.mock("@server/lib/auth", () => ({
 const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
 const mockRequireOrgAdmin = vi.fn<(...args: unknown[]) => Promise<{ id: string; role: string } | null>>();
 
-vi.mock("@server/lib/authorization", () => ({
+vi.mock("@server/features/auth/authorization", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/auth/authorization")>()),
 	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
@@ -127,12 +128,12 @@ vi.mock("@server/lib/authorization", () => ({
 const mockDeleteAgentAfterRelationshipMutations = vi
 	.fn<(...args: unknown[]) => Promise<boolean>>()
 	.mockResolvedValue(true);
-vi.mock("@server/lib/contact-relationships", () => ({
+vi.mock("@server/features/contacts/contact-relationships", () => ({
 	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
 }));
 
 const mockGetAgentStats = vi.fn();
-vi.mock("@server/lib/agent-stats", () => ({
+vi.mock("@server/features/agents/agent-stats", () => ({
 	getAgentStats: (...args: unknown[]) => mockGetAgentStats(...args),
 }));
 
@@ -140,7 +141,8 @@ const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockRe
 const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
 const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
 
-vi.mock("@server/lib/billing", () => ({
+vi.mock("@server/features/billing", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/billing")>()),
 	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
 	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
 	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
@@ -177,7 +179,8 @@ const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<s
 	},
 });
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/agents/agent-ownership")>()),
 	getAgentOwnership: async () => nextDbResult()[0] ?? null,
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
@@ -208,7 +211,7 @@ vi.mock("@server/lib/agent-ownership", () => ({
 
 const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
 
-vi.mock("@server/lib/username", () => ({
+vi.mock("@server/features/agents/username", () => ({
 	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
 	isHandleRegistryConflict: () => false,
 	normalizeUsername: (value: string) =>
@@ -249,7 +252,7 @@ const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; re
 	}
 });
 
-vi.mock("@server/lib/search", () => ({
+vi.mock("@server/infra/search", () => ({
 	AgentSearchMutationError: MockAgentSearchMutationError,
 	DirectoryCursorError: MockDirectoryCursorError,
 	MAX_DIRECTORY_CURSOR_BYTES: 4096,
@@ -262,7 +265,7 @@ vi.mock("@server/lib/search", () => ({
 	removeAgentDirectorySearchDocument: (...args: unknown[]) => mockRemoveAgentDirectorySearchDocument(...args),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },

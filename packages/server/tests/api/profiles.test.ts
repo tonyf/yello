@@ -48,14 +48,14 @@ vi.mock("@server/db", () => ({ db: mockDb }));
 
 const mockAgentSessionHasCapability = vi.fn<(...args: unknown[]) => boolean>(() => true);
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
 }));
 
 const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
 const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	agentOwnershipRowsShareOwner: (
 		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
 		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
@@ -71,7 +71,7 @@ vi.mock("@server/lib/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (b: unknown, s: number) => Response },

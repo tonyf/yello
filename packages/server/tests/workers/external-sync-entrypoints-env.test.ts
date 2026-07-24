@@ -14,7 +14,7 @@ vi.mock("@sentry/bun", () => ({
 	flush: vi.fn(async () => true),
 }));
 vi.mock("@server/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
-vi.mock("@server/lib/external-sync", () => ({ reconcileExternalSyncJobs: reconcileSpy }));
+vi.mock("@server/infra/external-sync", () => ({ reconcileExternalSyncJobs: reconcileSpy }));
 
 afterEach(() => {
 	vi.unstubAllEnvs();

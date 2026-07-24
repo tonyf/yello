@@ -54,7 +54,7 @@ vi.mock("@server/db/schema", () => ({
 	organization: { id: {} },
 	user: { id: {} },
 }));
-vi.mock("@server/lib/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("autumn-js", () => ({
 	Autumn: vi.fn(() => ({
 		check: autumnMocks.check,
@@ -70,7 +70,7 @@ const {
 	isOrgBillingManager,
 	lockAndCheckAgentCreationQuota,
 	trackAgentBillingDifference,
-} = await import("@server/lib/billing");
+} = await import("@server/features/billing");
 
 describe("hasOrganizationPlan", () => {
 	beforeEach(() => {

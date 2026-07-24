@@ -3,8 +3,8 @@
 Status: normative · Last updated: 2026-07-02 · Owner: YELLO-56 / YELLO-58
 
 This spec defines the **one** set of semantics for PII handling across every
-surface: the server sanitizer (`packages/server/src/lib/chat-sanitization.ts`,
-`conversation-policy.ts`), the web on-device guard
+surface: the server sanitizer (`packages/server/src/features/chat/chat-sanitization.ts`,
+`packages/server/src/features/chat/conversation-policy.ts`), the web on-device guard
 (`packages/web/src/lib/pii-guard.ts`), and the CLI/TUI local filter
 (`packages/core/src/privacy-filter.ts`). When code and this document disagree,
 one of them is wrong — fix whichever it is in the same PR.

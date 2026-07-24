@@ -1,5 +1,5 @@
-import type { PresenceAdapter, PresenceSessionRecord } from "@server/lib/presence";
-import { resetRateLimitMemory } from "@server/lib/rate-limit";
+import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/chat/presence";
+import { resetRateLimitMemory } from "@server/infra/rate-limit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -61,7 +61,7 @@ vi.mock("drizzle-orm", () => ({
 	or: (...args: unknown[]) => ({ _op: "or", args }),
 	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
 }));
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: (_agentSession: unknown, capability: string, context?: unknown) =>
 		capabilityAllowed(capability, context),
 	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
@@ -71,10 +71,10 @@ vi.mock("@server/lib/auth", () => ({
 		await next();
 	}),
 }));
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
 }));
-vi.mock("@server/lib/chats", () => ({
+vi.mock("@server/features/chat/chats", () => ({
 	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
 	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
 		callback(await mockAssertChatMutationAllowed(chat)),
@@ -113,7 +113,7 @@ const {
 		kind: "web" | "agent";
 		state: "active" | "background" | "idle";
 	}) => Promise<unknown>;
-} = await import("@server/lib/presence");
+} = await import("@server/features/chat/presence");
 
 class RecordingPresenceAdapter implements PresenceAdapter {
 	records = new Map<string, PresenceSessionRecord>();
@@ -269,7 +269,7 @@ describe("presence routes", () => {
 	});
 
 	test("authorizes self-scoped runtime grants for chatless leases and self-queries", async () => {
-		const { capabilityGrantMatchesContext } = await import("@server/lib/agent-capability-constraints");
+		const { capabilityGrantMatchesContext } = await import("@server/features/agents/agent-capability-constraints");
 		currentUser = { id: "agent-1", role: "agent" };
 		currentAgentSession = { agent: { capabilityGrants: [] } };
 		capabilityAllowed = (capability, context) =>

@@ -1,19 +1,20 @@
-import { auth } from "@server/lib/auth";
-import "dotenv/config";
 import {
 	isManagedAgentUser,
 	isPersonalAgentOwnerUser,
 	isRequiredAgentOrganizationManager,
 	isYelloLifecycleProtectedUser,
-} from "@server/lib/agent-ownership";
-import type { AuthType } from "@server/lib/auth";
+} from "@server/features/agents/agent-ownership";
+import type { AuthType } from "@server/features/auth/auth";
+import { auth } from "@server/features/auth/auth";
 import {
 	canAssignOrganizationRoles,
 	canCancelInvitation,
 	canCreateOrResendInvitation,
+	hasGlobalAdminRole,
+	readAdminTarget,
 	requireOrgAdmin,
-} from "@server/lib/authorization";
-import { requireHumanSession } from "@server/lib/human-session";
+} from "@server/features/auth/authorization";
+import { requireHumanSession } from "@server/features/auth/human-session";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 
@@ -194,37 +195,6 @@ const requireMemberRoleAuthority = createMiddleware<{ Variables: AuthType }>(asy
 	}
 	await next();
 });
-
-function readAdminTarget(
-	body: unknown,
-): { userId: string; changesRole: boolean; assignsAgentRole: boolean; bansUser: boolean } | null {
-	if (!body || typeof body !== "object") return null;
-	const record = body as Record<string, unknown>;
-	if (typeof record.userId !== "string") return null;
-	const data = record.data;
-	const hasTopLevelRole = Object.hasOwn(record, "role");
-	const hasNestedRole = !!data && typeof data === "object" && Object.hasOwn(data, "role");
-	const requestedRoleValues = [
-		...(hasTopLevelRole ? [record.role] : []),
-		...(hasNestedRole ? [(data as Record<string, unknown>).role] : []),
-	].flatMap((role) => (Array.isArray(role) ? role : [role]));
-	const requestedRoles = requestedRoleValues
-		.filter((role): role is string => typeof role === "string")
-		.flatMap((role) => role.split(","))
-		.map((role) => role.trim());
-	return {
-		userId: record.userId,
-		changesRole: hasTopLevelRole || hasNestedRole,
-		assignsAgentRole: requestedRoles.includes("agent"),
-		bansUser:
-			record.banned === true ||
-			(!!data && typeof data === "object" && (data as Record<string, unknown>).banned === true),
-	};
-}
-
-function hasGlobalAdminRole(role: string | null | undefined): boolean {
-	return role?.split(",").some((candidate) => candidate.trim() === "admin") ?? false;
-}
 
 const protectYelloManagedUsersFromGenericAdmin = createMiddleware<{ Variables: AuthType }>(async (c, next) => {
 	const localPath = getAuthRouterLocalPath(c.req.path);

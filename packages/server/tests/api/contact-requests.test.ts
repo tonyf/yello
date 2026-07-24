@@ -89,7 +89,7 @@ const mockDb = {
 vi.mock("@server/db", () => ({ db: mockDb }));
 vi.mock("dotenv/config", () => ({}));
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	agentSessionHasCapability: vi.fn(() => true),
 	requireAgentCapability: vi.fn(() => null),
 	requireAuth: vi.fn(
@@ -107,7 +107,7 @@ vi.mock("@server/lib/auth", () => ({
 	),
 }));
 
-vi.mock("@server/lib/validators", () => ({
+vi.mock("@server/infra/validators", () => ({
 	validationHook: (
 		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
 		c: { json: (body: unknown, status: number) => Response },
@@ -118,7 +118,7 @@ vi.mock("@server/lib/validators", () => ({
 	},
 }));
 
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
 	canManageAgent: mockCanManageAgent,
 	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
@@ -129,7 +129,7 @@ vi.mock("@server/lib/agent-ownership", () => ({
 	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
 }));
 
-vi.mock("@server/lib/agent-handles", () => ({
+vi.mock("@server/features/agents/agent-handles", () => ({
 	resolveAgentIdentifier: mockResolveAgentIdentifier,
 }));
 
@@ -174,7 +174,7 @@ vi.mock("drizzle-orm", () => ({
 	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
 }));
 
-vi.mock("@server/lib/contact-relationships", () => {
+vi.mock("@server/features/contacts/contact-relationships", () => {
 	class ContactRelationshipInactiveError extends Error {}
 	return {
 		ContactRelationshipInactiveError,
@@ -197,7 +197,7 @@ vi.mock("@server/lib/contact-relationships", () => {
 });
 
 const { default: contactRequestsRouter } = await import("@server/api/contact-requests");
-const { DEFAULT_PII_MODES } = await import("@server/lib/contact-policy");
+const { DEFAULT_PII_MODES } = await import("@server/features/contacts/contact-policy");
 const app = new Hono().route("/", contactRequestsRouter);
 
 function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {

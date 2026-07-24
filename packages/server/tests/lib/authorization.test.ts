@@ -49,7 +49,7 @@ const {
 	requireHumanUser,
 	requireOrgAdmin,
 	requireOrgMember,
-} = await import("@server/lib/authorization");
+} = await import("@server/features/auth/authorization");
 
 describe("authorization helpers", () => {
 	beforeEach(() => {

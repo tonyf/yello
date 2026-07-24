@@ -8,7 +8,7 @@ import {
 	isHandleRegistryConflict,
 	isValidUsername,
 	normalizeUsername,
-} from "@server/lib/username";
+} from "@server/features/agents/username";
 
 describe("decideUsernameUpdate", () => {
 	test("passes through when the update does not touch username", () => {

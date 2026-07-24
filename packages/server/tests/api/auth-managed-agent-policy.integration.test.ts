@@ -1,5 +1,5 @@
 import * as schema from "@server/db/schema";
-import type { AuthType } from "@server/lib/auth";
+import type { AuthType } from "@server/features/auth/auth";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -14,7 +14,7 @@ const { mockAuthHandler, testDbPromise } = vi.hoisted(() => ({
 }));
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
 vi.mock("dotenv/config", () => ({}));

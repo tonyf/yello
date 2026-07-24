@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
-import { resolvePortlessUrl } from "./src/lib/portless";
+import { resolvePortlessUrl } from "./src/infra/portless";
 
 const databaseUrl = process.env.DATABASE_URL;
 

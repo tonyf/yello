@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { resolvePortlessUrl } from "../lib/portless";
+import { resolvePortlessUrl } from "../infra/portless";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {

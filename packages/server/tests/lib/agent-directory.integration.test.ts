@@ -10,8 +10,8 @@ vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 
 const { db, pglite } = await testDbPromise;
 const schema = await import("@server/db/schema");
-const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@server/lib/search");
-const { hydrateDirectoryRows, toDirectoryAgents } = await import("@server/lib/search/source");
+const { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } = await import("@server/infra/search");
+const { hydrateDirectoryRows, toDirectoryAgents } = await import("@server/infra/search/source");
 const { makeAgent, makeContactEdge, makeContactRequest, makeMember, makeOrg, makePersonalAgent, makeUser } =
 	await import("../helpers/test-db");
 

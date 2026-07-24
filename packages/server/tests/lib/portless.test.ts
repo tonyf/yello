@@ -11,7 +11,7 @@ const mockedExecFileSync = vi.mocked(execFileSync);
 /** Fresh module instance per test — the `portless get` cache is module-level. */
 async function loadResolvePortlessUrl() {
 	vi.resetModules();
-	const { resolvePortlessUrl } = await import("@server/lib/portless");
+	const { resolvePortlessUrl } = await import("@server/infra/portless");
 	return resolvePortlessUrl;
 }
 

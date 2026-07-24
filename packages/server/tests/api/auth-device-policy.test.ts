@@ -1,5 +1,5 @@
 import { agentAuth } from "@better-auth/agent-auth";
-import type { AuthType } from "@server/lib/auth";
+import type { AuthType } from "@server/features/auth/auth";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -31,16 +31,18 @@ const {
 	mockRequireOrgAdmin: vi.fn(),
 }));
 
-vi.mock("@server/lib/auth", () => ({
+vi.mock("@server/features/auth/auth", () => ({
 	auth: { handler: (...args: unknown[]) => mockAuthHandler(...args) },
 }));
-vi.mock("@server/lib/authorization", () => ({
+vi.mock("@server/db", () => ({ db: {} }));
+vi.mock("@server/features/auth/authorization", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/auth/authorization")>()),
 	canAssignOrganizationRoles: (...args: unknown[]) => mockCanAssignOrganizationRoles(...args),
 	canCancelInvitation: (...args: unknown[]) => mockCanCancelInvitation(...args),
 	canCreateOrResendInvitation: (...args: unknown[]) => mockCanCreateOrResendInvitation(...args),
 	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
 }));
-vi.mock("@server/lib/agent-ownership", () => ({
+vi.mock("@server/features/agents/agent-ownership", () => ({
 	isManagedAgentUser: (...args: unknown[]) => mockIsManagedAgentUser(...args),
 	isPersonalAgentOwnerUser: (...args: unknown[]) => mockIsPersonalAgentOwnerUser(...args),
 	isRequiredAgentOrganizationManager: (...args: unknown[]) => mockIsRequiredAgentOrganizationManager(...args),

@@ -1,7 +1,6 @@
-import "dotenv/config";
 import { Scalar } from "@scalar/hono-api-reference";
-import { setupAuth } from "@server/lib/auth";
-import { apiApp } from "@server/lib/hono";
+import { setupAuth } from "@server/features/auth/auth";
+import { apiApp } from "@server/infra/hono";
 import { openApiDocumentation } from "@server/openapi";
 import { openAPIRouteHandler } from "hono-openapi";
 import agentRuntimes from "./agent-runtimes";

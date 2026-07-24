@@ -2,7 +2,7 @@
 import "dotenv/config";
 import { S2 } from "@s2-dev/streamstore";
 import { dbPool } from "../src/db";
-import { getS2ChatStreamName } from "../src/lib/s2-chat";
+import { getS2ChatStreamName } from "../src/features/chat/s2-chat";
 
 const CHUNK_SIZE = 500;
 

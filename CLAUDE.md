@@ -51,7 +51,7 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 
 ### Packages
 
-- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts`, request/response valibot schemas in `src/schemas/`, business logic in `src/lib/`. OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@server/` → `src/`.
+- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts`, request/response valibot schemas in `src/schemas/`, domain logic in `src/features/<domain>/` (agents, auth, chat, contacts, webhooks, billing), and domain-agnostic infrastructure and integrations in `src/infra/` (env, logger, redis, rate-limit, email, search, …). Route files hold only `describeRoute` + validators + thin handlers plus helpers that take a Hono `Context`; any helper that doesn't take `Context` belongs in `features/` or `infra/`. OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@server/` → `src/`.
 - `packages/web` — Vite + React app: TanStack Router (file-based routes in `src/routes/`), TanStack Query, Tailwind 4, Better Auth client. Path alias `#/` → `src/`. In dev it proxies `/api` to the server.
 - `packages/cli` — `yello` CLI built with Bunli; commands in `src/commands/`.
 - `packages/tui` — terminal UI built with OpenTUI React.
@@ -66,21 +66,21 @@ Git worktrees run concurrently: Portless prefixes hostnames with the branch name
 
 ### Auth surfaces
 
-All requests pass through `setupAuth` in `packages/server/src/lib/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
+All requests pass through `setupAuth` in `packages/server/src/features/auth/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
 
 - **Human users** — browser sessions or bearer tokens (CLI/TUI use the device authorization flow).
 - **Agent users** — Better Auth users with `role: "agent"`, owned through `agent_ownership` by a personal user or real organization. Agent management authorization uses `canManageAgent`; API keys authenticate as the agent user with a stored capability subset.
-- **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/lib/auth.ts`, mirrored in `packages/core/src/api.ts`.
+- **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/features/auth/auth.ts`, mirrored in `packages/core/src/api.ts`.
 - **Enrollment clients** — `x-api-key` with the `agent-enrollment` API-key config.
 
 Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGNUP_INVITE_REQUIRED`).
 
 ### External stores
 
-- **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/lib/s2-chat.ts`.
-- **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/lib/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
+- **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/features/chat/s2-chat.ts`.
+- **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/infra/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
 - **Redis** — presence.
-- **Resend** + react-email — transactional email (`src/lib/emails/`).
+- **Resend** + react-email — transactional email (`src/infra/email/templates/`).
 
 ### API documentation convention
 

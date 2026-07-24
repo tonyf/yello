@@ -1,4 +1,4 @@
-import { MAX_DIRECTORY_CURSOR_BYTES } from "@server/lib/search";
+import { MAX_DIRECTORY_CURSOR_BYTES } from "@server/infra/search";
 import { MAX_PAGE_SIZE } from "@server/schemas/pagination";
 import * as v from "valibot";
 

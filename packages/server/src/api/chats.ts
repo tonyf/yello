@@ -1,17 +1,17 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/lib/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/lib/agent-ownership";
-import { agentHandleErrorResponse } from "@server/lib/api-error-responses";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { listChatMessageRejections, recordChatMessageRejection } from "@server/lib/chat-rejections";
+import { resolveAgentIdentifier } from "@server/features/agents/agent-handles";
+import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/features/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
+import { chatCapabilityContext } from "@server/features/chat/chat-permissions";
+import { listChatMessageRejections, recordChatMessageRejection } from "@server/features/chat/chat-rejections";
 import {
 	ChatSendConflictError,
 	ChatSendRecoveringError,
 	ChatSendRelationshipGenerationError,
 	recoverExistingChatMessage,
 	sendRecoverableChatMessage,
-} from "@server/lib/chat-send-outbox";
+} from "@server/features/chat/chat-send-outbox";
 import {
 	activeChatAgentsShareOwner,
 	ContactRelationshipRequiredError,
@@ -23,13 +23,12 @@ import {
 	getAgentChatCommunicationScope,
 	getChatDetail,
 	getChatWriteEligibility,
+	hashOriginalMessageContent,
 	isChatParticipant,
+	otherParticipant,
 	prepareOutboundMessage,
 	withChatMutationRelationship,
-} from "@server/lib/chats";
-import { authedApp } from "@server/lib/hono";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/lib/pagination";
-import { rateLimit } from "@server/lib/rate-limit";
+} from "@server/features/chat/chats";
 import {
 	type ChatMessageRecordV1,
 	deleteS2ChatStream,
@@ -37,8 +36,12 @@ import {
 	readLocalS2ChatMessages,
 	sha256Base64Url,
 	signChatMessage,
-} from "@server/lib/s2-chat";
-import { validationHook } from "@server/lib/validators";
+} from "@server/features/chat/s2-chat";
+import { agentHandleErrorResponse } from "@server/infra/api-error-responses";
+import { authedApp } from "@server/infra/hono";
+import { buildPaginatedResponse, parsePaginationParams } from "@server/infra/pagination";
+import { rateLimit } from "@server/infra/rate-limit";
+import { validationHook } from "@server/infra/validators";
 import {
 	ChatCreateResponse,
 	ChatDeleteResponse,
@@ -61,19 +64,6 @@ import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
 import { describeRoute, validator as sValidator } from "hono-openapi";
 
 const userB = aliasedTable(schema.user, "user_b");
-
-function chatCapabilityContext(communicationScope?: string) {
-	return { scope: "owner", ...(communicationScope ? { communicationScope } : {}) };
-}
-
-function otherParticipant(chat: { userAId: string; userBId: string }, userId: string) {
-	return chat.userAId === userId ? chat.userBId : chat.userAId;
-}
-
-async function hashOriginalMessageContent(content: string) {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
-	return Buffer.from(digest).toString("base64url");
-}
 
 const app = authedApp()
 

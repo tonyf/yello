@@ -1,10 +1,10 @@
 /**
- * In-memory stand-in for @server/lib/s2-chat (T2 outbound fake). Records append per stream and
+ * In-memory stand-in for @server/features/s2-chat (T2 outbound fake). Records append per stream and
  * returns S2-shaped positions; signing returns a deterministic fake signature so routes can
  * embed it without key material.
  *
  * Use inside a vi.mock factory:
- *   vi.mock("@server/lib/s2-chat", async () => (await import("../helpers/fake-s2")).createS2ChatFake());
+ *   vi.mock("@server/features/chat/s2-chat", async () => (await import("../helpers/fake-s2")).createS2ChatFake());
  */
 export function createS2ChatFake() {
 	const streams = new Map<string, unknown[]>();

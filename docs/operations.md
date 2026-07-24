@@ -169,7 +169,7 @@ Redis. Defaults (override with `RATE_LIMIT_<NAME>` env vars, `0` disables):
 | `PRESENCE_EVENTS` | 60/min | GET /api/presence/events reconnects |
 
 Better Auth endpoints (sign-in/up) have their own per-IP limit (60/min) configured in
-`src/lib/auth.ts`.
+`src/features/auth/auth.ts`.
 
 ## Secrets
 

@@ -38,7 +38,7 @@ try {
 					"--output",
 					outputPath,
 					"--config",
-					resolve(serverDirectory, "src/lib/auth.ts"),
+					resolve(serverDirectory, "src/features/auth/auth.ts"),
 					"--yes",
 				],
 				{

@@ -1,10 +1,9 @@
-import "dotenv/config";
-import { canManageAgent } from "@server/lib/agent-ownership";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { authedApp } from "@server/lib/hono";
-import { rateLimit } from "@server/lib/rate-limit";
-import { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } from "@server/lib/search";
-import { validationHook } from "@server/lib/validators";
+import { canManageAgent } from "@server/features/agents/agent-ownership";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
+import { authedApp } from "@server/infra/hono";
+import { rateLimit } from "@server/infra/rate-limit";
+import { DirectoryCursorError, resolveDirectorySource, searchDirectoryAgents } from "@server/infra/search";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { DirectoryAgentsResponse, ListDirectoryAgentsQuery } from "@server/schemas/directory";
 import { describeRoute, validator as sValidator } from "hono-openapi";

@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import {
@@ -8,20 +7,25 @@ import {
 	listManagedAgentUserIds,
 	resolveAgentOwner,
 	resolveAgentOwnersMap,
-} from "@server/lib/agent-ownership";
-import { activeCapabilityNames } from "@server/lib/agent-runtime-helpers";
+} from "@server/features/agents/agent-ownership";
+import { activeCapabilityNames } from "@server/features/agents/agent-runtime-helpers";
 import {
 	callAuth,
+	claimRuntimeLinkIntent,
 	getPendingRuntime,
 	getRuntimeApproval,
+	ownsRuntimeLinkClaim,
+	profileCapabilityContext,
+	readAgentUser,
 	readAuthJson,
+	readLiveRuntimeLink,
 	validateCapabilityList,
 	verifyRuntimeUserCode,
-} from "@server/lib/agent-runtimes";
-import { agentSessionHasCapability, requireAuth } from "@server/lib/auth";
-import { isYelloAgentCapability } from "@server/lib/capabilities";
-import { authedApp } from "@server/lib/hono";
-import { validationHook } from "@server/lib/validators";
+} from "@server/features/agents/agent-runtimes";
+import { agentSessionHasCapability, requireAuth } from "@server/features/auth/auth";
+import { isYelloAgentCapability } from "@server/features/auth/capabilities";
+import { authedApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import {
 	AgentRuntimeRegisterBody,
 	AgentRuntimesQuery,
@@ -36,90 +40,8 @@ import {
 	RuntimeRevocationResponse,
 } from "@server/schemas/agent-runtimes";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
-import { and, eq, inArray, lt, or } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { describeRoute, validator as sValidator } from "hono-openapi";
-
-function profileCapabilityContext(callerUserId: string, targetAgentUserId: string, grantableCapabilities?: string[]) {
-	const isSelf = callerUserId === targetAgentUserId;
-	return {
-		scope: isSelf ? "self" : "owner",
-		agentUserId: callerUserId,
-		targetUserId: targetAgentUserId,
-		isSelf,
-		...(grantableCapabilities ? { grantableCapabilities } : {}),
-	};
-}
-
-async function readAgentUser(agentUserId: string) {
-	const [agent] = await db
-		.select({
-			userId: schema.user.id,
-			name: schema.user.name,
-			username: schema.user.username,
-			role: schema.user.role,
-		})
-		.from(schema.user)
-		.where(eq(schema.user.id, agentUserId))
-		.limit(1);
-	return agent?.role === "agent" ? agent : null;
-}
-
-const RUNTIME_APPROVAL_LEASE_MS = 30_000;
-
-async function readLiveRuntimeLink(authAgentId: string) {
-	const [link] = await db
-		.select({
-			id: schema.agentRuntimeLink.id,
-			yelloAgentUserId: schema.agentRuntimeLink.yelloAgentUserId,
-			authAgentId: schema.agentRuntimeLink.authAgentId,
-			authHostId: schema.agentRuntimeLink.authHostId,
-			approvalRequestId: schema.agentRuntimeLink.approvalRequestId,
-			approvedByUserId: schema.agentRuntimeLink.approvedByUserId,
-			status: schema.agentRuntimeLink.status,
-			claimToken: schema.agentRuntimeLink.claimToken,
-			updatedAt: schema.agentRuntimeLink.updatedAt,
-		})
-		.from(schema.agentRuntimeLink)
-		.where(
-			and(
-				eq(schema.agentRuntimeLink.authAgentId, authAgentId),
-				inArray(schema.agentRuntimeLink.status, ["pending", "approving", "active"]),
-			),
-		)
-		.limit(1);
-	return link ?? null;
-}
-
-async function claimRuntimeLinkIntent(linkId: string) {
-	const now = new Date();
-	const claimToken = crypto.randomUUID();
-	const leaseExpiredBefore = new Date(now.getTime() - RUNTIME_APPROVAL_LEASE_MS);
-	const [claimed] = await db
-		.update(schema.agentRuntimeLink)
-		.set({ status: "approving", claimToken, updatedAt: now })
-		.where(
-			and(
-				eq(schema.agentRuntimeLink.id, linkId),
-				or(
-					eq(schema.agentRuntimeLink.status, "pending"),
-					and(
-						eq(schema.agentRuntimeLink.status, "approving"),
-						lt(schema.agentRuntimeLink.updatedAt, leaseExpiredBefore),
-					),
-				),
-			),
-		)
-		.returning();
-	return claimed ?? null;
-}
-
-function ownsRuntimeLinkClaim(linkId: string, claimToken: string) {
-	return and(
-		eq(schema.agentRuntimeLink.id, linkId),
-		eq(schema.agentRuntimeLink.status, "approving"),
-		eq(schema.agentRuntimeLink.claimToken, claimToken),
-	);
-}
 
 const app = authedApp({ requireAuth: false })
 	.post(
@@ -355,55 +277,6 @@ const app = authedApp({ requireAuth: false })
 			});
 		},
 	)
-
-	/*
-	.get("/retired-runtime-list", sValidator("query", AgentRuntimesQuery, validationHook), async (c) => {
-		const intent = await readLiveRuntimeLink(authAgentId);
-		const pending =
-			intent && intent.status !== "active"
-				? await getRuntimeApproval(authAgentId, intent.approvalRequestId)
-				: intent
-					? null
-					: await getPendingRuntime(authAgentId);
-
-		if (!pending || !["pending", "approved"].includes(pending.approvalStatus)) {
-			return c.json({ error: "Pending runtime request not found" }, 404);
-		}
-		if (user.role === "agent") {
-			return c.json({ error: "Only humans can approve agent runtimes" }, 403);
-		}
-
-		const manageableAgentIds = await listManagedAgentUserIds(user.id);
-		const creatableScopes = (await getUserScopes(user.id)).filter(
-			(scope) => scope.type === "personal" || scope.canManage,
-		);
-
-		const [agents, owners] = await Promise.all([
-			db
-				.select({
-					userId: schema.user.id,
-					name: schema.user.name,
-					username: schema.user.username,
-				})
-				.from(schema.user)
-				.where(and(inArray(schema.user.id, manageableAgentIds), eq(schema.user.role, "agent"))),
-			resolveAgentOwnersMap(manageableAgentIds),
-		]);
-
-		return c.json({
-			runtime: pending.runtime,
-			capabilities: pending.capabilities,
-			requestedCapabilities: [...pending.requestedCapabilities],
-			creatableScopes,
-			manageableAgents: agents.map((agent) => ({
-				userId: agent.userId,
-				name: agent.name,
-				username: agent.username,
-				ownerHandle: owners[agent.userId] ? getOwnerHandle(owners[agent.userId]) : null,
-			})),
-		});
-	})
-	*/
 
 	.post(
 		"/approve",
@@ -696,80 +569,6 @@ const app = authedApp({ requireAuth: false })
 			return c.json(denialJson, denialRes.status as 200);
 		},
 	)
-
-	/*
-	.get("/retired-runtime-links/:agentUserId", sValidator("param", AgentRuntimesQuery, validationHook), async (c) => {
-		const caller = c.get("user");
-		const { agentUserId } = c.req.valid("param");
-		const agent = await readAgentUser(agentUserId);
-
-		if (!agent) {
-			return c.json({ error: "Agent not found" }, 404);
-		}
-		if (caller.id !== agentUserId && !(await canManageAgent(caller.id, agentUserId))) {
-			return c.json({ error: "You do not have permission to view runtimes for this agent" }, 403);
-		}
-		if (
-			c.get("agentSession") &&
-			!agentSessionHasCapability(
-				c.get("agentSession"),
-				"profile:read",
-				profileCapabilityContext(caller.id, agentUserId),
-			)
-		) {
-			return c.json({ error: "Agent runtime requires profile:read" }, 403);
-		}
-
-		const rows = await db
-			.select({
-				id: schema.agentRuntimeLink.id,
-				status: schema.agentRuntimeLink.status,
-				createdAt: schema.agentRuntimeLink.createdAt,
-				revokedAt: schema.agentRuntimeLink.revokedAt,
-				authAgentId: schema.agentRuntimeLink.authAgentId,
-				authHostId: schema.agentRuntimeLink.authHostId,
-				runtimeName: schema.agent.name,
-				runtimeStatus: schema.agent.status,
-				runtimeMode: schema.agent.mode,
-				lastUsedAt: schema.agent.lastUsedAt,
-				hostName: schema.agentHost.name,
-			})
-			.from(schema.agentRuntimeLink)
-			.innerJoin(schema.agent, eq(schema.agent.id, schema.agentRuntimeLink.authAgentId))
-			.innerJoin(schema.agentHost, eq(schema.agentHost.id, schema.agentRuntimeLink.authHostId))
-			.where(
-				and(
-					eq(schema.agentRuntimeLink.yelloAgentUserId, agentUserId),
-					inArray(schema.agentRuntimeLink.status, ["active", "revoked"]),
-				),
-			);
-
-		const agentIds = rows.map((row) => row.authAgentId);
-		const grants =
-			agentIds.length > 0
-				? await db
-						.select({
-							agentId: schema.agentCapabilityGrant.agentId,
-							capability: schema.agentCapabilityGrant.capability,
-							status: schema.agentCapabilityGrant.status,
-						})
-						.from(schema.agentCapabilityGrant)
-						.where(inArray(schema.agentCapabilityGrant.agentId, agentIds))
-				: [];
-
-		return c.json(
-			rows.map((row) => ({
-				...row,
-				createdAt: row.createdAt.toISOString(),
-				revokedAt: row.revokedAt?.toISOString() ?? null,
-				lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
-				capabilities: grants
-					.filter((grant) => grant.agentId === row.authAgentId && isYelloAgentCapability(grant.capability))
-					.map(({ capability, status }) => ({ capability, status })),
-			})),
-		);
-	})
-	*/
 
 	.delete(
 		"/:runtimeLinkId",

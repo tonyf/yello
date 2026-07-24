@@ -1,7 +1,7 @@
-import { canManageAgent } from "@server/lib/agent-ownership";
-import type { AuthenticatedAuthType } from "@server/lib/auth";
-import { agentSessionHasCapability } from "@server/lib/auth";
-import { contactCapabilityContext } from "@server/lib/contact-capability-context";
+import { canManageAgent } from "@server/features/agents/agent-ownership";
+import type { AuthenticatedAuthType } from "@server/features/auth/auth";
+import { agentSessionHasCapability } from "@server/features/auth/auth";
+import { contactCapabilityContext } from "@server/features/contacts/contact-capability-context";
 import {
 	InvalidContactCursorError,
 	InvalidContactTagsError,
@@ -11,9 +11,9 @@ import {
 	normalizeContactTags,
 	removeAgentContact,
 	updateAgentContactTags,
-} from "@server/lib/contact-relationships";
-import { authedApp } from "@server/lib/hono";
-import { validationHook } from "@server/lib/validators";
+} from "@server/features/contacts/contact-relationships";
+import { authedApp } from "@server/infra/hono";
+import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ContactAgentParams,

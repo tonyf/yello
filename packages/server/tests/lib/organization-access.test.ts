@@ -1,4 +1,4 @@
-import { canUserCreateOrganization, organizationRoles } from "@server/lib/organization-access";
+import { canUserCreateOrganization, organizationRoles } from "@server/features/auth/organization-access";
 import { describe, expect, test } from "vitest";
 
 describe("organization creation", () => {

@@ -68,7 +68,7 @@ const {
 	resolveAgentOwnerFromRow,
 	resolveAgentOwnerDirectory,
 	resolveAgentOwnersMap,
-} = await import("@server/lib/agent-ownership");
+} = await import("@server/features/agents/agent-ownership");
 
 describe("agent ownership helpers", () => {
 	beforeEach(() => {

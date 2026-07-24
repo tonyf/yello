@@ -3,7 +3,7 @@ import {
 	PII_CATEGORIES,
 	PII_MODES,
 	type PiiCategory as PiiCategoryType,
-} from "@server/lib/contact-policy";
+} from "@server/features/contacts/contact-policy";
 import { PaginationQueryFields } from "@server/schemas/pagination";
 import * as v from "valibot";
 

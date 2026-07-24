@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 const validateEnvSpy = vi.hoisted(() => vi.fn());
 
-vi.mock("@server/lib/env", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@server/lib/env")>();
+vi.mock("@server/infra/env", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/infra/env")>();
 	return {
 		...actual,
 		validateEnv: (...args: Parameters<typeof actual.validateEnv>) => {
@@ -19,7 +19,7 @@ vi.mock("@sentry/bun", () => ({
 	flush: vi.fn(async () => true),
 }));
 vi.mock("@server/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
-vi.mock("@server/lib/webhook-delivery", () => ({
+vi.mock("@server/features/webhooks/webhook-delivery", () => ({
 	deliverDueWebhookAttempts: vi.fn(async () => ({ processed: 0, delivered: 0, retried: 0, deadLettered: 0 })),
 }));
 
@@ -66,7 +66,7 @@ describe("webhook worker startup validation", () => {
 		await expect(import(entrypoint)).rejects.toThrow(
 			"[env] Missing required environment variables: SECRETS_ENCRYPTION_KEY",
 		);
-		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/features/webhooks/webhook-delivery");
 		expect(deliverDueWebhookAttempts).not.toHaveBeenCalled();
 		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
 	});
@@ -80,7 +80,7 @@ describe("webhook worker startup validation", () => {
 
 		await expect(import("@server/workers/webhook-delivery-once")).resolves.toBeDefined();
 
-		const { deliverDueWebhookAttempts } = await import("@server/lib/webhook-delivery");
+		const { deliverDueWebhookAttempts } = await import("@server/features/webhooks/webhook-delivery");
 		expect(deliverDueWebhookAttempts).toHaveBeenCalledOnce();
 		expect(validateEnvSpy).toHaveBeenCalledWith({ profile: "webhook-worker" });
 	});

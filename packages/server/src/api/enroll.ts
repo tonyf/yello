@@ -2,15 +2,15 @@ import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { isHandleRegistryConflict } from "@server/features/agents/username";
-import type { AuthType } from "@server/features/auth/auth";
 import { auth, enrollAgentInOrg } from "@server/features/auth/auth";
 import { hasOrganizationPlan, lockAndCheckAgentCreationQuota } from "@server/features/billing";
+import { apiApp } from "@server/infra/hono";
+import { rateLimit } from "@server/infra/rate-limit";
 import { validationHook } from "@server/infra/validators";
 import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import { EnrollAgentBody, EnrollAgentResponse } from "@server/schemas/users";
 import { APIError } from "better-auth";
 import { eq } from "drizzle-orm";
-import { Hono } from "hono";
 import { describeRoute, validator as sValidator } from "hono-openapi";
 
 /**
@@ -18,8 +18,9 @@ import { describeRoute, validator as sValidator } from "hono-openapi";
  * The agent presents an org-scoped enrollment API key via x-api-key header.
  * We verify the key, extract the org, and create a shadow user + member.
  */
-const app = new Hono<{ Variables: AuthType }>().post(
+const app = apiApp().post(
 	"/",
+	rateLimit({ name: "agent-enroll", limit: 30, windowSeconds: 3600 }),
 	describeRoute({
 		description: "Enroll an external agent into an organization using an organization-scoped enrollment key.",
 		security: [{ enrollmentApiKey: [] }],

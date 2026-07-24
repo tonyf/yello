@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { resolveAgentIdentifier } from "@server/features/agents/agent-handles";

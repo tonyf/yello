@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { canManageAgent } from "@server/features/agents/agent-ownership";
 import { agentSessionHasCapability } from "@server/features/auth/auth";
 import { authedApp } from "@server/infra/hono";

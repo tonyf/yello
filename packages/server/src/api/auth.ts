@@ -1,5 +1,3 @@
-import { auth } from "@server/features/auth/auth";
-import "dotenv/config";
 import {
 	isManagedAgentUser,
 	isPersonalAgentOwnerUser,
@@ -7,6 +5,7 @@ import {
 	isYelloLifecycleProtectedUser,
 } from "@server/features/agents/agent-ownership";
 import type { AuthType } from "@server/features/auth/auth";
+import { auth } from "@server/features/auth/auth";
 import {
 	canAssignOrganizationRoles,
 	canCancelInvitation,

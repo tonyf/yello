@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { isHandleRegistryConflict } from "@server/features/agents/username";

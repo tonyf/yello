@@ -1,4 +1,3 @@
-import "dotenv/config";
 import { formatAgentHandle } from "@server/features/agents/agent-handles";
 import {
 	getOwnerHandle,

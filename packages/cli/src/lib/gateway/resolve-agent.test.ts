@@ -14,8 +14,8 @@ function connection(overrides: Partial<AgentAuthConnection>): AgentAuthConnectio
 		agentPublicJwk: {},
 		agentKid: "agent-kid",
 		hostKid: "host-kid",
-		grantedCapabilities: ["chats:list", "chats:read", "chats:send", "data:request"],
-		linkedYelloAgentUserId: "user-1",
+		grantedCapabilities: ["chats:list", "data:request"],
+		linkedAgentId: "user-1",
 		createdAt: "2026-07-02T00:00:00.000Z",
 		updatedAt: "2026-07-02T00:00:00.000Z",
 		...overrides,
@@ -24,8 +24,8 @@ function connection(overrides: Partial<AgentAuthConnection>): AgentAuthConnectio
 
 describe("agent connection matching", () => {
 	const connections = [
-		connection({ authAgentId: "auth-1", linkedYelloAgentUserId: "user-1", name: "Support Bot" }),
-		connection({ authAgentId: "auth-2", linkedYelloAgentUserId: "user-2", name: "Ops Bot" }),
+		connection({ authAgentId: "auth-1", linkedAgentId: "user-1", name: "Support Bot" }),
+		connection({ authAgentId: "auth-2", linkedAgentId: "user-2", name: "Ops Bot" }),
 	];
 
 	test("matches by auth agent id, linked user id, and case-insensitive name", () => {
@@ -44,25 +44,20 @@ describe("agent connection matching", () => {
 
 	test("detects missing gateway capabilities", () => {
 		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
-			"chats:read",
-			"chats:send",
 			"data:request",
 		]);
 	});
 
 	test("run mode requires data:request so reply redaction cannot silently fail open", () => {
-		expect(
-			getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] })),
-		).toEqual(["data:request"]);
+		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
+			"data:request",
+		]);
 		expect(getMissingGatewayCapabilities(connection({}))).toEqual([]);
 	});
 
 	test("control mode accepts legacy grants so old gateways can still be stopped", () => {
-		const legacy = connection({ grantedCapabilities: ["chats:list", "chats:read", "chats:send"] });
+		const legacy = connection({ grantedCapabilities: ["chats:list"] });
 		expect(getMissingGatewayCapabilities(legacy, "control")).toEqual([]);
-		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }), "control")).toEqual([
-			"chats:read",
-			"chats:send",
-		]);
+		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: [] }), "control")).toEqual(["chats:list"]);
 	});
 });

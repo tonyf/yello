@@ -10,7 +10,7 @@ import {
 	signPresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@server/features/chat/presence";
+} from "@server/features/presence/presence";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 class MemoryPresenceAdapter implements PresenceAdapter {

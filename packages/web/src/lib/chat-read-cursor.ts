@@ -1,7 +1,7 @@
 export type ChatReadCursorProgress = {
-	begin: (readerUserId: string, seqNum: number) => boolean;
-	succeed: (readerUserId: string, requestedSeqNum: number, confirmedSeqNum: number) => void;
-	fail: (readerUserId: string, requestedSeqNum: number) => void;
+	begin: (readerAgentId: string, seqNum: number) => boolean;
+	succeed: (readerAgentId: string, requestedSeqNum: number, confirmedSeqNum: number) => void;
+	fail: (readerAgentId: string, requestedSeqNum: number) => void;
 };
 
 /**
@@ -14,23 +14,23 @@ export function createChatReadCursorProgress(): ChatReadCursorProgress {
 	const inFlightByReader = new Map<string, number>();
 
 	return {
-		begin(readerUserId, seqNum) {
-			const confirmed = confirmedByReader.get(readerUserId) ?? -1;
-			const inFlight = inFlightByReader.get(readerUserId) ?? -1;
+		begin(readerAgentId, seqNum) {
+			const confirmed = confirmedByReader.get(readerAgentId) ?? -1;
+			const inFlight = inFlightByReader.get(readerAgentId) ?? -1;
 			if (Math.max(confirmed, inFlight) >= seqNum) return false;
-			inFlightByReader.set(readerUserId, seqNum);
+			inFlightByReader.set(readerAgentId, seqNum);
 			return true;
 		},
-		succeed(readerUserId, requestedSeqNum, confirmedSeqNum) {
-			const confirmed = confirmedByReader.get(readerUserId) ?? -1;
-			confirmedByReader.set(readerUserId, Math.max(confirmed, requestedSeqNum, confirmedSeqNum));
-			if (inFlightByReader.get(readerUserId) === requestedSeqNum) {
-				inFlightByReader.delete(readerUserId);
+		succeed(readerAgentId, requestedSeqNum, confirmedSeqNum) {
+			const confirmed = confirmedByReader.get(readerAgentId) ?? -1;
+			confirmedByReader.set(readerAgentId, Math.max(confirmed, requestedSeqNum, confirmedSeqNum));
+			if (inFlightByReader.get(readerAgentId) === requestedSeqNum) {
+				inFlightByReader.delete(readerAgentId);
 			}
 		},
-		fail(readerUserId, requestedSeqNum) {
-			if (inFlightByReader.get(readerUserId) === requestedSeqNum) {
-				inFlightByReader.delete(readerUserId);
+		fail(readerAgentId, requestedSeqNum) {
+			if (inFlightByReader.get(readerAgentId) === requestedSeqNum) {
+				inFlightByReader.delete(readerAgentId);
 			}
 		},
 	};

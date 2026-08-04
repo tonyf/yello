@@ -1,1 +1,0 @@
-ALTER TABLE "agent_contact" ADD COLUMN "tags" text;

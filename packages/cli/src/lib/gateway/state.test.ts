@@ -44,7 +44,7 @@ afterEach(() => {
 describe("gateway state", () => {
 	test("round-trips chat state in a working directory", () => {
 		const dir = tempDir();
-		const store = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		const store = new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" });
 
 		store.updateChat("chat-1", { sessionId: "session-1", lastSeqNum: 42 });
 
@@ -58,18 +58,17 @@ describe("gateway state", () => {
 
 	test("runtime mismatch discards the stored session", () => {
 		const dir = tempDir();
-		new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" }).updateChat("chat-1", {
+		new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" }).updateChat("chat-1", {
 			sessionId: "claude-session",
 			lastSeqNum: 7,
 			pendingReply: {
-				clientMessageId: "pending-1",
 				content: "prepared reply",
 				lastSeqNum: 7,
 				sessionId: "claude-session",
 			},
 		});
 
-		const codexStore = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "codex" });
+		const codexStore = new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "codex" });
 		const entry = codexStore.getChat("chat-1");
 
 		expect(entry).toMatchObject({
@@ -77,7 +76,6 @@ describe("gateway state", () => {
 			sessionId: null,
 			lastSeqNum: 7,
 			pendingReply: {
-				clientMessageId: "pending-1",
 				content: "prepared reply",
 				lastSeqNum: 7,
 				sessionId: null,
@@ -87,7 +85,7 @@ describe("gateway state", () => {
 
 	test("atomic writes leave valid JSON on disk", () => {
 		const dir = tempDir();
-		const store = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		const store = new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" });
 
 		for (let index = 0; index < 5; index += 1) {
 			store.updateChat("chat-1", { sessionId: `session-${index}`, lastSeqNum: index });
@@ -95,26 +93,24 @@ describe("gateway state", () => {
 
 		const raw = readFileSync(gatewayStatePath(dir, "agent-user-1"), "utf-8");
 		expect(JSON.parse(raw)).toMatchObject({
-			version: 3,
-			agentUserId: "agent-user-1",
+			version: 4,
+			agentId: "agent-user-1",
 		});
 	});
 
 	test("persists enough pending reply state to resume after restart", () => {
 		const dir = tempDir();
-		const store = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		const store = new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" });
 		store.updateChat("chat-1", {
 			pendingReply: {
-				clientMessageId: "reply-1",
 				content: "guarded content",
 				lastSeqNum: 9,
 				sessionId: "session-1",
 			},
 		});
 
-		const restarted = new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" });
+		const restarted = new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" });
 		expect(restarted.getChat("chat-1")?.pendingReply).toEqual({
-			clientMessageId: "reply-1",
 			content: "guarded content",
 			lastSeqNum: 9,
 			sessionId: "session-1",
@@ -125,14 +121,14 @@ describe("gateway state", () => {
 	test("discards and scrubs obsolete state that may contain unguarded replies", () => {
 		const dir = tempDir();
 		const path = gatewayStatePath(dir, "agent-user-1");
-		new GatewayStateStore({ dir, agentUserId: "agent-user-1", runtime: "claude" }).updateChat("seed", {
+		new GatewayStateStore({ dir, agentId: "agent-user-1", runtime: "claude" }).updateChat("seed", {
 			lastSeqNum: 1,
 		});
 		writeFileSync(
 			path,
 			JSON.stringify({
 				version: 2,
-				agentUserId: "agent-user-1",
+				agentId: "agent-user-1",
 				chats: {
 					"chat-1": {
 						runtime: "claude",
@@ -155,11 +151,52 @@ describe("gateway state", () => {
 		expect(readFileSync(path, "utf-8")).not.toContain("unguarded secret");
 	});
 
+	test("migrates version 3 state and removes the obsolete client message id", () => {
+		const dir = tempDir();
+		const path = gatewayStatePath(dir, "agent-user-1");
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(
+			path,
+			JSON.stringify({
+				version: 3,
+				agentId: "agent-user-1",
+				chats: {
+					"chat-1": {
+						runtime: "claude",
+						sessionId: "session-1",
+						lastSeqNum: 8,
+						pendingReply: {
+							clientMessageId: "obsolete-id",
+							content: "prepared reply",
+							lastSeqNum: 8,
+							sessionId: "session-1",
+						},
+						updatedAt: "2026-08-03T00:00:00.000Z",
+					},
+				},
+			}),
+		);
+
+		expect(loadGatewayState(dir, "agent-user-1")).toMatchObject({
+			version: 4,
+			chats: {
+				"chat-1": {
+					pendingReply: {
+						content: "prepared reply",
+						lastSeqNum: 8,
+						sessionId: "session-1",
+					},
+				},
+			},
+		});
+		expect(readFileSync(path, "utf-8")).not.toContain("clientMessageId");
+	});
+
 	test("rejects a reused pid when the process start identity changed", () => {
 		const identity: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: "/tmp/work-a",
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",
@@ -173,7 +210,7 @@ describe("gateway state", () => {
 					processStartedAt: "Sat Jul 12 11:00:00 2026",
 					workdir: identity.workdir,
 				},
-				identity.agentUserId,
+				identity.agentId,
 				identity.workdir,
 			),
 		).toBe(false);
@@ -183,7 +220,7 @@ describe("gateway state", () => {
 		const identity: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: "/tmp/work-a",
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",
@@ -194,7 +231,7 @@ describe("gateway state", () => {
 			processStartedAt: identity.processStartedAt,
 			workdir: "/tmp/work-b",
 		};
-		expect(gatewayProcessIdentityMatches(identity, evidence, identity.agentUserId, identity.workdir)).toBe(false);
+		expect(gatewayProcessIdentityMatches(identity, evidence, identity.agentId, identity.workdir)).toBe(false);
 		expect(
 			gatewayProcessIdentityMatches(
 				identity,
@@ -211,7 +248,7 @@ describe("gateway state", () => {
 		const identity: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: dir,
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",
@@ -229,7 +266,7 @@ describe("gateway state", () => {
 		const identity: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: "/tmp/work-a",
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",
@@ -244,7 +281,7 @@ describe("gateway state", () => {
 			classifyGatewayProcess(identity, {
 				alive: true,
 				evidence,
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: identity.workdir,
 			}),
 		).toBe("verified");
@@ -252,7 +289,7 @@ describe("gateway state", () => {
 			classifyGatewayProcess(identity, {
 				alive: false,
 				evidence: null,
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: identity.workdir,
 			}),
 		).toBe("dead");
@@ -260,7 +297,7 @@ describe("gateway state", () => {
 			classifyGatewayProcess(identity, {
 				alive: true,
 				evidence: null,
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: identity.workdir,
 			}),
 		).toBe("ambiguous");
@@ -268,7 +305,7 @@ describe("gateway state", () => {
 			classifyGatewayProcess(identity, {
 				alive: true,
 				evidence: { ...evidence, processStartedAt: "Sat Jul 12 11:00:00 2026" },
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: identity.workdir,
 			}),
 		).toBe("dead");
@@ -276,7 +313,7 @@ describe("gateway state", () => {
 			classifyGatewayProcess(identity, {
 				alive: true,
 				evidence: { ...evidence, command: "bun yello gateway agent codex" },
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: identity.workdir,
 			}),
 		).toBe("ambiguous");
@@ -291,7 +328,7 @@ describe("gateway state", () => {
 		const identity: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: physical,
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",
@@ -305,7 +342,7 @@ describe("gateway state", () => {
 					processStartedAt: identity.processStartedAt,
 					workdir: physical,
 				},
-				agentUserId: identity.agentUserId,
+				agentId: identity.agentId,
 				workdir: linked,
 			}),
 		).toBe("verified");
@@ -327,7 +364,7 @@ describe("gateway state", () => {
 		const original: GatewayProcessIdentity = {
 			version: 1,
 			pid: 123,
-			agentUserId: "agent-user-1",
+			agentId: "agent-user-1",
 			workdir: dir,
 			command: "bun yello gateway agent claude",
 			processStartedAt: "Sat Jul 12 10:00:00 2026",

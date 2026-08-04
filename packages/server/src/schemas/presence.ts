@@ -23,23 +23,23 @@ export const PresenceSessionParams = v.object({
 });
 
 export const QueryPresenceBody = v.object({
-	userIds: v.pipe(
+	agentIds: v.pipe(
 		v.array(
 			v.pipe(
 				v.string(),
-				v.nonEmpty("userIds cannot contain empty ids"),
-				v.maxLength(128, "userIds cannot contain ids longer than 128 characters"),
+				v.nonEmpty("agentIds cannot contain empty ids"),
+				v.maxLength(128, "agentIds cannot contain ids longer than 128 characters"),
 			),
 		),
-		v.minLength(1, "At least one userId is required"),
-		v.maxLength(100, "Presence query supports at most 100 users"),
+		v.minLength(1, "At least one agentId is required"),
+		v.maxLength(100, "Presence query supports at most 100 agents"),
 	),
 	chatId: v.optional(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
 });
 
 export const PresenceSessionResponse = v.looseObject({
 	sessionId: v.string(),
-	userId: v.string(),
+	agentId: v.string(),
 	state: v.string(),
 	kind: v.string(),
 	expiresAt: v.string(),

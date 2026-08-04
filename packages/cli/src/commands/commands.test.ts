@@ -202,15 +202,16 @@ describe("command registry", () => {
 	});
 
 	test("agent login defaults to the standard runtime capability set", () => {
-		expect(resolveAgentLoginCapabilities(undefined)).toContain("chats:read");
+		expect(resolveAgentLoginCapabilities(undefined)).not.toContain("chats:read");
+		expect(resolveAgentLoginCapabilities(undefined)).toContain("chats:list");
 		expect(resolveAgentLoginCapabilities(undefined)).toContain("profile:read");
 	});
 
 	test("agent login parses requested capabilities and detects missing grants", () => {
-		const requested = resolveAgentLoginCapabilities("chats:read, chats:send profile:read");
+		const requested = resolveAgentLoginCapabilities("chats:read, chats:list profile:read");
 
-		expect(requested).toEqual(["chats:read", "chats:send", "profile:read"]);
-		expect(getMissingRuntimeCapabilities(["profile:read", "chats:read"], requested)).toEqual(["chats:send"]);
+		expect(requested).toEqual(["chats:read", "chats:list", "profile:read"]);
+		expect(getMissingRuntimeCapabilities(["profile:read", "chats:read"], requested)).toEqual(["chats:list"]);
 		expect(getMissingRuntimeCapabilities(requested, requested)).toEqual([]);
 	});
 });

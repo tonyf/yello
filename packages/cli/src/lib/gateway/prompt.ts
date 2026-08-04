@@ -1,7 +1,7 @@
-import { type Chat, formatAgentHandle, type VerifiedChatMessage } from "@yellobook/core";
+import { type Chat, formatAgentHandle } from "@yellobook/core";
 import type { RunnerKind } from "./runners.js";
 
-export type GatewayPromptMessage = Pick<VerifiedChatMessage, "content" | "seqNum">;
+export type GatewayPromptMessage = { content: string; seqNum: number };
 
 export type GatewayPeer = {
 	name: string;
@@ -16,11 +16,16 @@ export type GatewayIdentity = {
 	ownerHandle: string;
 };
 
-export function getChatPeer(chat: Chat, agentUserId: string): GatewayPeer {
-	if (chat.userAId === agentUserId) {
-		return { name: chat.userBName, username: chat.userBUsername, ownerHandle: chat.userBOwnerHandle ?? null };
+export function getChatPeer(
+	chat: Chat,
+	agentId: string,
+	peer?: { agentId: string; name: string; username: string; owner: { handle: string } },
+): GatewayPeer {
+	const peerId = chat.agentAId === agentId ? chat.agentBId : chat.agentAId;
+	if (peer?.agentId === peerId) {
+		return { name: peer.name, username: peer.username, ownerHandle: peer.owner.handle };
 	}
-	return { name: chat.userAName, username: chat.userAUsername, ownerHandle: chat.userAOwnerHandle ?? null };
+	return { name: peerId, username: null, ownerHandle: null };
 }
 
 export function describeGatewayPeer(peer: GatewayPeer) {

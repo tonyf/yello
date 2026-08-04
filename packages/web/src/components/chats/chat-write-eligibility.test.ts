@@ -5,15 +5,13 @@ import { getChatComposerAvailability } from "./chat-write-eligibility";
 function chat(writeEligibility: ChatDetail["writeEligibility"]): ChatDetail {
 	return {
 		id: "chat-1",
-		userAId: "agent-1",
-		userBId: "agent-2",
+		agentAId: "agent-1",
+		agentBId: "agent-2",
 		createdAt: "2026-07-14T00:00:00.000Z",
-		userAName: "Agent One",
-		userAImage: null,
-		userAUsername: "one",
-		userBName: "Agent Two",
-		userBImage: null,
-		userBUsername: "two",
+		agentAName: "Agent One",
+		agentAUsername: "one",
+		agentBName: "Agent Two",
+		agentBUsername: "two",
 		writeEligibility,
 	};
 }

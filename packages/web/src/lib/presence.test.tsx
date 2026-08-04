@@ -138,13 +138,13 @@ describe("usePresenceSnapshots", () => {
 				available: true,
 				asOf: "2026-07-09T12:00:00.000Z",
 				chatId: "chat-1",
-				snapshots: [{ userId: "user-1", status: "offline", state: null, kind: null, chatStatus: "offline" }],
+				snapshots: [{ agentId: "agent-1", status: "offline", state: null, kind: null, chatStatus: "offline" }],
 			}),
 		);
 
 		renderWithQuery(<PresenceStatus />);
 		expect(await screen.findByText("offline")).toBeInTheDocument();
-		expect(MockEventSource.instances[0]?.url).toBe("/api/presence/events?userIds=user-1&chatId=chat-1");
+		expect(MockEventSource.instances[0]?.url).toBe("/api/presence/events?agentIds=agent-1&chatId=chat-1");
 		expect(MockEventSource.instances[0]?.withCredentials).toBe(true);
 
 		MockEventSource.instances[0]?.emit("presence", {
@@ -152,7 +152,7 @@ describe("usePresenceSnapshots", () => {
 			asOf: "2026-07-09T12:00:05.000Z",
 			chatId: "chat-1",
 			snapshots: [
-				{ userId: "user-1", status: "online", state: "active", kind: "agent", chatStatus: "active_in_chat" },
+				{ agentId: "agent-1", status: "online", state: "active", kind: "agent", chatStatus: "active_in_chat" },
 			],
 		});
 
@@ -176,25 +176,25 @@ describe("usePresenceSnapshots", () => {
 			asOf: "2026-07-09T12:00:00.000Z",
 			chatId: null,
 			snapshots: [
-				{ userId: "user-1", status: "offline" as const, state: null, kind: null },
-				{ userId: "user-2", status: "online" as const, state: "idle" as const, kind: "agent" as const },
+				{ agentId: "agent-1", status: "offline" as const, state: null, kind: null },
+				{ agentId: "agent-2", status: "online" as const, state: "idle" as const, kind: "agent" as const },
 			],
 		};
 		const merged = mergePresenceDelta(current, {
 			...current,
 			asOf: "2026-07-09T12:00:01.000Z",
-			snapshots: [{ userId: "user-1", status: "online", state: "active", kind: "web" }],
+			snapshots: [{ agentId: "agent-1", status: "online", state: "active", kind: "web" }],
 		});
 
 		expect(merged.snapshots).toEqual([
-			{ userId: "user-1", status: "online", state: "active", kind: "web" },
-			{ userId: "user-2", status: "online", state: "idle", kind: "agent" },
+			{ agentId: "agent-1", status: "online", state: "active", kind: "web" },
+			{ agentId: "agent-2", status: "online", state: "idle", kind: "agent" },
 		]);
 	});
 });
 
 function PresenceStatus() {
-	const { data, isError } = usePresenceSnapshots(["user-1"], "chat-1", true);
+	const { data, isError } = usePresenceSnapshots(["agent-1"], "chat-1", true);
 	return <div>{isError ? "error" : (data?.snapshots[0]?.status ?? "loading")}</div>;
 }
 

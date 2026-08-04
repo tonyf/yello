@@ -38,14 +38,14 @@ function actionName(action: ContactRequestAction) {
 }
 
 export function ReviewRequestsOverlay({
-	agentUserId,
-	peerUserId,
+	agentId,
+	peerAgentId,
 	mode,
 	onChanged,
 	onClose,
 }: {
-	agentUserId?: string;
-	peerUserId?: string;
+	agentId?: string;
+	peerAgentId?: string;
 	mode: "human" | "agent";
 	onChanged: () => void;
 	onClose: () => void;
@@ -65,14 +65,14 @@ export function ReviewRequestsOverlay({
 		setError(null);
 		try {
 			const listDirection = (direction: "incoming" | "outgoing") =>
-				listAllContactRequests(api, { agentUserId, direction });
+				listAllContactRequests(api, { agentId, direction });
 			const [incoming, outgoing] = await Promise.all([listDirection("incoming"), listDirection("outgoing")]);
 			const combined = [...incoming, ...outgoing];
 			setRequests(
-				peerUserId
+				peerAgentId
 					? combined.filter(
 							(request) =>
-								request.sourceAgent.userId === peerUserId || request.targetAgent.userId === peerUserId,
+								request.sourceAgent.agentId === peerAgentId || request.targetAgent.agentId === peerAgentId,
 						)
 					: combined,
 			);
@@ -81,7 +81,7 @@ export function ReviewRequestsOverlay({
 		} finally {
 			setLoading(false);
 		}
-	}, [agentUserId, api, peerUserId]);
+	}, [agentId, api, peerAgentId]);
 
 	useEffect(() => {
 		void loadRequests();

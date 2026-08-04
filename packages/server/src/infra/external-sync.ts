@@ -1,7 +1,7 @@
 import { db, dbPool } from "@server/db";
 import * as schema from "@server/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@server/features/billing";
-import { deleteS2ChatStream } from "@server/features/chat/s2-chat";
+import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { logger } from "@server/infra/logger";
 import { syncAgentDirectorySearchDocumentByUserId } from "@server/infra/search";
 import { and, count, eq, or } from "drizzle-orm";
@@ -60,7 +60,7 @@ const defaultAdapters: ExternalSyncAdapters = {
 	},
 	s2: {
 		async deleteChatStream(chatId) {
-			await deleteS2ChatStream({ chatId });
+			await deleteStream(chatStreamName(chatId));
 		},
 	},
 };

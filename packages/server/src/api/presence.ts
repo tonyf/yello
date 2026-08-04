@@ -1,4 +1,4 @@
-import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/features/chat/chats";
+import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/features/chat/access";
 import {
 	createPresenceSession,
 	deletePresenceSession,
@@ -6,15 +6,14 @@ import {
 	shouldRotatePresenceLeaseToken,
 	upsertPresenceSession,
 	verifyPresenceLeaseToken,
-} from "@server/features/chat/presence";
+} from "@server/features/presence/presence";
 import {
 	authorizePresenceRequest,
-	dedupeUserIds,
-	derivePresenceKind,
+	dedupeAgentIds,
 	PresenceChatUnavailableError,
 	withLeaseChatMutation,
-} from "@server/features/chat/presence-access";
-import { createPresenceEventStream, reservePresenceEventStream } from "@server/features/chat/presence-stream";
+} from "@server/features/presence/presence-access";
+import { createPresenceEventStream, reservePresenceEventStream } from "@server/features/presence/presence-stream";
 import { authedApp } from "@server/infra/hono";
 import { logger, serializeError } from "@server/infra/logger";
 import { rateLimit } from "@server/infra/rate-limit";
@@ -36,18 +35,18 @@ const MAX_SSE_USERS = 100;
 
 const PresenceEventsQuery = v.pipe(
 	v.object({
-		userId: v.optional(v.union([v.string(), v.array(v.string())])),
-		userIds: v.optional(v.union([v.string(), v.array(v.string())])),
+		agentId: v.optional(v.union([v.string(), v.array(v.string())])),
+		agentIds: v.optional(v.union([v.string(), v.array(v.string())])),
 		chatId: v.optional(v.string()),
 	}),
-	v.transform(({ userId, userIds, chatId }) => {
-		const repeatedUserIds = userId === undefined ? [] : Array.isArray(userId) ? userId : [userId];
-		const commaSeparatedUserIds = (Array.isArray(userIds) ? userIds[0] : (userIds ?? ""))
+	v.transform(({ agentId, agentIds, chatId }) => {
+		const repeatedAgentIds = agentId === undefined ? [] : Array.isArray(agentId) ? agentId : [agentId];
+		const commaSeparatedAgentIds = (Array.isArray(agentIds) ? agentIds[0] : (agentIds ?? ""))
 			.split(",")
 			.map((value) => value.trim())
 			.filter(Boolean);
 		return {
-			userIds: dedupeUserIds([...repeatedUserIds, ...commaSeparatedUserIds]),
+			agentIds: dedupeAgentIds([...repeatedAgentIds, ...commaSeparatedAgentIds]),
 			chatId: chatId ?? null,
 		};
 	}),
@@ -97,14 +96,14 @@ export const presenceLeaseRoutes = new Hono()
 			}
 			try {
 				const result = await withLeaseChatMutation(
-					payload.userId,
+					payload.agentId,
 					payload.contextChatId,
 					"presence.lease.renew",
 					`session:${sessionId}`,
 					() =>
 						upsertPresenceSession({
 							sessionId,
-							userId: payload.userId,
+							agentId: payload.agentId,
 							kind: payload.kind,
 							state: body.state,
 							context: body.context,
@@ -143,11 +142,11 @@ export const presenceLeaseRoutes = new Hono()
 			if (!payload) return c.json({ error: "Invalid or expired presence lease token" }, 401);
 			try {
 				await withLeaseChatMutation(
-					payload.userId,
+					payload.agentId,
 					payload.contextChatId,
 					"presence.lease.delete",
 					`session:${sessionId}`,
-					() => deletePresenceSession({ sessionId, userId: payload.userId }),
+					() => deletePresenceSession({ sessionId, agentId: payload.agentId }),
 				);
 			} catch (error) {
 				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
@@ -172,20 +171,22 @@ export const presenceAuthenticatedRoutes = authedApp()
 		}),
 		sValidator("json", CreatePresenceSessionBody, validationHook),
 		async (c) => {
-			const caller = c.get("user");
+			const actor = c.get("actor");
+			if (actor.type !== "agent") {
+				return c.json({ error: "Agent runtime required" }, 403);
+			}
 			const body = c.req.valid("json");
 			const visibility = await authorizePresenceRequest(c, {
-				userIds: [caller.id],
+				agentIds: [actor.agent.id],
 				chatId: body.context?.chatId ?? null,
 				capability: "presence:write",
 			});
 			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
-			const kind = derivePresenceKind(c);
 			try {
 				const create = () =>
 					createPresenceSession({
-						userId: caller.id,
-						kind,
+						agentId: actor.agent.id,
+						kind: "agent",
 						state: body.state,
 						context: body.context,
 					});
@@ -218,15 +219,15 @@ export const presenceAuthenticatedRoutes = authedApp()
 		sValidator("json", QueryPresenceBody, validationHook),
 		async (c) => {
 			const body = c.req.valid("json");
-			const userIds = dedupeUserIds(body.userIds);
+			const agentIds = dedupeAgentIds(body.agentIds);
 			const visibility = await authorizePresenceRequest(c, {
-				userIds,
+				agentIds,
 				chatId: body.chatId ?? null,
 				capability: "presence:read",
 			});
 			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
 
-			const snapshots = await queryPresenceSnapshots({ userIds, chatId: body.chatId ?? null });
+			const snapshots = await queryPresenceSnapshots({ agentIds, chatId: body.chatId ?? null });
 			return c.json(snapshots);
 		},
 	)
@@ -246,36 +247,37 @@ export const presenceAuthenticatedRoutes = authedApp()
 		}),
 		sValidator("query", PresenceEventsQuery, validationHook),
 		async (c) => {
-			const { userIds, chatId } = c.req.valid("query");
-			if (userIds.length === 0) return c.json({ error: "At least one userId is required" }, 400);
-			if (userIds.length > MAX_SSE_USERS) {
+			const { agentIds, chatId } = c.req.valid("query");
+			if (agentIds.length === 0) return c.json({ error: "At least one agentId is required" }, 400);
+			if (agentIds.length > MAX_SSE_USERS) {
 				return c.json({ error: "Presence events supports at most 100 users" }, 400);
 			}
-			if (userIds.some((userId) => userId.length > 128)) {
-				return c.json({ error: "Presence events userIds cannot exceed 128 characters" }, 400);
+			if (agentIds.some((agentId) => agentId.length > 128)) {
+				return c.json({ error: "Presence events agentIds cannot exceed 128 characters" }, 400);
 			}
 			if (chatId && chatId.length > 128) return c.json({ error: "Presence events chatId is too long" }, 400);
 			const visibility = await authorizePresenceRequest(c, {
-				userIds,
+				agentIds,
 				chatId,
 				capability: "presence:read",
 			});
 			if (!visibility.ok) return c.json({ error: visibility.error }, visibility.status);
-			const caller = c.get("user");
-			const releaseStream = reservePresenceEventStream(caller.id);
+			const actor = c.get("actor");
+			const streamActorId = actor.type === "agent" ? `agent:${actor.agent.id}` : `human:${actor.user.id}`;
+			const releaseStream = reservePresenceEventStream(streamActorId);
 			if (!releaseStream) return c.json({ error: "Too many active presence event streams" }, 429);
 
 			let stream: ReadableStream<Uint8Array>;
 			try {
 				stream = createPresenceEventStream({
-					userIds,
+					agentIds,
 					chatId,
 					signal: c.req.raw.signal,
 					releaseStream,
 					reauthorize: async () =>
 						(
 							await authorizePresenceRequest(c, {
-								userIds,
+								agentIds,
 								chatId,
 								capability: "presence:read",
 							})

@@ -14,13 +14,28 @@ const listCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const chats = await runtime.api.listChats();
+			const labels = new Map<string, string>();
+			if (runtime.mode === "agent") {
+				labels.set(runtime.agent.id, runtime.agent.name);
+				const contacts = await runtime.api.listContacts();
+				for (const contact of contacts.data)
+					if (contact.available) labels.set(contact.peer.agentId, contact.peer.name);
+			} else {
+				for (const agent of await runtime.api.listOwnerScopeAgents()) labels.set(agent.agentId, agent.name);
+			}
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"chats.list",
 						{
-							chats: chats.map((chat) => projectChat(chat, runtime.user.id)),
+							chats: chats.map((chat) => ({
+								...projectChat(chat, runtime.mode === "agent" ? runtime.agent.id : null),
+								participants: [chat.agentAId, chat.agentBId].map((agentId) => ({
+									agentId,
+									name: labels.get(agentId) ?? agentId,
+								})),
+							})),
 						},
 						runtimeMeta(runtime),
 					),
@@ -36,7 +51,9 @@ const listCommand = defineCommand({
 			console.log(`${brand("▸ yello")} ${dim("chats")}\n`);
 			for (const chat of chats) {
 				const date = new Date(chat.createdAt).toLocaleDateString();
-				console.log(`  ${bold(chat.userAName)} <-> ${bold(chat.userBName)}`);
+				console.log(
+					`  ${bold(labels.get(chat.agentAId) ?? chat.agentAId)} <-> ${bold(labels.get(chat.agentBId) ?? chat.agentBId)}`,
+				);
 				console.log(`  ${dim(`id: ${chat.id} · created: ${date}`)}`);
 				console.log();
 			}

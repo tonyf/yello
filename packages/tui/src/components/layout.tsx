@@ -1,38 +1,20 @@
 import { TextAttributes } from "@opentui/core";
-import type { ReactNode } from "react";
 import { useAuth } from "../hooks/use-auth";
-import { formatAgentHandle } from "../lib/agent-handle";
 import { C } from "../theme";
 
 export function TopBar() {
-	const { session, actingAsAgent } = useAuth();
-
-	let left: ReactNode;
-	if (actingAsAgent) {
-		const handle = formatAgentHandle(actingAsAgent.ownerHandle, actingAsAgent.username);
-		const label = handle ? `${actingAsAgent.name} (${handle})` : actingAsAgent.name;
-		left = (
-			<text>
-				<b fg={C.brand}>yello</b>
-				<span fg={C.dim}> · acting as </span>
-				<b fg={C.brand}>{label}</b>
-			</text>
-		);
-	} else if (session) {
-		left = (
+	const { session } = useAuth();
+	const left = session ? (
 			<text>
 				<b fg={C.brand}>yello</b>
 				<span fg={C.dim}> · </span>
 				<span fg={C.text}>{session.user.name}</span>
 			</text>
-		);
-	} else {
-		left = (
+		) : (
 			<text>
 				<b fg={C.brand}>yello</b>
 			</text>
 		);
-	}
 
 	return (
 		<box

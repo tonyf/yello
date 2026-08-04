@@ -395,17 +395,17 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 	});
 
 	test("fetches chat modes for an explicitly selected sender", async () => {
-		let requestedSenderUserId: string | undefined;
+		let requestedSenderAgentId: string | undefined;
 		const api = {
-			getChatPermissions: async (_chatId: string, options?: { senderUserId?: string }) => {
-				requestedSenderUserId = options?.senderUserId;
+			getChatPermissions: async (_chatId: string, options?: { senderAgentId?: string }) => {
+				requestedSenderAgentId = options?.senderAgentId;
 				return { modes: { email: "redact" as const } };
 			},
 		};
 
 		await getChatPiiModesWithDeadline(api, "chat-1", 100, "managed-agent-1");
 
-		expect(requestedSenderUserId).toBe("managed-agent-1");
+		expect(requestedSenderAgentId).toBe("managed-agent-1");
 	});
 
 	test("guardChatMessage still applies regex when the daemon is down", async () => {

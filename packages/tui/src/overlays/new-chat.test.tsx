@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
-import type { ChatDetail, Contact, OwnerScopeAgent } from "@yellobook/core";
+import type { Chat, Contact, OwnerScopeAgent } from "@yellobook/core";
 import { act } from "react";
 import { ApiProvider } from "../hooks/use-api";
 import { NewChatOverlay } from "./new-chat";
@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 const source: OwnerScopeAgent = {
-	userId: "agent-1",
+	agentId: "agent-1",
 	name: "Scout",
 	username: "scout",
 	handle: "acme/scout",
@@ -23,7 +23,6 @@ const source: OwnerScopeAgent = {
 	isPublic: true,
 	canManage: true,
 	callerRelation: "managed",
-	agentAuthId: "auth-1",
 	createdAt: "2026-01-01T00:00:00.000Z",
 	teamId: null,
 	ownerHandle: "acme",
@@ -31,13 +30,13 @@ const source: OwnerScopeAgent = {
 
 const peer: Contact = {
 	contactId: "contact-2",
-	contactAgentUserId: "agent-2",
+	contactAgentId: "agent-2",
 	tags: [],
 	createdAt: "2026-01-01T00:00:00.000Z",
 	outboundPolicy: { version: 2, rules: {} },
 	available: true,
 	peer: {
-		userId: "agent-2",
+		agentId: "agent-2",
 		name: "Planner",
 		username: "planner",
 		handle: "other/planner",
@@ -53,42 +52,24 @@ const peer: Contact = {
 	},
 };
 
-const chatDetail: ChatDetail = {
+const chat: Chat = {
 	id: "chat-1",
-	userAId: "agent-1",
-	userBId: "agent-2",
+	agentAId: "agent-1",
+	agentBId: "agent-2",
 	createdAt: "2026-01-01T00:00:00.000Z",
-	userAName: "Scout",
-	userAImage: null,
-	userAUsername: "scout",
-	userBName: "Planner",
-	userBImage: null,
-	userBUsername: "planner",
-	readCursors: { "agent-1": 3 },
-	writeEligibility: { allowed: true, scope: "contacts", reason: null },
 };
 
 describe("NewChatOverlay", () => {
-	test("fetches authoritative chat detail before selecting a newly created chat", async () => {
+	test("selects the canonical chat returned by create", async () => {
 		const calls: string[] = [];
-		const created: Array<{ chat: ChatDetail; notice: string }> = [];
+		const created: Array<{ chat: Chat; notice: string }> = [];
 		const api = {
 			async listContacts() {
 				return { data: [peer], page: { cursor: null, hasMore: false } };
 			},
 			async createChat() {
 				calls.push("create");
-				return {
-					id: "chat-1",
-					userAId: "agent-1",
-					userBId: "agent-2",
-					createdAt: "2026-01-01T00:00:00.000Z",
-					created: true,
-				};
-			},
-			async getChatDetail(chatId: string) {
-				calls.push(`detail:${chatId}`);
-				return chatDetail;
+				return { ...chat, created: true };
 			},
 		};
 
@@ -99,7 +80,7 @@ describe("NewChatOverlay", () => {
 					ownerScopeAgents={[source]}
 					mode="human"
 					humanUserId="human-1"
-					initialPeer={{ kind: "contact", userId: "agent-2", name: "Planner", handle: "other/planner" }}
+					initialPeer={{ kind: "contact", agentId: "agent-2", name: "Planner", handle: "other/planner" }}
 					onCreated={(chat, notice) => created.push({ chat, notice })}
 					onClose={() => {}}
 				/>
@@ -114,7 +95,7 @@ describe("NewChatOverlay", () => {
 		await act(async () => Bun.sleep(20));
 		await act(result.renderOnce);
 
-		expect(calls).toEqual(["create", "detail:chat-1"]);
-		expect(created).toEqual([{ chat: chatDetail, notice: "Chat created" }]);
+		expect(calls).toEqual(["create"]);
+		expect(created).toEqual([{ chat, notice: "Chat created" }]);
 	});
 });

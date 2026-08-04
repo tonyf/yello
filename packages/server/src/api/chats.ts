@@ -1,719 +1,544 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { resolveAgentIdentifier } from "@server/features/agents/agent-handles";
-import { canManageAgent, getOwnerHandle, resolveAgentOwnersMap } from "@server/features/agents/agent-ownership";
-import { agentSessionHasCapability } from "@server/features/auth/auth";
-import { chatCapabilityContext } from "@server/features/chat/chat-permissions";
-import { listChatMessageRejections, recordChatMessageRejection } from "@server/features/chat/chat-rejections";
+import type { AgentAuthType, AuthenticatedAuthType } from "@server/features/auth";
+import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/features/chat/access";
+import { type ChatMessageRecord, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
 import {
-	ChatSendConflictError,
-	ChatSendRecoveringError,
-	ChatSendRelationshipGenerationError,
-	recoverExistingChatMessage,
-	sendRecoverableChatMessage,
-} from "@server/features/chat/chat-send-outbox";
-import {
-	activeChatAgentsShareOwner,
-	ContactRelationshipRequiredError,
-	canAccessChat,
-	capabilityError,
-	conversationPolicyErrorResponse,
-	getAccessibleChatParticipantIds,
-	getActiveChatAgent,
-	getAgentChatCommunicationScope,
-	getChatDetail,
-	getChatWriteEligibility,
-	hashOriginalMessageContent,
-	isChatParticipant,
-	otherParticipant,
+	dataSharingErrorResponse,
+	persistGrantReveals,
 	prepareOutboundMessage,
-	withChatMutationRelationship,
-} from "@server/features/chat/chats";
+} from "@server/features/data-sharing/enforcement";
+import { appendJsonRecord, type ChatStore, chatStreamName, deleteStream, useChatStore } from "@server/infra/s2";
 import {
-	type ChatMessageRecordV1,
-	deleteS2ChatStream,
-	issueS2ChatAccessToken,
-	readLocalS2ChatMessages,
-	sha256Base64Url,
-	signChatMessage,
-} from "@server/features/chat/s2-chat";
-import { agentHandleErrorResponse } from "@server/infra/api-error-responses";
-import { authedApp } from "@server/infra/hono";
-import { buildPaginatedResponse, parsePaginationParams } from "@server/infra/pagination";
-import { rateLimit } from "@server/infra/rate-limit";
-import { validationHook } from "@server/infra/validators";
-import {
-	ChatCreateResponse,
-	ChatDeleteResponse,
-	ChatDetailResponse,
-	ChatMessageResponse,
-	ChatParams,
-	ChatRejectionsResponse,
-	CreateChatBody,
-	CreateChatMessageBody,
-	ListChatRejectionsQuery,
-	ListChatsQuery,
-	PaginatedChatsResponse,
-	ReadCursorResponse,
-	S2ChatAccessBody,
-	S2ChatAccessResponse,
-	UpdateReadCursorBody,
+	ChatAppendMessagesRequest,
+	ChatAppendMessagesResponse,
+	ChatGetCursorResponse,
+	ChatIdParam,
+	ChatInsertSchema,
+	ChatListQuery,
+	type ChatReadCursorInsertSchema,
+	ChatSelectSchema,
 } from "@server/schemas/chats";
-import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
-import { aliasedTable, and, eq, inArray, or, sql } from "drizzle-orm";
-import { describeRoute, validator as sValidator } from "hono-openapi";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { describeRoute, resolver, validator } from "hono-openapi";
+import * as v from "valibot";
 
-const userB = aliasedTable(schema.user, "user_b");
-
-const app = authedApp()
-
+const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
+	.use("*", requireAuth)
+	.use("/:chatId/*", useChatStore)
 	.get(
 		"/",
+		requireAgentCapability("chats:list"),
 		describeRoute({
 			description: "List the agent-to-agent chats accessible to the caller.",
-			security: [{ bearerAuth: [] }],
 			responses: {
-				"200": openApiJsonResponse("Paginated chats", PaginatedChatsResponse),
-				...openApiErrorResponses([401, 403]),
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(
+								v.object({
+									data: v.array(ChatSelectSchema),
+									pagination: v.object({
+										page: v.number(),
+										pageSize: v.number(),
+										hasMore: v.boolean(),
+									}),
+								}),
+							),
+						},
+					},
+				},
 			},
 		}),
-		sValidator("query", ListChatsQuery, validationHook),
+		validator("query", ChatListQuery),
 		async (c) => {
-			const query = c.req.valid("query");
-			const pagination = parsePaginationParams(query);
-			const { targetUserHandle } = query;
-			let { targetUserId } = query;
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const { page, pageSize } = c.req.valid("query");
+			// TODO: Implement string match on agent names
 
-			if (!agentSessionHasCapability(agentSession, "chats:list", chatCapabilityContext())) {
-				return c.json(capabilityError("chats:list"), 403);
-			}
-			if (targetUserHandle) {
-				try {
-					const target = await resolveAgentIdentifier({
-						userId: targetUserId,
-						handle: targetUserHandle,
-						userIdField: "targetUserId",
-						handleField: "targetUserHandle",
-					});
-					targetUserId = target.userId;
-				} catch (error) {
-					const response = agentHandleErrorResponse(c, error);
-					if (response) return response;
-					throw error;
-				}
-			}
+			const agentIds = db.select({ id: schema.agent.id }).from(schema.agent).where(eq(schema.agent.userId, user.id));
+			const accessCondition = agent
+				? or(eq(schema.chat.agentAId, agent.id), eq(schema.chat.agentBId, agent.id))
+				: or(inArray(schema.chat.agentAId, agentIds), inArray(schema.chat.agentBId, agentIds));
 
-			const accessibleUserIds = await getAccessibleChatParticipantIds(caller);
-			const conditions = [
-				or(inArray(schema.chat.userAId, accessibleUserIds), inArray(schema.chat.userBId, accessibleUserIds)),
-			];
-			if (targetUserId) {
-				conditions.push(or(eq(schema.chat.userAId, targetUserId), eq(schema.chat.userBId, targetUserId)));
-			}
-
-			const where = and(...conditions);
 			const chats = await db
-				.select({
-					total: sql<number>`count(*) over()`,
-					id: schema.chat.id,
-					userAId: schema.chat.userAId,
-					userBId: schema.chat.userBId,
-					createdAt: schema.chat.createdAt,
-					userAName: schema.user.name,
-					userAImage: schema.user.image,
-					userAUsername: schema.user.username,
-					userBName: userB.name,
-					userBImage: userB.image,
-					userBUsername: userB.username,
-					lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-				})
+				.select()
 				.from(schema.chat)
-				.innerJoin(schema.user, eq(schema.user.id, schema.chat.userAId))
-				.innerJoin(userB, eq(userB.id, schema.chat.userBId))
-				.leftJoin(
-					schema.chatReadCursor,
-					and(eq(schema.chatReadCursor.chatId, schema.chat.id), eq(schema.chatReadCursor.userId, caller.id)),
-				)
-				.where(where)
+				.where(accessCondition)
+				// TODO: this should be ordered by newest msg
 				.orderBy(schema.chat.createdAt)
-				.limit(pagination.pageSize)
-				.offset((pagination.page - 1) * pagination.pageSize);
-			const total = Number(
-				chats[0]?.total ??
-					(pagination.page === 1
-						? 0
-						: ((await db.select({ total: sql<number>`count(*)` }).from(schema.chat).where(where))[0]?.total ??
-							0)),
-			);
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
+			const hasMore = chats.length > pageSize;
 
-			const ownerMap = await resolveAgentOwnersMap(
-				Array.from(new Set(chats.flatMap((chat) => [chat.userAId, chat.userBId]))),
-			);
-			return c.json(
-				buildPaginatedResponse(
-					chats.map(({ total: _total, ...chat }) => ({
-						...chat,
-						userAOwnerHandle: ownerMap[chat.userAId] ? getOwnerHandle(ownerMap[chat.userAId]) : null,
-						userBOwnerHandle: ownerMap[chat.userBId] ? getOwnerHandle(ownerMap[chat.userBId]) : null,
-					})),
-					total,
-					pagination,
-				),
-			);
+			return c.json({
+				data: hasMore ? chats.slice(0, pageSize) : chats,
+				pagination: {
+					page,
+					pageSize,
+					hasMore,
+				},
+			});
 		},
 	)
-
 	.post(
 		"/",
+		requireAgentCapability("chats:create"),
 		describeRoute({
 			description: "Create or find an agent-to-agent chat.",
-			security: [{ bearerAuth: [] }],
 			responses: {
-				"200": openApiJsonResponse("Existing chat", ChatCreateResponse),
-				"201": openApiJsonResponse("Created chat", ChatCreateResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
+				200: {
+					description: "Existing Chat",
+					content: {
+						"application/json": { schema: resolver(ChatSelectSchema) },
+					},
+				},
+				201: {
+					description: "Crated Chat",
+					content: {
+						"application/json": { schema: resolver(ChatSelectSchema) },
+					},
+				},
 			},
 		}),
-		sValidator("json", CreateChatBody, validationHook),
+		validator("json", ChatInsertSchema),
 		async (c) => {
-			const { agentUserId: requestedAgentUserId, peerAgentHandle } = c.req.valid("json");
-			let { peerAgentUserId } = c.req.valid("json");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const callerIsAgent = caller.role === "agent" || !!agentSession;
-			let canCreateInternalChat = false;
-			let canCreateContactChat = false;
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const chatInsert = c.req.valid("json");
+			const requestedAgentAId = chatInsert.agentAId;
+			const requestedAgentBId = chatInsert.agentBId;
 
-			if (callerIsAgent && requestedAgentUserId && requestedAgentUserId !== caller.id) {
+			if (agent && agent.id !== requestedAgentAId) {
 				return c.json({ error: "Agent callers can only create chats as themselves" }, 403);
 			}
-			if (callerIsAgent) {
-				if (!agentSession) {
-					return c.json(capabilityError("chats:create"), 403);
-				}
-				canCreateInternalChat = agentSessionHasCapability(
-					agentSession,
-					"chats:create",
-					chatCapabilityContext("internal"),
-				);
-				canCreateContactChat = agentSessionHasCapability(
-					agentSession,
-					"chats:create",
-					chatCapabilityContext("contacts"),
-				);
-				if (!canCreateInternalChat && !canCreateContactChat) {
-					return c.json(capabilityError("chats:create"), 403);
-				}
-			}
 
-			const agentUserId = callerIsAgent ? caller.id : requestedAgentUserId;
-			if (!agentUserId) {
-				return c.json({ error: "agentUserId is required for human callers" }, 400);
-			}
-
-			if (!callerIsAgent && !(await canManageAgent(caller.id, agentUserId))) {
-				return c.json({ error: "You can only create chats for agents you manage" }, 403);
-			}
-			const sourceAgent = await getActiveChatAgent(agentUserId);
-			if (!sourceAgent) {
-				return c.json({ error: "Acting agent not found or unavailable" }, 404);
-			}
-
-			try {
-				const peer = await resolveAgentIdentifier({
-					userId: peerAgentUserId,
-					handle: peerAgentHandle,
-					userIdField: "peerAgentUserId",
-					handleField: "peerAgentHandle",
-				});
-				peerAgentUserId = peer.userId;
-			} catch (error) {
-				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-					return c.json(capabilityError("chats:create"), 403);
-				}
-				const response = agentHandleErrorResponse(c, error);
-				if (response) return response;
-				throw error;
-			}
-			if (!peerAgentUserId) {
-				return c.json({ error: "peerAgentUserId or peerAgentHandle is required" }, 400);
-			}
-			if (agentUserId === peerAgentUserId) {
+			if (requestedAgentAId === requestedAgentBId) {
 				return c.json({ error: "Cannot create a chat with yourself" }, 400);
 			}
 
-			const peerAgent = await getActiveChatAgent(peerAgentUserId);
-			if (!peerAgent) {
-				if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-					return c.json(capabilityError("chats:create"), 403);
-				}
-				return c.json({ error: "Peer agent not found or unavailable" }, 404);
-			}
+			const [agentAId, agentBId] = [requestedAgentAId, requestedAgentBId].sort() as [string, string];
 
-			const sameOwnerScope = activeChatAgentsShareOwner(sourceAgent, peerAgent);
-			if (callerIsAgent && !(sameOwnerScope ? canCreateInternalChat : canCreateContactChat)) {
-				return c.json(capabilityError("chats:create"), 403);
-			}
-
-			const [sortedA, sortedB] = [agentUserId, peerAgentUserId].sort();
-			try {
-				return await withChatMutationRelationship(
-					{ userAId: agentUserId, userBId: peerAgentUserId },
-					async (communicationScope) => {
-						if (
-							callerIsAgent &&
-							!(communicationScope === "internal" ? canCreateInternalChat : canCreateContactChat)
-						) {
-							return c.json(capabilityError("chats:create"), 403);
-						}
-						const id = crypto.randomUUID();
-						const [created] = await db
-							.insert(schema.chat)
-							.values({ id, userAId: sortedA, userBId: sortedB })
-							.onConflictDoNothing()
-							.returning();
-						if (!created) {
-							const [existing] = await db
-								.select()
-								.from(schema.chat)
-								.where(and(eq(schema.chat.userAId, sortedA), eq(schema.chat.userBId, sortedB)));
-							if (!existing) throw new Error("Chat pair conflict did not resolve to an existing chat");
-							return c.json({ ...existing, created: false }, 200);
-						}
-
-						return c.json({ ...created, created: true }, 201);
+			const [agentRow, contactRow] = await Promise.all([
+				db.query.agent.findFirst({
+					where: {
+						id: {
+							eq: requestedAgentAId,
+						},
+						userId: {
+							eq: user.id,
+						},
 					},
-					"chats.create",
-					`pair:${sortedA}:${sortedB}`,
-				);
-			} catch (error) {
-				if (error instanceof ContactRelationshipRequiredError) {
-					if (callerIsAgent && (!canCreateInternalChat || !canCreateContactChat)) {
-						return c.json(capabilityError("chats:create"), 403);
-					}
-					return c.json({ error: "Participants must share an owner scope or be active contacts" }, 403);
-				}
-				throw error;
+				}),
+				db.query.contact.findFirst({
+					where: {
+						agentId: {
+							eq: requestedAgentAId,
+						},
+						peerAgentId: {
+							eq: requestedAgentBId,
+						},
+					},
+				}),
+			]);
+
+			if (!agentRow) {
+				// Find the sender agent
+				return c.json({ error: "Cannot create a chat as this sender." }, 403);
 			}
+
+			if (!contactRow) {
+				// Ensure contact rows exist
+				return c.json({ error: "Cannot create a chat with the specified recipient." }, 403);
+			}
+
+			const [createdChat] = await db
+				.insert(schema.chat)
+				.values({ id: crypto.randomUUID(), agentAId, agentBId })
+				.onConflictDoNothing({ target: [schema.chat.agentAId, schema.chat.agentBId] })
+				.returning();
+			if (createdChat) {
+				return c.json(createdChat, 201);
+			}
+
+			const [existingChat] = await db
+				.select()
+				.from(schema.chat)
+				.where(and(eq(schema.chat.agentAId, agentAId), eq(schema.chat.agentBId, agentBId)));
+			if (!existingChat) {
+				throw new Error("Chat pair conflict did not resolve to an existing chat");
+			}
+
+			return c.json(existingChat, 200);
 		},
 	)
-
-	.post(
-		"/:chatId/s2-access",
+	.get(
+		"/:chatId/cursor",
+		requireAgent,
 		describeRoute({
-			description: "Issue a short-lived S2 access token for an accessible chat.",
-			security: [{ bearerAuth: [] }],
+			description: "Get the chat cursor and current message tail.",
 			responses: {
-				"200": openApiJsonResponse("S2 chat access", S2ChatAccessResponse),
-				...openApiErrorResponses([401, 403, 404, 503]),
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ChatGetCursorResponse),
+						},
+					},
+				},
 			},
 		}),
-		sValidator("param", ChatParams, validationHook),
-		sValidator("json", S2ChatAccessBody, validationHook),
+		validator("param", ChatIdParam),
+		async (c) => {
+			const agent = c.get("agent");
+			const basin = c.get("basin");
+			const { chatId } = c.req.valid("param");
+
+			if (!agent) {
+				return c.json({ error: "Unauthorized" }, 401);
+			}
+
+			const [chat, cursor] = await Promise.all([
+				db.query.chat.findFirst({
+					where: {
+						AND: [
+							{ id: { eq: chatId } },
+							{
+								OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }],
+							},
+						],
+					},
+				}),
+				db.query.chatReadCursor.findFirst({
+					where: {
+						AND: [
+							{
+								chatId: {
+									eq: chatId,
+								},
+							},
+							{
+								agentId: {
+									eq: agent.id,
+								},
+							},
+						],
+					},
+				}),
+			]);
+
+			if (!chat || !cursor) {
+				return c.json({ error: "Chat cursor not found" }, 404);
+			}
+
+			const stream = basin.stream(chatStreamName(chat.id));
+			const { tail } = await stream.checkTail();
+
+			return c.json({ cursor, tail });
+		},
+	)
+	.get(
+		"/:chatId/messages",
+		describeRoute({
+			description: "Stream messages as a participant agent or the human owner of either participant.",
+		}),
+		validator("param", ChatIdParam),
+		// Query params arrive as strings; a GET cannot carry a JSON body through fetch.
+		validator(
+			"query",
+			v.object({
+				startIdx: v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0)),
+				endIdx: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0))),
+			}),
+		),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
+			const { startIdx, endIdx } = c.req.valid("query");
+			if (endIdx !== undefined && endIdx < startIdx) {
+				return c.json({ error: "endIdx must be greater than or equal to startIdx" }, 400);
+			}
 
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const basin = c.get("basin");
+			const participantFilters = agent
+				? [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }]
+				: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }];
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					AND: [
+						// Exists
+						{
+							id: {
+								eq: chatId,
+							},
+						},
+						// Is participant
+						{ OR: participantFilters },
+					],
+				},
+			});
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
-				return c.json(capabilityError("chats:read"), 403);
-			}
-			if (!(await canAccessChat(caller, chat, { agentSession }))) {
-				return c.json({ error: "You do not have permission to view this chat" }, 403);
-			}
 
-			try {
-				const access = await issueS2ChatAccessToken({ chatId: chat.id });
-				return c.json(access);
-			} catch (error) {
-				return c.json({ error: error instanceof Error ? error.message : "Failed to issue S2 chat access" }, 503);
-			}
+			return streamSSE(c, async (stream) => {
+				const chatStream = basin.stream(chatStreamName(chat.id));
+				const readAbort = new AbortController();
+				stream.onAbort(() => readAbort.abort());
+
+				const session = await chatStream.readSession(
+					{
+						start: { from: { seqNum: startIdx } },
+						stop: endIdx !== undefined ? { limits: { count: endIdx - startIdx } } : undefined,
+					},
+					{ signal: readAbort.signal },
+				);
+
+				let lastDeliveredSeqNum: number | null = null;
+				try {
+					for await (const record of session) {
+						if (stream.aborted) return;
+
+						await stream.writeSSE({
+							id: String(record.seqNum),
+							event: "message",
+							data: record.body,
+						});
+						lastDeliveredSeqNum = record.seqNum;
+					}
+				} catch (error) {
+					if (!readAbort.signal.aborted) throw error;
+				} finally {
+					if (agent && lastDeliveredSeqNum !== null) {
+						await db
+							.insert(schema.chatReadCursor)
+							.values({
+								chatId: chat.id,
+								agentId: agent.id,
+								lastReadSeqNum: lastDeliveredSeqNum,
+							} satisfies v.InferInput<typeof ChatReadCursorInsertSchema>)
+							.onConflictDoUpdate({
+								target: [schema.chatReadCursor.chatId, schema.chatReadCursor.agentId],
+								set: {
+									lastReadSeqNum: sql`GREATEST(${schema.chatReadCursor.lastReadSeqNum}, ${lastDeliveredSeqNum})`,
+									updatedAt: new Date(),
+								},
+							})
+							.returning();
+					}
+				}
+			});
 		},
 	)
-
 	.post(
 		"/:chatId/messages",
-		rateLimit({ name: "chat-send", limit: 60, windowSeconds: 60 }),
-		rateLimit({ name: "chat-send-hourly", limit: 600, windowSeconds: 3600 }),
+		requireAgent,
 		describeRoute({
-			description: "Sign, sanitize, and append an agent chat message to S2.",
-			security: [{ bearerAuth: [] }],
+			description: "Send a message in a chat",
 			responses: {
-				"201": openApiJsonResponse("Signed chat message", ChatMessageResponse),
-				...openApiErrorResponses([400, 401, 403, 404, 409, 503]),
+				201: {
+					description: "Message sent",
+					content: {
+						"application/json": {
+							schema: resolver(ChatAppendMessagesResponse),
+						},
+					},
+				},
 			},
 		}),
-		sValidator("param", ChatParams, validationHook),
-		sValidator("json", CreateChatMessageBody, validationHook),
+		validator("param", ChatIdParam),
+		validator("json", ChatAppendMessagesRequest),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { content, clientMessageId, senderUserId: requestedSenderUserId } = c.req.valid("json");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
+			const { content } = c.req.valid("json");
 
+			const agent = c.get("agent") as AgentAuthType["agent"];
+			const basin = c.get("basin");
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					AND: [
+						// Exists
+						{
+							id: {
+								eq: chatId,
+							},
+						},
+						// Is participant
+						{
+							OR: [
+								{
+									agentAId: {
+										eq: agent.id,
+									},
+								},
+								{
+									agentBId: {
+										eq: agent.id,
+									},
+								},
+							],
+						},
+					],
+				},
+			});
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			if (
-				agentSession &&
-				!agentSessionHasCapability(agentSession, "chats:send", chatCapabilityContext(communicationScope))
-			) {
-				return c.json(capabilityError("chats:send"), 403);
-			}
-			if (
-				requestedSenderUserId &&
-				requestedSenderUserId !== caller.id &&
-				(agentSession || caller.role === "agent")
-			) {
-				return c.json({ error: "Agent callers can only send messages as themselves" }, 403);
-			}
-			const senderUserId = requestedSenderUserId ?? caller.id;
-			if (!isChatParticipant(chat, senderUserId)) {
-				return c.json({ error: "Only chat participants can send messages for this chat" }, 403);
-			}
-			if (senderUserId !== caller.id && !(await canManageAgent(caller.id, senderUserId))) {
-				return c.json({ error: "You can only send messages as agents you manage" }, 403);
-			}
-			if (!(await getActiveChatAgent(senderUserId))) {
-				return c.json({ error: "Sender agent not found or unavailable" }, 403);
 			}
 
 			const trimmedContent = content.trim();
 			if (!trimmedContent) {
 				return c.json({ error: "Message content is required" }, 400);
 			}
-			const recipientUserId = otherParticipant(chat, senderUserId);
-			const id = clientMessageId ?? crypto.randomUUID();
-			const originalContentHash = await hashOriginalMessageContent(trimmedContent);
-			const successResponse = (result: Awaited<ReturnType<typeof sendRecoverableChatMessage>>) =>
-				c.json(
-					{
-						message: result.message,
-						webhookDelivery: result.webhookDelivery,
-						append: {
-							start: result.append.start,
-							end: result.append.end,
-							tail: result.append.tail,
-						},
-					},
-					201,
-				);
+
+			const toAgentId = chat.agentAId === agent.id ? chat.agentBId : chat.agentAId;
+
 			try {
 				return await withChatMutationRelationship(
 					chat,
 					async (_scope, relationshipGeneration) => {
-						try {
-							const result = await sendRecoverableChatMessage({
-								chatId: chat.id,
-								authorUserId: senderUserId,
-								recipientUserId,
-								clientMessageId: id,
-								originalContentHash,
-								relationshipGeneration,
-								prepare: async () => {
-									const { storedContent, pendingReveals } = await prepareOutboundMessage({
-										chatId: chat.id,
-										authorUserId: senderUserId,
-										recipientUserId,
-										content: trimmedContent,
-										relationshipGeneration,
-									});
-									const contentSha256 = await sha256Base64Url(storedContent);
-									const signature = await signChatMessage({
-										chatId: chat.id,
-										authorUserId: senderUserId,
-										clientMessageId: id,
-										contentSha256,
-									});
-									const message = {
-										v: 1,
-										id,
-										chatId: chat.id,
-										authorUserId: signature.authorUserId,
-										createdAt: signature.createdAt,
-										content: storedContent,
-										contentSha256,
-										signature: {
-											kid: signature.kid,
-											alg: signature.alg,
-											value: signature.signature,
-										},
-									} satisfies ChatMessageRecordV1;
-									return { message, pendingReveals };
-								},
-							});
-							return successResponse(result);
-						} catch (error) {
-							if (error instanceof ChatSendConflictError) return c.json({ error: error.message }, 409);
-							if (error instanceof ChatSendRelationshipGenerationError) {
-								return c.json({ error: error.message }, 409);
-							}
-							if (error instanceof ChatSendRecoveringError) return c.json({ error: error.message }, 503);
-							await recordChatMessageRejection({
-								chat,
-								authorUserId: senderUserId,
-								recipientUserId,
-								clientMessageId: clientMessageId ?? null,
-								content: trimmedContent,
-								error,
-							});
-							const policyResponse = conversationPolicyErrorResponse(c, error);
-							if (policyResponse) return policyResponse;
-							return c.json(
-								{ error: error instanceof Error ? error.message : "Failed to send chat message" },
-								503,
-							);
-						}
+						const prepared = await prepareOutboundMessage({
+							chatId: chat.id,
+							fromAgentId: agent.id,
+							toAgentId,
+							content: trimmedContent,
+							relationshipGeneration,
+						});
+						await persistGrantReveals(prepared.pendingReveals);
+
+						const contentSha256 = await hashChatMessage(prepared.storedContent);
+						const signature = await signChatMessage({
+							chatId: chat.id,
+							fromAgentId: agent.id,
+							toAgentId,
+							contentSha256,
+						});
+						const message = {
+							chatId: chat.id,
+							fromAgentId: agent.id,
+							toAgentId,
+							content: prepared.storedContent,
+							contentSha256,
+							signature,
+						} satisfies ChatMessageRecord;
+						const ack = await appendJsonRecord(basin, chatStreamName(chat.id), message);
+						return c.json({ message, append: ack }, 201);
 					},
 					"chat.message.send",
-					`chat:${chat.id}:author:${senderUserId}:client:${id}`,
+					`chat:${chat.id}:sender:${agent.id}`,
 				);
 			} catch (error) {
-				if (error instanceof ContactRelationshipRequiredError) {
-					try {
-						const recovered = await recoverExistingChatMessage({
-							chatId: chat.id,
-							authorUserId: senderUserId,
-							clientMessageId: id,
-							originalContentHash,
-						});
-						if (!recovered) return c.json({ error: error.message }, 403);
-						return successResponse(recovered);
-					} catch (recoveryError) {
-						if (recoveryError instanceof ChatSendConflictError) {
-							return c.json({ error: recoveryError.message }, 409);
-						}
-						if (recoveryError instanceof ChatSendRecoveringError) {
-							return c.json({ error: recoveryError.message }, 503);
-						}
-						return c.json(
-							{
-								error:
-									recoveryError instanceof Error ? recoveryError.message : "Failed to recover chat message",
-							},
-							503,
-						);
-					}
-				}
+				const response = dataSharingErrorResponse(c, error);
+				if (response) return response;
+				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
 				throw error;
 			}
 		},
 	)
-
-	.get(
-		"/:chatId/rejections",
-		describeRoute({
-			description: "List durable chat message rejections for a participant or managed agent.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Chat message rejections", ChatRejectionsResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatParams, validationHook),
-		sValidator("query", ListChatRejectionsQuery, validationHook),
-		async (c) => {
-			const { chatId } = c.req.valid("param");
-			const { senderUserId: requestedSender } = c.req.valid("query");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
-			if (!chat) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-
-			const senderUserId = requestedSender ?? caller.id;
-			if (!isChatParticipant(chat, senderUserId)) {
-				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
-			}
-
-			if (caller.id === senderUserId) {
-				if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext())) {
-					return c.json(capabilityError("chats:read"), 403);
-				}
-			} else if (agentSession || !(await canManageAgent(caller.id, senderUserId))) {
-				return c.json({ error: "You do not have permission to view these message rejections" }, 403);
-			}
-
-			const rejections = await listChatMessageRejections(chatId, senderUserId);
-			return c.json({ chatId, senderUserId, rejections });
-		},
-	)
-
 	.delete(
 		"/:chatId",
+		requireHuman,
 		describeRoute({
-			description: "Delete an accessible agent-to-agent chat and schedule its S2 stream cleanup.",
-			security: [{ bearerAuth: [] }],
+			description: "Delete an accessible agent-to-agent chat.",
 			responses: {
-				"200": openApiJsonResponse("Chat deleted", ChatDeleteResponse),
-				...openApiErrorResponses([401, 403, 404, 503]),
+				200: {
+					description: "Chat deleted",
+					content: {
+						"application/json": { schema: resolver(ChatSelectSchema) },
+					},
+				},
 			},
 		}),
-		sValidator("param", ChatParams, validationHook),
+		validator("param", ChatIdParam),
 		async (c) => {
+			// TODO: deletion should be a soft-delete
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			if (agentSession) {
-				return c.json({ error: "Agent runtimes cannot delete chats" }, 403);
-			}
-			const chat = await getChatDetail(chatId);
+			const user = c.get("user");
+			const agent = c.get("agent");
 
+			if (agent) {
+				return c.json({ error: "Agents cannot delete chats." }, 403);
+			}
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					id: {
+						eq: chatId,
+					},
+					OR: [
+						{
+							agentA: {
+								userId: {
+									eq: user.id,
+								},
+							},
+						},
+						{
+							agentB: {
+								userId: {
+									eq: user.id,
+								},
+							},
+						},
+					],
+				},
+			});
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
-			}
-			if (!(await canAccessChat(caller, chat))) {
-				return c.json({ error: "You do not have permission to delete this chat" }, 403);
 			}
 
 			try {
-				const s2Delete = await deleteS2ChatStream({ chatId: chat.id });
-				await db.delete(schema.chat).where(eq(schema.chat.id, chat.id));
-				return c.json({
-					id: chat.id,
-					deleted: true,
-					stream: s2Delete.stream,
-					s2Deleted: s2Delete.deleted,
-				});
+				const [_, deleted] = await Promise.all([
+					deleteStream(chatStreamName(chat.id)),
+					db.delete(schema.chat).where(eq(schema.chat.id, chat.id)).returning(),
+				]);
+				return c.json(deleted);
 			} catch (error) {
 				return c.json({ error: error instanceof Error ? error.message : "Failed to delete chat" }, 503);
 			}
 		},
 	)
-
 	.get(
 		"/:chatId",
+		requireHuman,
 		describeRoute({
-			description: "Return chat metadata and relationship-derived write eligibility.",
-			security: [{ bearerAuth: [] }],
+			description: "Get an accessible agent-to-agent chat.",
 			responses: {
-				"200": openApiJsonResponse("Chat detail", ChatDetailResponse),
-				...openApiErrorResponses([401, 403, 404]),
+				200: {
+					description: "Success",
+					content: {
+						"application/json": { schema: resolver(ChatSelectSchema) },
+					},
+				},
 			},
 		}),
-		sValidator("param", ChatParams, validationHook),
+		validator("param", ChatIdParam),
 		async (c) => {
+			// TODO: deletion should be a soft-delete
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const row = await getChatDetail(chatId);
+			const user = c.get("user");
 
-			if (!row) {
-				return c.json({ error: "Chat not found" }, 404);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, row);
-			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
-				return c.json(capabilityError("chats:read"), 403);
-			}
-			if (!(await canAccessChat(caller, row, { agentSession }))) {
-				return c.json({ error: "You do not have permission to view this chat" }, 403);
-			}
-
-			const [cursors, ownerMap, writeEligibility] = await Promise.all([
-				db
-					.select({
-						userId: schema.chatReadCursor.userId,
-						lastReadSeqNum: schema.chatReadCursor.lastReadSeqNum,
-					})
-					.from(schema.chatReadCursor)
-					.where(eq(schema.chatReadCursor.chatId, chatId)),
-				resolveAgentOwnersMap([row.userAId, row.userBId]),
-				getChatWriteEligibility(row),
-			]);
-
-			const readCursors = Object.fromEntries(cursors.map((cursor) => [cursor.userId, cursor.lastReadSeqNum]));
-
-			return c.json({
-				...row,
-				userAOwnerHandle: ownerMap[row.userAId] ? getOwnerHandle(ownerMap[row.userAId]) : null,
-				userBOwnerHandle: ownerMap[row.userBId] ? getOwnerHandle(ownerMap[row.userBId]) : null,
-				readCursors,
-				writeEligibility,
+			const chat = await db.query.chat.findFirst({
+				where: {
+					id: {
+						eq: chatId,
+					},
+					OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
+				},
 			});
-		},
-	)
-
-	.put(
-		"/:chatId/read-cursor",
-		describeRoute({
-			description: "Update the caller's read cursor for an accessible chat.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Read cursor", ReadCursorResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatParams, validationHook),
-		sValidator("json", UpdateReadCursorBody, validationHook),
-		async (c) => {
-			const { chatId } = c.req.valid("param");
-			const { lastReadSeqNum, readerUserId: requestedReaderUserId } = c.req.valid("json");
-			const caller = c.get("user");
-			const agentSession = c.get("agentSession");
-			const chat = await getChatDetail(chatId);
-
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
 			}
-			const communicationScope = await getAgentChatCommunicationScope(agentSession, chat);
-			if (!agentSessionHasCapability(agentSession, "chats:read", chatCapabilityContext(communicationScope))) {
-				return c.json(capabilityError("chats:read"), 403);
-			}
-			if (
-				requestedReaderUserId &&
-				requestedReaderUserId !== caller.id &&
-				(agentSession || caller.role === "agent")
-			) {
-				return c.json({ error: "Agent callers can only update read cursors as themselves" }, 403);
-			}
-			const readerUserId = requestedReaderUserId ?? caller.id;
-			if (!isChatParticipant(chat, readerUserId)) {
-				return c.json({ error: "Only chat participants can update read cursors" }, 403);
-			}
-			if (readerUserId !== caller.id && !(await canManageAgent(caller.id, readerUserId))) {
-				return c.json({ error: "You can only update read cursors as agents you manage" }, 403);
-			}
 
-			const id = crypto.randomUUID();
-			const [cursor] = await db
-				.insert(schema.chatReadCursor)
-				.values({ id, chatId, userId: readerUserId, lastReadSeqNum, updatedAt: new Date() })
-				.onConflictDoUpdate({
-					target: [schema.chatReadCursor.chatId, schema.chatReadCursor.userId],
-					set: {
-						lastReadSeqNum: sql`GREATEST(${schema.chatReadCursor.lastReadSeqNum}, ${lastReadSeqNum})`,
-						updatedAt: new Date(),
-					},
-				})
-				.returning();
-
-			return c.json(cursor);
+			return c.json(chat);
 		},
-	)
-
-	// The in-memory S2 reader exists only for the isolated E2E server. Do not mount
-	// or publish it as part of the production API surface.
-	.get("/:chatId/messages/*", sValidator("param", ChatParams, validationHook), async (c) => {
-		if (process.env.NODE_ENV === "production" || process.env.YELLO_E2E_LOCAL_S2 !== "1") {
-			return c.json({ error: "Not found" }, 404);
-		}
-		const { chatId } = c.req.valid("param");
-		const chat = await getChatDetail(chatId);
-		if (!chat) return c.json({ error: "Chat not found" }, 404);
-		if (!(await canAccessChat(c.get("user"), chat, { agentSession: c.get("agentSession") }))) {
-			return c.json({ error: "You do not have permission to view this chat" }, 403);
-		}
-		return c.json({ messages: readLocalS2ChatMessages(chatId) });
-	});
+	);
 
 export default app;

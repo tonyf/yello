@@ -14,23 +14,17 @@ afterEach(async () => {
 
 const chat: Chat = {
 	id: "chat-1",
-	userAId: "agent-1",
-	userBId: "agent-2",
+	agentAId: "agent-1",
+	agentBId: "agent-2",
 	createdAt: "2026-01-01T00:00:00.000Z",
-	userAName: "Scout",
-	userAImage: null,
-	userAUsername: "scout",
-	userBName: "Planner",
-	userBImage: null,
-	userBUsername: "planner",
 };
 
 describe("MessagesPane write eligibility", () => {
 	test("keeps an inactive chat readable while hiding the composer", async () => {
 		const api = {
-			async getS2ChatAccess() {
-				await Bun.sleep(0);
-				throw new Error("history unavailable in test");
+			async *readChatMessages() {
+				await Bun.sleep(100);
+				yield* [];
 			},
 			async getChatPiiReveals() {
 				await Bun.sleep(0);
@@ -42,7 +36,7 @@ describe("MessagesPane write eligibility", () => {
 				<MessagesPane
 					chat={chat}
 					focused
-					myUserId="agent-1"
+					myAgentId="agent-1"
 					publishAgentPresence={false}
 					canSend={false}
 					readOnlyMessage="Read-only · contact inactive"

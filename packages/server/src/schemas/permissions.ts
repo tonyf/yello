@@ -38,11 +38,11 @@ export const ChatGrantParams = v.object({
 });
 
 export const ListChatPermissionsQuery = v.object({
-	senderUserId: v.optional(v.string()),
+	senderAgentId: v.optional(v.string()),
 });
 
 export const SetChatPolicyBody = v.object({
-	senderUserId: v.optional(v.string()),
+	senderAgentId: v.optional(v.string()),
 	pii: v.optional(PiiModes),
 	topics: v.optional(v.array(v.pipe(v.string(), v.maxLength(500)))),
 });
@@ -64,8 +64,8 @@ export const PermissionRequestTransitionBody = v.object({
 
 export const ChatPermissionsResponse = v.looseObject({
 	chatId: v.string(),
-	senderUserId: v.string(),
-	recipientUserId: v.string(),
+	senderAgentId: v.string(),
+	recipientAgentId: v.string(),
 	modes: v.record(v.string(), v.unknown()),
 	policy: v.record(v.string(), v.unknown()),
 	grants: v.array(v.unknown()),
@@ -79,7 +79,7 @@ export const ChatPermissionRevealsResponse = v.object({
 
 export const ChatPolicyResponse = v.looseObject({
 	chatId: v.string(),
-	senderUserId: v.string(),
+	senderAgentId: v.string(),
 	policy: v.record(v.string(), v.unknown()),
 	modes: v.record(v.string(), v.unknown()),
 });

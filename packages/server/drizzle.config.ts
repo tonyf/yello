@@ -9,8 +9,8 @@ if (!databaseUrl) {
 }
 
 export default defineConfig({
-	out: "./drizzle",
-	schema: ["./src/db/auth-schema.ts", "./src/db/schema.ts", "./src/db/relations.ts"],
+	out: process.env.DRIZZLE_OUT ?? "./drizzle",
+	schema: "./src/db/schema/index.ts",
 	dialect: "postgresql",
 	dbCredentials: {
 		// Same Portless hostname -> local port resolution the server uses (src/db/index.ts).

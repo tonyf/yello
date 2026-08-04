@@ -4,10 +4,10 @@ import { guardTuiMessage, invalidateChatPiiModes } from "./privacy-filter";
 
 describe("TUI outbound privacy guard", () => {
 	test("requests policy modes for the selected managed sender", async () => {
-		let requestedSenderUserId: string | undefined;
+		let requestedSenderAgentId: string | undefined;
 		const api: ChatPermissionsSource = {
 			getChatPermissions: async (_chatId, options) => {
-				requestedSenderUserId = options?.senderUserId;
+				requestedSenderAgentId = options?.senderAgentId;
 				return { modes: { email: "redact" } };
 			},
 		};
@@ -16,7 +16,7 @@ describe("TUI outbound privacy guard", () => {
 
 		const guarded = await guardTuiMessage(api, chatId, "managed-agent-1", "Reach me at agent@example.com");
 
-		expect(requestedSenderUserId).toBe("managed-agent-1");
+		expect(requestedSenderAgentId).toBe("managed-agent-1");
 		expect(guarded.text).toBe("Reach me at [redacted email]");
 		expect(guarded.filterActive).toBe(true);
 	});

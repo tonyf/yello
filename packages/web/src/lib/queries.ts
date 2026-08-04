@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CreateContactRequest, PaginatedResponse, YelloAgentCapability } from "@yellobook/core/contracts";
+import type { CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
+import type { ChatStreamEvent } from "@yellobook/core/s2-chat";
+import { useEffect, useState } from "react";
 import type {
 	Agent,
 	AgentCapabilitiesResponse,
@@ -7,14 +9,11 @@ import type {
 	AgentRuntime,
 	BillingSummary,
 	Chat,
-	ChatDetail,
 	ChatPermissions,
 	ChatPiiRevealsResponse,
-	ChatRejectionsResponse,
 	ContactPolicy,
 	ContactRequest,
 	CreatedWebhookEndpoint,
-	EnrollmentKey,
 	OrganizationTeam,
 	PendingAgentRuntime,
 	PiiCategory,
@@ -27,7 +26,6 @@ import type {
 } from "@/components/agents/types";
 import { api, browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
-import type { S2ChatAccess, SendChatMessageResult } from "@/lib/s2-chat";
 
 type SignupInvitesClient = {
 	$get: () => Promise<Response>;
@@ -81,7 +79,7 @@ export type OwnerProfile = {
 				memberSince: string;
 		  };
 	agents: Array<{
-		userId: string;
+		agentId: string;
 		name: string;
 		description: string | null;
 		username: string | null;
@@ -196,20 +194,20 @@ function normalizeAgent(agent: Agent): Agent {
 export const queryKeys = {
 	agents: {
 		list: () => ["agents", "list"] as const,
-		detail: (userId: string, viewerId?: string) =>
+		detail: (agentId: string, viewerId?: string) =>
 			viewerId
-				? (["agents", "detail", userId, "viewer", viewerId] as const)
-				: (["agents", "detail", userId] as const),
-		capabilities: (userId: string, viewerId?: string) =>
+				? (["agents", "detail", agentId, "viewer", viewerId] as const)
+				: (["agents", "detail", agentId] as const),
+		capabilities: (agentId: string, viewerId?: string) =>
 			viewerId
-				? (["agents", "capabilities", userId, "viewer", viewerId] as const)
-				: (["agents", "capabilities", userId] as const),
-		runtimes: (userId: string, viewerId?: string) =>
+				? (["agents", "capabilities", agentId, "viewer", viewerId] as const)
+				: (["agents", "capabilities", agentId] as const),
+		runtimes: (agentId: string, viewerId?: string) =>
 			viewerId
-				? (["agents", "runtimes", userId, "viewer", viewerId] as const)
-				: (["agents", "runtimes", userId] as const),
+				? (["agents", "runtimes", agentId, "viewer", viewerId] as const)
+				: (["agents", "runtimes", agentId] as const),
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
-		visibilityGrants: (userId: string) => ["agents", "visibilityGrants", userId] as const,
+		visibilityGrants: (agentId: string) => ["agents", "visibilityGrants", agentId] as const,
 	},
 	scopes: {
 		me: (viewerId?: string) =>
@@ -225,29 +223,21 @@ export const queryKeys = {
 		detail: (handle: string) => ["profiles", "detail", handle] as const,
 		agent: (handle: string, username: string) => ["profiles", "agent", handle, username] as const,
 	},
-	enrollmentKeys: {
-		list: (orgId: string) => ["enrollmentKeys", "list", orgId] as const,
-	},
 	chats: {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string, viewerId?: string) =>
 			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
 		s2Access: (chatId: string, viewerId?: string) =>
 			["chats", "s2Access", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
-		permissions: (chatId: string, senderUserId: string) => ["chats", "permissions", chatId, senderUserId] as const,
+		permissions: (chatId: string, senderAgentId: string) => ["chats", "permissions", chatId, senderAgentId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
-		rejections: (chatId: string, senderUserId: string) => ["chats", "rejections", chatId, senderUserId] as const,
 	},
 	contactRequests: {
-		list: (direction: string, agentUserId?: string, viewerId?: string) =>
-			[
-				"contactRequests",
-				"list",
-				{ agentUserId: agentUserId ?? null, direction, viewerId: viewerId ?? null },
-			] as const,
+		list: (direction: string, agentId?: string, viewerId?: string) =>
+			["contactRequests", "list", { agentId: agentId ?? null, direction, viewerId: viewerId ?? null }] as const,
 	},
 	webhookEndpoints: {
-		list: (agentUserId: string) => ["webhookEndpoints", "list", agentUserId] as const,
+		list: (agentId: string) => ["webhookEndpoints", "list", agentId] as const,
 		deliveryAttempts: (endpointId: string) => ["webhookEndpoints", "deliveryAttempts", endpointId] as const,
 	},
 	signupInvites: {
@@ -335,46 +325,30 @@ export function useBillingSummary(scope = "personal") {
 	});
 }
 
-export function useAgentDetail(userId: string | undefined, viewerId: string | undefined) {
+export function useAgentDetail(agentId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentDetail>({
-		queryKey: queryKeys.agents.detail(userId ?? "", viewerId),
+		queryKey: queryKeys.agents.detail(agentId ?? "", viewerId),
 		queryFn: async () => {
-			const res = await api.users[":id"].detail.$get({ param: { id: userId ?? "" } });
+			const res = await api.agents[":id"].detail.$get({ param: { id: agentId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent");
 			}
 			return (await res.json()) as AgentDetail;
 		},
-		enabled: !!userId && !!viewerId,
+		enabled: !!agentId && !!viewerId,
 	});
 }
 
-export function useEnrollmentKeys(orgId: string | undefined) {
-	return useQuery<EnrollmentKey[]>({
-		queryKey: queryKeys.enrollmentKeys.list(orgId ?? ""),
-		queryFn: async () => {
-			const { data } = await authClient.apiKey.list({
-				query: {
-					configId: "agent-enrollment",
-					organizationId: orgId as string,
-				},
-			});
-			return (data?.apiKeys as unknown as EnrollmentKey[]) ?? [];
-		},
-		enabled: !!orgId,
-	});
-}
-
-export function useAgentCapabilities(userId: string | undefined, viewerId: string | undefined) {
+export function useAgentCapabilities(agentId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentCapabilitiesResponse>({
-		queryKey: queryKeys.agents.capabilities(userId ?? "", viewerId),
+		queryKey: queryKeys.agents.capabilities(agentId ?? "", viewerId),
 		queryFn: async () => {
-			const res = await api.users[":id"].capabilities.$get({ param: { id: userId ?? "" } });
+			const res = await api.agents[":id"].capabilities.$get({ param: { id: agentId ?? "" } });
 			if (!res.ok) throw new Error("Failed to load agent capabilities");
 			return (await res.json()) as AgentCapabilitiesResponse;
 		},
-		enabled: !!userId && !!viewerId,
+		enabled: !!agentId && !!viewerId,
 	});
 }
 
@@ -383,12 +357,12 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 		queryKey: queryKeys.agents.pendingRuntime(authAgentId ?? ""),
 		queryFn: async () => {
 			if (!authAgentId) throw new Error("authAgentId is required");
-			const res = await api["agent-runtimes"].$get({ query: { status: "pending", agentUserId: authAgentId } });
+			const res = await api["agent-runtimes"].$get({ query: { status: "pending", authAgentId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load runtime request");
 			}
-			const payload = (await res.json()) as { data?: PendingAgentRuntime[] };
+			const payload = (await res.json()) as unknown as { data?: PendingAgentRuntime[] };
 			const runtime = payload.data?.[0];
 			// An empty list for a specific authAgentId means the approval link is stale or
 			// expired — surface it as an error instead of rendering an empty approval page.
@@ -399,12 +373,12 @@ export function usePendingAgentRuntime(authAgentId: string | undefined) {
 	});
 }
 
-export function useAgentRuntimes(userId: string | undefined, viewerId: string | undefined) {
+export function useAgentRuntimes(agentId: string | undefined, viewerId: string | undefined) {
 	return useQuery<AgentRuntime[]>({
-		queryKey: queryKeys.agents.runtimes(userId ?? "", viewerId),
+		queryKey: queryKeys.agents.runtimes(agentId ?? "", viewerId),
 		queryFn: async () => {
-			if (!userId) throw new Error("agentUserId is required");
-			const res = await api["agent-runtimes"].$get({ query: { agentUserId: userId } });
+			if (!agentId) throw new Error("agentId is required");
+			const res = await api["agent-runtimes"].$get({ query: { agentId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load agent runtimes");
@@ -412,7 +386,7 @@ export function useAgentRuntimes(userId: string | undefined, viewerId: string | 
 			const payload = (await res.json()) as { data?: AgentRuntime[] };
 			return payload.data ?? [];
 		},
-		enabled: !!userId && !!viewerId,
+		enabled: !!agentId && !!viewerId,
 	});
 }
 
@@ -429,12 +403,7 @@ export class RuntimeApprovalError extends Error {
 export function useApproveAgentRuntime() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: {
-			authAgentId: string;
-			userCode: string;
-			yelloAgentUserId: string;
-			capabilities: string[];
-		}) => {
+		mutationFn: async (body: { authAgentId: string; userCode: string; agentId: string; capabilities: string[] }) => {
 			const res = await api["agent-runtimes"].approve.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -455,12 +424,7 @@ export function useApproveAgentRuntime() {
 
 export function useDenyAgentRuntime() {
 	return useMutation({
-		mutationFn: async (body: {
-			authAgentId: string;
-			userCode: string;
-			yelloAgentUserId?: string;
-			reason?: string;
-		}) => {
+		mutationFn: async (body: { authAgentId: string; userCode: string; agentId?: string; reason?: string }) => {
 			const res = await api["agent-runtimes"].deny.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -475,7 +439,7 @@ export function useDenyAgentRuntime() {
 	});
 }
 
-export function useRevokeAgentRuntime(agentUserId: string) {
+export function useRevokeAgentRuntime(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (runtimeLinkId: string) => {
@@ -487,8 +451,8 @@ export function useRevokeAgentRuntime(agentUserId: string) {
 			return res.json();
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.runtimes(agentUserId) });
-			qc.invalidateQueries({ queryKey: queryKeys.agents.capabilities(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.runtimes(agentId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.capabilities(agentId) });
 		},
 	});
 }
@@ -497,7 +461,7 @@ export function useGeneratedUsername(enabled: boolean) {
 	return useQuery<string>({
 		queryKey: queryKeys.username.generate(),
 		queryFn: async () => {
-			const res = await api.users["generate-username"].$get();
+			const res = await api.agents["generate-username"].$get();
 			const data = await res.json();
 			return (data as { username: string }).username;
 		},
@@ -560,7 +524,7 @@ export function useCreateAgent() {
 			isPublic?: boolean;
 			owner: CreateAgentOwner;
 		}) => {
-			const res = await api.users.$post({ json: body });
+			const res = await api.agents.$post({ json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new ApiRequestError((err as { error?: string }).error ?? "Failed to create agent", res.status);
@@ -582,10 +546,10 @@ export function useUpdateAgent() {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async ({
-			userId,
+			agentId,
 			patch,
 		}: {
-			userId: string;
+			agentId: string;
 			patch: {
 				name?: string;
 				username?: string;
@@ -595,7 +559,7 @@ export function useUpdateAgent() {
 				teamId?: string | null;
 			};
 		}) => {
-			const patchRes = await api.users[":id"].$patch({ param: { id: userId }, json: patch });
+			const patchRes = await api.agents[":id"].$patch({ param: { id: agentId }, json: patch });
 			if (!patchRes.ok) {
 				const err = await patchRes.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to update");
@@ -604,7 +568,7 @@ export function useUpdateAgent() {
 		onSuccess: (_data, variables) => {
 			invalidateOwnedAgentInventories(qc);
 			qc.invalidateQueries({
-				queryKey: queryKeys.agents.detail(variables.userId),
+				queryKey: queryKeys.agents.detail(variables.agentId),
 			});
 		},
 	});
@@ -613,58 +577,16 @@ export function useUpdateAgent() {
 export function useRemoveAgent() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (userId: string) => {
-			const res = await api.users[":id"].$delete({ param: { id: userId } });
+		mutationFn: async (agentId: string) => {
+			const res = await api.agents[":id"].$delete({ param: { id: agentId } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to remove agent");
 			}
-			return userId;
+			return agentId;
 		},
 		onSuccess: () => {
 			invalidateOwnedAgentInventories(qc);
-		},
-	});
-}
-
-export function useCreateEnrollmentKey(orgId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (name?: string) => {
-			const { data, error } = await authClient.apiKey.create({
-				configId: "agent-enrollment",
-				organizationId: orgId,
-				name: name || undefined,
-			});
-			if (error) {
-				throw new Error((error as { message?: string }).message ?? "Failed to create key");
-			}
-			return data?.key ?? null;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({
-				queryKey: queryKeys.enrollmentKeys.list(orgId),
-			});
-		},
-	});
-}
-
-export function useRevokeEnrollmentKey(orgId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (keyId: string) => {
-			const { error } = await authClient.apiKey.delete({
-				configId: "agent-enrollment",
-				keyId,
-			});
-			if (error) {
-				throw new Error((error as { message?: string }).message ?? "Failed to revoke key");
-			}
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({
-				queryKey: queryKeys.enrollmentKeys.list(orgId),
-			});
 		},
 	});
 }
@@ -674,33 +596,27 @@ export function useRevokeEnrollmentKey(orgId: string) {
 // ---------------------------------------------------------------------------
 
 export function useChats(
-	targetUserId?: string,
+	targetAgentId?: string,
 	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
 ) {
 	return useQuery<Chat[]>({
 		queryKey: [
 			...queryKeys.chats.list(),
-			...(targetUserId ? [targetUserId] : []),
+			...(targetAgentId ? [targetAgentId] : []),
 			...(viewerId ? ["viewer", viewerId] : []),
 		],
-		queryFn: async () => {
-			return fetchAllPages<Chat>(
-				(page) => api.chats.$get({ query: { targetUserId, pageSize: "100", page: String(page) } }),
-				"Failed to load chats",
-				"Invalid chats response",
-			);
-		},
+		queryFn: () => browserApi.listChats(),
 		enabled,
 	});
 }
 
 export function useChatDetail(chatId: string | undefined, viewerId: string | null) {
-	return useQuery<ChatDetail>({
+	return useQuery<Chat>({
 		queryKey: queryKeys.chats.detail(chatId ?? "", viewerId ?? "signed-out"),
 		queryFn: async () => {
 			const res = await api.chats[":chatId"].$get({ param: { chatId: chatId ?? "" } });
 			if (!res.ok) throw new Error("Failed to load chat");
-			return res.json();
+			return res.json() as Promise<Chat>;
 		},
 		enabled: !!chatId && !!viewerId,
 	});
@@ -715,149 +631,68 @@ export function useDeleteChat() {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to delete chat");
 			}
-			return res.json() as Promise<{ id: string; deleted: boolean }>;
+			return res.json() as unknown as Promise<Chat>;
 		},
 		onSuccess: (_data, chatId) => {
 			qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
-			qc.removeQueries({ queryKey: ["chats", "s2Access", chatId] });
 		},
 	});
 }
 
-export function useChatS2Access(chatId: string | undefined, viewerId: string | null) {
-	return useQuery<S2ChatAccess>({
-		queryKey: queryKeys.chats.s2Access(chatId ?? "", viewerId ?? "signed-out"),
-		queryFn: async () => {
-			const res = await api.chats[":chatId"]["s2-access"].$post({
-				param: { chatId: chatId ?? "" },
-				json: { mode: "read" },
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load S2 chat access");
+export function useChatMessages(chatId: string | undefined, enabled = true) {
+	const [events, setEvents] = useState<ChatStreamEvent[]>([]);
+	const [error, setError] = useState<Error | null>(null);
+	const [isLoading, setIsLoading] = useState(false);
+
+	useEffect(() => {
+		setEvents([]);
+		setError(null);
+		if (!chatId || !enabled) return;
+		const abortController = new AbortController();
+		let nextSeqNum = 0;
+		setIsLoading(true);
+
+		void (async () => {
+			while (!abortController.signal.aborted) {
+				try {
+					for await (const event of browserApi.readChatMessages(chatId, {
+						startIdx: nextSeqNum,
+						signal: abortController.signal,
+					})) {
+						nextSeqNum = Math.max(nextSeqNum, event.seqNum + 1);
+						setEvents((current) =>
+							current.some((candidate) => candidate.seqNum === event.seqNum) ? current : [...current, event],
+						);
+						setIsLoading(false);
+					}
+					if (!abortController.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 500));
+				} catch (cause) {
+					if (abortController.signal.aborted) return;
+					setError(cause instanceof Error ? cause : new Error("Failed to read chat messages"));
+					setIsLoading(false);
+					return;
+				}
 			}
-			return res.json();
-		},
-		enabled: !!chatId && !!viewerId,
-		staleTime: 60_000,
-		gcTime: 0,
-	});
-}
+		})();
 
-export function useUpdateChatReadCursor(chatId: string | undefined) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (body: { lastReadSeqNum: number; readerUserId?: string }) => {
-			const res = await api.chats[":chatId"]["read-cursor"].$put({ param: { chatId: chatId ?? "" }, json: body });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to update read cursor");
-			}
-			return res.json() as Promise<{ chatId: string; userId: string; lastReadSeqNum: number }>;
-		},
-		retry: 2,
-		onSuccess: () => {
-			if (chatId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.detail(chatId) });
-			}
-		},
-	});
-}
+		return () => abortController.abort();
+	}, [chatId, enabled]);
 
-/** A permission request preview inlined in a `permission_required` send rejection (403) body. */
-export type ChatSendRejectedRequest = {
-	id: string;
-	kind: string;
-	category: PiiCategory;
-	preview: string;
-	status: string;
-};
-
-/** Parsed body of a rejected `POST /chats/:chatId/messages` response. `error` is always present. */
-export type ChatSendErrorBody = {
-	error: string;
-	requests?: ChatSendRejectedRequest[];
-	categories?: PiiCategory[];
-	retryable?: boolean;
-};
-
-/**
- * Thrown by `useSendChatMessage` when the server refuses a send. Carries the HTTP `status` and parsed
- * `body` so callers can distinguish a structured permission/policy rejection (which becomes an inline
- * "blocked" thread item) from a transient failure (toast only). `.message` mirrors the server's `error`
- * string for backward-compatible toast usage.
- */
-export class ChatSendError extends Error {
-	readonly status: number;
-	readonly body: ChatSendErrorBody;
-	constructor(status: number, body: ChatSendErrorBody) {
-		super(body.error || "Failed to send message");
-		this.name = "ChatSendError";
-		this.status = status;
-		this.body = body;
-	}
-}
-
-export function useSendChatMessage(chatId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (body: { content: string; clientMessageId?: string; senderUserId?: string }) => {
-			const res = await api.chats[":chatId"].messages.$post({ param: { chatId }, json: body });
-			if (!res.ok) {
-				const parsed = (await res.json().catch(() => ({}))) as Partial<ChatSendErrorBody>;
-				throw new ChatSendError(res.status, {
-					error: parsed.error ?? "Failed to send message",
-					requests: parsed.requests,
-					categories: parsed.categories,
-					retryable: parsed.retryable,
-				});
-			}
-			return res.json() as Promise<SendChatMessageResult>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
-		},
-	});
-}
-
-/**
- * Durable blocked-send records for one sender in a chat (YELLO). Content is already PII-redacted
- * server-side. Gate `enabled` exactly like `useChatPermissions` (only fetch a side the caller may view).
- * `senderUserId` is optional server-side (defaults to the caller); when omitted the query still runs.
- */
-export function useChatRejections(chatId: string | undefined, senderUserId: string | undefined, enabled = true) {
-	return useQuery<ChatRejectionsResponse>({
-		queryKey: queryKeys.chats.rejections(chatId ?? "", senderUserId ?? ""),
-		queryFn: async () => {
-			const res = await api.chats[":chatId"].rejections.$get({
-				param: { chatId: chatId ?? "" },
-				query: senderUserId ? { senderUserId } : {},
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load blocked messages");
-			}
-			// TODO(YELLO-130): reconcile with InferResponseType; the legacy rejection contract uses a narrower reason union.
-			return (await res.json()) as unknown as ChatRejectionsResponse;
-		},
-		enabled: !!chatId && enabled,
-		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
-		refetchInterval: 60_000,
-	});
+	return { events, error, isLoading };
 }
 
 // ---------------------------------------------------------------------------
 // Chat Permission Hooks (explicit PII sharing, YELLO-58)
 // ---------------------------------------------------------------------------
 
-export function useChatPermissions(chatId: string | undefined, senderUserId: string | undefined, enabled = true) {
+export function useChatPermissions(chatId: string | undefined, senderAgentId: string | undefined, enabled = true) {
 	return useQuery<ChatPermissions>({
-		queryKey: queryKeys.chats.permissions(chatId ?? "", senderUserId ?? ""),
+		queryKey: queryKeys.chats.permissions(chatId ?? "", senderAgentId ?? ""),
 		queryFn: async () => {
 			const res = await api.chats[":chatId"].permissions.$get({
 				param: { chatId: chatId ?? "" },
-				query: { senderUserId: senderUserId ?? "" },
+				query: { senderAgentId: senderAgentId ?? "" },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -866,7 +701,7 @@ export function useChatPermissions(chatId: string | undefined, senderUserId: str
 			// TODO(YELLO-130): reconcile with InferResponseType; the legacy permission contract narrows category fields.
 			return (await res.json()) as unknown as ChatPermissions;
 		},
-		enabled: !!chatId && !!senderUserId && enabled,
+		enabled: !!chatId && !!senderAgentId && enabled,
 		// Chat stream control events are the primary invalidation signal; this poll is only a missed-event safety net.
 		refetchInterval: 60_000,
 	});
@@ -893,7 +728,7 @@ export function useChatPiiReveals(chatId: string | undefined) {
 export function useSetChatPolicy(chatId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { senderUserId: string; pii: Record<PiiCategory, PiiMode>; topics?: string[] }) => {
+		mutationFn: async (body: { senderAgentId: string; pii: Record<PiiCategory, PiiMode>; topics?: string[] }) => {
 			const res = await api.chats[":chatId"].policy.$put({ param: { chatId: chatId ?? "" }, json: body });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -903,13 +738,13 @@ export function useSetChatPolicy(chatId: string | undefined) {
 		},
 		onSuccess: (_data, variables) => {
 			if (chatId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, variables.senderUserId) });
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, variables.senderAgentId) });
 			}
 		},
 	});
 }
 
-export function useApprovePermissionRequest(chatId: string | undefined, senderUserId: string | undefined) {
+export function useApprovePermissionRequest(chatId: string | undefined, senderAgentId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
@@ -924,14 +759,14 @@ export function useApprovePermissionRequest(chatId: string | undefined, senderUs
 			return res.json() as Promise<{ approved: boolean; grantId: string }>;
 		},
 		onSuccess: () => {
-			if (chatId && senderUserId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			if (chatId && senderAgentId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderAgentId) });
 			}
 		},
 	});
 }
 
-export function useDenyPermissionRequest(chatId: string | undefined, senderUserId: string | undefined) {
+export function useDenyPermissionRequest(chatId: string | undefined, senderAgentId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (requestId: string) => {
@@ -946,8 +781,8 @@ export function useDenyPermissionRequest(chatId: string | undefined, senderUserI
 			return res.json() as Promise<{ denied: boolean }>;
 		},
 		onSuccess: () => {
-			if (chatId && senderUserId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			if (chatId && senderAgentId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderAgentId) });
 			}
 			if (chatId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
@@ -956,7 +791,7 @@ export function useDenyPermissionRequest(chatId: string | undefined, senderUserI
 	});
 }
 
-export function useRevokeChatGrant(chatId: string | undefined, senderUserId: string | undefined) {
+export function useRevokeChatGrant(chatId: string | undefined, senderAgentId: string | undefined) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (grantId: string) => {
@@ -970,8 +805,8 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 			return res.json() as Promise<{ id: string; revoked: boolean }>;
 		},
 		onSuccess: () => {
-			if (chatId && senderUserId) {
-				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderUserId) });
+			if (chatId && senderAgentId) {
+				qc.invalidateQueries({ queryKey: queryKeys.chats.permissions(chatId, senderAgentId) });
 			}
 			if (chatId) {
 				qc.invalidateQueries({ queryKey: queryKeys.chats.piiReveals(chatId) });
@@ -986,15 +821,15 @@ export function useRevokeChatGrant(chatId: string | undefined, senderUserId: str
 
 export function useContactRequests(
 	direction: "incoming" | "outgoing" = "incoming",
-	agentUserId?: string,
+	agentId?: string,
 	viewerId?: string,
 ) {
 	return useQuery<ContactRequest[]>({
-		queryKey: queryKeys.contactRequests.list(direction, agentUserId, viewerId),
+		queryKey: queryKeys.contactRequests.list(direction, agentId, viewerId),
 		queryFn: async () => {
 			const requests: ContactRequest[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await browserApi.listContactRequestPage({ direction, agentUserId, page, pageSize: 100 });
+				const response = await browserApi.listContactRequestPage({ direction, agentId, page, pageSize: 100 });
 				requests.push(...response.data);
 				if (page >= response.pagination.totalPages) return requests;
 			}
@@ -1065,26 +900,26 @@ export function useRejectContactRequest() {
 // Webhook Endpoint Hooks
 // ---------------------------------------------------------------------------
 
-export function useWebhookEndpoints(agentUserId: string | undefined) {
+export function useWebhookEndpoints(agentId: string | undefined) {
 	return useQuery<WebhookEndpoint[]>({
-		queryKey: queryKeys.webhookEndpoints.list(agentUserId ?? ""),
+		queryKey: queryKeys.webhookEndpoints.list(agentId ?? ""),
 		queryFn: async () => {
-			const res = await api["webhook-endpoints"].$get({ query: { agentUserId: agentUserId ?? "" } });
+			const res = await api["webhook-endpoints"].$get({ query: { agentId: agentId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load webhook endpoints");
 			}
 			return res.json();
 		},
-		enabled: !!agentUserId,
+		enabled: !!agentId,
 	});
 }
 
-export function useCreateWebhookEndpoint(agentUserId: string) {
+export function useCreateWebhookEndpoint(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (body: { url: string }) => {
-			const res = await api["webhook-endpoints"].$post({ json: { agentUserId, url: body.url } });
+			const res = await api["webhook-endpoints"].$post({ json: { agentId, url: body.url } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to create webhook endpoint");
@@ -1092,12 +927,12 @@ export function useCreateWebhookEndpoint(agentUserId: string) {
 			return res.json() as Promise<CreatedWebhookEndpoint>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
 		},
 	});
 }
 
-export function useRotateWebhookSecret(agentUserId: string) {
+export function useRotateWebhookSecret(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
@@ -1109,12 +944,12 @@ export function useRotateWebhookSecret(agentUserId: string) {
 			return res.json() as Promise<{ id: string; signingSecret: string; updatedAt: string }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
 		},
 	});
 }
 
-export function useRevokeWebhookEndpoint(agentUserId: string) {
+export function useRevokeWebhookEndpoint(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (endpointId: string) => {
@@ -1126,7 +961,7 @@ export function useRevokeWebhookEndpoint(agentUserId: string) {
 			return res.json() as Promise<{ id: string; revoked: boolean; revokedAt?: string }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
 		},
 	});
 }
@@ -1148,47 +983,27 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 	});
 }
 
-// ---------------------------------------------------------------------------
-// Agent API Key Hooks
-// ---------------------------------------------------------------------------
-
-export function useMintAgentApiKey(agentUserId: string) {
-	return useMutation({
-		mutationFn: async (capabilities: string[]) => {
-			const res = await api.users[":id"]["api-key"].$post({
-				param: { id: agentUserId },
-				json: { capabilities: capabilities as YelloAgentCapability[] },
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to mint API key");
-			}
-			return res.json() as Promise<{ key: string | undefined; capabilities: string[] }>;
-		},
-	});
-}
-
-export function useVisibilityGrants(agentUserId: string | undefined) {
+export function useVisibilityGrants(agentId: string | undefined) {
 	return useQuery<{ grants: VisibilityGrant[] }>({
-		queryKey: queryKeys.agents.visibilityGrants(agentUserId ?? ""),
+		queryKey: queryKeys.agents.visibilityGrants(agentId ?? ""),
 		queryFn: async () => {
-			const res = await api.users[":id"]["visibility-grants"].$get({ param: { id: agentUserId ?? "" } });
+			const res = await api.agents[":id"]["visibility-grants"].$get({ param: { id: agentId ?? "" } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new Error((err as { error?: string }).error ?? "Failed to load visibility grants");
 			}
 			return res.json();
 		},
-		enabled: !!agentUserId,
+		enabled: !!agentId,
 	});
 }
 
-export function useCreateVisibilityGrant(agentUserId: string) {
+export function useCreateVisibilityGrant(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (organizationSlug: string) => {
-			const res = await api.users[":id"]["visibility-grants"].$post({
-				param: { id: agentUserId },
+			const res = await api.agents[":id"]["visibility-grants"].$post({
+				param: { id: agentId },
 				json: { organizationSlug },
 			});
 			if (!res.ok) {
@@ -1198,17 +1013,17 @@ export function useCreateVisibilityGrant(agentUserId: string) {
 			return res.json() as Promise<{ grant: VisibilityGrant }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentId) });
 		},
 	});
 }
 
-export function useDeleteVisibilityGrant(agentUserId: string) {
+export function useDeleteVisibilityGrant(agentId: string) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: async (grantId: string) => {
-			const res = await api.users[":id"]["visibility-grants"][":grantId"].$delete({
-				param: { id: agentUserId, grantId },
+			const res = await api.agents[":id"]["visibility-grants"][":grantId"].$delete({
+				param: { id: agentId, grantId },
 			});
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
@@ -1217,7 +1032,7 @@ export function useDeleteVisibilityGrant(agentUserId: string) {
 			return res.json() as Promise<{ deleted: boolean }>;
 		},
 		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentUserId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentId) });
 		},
 	});
 }

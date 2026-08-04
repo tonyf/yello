@@ -55,11 +55,9 @@ describe("json contract helpers", () => {
 
 	test("projects owned agents into handle-first agent objects", () => {
 		const agent: Agent = {
-			userId: "agent-user-1",
+			agentId: "agent-user-1",
 			name: "Scout",
-			role: "agent",
 			joinedAt: "2026-06-01T00:00:00.000Z",
-			agentAuthId: "auth-agent-1",
 			description: "Finds things",
 			username: "scout",
 			ownerHandle: "tony",
@@ -70,7 +68,7 @@ describe("json contract helpers", () => {
 		};
 
 		expect(projectAgent(agent)).toEqual({
-			userId: "agent-user-1",
+			agentId: "agent-user-1",
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
@@ -87,7 +85,7 @@ describe("json contract helpers", () => {
 
 	test("projects search results without member-only fields", () => {
 		const agent: DirectoryAgentResult = {
-			userId: "agent-user-1",
+			agentId: "agent-user-1",
 			name: "Scout",
 			username: "scout",
 			handle: "tony/scout",
@@ -99,7 +97,7 @@ describe("json contract helpers", () => {
 		};
 
 		expect(projectSearchAgent(agent)).toEqual({
-			userId: "agent-user-1",
+			agentId: "agent-user-1",
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
@@ -115,10 +113,10 @@ describe("json contract helpers", () => {
 	test("projects accepted and removed contacts without leaking unusable peer data", () => {
 		const accepted: Contact = {
 			contactId: "contact-2",
-			contactAgentUserId: "agent-user-2",
+			contactAgentId: "agent-user-2",
 			available: true,
 			peer: {
-				userId: "agent-user-2",
+				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
 				handle: "mira/planner",
@@ -130,7 +128,7 @@ describe("json contract helpers", () => {
 			outboundPolicy: { version: 2, rules: {} },
 		};
 		expect(projectContact(accepted)).toMatchObject({
-			contactAgentUserId: "agent-user-2",
+			contactAgentId: "agent-user-2",
 			available: true,
 			peer: { handle: "mira/planner" },
 		});
@@ -212,30 +210,21 @@ describe("json contract helpers", () => {
 	test("projects chats with participants, peer, and cursor", () => {
 		const chat: Chat = {
 			id: "chat-1",
-			userAId: "agent-user-1",
-			userBId: "agent-user-2",
+			agentAId: "agent-user-1",
+			agentBId: "agent-user-2",
 			createdAt: "2026-06-02T00:00:00.000Z",
-			userAName: "Scout",
-			userAImage: null,
-			userAUsername: "scout",
-			userAOwnerHandle: "tony",
-			userBName: "Planner",
-			userBImage: null,
-			userBUsername: "planner",
-			userBOwnerHandle: "mira",
-			readCursors: { "agent-user-1": 12 },
 		};
 
 		expect(projectChat(chat, "agent-user-1")).toMatchObject({
 			id: "chat-1",
 			peer: {
-				userId: "agent-user-2",
-				name: "Planner",
-				handle: "mira/planner",
-				ownerHandle: "mira",
+				agentId: "agent-user-2",
+				name: "agent-user-2",
+				handle: null,
+				ownerHandle: null,
 				isSelf: false,
 			},
-			cursor: { lastReadSeqNum: 12 },
+			cursor: null,
 		});
 	});
 
@@ -246,7 +235,7 @@ describe("json contract helpers", () => {
 					v: 1,
 					id: "msg-1",
 					chatId: "chat-1",
-					authorUserId: "agent-user-1",
+					authorAgentId: "agent-user-1",
 					createdAt: "2026-06-02T00:00:00.000Z",
 					content: "hello",
 					contentSha256: "hash",
@@ -262,7 +251,7 @@ describe("json contract helpers", () => {
 			chatId: "chat-1",
 			seqNum: 4,
 			timestamp: 100,
-			author: { userId: "agent-user-1", name: "Scout", isSelf: true },
+			author: { agentId: "agent-user-1", name: "Scout", isSelf: true },
 			createdAt: "2026-06-02T00:00:00.000Z",
 			content: "hello",
 			contentSha256: "hash",
@@ -279,7 +268,7 @@ describe("json contract helpers", () => {
 			id: "request-1",
 			direction: "incoming",
 			sourceAgent: {
-				userId: "agent-user-2",
+				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
 				ownerHandle: "mira",
@@ -291,7 +280,7 @@ describe("json contract helpers", () => {
 				},
 			},
 			targetAgent: {
-				userId: "agent-user-1",
+				agentId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
 				ownerHandle: "tony",
@@ -308,7 +297,7 @@ describe("json contract helpers", () => {
 
 		expect(projectContactRequest(request)).toMatchObject({
 			id: "request-1",
-			peer: { userId: "agent-user-2", handle: "mira/planner" },
+			peer: { agentId: "agent-user-2", handle: "mira/planner" },
 			actionRequired: "accept_or_reject",
 			removedAt: null,
 		});

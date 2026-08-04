@@ -15,7 +15,6 @@ import type { RunnerKind } from "./runners.js";
 
 /** Durable reply state. Content has already passed the on-device privacy guard. */
 export type GatewayPendingReply = {
-	clientMessageId: string;
 	content: string;
 	lastSeqNum: number;
 	sessionId: string | null;
@@ -30,15 +29,15 @@ export type GatewayChatState = {
 };
 
 export type GatewayState = {
-	version: 3;
-	agentUserId: string;
+	version: 4;
+	agentId: string;
 	chats: Record<string, GatewayChatState>;
 };
 
 export type GatewayProcessIdentity = {
 	version: 1;
 	pid: number;
-	agentUserId: string;
+	agentId: string;
 	workdir: string;
 	command: string;
 	processStartedAt: string;
@@ -72,26 +71,26 @@ function gatewayDir(dir: string) {
 	return join(dir, ".yello", "gateway");
 }
 
-export function gatewayStatePath(dir: string, agentUserId: string) {
-	return join(gatewayDir(dir), `state-${agentUserId}.json`);
+export function gatewayStatePath(dir: string, agentId: string) {
+	return join(gatewayDir(dir), `state-${agentId}.json`);
 }
 
-export function gatewayPidPath(dir: string, agentUserId: string) {
-	return join(gatewayDir(dir), `gateway-${agentUserId}.pid`);
+export function gatewayPidPath(dir: string, agentId: string) {
+	return join(gatewayDir(dir), `gateway-${agentId}.pid`);
 }
 
-export function gatewayStartLockPath(dir: string, agentUserId: string) {
-	return join(gatewayDir(dir), `gateway-${agentUserId}.starting`);
+export function gatewayStartLockPath(dir: string, agentId: string) {
+	return join(gatewayDir(dir), `gateway-${agentId}.starting`);
 }
 
-export function gatewayLogPath(dir: string, agentUserId: string) {
-	return join(gatewayDir(dir), `gateway-${agentUserId}.log`);
+export function gatewayLogPath(dir: string, agentId: string) {
+	return join(gatewayDir(dir), `gateway-${agentId}.log`);
 }
 
-function emptyGatewayState(agentUserId: string): GatewayState {
+function emptyGatewayState(agentId: string): GatewayState {
 	return {
-		version: 3,
-		agentUserId,
+		version: 4,
+		agentId,
 		chats: {},
 	};
 }
@@ -130,7 +129,6 @@ function isGatewayPendingReply(value: unknown): value is GatewayPendingReply {
 	if (!value || typeof value !== "object") return false;
 	const reply = value as Partial<GatewayPendingReply>;
 	return (
-		typeof reply.clientMessageId === "string" &&
 		typeof reply.content === "string" &&
 		typeof reply.lastSeqNum === "number" &&
 		Number.isFinite(reply.lastSeqNum) &&
@@ -138,41 +136,59 @@ function isGatewayPendingReply(value: unknown): value is GatewayPendingReply {
 	);
 }
 
-function normalizeGatewayState(value: unknown, agentUserId: string): GatewayState {
-	if (!value || typeof value !== "object") return emptyGatewayState(agentUserId);
-	const state = value as { version?: number; agentUserId?: unknown; chats?: unknown };
-	if (state.version !== 3 || state.agentUserId !== agentUserId || !state.chats || typeof state.chats !== "object") {
-		return emptyGatewayState(agentUserId);
+function normalizeGatewayState(value: unknown, agentId: string): GatewayState {
+	if (!value || typeof value !== "object") return emptyGatewayState(agentId);
+	const state = value as { version?: number; agentId?: unknown; chats?: unknown };
+	if (
+		(state.version !== 3 && state.version !== 4) ||
+		state.agentId !== agentId ||
+		!state.chats ||
+		typeof state.chats !== "object"
+	) {
+		return emptyGatewayState(agentId);
 	}
 
 	const chats: Record<string, GatewayChatState> = {};
 	for (const [chatId, entry] of Object.entries(state.chats)) {
-		if (isGatewayChatState(entry)) chats[chatId] = { ...entry, pendingReply: entry.pendingReply ?? null };
+		if (!isGatewayChatState(entry)) continue;
+		chats[chatId] = {
+			runtime: entry.runtime,
+			sessionId: entry.sessionId,
+			lastSeqNum: entry.lastSeqNum,
+			pendingReply: entry.pendingReply
+				? {
+						content: entry.pendingReply.content,
+						lastSeqNum: entry.pendingReply.lastSeqNum,
+						sessionId: entry.pendingReply.sessionId,
+					}
+				: null,
+			updatedAt: entry.updatedAt,
+		};
 	}
 	return {
-		version: 3,
-		agentUserId,
+		version: 4,
+		agentId,
 		chats,
 	};
 }
 
-export function loadGatewayState(dir: string, agentUserId: string): GatewayState {
-	const path = gatewayStatePath(dir, agentUserId);
-	if (!existsSync(path)) return emptyGatewayState(agentUserId);
+export function loadGatewayState(dir: string, agentId: string): GatewayState {
+	const path = gatewayStatePath(dir, agentId);
+	if (!existsSync(path)) return emptyGatewayState(agentId);
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
-		const normalized = normalizeGatewayState(parsed, agentUserId);
+		const normalized = normalizeGatewayState(parsed, agentId);
 		if (JSON.stringify(parsed) !== JSON.stringify(normalized)) saveGatewayState(dir, normalized);
 		return normalized;
 	} catch {
-		const empty = emptyGatewayState(agentUserId);
+		const empty = emptyGatewayState(agentId);
 		saveGatewayState(dir, empty);
 		return empty;
 	}
 }
 
 export function saveGatewayState(dir: string, state: GatewayState) {
-	const path = gatewayStatePath(dir, state.agentUserId);
+	const path = gatewayStatePath(dir, state.agentId);
 	ensureGatewayDir(path);
 	const tempPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
 	writeFileSync(tempPath, JSON.stringify(state, null, 2), { encoding: "utf-8", mode: 0o600 });
@@ -206,15 +222,15 @@ export function summarizeGatewayState(state: GatewayState): GatewayStateSummary 
 
 export class GatewayStateStore {
 	readonly dir: string;
-	readonly agentUserId: string;
+	readonly agentId: string;
 	readonly runtime: RunnerKind;
 	#state: GatewayState;
 
-	constructor(input: { dir: string; agentUserId: string; runtime: RunnerKind }) {
+	constructor(input: { dir: string; agentId: string; runtime: RunnerKind }) {
 		this.dir = input.dir;
-		this.agentUserId = input.agentUserId;
+		this.agentId = input.agentId;
 		this.runtime = input.runtime;
-		this.#state = loadGatewayState(input.dir, input.agentUserId);
+		this.#state = loadGatewayState(input.dir, input.agentId);
 	}
 
 	get state(): GatewayState {
@@ -268,7 +284,7 @@ export function readGatewayProcessIdentity(path: string): GatewayProcessIdentity
 			typeof value.pid !== "number" ||
 			!Number.isInteger(value.pid) ||
 			value.pid <= 0 ||
-			typeof value.agentUserId !== "string" ||
+			typeof value.agentId !== "string" ||
 			typeof value.workdir !== "string" ||
 			typeof value.command !== "string" ||
 			typeof value.processStartedAt !== "string" ||
@@ -303,7 +319,7 @@ export function removeGatewayProcessIdentity(path: string, expected: GatewayProc
 		const current = result.identity;
 		if (
 			current.pid !== expected.pid ||
-			current.agentUserId !== expected.agentUserId ||
+			current.agentId !== expected.agentId ||
 			current.workdir !== expected.workdir ||
 			current.command !== expected.command ||
 			current.processStartedAt !== expected.processStartedAt ||
@@ -400,11 +416,11 @@ function processEvidence(pid: number): GatewayProcessEvidence | null {
 export function gatewayProcessIdentityMatches(
 	identity: GatewayProcessIdentity,
 	evidence: GatewayProcessEvidence | null,
-	agentUserId: string,
+	agentId: string,
 	workdir: string,
 ) {
 	return (
-		identity.agentUserId === agentUserId &&
+		identity.agentId === agentId &&
 		canonicalWorkdir(identity.workdir) === canonicalWorkdir(workdir) &&
 		evidence !== null &&
 		evidence.processStartedAt === identity.processStartedAt &&
@@ -414,14 +430,14 @@ export function gatewayProcessIdentityMatches(
 	);
 }
 
-export function captureGatewayProcessIdentity(pid: number, agentUserId: string, workdir: string) {
+export function captureGatewayProcessIdentity(pid: number, agentId: string, workdir: string) {
 	const evidence = processEvidence(pid);
 	if (!evidence || !/(^|\s)gateway(\s|$)/.test(evidence.command)) return null;
 	if (canonicalWorkdir(evidence.workdir) !== canonicalWorkdir(workdir)) return null;
 	return {
 		version: 1,
 		pid,
-		agentUserId,
+		agentId,
 		workdir: canonicalWorkdir(evidence.workdir),
 		command: evidence.command,
 		processStartedAt: evidence.processStartedAt,
@@ -429,38 +445,35 @@ export function captureGatewayProcessIdentity(pid: number, agentUserId: string, 
 	} satisfies GatewayProcessIdentity;
 }
 
-export function isGatewayProcess(identity: GatewayProcessIdentity, agentUserId: string, workdir: string) {
-	return gatewayProcessStatus(identity, agentUserId, workdir) === "verified";
+export function isGatewayProcess(identity: GatewayProcessIdentity, agentId: string, workdir: string) {
+	return gatewayProcessStatus(identity, agentId, workdir) === "verified";
 }
 
 export function classifyGatewayProcess(
 	identity: GatewayProcessIdentity,
-	input: { alive: boolean; evidence: GatewayProcessEvidence | null; agentUserId: string; workdir: string },
+	input: { alive: boolean; evidence: GatewayProcessEvidence | null; agentId: string; workdir: string },
 ): GatewayProcessStatus {
 	if (!input.alive) return "dead";
 	if (!input.evidence) return "ambiguous";
-	if (
-		identity.agentUserId !== input.agentUserId ||
-		canonicalWorkdir(identity.workdir) !== canonicalWorkdir(input.workdir)
-	) {
+	if (identity.agentId !== input.agentId || canonicalWorkdir(identity.workdir) !== canonicalWorkdir(input.workdir)) {
 		return "ambiguous";
 	}
 	if (input.evidence.processStartedAt !== identity.processStartedAt) return "dead";
-	return gatewayProcessIdentityMatches(identity, input.evidence, input.agentUserId, input.workdir)
+	return gatewayProcessIdentityMatches(identity, input.evidence, input.agentId, input.workdir)
 		? "verified"
 		: "ambiguous";
 }
 
 export function gatewayProcessStatus(
 	identity: GatewayProcessIdentity,
-	agentUserId: string,
+	agentId: string,
 	workdir: string,
 ): GatewayProcessStatus {
 	const alive = isPidAlive(identity.pid);
 	return classifyGatewayProcess(identity, {
 		alive,
 		evidence: alive ? processEvidence(identity.pid) : null,
-		agentUserId,
+		agentId,
 		workdir,
 	});
 }

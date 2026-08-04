@@ -1,67 +1,89 @@
 import { describe, expect, test } from "bun:test";
 import {
-	buildChatControlAppendPayload,
 	type ChatControlRecordV1,
-	getS2RecordHeader,
-	isChatControlS2Record,
-	parseChatControlRecord,
-	type S2Record,
+	type ChatMessage,
+	isChatControlRecord,
+	isChatMessage,
+	parseChatStreamBlock,
 } from "./s2-chat";
 
 const controlBody: ChatControlRecordV1 = {
 	v: 1,
 	type: "chat.control",
-	event: "rejection.recorded",
+	event: "policy.updated",
 	chatId: "chat-1",
-	senderUserId: "user-1",
+	senderAgentId: "agent-1",
 	refId: "rejection-1",
 	createdAt: "2026-07-02T00:00:00.000Z",
 };
 
-function record(body: unknown, headers?: string[][]): S2Record {
-	return { seq_num: 7, timestamp: 1_751_414_400_000, body: JSON.stringify(body), headers };
+const messageBody: ChatMessage = {
+	chatId: "chat-1",
+	fromAgentId: "agent-1",
+	toAgentId: "agent-2",
+	content: "hello",
+	contentSha256: "abc123",
+	signature: {
+		kid: "chat-message-signing",
+		alg: "ES256",
+		value: "sig",
+		createdAt: "2026-07-02T00:00:00.000Z",
+	},
+};
+
+function sseBlock(body: unknown, seqNum = 7) {
+	return `id: ${seqNum}\nevent: message\ndata: ${JSON.stringify(body)}`;
 }
 
-describe("chat control records", () => {
-	test("classifies by the type header when present", () => {
-		expect(isChatControlS2Record(record(controlBody, [["type", "chat.control"]]))).toBe(true);
-		expect(isChatControlS2Record(record({ v: 1, content: "hi" }, [["type", "chat.message"]]))).toBe(false);
+describe("chat stream body guards", () => {
+	test("recognizes control records", () => {
+		expect(isChatControlRecord(controlBody)).toBe(true);
+		expect(isChatControlRecord({ ...controlBody, event: "unknown.event" })).toBe(false);
+		expect(isChatControlRecord({ ...controlBody, senderAgentId: 42 })).toBe(false);
+		expect(isChatControlRecord(messageBody)).toBe(false);
 	});
 
-	test("falls back to body sniffing when headers are missing", () => {
-		expect(isChatControlS2Record(record(controlBody))).toBe(true);
-		expect(isChatControlS2Record(record({ v: 1, content: "hi" }))).toBe(false);
-		expect(isChatControlS2Record({ seq_num: 1, timestamp: 0, body: "not json" })).toBe(false);
+	test("recognizes chat messages", () => {
+		expect(isChatMessage(messageBody)).toBe(true);
+		expect(isChatMessage(controlBody)).toBe(false);
+		expect(isChatMessage({ ...messageBody, signature: { kid: "k" } })).toBe(false);
+	});
+});
+
+describe("parseChatStreamBlock", () => {
+	test("parses a chat message event with its sequence number", () => {
+		expect(parseChatStreamBlock(sseBlock(messageBody, 12))).toEqual({
+			type: "message",
+			seqNum: 12,
+			message: messageBody,
+		});
 	});
 
-	test("parses a well-formed control record with stream position", () => {
-		const parsed = parseChatControlRecord(record(controlBody));
-		expect(parsed).toEqual({ ...controlBody, seqNum: 7, timestamp: 1_751_414_400_000 });
+	test("parses a control record event", () => {
+		expect(parseChatStreamBlock(sseBlock(controlBody, 3))).toEqual({
+			type: "control",
+			seqNum: 3,
+			control: controlBody,
+		});
 	});
 
-	test("returns null for malformed or unknown-event control bodies", () => {
-		expect(parseChatControlRecord(record({ ...controlBody, event: "unknown.event" }))).toBeNull();
-		expect(parseChatControlRecord(record({ ...controlBody, senderUserId: 42 }))).toBeNull();
-		expect(parseChatControlRecord({ seq_num: 1, timestamp: 0, body: "not json" })).toBeNull();
+	test("surfaces malformed bodies as invalid instead of dropping them", () => {
+		expect(parseChatStreamBlock("id: 4\nevent: message\ndata: not json")).toEqual({
+			type: "invalid",
+			seqNum: 4,
+			raw: "not json",
+		});
+		expect(parseChatStreamBlock(sseBlock({ v: 1, content: "hi" }, 5))).toEqual({
+			type: "invalid",
+			seqNum: 5,
+			raw: JSON.stringify({ v: 1, content: "hi" }),
+		});
 	});
 
-	test("append payload carries the control type header and no content fields", () => {
-		const payload = buildChatControlAppendPayload(controlBody);
-		expect(payload.records).toHaveLength(1);
-		const appended = payload.records[0];
-		expect(appended?.headers).toContainEqual(["type", "chat.control"]);
-		expect(appended?.timestamp).toBe(Date.parse(controlBody.createdAt));
-		const body = JSON.parse(appended?.body ?? "{}") as Record<string, unknown>;
-		expect(body).not.toHaveProperty("content");
-		expect(body.refId).toBe("rejection-1");
-	});
-
-	test("reads a named record header", () => {
-		const rec = record(controlBody, [
-			["type", "chat.control"],
-			["chat-id", "chat-1"],
-		]);
-		expect(getS2RecordHeader(rec, "chat-id")).toBe("chat-1");
-		expect(getS2RecordHeader(rec, "missing")).toBeUndefined();
+	test("ignores non-record blocks", () => {
+		expect(parseChatStreamBlock(": heartbeat")).toBeNull();
+		expect(parseChatStreamBlock("event: message\ndata: {}")).toBeNull();
+		expect(parseChatStreamBlock("id: nope\nevent: message\ndata: {}")).toBeNull();
+		expect(parseChatStreamBlock("id: 2\nevent: other\ndata: {}")).toBeNull();
 	});
 });

@@ -6,7 +6,7 @@ import {
 	queryPresenceSnapshots,
 	setPresenceAdapterForTest,
 	upsertPresenceSession,
-} from "@server/features/chat/presence";
+} from "@server/features/presence/presence";
 import { closeRedisClient, getRedisClient } from "@server/infra/redis";
 import { RedisMemoryServer } from "redis-memory-server";
 

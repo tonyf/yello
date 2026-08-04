@@ -24,17 +24,31 @@ let currentUser: { id: string; role?: string | null } = { id: "unset" };
 
 vi.mock("@server/db", async () => ({ db: (await testDbPromise).db }));
 vi.mock("dotenv/config", () => ({}));
-vi.mock("@server/features/auth/auth", () => ({
-	agentSessionHasCapability: vi.fn(() => true),
-	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
-		c.set("user", currentUser);
-		c.set("session", { id: "session-1" });
-		c.set("agentSession", null);
+vi.mock("@server/features/auth/auth", () => {
+	const install = async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
+		const agentSession = { agent: { id: `runtime:${currentUser.id}`, capabilityGrants: [] } };
+		c.set("actor", {
+			type: "agent",
+			agent: currentUser,
+			agentSession,
+			runtimeLinkId: "runtime-link-1",
+		});
+		c.set("user", null);
+		c.set("session", null);
+		c.set("agent", currentUser);
+		c.set("agentSession", agentSession);
+		c.set("runtimeLinkId", "runtime-link-1");
 		await next();
-	}),
-}));
-vi.mock("@server/features/chat/presence", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("@server/features/chat/presence")>();
+	};
+	return {
+		agentSessionHasCapability: vi.fn(() => true),
+		requireAuth: vi.fn(install),
+		requireHuman: vi.fn(install),
+		requireAgent: vi.fn(install),
+	};
+});
+vi.mock("@server/features/presence/presence", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@server/features/presence/presence")>();
 	return {
 		...actual,
 		createPresenceSession: presenceWrites.create,
@@ -50,7 +64,7 @@ const relationshipServicePromise = import("@server/features/contacts/contact-rel
 
 describe("presence relationship fencing (integration)", () => {
 	let chatId: string;
-	let agentUserId: string;
+	let agentId: string;
 	let peerUserId: string;
 
 	beforeAll(async () => {
@@ -60,27 +74,27 @@ describe("presence relationship fencing (integration)", () => {
 		const ownerA = await makeHuman(db, orgA.id, "owner");
 		const agentA = await makeAgent(db, orgA.id);
 		const agentB = await makeAgent(db, orgB.id);
-		agentUserId = agentA.user.id;
-		peerUserId = agentB.user.id;
-		await makeContactEdge(db, { agentUserId, contactUserId: peerUserId });
-		await makeContactEdge(db, { agentUserId: peerUserId, contactUserId: agentUserId });
+		agentId = agentA.agent.id;
+		peerUserId = agentB.agent.id;
+		await makeContactEdge(db, { agentId, contactAgentId: peerUserId });
+		await makeContactEdge(db, { agentId: peerUserId, contactAgentId: agentId });
 		await makeContactRequest(db, {
-			sourceAgentUserId: agentUserId,
-			targetAgentUserId: peerUserId,
+			sourceAgentId: agentId,
+			targetAgentId: peerUserId,
 			status: "accepted",
 		});
 		chatId = crypto.randomUUID();
-		await db.insert(schema.chat).values({ id: chatId, userAId: agentUserId, userBId: peerUserId });
+		await db.insert(schema.chat).values({ id: chatId, agentAId: agentId, agentBId: peerUserId });
 		const { removeAgentContact } = await relationshipServicePromise;
 		await removeAgentContact({
-			agentUserId,
-			contactAgentUserId: peerUserId,
+			agentId,
+			contactAgentId: peerUserId,
 			removedByUserId: ownerA.user.id,
 		});
-		currentUser = agentA.user;
+		currentUser = agentA.agent;
 		presenceWrites.payload = {
 			sessionId: "lease-session",
-			userId: agentUserId,
+			userId: agentId,
 			kind: "agent",
 			contextChatId: chatId,
 			expiresAt: Date.now() + 60_000,

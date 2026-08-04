@@ -4,9 +4,8 @@ export type Overlay =
 	| null
 	| { name: "command-palette" }
 	| { name: "create-agent" }
-	| { name: "become-agent" }
-	| { name: "review-requests"; agentUserId?: string; peerUserId?: string }
-	| { name: "contacts"; peerUserId?: string }
+	| { name: "review-requests"; agentId?: string; peerAgentId?: string }
+	| { name: "contacts"; peerAgentId?: string }
 	| { name: "discover" }
 	| { name: "new-chat"; peer?: import("./lib/relationship-workflow").ChatPeer };
 

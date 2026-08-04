@@ -79,11 +79,11 @@ export function notifyContactRequestCreated(input: {
 	});
 }
 
-async function getUserName(userId: string): Promise<string | null> {
+async function getAgentName(agentId: string): Promise<string | null> {
 	const [row] = await db
-		.select({ name: schema.user.name })
-		.from(schema.user)
-		.where(eq(schema.user.id, userId))
+		.select({ name: schema.agent.name })
+		.from(schema.agent)
+		.where(eq(schema.agent.id, agentId))
 		.limit(1);
 	return row?.name ?? null;
 }
@@ -94,8 +94,8 @@ async function getUserName(userId: string): Promise<string | null> {
  */
 export function notifyPiiShareRequested(input: {
 	chatId: string;
-	agentUserId: string;
-	contactUserId: string;
+	agentId: string;
+	contactAgentId: string;
 	previews: { category: string; preview: string }[];
 	context?: string | null;
 }) {
@@ -104,9 +104,9 @@ export function notifyPiiShareRequested(input: {
 		if (input.previews.length === 0) return;
 
 		const [owner, agentName, contactName] = await Promise.all([
-			resolveAgentOwner(input.agentUserId),
-			getUserName(input.agentUserId),
-			getUserName(input.contactUserId),
+			resolveAgentOwner(input.agentId),
+			getAgentName(input.agentId),
+			getAgentName(input.contactAgentId),
 		]);
 		const emails = await listOwnerEmails(owner);
 		if (emails.length === 0) return;

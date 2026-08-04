@@ -32,14 +32,14 @@ export async function privacyFilterHealthy(force = false): Promise<boolean> {
 const MODES_TTL_MS = 60_000;
 const modesCache = new Map<string, { at: number; modes: PiiModes }>();
 
-function modesCacheKey(chatId: string, senderUserId: string) {
-	return `${chatId}\0${senderUserId}`;
+function modesCacheKey(chatId: string, senderAgentId: string) {
+	return `${chatId}\0${senderAgentId}`;
 }
 
 /** Drop cached modes for a chat (grant/permission control events). */
-export function invalidateChatPiiModes(chatId: string, senderUserId?: string) {
-	if (senderUserId) {
-		modesCache.delete(modesCacheKey(chatId, senderUserId));
+export function invalidateChatPiiModes(chatId: string, senderAgentId?: string) {
+	if (senderAgentId) {
+		modesCache.delete(modesCacheKey(chatId, senderAgentId));
 		return;
 	}
 	const prefix = `${chatId}\0`;
@@ -51,12 +51,12 @@ export function invalidateChatPiiModes(chatId: string, senderUserId?: string) {
 async function chatPiiModes(
 	api: ChatPermissionsSource,
 	chatId: string,
-	senderUserId: string,
+	senderAgentId: string,
 ): Promise<PiiModes | undefined> {
-	const key = modesCacheKey(chatId, senderUserId);
+	const key = modesCacheKey(chatId, senderAgentId);
 	const cached = modesCache.get(key);
 	if (cached && Date.now() - cached.at < MODES_TTL_MS) return cached.modes;
-	const modes = await getChatPiiModesWithDeadline(api, chatId, undefined, senderUserId);
+	const modes = await getChatPiiModesWithDeadline(api, chatId, undefined, senderAgentId);
 	if (!modes) return undefined;
 	modesCache.set(key, { at: Date.now(), modes });
 	return modes;
@@ -71,10 +71,10 @@ async function chatPiiModes(
 export async function guardTuiMessage(
 	api: ChatPermissionsSource,
 	chatId: string,
-	senderUserId: string,
+	senderAgentId: string,
 	content: string,
 ): Promise<GuardedChatMessage> {
-	const modes = await chatPiiModes(api, chatId, senderUserId).catch(() => undefined);
+	const modes = await chatPiiModes(api, chatId, senderAgentId).catch(() => undefined);
 	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
 	const modelActive = await privacyFilterHealthy();
 	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });

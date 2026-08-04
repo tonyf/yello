@@ -13,7 +13,6 @@ import { ApiError, createSharedApiClient } from "./client";
 import {
 	type CreateContactRequest,
 	DEFAULT_AGENT_CAPABILITIES,
-	type PaginatedResponse,
 	type ContactPolicy as SharedContactPolicy,
 	type ContactRequest as SharedContactRequest,
 	type ContactRequestAgent as SharedContactRequestAgent,
@@ -24,6 +23,7 @@ import {
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
+import { type ChatMessage, type ChatStreamEvent, parseChatStreamBlock } from "./s2-chat";
 
 export { ApiError } from "./client";
 export type {
@@ -74,12 +74,10 @@ function hostFile() {
 function agentsDir() {
 	return join(agentAuthDir(), "agents");
 }
-export const AGENT_API_KEY_ENV = "YELLO_API_KEY";
-export const AUTH_TOKEN_ENV = AGENT_API_KEY_ENV;
-
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
 	capabilities?: readonly YelloAgentCapability[];
+	observeStatus?: (status: number) => void;
 };
 
 type BunRequestInit = RequestInit & {
@@ -206,14 +204,12 @@ export type StoredHumanSession = {
 };
 
 export type Agent = {
-	userId: string;
+	agentId: string;
 	name: string;
-	role?: string;
 	createdAt?: string;
 	joinedAt?: string;
-	agentAuthId: string | null;
 	description: string | null;
-	agentInternalDescription?: string | null;
+	internalDescription?: string | null;
 	username: string | null;
 	owner: (AgentOwner & { handle?: string | null }) | null;
 	ownerHandle: string | null;
@@ -229,7 +225,7 @@ export type ContactPolicy = SharedContactPolicy;
 
 export type AgentContact = {
 	contactId: string;
-	contactUserId: string;
+	contactAgentId: string;
 	contactName: string;
 	contactImage: string | null;
 	policy: ContactPolicy;
@@ -248,7 +244,7 @@ export type ListContactRequestsOptions = SharedListContactRequestsOptions;
 export type CreatedContactRequest = SharedCreatedContactRequest;
 
 export type AgentProfile = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string | null;
 	description: string | null;
@@ -267,44 +263,29 @@ export type AgentProfileResponse = {
 };
 
 export type AgentDetailResponse = {
-	userId: string;
+	agentId: string;
 	owner: AgentOwner;
 	ownerHandle: string | null;
 	name: string;
-	agentAuthId: string | null;
 	description: string | null;
-	agentInternalDescription?: string | null;
+	internalDescription?: string | null;
 	username: string | null;
 	isPublic: boolean | null;
 	image: string | null;
 	joinedAt: string;
-	isAdmin: boolean;
+	canManage: boolean;
 	contactCount: number;
 	lastActiveAt: string | null;
 	contacts: AgentContact[];
 };
 
+/** Chat row as stored; the server returns no joined participant metadata — clients compose. */
 export type Chat = {
 	id: string;
-	userAId: string;
-	userBId: string;
+	agentAId: string;
+	agentBId: string;
 	createdAt: string;
-	userAName: string;
-	userAImage: string | null;
-	userAUsername: string | null;
-	userAOwnerHandle?: string | null;
-	userBName: string;
-	userBImage: string | null;
-	userBUsername: string | null;
-	userBOwnerHandle?: string | null;
-	readCursors?: Record<string, number>;
 };
-
-export type ChatWriteEligibility =
-	| { allowed: true; scope: "internal" | "contacts"; reason: null }
-	| { allowed: false; scope: null; reason: "contact_inactive" };
-
-export type ChatDetail = Chat & { writeEligibility: ChatWriteEligibility };
 
 export type ChatPiiReveal = {
 	id: string;
@@ -320,8 +301,8 @@ export type ChatPiiRevealsResponse = {
 
 export type ChatPermissions = {
 	chatId: string;
-	senderUserId: string;
-	recipientUserId: string;
+	senderAgentId: string;
+	recipientAgentId: string;
 	modes: PiiModes;
 	policy: unknown;
 	grants: Array<{ id: string; category: string; valueHash: string; createdAt: string }>;
@@ -338,42 +319,37 @@ export type ChatPermissions = {
 	}>;
 };
 
-export type ChatMessageRecord = {
-	v: 1;
-	id: string;
-	chatId: string;
-	authorUserId: string;
-	createdAt: string;
-	content: string;
-	contentSha256: string;
-	signature: {
-		kid: string;
-		alg: "ES256";
-		value: string;
-	};
-};
-
-export type ChatAppendPosition = {
-	seq_num: number;
-	timestamp: number;
+/** Position in a chat's message stream; `timestamp` is an ISO string on the wire. */
+export type ChatStreamPosition = {
+	seqNum: number;
+	timestamp: string;
 };
 
 export type SendChatMessageResult = {
-	message: ChatMessageRecord;
-	webhookDelivery?: {
-		enqueued: number;
-		error?: string;
-	};
+	message: ChatMessage;
 	append: {
-		start: ChatAppendPosition;
-		end: ChatAppendPosition;
-		tail: ChatAppendPosition;
+		start: ChatStreamPosition;
+		end: ChatStreamPosition;
+		tail: ChatStreamPosition;
 	};
+};
+
+export type ChatReadCursor = {
+	id: string;
+	chatId: string;
+	agentId: string;
+	lastReadSeqNum: number;
+	updatedAt: string;
+};
+
+export type ChatCursorResult = {
+	cursor: ChatReadCursor;
+	tail: ChatStreamPosition;
 };
 
 export type WebhookEndpoint = {
 	id: string;
-	yelloAgentUserId: string;
+	agentId: string;
 	url: string;
 	deliveryMode: "webhook";
 	status: "active" | "revoked" | string;
@@ -411,7 +387,7 @@ export type WebhookDeliveryAttempt = {
 	id: string;
 	chatId: string;
 	messageId: string;
-	targetAgentUserId: string;
+	targetAgentId: string;
 	status: "pending" | "failed" | "delivered" | "dead_letter" | string;
 	attemptCount: number;
 	nextAttemptAt: string;
@@ -428,7 +404,7 @@ export type PresencePublicStatus = "online" | "offline" | "unknown";
 export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
 export type PresenceSnapshot = {
-	userId: string;
+	agentId: string;
 	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
 	kind: ChatPresenceKind | null;
@@ -466,18 +442,8 @@ export type PresenceStreamEvent =
 	  }
 	| {
 			event: "presence-revoked";
-			data: { userIds: string[]; chatId: string | null };
+			data: { agentIds: string[]; chatId: string | null };
 	  };
-
-export type S2ChatAccess = {
-	basin: string;
-	endpoint: string;
-	stream: string;
-	accessToken: string;
-	expiresAt: string;
-	mode: "read";
-	verificationJwk: CryptoJsonWebKey;
-};
 
 export type CryptoJsonWebKey = {
 	kty?: string;
@@ -527,8 +493,9 @@ export type AgentAuthConnection = {
 	agentKid: string;
 	hostKid: string;
 	grantedCapabilities: string[];
-	linkedYelloAgentUserId?: string;
-	yelloAgentMemberId?: string;
+	linkedAgentId?: string;
+	linkedAgentName?: string;
+	linkedAgentUsername?: string;
 	ownerType?: AgentOwner["type"];
 	ownerHandle?: string | null;
 	ownerName?: string | null;
@@ -559,8 +526,9 @@ export type CurrentAgentRuntimeResponse = {
 	runtimeLinkId: string;
 	authAgentId: string;
 	authHostId: string;
-	yelloAgentUserId: string;
-	yelloAgentMemberId?: string;
+	agentId: string;
+	agentName: string;
+	agentUsername: string;
 	owner: AgentOwner;
 	ownerHandle: string;
 	grantedCapabilities: string[];
@@ -632,12 +600,10 @@ function resolveStoredToken(auth?: ApiClientOptions["auth"]) {
 			session,
 		};
 	}
-
-	const envToken = process.env[AGENT_API_KEY_ENV]?.trim();
-	if (envToken) {
+	if (auth === "agent") {
 		return {
-			token: envToken,
-			source: "env" as const,
+			token: null,
+			source: "none" as const,
 			session: null,
 		};
 	}
@@ -875,10 +841,12 @@ function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
 	const storedToken = resolveStoredToken(clientOptions.auth);
 	let accessToken: string | null = storedToken.token;
-	let authSource: "env" | "file" | "memory" | "none" = storedToken.source;
+	let authSource: "file" | "memory" | "none" = storedToken.source;
 	let humanSession: StoredHumanSession | null = storedToken.session;
 	let agentConnection: AgentAuthConnection | null =
-		clientOptions.auth === "agent" ? loadAgentConnection(clientOptions.agentId) : null;
+		clientOptions.auth === "agent"
+			? loadAgentConnection(clientOptions.agentId ?? process.env.YELLO_AGENT_AUTH_ID)
+			: null;
 	const shouldUseLocalTls = shouldUseLocalTlsOptions(baseUrl);
 	const portlessCaPath = getPortlessCaPath();
 
@@ -919,6 +887,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		const fetchOptions = { ...options } as ApiRequestInit;
 		delete fetchOptions.capability;
 		delete fetchOptions.capabilities;
+		delete fetchOptions.observeStatus;
 		const headers = await buildHeaders(options);
 
 		const res = await fetch(url, requestInit({ ...fetchOptions, headers, redirect: "manual" }));
@@ -934,6 +903,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			throw new ApiError(errMsg, res.status);
 		}
 
+		options.observeStatus?.(res.status);
 		const text = await res.text();
 		if (!text) return undefined as unknown as T;
 		return JSON.parse(text) as T;
@@ -965,20 +935,27 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				redirect: "manual",
 			}),
 		);
-	const rpc = hc<ApiType>(`${baseUrl}/api`, { fetch: rpcFetch });
+	const rpc = hc<ApiType>(`${baseUrl}/api`, {
+		fetch: rpcFetch,
+		init: {
+			credentials: "include", // Required for sending cookies cross-origin
+		},
+	});
 
 	const sharedApi = createSharedApiClient({
 		request,
-		resolveRuntimeAgentUserId: async () => {
-			const linkedAgentUserId = agentConnection?.linkedYelloAgentUserId;
-			if (linkedAgentUserId) return linkedAgentUserId;
-			if (authSource === "env" && accessToken) {
-				return "agent-api-key";
-			}
+		rawRequest: async (path, options = {}) => {
+			const headers = await buildHeaders({
+				...options,
+				headers: { Accept: "text/event-stream" },
+			});
+			return fetch(`${baseUrl}${path}`, requestInit({ signal: options.signal, headers, redirect: "manual" }));
+		},
+		resolveRuntimeAgentId: async () => {
+			const linkedAgentId = agentConnection?.linkedAgentId;
+			if (linkedAgentId) return linkedAgentId;
 			if (clientOptions.auth !== "agent") return null;
-			throw new Error(
-				"The agent runtime is not linked to a Yello agent user; refresh runtime approval or pass agentUserId",
-			);
+			throw new Error("The Agent Auth runtime is not linked to a Yello agent identity; refresh runtime approval");
 		},
 	});
 
@@ -998,8 +975,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		agentConnection = {
 			...agentConnection,
 			grantedCapabilities: current.grantedCapabilities,
-			linkedYelloAgentUserId: current.yelloAgentUserId,
-			yelloAgentMemberId: current.yelloAgentMemberId,
+			linkedAgentId: current.agentId,
+			linkedAgentName: current.agentName,
+			linkedAgentUsername: current.agentUsername,
 			ownerType: current.owner.type,
 			ownerHandle: current.ownerHandle,
 			ownerName: current.owner.name,
@@ -1010,15 +988,13 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		return current;
 	}
 
-	let savedUserToken: string | null = null;
-
 	return {
 		...sharedApi,
 		get hasStoredToken(): boolean {
 			return !!accessToken;
 		},
 
-		get authSource(): "env" | "file" | "memory" | "none" {
+		get authSource(): "file" | "memory" | "none" {
 			return authSource;
 		},
 
@@ -1051,17 +1027,13 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				updatedAt: now,
 			};
 			saveHumanSession(humanSession);
-			if (authSource !== "env") {
-				accessToken = input.token;
-				authSource = "file";
-			}
+			accessToken = input.token;
+			authSource = "file";
 		},
 
 		clearSession() {
 			accessToken = null;
-			if (authSource !== "env") {
-				clearHumanSession();
-			}
+			clearHumanSession();
 			authSource = "none";
 			humanSession = null;
 		},
@@ -1075,18 +1047,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			clearAgentConnection(agentId ?? agentConnection?.authAgentId);
 			if (!agentId || agentConnection?.authAgentId === agentId) {
 				agentConnection = null;
-			}
-		},
-
-		swapToAgentToken(agentApiKey: string) {
-			savedUserToken = accessToken;
-			accessToken = agentApiKey;
-		},
-
-		restoreUserToken() {
-			if (savedUserToken) {
-				accessToken = savedUserToken;
-				savedUserToken = null;
 			}
 		},
 
@@ -1170,10 +1130,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return refreshAgentConnectionFromServer();
 		},
 
-		async listAgentRuntimes(agentUserId: string): Promise<AgentRuntimeLink[]> {
+		async listAgentRuntimes(agentId: string): Promise<AgentRuntimeLink[]> {
 			const result = await unwrap<{ data: AgentRuntimeLink[] }>(
 				await rpc["agent-runtimes"].$get(
-					{ query: { agentUserId } },
+					{ query: { agentId } },
 					{ headers: await buildHeaders({ capability: "profile:read" }) },
 				),
 			);
@@ -1226,12 +1186,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
+			if (clientOptions.auth !== "agent") return null;
 			try {
-				return await unwrap<{ owner: AgentOwner; ownerHandle: string }>(
-					await rpc.users.me.owner.$get(undefined, {
-						headers: await buildHeaders({ capability: "profile:read" }),
-					}),
-				);
+				const current = await refreshAgentConnectionFromServer();
+				return current ? { owner: current.owner, ownerHandle: current.ownerHandle } : null;
 			} catch {
 				return null;
 			}
@@ -1345,14 +1303,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrapData(result);
 		},
 
-		async listAgentContacts(agentUserId: string): Promise<AgentContact[]> {
+		async listAgentContacts(agentId: string): Promise<AgentContact[]> {
 			const contacts: AgentContact[] = [];
 			let cursor: string | null = null;
 			do {
 				const response: {
 					data: Array<{
 						contactId: string;
-						contactAgentUserId: string;
+						contactAgentId: string;
 						available: boolean;
 						peer: { name: string; image: string | null } | null;
 						createdAt: string;
@@ -1361,7 +1319,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					page: { cursor: string | null; hasMore: boolean };
 				} = await unwrap(
 					await rpc.contacts.$get(
-						{ query: { agentUserId, limit: "100", ...(cursor ? { cursor } : {}) } },
+						{ query: { agentId, limit: "100", ...(cursor ? { cursor } : {}) } },
 						{ headers: await buildHeaders({ capability: "contacts:list" }) },
 					),
 				);
@@ -1374,7 +1332,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 							? [
 									{
 										contactId: contact.contactId,
-										contactUserId: contact.contactAgentUserId,
+										contactAgentId: contact.contactAgentId,
 										contactName: contact.peer.name,
 										contactImage: contact.peer.image,
 										policy: contact.outboundPolicy,
@@ -1398,10 +1356,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
-		async getAgentDetail(agentUserId: string): Promise<AgentDetailResponse> {
+		async getAgentDetail(agentId: string): Promise<AgentDetailResponse> {
 			return unwrap<AgentDetailResponse>(
-				await rpc.users[":id"].detail.$get(
-					{ param: { id: agentUserId } },
+				await rpc.agents[":id"].detail.$get(
+					{ param: { id: agentId } },
 					{ headers: await buildHeaders({ capability: "profile:read" }) },
 				),
 			);
@@ -1415,15 +1373,12 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			isPublic?: boolean;
 			owner?: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 		}): Promise<{
-			agentUserId: string;
-			agentAuthId: string;
+			agentId: string;
 			owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
 			created: boolean;
 		}> {
-			return unwrap(await rpc.users.$post({ json: body }, { headers: await buildHeaders() }));
+			return unwrap(await rpc.agents.$post({ json: body }, { headers: await buildHeaders() }));
 		},
-
-		// API keys are minted from the web dashboard only; clients consume them via YELLO_API_KEY.
 
 		async getBillingSummary(scope?: string): Promise<BillingSummary> {
 			return unwrap<BillingSummary>(
@@ -1434,32 +1389,30 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		async listChats(): Promise<Chat[]> {
 			const chats: Chat[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await unwrap<PaginatedResponse<Chat>>(
+				const response = await unwrap<{
+					data: Chat[];
+					pagination: { page: number; pageSize: number; hasMore: boolean };
+				}>(
 					await rpc.chats.$get(
-						{ query: { pageSize: "100", page: String(page) } },
+						{ query: { pageSize: 100, page } },
 						{ headers: await buildHeaders({ capability: "chats:list" }) },
 					),
 				);
 				if (
 					!Array.isArray(response.data) ||
 					!response.pagination ||
-					!Number.isInteger(response.pagination.totalPages) ||
-					response.pagination.totalPages < 0
+					typeof response.pagination.hasMore !== "boolean"
 				) {
 					throw new Error("Invalid paginated response from /api/chats");
 				}
 				chats.push(...response.data);
-				if (page >= response.pagination.totalPages) return chats;
+				if (!response.pagination.hasMore) return chats;
 			}
 		},
 
-		async getChatDetail(chatId: string): Promise<ChatDetail> {
-			return unwrap<ChatDetail>(
-				await rpc.chats[":chatId"].$get(
-					{ param: { chatId } },
-					{ headers: await buildHeaders({ capability: "chats:read" }) },
-				),
-			);
+		/** Human sessions only; agents learn their chats through listChats. */
+		async getChat(chatId: string): Promise<Chat> {
+			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`);
 		},
 
 		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {
@@ -1473,60 +1426,102 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async getChatPermissions(
 			chatId: string,
-			options: { senderUserId?: string; signal?: AbortSignal } = {},
+			options: { senderAgentId?: string; signal?: AbortSignal } = {},
 		): Promise<ChatPermissions> {
 			return unwrap<ChatPermissions>(
 				await rpc.chats[":chatId"].permissions.$get(
-					{ param: { chatId }, query: options.senderUserId ? { senderUserId: options.senderUserId } : {} },
+					{ param: { chatId }, query: options.senderAgentId ? { senderAgentId: options.senderAgentId } : {} },
 					{ headers: await buildHeaders({ capability: "data:request" }), init: { signal: options.signal } },
 				),
 			);
 		},
 
-		async getS2ChatAccess(chatId: string): Promise<S2ChatAccess> {
-			return unwrap<S2ChatAccess>(
-				await rpc.chats[":chatId"]["s2-access"].$post(
-					{ param: { chatId }, json: { mode: "read" } },
-					{ headers: await buildHeaders({ capability: "chats:read" }) },
-				),
-			);
-		},
-
+		/** Agent credentials only; the sender is the authenticated agent. */
 		async sendChatMessage(
 			chatId: string,
 			body: {
 				content: string;
-				clientMessageId?: string;
-				senderUserId?: string;
 			},
 		): Promise<SendChatMessageResult> {
-			return unwrap<SendChatMessageResult>(
-				await rpc.chats[":chatId"].messages.$post(
-					{ param: { chatId }, json: body },
-					{ headers: await buildHeaders({ capability: "chats:send" }) },
-				),
-			);
+			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+				method: "POST",
+				body: JSON.stringify(body),
+			});
 		},
 
-		async updateChatReadCursor(
+		/** Agent credentials only. Null when the agent has no cursor in this chat yet. */
+		async getChatCursor(chatId: string): Promise<ChatCursorResult | null> {
+			try {
+				return await request<ChatCursorResult>(`/api/chats/${encodeURIComponent(chatId)}/cursor`);
+			} catch (error) {
+				if (error instanceof ApiError && error.status === 404) return null;
+				throw error;
+			}
+		},
+
+		/**
+		 * Human owners and participant agents may stream records from `startIdx`; without `endIdx`
+		 * the stream follows the tail until aborted. The server persists cursor progress only for
+		 * agent callers.
+		 */
+		async *readChatMessages(
 			chatId: string,
-			body: {
-				lastReadSeqNum: number;
-				readerUserId?: string;
-			},
-		): Promise<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }> {
-			return unwrap<{ chatId: string; userId: string; lastReadSeqNum: number; updatedAt: string }>(
-				await rpc.chats[":chatId"]["read-cursor"].$put(
-					{ param: { chatId }, json: body },
-					{ headers: await buildHeaders({ capability: "chats:read" }) },
-				),
+			options: { startIdx: number; endIdx?: number; signal?: AbortSignal },
+		): AsyncGenerator<ChatStreamEvent> {
+			const params = new URLSearchParams({ startIdx: String(options.startIdx) });
+			if (options.endIdx !== undefined) params.set("endIdx", String(options.endIdx));
+			const res = await fetch(
+				`${baseUrl}/api/chats/${encodeURIComponent(chatId)}/messages?${params.toString()}`,
+				requestInit({
+					headers: await buildHeaders({ headers: { Accept: "text/event-stream" } }),
+					signal: options.signal ?? null,
+					redirect: "manual",
+				}),
 			);
+			if (!res.ok) {
+				let errMsg = `HTTP ${res.status}`;
+				try {
+					const errorBody = (await res.json()) as { error?: string; message?: string };
+					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+				} catch {
+					/* ignore */
+				}
+				throw new ApiError(errMsg, res.status);
+			}
+			if (!res.body) throw new ApiError("Chat message stream has no response body", 502);
+
+			const reader = res.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = "";
+			try {
+				while (true) {
+					const { done, value } = await reader.read();
+					buffer += decoder.decode(value, { stream: !done });
+					buffer = buffer.replace(/\r\n/g, "\n");
+					let boundary = buffer.indexOf("\n\n");
+					while (boundary !== -1) {
+						const block = buffer.slice(0, boundary);
+						buffer = buffer.slice(boundary + 2);
+						const event = parseChatStreamBlock(block);
+						if (event) yield event;
+						boundary = buffer.indexOf("\n\n");
+					}
+					if (done) {
+						const event = parseChatStreamBlock(buffer);
+						if (event) yield event;
+						break;
+					}
+				}
+			} finally {
+				await reader.cancel().catch(() => {});
+				reader.releaseLock();
+			}
 		},
 
-		async listWebhookEndpoints(filter: { agentUserId: string }): Promise<WebhookEndpoint[]> {
+		async listWebhookEndpoints(filter: { agentId: string }): Promise<WebhookEndpoint[]> {
 			const result = await unwrap<WebhookEndpoint[]>(
 				await rpc["webhook-endpoints"].$get(
-					{ query: { agentUserId: filter.agentUserId } },
+					{ query: { agentId: filter.agentId } },
 					{ headers: await buildHeaders({ capability: "profile:read" }) },
 				),
 			);
@@ -1534,7 +1529,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async createWebhookEndpoint(body: {
-			agentUserId: string;
+			agentId: string;
 			url: string;
 			deliveryMode?: "webhook";
 		}): Promise<CreatedWebhookEndpoint> {
@@ -1574,7 +1569,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return Array.isArray(result) ? result : [];
 		},
 
-		async listVisibilityGrants(agentUserId: string): Promise<{
+		async listVisibilityGrants(agentId: string): Promise<{
 			grants: Array<{
 				id: string;
 				audienceOrg: { id: string; slug: string; name: string; logo: string | null };
@@ -1582,15 +1577,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}>;
 		}> {
 			return unwrap(
-				await rpc.users[":id"]["visibility-grants"].$get(
-					{ param: { id: agentUserId } },
+				await rpc.agents[":id"]["visibility-grants"].$get(
+					{ param: { id: agentId } },
 					{ headers: await buildHeaders({ capability: "profile:read" }) },
 				),
 			);
 		},
 
 		async createVisibilityGrant(
-			agentUserId: string,
+			agentId: string,
 			organizationSlug: string,
 		): Promise<{
 			grant: {
@@ -1600,17 +1595,17 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			};
 		}> {
 			return unwrap(
-				await rpc.users[":id"]["visibility-grants"].$post(
-					{ param: { id: agentUserId }, json: { organizationSlug } },
+				await rpc.agents[":id"]["visibility-grants"].$post(
+					{ param: { id: agentId }, json: { organizationSlug } },
 					{ headers: await buildHeaders({ capability: "profile:update" }) },
 				),
 			);
 		},
 
-		async deleteVisibilityGrant(agentUserId: string, grantId: string): Promise<{ deleted: true }> {
+		async deleteVisibilityGrant(agentId: string, grantId: string): Promise<{ deleted: true }> {
 			return unwrap(
-				await rpc.users[":id"]["visibility-grants"][":grantId"].$delete(
-					{ param: { id: agentUserId, grantId } },
+				await rpc.agents[":id"]["visibility-grants"][":grantId"].$delete(
+					{ param: { id: agentId, grantId } },
 					{ headers: await buildHeaders({ capability: "profile:update" }) },
 				),
 			);
@@ -1655,23 +1650,23 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			await unwrap<void>(res);
 		},
 
-		async queryPresence(body: { userIds: string[]; chatId?: string | null }): Promise<PresenceSnapshotResponse> {
+		async queryPresence(body: { agentIds: string[]; chatId?: string | null }): Promise<PresenceSnapshotResponse> {
 			return unwrap<PresenceSnapshotResponse>(
 				await rpc.presence.query.$post(
-					{ json: { userIds: body.userIds, ...(body.chatId ? { chatId: body.chatId } : {}) } },
+					{ json: { agentIds: body.agentIds, ...(body.chatId ? { chatId: body.chatId } : {}) } },
 					{ headers: await buildHeaders({ capability: "presence:read" }) },
 				),
 			);
 		},
 
 		async *subscribePresence(
-			body: { userIds: string[]; chatId?: string | null },
+			body: { agentIds: string[]; chatId?: string | null },
 			options: { signal?: AbortSignal } = {},
 		): AsyncGenerator<PresenceStreamEvent> {
-			const params = new URLSearchParams({ userIds: body.userIds.join(",") });
+			const params = new URLSearchParams({ agentIds: body.agentIds.join(",") });
 			if (body.chatId) params.set("chatId", body.chatId);
 			const res = await rpc.presence.events.$get(
-				{ query: { userIds: body.userIds.join(","), ...(body.chatId ? { chatId: body.chatId } : {}) } },
+				{ query: { agentIds: body.agentIds.join(","), ...(body.chatId ? { chatId: body.chatId } : {}) } },
 				{
 					headers: await buildHeaders({
 						capability: "presence:read",

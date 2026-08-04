@@ -77,54 +77,53 @@ function modeOptionsForCategory(category: PiiCategory): PiiMode[] {
 export function useChatPermissionsController({
 	chat,
 	currentUserId,
-	selectedSenderUserId,
-	onSenderUserIdChange,
-	requiredSenderUserId = null,
+	selectedSenderAgentId,
+	onSenderAgentIdChange,
+	requiredSenderAgentId = null,
 }: {
 	chat: Chat | undefined;
 	currentUserId: string | null;
-	selectedSenderUserId?: string | null;
-	onSenderUserIdChange?: (senderUserId: string) => void;
-	requiredSenderUserId?: string | null;
+	selectedSenderAgentId?: string | null;
+	onSenderAgentIdChange?: (senderAgentId: string) => void;
+	requiredSenderAgentId?: string | null;
 }) {
 	const { data: agents = [] } = useAgents({
 		enabled: !!currentUserId,
 		viewerId: currentUserId ?? undefined,
 	});
 	const [open, setOpen] = useState(false);
-	const [uncontrolledSenderUserId, setUncontrolledSenderUserId] = useState<string | null>(null);
+	const [uncontrolledSenderAgentId, setUncontrolledSenderAgentId] = useState<string | null>(null);
 
 	// Senders the current user can manage: their own identity plus any managed agent that participates
 	// in this chat. Never the external participant (the endpoint would 403).
 	const candidates = useMemo(() => {
 		if (!chat) return [];
-		const owned = new Set<string>(agents.filter((agent) => agent.canManage !== false).map((agent) => agent.userId));
-		if (currentUserId) owned.add(currentUserId);
-		return [chat.userAId, chat.userBId].filter((id) => owned.has(id));
-	}, [chat, agents, currentUserId]);
-	const chosenSenderUserId = selectedSenderUserId === undefined ? uncontrolledSenderUserId : selectedSenderUserId;
-	const requiredSenderIsValid = requiredSenderUserId !== null && candidates.includes(requiredSenderUserId);
-	const requiredSenderIsInvalid = requiredSenderUserId !== null && !requiredSenderIsValid;
+		const owned = new Set<string>(agents.filter((agent) => agent.canManage !== false).map((agent) => agent.agentId));
+		return [chat.agentAId, chat.agentBId].filter((id) => owned.has(id));
+	}, [chat, agents]);
+	const chosenSenderAgentId = selectedSenderAgentId === undefined ? uncontrolledSenderAgentId : selectedSenderAgentId;
+	const requiredSenderIsValid = requiredSenderAgentId !== null && candidates.includes(requiredSenderAgentId);
+	const requiredSenderIsInvalid = requiredSenderAgentId !== null && !requiredSenderIsValid;
 	const senderLocked = requiredSenderIsValid;
-	const effectiveSenderUserId = requiredSenderIsValid
-		? requiredSenderUserId
+	const effectiveSenderAgentId = requiredSenderIsValid
+		? requiredSenderAgentId
 		: requiredSenderIsInvalid
 			? null
-			: chosenSenderUserId && candidates.includes(chosenSenderUserId)
-				? chosenSenderUserId
+			: chosenSenderAgentId && candidates.includes(chosenSenderAgentId)
+				? chosenSenderAgentId
 				: null;
 	const isAdmin =
-		!!effectiveSenderUserId &&
-		effectiveSenderUserId !== currentUserId &&
-		agents.some((agent) => agent.userId === effectiveSenderUserId);
+		!!effectiveSenderAgentId &&
+		effectiveSenderAgentId !== currentUserId &&
+		agents.some((agent) => agent.agentId === effectiveSenderAgentId);
 
-	const setSenderUserId = useCallback(
-		(senderUserId: string) => {
-			if (!chat || senderLocked || !candidates.includes(senderUserId)) return;
-			if (selectedSenderUserId === undefined) setUncontrolledSenderUserId(senderUserId);
-			onSenderUserIdChange?.(senderUserId);
+	const setSenderAgentId = useCallback(
+		(senderAgentId: string) => {
+			if (!chat || senderLocked || !candidates.includes(senderAgentId)) return;
+			if (selectedSenderAgentId === undefined) setUncontrolledSenderAgentId(senderAgentId);
+			onSenderAgentIdChange?.(senderAgentId);
 		},
-		[candidates, chat, onSenderUserIdChange, selectedSenderUserId, senderLocked],
+		[candidates, chat, onSenderAgentIdChange, selectedSenderAgentId, senderLocked],
 	);
 
 	useEffect(() => {
@@ -132,26 +131,26 @@ export function useChatPermissionsController({
 		if (requiredSenderIsInvalid) return;
 		if (candidates.length === 1) {
 			const onlyCandidate = candidates[0];
-			if (onlyCandidate && chosenSenderUserId !== onlyCandidate) setSenderUserId(onlyCandidate);
+			if (onlyCandidate && chosenSenderAgentId !== onlyCandidate) setSenderAgentId(onlyCandidate);
 			return;
 		}
-		if (selectedSenderUserId === undefined && chosenSenderUserId && !candidates.includes(chosenSenderUserId)) {
-			setUncontrolledSenderUserId(null);
+		if (selectedSenderAgentId === undefined && chosenSenderAgentId && !candidates.includes(chosenSenderAgentId)) {
+			setUncontrolledSenderAgentId(null);
 		}
 	}, [
 		candidates,
 		chat,
-		chosenSenderUserId,
+		chosenSenderAgentId,
 		requiredSenderIsInvalid,
-		selectedSenderUserId,
+		selectedSenderAgentId,
 		senderLocked,
-		setSenderUserId,
+		setSenderAgentId,
 	]);
 
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
-	const canView = !!effectiveSenderUserId && (isAdmin || effectiveSenderUserId === currentUserId);
-	const { data: permissions } = useChatPermissions(chat?.id, effectiveSenderUserId ?? undefined, canView);
+	const canView = !!effectiveSenderAgentId && (isAdmin || effectiveSenderAgentId === currentUserId);
+	const { data: permissions } = useChatPermissions(chat?.id, effectiveSenderAgentId ?? undefined, canView);
 
 	const pendingRequests = useMemo(
 		() => permissions?.requests.filter((r) => r.status === "pending") ?? [],
@@ -162,8 +161,8 @@ export function useChatPermissionsController({
 		chat,
 		available: candidates.length > 0,
 		candidates,
-		senderUserId: effectiveSenderUserId,
-		setSenderUserId,
+		senderAgentId: effectiveSenderAgentId,
+		setSenderAgentId,
 		senderLocked,
 		requiredSenderIsInvalid,
 		isAdmin,
@@ -179,13 +178,13 @@ export type ChatPermissionsController = ReturnType<typeof useChatPermissionsCont
 
 /** Main-chat sender picker. Ambiguous managed chats stay read-only until the owner chooses a side. */
 export function ChatSenderSelector({ controller }: { controller: ChatPermissionsController }) {
-	const { candidates, chat, senderUserId } = controller;
+	const { candidates, chat, senderAgentId } = controller;
 	if (!chat || controller.senderLocked || candidates.length < 2) return null;
 
 	return (
 		<div className="flex shrink-0 items-center gap-2 border-b bg-muted/30 px-4 py-2">
 			<span className="text-sm text-muted-foreground">Send as</span>
-			<Select value={senderUserId ?? undefined} onValueChange={controller.setSenderUserId}>
+			<Select value={senderAgentId ?? undefined} onValueChange={controller.setSenderAgentId}>
 				<SelectTrigger aria-label="Send as" className="w-56">
 					<SelectValue placeholder="Choose an agent" />
 				</SelectTrigger>
@@ -197,7 +196,7 @@ export function ChatSenderSelector({ controller }: { controller: ChatPermissions
 					))}
 				</SelectContent>
 			</Select>
-			{!senderUserId && <span className="text-xs text-muted-foreground">Choose a sender to write messages.</span>}
+			{!senderAgentId && <span className="text-xs text-muted-foreground">Choose a sender to write messages.</span>}
 		</div>
 	);
 }
@@ -266,10 +265,10 @@ export function ChatPermissionsBanner({ controller }: { controller: ChatPermissi
 
 /** The permissions dialog: requests, per-category policy, and active grants. Rendered once per chat. */
 export function ChatPermissionsDialog({ controller }: { controller: ChatPermissionsController }) {
-	const { chat, permissions, senderUserId, isAdmin, candidates } = controller;
+	const { chat, permissions, senderAgentId, isAdmin, candidates } = controller;
 	if (!chat || !controller.available) return null;
 
-	const recipientName = permissions ? participantName(chat, permissions.recipientUserId) : null;
+	const recipientName = permissions ? participantName(chat, permissions.recipientAgentId) : null;
 
 	return (
 		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
@@ -279,7 +278,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					<DialogDescription>
 						Control which sensitive values{" "}
 						<span className="font-medium text-foreground">
-							{senderUserId ? participantName(chat, senderUserId) : "this sender"}
+							{senderAgentId ? participantName(chat, senderAgentId) : "this sender"}
 						</span>{" "}
 						may send{recipientName ? ` to ${recipientName}` : ""}.
 					</DialogDescription>
@@ -288,7 +287,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 				{candidates.length > 1 && !controller.senderLocked && (
 					<div className="flex items-center gap-2">
 						<span className="text-sm text-muted-foreground">Sender</span>
-						<Select value={senderUserId ?? undefined} onValueChange={controller.setSenderUserId}>
+						<Select value={senderAgentId ?? undefined} onValueChange={controller.setSenderAgentId}>
 							<SelectTrigger className="flex-1">
 								<SelectValue placeholder="Choose an acting agent" />
 							</SelectTrigger>
@@ -340,16 +339,16 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 						<TabsContent value="requests">
 							<RequestsTab
 								chatId={chat.id}
-								senderUserId={senderUserId}
+								senderAgentId={senderAgentId}
 								canManage={isAdmin}
 								requests={permissions.requests}
 							/>
 						</TabsContent>
 						<TabsContent value="policy">
 							<PolicyTab
-								key={senderUserId ?? ""}
+								key={senderAgentId ?? ""}
 								chatId={chat.id}
-								senderUserId={senderUserId}
+								senderAgentId={senderAgentId}
 								canManage={isAdmin}
 								modes={permissions.modes}
 							/>
@@ -357,7 +356,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 						<TabsContent value="grants">
 							<GrantsTab
 								chatId={chat.id}
-								senderUserId={senderUserId}
+								senderAgentId={senderAgentId}
 								canManage={isAdmin}
 								grants={permissions.grants}
 							/>
@@ -371,17 +370,17 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 
 function RequestsTab({
 	chatId,
-	senderUserId,
+	senderAgentId,
 	canManage,
 	requests,
 }: {
 	chatId: string;
-	senderUserId: string | null;
+	senderAgentId: string | null;
 	canManage: boolean;
 	requests: ChatPermissionRequest[];
 }) {
-	const approve = useApprovePermissionRequest(chatId, senderUserId ?? undefined);
-	const deny = useDenyPermissionRequest(chatId, senderUserId ?? undefined);
+	const approve = useApprovePermissionRequest(chatId, senderAgentId ?? undefined);
+	const deny = useDenyPermissionRequest(chatId, senderAgentId ?? undefined);
 	const pending = requests.filter((r) => r.status === "pending");
 	const past = requests.filter((r) => r.status !== "pending");
 
@@ -484,12 +483,12 @@ function RequestsTab({
 
 function PolicyTab({
 	chatId,
-	senderUserId,
+	senderAgentId,
 	canManage,
 	modes,
 }: {
 	chatId: string;
-	senderUserId: string | null;
+	senderAgentId: string | null;
 	canManage: boolean;
 	modes: Record<PiiCategory, PiiMode>;
 }) {
@@ -498,9 +497,9 @@ function PolicyTab({
 	const dirty = PII_CATEGORIES.some((c) => draft[c] !== modes[c]);
 
 	async function handleSave() {
-		if (!senderUserId) return;
+		if (!senderAgentId) return;
 		try {
-			await setPolicy.mutateAsync({ senderUserId, pii: draft });
+			await setPolicy.mutateAsync({ senderAgentId, pii: draft });
 			toast.success("Sharing policy updated");
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to update policy");
@@ -555,16 +554,16 @@ function PolicyTab({
 
 function GrantsTab({
 	chatId,
-	senderUserId,
+	senderAgentId,
 	canManage,
 	grants,
 }: {
 	chatId: string;
-	senderUserId: string | null;
+	senderAgentId: string | null;
 	canManage: boolean;
 	grants: ChatShareGrant[];
 }) {
-	const revoke = useRevokeChatGrant(chatId, senderUserId ?? undefined);
+	const revoke = useRevokeChatGrant(chatId, senderAgentId ?? undefined);
 	const [toRevoke, setToRevoke] = useState<ChatShareGrant | null>(null);
 
 	async function handleRevoke() {
@@ -645,8 +644,8 @@ function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
 }
 
 function participantName(chat: Chat, userId: string) {
-	if (chat.userAId === userId) return chat.userAName;
-	if (chat.userBId === userId) return chat.userBName;
+	if (chat.agentAId === userId) return chat.agentAId;
+	if (chat.agentBId === userId) return chat.agentBId;
 	return "Unknown";
 }
 

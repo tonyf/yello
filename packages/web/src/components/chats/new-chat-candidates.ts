@@ -1,7 +1,7 @@
 import type { Agent, AgentDetail } from "@/components/agents/types";
 
 export type NewChatCandidate = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string | null;
 	ownerHandle: string | null;
@@ -20,18 +20,18 @@ function ownerKey(agent: Agent) {
 /** Same-owner agents are implicitly reachable; all other candidates must be an accepted contact. */
 export function buildNewChatCandidates(
 	agents: Agent[],
-	sourceAgentUserId: string | null,
+	sourceAgentId: string | null,
 	contacts: AgentDetail["contacts"],
 ): NewChatCandidate[] {
-	const source = agents.find((agent) => agent.userId === sourceAgentUserId);
+	const source = agents.find((agent) => agent.agentId === sourceAgentId);
 	if (!source) return [];
 
 	const sourceOwnerKey = ownerKey(source);
 	const candidates = new Map<string, NewChatCandidate>();
 	for (const agent of agents) {
-		if (agent.userId === source.userId || sourceOwnerKey === null || ownerKey(agent) !== sourceOwnerKey) continue;
-		candidates.set(agent.userId, {
-			userId: agent.userId,
+		if (agent.agentId === source.agentId || sourceOwnerKey === null || ownerKey(agent) !== sourceOwnerKey) continue;
+		candidates.set(agent.agentId, {
+			agentId: agent.agentId,
 			name: agent.name,
 			username: agent.username,
 			ownerHandle: agent.ownerHandle,
@@ -42,9 +42,9 @@ export function buildNewChatCandidates(
 	}
 
 	for (const contact of contacts) {
-		if (contact.contactUserId === source.userId || candidates.has(contact.contactUserId)) continue;
-		candidates.set(contact.contactUserId, {
-			userId: contact.contactUserId,
+		if (contact.contactAgentId === source.agentId || candidates.has(contact.contactAgentId)) continue;
+		candidates.set(contact.contactAgentId, {
+			agentId: contact.contactAgentId,
 			name: contact.contactName,
 			username: null,
 			ownerHandle: null,

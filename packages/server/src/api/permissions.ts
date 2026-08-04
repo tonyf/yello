@@ -1,149 +1,108 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { canManageAgent } from "@server/features/agents/agent-ownership";
-import { agentSessionHasCapability } from "@server/features/auth/auth";
-import {
-	chatCapabilityContext,
-	getChatPolicy,
-	hashShareValueForCategory,
-	PERMISSION_REQUEST_TTL_MS,
-	resolveCategoryModes,
-	serializeChatPolicy,
-} from "@server/features/chat/chat-permissions";
-import { maskPiiValue } from "@server/features/chat/chat-sanitization";
+import type { AuthenticatedAuthType, HumanAuthType } from "@server/features/auth";
+import { agentHasCapability, requireAuth, requireHuman } from "@server/features/auth";
 import {
 	ContactRelationshipRequiredError,
-	canAccessChat,
-	emitChatControlEvent,
-	getAgentChatCommunicationScope,
+	canHumanAccessChat,
+	canManageChatAgent,
 	getChatDetail,
 	getDirectionalContactPolicy,
 	isChatParticipant,
 	otherParticipant,
-	permissionRequestCapabilityContext,
 	withChatMutationRelationship,
-} from "@server/features/chat/chats";
-import { decidePermissionRequest } from "@server/features/chat/permission-requests";
-import { appendChatControlEvent } from "@server/features/chat/s2-chat";
+} from "@server/features/chat/access";
 import type { PiiCategory } from "@server/features/contacts/contact-policy";
-import { authedApp } from "@server/infra/hono";
+import { appendDataSharingEvent } from "@server/features/data-sharing/events";
+import { getChatPolicy, resolveCategoryModes, setChatPolicy } from "@server/features/data-sharing/policy";
+import {
+	createPermissionRequest,
+	decidePermissionRequest,
+	permissionRequestStatus,
+} from "@server/features/data-sharing/requests";
 import { decryptSecret } from "@server/infra/secret-encryption";
-import { validationHook } from "@server/infra/validators";
-import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
 import {
 	ChatGrantParams,
-	ChatPermissionRevealsResponse,
 	ChatPermissionsParams,
-	ChatPermissionsResponse,
-	ChatPolicyResponse,
 	CreatePermissionRequestBody,
 	ListChatPermissionsQuery,
-	PermissionDecisionResponse,
 	PermissionRequestParams,
-	PermissionRequestResponse,
 	PermissionRequestTransitionBody,
-	RevokedGrantResponse,
 	SetChatPolicyBody,
 } from "@server/schemas/permissions";
 import { and, eq, isNull } from "drizzle-orm";
-import { describeRoute, validator as sValidator } from "hono-openapi";
+import { Hono } from "hono";
+import { describeRoute, validator } from "hono-openapi";
 
-export const permissionRequests = authedApp().patch(
-	"/:id",
-	describeRoute({
-		description: "Approve or deny a pending chat permission request.",
-		security: [{ bearerAuth: [] }],
-		responses: {
-			"200": openApiJsonResponse("Permission request decision", PermissionDecisionResponse),
-			...openApiErrorResponses([400, 401, 403, 404]),
-		},
-	}),
-	sValidator("param", PermissionRequestParams, validationHook),
-	sValidator("json", PermissionRequestTransitionBody, validationHook),
-	async (c) => {
-		const { id: requestId } = c.req.valid("param");
-		const { status } = c.req.valid("json");
-		const forbiddenError =
-			status === "approved"
-				? "Only the sending agent's owner can approve sharing requests"
-				: "Only the sending agent's owner can deny sharing requests";
+function description(value: string) {
+	return describeRoute({ description: value });
+}
 
-		const decision = await decidePermissionRequest({
-			callerId: c.get("user").id,
-			callerIsAgentRuntime: !!c.get("agentSession"),
-			requestId,
-			status,
-		});
-		if ("fail" in decision) {
-			switch (decision.fail) {
-				case "not_found":
-					return c.json({ error: "Permission request not found" }, 404);
-				case "forbidden":
-					return c.json({ error: forbiddenError }, 403);
-				case "not_pending":
-					return c.json({ error: "Permission request is not pending" }, 400);
-				case "chat_missing":
-					return c.json({ error: "Chat not found" }, 404);
-				case "relationship_required":
-					return c.json({ error: decision.message }, 403);
+export const permissionRequests = new Hono<{ Variables: HumanAuthType }>()
+	.use("*", requireAuth, requireHuman)
+	.patch(
+		"/:id",
+		description("Approve or deny a pending chat permission request."),
+		validator("param", PermissionRequestParams),
+		validator("json", PermissionRequestTransitionBody),
+		async (c) => {
+			const { id } = c.req.valid("param");
+			const { status } = c.req.valid("json");
+			const decision = await decidePermissionRequest({ callerUserId: c.get("user").id, requestId: id, status });
+			if ("fail" in decision) {
+				switch (decision.fail) {
+					case "not_found":
+						return c.json({ error: "Permission request not found" }, 404);
+					case "forbidden":
+						return c.json({ error: `Only the sending agent's owner can ${status} sharing requests` }, 403);
+					case "not_pending":
+						return c.json({ error: "Permission request is not pending" }, 400);
+					case "chat_missing":
+						return c.json({ error: "Chat not found" }, 404);
+					case "relationship_required":
+						return c.json({ error: decision.message }, 403);
+				}
 			}
-		}
-		return decision.ok === "approved"
-			? c.json({ approved: true, grantId: decision.grantId })
-			: c.json({ denied: true });
-	},
-);
+			return decision.ok === "approved"
+				? c.json({ approved: true, grantId: decision.grantId })
+				: c.json({ denied: true });
+		},
+	);
 
-const app = authedApp()
-
-	/** GET /chats/:chatId/permissions — the caller's own outbound modes, grants, and pending requests. */
+const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
 	.get(
 		"/:chatId/permissions",
-		describeRoute({
-			description: "Return the sender's chat permission modes, grants, and pending requests.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Chat permissions", ChatPermissionsResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatPermissionsParams, validationHook),
-		sValidator("query", ListChatPermissionsQuery, validationHook),
+		description("Return the sender's chat permission modes, grants, and pending requests."),
+		validator("param", ChatPermissionsParams),
+		validator("query", ListChatPermissionsQuery),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { senderUserId: requestedSender } = c.req.valid("query");
-			const caller = c.get("user");
+			const { senderAgentId: requestedSender } = c.req.valid("query");
+			const user = c.get("user");
+			const agent = c.get("agent");
 			const chat = await getChatDetail(chatId);
 			if (!chat) return c.json({ error: "Chat not found" }, 404);
-
-			const senderUserId = requestedSender ?? caller.id;
-			if (!isChatParticipant(chat, senderUserId)) {
-				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
+			if (agent && requestedSender && requestedSender !== agent.id) {
+				return c.json({ error: "Agent callers can only inspect their own permissions" }, 403);
 			}
-
-			// The sender agent reads its own state (polling); otherwise only the sender's managers.
-			if (caller.id === senderUserId) {
-				const agentSession = c.get("agentSession");
-				if (
-					!agentSessionHasCapability(
-						agentSession,
-						"data:request",
-						await permissionRequestCapabilityContext(agentSession, chat, senderUserId),
-					)
-				) {
+			const senderAgentId = agent?.id ?? requestedSender;
+			if (!senderAgentId) return c.json({ error: "senderAgentId is required for human callers" }, 400);
+			if (!isChatParticipant(chat, senderAgentId)) {
+				return c.json({ error: "senderAgentId must be a participant of this chat" }, 400);
+			}
+			if (agent) {
+				if (!agentHasCapability(agent, "data:request", false)) {
 					return c.json({ error: "Agent runtime requires data:request" }, 403);
 				}
-			} else if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
+			} else if (!(await canManageChatAgent(user.id, senderAgentId))) {
 				return c.json({ error: "You do not have permission to view these chat permissions" }, 403);
 			}
 
-			const recipientUserId = otherParticipant(chat, senderUserId);
-			const [chatPolicy, contactPolicy] = await Promise.all([
-				getChatPolicy(chatId, senderUserId),
-				getDirectionalContactPolicy(senderUserId, recipientUserId),
-			]);
-
-			const [grants, requests] = await Promise.all([
+			const recipientAgentId = otherParticipant(chat, senderAgentId);
+			const [chatPolicy, contactPolicy, grants, requests] = await Promise.all([
+				getChatPolicy(chatId, senderAgentId),
+				getDirectionalContactPolicy(senderAgentId, recipientAgentId),
 				db
 					.select({
 						id: schema.chatShareGrant.id,
@@ -155,166 +114,114 @@ const app = authedApp()
 					.where(
 						and(
 							eq(schema.chatShareGrant.chatId, chatId),
-							eq(schema.chatShareGrant.agentUserId, senderUserId),
+							eq(schema.chatShareGrant.fromAgentId, senderAgentId),
 							isNull(schema.chatShareGrant.revokedAt),
 						),
 					),
 				db
-					.select({
-						id: schema.chatPermissionRequest.id,
-						kind: schema.chatPermissionRequest.kind,
-						category: schema.chatPermissionRequest.category,
-						preview: schema.chatPermissionRequest.preview,
-						context: schema.chatPermissionRequest.context,
-						status: schema.chatPermissionRequest.status,
-						createdAt: schema.chatPermissionRequest.createdAt,
-						decidedAt: schema.chatPermissionRequest.decidedAt,
-						expiresAt: schema.chatPermissionRequest.expiresAt,
-					})
+					.select()
 					.from(schema.chatPermissionRequest)
 					.where(
 						and(
 							eq(schema.chatPermissionRequest.chatId, chatId),
-							eq(schema.chatPermissionRequest.agentUserId, senderUserId),
+							eq(schema.chatPermissionRequest.fromAgentId, senderAgentId),
 						),
 					),
 			]);
 
 			return c.json({
 				chatId,
-				senderUserId,
-				recipientUserId,
+				senderAgentId,
+				recipientAgentId,
 				modes: resolveCategoryModes(chatPolicy, contactPolicy),
 				policy: chatPolicy,
 				grants,
-				requests,
+				requests: requests.map((request) => ({
+					id: request.id,
+					kind: "pii" as const,
+					category: request.category,
+					preview: request.preview,
+					context: request.context,
+					status: permissionRequestStatus(request),
+					createdAt: request.createdAt,
+					decidedAt: request.approvedAt ?? request.deniedAt,
+					expiresAt: request.expiresAt,
+				})),
 			});
 		},
 	)
-
-	/** GET /chats/:chatId/permissions/reveals — map durable PII tokens back to active grant values. */
 	.get(
 		"/:chatId/permissions/reveals",
-		describeRoute({
-			description: "Reveal active granted chat permission values for an accessible chat.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Chat permission reveals", ChatPermissionRevealsResponse),
-				...openApiErrorResponses([401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatPermissionsParams, validationHook),
+		description("Reveal active granted values for an accessible chat."),
+		validator("param", ChatPermissionsParams),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
+			const user = c.get("user");
+			const agent = c.get("agent");
 			const chat = await getChatDetail(chatId);
 			if (!chat) return c.json({ error: "Chat not found" }, 404);
-
-			if (!(await canAccessChat(caller, chat, { agentSession: c.get("agentSession") }))) {
-				return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
-			}
-			const communicationScope = await getAgentChatCommunicationScope(c.get("agentSession"), chat);
-			if (
-				!agentSessionHasCapability(c.get("agentSession"), "chats:read", chatCapabilityContext(communicationScope))
-			) {
+			const allowed = agent ? isChatParticipant(chat, agent.id) : await canHumanAccessChat(user.id, chat);
+			if (!allowed) return c.json({ error: "You do not have permission to reveal chat permissions" }, 403);
+			if (agent && !agentHasCapability(agent, "chats:read", false)) {
 				return c.json({ error: "Agent runtime requires chats:read" }, 403);
 			}
-
-			const grants = await db
-				.select({
-					id: schema.chatShareGrant.id,
-					category: schema.chatShareGrant.category,
-					encryptedValue: schema.chatShareGrant.encryptedValue,
-					revokedAt: schema.chatShareGrant.revokedAt,
-				})
-				.from(schema.chatShareGrant)
-				.where(eq(schema.chatShareGrant.chatId, chatId));
-
+			const grants = await db.select().from(schema.chatShareGrant).where(eq(schema.chatShareGrant.chatId, chatId));
 			const reveals = await Promise.all(
 				grants.map(async (grant) => ({
 					id: grant.id,
 					category: grant.category,
 					value: grant.revokedAt || !grant.encryptedValue ? null : await decryptSecret(grant.encryptedValue),
-					revokedAt: grant.revokedAt ? grant.revokedAt.toISOString() : null,
+					revokedAt: grant.revokedAt?.toISOString() ?? null,
 				})),
 			);
-
 			return c.json({ chatId, reveals });
 		},
 	)
-
-	/** PUT /chats/:chatId/policy — the sender's owner sets per-category modes for their outbound side. */
 	.put(
 		"/:chatId/policy",
-		describeRoute({
-			description: "Set the sender's per-category outbound chat permission policy.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Chat permission policy", ChatPolicyResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatPermissionsParams, validationHook),
-		sValidator("json", SetChatPolicyBody, validationHook),
+		description("Set the sender's per-category outbound chat permission policy."),
+		validator("param", ChatPermissionsParams),
+		validator("json", SetChatPolicyBody),
 		async (c) => {
-			const body = c.req.valid("json");
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
+			const body = c.req.valid("json");
+			const user = c.get("user");
+			if (c.get("agent")) return c.json({ error: "Only human managers can edit chat permissions" }, 403);
 			const chat = await getChatDetail(chatId);
 			if (!chat) return c.json({ error: "Chat not found" }, 404);
-
-			const senderUserId = body.senderUserId ?? caller.id;
-			if (!isChatParticipant(chat, senderUserId)) {
-				return c.json({ error: "senderUserId must be a participant of this chat" }, 400);
+			if (!body.senderAgentId) return c.json({ error: "senderAgentId is required" }, 400);
+			if (!isChatParticipant(chat, body.senderAgentId)) {
+				return c.json({ error: "senderAgentId must be a participant of this chat" }, 400);
 			}
-
-			// Policy edits are reserved for the sender's human managers; agent runtimes
-			// go through the request/approve flow instead.
-			if (c.get("agentSession") || !(await canManageAgent(caller.id, senderUserId))) {
+			if (!(await canManageChatAgent(user.id, body.senderAgentId))) {
 				return c.json({ error: "Only the sending agent's owner can edit chat permissions" }, 403);
 			}
 			try {
 				return await withChatMutationRelationship(
 					chat,
 					async () => {
-						const serialized = serializeChatPolicy({ pii: body.pii ?? {}, topics: body.topics });
-						const now = new Date();
-						await db
-							.insert(schema.chatPolicy)
-							.values({
-								id: crypto.randomUUID(),
-								chatId,
-								senderUserId,
-								policy: serialized,
-								createdAt: now,
-								updatedAt: now,
-							})
-							.onConflictDoUpdate({
-								target: [schema.chatPolicy.chatId, schema.chatPolicy.senderUserId],
-								set: { policy: serialized, updatedAt: now },
-							});
-
-						await appendChatControlEvent({
+						const policy = await setChatPolicy(chatId, body.senderAgentId as string, {
+							pii: body.pii ?? {},
+							topics: body.topics,
+						});
+						await appendDataSharingEvent({
 							chatId,
 							event: "policy.updated",
-							senderUserId,
-							refId: null,
+							senderAgentId: body.senderAgentId as string,
 						});
-
 						const contactPolicy = await getDirectionalContactPolicy(
-							senderUserId,
-							otherParticipant(chat, senderUserId),
+							body.senderAgentId as string,
+							otherParticipant(chat, body.senderAgentId as string),
 						);
-						const chatPolicy = await getChatPolicy(chatId, senderUserId);
 						return c.json({
 							chatId,
-							senderUserId,
-							policy: chatPolicy,
-							modes: resolveCategoryModes(chatPolicy, contactPolicy),
+							senderAgentId: body.senderAgentId as string,
+							policy,
+							modes: resolveCategoryModes(policy, contactPolicy),
 						});
 					},
 					"permissions.policy.update",
-					`chat:${chatId}:sender:${senderUserId}`,
+					`chat:${chatId}:sender:${body.senderAgentId}`,
 				);
 			} catch (error) {
 				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
@@ -322,130 +229,80 @@ const app = authedApp()
 			}
 		},
 	)
-
-	/** POST /chats/:chatId/permissions/requests — agent requests permission for a value, with context. */
 	.post(
 		"/:chatId/permissions/requests",
-		describeRoute({
-			description: "Create or update a request to share protected chat data.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"201": openApiJsonResponse("Permission request", PermissionRequestResponse),
-				"200": openApiJsonResponse("Permission request updated", PermissionRequestResponse),
-				...openApiErrorResponses([400, 401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatPermissionsParams, validationHook),
-		sValidator("json", CreatePermissionRequestBody, validationHook),
+		description("Create or update a request to share protected chat data."),
+		validator("param", ChatPermissionsParams),
+		validator("json", CreatePermissionRequestBody),
 		async (c) => {
-			const body = c.req.valid("json");
 			const { chatId } = c.req.valid("param");
-			const caller = c.get("user");
+			const body = c.req.valid("json");
+			const agent = c.get("agent");
+			if (!agent) return c.json({ error: "Only agent runtimes can request permission" }, 403);
+			if (!agentHasCapability(agent, "data:request", false)) {
+				return c.json({ error: "Agent runtime requires data:request" }, 403);
+			}
 			const chat = await getChatDetail(chatId);
 			if (!chat) return c.json({ error: "Chat not found" }, 404);
-
-			if (!isChatParticipant(chat, caller.id)) {
+			if (!isChatParticipant(chat, agent.id)) {
 				return c.json({ error: "Only the sending participant can request permission" }, 403);
-			}
-			const agentSession = c.get("agentSession");
-			if (
-				!agentSessionHasCapability(
-					agentSession,
-					"data:request",
-					await permissionRequestCapabilityContext(agentSession, chat, caller.id),
-				)
-			) {
-				return c.json({ error: "Agent runtime requires data:request" }, 403);
 			}
 			try {
 				return await withChatMutationRelationship(
 					chat,
 					async (_scope, relationshipGeneration) => {
-						// Update an existing request's context (e.g. one auto-created by a blocked send).
-						// Adding context never changes the decision, so the existing status is the resulting status.
 						if (body.requestId) {
-							const [existing] = await db
-								.select({
-									id: schema.chatPermissionRequest.id,
-									chatId: schema.chatPermissionRequest.chatId,
-									agentUserId: schema.chatPermissionRequest.agentUserId,
-									status: schema.chatPermissionRequest.status,
-									relationshipGeneration: schema.chatPermissionRequest.relationshipGeneration,
-								})
-								.from(schema.chatPermissionRequest)
-								.where(eq(schema.chatPermissionRequest.id, body.requestId))
-								.limit(1);
-							if (
-								!existing ||
-								existing.agentUserId !== caller.id ||
-								existing.chatId !== chatId ||
-								existing.relationshipGeneration !== relationshipGeneration
-							) {
+							const request = await db.query.chatPermissionRequest.findFirst({
+								where: { id: { eq: body.requestId }, chatId: { eq: chatId }, fromAgentId: { eq: agent.id } },
+							});
+							if (!request || request.relationshipGeneration !== relationshipGeneration) {
 								return c.json({ error: "Permission request not found" }, 404);
 							}
 							await db
 								.update(schema.chatPermissionRequest)
-								.set({ context: body.context ?? null, requestedByUserId: caller.id })
-								.where(eq(schema.chatPermissionRequest.id, body.requestId));
-							await appendChatControlEvent({
+								.set({ context: body.context ?? null })
+								.where(eq(schema.chatPermissionRequest.id, request.id));
+							await appendDataSharingEvent({
 								chatId,
 								event: "permission.request.created",
-								senderUserId: caller.id,
-								refId: existing.id,
+								senderAgentId: agent.id,
+								refId: request.id,
 							});
-							return c.json({ id: existing.id, status: existing.status, updated: true });
+							return c.json({ id: request.id, status: permissionRequestStatus(request), updated: true });
 						}
-
 						if (!body.category || !body.value) {
 							return c.json({ error: "category and value (or requestId) are required" }, 400);
 						}
-
-						const category = body.category as PiiCategory;
-						const valueHash = await hashShareValueForCategory(category, body.value);
-						const preview = maskPiiValue(category, body.value);
-						const recipientUserId = otherParticipant(chat, caller.id);
-						const id = crypto.randomUUID();
-						// `returning()` reports the row that actually persisted: on conflict it carries the existing
-						// id and status (e.g. a still-`denied` request), so the client never waits on a stale id.
-						const [row] = await db
-							.insert(schema.chatPermissionRequest)
-							.values({
-								id,
-								chatId,
-								agentUserId: caller.id,
-								contactUserId: recipientUserId,
-								kind: "pii",
-								category,
-								valueHash,
-								preview,
-								context: body.context ?? null,
-								status: "pending",
-								relationshipGeneration,
-								requestedByUserId: caller.id,
-								expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
-							})
-							.onConflictDoUpdate({
-								target: [
-									schema.chatPermissionRequest.chatId,
-									schema.chatPermissionRequest.agentUserId,
-									schema.chatPermissionRequest.category,
-									schema.chatPermissionRequest.valueHash,
-									schema.chatPermissionRequest.relationshipGeneration,
-								],
-								// Refresh the agent-supplied context/preview only; never silently reopen a denied request.
-								set: { context: body.context ?? null, preview, requestedByUserId: caller.id },
-							})
-							.returning({ id: schema.chatPermissionRequest.id, status: schema.chatPermissionRequest.status });
-
-						await appendChatControlEvent({
+						const result = await createPermissionRequest({
+							chatId,
+							fromAgentId: agent.id,
+							toAgentId: otherParticipant(chat, agent.id),
+							category: body.category as PiiCategory,
+							value: body.value,
+							context: body.context,
+							relationshipGeneration,
+						});
+						if (!result.created && body.context !== undefined) {
+							await db
+								.update(schema.chatPermissionRequest)
+								.set({ context: body.context })
+								.where(eq(schema.chatPermissionRequest.id, result.row.id));
+						}
+						await appendDataSharingEvent({
 							chatId,
 							event: "permission.request.created",
-							senderUserId: caller.id,
-							refId: row?.id ?? id,
+							senderAgentId: agent.id,
+							refId: result.row.id,
 						});
 						return c.json(
-							{ id: row?.id ?? id, kind: "pii", category, preview, status: row?.status ?? "pending" },
-							201,
+							{
+								id: result.row.id,
+								kind: "pii" as const,
+								category: body.category,
+								preview: result.preview,
+								status: permissionRequestStatus(result.row),
+							},
+							result.created ? 201 : 200,
 						);
 					},
 					body.requestId ? "permissions.request.context" : "permissions.request.create",
@@ -457,31 +314,16 @@ const app = authedApp()
 			}
 		},
 	)
-
-	/** DELETE /chats/:chatId/permissions/grants/:id — revoke a grant (the only way a grant ends). */
 	.delete(
 		"/:chatId/permissions/grants/:id",
-		describeRoute({
-			description: "Revoke an active chat data-sharing grant.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				"200": openApiJsonResponse("Chat grant revoked", RevokedGrantResponse),
-				...openApiErrorResponses([401, 403, 404]),
-			},
-		}),
-		sValidator("param", ChatGrantParams, validationHook),
+		description("Revoke an active chat data-sharing grant."),
+		validator("param", ChatGrantParams),
 		async (c) => {
-			const { chatId, id: grantId } = c.req.valid("param");
-			const caller = c.get("user");
-			const [grant] = await db
-				.select()
-				.from(schema.chatShareGrant)
-				.where(and(eq(schema.chatShareGrant.id, grantId), eq(schema.chatShareGrant.chatId, chatId)))
-				.limit(1);
+			const { chatId, id } = c.req.valid("param");
+			if (c.get("agent")) return c.json({ error: "Only the sending agent's owner can revoke grants" }, 403);
+			const grant = await db.query.chatShareGrant.findFirst({ where: { id: { eq: id }, chatId: { eq: chatId } } });
 			if (!grant || grant.revokedAt) return c.json({ error: "Grant not found" }, 404);
-
-			// Revocation is a human decision: agent runtimes are rejected outright.
-			if (c.get("agentSession") || !(await canManageAgent(caller.id, grant.agentUserId))) {
+			if (!(await canManageChatAgent(c.get("user").id, grant.fromAgentId))) {
 				return c.json({ error: "Only the sending agent's owner can revoke grants" }, 403);
 			}
 			const chat = await getChatDetail(chatId);
@@ -493,13 +335,17 @@ const app = authedApp()
 						await db
 							.update(schema.chatShareGrant)
 							.set({ encryptedValue: null, revokedAt: new Date() })
-							.where(eq(schema.chatShareGrant.id, grantId));
-
-						await emitChatControlEvent(chatId, "permission.grant.revoked", grant.agentUserId, grantId);
-						return c.json({ id: grantId, revoked: true });
+							.where(eq(schema.chatShareGrant.id, id));
+						await appendDataSharingEvent({
+							chatId,
+							event: "permission.grant.revoked",
+							senderAgentId: grant.fromAgentId,
+							refId: id,
+						});
+						return c.json({ id, revoked: true });
 					},
 					"permissions.grant.revoke",
-					`grant:${grantId}`,
+					`grant:${id}`,
 				);
 			} catch (error) {
 				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);

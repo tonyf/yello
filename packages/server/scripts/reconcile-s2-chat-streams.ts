@@ -2,7 +2,7 @@
 import "dotenv/config";
 import { S2 } from "@s2-dev/streamstore";
 import { dbPool } from "../src/db";
-import { getS2ChatStreamName } from "../src/features/chat/s2-chat";
+import { chatStreamName } from "../src/infra/s2";
 
 const CHUNK_SIZE = 500;
 
@@ -37,7 +37,7 @@ try {
 		accessToken,
 		...(basinEndpoint ? { endpoints: { basin: basinEndpoint } } : {}),
 	});
-	const prefix = getS2ChatStreamName("");
+	const prefix = chatStreamName("");
 	let scanned = 0;
 	let enqueued = 0;
 	let chunk: string[] = [];

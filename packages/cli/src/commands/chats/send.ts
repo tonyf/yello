@@ -43,16 +43,14 @@ const sendCommand = defineCommand({
 				throw new Error("Specify exactly one of --to or --chat.");
 			}
 
-			const clientMessageId = crypto.randomUUID();
-
 			let chatId = flags.chat;
 			let targetLabel: string | null = null;
 			if (flags.to) {
 				const target = parseAgentHandle(flags.to);
 				const targetProfile = await runtime.api.getAgentProfile(target.ownerHandle, target.username);
 				const chat = await runtime.api.createChat({
-					agentUserId: runtime.user.id,
-					peerAgentUserId: targetProfile.agent.userId,
+					agentAId: runtime.agent.id,
+					agentBId: targetProfile.agent.agentId,
 				});
 				chatId = chat.id;
 				targetLabel = `${target.ownerHandle}/${target.username}`;
@@ -64,10 +62,9 @@ const sendCommand = defineCommand({
 			// when the daemon is running, then local regexes for structured values.
 			const guarded = await guardChatMessage(runtime.api, chatId, message);
 
-			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text, clientMessageId });
-			const offset = result.append.tail.seq_num;
-			updateChatOffset(chatId, runtime.user.id, offset);
-			await runtime.api.updateChatReadCursor(chatId, { lastReadSeqNum: offset }).catch(() => {});
+			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text });
+			const offset = result.append.start.seqNum;
+			updateChatOffset(chatId, runtime.agent.id, offset);
 
 			if (flags.json) {
 				printJson(
@@ -77,15 +74,14 @@ const sendCommand = defineCommand({
 							chatId,
 							target: targetLabel,
 							message: {
-								id: result.message.id,
 								chatId: result.message.chatId,
 								seqNum: offset,
 								author: {
-									userId: result.message.authorUserId,
-									name: runtime.user.name,
+									agentId: result.message.fromAgentId,
+									name: runtime.agent.name,
 									isSelf: true,
 								},
-								createdAt: result.message.createdAt,
+								createdAt: result.message.signature.createdAt,
 								content: result.message.content,
 								contentSha256: result.message.contentSha256,
 								integrity: {
@@ -100,7 +96,6 @@ const sendCommand = defineCommand({
 								seqNum: offset,
 								append: result.append,
 							},
-							webhookDelivery: result.webhookDelivery ?? null,
 							contentChanged: result.message.content !== message.trim(),
 							piiFilter: {
 								active: guarded.filterActive,
@@ -117,7 +112,7 @@ const sendCommand = defineCommand({
 
 			const target = targetLabel ? ` to ${bold(targetLabel)}` : "";
 			console.log(`${green("✓")} Sent message${target}`);
-			console.log(`  ${dim(`chat: ${chatId} · message: ${result.message.id} · offset: ${offset}`)}`);
+			console.log(`  ${dim(`chat: ${chatId} · offset: ${offset}`)}`);
 			if (guarded.redacted) {
 				console.log(`  ${dim("PII was redacted on-device before send.")}`);
 			}

@@ -7,10 +7,10 @@ describe("gateway privacy-safe output", () => {
 			chatId: "chat-sensitive",
 			peerName: "Peer",
 			seqNum: 42,
-			authorUserId: "agent-1",
+			authorAgentId: "agent-1",
 		});
 		expect(log.message).toBe("[chat chat-sen] received message 42 from Peer");
-		expect(log.metadata).toEqual({ chatId: "chat-sensitive", seqNum: 42, authorUserId: "agent-1" });
+		expect(log.metadata).toEqual({ chatId: "chat-sensitive", seqNum: 42, authorAgentId: "agent-1" });
 		expect(log).not.toHaveProperty("content");
 	});
 

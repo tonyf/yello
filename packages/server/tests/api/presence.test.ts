@@ -1,4 +1,4 @@
-import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/chat/presence";
+import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/presence/presence";
 import { resetRateLimitMemory } from "@server/infra/rate-limit";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -10,7 +10,7 @@ let dbResults: unknown[][] = [];
 let dbResultIndex = 0;
 const getChatDetail = vi.fn();
 const getOrgMembership = vi.fn();
-const listManagedAgentUserIds = vi.fn();
+const listManagedAgentIds = vi.fn();
 class MockContactRelationshipRequiredError extends Error {}
 const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
 
@@ -51,8 +51,8 @@ vi.mock("@server/db/schema", () => {
 	};
 	return {
 		member: makeTable("member", ["userId", "organizationId", "role"]),
-		chat: makeTable("chat", ["userAId", "userBId"]),
-		agentContact: makeTable("agentContact", ["agentUserId", "contactUserId"]),
+		chat: makeTable("chat", ["agentAId", "agentBId"]),
+		agentContact: makeTable("agentContact", ["agentId", "contactAgentId"]),
 	};
 });
 vi.mock("drizzle-orm", () => ({
@@ -72,21 +72,21 @@ vi.mock("@server/features/auth/auth", () => ({
 	}),
 }));
 vi.mock("@server/features/agents/agent-ownership", () => ({
-	listManagedAgentUserIds: (...args: unknown[]) => listManagedAgentUserIds(...args),
+	listManagedAgentIds: (...args: unknown[]) => listManagedAgentIds(...args),
 }));
-vi.mock("@server/features/chat/chats", () => ({
+vi.mock("@server/features/chat/access", () => ({
 	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
 	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
 		callback(await mockAssertChatMutationAllowed(chat)),
-	canAccessChat: async (caller: { id: string }, chat: { userAId: string; userBId: string }) =>
-		chat.userAId === caller.id || chat.userBId === caller.id,
+	canAccessChat: async (caller: { id: string }, chat: { agentAId: string; agentBId: string }) =>
+		chat.agentAId === caller.id || chat.agentBId === caller.id,
 	capabilityError: (capability: string) => ({ error: `Agent runtime requires ${capability}` }),
 	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
 	getAgentChatCommunicationScope: vi.fn(async () => "contacts"),
 	getChatDetail: (...args: unknown[]) => getChatDetail(...args),
 	getOrgMembership: (...args: unknown[]) => getOrgMembership(...args),
-	isChatParticipant: (chat: { userAId: string; userBId: string }, userId: string) =>
-		chat.userAId === userId || chat.userBId === userId,
+	isChatParticipant: (chat: { agentAId: string; agentBId: string }, userId: string) =>
+		chat.agentAId === userId || chat.agentBId === userId,
 	isOrgInspector: (role: string) => role === "owner" || role === "admin",
 }));
 
@@ -113,7 +113,7 @@ const {
 		kind: "web" | "agent";
 		state: "active" | "background" | "idle";
 	}) => Promise<unknown>;
-} = await import("@server/features/chat/presence");
+} = await import("@server/features/presence/presence");
 
 class RecordingPresenceAdapter implements PresenceAdapter {
 	records = new Map<string, PresenceSessionRecord>();
@@ -157,8 +157,8 @@ beforeEach(() => {
 	getChatDetail.mockReset();
 	getOrgMembership.mockReset();
 	getOrgMembership.mockResolvedValue(null);
-	listManagedAgentUserIds.mockReset();
-	listManagedAgentUserIds.mockResolvedValue([]);
+	listManagedAgentIds.mockReset();
+	listManagedAgentIds.mockResolvedValue([]);
 	mockAssertChatMutationAllowed.mockReset();
 	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
 	resetRateLimitMemory();
@@ -176,7 +176,7 @@ afterEach(() => {
 describe("presence routes", () => {
 	test("rejects chat-scoped presence writes after contact removal before Redis", async () => {
 		currentUser = { id: "agent-1", role: "agent" };
-		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
+		getChatDetail.mockResolvedValue({ id: "chat-1", agentAId: "agent-1", agentBId: "agent-2" });
 		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
 
 		const res = await authApp.request("/sessions", {
@@ -216,8 +216,8 @@ describe("presence routes", () => {
 		getChatDetail.mockResolvedValue({
 			id: "chat-1",
 			organizationId: "org-1",
-			userAId: "agent-1",
-			userBId: "agent-2",
+			agentAId: "agent-1",
+			agentBId: "agent-2",
 		});
 
 		const res = await authApp.request("/sessions", {
@@ -301,7 +301,7 @@ describe("presence routes", () => {
 	});
 
 	test("renews sessions with only the scoped presence token", async () => {
-		getChatDetail.mockResolvedValue({ id: "chat-1", userAId: "agent-1", userBId: "agent-2" });
+		getChatDetail.mockResolvedValue({ id: "chat-1", agentAId: "agent-1", agentBId: "agent-2" });
 		const token = signPresenceLeaseToken({
 			sessionId: "session-1",
 			userId: "agent-1",
@@ -383,7 +383,7 @@ describe("presence routes", () => {
 			"session-2",
 			record({ sessionId: "session-2", userId: "agent-2", state: "active", updatedAtMs: Date.now() }),
 		);
-		listManagedAgentUserIds.mockResolvedValue(["agent-2"]);
+		listManagedAgentIds.mockResolvedValue(["agent-2"]);
 
 		const res = await authApp.request("/query", {
 			method: "POST",
@@ -414,12 +414,12 @@ describe("presence routes", () => {
 		expect(sharedChat.status).toBe(200);
 		expect(acceptedContact.status).toBe(200);
 		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(1, {
-			userAId: "human-1",
-			userBId: "agent-chat",
+			agentAId: "human-1",
+			agentBId: "agent-chat",
 		});
 		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(2, {
-			userAId: "human-1",
-			userBId: "agent-contact",
+			agentAId: "human-1",
+			agentBId: "agent-contact",
 		});
 	});
 
@@ -476,7 +476,7 @@ describe("presence routes", () => {
 	});
 
 	test("coalesces invalidations into changed-user SSE deltas", async () => {
-		listManagedAgentUserIds.mockResolvedValue(["agent-2"]);
+		listManagedAgentIds.mockResolvedValue(["agent-2"]);
 		const res = await authApp.request("/events?userIds=human-1,agent-2");
 		const reader = res.body?.getReader();
 		if (!reader) throw new Error("Expected SSE response body");

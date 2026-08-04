@@ -1,39 +1,26 @@
-import {
-	type Chat,
-	isChatControlS2Record,
-	parseChatControlRecord,
-	type S2Batch,
-	type S2ChatAccess,
-	type VerifiedChatMessage,
-	verifyChatMessageRecord,
-} from "@yellobook/core";
+import type { Chat, ChatStreamEvent } from "@yellobook/core";
 import { useEffect, useRef, useState } from "react";
 import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-presence";
 import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
-import { chatMessageBody, chatReadCursorBody } from "../lib/chat-participant";
-import { getOrCreatePendingChatSend, type PendingChatSend, pendingChatSendKey } from "../lib/pending-send";
-import { guardTuiMessage, invalidateChatPiiModes } from "../lib/privacy-filter";
-import { runResilientS2Stream } from "../lib/s2-stream";
-import { latestValidSeqNum } from "../lib/unread";
+import { guardTuiMessage } from "../lib/privacy-filter";
 import { C } from "../theme";
 
 export function MessagesPane({
 	chat,
 	focused,
-	myUserId,
+	myAgentId,
 	publishAgentPresence,
 	canSend,
 	readOnlyMessage,
-	canPersistReadCursor,
 	onRead,
 	onError,
 }: {
 	chat: Chat | null;
 	focused: boolean;
-	myUserId: string;
+	myAgentId: string;
 	publishAgentPresence: boolean;
 	canSend: boolean;
 	readOnlyMessage: string;
@@ -43,145 +30,60 @@ export function MessagesPane({
 }) {
 	const api = useApi();
 	const reveals = useChatReveals(api, chat?.id ?? null);
-	const [messages, setMessages] = useState<VerifiedChatMessage[]>([]);
-	const [access, setAccess] = useState<S2ChatAccess | null>(null);
+	const [events, setEvents] = useState<ChatStreamEvent[]>([]);
 	const [loading, setLoading] = useState(false);
-	const [accessError, setAccessError] = useState<string | null>(null);
+	const [streamError, setStreamError] = useState<string | null>(null);
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [composerText, setComposerText] = useState("");
 	const sendingRef = useRef(false);
-	const pendingSendsRef = useRef(new Map<string, PendingChatSend>());
-	const presenceHeartbeatRef = useRef<ChatPresenceHeartbeat | null>(null);
-	const currentChatIdRef = useRef<string | null>(null);
-	const lastMarkedReadSeqRef = useRef<number | null>(null);
-	const refreshRevealsRef = useRef(reveals.refresh);
-	refreshRevealsRef.current = reveals.refresh;
+	const presenceRef = useRef<ChatPresenceHeartbeat | null>(null);
 
 	useEffect(() => {
-		if (!chat) {
-			setMessages([]);
-			setAccess(null);
-			setLoading(false);
-			setAccessError(null);
-			setSendError(null);
-			currentChatIdRef.current = null;
-			return;
-		}
-
-		if (chat.id === currentChatIdRef.current) return;
-
-		currentChatIdRef.current = chat.id;
-		lastMarkedReadSeqRef.current = null;
-		setMessages([]);
-		setAccess(null);
-		setLoading(true);
-		setAccessError(null);
-		setSendError(null);
-
-		let cancelled = false;
-
-		api.getS2ChatAccess(chat.id)
-			.then((a) => {
-				if (!cancelled) {
-					setAccess(a);
-					setLoading(false);
-				}
-			})
-			.catch((error: unknown) => {
-				if (!cancelled) {
-					const message = error instanceof Error ? error.message : "Failed to open chat history";
-					setAccessError(message);
-					onError?.(message);
-					setLoading(false);
-				}
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [chat, api, onError]);
-
-	useEffect(() => {
-		if (!access) return;
-
-		const streamingChatId = currentChatIdRef.current;
-		if (!streamingChatId) return;
-
+		setEvents([]);
+		setStreamError(null);
+		if (!chat) return;
 		const abortController = new AbortController();
-
-		void runResilientS2Stream({
-			chatId: streamingChatId,
-			getAccess: () => api.getS2ChatAccess(streamingChatId),
-			signal: abortController.signal,
-			onBatch: async (batch: S2Batch, acc: S2ChatAccess) => {
-				const newMessages: VerifiedChatMessage[] = [];
-				for (const record of batch.records) {
-					// chat.control records are invalidation signals, not thread content.
-					if (isChatControlS2Record(record)) {
-						const signal = parseChatControlRecord(record);
-						if (signal?.chatId === streamingChatId) {
-							if (signal.event === "permission.grant.revoked") refreshRevealsRef.current();
-							if (signal.event.startsWith("permission.") || signal.event === "policy.updated") {
-								invalidateChatPiiModes(streamingChatId);
-							}
-						}
-						continue;
+		let nextSeqNum = 0;
+		setLoading(true);
+		void (async () => {
+			while (!abortController.signal.aborted) {
+				try {
+					for await (const event of api.readChatMessages(chat.id, {
+						startIdx: nextSeqNum,
+						signal: abortController.signal,
+					})) {
+						nextSeqNum = Math.max(nextSeqNum, event.seqNum + 1);
+						setEvents((current) =>
+							current.some((candidate) => candidate.seqNum === event.seqNum) ? current : [...current, event],
+						);
+						setLoading(false);
+						onRead?.(chat.id, event.seqNum);
 					}
-					const verified = await verifyChatMessageRecord(record, acc.verificationJwk);
-					newMessages.push(verified);
+					if (!abortController.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 500));
+				} catch (error) {
+					if (abortController.signal.aborted) return;
+					const message = error instanceof Error ? error.message : "Failed to read chat";
+					setStreamError(message);
+					setLoading(false);
+					onError?.(message);
+					return;
 				}
-				if (abortController.signal.aborted) return;
-				setMessages((prev) => {
-					const merged = [...prev];
-					for (const msg of newMessages) {
-						if (!merged.some((message) => message.seqNum === msg.seqNum)) merged.push(msg);
-					}
-					merged.sort((a, b) => a.seqNum - b.seqNum);
-					return merged;
-				});
-			},
-		});
-
-		return () => {
-			abortController.abort();
-		};
-	}, [access, api.getS2ChatAccess]);
-
-	// Viewing always updates local unread state. Only authenticated agent mode advances the
-	// participant's server cursor; human-mode history viewing remains read-only.
-	useEffect(() => {
-		if (!chat || chat.id !== currentChatIdRef.current) return;
-		// Messages from a previous chat can linger for one commit after switching; only count this chat's.
-		const latest = latestValidSeqNum(messages.filter((m) => m.chatId === chat.id));
-		if (latest === null) return;
-		if (lastMarkedReadSeqRef.current !== null && lastMarkedReadSeqRef.current >= latest) return;
-		lastMarkedReadSeqRef.current = latest;
-		if (canPersistReadCursor) {
-			api.updateChatReadCursor(chat.id, chatReadCursorBody(myUserId, latest)).catch((error: unknown) => {
-				onError?.(error instanceof Error ? error.message : "Failed to update read cursor");
-			});
-		}
-		onRead?.(chat.id, latest);
-	}, [canPersistReadCursor, chat, messages, api, myUserId, onError, onRead]);
+			}
+		})();
+		return () => abortController.abort();
+	}, [api, chat, onError, onRead]);
 
 	useEffect(() => {
-		if (!chat || !access || !publishAgentPresence) return;
-
+		if (!chat || !publishAgentPresence) return;
 		const heartbeat = startChatPresenceHeartbeat(api, {
 			chatId: chat.id,
 			kind: "agent",
 			getState: () => (sendingRef.current ? "active" : "idle"),
 			onError: (message) => onError?.(`Presence unavailable: ${message}`),
 		});
-		presenceHeartbeatRef.current = heartbeat;
-
-		return () => {
-			heartbeat.stop();
-			if (presenceHeartbeatRef.current === heartbeat) {
-				presenceHeartbeatRef.current = null;
-			}
-		};
-	}, [chat, access, api, onError, publishAgentPresence]);
+		presenceRef.current = heartbeat;
+		return () => heartbeat.stop();
+	}, [api, chat, onError, publishAgentPresence]);
 
 	if (!chat) {
 		return (
@@ -194,119 +96,64 @@ export function MessagesPane({
 		);
 	}
 
-	const peerName = chat.userAId === myUserId ? chat.userBName : chat.userAName;
-	const peerUsername = chat.userAId === myUserId ? chat.userBUsername : chat.userAUsername;
-	const peerLabel = peerUsername ? `${peerName} (@${peerUsername})` : peerName;
+	const peerId = chat.agentAId === myAgentId ? chat.agentBId : chat.agentAId;
+	const selectedChat = chat;
+	const visibleMessages = events.filter((event) => event.type === "message").slice(-40);
 
-	async function handleSend(text: string) {
-		const trimmed = text.trim();
-		if (!canSend) {
-			setSendError(readOnlyMessage);
-			return;
-		}
-		if (!trimmed || !access || !chat || sendingRef.current) return;
-		const pendingKey = pendingChatSendKey(chat.id, myUserId);
-		setSendError(null);
-		onError?.(null);
+	async function handleSend() {
+		const content = composerText.trim();
+		if (!canSend || !content || sendingRef.current) return;
 		sendingRef.current = true;
-		void presenceHeartbeatRef.current?.beat();
-
+		setSendError(null);
 		try {
-			const pending = await getOrCreatePendingChatSend(pendingSendsRef.current.get(pendingKey) ?? null, {
-				chatId: chat.id,
-				participantUserId: myUserId,
-				sourceContent: trimmed,
-				// On-device PII redaction (redact-mode categories): model stage when
-				// the daemon is running, then local regexes for structured values.
-				prepareContent: async (content) => (await guardTuiMessage(api, chat.id, myUserId, content)).text,
-			});
-			pendingSendsRef.current.set(pendingKey, pending);
-			await api.sendChatMessage(
-				chat.id,
-				chatMessageBody({
-					participantUserId: myUserId,
-					content: pending.content,
-					clientMessageId: pending.clientMessageId,
-				}),
-			);
-			if (pendingSendsRef.current.get(pendingKey) === pending) pendingSendsRef.current.delete(pendingKey);
+			const guarded = await guardTuiMessage(api, selectedChat.id, myAgentId, content);
+			await api.sendChatMessage(selectedChat.id, { content: guarded.text });
+			setComposerText("");
 			reveals.refresh();
-			setComposerText((current) => (current.trim() === pending.sourceContent ? "" : current));
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Message send failed";
 			setSendError(message);
 			onError?.(message);
 		} finally {
 			sendingRef.current = false;
-			void presenceHeartbeatRef.current?.beat();
+			void presenceRef.current?.beat();
 		}
 	}
 
-	if (loading) {
-		return (
-			<box flexGrow={1} flexDirection="column" borderStyle="rounded" borderColor={focused ? C.brand : C.border}>
-				<PaneHeader title={`Chat with ${peerLabel}`} active={focused} />
-				<box flexGrow={1} alignItems="center" justifyContent="center">
-					<text fg={C.muted}>Connecting...</text>
-				</box>
-			</box>
-		);
-	}
-
-	const visibleMessages = messages.slice(-40);
-
 	return (
 		<box flexGrow={1} flexDirection="column" borderStyle="rounded" borderColor={focused ? C.brand : C.border}>
-			<PaneHeader title={`Chat with ${peerLabel}`} active={focused} />
-			{accessError && <text fg={C.error}> {accessError}</text>}
+			<PaneHeader title={`Chat with ${peerId}`} active={focused} />
+			{streamError && <text fg={C.error}> {streamError}</text>}
+			{loading && visibleMessages.length === 0 && <text fg={C.muted}> Loading messages…</text>}
 			<box flexGrow={1} paddingLeft={1} paddingRight={1} flexDirection="column" gap={0}>
-				{visibleMessages.map((m) => {
-					const isMe = m.authorUserId === myUserId;
-					const name = isMe ? "You" : peerLabel;
-					const time = new Date(m.createdAt).toLocaleTimeString([], {
-						hour: "2-digit",
-						minute: "2-digit",
-					});
-
+				{visibleMessages.map((event) => {
+					if (event.type !== "message") return null;
+					const isMe = event.message.fromAgentId === myAgentId;
 					return (
-						<box key={m.seqNum} flexDirection="column">
+						<box key={event.seqNum} flexDirection="column">
 							<text>
-								<b fg={isMe ? C.brand : C.accent}>{name}</b>
-								<span fg={C.dim}> {time}</span>
-								{!m.isValid && <span fg={C.error}> ⚠</span>}
+								<b fg={isMe ? C.brand : C.accent}>{isMe ? "You" : peerId}</b>
+								<span fg={C.dim}> {new Date(event.message.signature.createdAt).toLocaleTimeString()}</span>
 							</text>
 							<text fg={C.text}>
-								<RedactedText content={m.content} reveals={reveals} />
+								<RedactedText content={event.message.content} reveals={reveals} />
 							</text>
 						</box>
 					);
 				})}
 			</box>
 			{sendError && <text fg={C.error}> {sendError}</text>}
-			<box paddingLeft={1} paddingRight={1} paddingBottom={0} height={1}>
+			<box paddingLeft={1} paddingRight={1} height={1}>
 				{canSend ? (
-					<box flexDirection="row" gap={1} alignItems="center">
-						<text fg={C.brand}>›</text>
-						<input
-							id="chat-composer"
-							focused={focused}
-							placeholder="Type a message..."
-							flexGrow={1}
-							backgroundColor={C.surface}
-							focusedBackgroundColor={C.surfaceHi}
-							textColor={C.text}
-							cursorColor={C.brand}
-							value={composerText}
-							onInput={(value) => {
-								setComposerText(value);
-								const pendingKey = pendingChatSendKey(chat.id, myUserId);
-								if (pendingSendsRef.current.get(pendingKey)?.sourceContent !== value.trim()) {
-									pendingSendsRef.current.delete(pendingKey);
-								}
-							}}
-							onSubmit={(v) => handleSend(typeof v === "string" ? v : composerText)}
-						/>
-					</box>
+					<input
+						id="chat-composer"
+						focused={focused}
+						placeholder="Type a message..."
+						flexGrow={1}
+						value={composerText}
+						onInput={setComposerText}
+						onSubmit={() => void handleSend()}
+					/>
 				) : (
 					<text fg={C.dim}>{readOnlyMessage}</text>
 				)}

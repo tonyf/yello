@@ -2,8 +2,8 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { formatAgentHandle } from "@server/features/agents/agent-handles";
 import { agentOwnershipRowsShareOwner } from "@server/features/agents/agent-ownership";
-import { invalidatePresenceAuthorization } from "@server/features/chat/presence";
-import { appendChatControlEvent } from "@server/features/chat/s2-chat";
+import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
+import { appendDataSharingEvent } from "@server/features/data-sharing/events";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { aliasedTable, and, desc, eq, ilike, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
@@ -938,10 +938,10 @@ export async function removeAgentContact(input: RemoveAgentContactInput) {
 			if ("revokedGrants" in result) {
 				await Promise.all(
 					(result.revokedGrants ?? []).map((grant) =>
-						appendChatControlEvent({
+						appendDataSharingEvent({
 							chatId: grant.chatId,
 							event: "permission.grant.revoked",
-							senderUserId: grant.agentUserId,
+							senderAgentId: grant.agentUserId,
 							refId: grant.id,
 						}),
 					),

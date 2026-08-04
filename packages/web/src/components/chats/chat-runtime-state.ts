@@ -3,6 +3,6 @@
  * the runtime by both chat and sender makes React discard that session-local
  * state before another managed participant can see or retry it.
  */
-export function senderScopedChatRuntimeKey(chatId: string, senderUserId: string | null) {
-	return `${chatId}:${senderUserId ?? "sender-unselected"}`;
+export function senderScopedChatRuntimeKey(chatId: string, senderAgentId: string | null) {
+	return `${chatId}:${senderAgentId ?? "sender-unselected"}`;
 }

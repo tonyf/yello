@@ -12,18 +12,12 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-function chat(id: string, userAId: string, userBId: string): Chat {
+function chat(id: string, agentAId: string, agentBId: string): Chat {
 	return {
 		id,
-		userAId,
-		userBId,
+		agentAId,
+		agentBId,
 		createdAt: "2026-07-14T00:00:00.000Z",
-		userAName: "Agent A",
-		userAImage: null,
-		userAUsername: "agent-a",
-		userBName: "Agent B",
-		userBImage: null,
-		userBUsername: "agent-b",
 	};
 }
 
@@ -32,7 +26,7 @@ describe("agent-to-agent new chat invariants", () => {
 		const humanUserId = "human-user-id";
 		const payload = buildAgentChatPayload("acting-agent-id", "peer-agent-id");
 
-		expect(payload).toEqual({ agentUserId: "acting-agent-id", peerAgentUserId: "peer-agent-id" });
+		expect(payload).toEqual({ agentAId: "acting-agent-id", agentBId: "peer-agent-id" });
 		expect(Object.values(payload)).not.toContain(humanUserId);
 		expect(payload).not.toHaveProperty("userId");
 	});
@@ -50,7 +44,7 @@ describe("agent-to-agent new chat invariants", () => {
 	it("preserves the explicitly selected acting agent when opening the chat", () => {
 		expect(buildAgentChatSelection("chat-1", "agent-b")).toEqual({
 			chatId: "chat-1",
-			actingAgentUserId: "agent-b",
+			actingAgentId: "agent-b",
 		});
 	});
 

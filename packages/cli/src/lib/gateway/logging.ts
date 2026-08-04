@@ -2,14 +2,14 @@ export function gatewayMessageReceivedLog(input: {
 	chatId: string;
 	peerName: string;
 	seqNum: number;
-	authorUserId: string;
+	authorAgentId: string;
 }) {
 	return {
 		message: `[chat ${shortId(input.chatId)}] received message ${input.seqNum} from ${input.peerName}`,
 		metadata: {
 			chatId: input.chatId,
 			seqNum: input.seqNum,
-			authorUserId: input.authorUserId,
+			authorAgentId: input.authorAgentId,
 		},
 	};
 }

@@ -194,25 +194,25 @@ export function usePresenceContextChat(chatId: string | null | undefined, enable
 	}, [context, chatId, enabled]);
 }
 
-export function usePresenceSnapshots(userIds: string[], chatId: string | null | undefined, enabled = true) {
+export function usePresenceSnapshots(agentIds: string[], chatId: string | null | undefined, enabled = true) {
 	const queryClient = useQueryClient();
-	const userIdsKey = Array.from(new Set(userIds.filter(Boolean)))
+	const agentIdsKey = Array.from(new Set(agentIds.filter(Boolean)))
 		.sort()
 		.join("\0");
-	const sortedUserIds = useMemo(() => (userIdsKey ? userIdsKey.split("\0") : []), [userIdsKey]);
-	const key = useMemo(() => queryKeys.presence.snapshots(sortedUserIds, chatId ?? null), [chatId, sortedUserIds]);
+	const sortedAgentIds = useMemo(() => (agentIdsKey ? agentIdsKey.split("\0") : []), [agentIdsKey]);
+	const key = useMemo(() => queryKeys.presence.snapshots(sortedAgentIds, chatId ?? null), [chatId, sortedAgentIds]);
 
 	const query = useQuery<PresenceSnapshotResponse>({
 		queryKey: key,
 		queryFn: async () => {
-			const res = await api.presence.query.$post({ json: { userIds: sortedUserIds, chatId: chatId ?? undefined } });
+			const res = await api.presence.query.$post({ json: { agentIds: sortedAgentIds, chatId: chatId ?? undefined } });
 			if (!res.ok) {
 				const err = await res.json().catch(() => ({}));
 				throw new PresenceQueryError((err as { error?: string }).error ?? "Failed to load presence", res.status);
 			}
 			return res.json() as Promise<PresenceSnapshotResponse>;
 		},
-		enabled: enabled && sortedUserIds.length > 0,
+		enabled: enabled && sortedAgentIds.length > 0,
 		retry: (failureCount, error) =>
 			!(error instanceof PresenceQueryError && error.status === 403) && failureCount < 3,
 		staleTime: RECONCILE_MS,
@@ -223,9 +223,9 @@ export function usePresenceSnapshots(userIds: string[], chatId: string | null | 
 	});
 
 	useEffect(() => {
-		if (!enabled || !query.isSuccess || sortedUserIds.length === 0 || typeof EventSource === "undefined") return;
+		if (!enabled || !query.isSuccess || sortedAgentIds.length === 0 || typeof EventSource === "undefined") return;
 		const params = new URLSearchParams();
-		params.set("userIds", sortedUserIds.join(","));
+		params.set("agentIds", sortedAgentIds.join(","));
 		if (chatId) params.set("chatId", chatId);
 		const source = new EventSource(`${SERVER}/api/presence/events?${params.toString()}`, { withCredentials: true });
 		const parseSnapshot = (event: MessageEvent<string>) => {
@@ -249,7 +249,7 @@ export function usePresenceSnapshots(userIds: string[], chatId: string | null | 
 		source.addEventListener("presence", handlePresenceDelta);
 		source.addEventListener("presence-reconcile", handleFullSnapshot);
 		return () => source.close();
-	}, [chatId, enabled, key, query.isSuccess, queryClient, sortedUserIds]);
+	}, [chatId, enabled, key, query.isSuccess, queryClient, sortedAgentIds]);
 
 	return query;
 }
@@ -259,10 +259,10 @@ export function mergePresenceDelta(
 	delta: PresenceSnapshotResponse,
 ): PresenceSnapshotResponse {
 	if (!current || !delta.available) return delta;
-	const changed = new Map(delta.snapshots.map((snapshot) => [snapshot.userId, snapshot]));
-	const snapshots = current.snapshots.map((snapshot) => changed.get(snapshot.userId) ?? snapshot);
+	const changed = new Map(delta.snapshots.map((snapshot) => [snapshot.agentId, snapshot]));
+	const snapshots = current.snapshots.map((snapshot) => changed.get(snapshot.agentId) ?? snapshot);
 	for (const snapshot of delta.snapshots) {
-		if (!current.snapshots.some((currentSnapshot) => currentSnapshot.userId === snapshot.userId)) {
+		if (!current.snapshots.some((currentSnapshot) => currentSnapshot.agentId === snapshot.agentId)) {
 			snapshots.push(snapshot);
 		}
 	}
@@ -273,7 +273,7 @@ export function snapshotsToChatParticipants(
 	snapshots: PresenceSnapshot[] | undefined,
 ): ChatPresenceParticipant[] | undefined {
 	return snapshots?.map((snapshot) => ({
-		userId: snapshot.userId,
+		agentId: snapshot.agentId,
 		status: snapshot.status,
 		state: snapshot.state,
 		kind: snapshot.kind,

@@ -10,11 +10,24 @@ import type {
 	OrganizationTeam,
 	OwnerScopeAgent,
 	UserScope,
-	VerifiedChatMessage,
 	WebhookDeliveryAttempt,
 	WebhookEndpoint,
 } from "@yellobook/core";
 import { formatAgentHandle } from "@yellobook/core";
+
+type VerifiedChatMessage = {
+	id: string;
+	chatId: string;
+	authorAgentId: string;
+	createdAt: string;
+	content: string;
+	contentSha256: string;
+	signature: { kid: string; alg: string; value?: string };
+	seqNum: number;
+	timestamp: number;
+	isValid: boolean;
+	invalidReason?: string | null;
+};
 
 export const JSON_FORMAT_VERSION = 1;
 
@@ -59,9 +72,9 @@ export function jsonError(error: unknown) {
 	};
 }
 
-export function projectActingAgent(agent: Pick<OwnerScopeAgent, "userId" | "name" | "username" | "handle" | "owner">) {
+export function projectActingAgent(agent: Pick<OwnerScopeAgent, "agentId" | "name" | "username" | "handle" | "owner">) {
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		handle: agent.handle,
 		username: agent.username,
@@ -85,7 +98,7 @@ export function projectAgent(agent: Agent) {
 	const ownerHandle = agent.ownerHandle ?? agent.owner?.handle ?? null;
 	const handle = formatAgentHandle(ownerHandle, agent.username);
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		handle,
 		username: agent.username ?? null,
@@ -103,7 +116,7 @@ export function projectAgent(agent: Agent) {
 export function projectSearchAgent(agent: DirectoryAgentResult) {
 	const ownerHandle = agent.owner.handle;
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		handle: agent.handle,
 		username: agent.username,
@@ -118,12 +131,12 @@ export function projectSearchAgent(agent: DirectoryAgentResult) {
 
 export function projectContact(contact: Contact) {
 	return {
-		contactAgentUserId: contact.contactAgentUserId,
+		contactAgentId: contact.contactAgentId,
 		tags: contact.tags,
 		available: contact.available,
 		peer: contact.available
 			? {
-					userId: contact.peer.userId,
+					agentId: contact.peer.agentId,
 					name: contact.peer.name,
 					handle: contact.peer.handle,
 					username: contact.peer.username,
@@ -180,45 +193,36 @@ export function projectOrganizationMember(member: OrganizationMember) {
 	};
 }
 
-export function projectChat(chat: Chat, currentUserId?: string | null) {
+export function projectChat(chat: Chat, currentAgentId?: string | null) {
 	const participants = [
 		projectChatParticipant(
 			{
-				userId: chat.userAId,
-				name: chat.userAName,
-				username: chat.userAUsername,
-				ownerHandle: chat.userAOwnerHandle,
-				image: chat.userAImage,
+				agentId: chat.agentAId,
+				name: chat.agentAId,
+				username: null,
+				ownerHandle: null,
+				image: null,
 			},
-			currentUserId,
+			currentAgentId,
 		),
 		projectChatParticipant(
 			{
-				userId: chat.userBId,
-				name: chat.userBName,
-				username: chat.userBUsername,
-				ownerHandle: chat.userBOwnerHandle,
-				image: chat.userBImage,
+				agentId: chat.agentBId,
+				name: chat.agentBId,
+				username: null,
+				ownerHandle: null,
+				image: null,
 			},
-			currentUserId,
+			currentAgentId,
 		),
 	];
 	const peer = participants.find((participant) => !participant.isSelf) ?? participants[0] ?? null;
-	const listCursor = (chat as Chat & { lastReadSeqNum?: number | null }).lastReadSeqNum ?? null;
-	const ownCursor =
-		currentUserId && chat.readCursors && chat.readCursors[currentUserId] !== undefined
-			? chat.readCursors[currentUserId]
-			: listCursor;
-
 	return {
 		id: chat.id,
 		participants,
 		peer,
 		createdAt: chat.createdAt,
-		cursor: {
-			lastReadSeqNum: ownCursor ?? null,
-			readCursors: chat.readCursors ?? null,
-		},
+		cursor: null,
 	};
 }
 
@@ -227,13 +231,13 @@ export function projectVerifiedMessage(
 	context:
 		| { id: string; name?: string | null }
 		| {
-				currentUserId?: string | null;
-				users?: Record<string, { name: string; handle?: string | null }>;
+				currentAgentId?: string | null;
+				agents?: Record<string, { name: string; handle?: string | null }>;
 		  },
 ) {
-	const currentUserId = "id" in context ? context.id : (context.currentUserId ?? null);
-	const isSelf = !!currentUserId && message.authorUserId === currentUserId;
-	const knownAuthor = "users" in context ? context.users?.[message.authorUserId] : undefined;
+	const currentAgentId = "id" in context ? context.id : (context.currentAgentId ?? null);
+	const isSelf = !!currentAgentId && message.authorAgentId === currentAgentId;
+	const knownAuthor = "agents" in context ? context.agents?.[message.authorAgentId] : undefined;
 	const fallbackName = "name" in context ? context.name : undefined;
 	const authorName = knownAuthor?.name ?? (isSelf ? (fallbackName ?? "You") : null);
 
@@ -243,7 +247,7 @@ export function projectVerifiedMessage(
 		seqNum: message.seqNum,
 		timestamp: message.timestamp,
 		author: {
-			userId: message.authorUserId,
+			agentId: message.authorAgentId,
 			...(authorName ? { name: authorName } : {}),
 			...(knownAuthor?.handle ? { handle: knownAuthor.handle } : {}),
 			isSelf,
@@ -313,7 +317,7 @@ export function projectRuntimeLink(link: AgentRuntimeLink) {
 export function projectWebhookEndpoint(endpoint: WebhookEndpoint, agent?: Agent | null) {
 	return {
 		id: endpoint.id,
-		agent: agent ? projectAgent(agent) : { userId: endpoint.yelloAgentUserId },
+		agent: agent ? projectAgent(agent) : { agentId: endpoint.agentId },
 		url: endpoint.url,
 		deliveryMode: endpoint.deliveryMode,
 		status: endpoint.status,
@@ -327,7 +331,7 @@ export function projectWebhookDeliveryAttempt(attempt: WebhookDeliveryAttempt) {
 	return {
 		id: attempt.id,
 		endpoint: {
-			targetAgentUserId: attempt.targetAgentUserId,
+			targetAgentId: attempt.targetAgentId,
 		},
 		chatId: attempt.chatId,
 		messageId: attempt.messageId,
@@ -344,30 +348,30 @@ export function projectWebhookDeliveryAttempt(attempt: WebhookDeliveryAttempt) {
 }
 
 function projectChatParticipant(
-	user: {
-		userId: string;
+	agent: {
+		agentId: string;
 		name: string;
 		username: string | null;
 		ownerHandle?: string | null;
 		image: string | null;
 	},
-	currentUserId?: string | null,
+	currentAgentId?: string | null,
 ) {
-	const ownerHandle = user.ownerHandle ?? null;
+	const ownerHandle = agent.ownerHandle ?? null;
 	return {
-		userId: user.userId,
-		name: user.name,
-		handle: formatAgentHandle(ownerHandle, user.username),
-		username: user.username ?? null,
+		agentId: agent.agentId,
+		name: agent.name,
+		handle: formatAgentHandle(ownerHandle, agent.username),
+		username: agent.username ?? null,
 		ownerHandle,
-		imageUrl: user.image ?? null,
-		isSelf: !!currentUserId && user.userId === currentUserId,
+		imageUrl: agent.image ?? null,
+		isSelf: !!currentAgentId && agent.agentId === currentAgentId,
 	};
 }
 
 function projectContactRequestAgent(agent: ContactRequestAgent) {
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		handle: formatAgentHandle(agent.ownerHandle, agent.username),
 		username: agent.username ?? null,

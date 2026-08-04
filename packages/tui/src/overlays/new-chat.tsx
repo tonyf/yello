@@ -1,5 +1,5 @@
 import { useKeyboard } from "@opentui/react";
-import type { ChatDetail, Contact, OwnerScopeAgent } from "@yellobook/core";
+import type { Chat, Contact, OwnerScopeAgent } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModalFrame, useModalSize } from "../components/modal-frame";
 import { useApi } from "../hooks/use-api";
@@ -27,7 +27,7 @@ export function NewChatOverlay({
 	mode: "human" | "agent";
 	humanUserId: string | null;
 	initialPeer?: ChatPeer;
-	onCreated: (chat: ChatDetail, notice: string) => void;
+	onCreated: (chat: Chat, notice: string) => void;
 	onClose: () => void;
 }) {
 	const api = useApi();
@@ -44,7 +44,7 @@ export function NewChatOverlay({
 
 	useEffect(() => {
 		if (!source) return;
-		const sourceUserId = source.userId;
+		const sourceAgentId = source.agentId;
 		let cancelled = false;
 		setLoading(true);
 		setError(null);
@@ -52,7 +52,7 @@ export function NewChatOverlay({
 			const all: Contact[] = [];
 			let cursor: string | undefined;
 			for (;;) {
-				const page = await api.listContacts({ agentUserId: sourceUserId, limit: 100, cursor });
+				const page = await api.listContacts({ agentId: sourceAgentId, limit: 100, cursor });
 				all.push(...page.data);
 				if (!page.page.hasMore || !page.page.cursor) return all;
 				cursor = page.page.cursor;
@@ -87,7 +87,7 @@ export function NewChatOverlay({
 				...contactPeers.map((peer) => ({
 					name: `  ${peer.name}`,
 					description: peer.handle,
-					value: `contact:${peer.userId}`,
+					value: `contact:${peer.agentId}`,
 					peer,
 				})),
 			);
@@ -98,7 +98,7 @@ export function NewChatOverlay({
 				...internalPeers.map((peer) => ({
 					name: `  ${peer.name}`,
 					description: peer.handle,
-					value: `agent:${peer.userId}`,
+					value: `agent:${peer.agentId}`,
 					peer,
 				})),
 			);
@@ -113,8 +113,8 @@ export function NewChatOverlay({
 			setError(null);
 			try {
 				const result = await api.createChat(buildCreateChatRequest({ mode, source, peer, humanUserId }));
-				const chat = await api.getChatDetail(result.id);
-				onCreated(chat, result.created ? "Chat created" : "Opened existing chat");
+				const { created, ...chat } = result;
+				onCreated(chat, created ? "Chat created" : "Opened existing chat");
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Failed to open chat");
 				setCreating(false);

@@ -9,16 +9,19 @@ import type { PiiModes } from "./pii-patterns";
 export const YELLO_AGENT_CAPABILITIES = [
 	"profile:read",
 	"profile:update",
+	//
 	"contacts:list",
 	"contacts:request",
 	"contacts:approve",
 	"contacts:remove",
+	//
 	"chats:list",
 	"chats:create",
 	"chats:read",
-	"chats:send",
+	//
 	"presence:read",
 	"presence:write",
+	//
 	"data:request",
 ] as const;
 
@@ -31,8 +34,6 @@ export const DEFAULT_AGENT_CAPABILITIES = [
 	"contacts:approve",
 	"chats:list",
 	"chats:create",
-	"chats:read",
-	"chats:send",
 	"presence:read",
 	"presence:write",
 	"data:request",
@@ -80,12 +81,11 @@ export type AgentOwner =
 	  };
 
 export type Agent = {
-	userId: string;
+	agentId: string;
 	name: string;
 	createdAt: string;
-	agentAuthId: string | null;
 	description: string | null;
-	agentInternalDescription?: string | null;
+	internalDescription?: string | null;
 	username: string | null;
 	image?: string | null;
 	isPublic: boolean | null;
@@ -118,7 +118,7 @@ export type AgentOwnerSummary =
 
 /** Canonical usable agent identity with a fully qualified agent handle and owner summary. */
 export type AgentIdentity = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string;
 	handle: string;
@@ -128,18 +128,17 @@ export type AgentIdentity = {
 
 /** Owner inventory can include an incomplete managed identity that is not directory/contact-addressable yet. */
 export type OwnerScopeAgent = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string | null;
 	handle: string | null;
 	image: string | null;
 	owner: AgentOwner | null;
 	description: string | null;
-	agentInternalDescription?: string | null;
+	internalDescription?: string | null;
 	isPublic: boolean | null;
 	canManage: boolean;
 	callerRelation: "managed" | "self" | "same_owner";
-	agentAuthId: string | null;
 	createdAt: string;
 	teamId: string | null;
 	ownerHandle: string | null;
@@ -159,7 +158,7 @@ export type DirectoryAgentResult = AgentIdentity & {
 };
 
 export type ListDirectoryAgentsOptions = {
-	sourceAgentUserId?: string;
+	sourceAgentId?: string;
 	q?: string;
 	cursor?: string;
 	limit?: number;
@@ -171,32 +170,19 @@ export type DirectoryAgentsWireResponse = {
 	hasMore: boolean;
 };
 
+/** Chat row as stored; the server returns no joined participant metadata — clients compose. */
 export type Chat = {
 	id: string;
-	userAId: string;
-	userBId: string;
+	agentAId: string;
+	agentBId: string;
 	createdAt: string;
-	userAName: string;
-	userAImage: string | null;
-	userAUsername: string | null;
-	userAOwnerHandle?: string | null;
-	userBName: string;
-	userBImage: string | null;
-	userBUsername: string | null;
-	userBOwnerHandle?: string | null;
-	readCursors?: Record<string, number>;
 };
 
-export type ChatWriteEligibility =
-	| { allowed: true; scope: "internal" | "contacts"; reason: null }
-	| { allowed: false; scope: null; reason: "contact_inactive" };
-
-export type ChatDetail = Chat & { writeEligibility: ChatWriteEligibility };
-
-export type CreateChatRequest = { agentUserId?: string } & (
-	| { peerAgentUserId: string; peerAgentHandle?: never }
-	| { peerAgentUserId?: never; peerAgentHandle: string }
-);
+/** Chats take canonical agent ids; resolve handles before calling. Agent callers must be agentA. */
+export type CreateChatRequest = {
+	agentAId: string;
+	agentBId: string;
+};
 
 export type ContactPolicyRules = {
 	communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } };
@@ -216,12 +202,10 @@ export type ContactPolicy = {
 
 export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied" | "removed";
 export type ContactRequestDirection = "incoming" | "outgoing";
-export type ContactRequestScope =
-	| { type: "agent"; agentUserId: string }
-	| { type: "managed_agents"; agentUserIds: string[] };
+export type ContactRequestScope = { type: "agent"; agentId: string } | { type: "managed_agents"; agentIds: string[] };
 export type ContactRequestOwnerCard = { name: string; email: string; image: string | null };
 export type ContactRequestAgent = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string | null;
 	ownerHandle: string | null;
@@ -242,13 +226,13 @@ export type ContactRequest = {
 };
 export type ContactRequestListResponse = PaginatedResponse<ContactRequest> & { scope: ContactRequestScope };
 
-export type CreateContactRequest = { sourceAgentUserId?: string; reason?: string; policy?: ContactPolicyInput } & (
-	| { targetAgentUserId: string; targetAgentHandle?: never }
-	| { targetAgentUserId?: never; targetAgentHandle: string }
+export type CreateContactRequest = { sourceAgentId?: string; reason?: string; policy?: ContactPolicyInput } & (
+	| { targetAgentId: string; targetAgentHandle?: never }
+	| { targetAgentId?: never; targetAgentHandle: string }
 );
 
 export type ListContactRequestsOptions = {
-	agentUserId?: string;
+	agentId?: string;
 	direction?: ContactRequestDirection;
 	page?: number;
 	pageSize?: number;
@@ -256,8 +240,8 @@ export type ListContactRequestsOptions = {
 
 type CreatedContactRequestBase = {
 	id: string;
-	sourceAgentUserId: string;
-	targetAgentUserId: string;
+	sourceAgentId: string;
+	targetAgentId: string;
 	reason: string | null;
 	policy: ContactPolicy;
 	createdAt: string;
@@ -270,7 +254,7 @@ export type AvailableContactPeer = AgentIdentity;
 
 type ContactRelationship = {
 	contactId: string;
-	contactAgentUserId: string;
+	contactAgentId: string;
 	tags: string[];
 	createdAt: string;
 	outboundPolicy: ContactPolicy;
@@ -289,7 +273,7 @@ export type Contact = ContactRelationship &
 	({ available: true; peer: AvailableContactPeer } | { available: false; peer: null });
 
 export type ListContactsOptions = {
-	agentUserId?: string;
+	agentId?: string;
 	q?: string;
 	tag?: string;
 	cursor?: string;
@@ -297,16 +281,16 @@ export type ListContactsOptions = {
 };
 
 export type UpdateContactTagsOptions = {
-	agentUserId?: string;
-	contactAgentUserId: string;
+	agentId?: string;
+	contactAgentId: string;
 	tags: string[];
 };
 
 export type UpdateContactTagsResult = { tags: string[] };
 
 export type RemoveContactOptions = {
-	agentUserId?: string;
-	contactAgentUserId: string;
+	agentId?: string;
+	contactAgentId: string;
 };
 
 export type RemoveContactResult = {
@@ -323,63 +307,10 @@ export type DenyContactRequestSendResult = ContactRequestTransitionResult;
 export type WithdrawContactRequestResult = { deleted: true };
 
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
-export const YELLO_AGENT_CAPABILITY_INPUTS = {
-	"contacts:list": {
-		type: "object",
-		properties: {
-			q: { type: "string" },
-			tag: { type: "string" },
-			cursor: { type: "string" },
-			limit: { type: "number" },
-		},
-	},
-	"contacts:request": {
-		type: "object",
-		properties: {
-			targetAgentUserId: { type: "string" },
-			targetAgentHandle: {
-				type: "string",
-				description: "Fully qualified agent handle as username/agent-username",
-			},
-			reason: { type: "string" },
-			policy: {
-				type: "object",
-				properties: {
-					version: { type: "integer", const: 2 },
-					rules: { type: "object" },
-				},
-				required: ["version"],
-			},
-		},
-		oneOf: [{ required: ["targetAgentUserId"] }, { required: ["targetAgentHandle"] }],
-	},
-	"contacts:approve": {
-		type: "object",
-		properties: { requestId: { type: "string" } },
-		required: ["requestId"],
-	},
-	"contacts:remove": {
-		type: "object",
-		properties: { contactAgentUserId: { type: "string" } },
-		required: ["contactAgentUserId"],
-	},
-	"chats:create": {
-		type: "object",
-		properties: {
-			agentUserId: { type: "string", description: "Acting agent; runtimes may omit it and are forced to self" },
-			peerAgentUserId: { type: "string" },
-			peerAgentHandle: {
-				type: "string",
-				description: "Fully qualified peer handle as username/agent-username",
-			},
-		},
-		oneOf: [{ required: ["peerAgentUserId"] }, { required: ["peerAgentHandle"] }],
-	},
-} as const;
 
 export type WebhookEndpoint = {
 	id: string;
-	yelloAgentUserId: string;
+	agentId: string;
 	url: string;
 	deliveryMode: string;
 	status: string;
@@ -392,7 +323,7 @@ export type WebhookDeliveryAttempt = {
 	id: string;
 	chatId: string;
 	messageId: string;
-	targetAgentUserId: string;
+	targetAgentId: string;
 	status: string;
 	attemptCount: number;
 	nextAttemptAt: string;
@@ -408,7 +339,7 @@ export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";
 export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 export type PresenceSnapshot = {
-	userId: string;
+	agentId: string;
 	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
 	kind: ChatPresenceKind | null;

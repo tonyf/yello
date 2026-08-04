@@ -33,7 +33,7 @@ type NewChatDialogProps = {
 
 export type AgentChatSelection = {
 	chatId: string;
-	actingAgentUserId: string;
+	actingAgentId: string;
 };
 
 function ownerKey(agent: Agent) {
@@ -43,20 +43,20 @@ function ownerKey(agent: Agent) {
 		: `user:${agent.owner.userId}`;
 }
 
-export function findExactAgentChat(chats: readonly Chat[], agentUserId: string, peerAgentUserId: string) {
+export function findExactAgentChat(chats: readonly Chat[], agentId: string, peerAgentId: string) {
 	return chats.find(
 		(chat) =>
-			(chat.userAId === agentUserId && chat.userBId === peerAgentUserId) ||
-			(chat.userAId === peerAgentUserId && chat.userBId === agentUserId),
+			(chat.agentAId === agentId && chat.agentBId === peerAgentId) ||
+			(chat.agentAId === peerAgentId && chat.agentBId === agentId),
 	);
 }
 
-export function buildAgentChatPayload(agentUserId: string, peerAgentUserId: string) {
-	return { agentUserId, peerAgentUserId } as const;
+export function buildAgentChatPayload(agentId: string, peerAgentId: string) {
+	return { agentAId: agentId, agentBId: peerAgentId } as const;
 }
 
-export function buildAgentChatSelection(chatId: string, actingAgentUserId: string): AgentChatSelection {
-	return { chatId, actingAgentUserId };
+export function buildAgentChatSelection(chatId: string, actingAgentId: string): AgentChatSelection {
+	return { chatId, actingAgentId };
 }
 
 export function useDebouncedContactSearch(search: string, delay = 300) {
@@ -70,7 +70,7 @@ export function useDebouncedContactSearch(search: string, delay = 300) {
 
 export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, onChatOpened }: NewChatDialogProps) {
 	const [open, setOpen] = useState(false);
-	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
+	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const contactSearch = useDebouncedContactSearch(search);
 	const ownerAgents = useMemo(
@@ -80,7 +80,6 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 					...agent,
 					canManage: agent.canManage ?? true,
 					callerRelation: agent.callerRelation ?? "managed",
-					agentAuthId: agent.agentAuthId ?? null,
 					teamId: agent.teamId ?? null,
 					ownerHandle: agent.ownerHandle ?? null,
 					image: agent.image ?? null,
@@ -88,19 +87,19 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 			),
 		[agents],
 	);
-	const sourceAgent = agents.find((agent) => agent.userId === sourceAgentUserId);
-	const effectiveSourceAgentUserId = sourceAgent?.userId ?? null;
+	const sourceAgent = agents.find((agent) => agent.agentId === sourceAgentId);
+	const effectiveSourceAgentId = sourceAgent?.agentId ?? null;
 	const sourceOwnerKey = sourceAgent ? ownerKey(sourceAgent) : null;
 	const contactsQuery = useContacts({
 		viewerId,
-		sourceAgentUserId: effectiveSourceAgentUserId,
+		sourceAgentId: effectiveSourceAgentId,
 		query: contactSearch,
 		pageSize: 100,
 	});
 	const contacts = contactsQuery.data?.pages.flatMap((page) => page.data).filter((contact) => contact.available) ?? [];
 	const sameOwnerAgents = agents.filter(
 		(agent) =>
-			agent.userId !== effectiveSourceAgentUserId &&
+			agent.agentId !== effectiveSourceAgentId &&
 			sourceOwnerKey &&
 			ownerKey(agent) === sourceOwnerKey &&
 			agent.username,
@@ -112,25 +111,25 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 			value?.toLowerCase().includes(normalizedSearch),
 		),
 	);
-	const createChat = useCreateAgentChat(viewerId ?? "signed-out", effectiveSourceAgentUserId ?? "none");
+	const createChat = useCreateAgentChat(viewerId ?? "signed-out", effectiveSourceAgentId ?? "none");
 
 	function close() {
 		setOpen(false);
 		setSearch("");
-		setSourceAgentUserId(null);
+		setSourceAgentId(null);
 	}
 
-	async function openOrCreate(peerAgentUserId: string) {
-		if (!effectiveSourceAgentUserId) return;
-		const existing = findExactAgentChat(chats, effectiveSourceAgentUserId, peerAgentUserId);
+	async function openOrCreate(peerAgentId: string) {
+		if (!effectiveSourceAgentId) return;
+		const existing = findExactAgentChat(chats, effectiveSourceAgentId, peerAgentId);
 		if (existing) {
-			onChatOpened(buildAgentChatSelection(existing.id, effectiveSourceAgentUserId));
+			onChatOpened(buildAgentChatSelection(existing.id, effectiveSourceAgentId));
 			close();
 			return;
 		}
 		try {
-			const chat = await createChat.mutateAsync({ peerAgentUserId });
-			onChatOpened(buildAgentChatSelection(chat.id, effectiveSourceAgentUserId));
+			const chat = await createChat.mutateAsync({ peerAgentId });
+			onChatOpened(buildAgentChatSelection(chat.id, effectiveSourceAgentId));
 			close();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
@@ -155,8 +154,8 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 				<FieldGroup>
 					<ActingAgentSelect
 						agents={ownerAgents}
-						onValueChange={setSourceAgentUserId}
-						value={effectiveSourceAgentUserId}
+						onValueChange={setSourceAgentId}
+						value={effectiveSourceAgentId}
 					/>
 					<Field>
 						<InputGroup>
@@ -165,7 +164,7 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 							</InputGroupAddon>
 							<InputGroupInput
 								aria-label="Search chat recipients"
-								disabled={!effectiveSourceAgentUserId}
+								disabled={!effectiveSourceAgentId}
 								onChange={(event) => setSearch(event.target.value)}
 								placeholder="Search contacts and your agents"
 								value={search}
@@ -179,7 +178,7 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 						<Skeleton className="h-16" />
 						<Skeleton className="h-16" />
 					</div>
-				) : !effectiveSourceAgentUserId ? (
+				) : !effectiveSourceAgentId ? (
 					<Empty className="min-h-48 border">
 						<EmptyHeader>
 							<EmptyMedia variant="icon">
@@ -187,7 +186,7 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 							</EmptyMedia>
 							<EmptyTitle>Choose an acting agent</EmptyTitle>
 							<EmptyDescription>
-								People cannot be chat participants. The selected agent will be serialized as agentUserId.
+								People cannot be chat participants. The selected agent will be serialized as agentId.
 							</EmptyDescription>
 						</EmptyHeader>
 					</Empty>
@@ -211,10 +210,10 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 									<RecipientButton
 										busy={createChat.isPending}
 										existing={Boolean(
-											findExactAgentChat(chats, effectiveSourceAgentUserId, contact.contactAgentUserId),
+											findExactAgentChat(chats, effectiveSourceAgentId, contact.contactAgentId),
 										)}
-										key={contact.contactAgentUserId}
-										onClick={() => void openOrCreate(contact.contactAgentUserId)}
+										key={contact.contactAgentId}
+										onClick={() => void openOrCreate(contact.contactAgentId)}
 									>
 										<AgentIdentityView agent={contact.peer} />
 									</RecipientButton>
@@ -242,9 +241,9 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 							{filteredSameOwner.map((agent) => (
 								<RecipientButton
 									busy={createChat.isPending}
-									existing={Boolean(findExactAgentChat(chats, effectiveSourceAgentUserId, agent.userId))}
-									key={agent.userId}
-									onClick={() => void openOrCreate(agent.userId)}
+									existing={Boolean(findExactAgentChat(chats, effectiveSourceAgentId, agent.agentId))}
+									key={agent.agentId}
+									onClick={() => void openOrCreate(agent.agentId)}
 								>
 									<div className="flex min-w-0 flex-col">
 										<span className="truncate font-medium">{agent.name}</span>

@@ -22,7 +22,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 // approve/deny/revoke calls. useAgents/useChatPermissions are only used by the controller hook, which
 // these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
 const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
-	agentsState: { data: [] as Array<{ userId: string; canManage?: boolean }> },
+	agentsState: { data: [] as Array<{ agentId: string; canManage?: boolean }> },
 	approveMutate: vi.fn(),
 	denyMutate: vi.fn(),
 	setPolicyMutate: vi.fn(),
@@ -47,15 +47,9 @@ const RECIPIENT_ID = "user-recipient";
 
 const CHAT: Chat = {
 	id: "chat-1",
-	userAId: SENDER_ID,
-	userBId: RECIPIENT_ID,
+	agentAId: SENDER_ID,
+	agentBId: RECIPIENT_ID,
 	createdAt: "2026-06-01T00:00:00.000Z",
-	userAName: "Mailbot",
-	userAImage: null,
-	userAUsername: "mailbot",
-	userBName: "Acme Concierge",
-	userBImage: null,
-	userBUsername: "concierge",
 };
 
 const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [category, "redact"])) as Record<
@@ -65,8 +59,8 @@ const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [ca
 
 const PERMISSIONS: ChatPermissions = {
 	chatId: CHAT.id,
-	senderUserId: SENDER_ID,
-	recipientUserId: RECIPIENT_ID,
+	senderAgentId: SENDER_ID,
+	recipientAgentId: RECIPIENT_ID,
 	modes: {
 		...REDACT_ALL_MODES,
 		email: "ask",
@@ -94,8 +88,8 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		chat: CHAT,
 		available: true,
 		candidates: [SENDER_ID],
-		senderUserId: SENDER_ID,
-		setSenderUserId: vi.fn(),
+		senderAgentId: SENDER_ID,
+		setSenderAgentId: vi.fn(),
 		senderLocked: false,
 		requiredSenderIsInvalid: false,
 		isAdmin: true,
@@ -118,7 +112,7 @@ afterEach(() => {
 
 describe("useChatPermissionsController", () => {
 	test("requires an explicit sender when the owner manages both chat participants", () => {
-		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
@@ -128,70 +122,70 @@ describe("useChatPermissionsController", () => {
 		);
 
 		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
-		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderAgentId).toBeNull();
 		expect(result.current.canView).toBe(false);
 	});
 
 	test("restores parent-persisted sender selections while switching chats", () => {
 		const thirdAgentId = "user-third";
-		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }, { userId: thirdAgentId }];
-		const secondChat = { ...CHAT, id: "chat-2", userAId: RECIPIENT_ID, userBId: thirdAgentId };
-		const props: { chat: Chat; selectedSenderUserId: string | null } = {
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }, { agentId: thirdAgentId }];
+		const secondChat = { ...CHAT, id: "chat-2", agentAId: RECIPIENT_ID, agentBId: thirdAgentId };
+		const props: { chat: Chat; selectedSenderAgentId: string | null } = {
 			chat: CHAT,
-			selectedSenderUserId: null,
+			selectedSenderAgentId: null,
 		};
 		const { rerender, result } = renderHook(
-			({ chat, selectedSenderUserId }) =>
-				useChatPermissionsController({ chat, currentUserId: "human-owner", selectedSenderUserId }),
+			({ chat, selectedSenderAgentId }) =>
+				useChatPermissionsController({ chat, currentUserId: "human-owner", selectedSenderAgentId }),
 			{ initialProps: props },
 		);
 
-		rerender({ chat: CHAT, selectedSenderUserId: RECIPIENT_ID });
-		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		rerender({ chat: CHAT, selectedSenderAgentId: RECIPIENT_ID });
+		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
 
-		rerender({ chat: secondChat, selectedSenderUserId: null });
-		expect(result.current.senderUserId).toBeNull();
-		rerender({ chat: secondChat, selectedSenderUserId: thirdAgentId });
-		expect(result.current.senderUserId).toBe(thirdAgentId);
+		rerender({ chat: secondChat, selectedSenderAgentId: null });
+		expect(result.current.senderAgentId).toBeNull();
+		rerender({ chat: secondChat, selectedSenderAgentId: thirdAgentId });
+		expect(result.current.senderAgentId).toBe(thirdAgentId);
 
-		rerender({ chat: CHAT, selectedSenderUserId: RECIPIENT_ID });
-		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		rerender({ chat: CHAT, selectedSenderAgentId: RECIPIENT_ID });
+		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
 	});
 
 	test("locks the sender to the managed agent selected when the chat was opened", () => {
-		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
 				currentUserId: "human-owner",
-				requiredSenderUserId: RECIPIENT_ID,
+				requiredSenderAgentId: RECIPIENT_ID,
 			}),
 		);
 
 		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
-		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
+		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
 		expect(result.current.senderLocked).toBe(true);
 	});
 
 	test("does not fall back when the required managed sender is unavailable", () => {
-		agentsState.data = [{ userId: SENDER_ID }];
+		agentsState.data = [{ agentId: SENDER_ID }];
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
 				currentUserId: "human-owner",
-				requiredSenderUserId: RECIPIENT_ID,
+				requiredSenderAgentId: RECIPIENT_ID,
 			}),
 		);
 
-		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderAgentId).toBeNull();
 		expect(result.current.senderLocked).toBe(false);
 		expect(result.current.requiredSenderIsInvalid).toBe(true);
 	});
 
 	test("fails closed for an ambiguous same-owner deep link", () => {
-		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
@@ -201,54 +195,54 @@ describe("useChatPermissionsController", () => {
 		);
 
 		expect(result.current.candidates).toEqual([SENDER_ID, RECIPIENT_ID]);
-		expect(result.current.senderUserId).toBeNull();
+		expect(result.current.senderAgentId).toBeNull();
 		expect(result.current.senderLocked).toBe(false);
 	});
 
 	test("persists the only valid sender for an unambiguous deep link", () => {
-		agentsState.data = [{ userId: SENDER_ID }];
-		const onSenderUserIdChange = vi.fn();
+		agentsState.data = [{ agentId: SENDER_ID }];
+		const onSenderAgentIdChange = vi.fn();
 
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
 				currentUserId: "human-owner",
-				onSenderUserIdChange,
+				onSenderAgentIdChange,
 			}),
 		);
 
-		expect(result.current.senderUserId).toBe(SENDER_ID);
-		expect(onSenderUserIdChange).toHaveBeenCalledWith(SENDER_ID);
+		expect(result.current.senderAgentId).toBe(SENDER_ID);
+		expect(onSenderAgentIdChange).toHaveBeenCalledWith(SENDER_ID);
 	});
 
 	test("persists an explicit ambiguous sender through the route callback", () => {
-		agentsState.data = [{ userId: SENDER_ID }, { userId: RECIPIENT_ID }];
-		const onSenderUserIdChange = vi.fn();
+		agentsState.data = [{ agentId: SENDER_ID }, { agentId: RECIPIENT_ID }];
+		const onSenderAgentIdChange = vi.fn();
 		const { result } = renderHook(() =>
 			useChatPermissionsController({
 				chat: CHAT,
 				currentUserId: "human-owner",
-				onSenderUserIdChange,
+				onSenderAgentIdChange,
 			}),
 		);
 
-		act(() => result.current.setSenderUserId(RECIPIENT_ID));
+		act(() => result.current.setSenderAgentId(RECIPIENT_ID));
 
-		expect(result.current.senderUserId).toBe(RECIPIENT_ID);
-		expect(onSenderUserIdChange).toHaveBeenCalledWith(RECIPIENT_ID);
+		expect(result.current.senderAgentId).toBe(RECIPIENT_ID);
+		expect(onSenderAgentIdChange).toHaveBeenCalledWith(RECIPIENT_ID);
 	});
 });
 
 describe("ChatSenderSelector", () => {
 	test("surfaces the ambiguous sender choice in the main chat UI", async () => {
-		const setSenderUserId = vi.fn();
+		const setSenderAgentId = vi.fn();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		render(
 			<ChatSenderSelector
 				controller={makeController({
 					candidates: [SENDER_ID, RECIPIENT_ID],
-					senderUserId: null,
-					setSenderUserId,
+					senderAgentId: null,
+					setSenderAgentId,
 				})}
 			/>,
 		);
@@ -256,7 +250,7 @@ describe("ChatSenderSelector", () => {
 		expect(screen.getByText("Choose a sender to write messages.")).toBeInTheDocument();
 		await user.click(screen.getByRole("combobox", { name: "Send as" }));
 		await user.click(screen.getByRole("option", { name: "Acme Concierge" }));
-		expect(setSenderUserId).toHaveBeenCalledWith(RECIPIENT_ID);
+		expect(setSenderAgentId).toHaveBeenCalledWith(RECIPIENT_ID);
 	});
 });
 

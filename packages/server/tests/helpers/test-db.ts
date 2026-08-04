@@ -21,11 +21,22 @@ export async function createTestDb() {
 	const pglite = await PGlite.create();
 	const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
 	const migrationFiles = readdirSync(migrationsDir)
-		.filter((file) => file.endsWith(".sql"))
-		.sort();
+		.sort()
+		.flatMap((entry) => {
+			const nestedMigration = join(migrationsDir, entry, "migration.sql");
+			try {
+				readFileSync(nestedMigration);
+				return [nestedMigration];
+			} catch {
+				return entry.endsWith(".sql") ? [join(migrationsDir, entry)] : [];
+			}
+		});
+	if (migrationFiles.length === 0) {
+		throw new Error(`No SQL migrations found in ${migrationsDir}`);
+	}
 
 	for (const file of migrationFiles) {
-		const sql = readFileSync(join(migrationsDir, file), "utf-8");
+		const sql = readFileSync(file, "utf-8");
 		await pglite.transaction(async (tx) => {
 			for (const statement of sql.split("--> statement-breakpoint")) {
 				const trimmed = statement.trim();
@@ -33,8 +44,14 @@ export async function createTestDb() {
 			}
 		});
 	}
+	const migratedTables = await pglite.query<{ regclass: string | null }>(
+		`select to_regclass('public.user')::text as regclass`,
+	);
+	if (!migratedTables.rows[0]?.regclass) {
+		throw new Error(`Migrations did not create public.user: ${migrationFiles.join(", ")}`);
+	}
 
-	const db = drizzle(pglite);
+	const db = drizzle({ client: pglite });
 	return { db, pglite };
 }
 
@@ -100,57 +117,73 @@ export async function makeHuman(db: TestDb, organizationId: string, role: "owner
 	return { user, member };
 }
 
-/** An org-owned agent user. */
+/** An organization-owned durable product agent identity. */
 export async function makeAgent(
 	db: TestDb,
 	organizationId: string,
-	overrides: Partial<typeof schema.user.$inferInsert> = {},
+	overrides: Partial<typeof schema.agentIdentity.$inferInsert> = {},
 ) {
-	const user = await makeUser(db, {
-		role: "agent",
-		agentAuthId: nextId("agent-auth"),
-		isPublic: true,
-		...overrides,
-	});
+	const [agent] = await db
+		.insert(schema.agentIdentity)
+		.values({
+			id: overrides.id ?? nextId("agent"),
+			name: overrides.name ?? "Test Agent",
+			username: overrides.username ?? nextId("agent"),
+			description: null,
+			internalDescription: null,
+			image: null,
+			isPublic: true,
+			...overrides,
+		})
+		.returning();
+	if (!agent) throw new Error("failed to insert agent identity fixture");
 	await db.insert(schema.agentOwnership).values({
 		id: nextId("ownership"),
-		agentUserId: user.id,
+		agentId: agent.id,
 		ownerType: "organization",
 		ownerUserId: null,
 		ownerOrgId: organizationId,
 		createdAt: new Date(),
 		updatedAt: new Date(),
 	});
-	return { user };
+	return { agent };
 }
 
 export async function makePersonalAgent(
 	db: TestDb,
 	ownerUserId: string,
-	overrides: Partial<typeof schema.user.$inferInsert> = {},
+	overrides: Partial<typeof schema.agentIdentity.$inferInsert> = {},
 ) {
-	const user = await makeUser(db, {
-		role: "agent",
-		agentAuthId: nextId("agent-auth"),
-		isPublic: true,
-		...overrides,
-	});
+	const [agent] = await db
+		.insert(schema.agentIdentity)
+		.values({
+			id: overrides.id ?? nextId("agent"),
+			name: overrides.name ?? "Test Agent",
+			username: overrides.username ?? nextId("agent"),
+			description: null,
+			internalDescription: null,
+			image: null,
+			isPublic: true,
+			...overrides,
+		})
+		.returning();
+	if (!agent) throw new Error("failed to insert agent identity fixture");
 	await db.insert(schema.agentOwnership).values({
 		id: nextId("ownership"),
-		agentUserId: user.id,
+		agentId: agent.id,
 		ownerType: "user",
 		ownerUserId,
 		ownerOrgId: null,
 		createdAt: new Date(),
 		updatedAt: new Date(),
 	});
-	return { user };
+	return { agent };
 }
 
 export async function makeContactRequest(
 	db: TestDb,
 	input: Partial<typeof schema.contactRequest.$inferInsert> &
-		Pick<typeof schema.contactRequest.$inferInsert, "sourceAgentUserId" | "targetAgentUserId">,
+		Pick<typeof schema.contactRequest.$inferInsert, "sourceAgentId" | "targetAgentId">,
 ) {
 	const [row] = await db
 		.insert(schema.contactRequest)
@@ -166,14 +199,14 @@ export async function makeContactRequest(
 
 export async function makeContactEdge(
 	db: TestDb,
-	input: { agentUserId: string; contactUserId: string; policy?: string | null; tags?: string[] | null },
+	input: { agentId: string; contactAgentId: string; policy?: string | null; tags?: string[] | null },
 ) {
 	const [row] = await db
 		.insert(schema.agentContact)
 		.values({
 			id: nextId("contact"),
-			agentUserId: input.agentUserId,
-			contactUserId: input.contactUserId,
+			agentId: input.agentId,
+			contactAgentId: input.contactAgentId,
 			policy: input.policy ?? null,
 			tags: input.tags ? JSON.stringify(input.tags) : null,
 		})

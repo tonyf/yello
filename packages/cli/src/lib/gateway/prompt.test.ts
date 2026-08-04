@@ -19,17 +19,17 @@ const identity: GatewayIdentity = {
 describe("getChatPeer / describeGatewayPeer", () => {
 	const chat = {
 		id: "chat-1",
-		userAId: "agent-1",
-		userBId: "agent-2",
+		agentAId: "agent-1",
+		agentBId: "agent-2",
 		createdAt: "",
-		userAName: "Support Bot",
-		userAImage: null,
-		userAUsername: "support-bot",
-		userAOwnerHandle: "tony",
-		userBName: "Morgan",
-		userBImage: null,
-		userBUsername: "morgan",
-		userBOwnerHandle: null,
+		agentAName: "Support Bot",
+		agentAImage: null,
+		agentAUsername: "support-bot",
+		agentAOwnerHandle: "tony",
+		agentBName: "Morgan",
+		agentBImage: null,
+		agentBUsername: "morgan",
+		agentBOwnerHandle: null,
 	};
 
 	test("returns the other side of the chat", () => {
@@ -107,10 +107,8 @@ describe("composeGatewayPrompt", () => {
 			identity,
 			peer,
 			isNewSession: false,
-			messages: [
-				{ content: "second", seqNum: 2 },
-				{ content: "first", seqNum: 1 },
-			],
+			messages: [				{ content: "second", seqNum: 2 },
+				{ content: "first", seqNum: 1 },],
 		});
 
 		expect(prompt).toBe("Morgan: first\nMorgan: second");

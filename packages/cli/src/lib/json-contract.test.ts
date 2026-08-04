@@ -109,20 +109,22 @@ describe("json contract helpers", () => {
 
 	test("projects accepted and removed contacts without leaking unusable peer data", () => {
 		const accepted: Contact = {
-			contactId: "contact-2",
+			id: "contact-2",
 			contactAgentId: "agent-user-2",
 			available: true,
 			peer: {
 				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
-				handle: "mira/planner",
+				description: null,
 				image: null,
-				owner: { ...owner, userId: "user-2", name: "Mira", username: "mira", handle: "mira" },
+				isPublic: true,
+				handle: "mira/planner",
+				owner: { handle: "mira", name: "Mira" },
 			},
 			tags: [],
 			createdAt: "2026-06-02T00:00:00.000Z",
-			outboundPolicy: { version: 2, rules: {} },
+			policy: { version: 2, rules: {} },
 		};
 		expect(projectContact(accepted)).toMatchObject({
 			contactAgentId: "agent-user-2",

@@ -67,20 +67,22 @@ function runtime(mode: "human" | "agent", methods: Record<string, unknown> = {})
 
 function contact(agentId = "peer-1", handle = "peer/scout"): Contact {
 	return {
-		contactId: `contact-${agentId}`,
+		id: `contact-${agentId}`,
 		contactAgentId: agentId,
 		available: true,
 		peer: {
 			agentId,
 			name: "Scout",
 			username: "scout",
-			handle,
+			description: null,
 			image: null,
-			owner: { ...owner, userId: "peer-owner", username: "peer", handle: "peer", name: "Peer Owner" },
+			isPublic: true,
+			handle,
+			owner: { handle: "peer", name: "Peer Owner" },
 		},
 		tags: [],
 		createdAt: "2026-07-01T00:00:00.000Z",
-		outboundPolicy: { version: 2, rules: {} },
+		policy: { version: 2, rules: {} },
 	};
 }
 
@@ -206,7 +208,7 @@ describe("relationship resolution", () => {
 				stats: { activity: "inactive" as const, contactCount: 0, memberSince: "2026-07-01T00:00:00.000Z" },
 				viewer: { canManage: false, sharedWithViewerOrg: false },
 			}),
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listContactRequestPage: async ({ direction }: { direction: "incoming" | "outgoing" }) =>
 				direction === "outgoing"
 					? {
@@ -227,14 +229,14 @@ describe("relationship resolution", () => {
 	test("resolves accepted contacts and reports pending/non-contact states distinctly", async () => {
 		const actor = await resolveActingAgent(runtime("agent"));
 		const acceptedRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [contact()], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [contact()], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 		});
 		expect(await resolveContact(acceptedRuntime, actor, "peer/scout")).toMatchObject({
 			contactAgentId: "peer-1",
 		});
 
 		const pendingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listContactRequestPage: async ({ direction }: { direction: string }) =>
 				direction === "outgoing" ? { ...emptyRequestPage(), data: [pendingRequest()] } : emptyRequestPage(),
 		});
@@ -243,7 +245,7 @@ describe("relationship resolution", () => {
 		});
 
 		const missingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listContactRequestPage: async () => emptyRequestPage(),
 		});
 		await expect(resolveContact(missingRuntime, actor, "peer/scout")).rejects.toMatchObject({ code: "non_contact" });
@@ -253,7 +255,7 @@ describe("relationship resolution", () => {
 		const actor = await resolveActingAgent(runtime("agent"));
 		let inventoryCalls = 0;
 		const acceptedRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [contact()], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [contact()], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listOwnerScopeAgents: async () => {
 				inventoryCalls += 1;
 				return [];
@@ -266,7 +268,7 @@ describe("relationship resolution", () => {
 		expect(inventoryCalls).toBe(0);
 
 		const siblingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listOwnerScopeAgents: async () => [ownedAgent("sibling-1", "sibling")],
 		});
 		expect(await resolveChatPeer(siblingRuntime, actor, "owner/sibling")).toMatchObject({
@@ -275,7 +277,7 @@ describe("relationship resolution", () => {
 		});
 
 		const missingRuntime = runtime("agent", {
-			listContacts: async () => ({ data: [], page: { cursor: null, hasMore: false } }),
+			listContacts: async () => ({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 			listOwnerScopeAgents: async () => [],
 			listContactRequestPage: async () => emptyRequestPage(),
 			searchProfiles: async () => {

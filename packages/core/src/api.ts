@@ -31,8 +31,9 @@ export type {
 	AgentIdentity,
 	AgentOwnerSummary,
 	ApproveContactRequestSendResult,
-	AvailableContactPeer,
 	Contact,
+	ContactListPage,
+	ContactPeer,
 	ContactPolicyInput,
 	ContactPolicyRules,
 	ContactRequestListResponse,
@@ -40,7 +41,6 @@ export type {
 	ContactRequestScope,
 	CreateChatRequest,
 	CreateContactRequest,
-	CursorPage,
 	DenyContactRequestSendResult,
 	DirectoryRelationshipState,
 	ListContactsOptions,
@@ -956,12 +956,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 			return fetch(`${baseUrl}${path}`, requestInit({ signal: options.signal, headers, redirect: "manual" }));
 		},
-		resolveRuntimeAgentId: async () => {
-			const linkedAgentId = agentConnection?.linkedAgentId;
-			if (linkedAgentId) return linkedAgentId;
-			if (clientOptions.auth !== "agent") return null;
-			throw new Error("The Agent Auth runtime is not linked to a Yello agent identity; refresh runtime approval");
-		},
 	});
 
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
@@ -1308,50 +1302,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrapData(result);
 		},
 
-		async listAgentContacts(agentId: string): Promise<AgentContact[]> {
-			const contacts: AgentContact[] = [];
-			let cursor: string | null = null;
-			do {
-				const response: {
-					data: Array<{
-						contactId: string;
-						contactAgentId: string;
-						available: boolean;
-						peer: { name: string; image: string | null } | null;
-						createdAt: string;
-						outboundPolicy: AgentContact["policy"];
-					}>;
-					page: { cursor: string | null; hasMore: boolean };
-				} = await unwrap(
-					await rpc.contacts.$get(
-						{ query: { agentId, limit: "100", ...(cursor ? { cursor } : {}) } },
-						{ headers: await buildHeaders({ capability: "contacts:list" }) },
-					),
-				);
-				if (!Array.isArray(response.data) || !response.page) {
-					throw new Error("Invalid agent contacts response");
-				}
-				contacts.push(
-					...response.data.flatMap((contact) =>
-						contact.available && contact.peer
-							? [
-									{
-										contactId: contact.contactId,
-										contactAgentId: contact.contactAgentId,
-										contactName: contact.peer.name,
-										contactImage: contact.peer.image,
-										policy: contact.outboundPolicy,
-										addedAt: contact.createdAt,
-									},
-								]
-							: [],
-					),
-				);
-				cursor = response.page.hasMore ? response.page.cursor : null;
-				if (response.page.hasMore && !cursor) throw new Error("Invalid agent contacts cursor response");
-			} while (cursor);
-			return contacts;
-		},
 		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {
 			return unwrap<AgentProfileResponse>(
 				await rpc.profiles[":handle"][":username"].$get(

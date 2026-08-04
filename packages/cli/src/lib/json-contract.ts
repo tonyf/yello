@@ -130,6 +130,7 @@ export function projectSearchAgent(agent: ProfileSearchResult) {
 
 export function projectContact(contact: Contact) {
 	return {
+		id: contact.id,
 		contactAgentId: contact.contactAgentId,
 		tags: contact.tags,
 		available: contact.available,
@@ -144,7 +145,7 @@ export function projectContact(contact: Contact) {
 				}
 			: null,
 		createdAt: contact.createdAt,
-		outboundPolicy: contact.outboundPolicy,
+		outboundPolicy: contact.policy,
 	};
 }
 

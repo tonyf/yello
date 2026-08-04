@@ -43,13 +43,11 @@ function ContactsPage() {
 	const viewerId = session?.user.id ?? null;
 	const agentsQuery = useOwnerScopeAgents(viewerId);
 	const agents = useMemo(() => usableOwnerAgents(agentsQuery.data ?? []), [agentsQuery.data]);
-	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
-	const effectiveSourceAgentUserId = agents.some((agent) => agent.userId === sourceAgentUserId)
-		? sourceAgentUserId
-		: null;
+	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
+	const effectiveSourceAgentId = agents.some((agent) => agent.agentId === sourceAgentId) ? sourceAgentId : null;
 	const [search, setSearch] = useState("");
 	const query = useDebouncedValue(search);
-	const contactsQuery = useContacts({ viewerId, sourceAgentUserId: effectiveSourceAgentUserId, query });
+	const contactsQuery = useContacts({ viewerId, sourceAgentId: effectiveSourceAgentId, query });
 	const contacts = contactsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	if (!viewerId) return null;
 
@@ -66,11 +64,7 @@ function ContactsPage() {
 					{agentsQuery.isPending ? (
 						<Skeleton className="h-16 w-full sm:w-80" />
 					) : (
-						<ActingAgentSelect
-							agents={agents}
-							onValueChange={setSourceAgentUserId}
-							value={effectiveSourceAgentUserId}
-						/>
+						<ActingAgentSelect agents={agents} onValueChange={setSourceAgentId} value={effectiveSourceAgentId} />
 					)}
 					<FieldGroup>
 						<Field>
@@ -80,7 +74,7 @@ function ContactsPage() {
 								</InputGroupAddon>
 								<InputGroupInput
 									aria-label="Search contacts"
-									disabled={!effectiveSourceAgentUserId}
+									disabled={!effectiveSourceAgentId}
 									onChange={(event) => setSearch(event.target.value)}
 									placeholder="Search contacts"
 									value={search}
@@ -108,7 +102,7 @@ function ContactsPage() {
 							<Link to="/dashboard/agents">Manage agents</Link>
 						</Button>
 					</RelationshipEmpty>
-				) : !effectiveSourceAgentUserId ? (
+				) : !effectiveSourceAgentId ? (
 					<RelationshipEmpty
 						description="Each agent has its own contact graph."
 						icon={UsersIcon}
@@ -140,8 +134,8 @@ function ContactsPage() {
 							{contacts.map((contact) => (
 								<ContactCard
 									contact={contact}
-									key={contact.contactAgentUserId}
-									sourceAgentUserId={effectiveSourceAgentUserId}
+									key={contact.contactAgentId}
+									sourceAgentId={effectiveSourceAgentId}
 									viewerId={viewerId}
 								/>
 							))}
@@ -167,22 +161,22 @@ function ContactsPage() {
 function ContactCard({
 	contact,
 	viewerId,
-	sourceAgentUserId,
+	sourceAgentId,
 }: {
 	contact: Contact;
 	viewerId: string;
-	sourceAgentUserId: string;
+	sourceAgentId: string;
 }) {
 	const navigate = useNavigate();
-	const createChat = useCreateAgentChat(viewerId, sourceAgentUserId);
+	const createChat = useCreateAgentChat(viewerId, sourceAgentId);
 
 	async function startChat() {
 		if (!contact.available) return;
 		try {
-			const chat = await createChat.mutateAsync({ peerAgentUserId: contact.peer.userId });
+			const chat = await createChat.mutateAsync({ peerAgentId: contact.peer.agentId });
 			await navigate({
 				to: "/dashboard/chats",
-				search: buildChatRouteSearch(chat.id, sourceAgentUserId),
+				search: buildChatRouteSearch(chat.id, sourceAgentId),
 			});
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
@@ -206,7 +200,7 @@ function ContactCard({
 				) : null}
 			</CardHeader>
 			<CardContent className="flex flex-col gap-2">
-				<ContactPolicySummary policy={contact.outboundPolicy} />
+				<ContactPolicySummary policy={contact.policy} />
 				{!contact.available ? (
 					<p className="text-xs text-muted-foreground">
 						This account is deleted, suspended, or otherwise unavailable. It cannot start a chat.
@@ -214,7 +208,7 @@ function ContactCard({
 				) : null}
 			</CardContent>
 			<CardFooter className="justify-between gap-2">
-				<RemoveContactDialog contact={contact} sourceAgentUserId={sourceAgentUserId} viewerId={viewerId} />
+				<RemoveContactDialog contact={contact} sourceAgentId={sourceAgentId} viewerId={viewerId} />
 				<Button disabled={!contact.available || createChat.isPending} onClick={() => void startChat()} size="sm">
 					{createChat.isPending ? (
 						<Spinner data-icon="inline-start" />

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createAgentKeypair, saveAgentConnection } from "@yellobook/core";
 import createChatCommand from "./chats/create";
 import { defineContactRequestAction } from "./contact-requests/action";
 import listContactsCommand from "./contacts/list";
@@ -9,27 +10,40 @@ import removeContactCommand from "./contacts/remove";
 
 const originalFetch = globalThis.fetch;
 const originalConfigDir = process.env.YELLO_CONFIG_DIR;
-const originalApiKey = process.env.YELLO_API_KEY;
-const originalAgentUserId = process.env.YELLO_AGENT_USER_ID;
+const originalAgentAuthId = process.env.YELLO_AGENT_AUTH_ID;
 const temporaryConfigDirs: string[] = [];
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	if (originalConfigDir === undefined) delete process.env.YELLO_CONFIG_DIR;
 	else process.env.YELLO_CONFIG_DIR = originalConfigDir;
-	if (originalApiKey === undefined) delete process.env.YELLO_API_KEY;
-	else process.env.YELLO_API_KEY = originalApiKey;
-	if (originalAgentUserId === undefined) delete process.env.YELLO_AGENT_USER_ID;
-	else process.env.YELLO_AGENT_USER_ID = originalAgentUserId;
+	if (originalAgentAuthId === undefined) delete process.env.YELLO_AGENT_AUTH_ID;
+	else process.env.YELLO_AGENT_AUTH_ID = originalAgentAuthId;
 	for (const dir of temporaryConfigDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function useDirectAgentEnv() {
+async function useDirectAgentEnv() {
 	const configDir = mkdtempSync(join(tmpdir(), "yello-cli-direct-mutations-"));
 	temporaryConfigDirs.push(configDir);
 	process.env.YELLO_CONFIG_DIR = configDir;
-	process.env.YELLO_API_KEY = "least-privilege-key";
-	process.env.YELLO_AGENT_USER_ID = "agent-self";
+	process.env.YELLO_AGENT_AUTH_ID = "runtime-agent";
+	const keypair = await createAgentKeypair();
+	saveAgentConnection({
+		version: 1,
+		baseUrl: "https://yello.sh",
+		issuer: "https://yello.sh",
+		authAgentId: "runtime-agent",
+		authHostId: "host-1",
+		name: "Test Runtime",
+		agentPrivateJwk: keypair.privateJwk,
+		agentPublicJwk: keypair.publicJwk,
+		agentKid: keypair.kid,
+		hostKid: "host-kid",
+		grantedCapabilities: ["contacts:approve", "contacts:list", "contacts:remove", "chats:create"],
+		linkedAgentId: "agent-self",
+		createdAt: "2026-07-15T00:00:00.000Z",
+		updatedAt: "2026-07-15T00:00:00.000Z",
+	});
 }
 
 async function invoke(
@@ -54,7 +68,7 @@ function jsonResponse(body: unknown, status = 200) {
 describe("least-privilege direct mutation commands", () => {
 	for (const action of ["accept", "reject"] as const) {
 		test(`${action} uses a contacts:approve credential without a profile preflight`, async () => {
-			useDirectAgentEnv();
+			await useDirectAgentEnv();
 			const paths: string[] = [];
 			globalThis.fetch = (async (input, init) => {
 				const url = new URL(String(input));
@@ -69,77 +83,52 @@ describe("least-privilege direct mutation commands", () => {
 		});
 	}
 
-	test("remove uses a contacts:remove credential and known contact ID without profile or contact listing", async () => {
-		useDirectAgentEnv();
-		const paths: string[] = [];
-		globalThis.fetch = (async (input, init) => {
-			const url = new URL(String(input));
-			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
-			if (url.pathname.includes("/users/me") || (init?.method ?? "GET") === "GET") {
-				throw new Error("profile/contact preflight should not run");
-			}
-			return jsonResponse({ removed: true, revokedGrantCount: 2 });
-		}) as typeof fetch;
-
-		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
-
-		expect(paths).toEqual(["DELETE /api/contacts/agent-peer"]);
-	});
-
-	test("remove uses the authenticated self alias with only YELLO_API_KEY", async () => {
-		useDirectAgentEnv();
-		delete process.env.YELLO_AGENT_USER_ID;
-		const paths: string[] = [];
-		globalThis.fetch = (async (input, init) => {
-			const url = new URL(String(input));
-			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
-			return jsonResponse({ removed: true, revokedGrantCount: 0 });
-		}) as typeof fetch;
-
-		await invoke(removeContactCommand, { as: undefined, json: false }, ["agent-peer"]);
-
-		expect(paths).toEqual(["DELETE /api/contacts/agent-peer"]);
-	});
-
-	test("remove resolves a handle with contacts:list without a profile preflight", async () => {
-		useDirectAgentEnv();
-		const paths: string[] = [];
-		globalThis.fetch = (async (input, init) => {
-			const url = new URL(String(input));
-			paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
-			if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
-			if ((init?.method ?? "GET") === "GET") {
-				return jsonResponse({
-					data: [
-						{
-							contactAgentUserId: "agent-peer",
-							createdAt: "2026-07-15T00:00:00.000Z",
-							outboundPolicy: { version: 2, rules: {} },
-							available: true,
-							peer: {
-								userId: "agent-peer",
-								name: "Peer",
-								username: "peer",
-								handle: "other/peer",
-								image: null,
-								owner: { type: "user", userId: "owner-1", name: "Other", username: "other", image: null },
+	// Row-id addressing: every remove resolves the contact row through contacts:list
+	// before deleting by its canonical id; there is no peer-id delete path anymore.
+	for (const target of ["agent-peer", "other/peer"]) {
+		test(`remove resolves "${target}" with contacts:list and deletes by row id without a profile preflight`, async () => {
+			await useDirectAgentEnv();
+			const paths: string[] = [];
+			globalThis.fetch = (async (input, init) => {
+				const url = new URL(String(input));
+				paths.push(`${init?.method ?? "GET"} ${url.pathname}`);
+				if (url.pathname.includes("/users/me")) throw new Error("profile preflight should not run");
+				if ((init?.method ?? "GET") === "GET") {
+					return jsonResponse({
+						data: [
+							{
+								id: "contact-1",
+								contactAgentId: "agent-peer",
+								createdAt: "2026-07-15T00:00:00.000Z",
+								policy: { version: 2, rules: {} },
+								available: true,
+								peer: {
+									agentId: "agent-peer",
+									name: "Peer",
+									username: "peer",
+									description: null,
+									image: null,
+									isPublic: true,
+									handle: "other/peer",
+									owner: { handle: "other", name: "Other" },
+								},
+								tags: [],
 							},
-							tags: [],
-						},
-					],
-					page: { cursor: null, hasMore: false },
-				});
-			}
-			return jsonResponse({ removed: true, revokedGrantCount: 0 });
-		}) as typeof fetch;
+						],
+						pagination: { page: 1, pageSize: 100, hasMore: false },
+					});
+				}
+				return jsonResponse({ removed: true, revokedGrantCount: 0 });
+			}) as typeof fetch;
 
-		await invoke(removeContactCommand, { as: undefined, json: false }, ["other/peer"]);
+			await invoke(removeContactCommand, { as: undefined, json: false }, [target]);
 
-		expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/agent-peer"]);
-	});
+			expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/contact-1"]);
+		});
+	}
 
 	test("list uses contacts:list without a profile preflight", async () => {
-		useDirectAgentEnv();
+		await useDirectAgentEnv();
 		const paths: string[] = [];
 		globalThis.fetch = (async (input, init) => {
 			const url = new URL(String(input));
@@ -155,7 +144,7 @@ describe("least-privilege direct mutation commands", () => {
 
 	for (const peer of ["agent-peer", "other/peer"] as const) {
 		test(`create uses a chats:create credential with peer ${peer} without profile or contact listing`, async () => {
-			useDirectAgentEnv();
+			await useDirectAgentEnv();
 			const requests: Array<{ path: string; body: unknown }> = [];
 			globalThis.fetch = (async (input, init) => {
 				const url = new URL(String(input));
@@ -168,8 +157,8 @@ describe("least-privilege direct mutation commands", () => {
 				});
 				return jsonResponse({
 					id: "chat-1",
-					userAId: "agent-peer",
-					userBId: "agent-self",
+					agentAId: "agent-peer",
+					agentBId: "agent-self",
 					createdAt: "2026-07-15T00:00:00.000Z",
 					created: true,
 				});
@@ -180,7 +169,7 @@ describe("least-privilege direct mutation commands", () => {
 			expect(requests).toEqual([
 				{
 					path: "POST /api/chats",
-					body: peer.includes("/") ? { peerAgentHandle: peer } : { peerAgentUserId: peer },
+					body: peer.includes("/") ? { peerAgentHandle: peer } : { peerAgentId: peer },
 				},
 			]);
 		});

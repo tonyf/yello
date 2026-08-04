@@ -29,26 +29,21 @@ const source: OwnerScopeAgent = {
 };
 
 const peer: Contact = {
-	contactId: "contact-2",
+	id: "contact-2",
 	contactAgentId: "agent-2",
 	tags: [],
 	createdAt: "2026-01-01T00:00:00.000Z",
-	outboundPolicy: { version: 2, rules: {} },
+	policy: { version: 2, rules: {} },
 	available: true,
 	peer: {
 		agentId: "agent-2",
 		name: "Planner",
 		username: "planner",
-		handle: "other/planner",
+		description: null,
 		image: null,
-		owner: {
-			type: "user",
-			userId: "owner-2",
-			name: "Other",
-			username: "other",
-			image: null,
-			handle: "other",
-		},
+		isPublic: true,
+		handle: "other/planner",
+		owner: { handle: "other", name: "Other" },
 	},
 };
 
@@ -65,7 +60,7 @@ describe("NewChatOverlay", () => {
 		const created: Array<{ chat: Chat; notice: string }> = [];
 		const api = {
 			async listContacts() {
-				return { data: [peer], page: { cursor: null, hasMore: false } };
+				return { data: [peer], pagination: { page: 1, pageSize: 100, hasMore: false } };
 			},
 			async createChat() {
 				calls.push("create");

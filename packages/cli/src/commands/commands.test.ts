@@ -173,7 +173,8 @@ describe("command registry", () => {
 
 		const contactsList = subcommand(contactsCommand, "list");
 		expect(contactsList.options?.as).toBeDefined();
-		expect(contactsList.options?.cursor).toBeDefined();
+		expect(contactsList.options?.page).toBeDefined();
+		expect(contactsList.options?.cursor).toBeUndefined();
 		expect(subcommand(chatsCommand, "create").options?.as).toBeDefined();
 		for (const command of contactRequestsCommand.commands ?? []) {
 			expect(command.options?.as).toBeDefined();

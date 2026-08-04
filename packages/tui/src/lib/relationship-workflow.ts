@@ -98,9 +98,9 @@ export function mergeDirectoryPage(
 }
 
 export function contactPolicySummary(contact: Contact): string {
-	const modes = Object.entries(contact.outboundPolicy.rules.communication?.pii?.modes ?? {});
+	const modes = Object.entries(contact.policy.rules.communication?.pii?.modes ?? {});
 	const categories = modes.map(([category, mode]) => `${category}:${mode}`).join(", ");
-	const instructions = contact.outboundPolicy.rules.communication?.instructions?.text;
+	const instructions = contact.policy.rules.communication?.instructions?.text;
 	const instructionSummary = instructions?.replace(/\s+/g, " ").trim().slice(0, 80);
 	return `your policy: ${categories || "default"}${instructionSummary ? ` · ${instructionSummary}` : ""}`;
 }

@@ -1,41 +1,45 @@
 import * as v from "valibot";
+import { AgentProfileCard } from "./profiles";
 
-const PositiveIntegerString = v.pipe(v.string(), v.regex(/^[1-9]\d*$/, "must be a positive integer"));
-
-export const ContactAgentParams = v.object({
-	contactAgentUserId: v.pipe(v.string(), v.nonEmpty("contactAgentUserId is required")),
+export const ContactPolicySchema = v.object({
+	version: v.number(),
+	rules: v.looseObject({}),
 });
 
-export const UpdateAgentContactTagsBody = v.object({
-	agentUserId: v.optional(v.pipe(v.string(), v.nonEmpty("agentUserId is required"))),
+export const ContactRow = v.object({
+	id: v.string(),
+	contactAgentId: v.string(),
 	tags: v.array(v.string()),
-});
-
-export const ListAgentContactsQuery = v.object({
-	agentUserId: v.optional(v.pipe(v.string(), v.nonEmpty("agentUserId is required"))),
-	q: v.optional(v.pipe(v.string(), v.maxLength(200))),
-	tag: v.optional(v.string()),
-	cursor: v.optional(v.string()),
-	limit: v.optional(
-		v.pipe(
-			PositiveIntegerString,
-			v.check((value) => Number(value) <= 100, "must be at most 100"),
-		),
+	available: v.boolean(),
+	createdAt: v.pipe(v.string(), v.isoTimestamp()),
+	policy: ContactPolicySchema,
+	peer: v.nullable(
+		v.object({
+			...AgentProfileCard.entries,
+			handle: v.string(),
+			owner: v.object({
+				handle: v.string(),
+				name: v.string(),
+			}),
+		}),
 	),
 });
 
-export const ContactListResponse = v.looseObject({
-	data: v.array(v.unknown()),
-	page: v.optional(v.number()),
-	nextCursor: v.optional(v.nullable(v.string())),
+export const ContactListResponse = v.object({
+	data: v.array(ContactRow),
+	pagination: v.object({
+		page: v.number(),
+		pageSize: v.number(),
+		hasMore: v.boolean(),
+	}),
 });
 
-export const ContactTagsResponse = v.looseObject({
-	contactId: v.string(),
+export const ContactTagsResponse = v.object({
+	id: v.string(),
 	tags: v.array(v.string()),
 });
 
-export const RemoveContactResponse = v.looseObject({
+export const ContactRemoveResponse = v.object({
 	removed: v.boolean(),
 	revokedGrantCount: v.number(),
 });

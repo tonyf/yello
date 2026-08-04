@@ -59,7 +59,7 @@ describe("DiscoverOverlay", () => {
 					: { data: [directoryAgent("agent-2", "First")], pagination: { page: 1, pageSize: 20, hasMore: true } };
 			},
 			async listContacts() {
-				return { data: [], page: { cursor: null, hasMore: false } };
+				return { data: [], pagination: { page: 1, pageSize: 100, hasMore: false } };
 			},
 			async listContactRequestPage() {
 				return emptyRequestPage();

@@ -3,8 +3,8 @@ import { z } from "zod";
 import { bold, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { resolveActingAgent, resolveContact, WorkflowError } from "../../lib/relationships.js";
-import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+import { resolveActingAgent, resolveContact, resolveDirectContact, WorkflowError } from "../../lib/relationships.js";
+import { directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 const removeCommand = defineCommand({
 	name: "remove",
@@ -28,41 +28,9 @@ const removeCommand = defineCommand({
 			}
 
 			if (directRuntime.mode === "agent") {
-				const agentUserId = directMutationAgentUserId(directRuntime);
-				let contact = null;
-				let contactAgentUserId = target;
-				if (target.includes("/")) {
-					let cursor: string | undefined;
-					const seen = new Set<string>();
-					for (;;) {
-						const page = await directRuntime.api.listContacts({
-							...(agentUserId ? { agentUserId } : {}),
-							q: target,
-							cursor,
-							limit: 100,
-						});
-						contact =
-							page.data.find(
-								(candidate) =>
-									candidate.available && candidate.peer.handle.toLowerCase() === target.toLowerCase(),
-							) ?? null;
-						if (contact || !page.page.hasMore || !page.page.cursor) break;
-						if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-						seen.add(page.page.cursor);
-						cursor = page.page.cursor;
-					}
-					if (!contact?.available) {
-						throw new WorkflowError(
-							"non_contact",
-							`"${target}" is not an accepted contact of the authenticated agent.`,
-						);
-					}
-					contactAgentUserId = contact.contactAgentUserId;
-				}
-				const result = await directRuntime.api.removeContact({
-					...(agentUserId ? { agentUserId } : {}),
-					contactAgentUserId,
-				});
+				const agentId = directMutationAgentId(directRuntime);
+				const contact = await resolveDirectContact(directRuntime.api, agentId, target);
+				const result = await directRuntime.api.removeContact({ contactId: contact.id });
 
 				if (flags.json) {
 					printJson(
@@ -70,15 +38,13 @@ const removeCommand = defineCommand({
 							"contacts.remove",
 							{
 								actingAgent: {
-									userId: agentUserId,
+									agentId: agentId,
 									name: directRuntime.api.agentConnection?.name ?? null,
 									handle: null,
 									username: null,
 									owner: null,
 								},
-								contact: contact
-									? projectContact(contact)
-									: { contactAgentUserId, available: false, peer: null },
+								contact: projectContact(contact),
 								removed: result.removed,
 								revokedGrantCount: result.revokedGrantCount,
 							},
@@ -89,7 +55,7 @@ const removeCommand = defineCommand({
 				}
 
 				console.log(
-					`${green("✓")} ${result.removed ? "Removed" : "Already removed"} contact ${bold(contact?.available ? contact.peer.handle : contactAgentUserId)}`,
+					`${green("✓")} ${result.removed ? "Removed" : "Already removed"} contact ${bold(contact.available ? contact.peer.handle : contact.contactAgentId)}`,
 				);
 				return;
 			}
@@ -97,11 +63,7 @@ const removeCommand = defineCommand({
 			const runtime = directRuntime.runtime;
 			const actingAgent = await resolveActingAgent(runtime, flags.as);
 			const contact = await resolveContact(runtime, actingAgent, target);
-			const contactAgentUserId = contact.contactAgentUserId;
-			const result = await runtime.api.removeContact({
-				agentUserId: actingAgent.userId,
-				contactAgentUserId,
-			});
+			const result = await runtime.api.removeContact({ contactId: contact.id });
 
 			if (flags.json) {
 				printJson(
@@ -119,7 +81,7 @@ const removeCommand = defineCommand({
 				return;
 			}
 
-			const label = contact?.available ? contact.peer.handle : contactAgentUserId;
+			const label = contact.available ? contact.peer.handle : contact.contactAgentId;
 			console.log(`${green("✓")} ${result.removed ? "Removed" : "Already removed"} contact ${bold(label)}`);
 		}),
 });

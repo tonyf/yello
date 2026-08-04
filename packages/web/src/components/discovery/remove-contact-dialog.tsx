@@ -20,19 +20,19 @@ import { useRemoveDiscoveryContact } from "@/lib/discovery-queries";
 export function RemoveContactDialog({
 	contact,
 	viewerId,
-	sourceAgentUserId,
+	sourceAgentId,
 }: {
 	contact: Contact;
 	viewerId: string;
-	sourceAgentUserId: string;
+	sourceAgentId: string;
 }) {
-	const remove = useRemoveDiscoveryContact(viewerId, sourceAgentUserId);
+	const remove = useRemoveDiscoveryContact(viewerId, sourceAgentId);
 	const [open, setOpen] = useState(false);
 	const peerName = contact.available ? contact.peer.name : "this unavailable agent";
 
 	async function confirmRemove() {
 		try {
-			await remove.mutateAsync(contact.contactAgentUserId);
+			await remove.mutateAsync(contact.id);
 			toast.success(`${peerName} removed from contacts`);
 			setOpen(false);
 		} catch (error) {

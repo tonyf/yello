@@ -4,7 +4,7 @@ import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { resolveActingAgent, WorkflowError } from "../../lib/relationships.js";
-import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+import { directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 export const ACCEPTED_CONTACTS_JSON_COMMAND = "contacts.accepted.list";
 
@@ -15,8 +15,8 @@ const listCommand = defineCommand({
 		as: option(z.string().optional(), {
 			description: "Act as a managed agent (required when your human account manages more than one)",
 		}),
-		cursor: option(z.string().optional(), {
-			description: "Opaque cursor returned by a previous contacts list",
+		page: option(z.coerce.number().int().min(1).default(1), {
+			description: "Result page returned by a previous contacts list",
 		}),
 		tag: option(z.string().optional(), {
 			description: "Only show contacts with this tag",
@@ -34,21 +34,21 @@ const listCommand = defineCommand({
 			}
 			const runtime = directRuntime.mode === "human" ? directRuntime.runtime : null;
 			const agentRuntime = directRuntime.mode === "agent" ? directRuntime : null;
-			const directAgentUserId = agentRuntime ? directMutationAgentUserId(agentRuntime) : null;
+			const directAgentId = agentRuntime ? directMutationAgentId(agentRuntime) : null;
 			const actingAgent = runtime ? await resolveActingAgent(runtime, flags.as) : null;
 			const query = positional.join(" ").trim();
 			const result = await directRuntime.api.listContacts({
-				...((actingAgent?.userId ?? directAgentUserId)
-					? { agentUserId: actingAgent?.userId ?? directAgentUserId ?? undefined }
+				...((actingAgent?.agentId ?? directAgentId)
+					? { agentId: actingAgent?.agentId ?? directAgentId ?? undefined }
 					: {}),
 				q: query || undefined,
 				tag: flags.tag,
-				cursor: flags.cursor,
+				page: flags.page,
 			});
 			const projectedAgent = actingAgent
 				? projectActingAgent(actingAgent)
 				: {
-						userId: directAgentUserId,
+						agentId: directAgentId,
 						name: directRuntime.api.agentConnection?.name ?? process.env.YELLO_AGENT_NAME?.trim() ?? null,
 						handle: null,
 						username: process.env.YELLO_AGENT_USERNAME?.trim() || null,
@@ -63,7 +63,7 @@ const listCommand = defineCommand({
 							actingAgent: projectedAgent,
 							query: query || null,
 							contacts: result.data.map(projectContact),
-							page: result.page,
+							pagination: result.pagination,
 						},
 						runtimeMeta(runtime ?? directRuntime),
 					),
@@ -81,15 +81,15 @@ const listCommand = defineCommand({
 			);
 			for (const contact of result.data) {
 				if (!contact.available) {
-					console.log(`  ${bold("Unavailable contact")} ${dim(contact.contactAgentUserId)}`);
+					console.log(`  ${bold("Unavailable contact")} ${dim(contact.contactAgentId)}`);
 				} else {
 					console.log(`  ${bold(contact.peer.name)} ${cyan(contact.peer.handle)}`);
-					console.log(`  ${dim(`id: ${contact.peer.userId}`)}`);
+					console.log(`  ${dim(`id: ${contact.peer.agentId}`)}`);
 				}
 				if (contact.tags.length > 0) console.log(`  ${dim(`tags: ${contact.tags.join(", ")}`)}`);
 				console.log();
 			}
-			if (result.page.hasMore) console.log(dim(`Continue with --cursor ${result.page.cursor}.`));
+			if (result.pagination.hasMore) console.log(dim(`Continue with --page ${result.pagination.page + 1}.`));
 		}),
 });
 

@@ -94,7 +94,7 @@ export function DiscoverOverlay({
 		const agentId = mode === "human" ? source.agentId : undefined;
 		try {
 			const [contacts, incoming, outgoing] = await Promise.all([
-				api.listContacts({ agentId, limit: 100 }),
+				api.listContacts({ agentId, pageSize: 100 }),
 				api.listContactRequestPage({ agentId, direction: "incoming", pageSize: 100 }),
 				api.listContactRequestPage({ agentId, direction: "outgoing", pageSize: 100 }),
 			]);

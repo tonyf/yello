@@ -13,11 +13,10 @@ import {
 import { createBrowserApiClient, createSharedApiClient, type SharedApiRequestOptions } from "./browser";
 import type {
 	Contact,
+	ContactListPage,
 	ContactRequestListResponse,
-	ContactWire,
 	ContactRequest as ContractContactRequest,
 	CreateChatRequest as ContractCreateChatRequest,
-	CursorPage,
 	OwnerScopeAgent,
 	PaginatedResponse,
 	ProfileSearchPage,
@@ -182,14 +181,8 @@ const peerAgentFixture = {
 	handle: "other/two",
 	description: null,
 	image: null,
-	owner: {
-		type: "user" as const,
-		userId: "human-2",
-		name: "Other",
-		username: "other",
-		image: null,
-		handle: "other",
-	},
+	isPublic: true,
+	owner: { handle: "other", name: "Other" },
 };
 
 const directoryFixture = {
@@ -198,49 +191,29 @@ const directoryFixture = {
 } satisfies ProfileSearchPage;
 
 const availableContactFixture = {
-	contactId: "contact-1",
+	id: "contact-1",
 	contactAgentId: "agent-2",
 	available: true,
 	peer: peerAgentFixture,
 	tags: [],
 	createdAt: "2026-07-14T00:00:00.000Z",
-	outboundPolicy: { version: 2, rules: {} },
+	policy: { version: 2, rules: {} },
 } satisfies Contact;
 
 const unavailableContactFixture = {
-	contactId: "contact-removed",
+	id: "contact-removed",
 	contactAgentId: "agent-removed",
 	available: false,
 	peer: null,
 	tags: [],
 	createdAt: "2026-07-13T00:00:00.000Z",
-	outboundPolicy: { version: 2, rules: {} },
+	policy: { version: 2, rules: {} },
 } satisfies Contact;
 
 const contactsFixture = {
 	data: [availableContactFixture, unavailableContactFixture],
-	page: { cursor: "opaque-contact-cursor", hasMore: true },
-} satisfies CursorPage<Contact>;
-
-const contactsWireFixture = {
-	data: [
-		{
-			...availableContactFixture,
-			peer: {
-				...peerAgentFixture,
-				owner: {
-					type: "user" as const,
-					userId: "human-2",
-					name: "Other",
-					username: "other",
-					image: null,
-				},
-			},
-		},
-		unavailableContactFixture,
-	],
-	page: contactsFixture.page,
-} satisfies CursorPage<ContactWire>;
+	pagination: { page: 1, pageSize: 20, hasMore: false },
+} satisfies ContactListPage;
 
 const requestFixture = {
 	data: [
@@ -402,16 +375,12 @@ describe("agent contacts", () => {
 		const client = createSharedApiClient({
 			request: async <T>(path: string, options: SharedApiRequestOptions = {}) => {
 				calls.push({ path, options });
-				return (path.includes("/contacts/") ? { tags: ["travel"] } : contactsWireFixture) as T;
+				return (path.includes("/contacts/") ? { id: "contact-1", tags: ["travel"] } : contactsFixture) as T;
 			},
 		});
 
 		await client.listContacts({ agentId: "agent-1", tag: " travel " });
-		await client.updateContactTags({
-			agentId: "agent-1",
-			contactAgentId: "agent-2",
-			tags: ["travel"],
-		});
+		await client.updateContactTags({ contactId: "contact-1", tags: ["travel"] });
 
 		expect(calls).toEqual([
 			{
@@ -419,50 +388,13 @@ describe("agent contacts", () => {
 				options: { capability: "contacts:list" },
 			},
 			{
-				path: "/api/contacts/agent-2",
+				path: "/api/contacts/contact-1",
 				options: {
 					method: "PATCH",
-					body: JSON.stringify({ agentId: "agent-1", tags: ["travel"] }),
+					body: JSON.stringify({ tags: ["travel"] }),
 					capability: "contacts:list",
 				},
 			},
-		]);
-	});
-
-	test("walks the canonical contacts endpoint and omits unavailable peers", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "human-token";
-		const contact = {
-			contactId: "contact-1",
-			contactAgentId: "external-agent",
-			available: true,
-			peer: { name: "External Agent", image: null },
-			tags: [],
-			outboundPolicy: { version: 2 as const, rules: {} },
-			createdAt: "2026-07-15T00:00:00.000Z",
-		};
-		const captured = stubFetch((url) =>
-			new URL(url).searchParams.has("cursor")
-				? jsonResponse({
-						data: [{ ...contact, contactId: "removed", available: false, peer: null }],
-						page: { cursor: null, hasMore: false },
-					})
-				: jsonResponse({ data: [contact], page: { cursor: "next-page", hasMore: true } }),
-		);
-
-		await expect(createApiClient("http://server.test").listAgentContacts("source/with slash")).resolves.toEqual([
-			{
-				contactId: "contact-1",
-				contactAgentId: "external-agent",
-				contactName: "External Agent",
-				contactImage: null,
-				policy: { version: 2, rules: {} },
-				addedAt: "2026-07-15T00:00:00.000Z",
-			},
-		]);
-		expect(captured.map((request) => request.url)).toEqual([
-			"http://server.test/api/contacts?agentId=source%2Fwith+slash&limit=100",
-			"http://server.test/api/contacts?agentId=source%2Fwith+slash&limit=100&cursor=next-page",
 		]);
 	});
 
@@ -491,9 +423,11 @@ describe("agent contacts", () => {
 				updatedAt: new Date().toISOString(),
 			}),
 		);
-		const captured = stubFetch(() => jsonResponse({ data: [], page: { cursor: null, hasMore: false } }));
+		const captured = stubFetch(() =>
+			jsonResponse({ data: [], pagination: { page: 1, pageSize: 20, hasMore: false } }),
+		);
 
-		await createApiClient("http://server.test", { auth: "agent" }).listAgentContacts("agent-user-1");
+		await createApiClient("http://server.test", { auth: "agent" }).listContacts();
 
 		const header = authHeader(capturedRequest(captured, 0));
 		if (!header) throw new Error("Expected Authorization header");
@@ -602,7 +536,7 @@ describe("discovery and contact client contract", () => {
 				if (path.includes("/contacts/") && options.method === "DELETE") {
 					return { removed: true, revokedGrantCount: 0 } as T;
 				}
-				if (path.includes("/contacts")) return contactsWireFixture as T;
+				if (path.includes("/contacts")) return contactsFixture as T;
 				if (path === "/api/contact-requests" && options.method === "POST") return {} as T;
 				if (path.startsWith("/api/contact-requests?")) return requestFixture as T;
 				return {} as T;
@@ -611,7 +545,7 @@ describe("discovery and contact client contract", () => {
 		await client.listOwnerScopeAgents();
 		await client.searchProfiles();
 		await client.listContacts({ agentId: "agent-1" });
-		await client.removeContact({ agentId: "agent-1", contactAgentId: "agent-2" });
+		await client.removeContact({ contactId: "contact-1" });
 		await client.listContactRequestPage({ direction: "incoming" });
 		await client.createContactRequest({ targetAgentId: "agent-2" });
 		await client.acceptContactRequest("request-1");
@@ -639,23 +573,6 @@ describe("discovery and contact client contract", () => {
 		expect(JSON.parse(calls[11]?.body ?? "null")).toEqual({ agentAId: "agent-1", agentBId: "agent-2" });
 	});
 
-	test("omits the acting agent field for an agent runtime when contact removal has no local agent id", async () => {
-		const calls: string[] = [];
-		const client = createSharedApiClient({
-			request: async <T>(path: string) => {
-				calls.push(path);
-				return { removed: true, revokedGrantCount: 0 } as T;
-			},
-			resolveRuntimeAgentId: () => "agent-self",
-		});
-
-		await expect(client.removeContact({ contactAgentId: "agent-2" })).resolves.toEqual({
-			removed: true,
-			revokedGrantCount: 0,
-		});
-		expect(calls).toEqual(["/api/contacts/agent-2"]);
-	});
-
 	test("serializes every discovery, contact, request, and chat method", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "agent-key";
@@ -664,7 +581,7 @@ describe("discovery and contact client contract", () => {
 			if (pathname === "/api/agents") return jsonResponse(ownerScopeFixture);
 			if (pathname === "/api/profiles") return jsonResponse(directoryFixture);
 			if (pathname === "/api/contacts" && init.method !== "DELETE") {
-				return jsonResponse(contactsWireFixture);
+				return jsonResponse(contactsFixture);
 			}
 			if (pathname === "/api/contact-requests" && init.method !== "POST") return jsonResponse(requestFixture);
 			if (pathname === "/api/contact-requests" && init.method === "POST") {
@@ -702,10 +619,10 @@ describe("discovery and contact client contract", () => {
 				pageSize: 5,
 			}),
 		).resolves.toEqual(directoryFixture);
-		await expect(
-			client.listContacts({ agentId: "agent-1", q: "  other  ", cursor: "opaque-contact-cursor", limit: 10 }),
-		).resolves.toEqual(contactsFixture);
-		await expect(client.removeContact({ agentId: "agent-1", contactAgentId: "agent/2" })).resolves.toEqual({
+		await expect(client.listContacts({ agentId: "agent-1", q: "  other  ", page: 2, pageSize: 10 })).resolves.toEqual(
+			contactsFixture,
+		);
+		await expect(client.removeContact({ contactId: "contact/1" })).resolves.toEqual({
 			removed: true,
 			revokedGrantCount: 2,
 		});
@@ -727,8 +644,8 @@ describe("discovery and contact client contract", () => {
 		expect(captured.map(({ url, init }) => `${init.method ?? "GET"} ${url}`)).toEqual([
 			"GET http://server.test/api/agents?pageSize=100&page=1",
 			"GET http://server.test/api/profiles?q=agent+two&page=2&pageSize=5",
-			"GET http://server.test/api/contacts?agentId=agent-1&q=other&cursor=opaque-contact-cursor&limit=10",
-			"DELETE http://server.test/api/contacts/agent%2F2?agentId=agent-1",
+			"GET http://server.test/api/contacts?agentId=agent-1&q=other&page=2&pageSize=10",
+			"DELETE http://server.test/api/contacts/contact%2F1",
 			"GET http://server.test/api/contact-requests?direction=outgoing&agentId=agent-1&page=2&pageSize=10",
 			"POST http://server.test/api/contact-requests",
 			"PATCH http://server.test/api/contact-requests/request%2F1",
@@ -747,23 +664,6 @@ describe("discovery and contact client contract", () => {
 			agentAId: "agent-1",
 			agentBId: "agent-2",
 		});
-	});
-
-	test("does not resolve an omitted contact source from a legacy env API key", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "agent-key";
-		const captured = stubFetch(() => jsonResponse(contactsWireFixture));
-		await expect(createApiClient("http://server.test").listContacts()).rejects.toThrow(
-			"agentId is required when the client is not linked to an agent runtime",
-		);
-		expect(captured).toEqual([]);
-	});
-
-	test("requires an acting contact source locally for human clients", async () => {
-		useTempConfigDir();
-		await expect(createApiClient("http://server.test").listContacts()).rejects.toThrow(
-			"agentId is required when the client is not linked to an agent runtime",
-		);
 	});
 });
 

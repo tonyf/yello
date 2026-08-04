@@ -50,12 +50,10 @@ export function NewChatOverlay({
 		setError(null);
 		async function loadContacts() {
 			const all: Contact[] = [];
-			let cursor: string | undefined;
-			for (;;) {
-				const page = await api.listContacts({ agentId: sourceAgentId, limit: 100, cursor });
-				all.push(...page.data);
-				if (!page.page.hasMore || !page.page.cursor) return all;
-				cursor = page.page.cursor;
+			for (let page = 1; ; page += 1) {
+				const response = await api.listContacts({ agentId: sourceAgentId, page, pageSize: 100 });
+				all.push(...response.data);
+				if (!response.pagination.hasMore) return all;
 			}
 		}
 		loadContacts()

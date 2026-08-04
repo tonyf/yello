@@ -51,15 +51,6 @@ export type PaginatedResponse<T> = {
 	pagination: Pagination;
 };
 
-/** Cursor values are server-issued, opaque tokens. Clients must only echo them back. */
-export type CursorPage<T> = {
-	data: T[];
-	page: {
-		cursor: string | null;
-		hasMore: boolean;
-	};
-};
-
 export type OrganizationTeam = { id: string; name: string; organizationId?: string };
 
 export type AgentOwner =
@@ -271,47 +262,49 @@ type CreatedContactRequestBase = {
 export type CreatedContactRequest = CreatedContactRequestBase &
 	({ status: "pending"; sendApprovedAt: string } | { status: "pending_approval"; sendApprovedAt: null });
 
-export type AvailableContactPeer = AgentIdentity;
+/** Contact peer card as the server emits it: profile card plus a composed handle and owner summary. */
+export type ContactPeer = {
+	agentId: string;
+	name: string;
+	username: string;
+	description: string | null;
+	image: string | null;
+	isPublic: boolean;
+	handle: string;
+	owner: { handle: string; name: string };
+};
 
-type ContactRelationship = {
-	contactId: string;
+/** Contact row addressed by its canonical row id; tag and remove operations take `id`. */
+export type Contact = {
+	id: string;
 	contactAgentId: string;
 	tags: string[];
 	createdAt: string;
-	outboundPolicy: ContactPolicy;
-};
-
-export type ContactWire = ContactRelationship &
-	(
-		| {
-				available: true;
-				peer: Omit<AgentIdentity, "owner"> & { owner: AgentOwner };
-		  }
-		| { available: false; peer: null }
-	);
-
-export type Contact = ContactRelationship &
-	({ available: true; peer: AvailableContactPeer } | { available: false; peer: null });
+	policy: ContactPolicy;
+} & ({ available: true; peer: ContactPeer } | { available: false; peer: null });
 
 export type ListContactsOptions = {
 	agentId?: string;
 	q?: string;
 	tag?: string;
-	cursor?: string;
-	limit?: number;
+	page?: number;
+	pageSize?: number;
+};
+
+export type ContactListPage = {
+	data: Contact[];
+	pagination: { page: number; pageSize: number; hasMore: boolean };
 };
 
 export type UpdateContactTagsOptions = {
-	agentId?: string;
-	contactAgentId: string;
+	contactId: string;
 	tags: string[];
 };
 
-export type UpdateContactTagsResult = { tags: string[] };
+export type UpdateContactTagsResult = { id: string; tags: string[] };
 
 export type RemoveContactOptions = {
-	agentId?: string;
-	contactAgentId: string;
+	contactId: string;
 };
 
 export type RemoveContactResult = {

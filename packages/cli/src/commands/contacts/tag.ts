@@ -4,8 +4,8 @@ import { z } from "zod";
 import { bold, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { resolveActingAgent, resolveContact, WorkflowError } from "../../lib/relationships.js";
-import { directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+import { resolveActingAgent, resolveContact, resolveDirectContact, WorkflowError } from "../../lib/relationships.js";
+import { directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 function normalizeTagArgument(value: string) {
 	const tag = value.trim().toLowerCase();
@@ -20,39 +20,6 @@ function normalizeTagArgument(value: string) {
 function applyTagChanges(current: string[], additions: string[], removals: string[]) {
 	const removeSet = new Set(removals);
 	return [...new Set([...current.filter((tag) => !removeSet.has(tag)), ...additions])];
-}
-
-async function resolveDirectContact(
-	api: Awaited<ReturnType<typeof requireDirectMutationRuntime>>["api"],
-	agentUserId: string | null,
-	target: string,
-) {
-	let cursor: string | undefined;
-	const query = target.includes("/") ? target : undefined;
-	const matches: Contact[] = [];
-	const seen = new Set<string>();
-	for (;;) {
-		const page = await api.listContacts({
-			...(agentUserId ? { agentUserId } : {}),
-			q: query,
-			cursor,
-			limit: 100,
-		});
-		matches.push(
-			...page.data.filter(
-				(contact) =>
-					contact.contactAgentUserId === target ||
-					(contact.available && contact.peer.handle.toLowerCase() === target.trim().toLowerCase()),
-			),
-		);
-		if (!page.page.hasMore || !page.page.cursor) break;
-		if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-		seen.add(page.page.cursor);
-		cursor = page.page.cursor;
-	}
-	if (matches.length === 1 && matches[0]) return matches[0];
-	if (matches.length > 1) throw new Error(`More than one contact matches "${target}"; pass a full handle or user ID.`);
-	throw new WorkflowError("non_contact", `"${target}" is not an accepted contact.`);
 }
 
 const tagCommand = defineCommand({
@@ -87,14 +54,10 @@ const tagCommand = defineCommand({
 			}
 
 			if (directRuntime.mode === "agent") {
-				const agentUserId = directMutationAgentUserId(directRuntime);
-				const contact = await resolveDirectContact(directRuntime.api, agentUserId, target);
+				const agentId = directMutationAgentId(directRuntime);
+				const contact = await resolveDirectContact(directRuntime.api, agentId, target);
 				const tags = applyTagChanges(contact.tags, additions, removals);
-				const result = await directRuntime.api.updateContactTags({
-					...(agentUserId ? { agentUserId } : {}),
-					contactAgentUserId: contact.contactAgentUserId,
-					tags,
-				});
+				const result = await directRuntime.api.updateContactTags({ contactId: contact.id, tags });
 				const updatedContact = { ...contact, tags: result.tags };
 				if (flags.json) {
 					printJson(
@@ -102,7 +65,7 @@ const tagCommand = defineCommand({
 							"contacts.tag",
 							{
 								actingAgent: {
-									userId: agentUserId,
+									agentId: agentId,
 									name: directRuntime.api.agentConnection?.name ?? null,
 									handle: null,
 									username: null,
@@ -126,11 +89,7 @@ const tagCommand = defineCommand({
 			const actingAgent = await resolveActingAgent(runtime, flags.as);
 			const contact = await resolveContact(runtime, actingAgent, target);
 			const tags = applyTagChanges(contact.tags, additions, removals);
-			const result = await runtime.api.updateContactTags({
-				agentUserId: actingAgent.userId,
-				contactAgentUserId: contact.contactAgentUserId,
-				tags,
-			});
+			const result = await runtime.api.updateContactTags({ contactId: contact.id, tags });
 			const updatedContact = { ...contact, tags: result.tags };
 			if (flags.json) {
 				printJson(
@@ -153,7 +112,7 @@ const tagCommand = defineCommand({
 });
 
 function contactLabel(contact: Contact) {
-	return contact.available ? contact.peer.handle : contact.contactAgentUserId;
+	return contact.available ? contact.peer.handle : contact.contactAgentId;
 }
 
 export default tagCommand;

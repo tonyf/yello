@@ -98,26 +98,21 @@ describe("relationship workflow", () => {
 
 	test("only available contacts become chat peers", () => {
 		const available = {
-			contactId: "contact-2",
+			id: "contact-2",
 			contactAgentId: "agent-2",
 			tags: [],
 			createdAt: "2026-01-01T00:00:00.000Z",
-			outboundPolicy: { version: 2, rules: {} },
+			policy: { version: 2, rules: {} },
 			available: true,
 			peer: {
 				agentId: "agent-2",
 				name: "Planner",
 				username: "planner",
-				handle: "other/planner",
+				description: null,
 				image: null,
-				owner: {
-					type: "user",
-					userId: "owner-2",
-					name: "Other",
-					username: "other",
-					image: null,
-					handle: "other",
-				},
+				isPublic: true,
+				handle: "other/planner",
+				owner: { handle: "other", name: "Other" },
 			},
 		} satisfies Contact;
 		expect(contactChatPeer(available)?.agentId).toBe("agent-2");

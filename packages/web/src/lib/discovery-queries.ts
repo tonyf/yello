@@ -57,11 +57,11 @@ export function useContacts({
 			browserApi.listContacts({
 				agentId: sourceAgentId ?? undefined,
 				q: query || undefined,
-				cursor: pageParam || undefined,
-				limit: pageSize,
+				page: pageParam,
+				pageSize,
 			}),
-		initialPageParam: "" as string,
-		getNextPageParam: (page) => (page.page.hasMore ? (page.page.cursor ?? undefined) : undefined),
+		initialPageParam: 1,
+		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		enabled: !!viewerId && !!sourceAgentId,
 	});
 }
@@ -90,7 +90,7 @@ export function useCreateDiscoveryContactRequest(viewerId: string, sourceAgentId
 export function useRemoveDiscoveryContact(viewerId: string, sourceAgentId: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (contactAgentId: string) => browserApi.removeContact({ agentId: sourceAgentId, contactAgentId }),
+		mutationFn: (contactId: string) => browserApi.removeContact({ contactId }),
 		onSuccess: () => invalidateRelationshipSurfaces(queryClient, viewerId, sourceAgentId),
 	});
 }

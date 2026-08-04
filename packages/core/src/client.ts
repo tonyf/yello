@@ -4,16 +4,14 @@ import type {
 	AcceptContactRequestResult,
 	ApproveContactRequestSendResult,
 	Chat,
-	Contact,
+	ContactListPage,
 	ContactRequest,
 	ContactRequestDirection,
 	ContactRequestListResponse,
 	ContactRequestPolicyUpdate,
-	ContactWire,
 	CreateChatRequest,
 	CreateContactRequest,
 	CreatedContactRequest,
-	CursorPage,
 	DenyContactRequestSendResult,
 	ListContactRequestsOptions,
 	ListContactsOptions,
@@ -56,29 +54,17 @@ export type ChatCursorResult = {
 export type SharedApiClientOptions = {
 	request: SharedApiTransport;
 	rawRequest?: SharedApiRawTransport;
-	/** Returns the linked durable Yello agent identity ID for an Agent Auth runtime client. */
-	resolveRuntimeAgentId?: () => string | null | Promise<string | null>;
 };
 
 type TypedApiClient = ReturnType<typeof hc<ApiType>>;
 type AgentsResponse = { data: OwnerScopeAgent[]; pagination: { totalPages: number } };
-type ContactsResponse = InferResponseType<TypedApiClient["contacts"]["$get"], 200>;
 type ContactRequestListResponseFromApi = InferResponseType<TypedApiClient["contact-requests"]["$get"], 200>;
 type CreatedContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"]["$post"], 201>;
 type CreatedChatFromApi = InferResponseType<TypedApiClient["chats"]["$post"], 201>;
-type UpdateContactTagsFromApi = InferResponseType<TypedApiClient["contacts"][":contactAgentId"]["$patch"], 200>;
-type RemoveContactFromApi = InferResponseType<TypedApiClient["contacts"][":contactAgentId"]["$delete"], 200>;
 type WithdrawContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"][":id"]["$delete"], 200>;
 
 function addOptionalQuery(params: URLSearchParams, key: string, value: string | number | undefined) {
 	if (value !== undefined && value !== "") params.set(key, String(value));
-}
-
-async function actingAgentId(options: { agentId?: string }, client: SharedApiClientOptions) {
-	if (options.agentId) return options.agentId;
-	const runtimeAgentId = await client.resolveRuntimeAgentId?.();
-	if (runtimeAgentId) return undefined;
-	throw new Error("agentId is required when the client is not linked to an agent runtime");
 }
 
 /**
@@ -197,51 +183,32 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			});
 		},
 
-		async listContacts(options: ListContactsOptions = {}): Promise<CursorPage<Contact>> {
-			const agentId = await actingAgentId(options, client);
+		async listContacts(options: ListContactsOptions = {}): Promise<ContactListPage> {
 			const params = new URLSearchParams();
-			addOptionalQuery(params, "agentId", agentId);
+			addOptionalQuery(params, "agentId", options.agentId);
 			addOptionalQuery(params, "q", options.q?.trim());
 			addOptionalQuery(params, "tag", options.tag?.trim());
-			addOptionalQuery(params, "cursor", options.cursor);
-			addOptionalQuery(params, "limit", options.limit);
+			addOptionalQuery(params, "page", options.page);
+			addOptionalQuery(params, "pageSize", options.pageSize);
 			const query = params.toString();
-			const response = await request<ContactsResponse>(`/api/contacts${query ? `?${query}` : ""}`, {
+			return request<ContactListPage>(`/api/contacts${query ? `?${query}` : ""}`, {
 				capability: "contacts:list",
 			});
-			const legacyResponse = response as unknown as CursorPage<ContactWire>;
-			return {
-				...legacyResponse,
-				data: legacyResponse.data.map((contact) => {
-					if (!contact.available) return contact;
-					const ownerHandle =
-						contact.peer.owner.type === "user" ? contact.peer.owner.username : contact.peer.owner.slug;
-					if (!ownerHandle) throw new Error("Invalid available contact owner identity");
-					return {
-						...contact,
-						peer: { ...contact.peer, owner: { ...contact.peer.owner, handle: ownerHandle } },
-					};
-				}),
-			};
 		},
 
 		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
-			const agentId = await actingAgentId(options, client);
-			return request<UpdateContactTagsFromApi>(`/api/contacts/${encodeURIComponent(options.contactAgentId)}`, {
+			return request<UpdateContactTagsResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
 				method: "PATCH",
-				body: JSON.stringify({ ...(agentId ? { agentId } : {}), tags: options.tags }),
+				body: JSON.stringify({ tags: options.tags }),
 				capability: "contacts:list",
 			});
 		},
 
 		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {
-			const agentId = await actingAgentId(options, client);
-			const params = new URLSearchParams();
-			addOptionalQuery(params, "agentId", agentId);
-			return request<RemoveContactFromApi>(
-				`/api/contacts/${encodeURIComponent(options.contactAgentId)}${params.size ? `?${params}` : ""}`,
-				{ method: "DELETE", capability: "contacts:remove" },
-			);
+			return request<RemoveContactResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
+				method: "DELETE",
+				capability: "contacts:remove",
+			});
 		},
 
 		async listContactRequestPage(
@@ -381,7 +348,6 @@ export type BrowserApiClientOptions = {
 	fetch?: typeof globalThis.fetch;
 	headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
 	credentials?: "include" | "omit" | "same-origin";
-	resolveRuntimeAgentId?: () => string | null | Promise<string | null>;
 };
 
 /** Browser-native client. Import from `@yellobook/core/browser` to avoid Node-backed credential code. */
@@ -424,5 +390,5 @@ export function createBrowserApiClient(options: BrowserApiClientOptions = {}) {
 			redirect: "manual",
 		});
 	};
-	return createSharedApiClient({ request, rawRequest, resolveRuntimeAgentId: options.resolveRuntimeAgentId });
+	return createSharedApiClient({ request, rawRequest });
 }

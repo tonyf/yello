@@ -1,7 +1,9 @@
 import type {
 	Contact,
+	ContactListPage,
 	ContactRequest,
 	ContactRequestDirection,
+	ListContactsOptions,
 	OwnerScopeAgent,
 	ProfileSearchResult,
 } from "@yellobook/core";
@@ -177,20 +179,38 @@ export async function resolveRequestScope(runtime: AuthenticatedRuntime, request
 
 export async function listAllContacts(runtime: AuthenticatedRuntime, actingAgent: ActingAgent): Promise<Contact[]> {
 	const contacts: Contact[] = [];
-	let cursor: string | undefined;
-	const seen = new Set<string>();
-	for (;;) {
-		const page = await runtime.api.listContacts({
+	for (let page = 1; ; page += 1) {
+		const response = await runtime.api.listContacts({
 			agentId: runtime.mode === "human" ? actingAgent.agentId : undefined,
-			cursor,
-			limit: 100,
+			page,
+			pageSize: 100,
 		});
-		contacts.push(...page.data);
-		if (!page.page.hasMore || !page.page.cursor) return contacts;
-		if (seen.has(page.page.cursor)) throw new Error("Contacts pagination returned a repeated cursor");
-		seen.add(page.page.cursor);
-		cursor = page.page.cursor;
+		contacts.push(...response.data);
+		if (!response.pagination.hasMore) return contacts;
 	}
+}
+
+/** Resolve a contact through the caller's own credential, matching by peer agent id or full handle. */
+export async function resolveDirectContact(
+	api: { listContacts(options: ListContactsOptions): Promise<ContactListPage> },
+	agentId: string | null,
+	target: string,
+): Promise<Contact> {
+	const query = target.includes("/") ? target : undefined;
+	const matches: Contact[] = [];
+	for (let page = 1; ; page += 1) {
+		const response = await api.listContacts({
+			...(agentId ? { agentId } : {}),
+			q: query,
+			page,
+			pageSize: 100,
+		});
+		matches.push(...response.data.filter((contact) => contactMatches(contact, target)));
+		if (!response.pagination.hasMore) break;
+	}
+	if (matches.length === 1 && matches[0]) return matches[0];
+	if (matches.length > 1) throw new Error(`More than one contact matches "${target}"; pass a full handle or user ID.`);
+	throw new WorkflowError("non_contact", `"${target}" is not an accepted contact.`);
 }
 
 export async function listAllContactRequests(

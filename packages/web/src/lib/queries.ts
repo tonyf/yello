@@ -63,52 +63,27 @@ async function fetchAllPages<T>(
 }
 
 export type OwnerProfile = {
-	profile:
-		| {
-				type: "user";
-				name: string;
-				username: string;
-				image: string | null;
-				memberSince: string;
-		  }
-		| {
-				type: "organization";
-				name: string;
-				slug: string;
-				logo: string | null;
-				memberSince: string;
-		  };
+	profile: {
+		name: string;
+		username: string;
+		image: string | null;
+	};
 	agents: Array<{
 		agentId: string;
 		name: string;
 		description: string | null;
-		username: string | null;
-		isPublic: boolean | null;
+		username: string;
+		isPublic: boolean;
 		image: string | null;
 	}>;
 };
 
 export type PublicAgentProfile = {
-	agent: OwnerProfile["agents"][number] & {
-		memberSince: string;
+	agent: OwnerProfile["agents"][number];
+	owner: {
+		handle: string;
+		name: string;
 	};
-	owner:
-		| {
-				type: "user";
-				userId: string;
-				name: string;
-				username: string | null;
-				image: string | null;
-				handle: string | null;
-		  }
-		| {
-				type: "organization";
-				organizationId: string;
-				name: string;
-				slug: string;
-				logo: string | null;
-				handle: string | null;
-		  };
 	stats: {
 		activity: "active_now" | "active_recently" | "inactive";
 		contactCount: number;
@@ -177,6 +152,7 @@ export function isApiRequestError(error: unknown, status?: number): error is Api
 function ownerHandle(owner: Agent["owner"] | PublicAgentProfile["owner"] | undefined | null) {
 	if (!owner) return null;
 	if (typeof owner.handle === "string" && owner.handle) return owner.handle;
+	if (!("type" in owner)) return null;
 	return owner.type === "organization" ? owner.slug : (owner.username ?? null);
 }
 

@@ -1,328 +1,281 @@
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-type DbResult = unknown[];
-
-let currentUser: { id: string; role?: string | null } | null = null;
-let currentAgentSession: unknown = null;
-let dbResults: DbResult[] = [];
-let dbResultIndex = 0;
-
-function pushDbResult(...results: DbResult[]) {
-	dbResults.push(...results);
-}
-
-function resetDbResults() {
-	dbResults = [];
-	dbResultIndex = 0;
-}
-
-function nextDbResult(): DbResult {
-	const result = dbResults[dbResultIndex] ?? [];
-	dbResultIndex++;
-	return result;
-}
-
-function createChainableMock(): Record<string, unknown> {
-	const handler: ProxyHandler<() => unknown> = {
-		get(_target, prop) {
-			if (prop === "then") {
-				const result = nextDbResult();
-				return (resolve: (v: unknown) => void) => resolve(result);
-			}
-			return new Proxy(() => {}, handler);
-		},
-		apply() {
-			return new Proxy(() => {}, handler);
-		},
-	};
-	return new Proxy(() => {}, handler) as unknown as Record<string, unknown>;
-}
-
-const mockDb = {
-	select: (...args: unknown[]) =>
-		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
+type Actor = {
+	user: { id: string } | null;
+	agent: { id: string; capabilityGrants: Array<{ capability: string }> } | null;
 };
 
-vi.mock("@server/db", () => ({ db: mockDb }));
+let actor: Actor = { user: null, agent: null };
 
-const mockAgentSessionHasCapability = vi.fn<(...args: unknown[]) => boolean>(() => true);
+const publicCard = {
+	agentId: "pub-1",
+	name: "Helper",
+	username: "helper",
+	description: "A helpful agent",
+	image: null,
+	isPublic: true,
+};
+const privateCard = {
+	agentId: "priv-1",
+	name: "Secret",
+	username: "secret",
+	description: null,
+	image: null,
+	isPublic: false,
+};
+const memberSince = new Date("2026-01-01T00:00:00.000Z");
 
-vi.mock("@server/features/auth/auth", () => ({
-	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
-}));
+// Awaited select-builder queries, routed by table + selected fields. The viewer
+// agent-id / org-id subqueries are only embedded via inArray and never resolve.
+const listOwnerQuery = vi.fn(async () => [
+	{ id: "owner-1", profile: { name: "Alice", username: "alice", image: null } },
+]);
+const detailOwnerQuery = vi.fn(async () => [{ id: "owner-1", profile: { handle: "alice", name: "Alice" } }]);
+const agentListQuery = vi.fn(async () => [publicCard, privateCard]);
+const targetQuery = vi.fn(async () => [
+	{ agent: publicCard, lastUsedAt: new Date(Date.now() - 60 * 1000), memberSince },
+]);
+const contactRowsQuery = vi.fn(async (): Promise<Array<{ agentId: string; peerAgentId: string }>> => []);
+const contactHitQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
+const memberHitQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
+const contactCountQuery = vi.fn(async () => [{ contactCount: 3 }]);
 
-const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(false);
-const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
-
-vi.mock("@server/features/agents/agent-ownership", () => ({
-	agentOwnershipRowsShareOwner: (
-		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
-		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
-	) =>
-		left.ownerType === right.ownerType &&
-		(left.ownerType === "user"
-			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
-			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
-	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
-	getAgentOwnerAccessForTargets: vi.fn(async () => ({ manageable: new Set<string>(), readable: new Set<string>() })),
-	getOwnerHandle: (owner: { type: string; username?: string | null; slug?: string | null }) =>
-		owner.type === "user" ? owner.username : owner.slug,
-	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
-}));
-
-vi.mock("@server/infra/validators", () => ({
-	validationHook: (
-		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
-		c: { json: (b: unknown, s: number) => Response },
-	) => {
-		if (!result.success) {
-			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
+vi.mock("@server/db", async () => {
+	const schema = await import("@server/db/schema");
+	const resultFor = (table: unknown, fields: Record<string, unknown>) => {
+		if (table === schema.user) {
+			return "handle" in (fields.profile as Record<string, unknown>) ? detailOwnerQuery() : listOwnerQuery();
 		}
-	},
-}));
-
-vi.mock("@server/db/schema", () => {
-	const makeTable = (name: string, cols: string[]) => {
-		const table: Record<string, unknown> = { _name: name };
-		for (const col of cols) table[col] = { _col: `${name}.${col}` };
-		return table;
+		if (table === schema.agent) {
+			if ("agent" in fields) return targetQuery();
+			if ("agentId" in fields) return agentListQuery();
+			return Promise.resolve([]);
+		}
+		if (table === schema.contact) {
+			if ("contactCount" in fields) return contactCountQuery();
+			if ("agentId" in fields) return contactRowsQuery();
+			return contactHitQuery();
+		}
+		if (table === schema.member && "id" in fields) return memberHitQuery();
+		return Promise.resolve([]);
 	};
+	const select = (fields: Record<string, unknown>) => ({
+		from(table: unknown) {
+			const chain = {
+				where: () => chain,
+				orderBy: () => chain,
+				limit: () => chain,
+				getSQL: () => sql`1`,
+				// biome-ignore lint/suspicious/noThenProperty: mimics Drizzle's awaitable query builder
+				then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
+					resultFor(table, fields).then(resolve, reject),
+			};
+			return chain;
+		},
+	});
+	return { db: { select } };
+});
 
+vi.mock("@server/features/auth", async () => {
+	const { createMiddleware } = await import("hono/factory");
 	return {
-		user: makeTable("user", [
-			"id",
-			"name",
-			"username",
-			"image",
-			"role",
-			"banned",
-			"createdAt",
-			"agentDescription",
-			"agentInternalDescription",
-			"isPublic",
-		]),
-		organization: makeTable("organization", ["id", "name", "slug", "logo", "metadata", "createdAt"]),
-		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
-		agentOwnership: makeTable("agentOwnership", [
-			"id",
-			"agentUserId",
-			"ownerType",
-			"ownerUserId",
-			"ownerOrgId",
-			"teamId",
-			"createdByUserId",
-			"createdAt",
-			"updatedAt",
-		]),
-		agentVisibilityGrant: makeTable("agentVisibilityGrant", [
-			"id",
-			"agentUserId",
-			"audienceOrgId",
-			"grantedByUserId",
-			"createdAt",
-		]),
-		agentContact: makeTable("agentContact", [
-			"id",
-			"agentUserId",
-			"contactUserId",
-			"organizationId",
-			"policy",
-			"createdAt",
-		]),
-		agent: makeTable("agent", ["id", "userId", "lastUsedAt"]),
-		agentRuntimeLink: makeTable("agentRuntimeLink", ["yelloAgentUserId", "authAgentId", "status"]),
+		requireAuth: createMiddleware(async (c, next) => {
+			if (!actor.user && !actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			await next();
+		}),
+		agentHasCapability: (agent: Actor["agent"], capability: string, allowHuman = true) => {
+			if (!agent) return allowHuman;
+			return agent.capabilityGrants.some((grant) => grant.capability === capability);
+		},
 	};
 });
 
-vi.mock("drizzle-orm", () => ({
-	eq: (...args: unknown[]) => ({ _op: "eq", args }),
-	and: (...args: unknown[]) => ({ _op: "and", args }),
-	count: () => ({ _op: "count" }),
-	desc: (...args: unknown[]) => ({ _op: "desc", args }),
-	or: (...args: unknown[]) => ({ _op: "or", args }),
-	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
-	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
-	isNotNull: (...args: unknown[]) => ({ _op: "isNotNull", args }),
-	not: (...args: unknown[]) => ({ _op: "not", args }),
-}));
-
-const { default: profilesRouter } = await import("@server/api/profiles");
-
+const profiles = (await import("@server/api/profiles")).default;
+const { createMiddleware } = await import("hono/factory");
 const app = new Hono()
-	.use("*", async (c, next) => {
-		c.set("user", currentUser);
-		c.set("session", currentUser ? { id: "session-1", userId: currentUser.id } : null);
-		c.set("agentSession", currentAgentSession);
-		await next();
-	})
-	.route("/", profilesRouter);
+	.use(
+		"*",
+		createMiddleware(async (c, next) => {
+			c.set("user", actor.user);
+			c.set("agent", actor.agent);
+			await next();
+		}),
+	)
+	.route("/api/profiles", profiles);
 
-beforeEach(() => {
-	vi.clearAllMocks();
-	resetDbResults();
-	currentUser = null;
-	currentAgentSession = null;
-	mockAgentSessionHasCapability.mockReturnValue(true);
-	mockCanManageAgent.mockResolvedValue(false);
-	mockListManagedAgentUserIds.mockResolvedValue([]);
-});
+function ladderQueryCount() {
+	return contactRowsQuery.mock.calls.length + contactHitQuery.mock.calls.length + memberHitQuery.mock.calls.length;
+}
 
-describe("GET /:handle", () => {
-	test("resolves a human user handle before an organization slug", async () => {
-		pushDbResult([
-			{
-				id: "user-1",
-				name: "Tony",
-				username: "acme",
-				image: null,
-				role: "user",
-				createdAt: new Date("2025-01-01"),
-			},
-		]);
-		pushDbResult([
-			{
-				userId: "agent-public",
-				name: "Public Bot",
-				username: "public-bot",
-				description: "Visible",
-				agentInternalDescription: "Never public",
-				image: null,
-				isPublic: true,
-				memberSince: new Date("2025-02-01"),
-			},
-		]);
-
-		const res = await app.request("/acme");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.profile).toMatchObject({ type: "user", username: "acme" });
-		expect(body.agents.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-public"]);
-		expect(body.agents[0]).not.toHaveProperty("agentInternalDescription");
+describe("profiles surface", () => {
+	beforeEach(() => {
+		actor = { user: null, agent: null };
+		listOwnerQuery.mockClear();
+		listOwnerQuery.mockResolvedValue([{ id: "owner-1", profile: { name: "Alice", username: "alice", image: null } }]);
+		detailOwnerQuery.mockClear();
+		detailOwnerQuery.mockResolvedValue([{ id: "owner-1", profile: { handle: "alice", name: "Alice" } }]);
+		agentListQuery.mockClear();
+		agentListQuery.mockResolvedValue([publicCard, privateCard]);
+		targetQuery.mockClear();
+		targetQuery.mockResolvedValue([{ agent: publicCard, lastUsedAt: new Date(Date.now() - 60 * 1000), memberSince }]);
+		contactRowsQuery.mockClear();
+		contactRowsQuery.mockResolvedValue([]);
+		contactHitQuery.mockClear();
+		contactHitQuery.mockResolvedValue([]);
+		memberHitQuery.mockClear();
+		memberHitQuery.mockResolvedValue([]);
+		contactCountQuery.mockClear();
+		contactCountQuery.mockResolvedValue([{ contactCount: 3 }]);
 	});
 
-	test("falls back to organization slug when no human handle matches", async () => {
-		pushDbResult([]);
-		pushDbResult([
-			{
-				id: "org-1",
-				name: "Acme",
-				slug: "acme",
-				logo: null,
-				createdAt: new Date("2025-01-01"),
-			},
-		]);
-		pushDbResult([]);
-		pushDbResult([{ count: 2 }]);
-
-		const res = await app.request("/acme");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			profile: { type: "organization", slug: "acme", name: "Acme", memberCount: 2 },
-			agents: [],
-		});
-	});
-});
-
-describe("GET /:handle/:username", () => {
-	const orgOwner = {
-		id: "owner-org",
-		name: "Owner Org",
-		slug: "owner",
-		logo: null,
-		createdAt: new Date("2025-01-01"),
-	};
-	const privateAgent = {
-		userId: "agent-private",
-		name: "Private Bot",
-		username: "private-bot",
-		description: "Shared privately",
-		agentInternalDescription: "Never public",
-		image: null,
-		isPublic: false,
-		memberSince: new Date("2025-02-01"),
-		userCreatedAt: new Date("2025-02-01"),
-	};
-
-	test("renders a private agent when a viewer org has a visibility grant", async () => {
-		currentUser = { id: "viewer-1", role: "user" };
-		pushDbResult([]);
-		pushDbResult([orgOwner]);
-		pushDbResult([privateAgent]);
-		pushDbResult([{ organizationId: "audience-org" }]);
-		pushDbResult([{ agentUserId: "agent-private" }]);
-		pushDbResult([]);
-
-		const res = await app.request("/owner/private-bot");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toMatchObject({
-			agent: { userId: "agent-private", username: "private-bot", isPublic: false },
-			owner: { type: "organization", organizationId: "owner-org", handle: "owner" },
-			viewer: { canManage: false, sharedWithViewerOrg: true },
-		});
-		expect(body.agent).not.toHaveProperty("agentInternalDescription");
+	test("unauthenticated requests are rejected before any lookup", async () => {
+		expect((await app.request("/api/profiles/alice")).status).toBe(401);
+		expect((await app.request("/api/profiles/alice/helper")).status).toBe(401);
+		expect(listOwnerQuery).not.toHaveBeenCalled();
+		expect(detailOwnerQuery).not.toHaveBeenCalled();
+		expect(ladderQueryCount()).toBe(0);
 	});
 
-	test("hides a private agent from outsiders without grants or contacts", async () => {
-		currentUser = { id: "viewer-1", role: "user" };
-		pushDbResult([]);
-		pushDbResult([orgOwner]);
-		pushDbResult([privateAgent]);
-		pushDbResult([]);
-
-		const res = await app.request("/owner/private-bot");
-
-		expect(res.status).toBe(404);
-	});
-
-	test("requires profile:read before a runtime identity unlocks a private profile", async () => {
-		currentUser = { id: "viewer-agent", role: "agent" };
-		currentAgentSession = { agent: { id: "runtime-1", capabilityGrants: [] } };
-		mockAgentSessionHasCapability.mockReturnValue(false);
-		pushDbResult([]);
-		pushDbResult([orgOwner]);
-		pushDbResult([privateAgent]);
-		pushDbResult([
-			{
-				agentUserId: "viewer-agent",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "owner-org",
+	test("an authenticated viewer gets the full public agent profile", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		const response = await app.request("/api/profiles/alice/helper");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			agent: publicCard,
+			owner: { handle: "alice", name: "Alice" },
+			stats: {
+				activity: "active_now",
+				contactCount: 3,
+				memberSince: "2026-01-01T00:00:00.000Z",
 			},
-			{
-				agentUserId: "agent-private",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "owner-org",
-			},
-		]);
-
-		const res = await app.request("/owner/private-bot");
-
-		expect(res.status).toBe(404);
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "profile:read", {
-			targetUserId: "agent-private",
-			agentUserId: "viewer-agent",
-			isSelf: false,
-			scope: "owner",
+			viewer: { canManage: false, sharedWithViewerOrg: false },
 		});
 	});
 
-	test("keeps public profiles readable when a runtime lacks profile:read", async () => {
-		currentUser = { id: "viewer-agent", role: "agent" };
-		currentAgentSession = { agent: { id: "runtime-1", capabilityGrants: [] } };
-		mockAgentSessionHasCapability.mockReturnValue(false);
-		pushDbResult([]);
-		pushDbResult([orgOwner]);
-		pushDbResult([{ ...privateAgent, isPublic: true }]);
+	test("a viewer with no relationship to the owner cannot see a private agent", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		const response = await app.request("/api/profiles/alice/secret");
+		expect(response.status).toBe(404);
+		expect(await response.json()).toEqual({ error: "Agent not found" });
+		expect(contactHitQuery).toHaveBeenCalledTimes(1);
+		expect(memberHitQuery).toHaveBeenCalledTimes(1);
+	});
 
-		const res = await app.request("/owner/private-bot");
+	test("the owner sees their private agent and can manage it, without ladder queries", async () => {
+		actor = { user: { id: "owner-1" }, agent: null };
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		const response = await app.request("/api/profiles/alice/secret");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.viewer).toEqual({ canManage: true, sharedWithViewerOrg: false });
+		expect(body.stats.activity).toBe("inactive");
+		expect(ladderQueryCount()).toBe(0);
+	});
 
-		expect(res.status).toBe(200);
-		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
+	test("a human viewer with a contact relationship sees the private agent", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		contactHitQuery.mockResolvedValue([{ id: "contact-1" }]);
+		const response = await app.request("/api/profiles/alice/secret");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.viewer).toEqual({ canManage: false, sharedWithViewerOrg: false });
+	});
+
+	test("a human viewer sharing an organization with the owner sees the private agent", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		memberHitQuery.mockResolvedValue([{ id: "member-1" }]);
+		const response = await app.request("/api/profiles/alice/secret");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.viewer).toEqual({ canManage: false, sharedWithViewerOrg: true });
+	});
+
+	test("an agent session without profile:read is blocked from private profiles but not public ones", async () => {
+		actor = { user: { id: "viewer-1" }, agent: { id: "viewer-agent-1", capabilityGrants: [] } };
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		contactHitQuery.mockResolvedValue([{ id: "contact-1" }]);
+		const blocked = await app.request("/api/profiles/alice/secret");
+		expect(blocked.status).toBe(404);
+		expect(ladderQueryCount()).toBe(0);
+
+		targetQuery.mockResolvedValue([{ agent: publicCard, lastUsedAt: null, memberSince }]);
+		const open = await app.request("/api/profiles/alice/helper");
+		expect(open.status).toBe(200);
+	});
+
+	test("an owner's agent session with profile:read keeps the manage affordance", async () => {
+		actor = {
+			user: { id: "owner-1" },
+			agent: { id: "owner-agent-1", capabilityGrants: [{ capability: "profile:read" }] },
+		};
+		targetQuery.mockResolvedValue([{ agent: privateCard, lastUsedAt: null, memberSince }]);
+		const response = await app.request("/api/profiles/alice/secret");
+		expect(response.status).toBe(200);
+		expect((await response.json()).viewer.canManage).toBe(true);
+	});
+
+	test("unknown or banned handles collapse into the same 404 on both routes", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		listOwnerQuery.mockResolvedValue([]);
+		detailOwnerQuery.mockResolvedValue([]);
+		const list = await app.request("/api/profiles/acme-org");
+		expect(list.status).toBe(404);
+		expect(await list.json()).toEqual({ error: "Profile not found" });
+		const detail = await app.request("/api/profiles/acme-org/helper");
+		expect(detail.status).toBe(404);
+		expect(await detail.json()).toEqual({ error: "Profile not found" });
+		expect(agentListQuery).not.toHaveBeenCalled();
+		expect(targetQuery).not.toHaveBeenCalled();
+	});
+
+	test("the profile list shows an unrelated viewer only public agents, with a flattened profile", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		const response = await app.request("/api/profiles/alice");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.profile).toEqual({ name: "Alice", username: "alice", image: null });
+		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1"]);
+	});
+
+	test("the profile list shows the owner every agent", async () => {
+		actor = { user: { id: "owner-1" }, agent: null };
+		const response = await app.request("/api/profiles/alice");
+		const body = await response.json();
+		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1", "priv-1"]);
+		expect(ladderQueryCount()).toBe(0);
+	});
+
+	test("the profile list unlocks all private agents for an org-mate", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		memberHitQuery.mockResolvedValue([{ id: "member-1" }]);
+		const response = await app.request("/api/profiles/alice");
+		const body = await response.json();
+		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1", "priv-1"]);
+	});
+
+	test("the profile list unlocks exactly the contacted private agent for a contact viewer", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		agentListQuery.mockResolvedValue([
+			publicCard,
+			privateCard,
+			{ ...privateCard, agentId: "priv-2", username: "hidden" },
+		]);
+		contactRowsQuery.mockResolvedValue([{ agentId: "priv-1", peerAgentId: "viewer-agent-1" }]);
+		const response = await app.request("/api/profiles/alice");
+		const body = await response.json();
+		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1", "priv-1"]);
+	});
+
+	test("the profile list stays public-only for an agent session without profile:read", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "owner-agent-1", capabilityGrants: [] } };
+		const response = await app.request("/api/profiles/alice");
+		const body = await response.json();
+		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1"]);
+		expect(ladderQueryCount()).toBe(0);
 	});
 });

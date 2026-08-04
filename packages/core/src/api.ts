@@ -246,16 +246,20 @@ export type CreatedContactRequest = SharedCreatedContactRequest;
 export type AgentProfile = {
 	agentId: string;
 	name: string;
-	username: string | null;
+	username: string;
 	description: string | null;
 	image: string | null;
-	isPublic: boolean | null;
-	memberSince: string;
+	isPublic: boolean;
 };
 
 export type AgentProfileResponse = {
 	agent: AgentProfile;
-	owner: AgentOwner & { handle: string };
+	owner: { handle: string; name: string };
+	stats: {
+		activity: "active_now" | "active_recently" | "inactive";
+		contactCount: number;
+		memberSince: string;
+	};
 	viewer: {
 		canManage: boolean;
 		sharedWithViewerOrg: boolean;

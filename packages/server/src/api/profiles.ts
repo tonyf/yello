@@ -1,131 +1,268 @@
-import { getAgentViewerAccess, getAgentViewerAccessMap } from "@server/features/agents/agent-access";
-import { getOwnerHandle } from "@server/features/agents/agent-ownership";
-import {
-	canUseAuthenticatedProfileVisibility,
-	findOwnerAgent,
-	getPublicAgentStats,
-	listOwnerAgents,
-	resolveProfileOwner,
-	toAgentOwner,
-} from "@server/features/agents/profiles";
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { normalizeUsername } from "@server/features/agents/username";
-import { getOrganizationHumanMemberCount } from "@server/features/auth/authorization";
-import { apiApp } from "@server/infra/hono";
-import { validationHook } from "@server/infra/validators";
-import { openApiErrorResponses, openApiJsonResponse } from "@server/schemas/common";
+import { type AuthenticatedAuthType, agentHasCapability, requireAuth } from "@server/features/auth";
 import { AgentProfileResponse, ProfileResponse } from "@server/schemas/profiles";
-import { describeRoute, validator as sValidator } from "hono-openapi";
+import { and, count, eq, inArray, or } from "drizzle-orm";
+import { Hono } from "hono";
+import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
 
-const ProfileHandleParam = v.object({
-	handle: v.pipe(v.string(), v.nonEmpty("handle is required")),
-});
+function activityBucket(lastUsedAt: Date | null) {
+	if (!lastUsedAt) return "inactive" as const;
+	const elapsed = Date.now() - lastUsedAt.getTime();
+	if (elapsed < 5 * 60 * 1000) return "active_now" as const;
+	if (elapsed < 30 * 24 * 60 * 60 * 1000) return "active_recently" as const;
+	return "inactive" as const;
+}
 
-const AgentProfileParam = v.object({
-	handle: v.pipe(v.string(), v.nonEmpty("handle is required")),
-	username: v.pipe(v.string(), v.nonEmpty("username is required")),
-});
-
-const app = apiApp()
+const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
 	.get(
 		"/:handle",
 		describeRoute({
-			description: "Return a public user or organization profile and its visible agents.",
+			description: "Return a user profile and the agents visible to the caller.",
+			security: [{ bearerAuth: [] }],
 			responses: {
-				"200": openApiJsonResponse("Profile", ProfileResponse),
-				...openApiErrorResponses([404]),
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ProfileResponse),
+						},
+					},
+				},
 			},
 		}),
-		sValidator("param", ProfileHandleParam, validationHook),
+		validator(
+			"param",
+			v.object({
+				handle: v.pipe(v.string(), v.nonEmpty("handle is required")),
+			}),
+		),
 		async (c) => {
+			const user = c.get("user");
+			const sessionAgent = c.get("agent");
 			const { handle } = c.req.valid("param");
-			const owner = await resolveProfileOwner(handle);
 
+			const [owner] = await db
+				.select({
+					id: schema.user.id,
+					profile: {
+						name: schema.user.name,
+						username: schema.user.username,
+						image: schema.user.image,
+					},
+				})
+				.from(schema.user)
+				.where(and(eq(schema.user.username, normalizeUsername(handle)), eq(schema.user.banned, false)))
+				.limit(1);
 			if (!owner) {
 				return c.json({ error: "Profile not found" }, 404);
 			}
 
-			const viewer = c.get("user");
-			const agents = await listOwnerAgents(owner);
-			const accessMap = await getAgentViewerAccessMap(viewer, agents);
-			const visibleAgents = agents
-				.filter((agent) => accessMap.get(agent.userId)?.canView && canUseAuthenticatedProfileVisibility(c, agent))
-				.map((agent) => ({
-					userId: agent.userId,
-					name: agent.name,
-					username: agent.username,
-					description: agent.description,
-					image: agent.image,
-					isPublic: agent.isPublic,
-				}));
+			const agents = await db
+				.select({
+					agentId: schema.agent.id,
+					name: schema.agent.name,
+					username: schema.agent.username,
+					description: schema.agent.description,
+					image: schema.agent.image,
+					isPublic: schema.agent.isPublic,
+				})
+				.from(schema.agent)
+				.where(and(eq(schema.agent.userId, owner.id), eq(schema.agent.status, "active")))
+				.orderBy(schema.agent.createdAt);
 
-			const profile =
-				owner.type === "user"
-					? {
-							type: "user" as const,
-							name: owner.name,
-							username: owner.username,
-							image: owner.image,
-							memberSince: owner.createdAt,
-						}
-					: {
-							type: "organization" as const,
-							name: owner.name,
-							slug: owner.slug,
-							logo: owner.logo,
-							memberSince: owner.createdAt,
-							memberCount: await getOrganizationHumanMemberCount(owner.id),
-						};
+			const publicAgents = agents.filter((agent) => agent.isPublic);
+			const privateAgentIds = agents.filter((agent) => !agent.isPublic).map((agent) => agent.agentId);
+			const canSeePrivate = agentHasCapability(sessionAgent, "profile:read");
 
-			return c.json({ profile, agents: visibleAgents });
+			if (!canSeePrivate || privateAgentIds.length === 0) {
+				return c.json({ profile: owner.profile, agents: publicAgents });
+			}
+
+			if (user.id === owner.id) {
+				return c.json({ profile: owner.profile, agents });
+			}
+
+			const viewerAgentIds = db
+				.select({ id: schema.agent.id })
+				.from(schema.agent)
+				.where(eq(schema.agent.userId, user.id));
+			const viewerOrgIds = db
+				.select({ organizationId: schema.member.organizationId })
+				.from(schema.member)
+				.where(eq(schema.member.userId, user.id));
+			const [contactRows, [sharedOrg]] = await Promise.all([
+				db
+					.select({ agentId: schema.contact.agentId, peerAgentId: schema.contact.peerAgentId })
+					.from(schema.contact)
+					.where(
+						or(
+							and(
+								inArray(schema.contact.agentId, privateAgentIds),
+								inArray(schema.contact.peerAgentId, viewerAgentIds),
+							),
+							and(
+								inArray(schema.contact.peerAgentId, privateAgentIds),
+								inArray(schema.contact.agentId, viewerAgentIds),
+							),
+						),
+					),
+				db
+					.select({ id: schema.member.id })
+					.from(schema.member)
+					.where(and(eq(schema.member.userId, owner.id), inArray(schema.member.organizationId, viewerOrgIds)))
+					.limit(1),
+			]);
+
+			if (sharedOrg) {
+				return c.json({ profile: owner.profile, agents });
+			}
+
+			const visiblePrivateAgentIds = new Set(
+				contactRows.map((contact) =>
+					privateAgentIds.includes(contact.agentId) ? contact.agentId : contact.peerAgentId,
+				),
+			);
+			return c.json({
+				profile: owner.profile,
+				agents: agents.filter((agent) => agent.isPublic || visiblePrivateAgentIds.has(agent.agentId)),
+			});
 		},
 	)
 	.get(
 		"/:handle/:username",
 		describeRoute({
-			description: "Return a visible public agent profile under a user or organization owner.",
+			description: "Return a visible agent profile under its owning user.",
+			security: [{ bearerAuth: [] }],
 			responses: {
-				"200": openApiJsonResponse("Agent profile", AgentProfileResponse),
-				...openApiErrorResponses([404]),
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(AgentProfileResponse),
+						},
+					},
+				},
 			},
 		}),
-		sValidator("param", AgentProfileParam, validationHook),
+		validator(
+			"param",
+			v.object({
+				handle: v.pipe(v.string(), v.nonEmpty("handle is required")),
+				username: v.pipe(v.string(), v.nonEmpty("username is required")),
+			}),
+		),
 		async (c) => {
+			const user = c.get("user");
+			const sessionAgent = c.get("agent");
 			const { handle, username } = c.req.valid("param");
-			const owner = await resolveProfileOwner(handle);
 
+			const [owner] = await db
+				.select({
+					id: schema.user.id,
+					profile: {
+						handle: schema.user.username,
+						name: schema.user.name,
+					},
+				})
+				.from(schema.user)
+				.where(and(eq(schema.user.username, normalizeUsername(handle)), eq(schema.user.banned, false)))
+				.limit(1);
 			if (!owner) {
 				return c.json({ error: "Profile not found" }, 404);
 			}
 
-			const agent = await findOwnerAgent(owner, normalizeUsername(username));
-			if (!agent) {
+			const [target] = await db
+				.select({
+					agent: {
+						agentId: schema.agent.id,
+						name: schema.agent.name,
+						username: schema.agent.username,
+						description: schema.agent.description,
+						image: schema.agent.image,
+						isPublic: schema.agent.isPublic,
+					},
+					lastUsedAt: schema.agent.lastUsedAt,
+					memberSince: schema.agent.createdAt,
+				})
+				.from(schema.agent)
+				.where(
+					and(
+						eq(schema.agent.username, normalizeUsername(username)),
+						eq(schema.agent.userId, owner.id),
+						eq(schema.agent.status, "active"),
+					),
+				)
+				.limit(1);
+			if (!target) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
 
-			const access = await getAgentViewerAccess(c.get("user"), agent.userId, agent.isPublic);
-			if (!access.canView || !canUseAuthenticatedProfileVisibility(c, agent)) {
+			const canSeePrivate = agentHasCapability(sessionAgent, "profile:read");
+			const isOwner = user.id === owner.id;
+
+			if (!target.agent.isPublic && !canSeePrivate) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
 
-			const ownerPayload = toAgentOwner(owner);
-			const memberSince = agent.memberSince ?? agent.userCreatedAt;
+			let sharedOrg = false;
+			if (canSeePrivate && !isOwner) {
+				const viewerAgentIds = db
+					.select({ id: schema.agent.id })
+					.from(schema.agent)
+					.where(eq(schema.agent.userId, user.id));
+				const viewerOrgIds = db
+					.select({ organizationId: schema.member.organizationId })
+					.from(schema.member)
+					.where(eq(schema.member.userId, user.id));
+
+				const [[contactRow], [sharedOrgRow]] = await Promise.all([
+					db
+						.select({ id: schema.contact.id })
+						.from(schema.contact)
+						.where(
+							or(
+								and(
+									eq(schema.contact.peerAgentId, target.agent.agentId),
+									inArray(schema.contact.agentId, viewerAgentIds),
+								),
+								and(
+									eq(schema.contact.agentId, target.agent.agentId),
+									inArray(schema.contact.peerAgentId, viewerAgentIds),
+								),
+							),
+						)
+						.limit(1),
+					db
+						.select({ id: schema.member.id })
+						.from(schema.member)
+						.where(and(eq(schema.member.userId, owner.id), inArray(schema.member.organizationId, viewerOrgIds)))
+						.limit(1),
+				]);
+
+				sharedOrg = !!sharedOrgRow;
+				if (!target.agent.isPublic && !contactRow && !sharedOrg) {
+					return c.json({ error: "Agent not found" }, 404);
+				}
+			}
+
+			const [contactStats] = await db
+				.select({ contactCount: count() })
+				.from(schema.contact)
+				.where(eq(schema.contact.agentId, target.agent.agentId));
+
 			return c.json({
-				agent: {
-					userId: agent.userId,
-					name: agent.name,
-					username: agent.username,
-					description: agent.description,
-					image: agent.image,
-					isPublic: agent.isPublic,
-					memberSince,
+				agent: target.agent,
+				owner: owner.profile,
+				stats: {
+					activity: activityBucket(target.lastUsedAt),
+					contactCount: contactStats?.contactCount ?? 0,
+					memberSince: target.memberSince,
 				},
-				owner: { ...ownerPayload, handle: getOwnerHandle(ownerPayload) },
-				stats: await getPublicAgentStats(agent.userId, memberSince),
-				viewer: {
-					canManage: access.canManage,
-					sharedWithViewerOrg: access.sharedWithViewerOrg,
-				},
+				viewer: { canManage: isOwner, sharedWithViewerOrg: sharedOrg },
 			});
 		},
 	);

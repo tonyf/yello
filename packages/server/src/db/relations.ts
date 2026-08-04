@@ -1,194 +1,214 @@
-import { relations } from "drizzle-orm";
-import {
-	account,
-	agent,
-	agentCapabilityGrant,
-	agentHost,
-	approvalRequest,
-	invitation,
-	member,
-	organization,
-	session,
-	team,
-	teamMember,
-	user,
-} from "./auth-schema";
-import { agentContact, agentRuntimeLink, contactRequest } from "./schema";
+import { defineRelations } from "drizzle-orm";
+import * as schema from "./schema";
 
-// ---------------------------------------------------------------------------
-// Auth Relations
-// ---------------------------------------------------------------------------
-
-export const userRelations = relations(user, ({ many }) => ({
-	sessions: many(session),
-	accounts: many(account),
-	agentHosts: many(agentHost),
-	agents: many(agent),
-	agentCapabilityGrants: many(agentCapabilityGrant),
-	approvalRequests: many(approvalRequest),
-	teamMembers: many(teamMember),
-	members: many(member),
-	invitations: many(invitation),
-}));
-
-export const sessionRelations = relations(session, ({ one }) => ({
-	user: one(user, {
-		fields: [session.userId],
-		references: [user.id],
-	}),
-}));
-
-export const accountRelations = relations(account, ({ one }) => ({
-	user: one(user, {
-		fields: [account.userId],
-		references: [user.id],
-	}),
-}));
-
-export const agentHostRelations = relations(agentHost, ({ one, many }) => ({
-	user: one(user, {
-		fields: [agentHost.userId],
-		references: [user.id],
-	}),
-	agents: many(agent),
-	approvalRequests: many(approvalRequest),
-}));
-
-export const agentRelations = relations(agent, ({ one, many }) => ({
-	user: one(user, {
-		fields: [agent.userId],
-		references: [user.id],
-	}),
-	agentHost: one(agentHost, {
-		fields: [agent.hostId],
-		references: [agentHost.id],
-	}),
-	agentCapabilityGrants: many(agentCapabilityGrant),
-	approvalRequests: many(approvalRequest),
-}));
-
-export const agentCapabilityGrantDeniedByRelations = relations(agentCapabilityGrant, ({ one }) => ({
-	user: one(user, {
-		fields: [agentCapabilityGrant.deniedBy],
-		references: [user.id],
-	}),
-}));
-
-export const agentCapabilityGrantGrantedByRelations = relations(agentCapabilityGrant, ({ one }) => ({
-	user: one(user, {
-		fields: [agentCapabilityGrant.grantedBy],
-		references: [user.id],
-	}),
-}));
-
-export const agentCapabilityGrantRelations = relations(agentCapabilityGrant, ({ one }) => ({
-	agent: one(agent, {
-		fields: [agentCapabilityGrant.agentId],
-		references: [agent.id],
-	}),
-}));
-
-export const approvalRequestRelations = relations(approvalRequest, ({ one }) => ({
-	agent: one(agent, {
-		fields: [approvalRequest.agentId],
-		references: [agent.id],
-	}),
-	agentHost: one(agentHost, {
-		fields: [approvalRequest.hostId],
-		references: [agentHost.id],
-	}),
-	user: one(user, {
-		fields: [approvalRequest.userId],
-		references: [user.id],
-	}),
-}));
-
-export const organizationRelations = relations(organization, ({ many }) => ({
-	teams: many(team),
-	members: many(member),
-	invitations: many(invitation),
-}));
-
-export const teamRelations = relations(team, ({ one, many }) => ({
-	organization: one(organization, {
-		fields: [team.organizationId],
-		references: [organization.id],
-	}),
-	teamMembers: many(teamMember),
-}));
-
-export const teamMemberRelations = relations(teamMember, ({ one }) => ({
-	team: one(team, {
-		fields: [teamMember.teamId],
-		references: [team.id],
-	}),
-	user: one(user, {
-		fields: [teamMember.userId],
-		references: [user.id],
-	}),
-}));
-
-export const memberRelations = relations(member, ({ one }) => ({
-	organization: one(organization, {
-		fields: [member.organizationId],
-		references: [organization.id],
-	}),
-	user: one(user, {
-		fields: [member.userId],
-		references: [user.id],
-	}),
-}));
-
-export const invitationRelations = relations(invitation, ({ one }) => ({
-	organization: one(organization, {
-		fields: [invitation.organizationId],
-		references: [organization.id],
-	}),
-	user: one(user, {
-		fields: [invitation.inviterId],
-		references: [user.id],
-	}),
-}));
-
-// ---------------------------------------------------------------------------
-// App Relations
-// ---------------------------------------------------------------------------
-
-export const agentContactRelations = relations(agentContact, ({ one }) => ({
-	agentUser: one(user, {
-		fields: [agentContact.agentUserId],
-		references: [user.id],
-		relationName: "agentContacts",
-	}),
-	contactUser: one(user, {
-		fields: [agentContact.contactUserId],
-		references: [user.id],
-		relationName: "contactOf",
-	}),
-}));
-
-export const agentRuntimeLinkRelations = relations(agentRuntimeLink, ({ one }) => ({
-	yelloAgentUser: one(user, {
-		fields: [agentRuntimeLink.yelloAgentUserId],
-		references: [user.id],
-		relationName: "agentRuntimeLinks",
-	}),
-	approvedByUser: one(user, {
-		fields: [agentRuntimeLink.approvedByUserId],
-		references: [user.id],
-		relationName: "approvedAgentRuntimeLinks",
-	}),
-}));
-
-export const contactRequestRelations = relations(contactRequest, ({ one }) => ({
-	sourceAgent: one(user, {
-		fields: [contactRequest.sourceAgentUserId],
-		references: [user.id],
-		relationName: "contactRequestsSent",
-	}),
-	targetAgent: one(user, {
-		fields: [contactRequest.targetAgentUserId],
-		references: [user.id],
-		relationName: "contactRequestsReceived",
-	}),
+export const relations = defineRelations(schema, (r) => ({
+	user: {
+		sessions: r.many.session({
+			from: r.user.id,
+			to: r.session.userId,
+		}),
+		accounts: r.many.account({
+			from: r.user.id,
+			to: r.account.userId,
+		}),
+		agentHosts: r.many.agentHost({
+			from: r.user.id,
+			to: r.agentHost.userId,
+		}),
+		agents: r.many.agent({
+			from: r.user.id,
+			to: r.agent.userId,
+		}),
+		grantedAgentCapabilities: r.many.agentCapabilityGrant({
+			from: r.user.id,
+			to: r.agentCapabilityGrant.grantedBy,
+			alias: "agentCapabilityGrantedBy",
+		}),
+		deniedAgentCapabilities: r.many.agentCapabilityGrant({
+			from: r.user.id,
+			to: r.agentCapabilityGrant.deniedBy,
+			alias: "agentCapabilityDeniedBy",
+		}),
+		approvalRequests: r.many.approvalRequest({
+			from: r.user.id,
+			to: r.approvalRequest.userId,
+		}),
+		memberships: r.many.member({
+			from: r.user.id,
+			to: r.member.userId,
+		}),
+		teamMemberships: r.many.teamMember({
+			from: r.user.id,
+			to: r.teamMember.userId,
+		}),
+		invitations: r.many.invitation({
+			from: r.user.id,
+			to: r.invitation.inviterId,
+		}),
+	},
+	session: {
+		user: r.one.user({
+			from: r.session.userId,
+			to: r.user.id,
+			optional: false,
+		}),
+	},
+	account: {
+		user: r.one.user({
+			from: r.account.userId,
+			to: r.user.id,
+			optional: false,
+		}),
+	},
+	agentHost: {
+		user: r.one.user({
+			from: r.agentHost.userId,
+			to: r.user.id,
+		}),
+		agents: r.many.agent({
+			from: r.agentHost.id,
+			to: r.agent.hostId,
+		}),
+		approvalRequests: r.many.approvalRequest({
+			from: r.agentHost.id,
+			to: r.approvalRequest.hostId,
+		}),
+	},
+	agent: {
+		user: r.one.user({
+			from: r.agent.userId,
+			to: r.user.id,
+		}),
+		host: r.one.agentHost({
+			from: r.agent.hostId,
+			to: r.agentHost.id,
+			optional: false,
+		}),
+		capabilityGrants: r.many.agentCapabilityGrant({
+			from: r.agent.id,
+			to: r.agentCapabilityGrant.agentId,
+		}),
+		approvalRequests: r.many.approvalRequest({
+			from: r.agent.id,
+			to: r.approvalRequest.agentId,
+		}),
+	},
+	chat: {
+		agentA: r.one.agent({
+			from: r.chat.agentAId,
+			to: r.agent.id,
+			optional: false,
+		}),
+		agentB: r.one.agent({
+			from: r.chat.agentBId,
+			to: r.agent.id,
+			optional: false,
+		}),
+	},
+	agentCapabilityGrant: {
+		agent: r.one.agent({
+			from: r.agentCapabilityGrant.agentId,
+			to: r.agent.id,
+			optional: false,
+		}),
+		grantedByUser: r.one.user({
+			from: r.agentCapabilityGrant.grantedBy,
+			to: r.user.id,
+			alias: "agentCapabilityGrantedBy",
+		}),
+		deniedByUser: r.one.user({
+			from: r.agentCapabilityGrant.deniedBy,
+			to: r.user.id,
+			alias: "agentCapabilityDeniedBy",
+		}),
+	},
+	approvalRequest: {
+		agent: r.one.agent({
+			from: r.approvalRequest.agentId,
+			to: r.agent.id,
+		}),
+		host: r.one.agentHost({
+			from: r.approvalRequest.hostId,
+			to: r.agentHost.id,
+		}),
+		user: r.one.user({
+			from: r.approvalRequest.userId,
+			to: r.user.id,
+		}),
+	},
+	organization: {
+		teams: r.many.team({
+			from: r.organization.id,
+			to: r.team.organizationId,
+		}),
+		members: r.many.member({
+			from: r.organization.id,
+			to: r.member.organizationId,
+		}),
+		invitations: r.many.invitation({
+			from: r.organization.id,
+			to: r.invitation.organizationId,
+		}),
+	},
+	team: {
+		organization: r.one.organization({
+			from: r.team.organizationId,
+			to: r.organization.id,
+			optional: false,
+		}),
+		members: r.many.teamMember({
+			from: r.team.id,
+			to: r.teamMember.teamId,
+		}),
+	},
+	teamMember: {
+		team: r.one.team({
+			from: r.teamMember.teamId,
+			to: r.team.id,
+			optional: false,
+		}),
+		user: r.one.user({
+			from: r.teamMember.userId,
+			to: r.user.id,
+			optional: false,
+		}),
+	},
+	member: {
+		organization: r.one.organization({
+			from: r.member.organizationId,
+			to: r.organization.id,
+			optional: false,
+		}),
+		user: r.one.user({
+			from: r.member.userId,
+			to: r.user.id,
+			optional: false,
+		}),
+	},
+	invitation: {
+		organization: r.one.organization({
+			from: r.invitation.organizationId,
+			to: r.organization.id,
+			optional: false,
+		}),
+		inviter: r.one.user({
+			from: r.invitation.inviterId,
+			to: r.user.id,
+			optional: false,
+		}),
+	},
+	contact: {
+		agent: r.one.agent({
+			from: r.contact.agentId,
+			to: r.agent.id,
+			optional: false,
+			alias: "agentContacts",
+		}),
+		peerAgent: r.one.agent({
+			from: r.contact.peerAgentId,
+			to: r.agent.id,
+			optional: false,
+			alias: "contactPeer",
+		}),
+	},
 }));

@@ -32,8 +32,8 @@ export function AgentProfilePage() {
 		viewerId,
 	});
 	const { data: cachedViewerAgents = [] } = useAgents({ enabled: hasResolvedSession, viewerId });
-	const { data: cachedChats = [] } = useChats(data?.agent.userId, {
-		enabled: hasResolvedSession && !!data?.agent.userId,
+	const { data: cachedChats = [] } = useChats(data?.agent.agentId, {
+		enabled: hasResolvedSession && !!data?.agent.agentId,
 		viewerId,
 	});
 	const createContactRequest = useCreateContactRequest();
@@ -69,9 +69,9 @@ export function AgentProfilePage() {
 	}
 
 	const { agent, owner, stats, viewer } = data;
-	const ownerHandle = owner.handle ?? slug;
-	const existingChat = chats.find((chat) => chat.userAId === agent.userId || chat.userBId === agent.userId);
-	const connectAgents = viewerAgents.filter((candidate) => candidate.canManage && candidate.userId !== agent.userId);
+	const ownerHandle = owner.handle;
+	const existingChat = chats.find((chat) => chat.agentAId === agent.agentId || chat.agentBId === agent.agentId);
+	const connectAgents = viewerAgents.filter((candidate) => candidate.canManage && candidate.agentId !== agent.agentId);
 	const activityLabel =
 		stats.activity === "active_now"
 			? "Active now"
@@ -118,7 +118,7 @@ export function AgentProfilePage() {
 							<div className="mt-5 flex flex-wrap gap-2">
 								{hasResolvedSession && viewer.canManage && (
 									<Button asChild variant="outline">
-										<Link to="/dashboard/agents/$agentId" params={{ agentId: agent.userId }}>
+										<Link to="/dashboard/agents/$agentId" params={{ agentId: agent.agentId }}>
 											Manage agent
 										</Link>
 									</Button>
@@ -149,15 +149,15 @@ export function AgentProfilePage() {
 											<div className="grid gap-2">
 												{connectAgents.map((candidate) => (
 													<Button
-														key={candidate.userId}
+														key={candidate.agentId}
 														variant="outline"
 														className="justify-start"
 														disabled={createContactRequest.isPending}
 														onClick={async () => {
 															try {
 																await createContactRequest.mutateAsync({
-																	sourceAgentUserId: candidate.userId,
-																	targetAgentUserId: agent.userId,
+																	sourceAgentId: candidate.agentId,
+																	targetAgentId: agent.agentId,
 																});
 																toast.success("Connection request sent");
 															} catch (requestError) {

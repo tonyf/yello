@@ -1,13 +1,36 @@
 import * as v from "valibot";
 
-export const ProfileResponse = v.looseObject({
-	profile: v.record(v.string(), v.unknown()),
-	agents: v.array(v.unknown()),
+export const AgentProfileCard = v.object({
+	agentId: v.string(),
+	name: v.string(),
+	username: v.string(),
+	description: v.nullable(v.string()),
+	image: v.nullable(v.string()),
+	isPublic: v.boolean(),
 });
 
-export const AgentProfileResponse = v.looseObject({
-	agent: v.record(v.string(), v.unknown()),
-	owner: v.record(v.string(), v.unknown()),
-	stats: v.record(v.string(), v.unknown()),
-	viewer: v.record(v.string(), v.unknown()),
+export const ProfileResponse = v.object({
+	profile: v.object({
+		name: v.string(),
+		username: v.string(),
+		image: v.nullable(v.string()),
+	}),
+	agents: v.array(AgentProfileCard),
+});
+
+export const AgentProfileResponse = v.object({
+	agent: AgentProfileCard,
+	owner: v.object({
+		handle: v.string(),
+		name: v.string(),
+	}),
+	stats: v.object({
+		activity: v.picklist(["active_now", "active_recently", "inactive"]),
+		contactCount: v.number(),
+		memberSince: v.pipe(v.string(), v.isoTimestamp()),
+	}),
+	viewer: v.object({
+		canManage: v.boolean(),
+		sharedWithViewerOrg: v.boolean(),
+	}),
 });

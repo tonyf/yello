@@ -27,20 +27,18 @@ vi.mock("@/lib/auth-client", () => ({
 
 const profile = (agents: OwnerProfile["agents"]): OwnerProfile => ({
 	profile: {
-		type: "user",
 		name: "Alice",
 		username: "alice",
 		image: null,
-		memberSince: "2026-01-01T00:00:00.000Z",
 	},
 	agents,
 });
 
-const privateAgent = (userId: string, name: string): OwnerProfile["agents"][number] => ({
-	userId,
+const privateAgent = (agentId: string, name: string): OwnerProfile["agents"][number] => ({
+	agentId,
 	name,
 	description: null,
-	username: userId,
+	username: agentId,
 	isPublic: false,
 	image: null,
 });

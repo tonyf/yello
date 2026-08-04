@@ -5,7 +5,7 @@ import { reconcileAuthSchema } from "./auth-schema-generation";
 
 const serverDirectory = resolve(import.meta.dir, "..");
 const repositoryRoot = resolve(serverDirectory, "../..");
-const targetPath = resolve(serverDirectory, "src/db/auth-schema.ts");
+const targetPath = resolve(serverDirectory, "src/db/schema/auth.ts");
 const biomePath = resolve(repositoryRoot, "node_modules/.bin/biome");
 const checkMode = process.argv.slice(2).includes("--check");
 

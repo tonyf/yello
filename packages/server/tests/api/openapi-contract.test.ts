@@ -38,7 +38,7 @@ function isExcludedRoute(route: { method: string; path: string }) {
 }
 
 function expectedSecurity(path: string, method: string) {
-	if (path === "/signup-invites/verify" || path.startsWith("/profiles/") || path === "/agent-runtimes/register") {
+	if (path === "/signup-invites/verify" || path === "/agent-runtimes/register") {
 		return undefined;
 	}
 	if (path === "/enroll") return [{ enrollmentApiKey: [] }];

@@ -43,21 +43,16 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 
 const profile: PublicAgentProfile = {
 	agent: {
-		userId: "target-1",
+		agentId: "target-1",
 		name: "Helper",
 		description: "A helpful agent",
 		username: "helper",
 		isPublic: true,
 		image: null,
-		memberSince: "2026-01-01T00:00:00.000Z",
 	},
 	owner: {
-		type: "user",
-		userId: "owner-1",
-		name: "Alice",
-		username: "alice",
-		image: null,
 		handle: "alice",
+		name: "Alice",
 	},
 	stats: {
 		activity: "inactive",
@@ -132,7 +127,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 			}),
 		);
 		expect(mocks.fetch).toHaveBeenCalledWith(
-			"/api/chats?targetUserId=target-1&pageSize=100&page=1",
+			"/api/chats?pageSize=100&page=1",
 			expect.objectContaining({
 				method: "GET",
 				credentials: "include",
@@ -185,8 +180,8 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 					]),
 				);
 			}
-			if (url === "/api/chats?targetUserId=target-1&pageSize=100&page=1") {
-				return jsonResponse(page([{ id: "chat-1", userAId: "viewer-agent-1", userBId: "target-1" }]));
+			if (url === "/api/chats?pageSize=100&page=1") {
+				return jsonResponse(page([{ id: "chat-1", agentAId: "viewer-agent-1", agentBId: "target-1" }]));
 			}
 			return jsonResponse(page());
 		});

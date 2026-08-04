@@ -53,8 +53,8 @@ export function OwnerProfilePage() {
 	}
 
 	const { profile, agents } = data;
-	const handle = profile.type === "organization" ? profile.slug : profile.username;
-	const image = profile.type === "organization" ? profile.logo : profile.image;
+	const handle = profile.username;
+	const image = profile.image;
 
 	return (
 		<main className="min-h-svh bg-background">
@@ -99,7 +99,7 @@ export function OwnerProfilePage() {
 					<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						{agents.map((agent) => (
 							<Link
-								key={agent.userId}
+								key={agent.agentId}
 								to="/u/$slug/$username"
 								params={{ slug, username: agent.username ?? "" }}
 								className="rounded-lg border p-4 transition-colors hover:bg-muted/50"

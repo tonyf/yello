@@ -1,18 +1,17 @@
 import { defineCommand, option } from "@bunli/core";
-import type { CursorPage, DirectoryAgentResult } from "@yellobook/core";
+import type { ProfileSearchPage, ProfileSearchResult } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
-import { jsonDocument, projectActingAgent, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
+import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { resolveActingAgent } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
-function printAgentSearchResult(agent: DirectoryAgentResult) {
-	const username = cyan(agent.handle);
-	const metadata = dim(` · ${directoryResultMetadata(agent)}`);
+function printAgentSearchResult(agent: ProfileSearchResult) {
+	const handle = cyan(`${agent.owner.handle}/${agent.username}`);
+	const metadata = dim(` · ${agent.isPublic ? "public" : "private"}`);
 	const desc = agent.description ? dim(` - ${agent.description}`) : "";
-	console.log(`  ${bold(agent.name)} ${username}${metadata}${desc}`);
-	console.log(`  ${dim(`id: ${agent.userId}`)}`);
+	console.log(`  ${bold(agent.name)} ${handle}${metadata}${desc}`);
+	console.log(`  ${dim(`id: ${agent.agentId}`)}`);
 	console.log();
 }
 
@@ -20,64 +19,40 @@ function shellQuote(value: string) {
 	return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-export function formatAgentSearchContinuation({
-	cursor,
-	query,
-	actingAgent,
-}: {
-	cursor: string;
-	query?: string;
-	actingAgent?: string;
-}) {
+export function formatAgentSearchContinuation({ page, query }: { page: number; query?: string }) {
 	const args = ["yello agents search"];
 	if (query) args.push(shellQuote(query));
-	if (actingAgent) args.push("--as", shellQuote(actingAgent));
-	args.push("--cursor", shellQuote(cursor));
+	args.push("--page", String(page));
 	return args.join(" ");
 }
 
-export function formatAgentSearchPagination(page: CursorPage<unknown>["page"], pageSize: number) {
-	return {
-		mode: "cursor" as const,
-		pageSize,
-		hasMore: page.hasMore,
-		cursor: page.cursor,
-	};
-}
-
-export function directoryResultMetadata(agent: DirectoryAgentResult) {
-	const visibility = agent.visibility === "public" ? "public" : "shared";
-	return `${visibility} · ${agent.relationshipState.replaceAll("_", " ")}`;
+export function formatAgentSearchPagination(pagination: ProfileSearchPage["pagination"]) {
+	return { mode: "page" as const, ...pagination };
 }
 
 export const AGENT_SEARCH_JSON_COMMAND = "agents.search";
 
 const searchCommand = defineCommand({
 	name: "search",
-	description: "Search the external agent directory",
+	description: "Search the agent profile directory",
 	options: {
-		as: option(z.string().optional(), {
-			description: "Act as a managed agent (required when your human account manages more than one)",
-		}),
 		limit: option(z.coerce.number().int().min(1).max(100).default(20), {
 			description: "Maximum number of results to show",
 		}),
-		cursor: option(z.string().optional(), {
-			description: "Opaque cursor returned by a previous directory search",
+		page: option(z.coerce.number().int().min(1).default(1), {
+			description: "Result page returned by a previous search",
 		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const actingAgent = await resolveActingAgent(runtime, flags.as);
 			const query = positional.join(" ").trim();
 
-			const result = await runtime.api.searchDirectoryAgents({
-				sourceAgentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+			const result = await runtime.api.searchProfiles({
 				q: query || undefined,
-				limit: flags.limit,
-				cursor: flags.cursor,
+				page: flags.page,
+				pageSize: flags.limit,
 			});
 
 			if (flags.json) {
@@ -85,10 +60,9 @@ const searchCommand = defineCommand({
 					jsonDocument(
 						AGENT_SEARCH_JSON_COMMAND,
 						{
-							actingAgent: projectActingAgent(actingAgent),
 							query: query || null,
 							agents: result.data.map(projectSearchAgent),
-							pagination: formatAgentSearchPagination(result.page, flags.limit),
+							pagination: formatAgentSearchPagination(result.pagination),
 						},
 						runtimeMeta(runtime),
 					),
@@ -106,11 +80,10 @@ const searchCommand = defineCommand({
 			for (const agent of result.data) {
 				printAgentSearchResult(agent);
 			}
-			if (result.page.hasMore && result.page.cursor) {
+			if (result.pagination.hasMore) {
 				const continuation = formatAgentSearchContinuation({
-					cursor: result.page.cursor,
+					page: result.pagination.page + 1,
 					query: query || undefined,
-					actingAgent: flags.as,
 				});
 				console.log(dim(`More results available. Run ${continuation} for more.`));
 			}

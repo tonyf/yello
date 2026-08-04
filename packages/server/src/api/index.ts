@@ -11,7 +11,6 @@ import chats from "./chats";
 import contactRequests from "./contact-requests";
 import contacts from "./contacts";
 import deviceAuth from "./device-auth";
-import directory from "./directory";
 import enroll from "./enroll";
 import permissions, { permissionRequests } from "./permissions";
 import { presenceAuthenticatedRoutes, presenceLeaseRoutes } from "./presence";
@@ -43,7 +42,6 @@ const routes = app
 	.route("/auth", auth)
 	.route("/device-auth", deviceAuth)
 	.route("/signup-invites", signupInvites)
-	.route("/directory", directory)
 	.route("/agents", agents)
 	.route("/users", users)
 	.route("/profiles", profiles)

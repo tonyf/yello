@@ -151,23 +151,44 @@ export type DirectoryRelationshipState =
 	| "incoming_pending"
 	| "contact";
 
-export type DirectoryAgentResult = AgentIdentity & {
+/** Derive the acting agent's relationship to a directory result from contacts and
+ * requests the client already fetched; the server returns bare profile rows. */
+export function deriveDirectoryRelationship(
+	peerAgentId: string,
+	options: { contacts: readonly Contact[]; requests: readonly ContactRequest[] },
+): DirectoryRelationshipState {
+	if (options.contacts.some((contact) => contact.contactAgentId === peerAgentId)) return "contact";
+	for (const request of options.requests) {
+		const peerInvolved = request.sourceAgent.agentId === peerAgentId || request.targetAgent.agentId === peerAgentId;
+		if (!peerInvolved) continue;
+		if (request.direction === "incoming" && request.status === "pending") return "incoming_pending";
+		if (request.direction === "outgoing" && request.status === "pending_approval") return "outgoing_approval";
+		if (request.direction === "outgoing" && request.status === "pending") return "outgoing_pending";
+	}
+	return "none";
+}
+
+/** Directory search row: a bare profile card plus its owner. Relationship state is
+ * derived client-side from contacts and requests — see deriveDirectoryRelationship. */
+export type ProfileSearchResult = {
+	agentId: string;
+	name: string;
+	username: string;
 	description: string | null;
-	visibility: "public" | "organization_grant";
-	relationshipState: DirectoryRelationshipState;
+	image: string | null;
+	isPublic: boolean;
+	owner: { handle: string; name: string };
 };
 
-export type ListDirectoryAgentsOptions = {
-	sourceAgentId?: string;
+export type SearchProfilesOptions = {
 	q?: string;
-	cursor?: string;
-	limit?: number;
+	page?: number;
+	pageSize?: number;
 };
 
-export type DirectoryAgentsWireResponse = {
-	data: DirectoryAgentResult[];
-	cursor: string | null;
-	hasMore: boolean;
+export type ProfileSearchPage = {
+	data: ProfileSearchResult[];
+	pagination: { page: number; pageSize: number; hasMore: boolean };
 };
 
 /** Chat row as stored; the server returns no joined participant metadata — clients compose. */

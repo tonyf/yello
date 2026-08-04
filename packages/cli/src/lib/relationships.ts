@@ -2,9 +2,10 @@ import type {
 	Contact,
 	ContactRequest,
 	ContactRequestDirection,
-	DirectoryAgentResult,
 	OwnerScopeAgent,
+	ProfileSearchResult,
 } from "@yellobook/core";
+import { deriveDirectoryRelationship } from "@yellobook/core";
 import type { AuthenticatedRuntime } from "./runtime";
 import { formatAgentHandle } from "./runtime";
 
@@ -31,7 +32,7 @@ export class WorkflowError extends Error {
 }
 
 export type ActingAgent = {
-	userId: string;
+	agentId: string;
 	name: string;
 	username: string | null;
 	handle: string | null;
@@ -40,12 +41,12 @@ export type ActingAgent = {
 
 export type RequestScope = {
 	actingAgent: ActingAgent | null;
-	agentUserId?: string;
+	agentId?: string;
 };
 
 export type ResolvedChatPeer = {
 	peer: {
-		userId: string;
+		agentId: string;
 		name: string;
 		handle: string | null;
 	};
@@ -69,7 +70,7 @@ function ownerKey(agent: Pick<OwnerScopeAgent, "owner"> | Pick<ActingAgent, "own
 function ownerAgentMatches(agent: OwnerScopeAgent, query: string, includeName = true) {
 	const value = normalized(query);
 	return (
-		agent.userId === query ||
+		agent.agentId === query ||
 		agent.handle?.toLowerCase() === value ||
 		(includeName && agent.name.trim().toLowerCase() === value)
 	);
@@ -77,7 +78,7 @@ function ownerAgentMatches(agent: OwnerScopeAgent, query: string, includeName = 
 
 function contactMatches(contact: Contact, query: string) {
 	const value = normalized(query);
-	return contact.contactAgentUserId === query || (contact.available && contact.peer.handle.toLowerCase() === value);
+	return contact.contactAgentId === query || (contact.available && contact.peer.handle.toLowerCase() === value);
 }
 
 function requestPeer(request: ContactRequest) {
@@ -87,17 +88,20 @@ function requestPeer(request: ContactRequest) {
 function requestMatches(request: ContactRequest, query: string) {
 	const peer = requestPeer(request);
 	return (
-		peer.userId === query || formatAgentHandle(peer.ownerHandle, peer.username)?.toLowerCase() === normalized(query)
+		peer.agentId === query || formatAgentHandle(peer.ownerHandle, peer.username)?.toLowerCase() === normalized(query)
 	);
 }
 
-function directoryAgentMatches(agent: DirectoryAgentResult, query: string) {
-	return agent.userId === query || agent.handle.toLowerCase() === normalized(query);
+function directoryAgentMatches(agent: ProfileSearchResult, query: string) {
+	return (
+		agent.agentId === query ||
+		formatAgentHandle(agent.owner.handle, agent.username)?.toLowerCase() === normalized(query)
+	);
 }
 
 function asActingAgent(agent: OwnerScopeAgent): ActingAgent {
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		username: agent.username,
 		handle: agent.handle,
@@ -105,14 +109,14 @@ function asActingAgent(agent: OwnerScopeAgent): ActingAgent {
 	};
 }
 
-export function runtimeActingAgent(runtime: AuthenticatedRuntime): ActingAgent {
+export function runtimeActingAgent(runtime: Extract<AuthenticatedRuntime, { mode: "agent" }>): ActingAgent {
 	const owner = runtime.agentOwner?.owner ?? null;
 	const ownerHandle = runtime.agentOwner?.ownerHandle ?? owner?.handle ?? null;
 	return {
-		userId: runtime.user.id,
-		name: runtime.user.name,
-		username: runtime.user.username ?? null,
-		handle: formatAgentHandle(ownerHandle, runtime.user.username),
+		agentId: runtime.agent.id,
+		name: runtime.agent.name,
+		username: runtime.agent.username ?? null,
+		handle: formatAgentHandle(ownerHandle, runtime.agent.username),
 		owner,
 	};
 }
@@ -168,7 +172,7 @@ export async function resolveRequestScope(runtime: AuthenticatedRuntime, request
 	}
 	if (!requested) return { actingAgent: null };
 	const actingAgent = await resolveActingAgent(runtime, requested);
-	return { actingAgent, agentUserId: actingAgent.userId };
+	return { actingAgent, agentId: actingAgent.agentId };
 }
 
 export async function listAllContacts(runtime: AuthenticatedRuntime, actingAgent: ActingAgent): Promise<Contact[]> {
@@ -177,7 +181,7 @@ export async function listAllContacts(runtime: AuthenticatedRuntime, actingAgent
 	const seen = new Set<string>();
 	for (;;) {
 		const page = await runtime.api.listContacts({
-			agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+			agentId: runtime.mode === "human" ? actingAgent.agentId : undefined,
 			cursor,
 			limit: 100,
 		});
@@ -198,7 +202,7 @@ export async function listAllContactRequests(
 	for (let page = 1; ; page += 1) {
 		const response = await runtime.api.listContactRequestPage({
 			direction,
-			agentUserId: scope.agentUserId,
+			agentId: scope.agentId,
 			page,
 			pageSize: 100,
 		});
@@ -214,7 +218,7 @@ export async function findPendingRequest(
 ): Promise<ContactRequest | null> {
 	const scope: RequestScope = {
 		actingAgent,
-		agentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
+		agentId: runtime.mode === "human" ? actingAgent.agentId : undefined,
 	};
 	const requests = (
 		await Promise.all([
@@ -255,39 +259,34 @@ export async function resolveDirectoryTarget(
 	runtime: AuthenticatedRuntime,
 	actingAgent: ActingAgent,
 	target: string,
-): Promise<DirectoryAgentResult> {
-	const scan = async (query?: string) => {
-		let cursor: string | undefined;
-		const seen = new Set<string>();
-		for (;;) {
-			const page = await runtime.api.searchDirectoryAgents({
-				sourceAgentUserId: runtime.mode === "human" ? actingAgent.userId : undefined,
-				q: query,
-				cursor,
-				limit: 100,
-			});
-			const matches = page.data.filter((agent) => directoryAgentMatches(agent, target));
-			if (matches.length === 1 && matches[0]) return matches[0];
-			if (matches.length > 1) throw new Error(`More than one directory agent matches "${target}".`);
-			if (!page.page.hasMore || !page.page.cursor) return null;
-			if (seen.has(page.page.cursor)) throw new Error("Directory pagination returned a repeated cursor");
-			seen.add(page.page.cursor);
-			cursor = page.page.cursor;
-		}
-	};
+): Promise<ProfileSearchResult> {
+	const notFound = () =>
+		new WorkflowError(
+			"directory_agent_not_found",
+			`Directory agent "${target}" was not found or is not visible to ${actingAgent.handle ?? actingAgent.name}.`,
+		);
 
-	const indexedMatch = await scan(target);
-	if (indexedMatch) return indexedMatch;
-	// Directory full-text indexes are handle/profile-oriented and are not required to index opaque user IDs.
-	// Fall back to an unfiltered cursor scan only for an exact ID selector (full handles always contain `/`).
-	if (!target.includes("/")) {
-		const idMatch = await scan();
-		if (idMatch) return idMatch;
+	// Full handles resolve through the canonical profile lookup; search is not a handle resolver.
+	if (target.includes("/")) {
+		const [ownerHandle, username, ...rest] = target.split("/");
+		if (!ownerHandle || !username || rest.length > 0) throw notFound();
+		try {
+			const profile = await runtime.api.getAgentProfile(ownerHandle, username);
+			return { ...profile.agent, owner: profile.owner };
+		} catch (error) {
+			if ((error as { status?: unknown } | null)?.status === 404) throw notFound();
+			throw error;
+		}
 	}
-	throw new WorkflowError(
-		"directory_agent_not_found",
-		`Directory agent "${target}" was not found or is not visible to ${actingAgent.handle ?? actingAgent.name}.`,
-	);
+
+	// Exact-ID selectors fall back to a paged scan; text search does not index opaque IDs.
+	for (let page = 1; ; page++) {
+		const result = await runtime.api.searchProfiles({ page, pageSize: 100 });
+		const matches = result.data.filter((agent) => directoryAgentMatches(agent, target));
+		if (matches.length === 1 && matches[0]) return matches[0];
+		if (matches.length > 1) throw new Error(`More than one directory agent matches "${target}".`);
+		if (!result.pagination.hasMore) throw notFound();
+	}
 }
 
 function actionableRequestPriority(request: ContactRequest) {
@@ -307,18 +306,29 @@ export function dedupeContactRequests(requests: ContactRequest[]): ContactReques
 	return [...deduped.values()];
 }
 
-export function assertRequestableDirectoryTarget(agent: DirectoryAgentResult) {
-	if (agent.relationshipState === "contact") {
-		throw new WorkflowError("already_contact", `${agent.handle} is already an accepted contact.`);
+export async function assertRequestableDirectoryTarget(
+	runtime: AuthenticatedRuntime,
+	actingAgent: ActingAgent,
+	agent: ProfileSearchResult,
+) {
+	const scope: RequestScope = {
+		actingAgent,
+		agentId: runtime.mode === "human" ? actingAgent.agentId : undefined,
+	};
+	const [contacts, incoming, outgoing] = await Promise.all([
+		listAllContacts(runtime, actingAgent),
+		listAllContactRequests(runtime, scope, "incoming"),
+		listAllContactRequests(runtime, scope, "outgoing"),
+	]);
+	const state = deriveDirectoryRelationship(agent.agentId, { contacts, requests: [...incoming, ...outgoing] });
+	const handle = formatAgentHandle(agent.owner.handle, agent.username);
+	if (state === "contact") {
+		throw new WorkflowError("already_contact", `${handle} is already an accepted contact.`);
 	}
-	if (
-		agent.relationshipState === "incoming_pending" ||
-		agent.relationshipState === "outgoing_pending" ||
-		agent.relationshipState === "outgoing_approval"
-	) {
+	if (state !== "none") {
 		throw new WorkflowError(
 			"pending_contact_request",
-			`A contact request with ${agent.handle} is already ${agent.relationshipState.replaceAll("_", " ")}.`,
+			`A contact request with ${handle} is already ${state.replaceAll("_", " ")}.`,
 		);
 	}
 }
@@ -339,20 +349,22 @@ export async function resolveChatPeer(
 			throw new WorkflowError("unavailable_contact", `Contact "${target}" is currently unavailable.`);
 		}
 		return {
-			peer: { userId: contact.peer.userId, name: contact.peer.name, handle: contact.peer.handle },
+			peer: { agentId: contact.peer.agentId, name: contact.peer.name, handle: contact.peer.handle },
 			relationship: "contact",
 		};
 	}
 
 	const inventory = await runtime.api.listOwnerScopeAgents();
-	const matches = inventory.filter((agent) => agent.userId !== actingAgent.userId && ownerAgentMatches(agent, target));
+	const matches = inventory.filter(
+		(agent) => agent.agentId !== actingAgent.agentId && ownerAgentMatches(agent, target),
+	);
 	if (matches.length > 1) {
 		throw new Error(`More than one owner-scope agent matches "${target}"; pass a full handle or user ID.`);
 	}
 	const peer = matches[0];
 	if (peer && ownerKey(peer) && ownerKey(peer) === ownerKey(actingAgent)) {
 		return {
-			peer: { userId: peer.userId, name: peer.name, handle: peer.handle },
+			peer: { agentId: peer.agentId, name: peer.name, handle: peer.handle },
 			relationship: "same_owner",
 		};
 	}
@@ -398,8 +410,8 @@ export async function refreshContactRequestPerspective(
 	runtime: AuthenticatedRuntime,
 	request: ContactRequest,
 ): Promise<ContactRequest> {
-	const agentUserId = request.direction === "outgoing" ? request.sourceAgent.userId : request.targetAgent.userId;
-	const requests = await listAllContactRequests(runtime, { actingAgent: null, agentUserId }, request.direction);
+	const agentId = request.direction === "outgoing" ? request.sourceAgent.agentId : request.targetAgent.agentId;
+	const requests = await listAllContactRequests(runtime, { actingAgent: null, agentId }, request.direction);
 	const refreshed = requests.find((candidate) => candidate.id === request.id);
 	if (!refreshed) {
 		throw new WorkflowError(
@@ -440,7 +452,7 @@ export function requestActingAgent(
 				? request.targetAgent
 				: request.sourceAgent;
 	return {
-		userId: agent.userId,
+		agentId: agent.agentId,
 		name: agent.name,
 		username: agent.username,
 		handle: formatAgentHandle(agent.ownerHandle, agent.username),
@@ -451,7 +463,7 @@ export function requestActingAgent(
 export function contactRequestPeer(request: ContactRequest) {
 	const peer = requestPeer(request);
 	return {
-		userId: peer.userId,
+		agentId: peer.agentId,
 		name: peer.name,
 		handle: formatAgentHandle(peer.ownerHandle, peer.username),
 	};

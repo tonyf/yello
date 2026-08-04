@@ -1,5 +1,12 @@
 import { useKeyboard } from "@opentui/react";
-import type { DirectoryAgentResult, OwnerScopeAgent } from "@yellobook/core";
+import type {
+	Contact,
+	ContactRequest,
+	DirectoryRelationshipState,
+	OwnerScopeAgent,
+	ProfileSearchResult,
+} from "@yellobook/core";
+import { deriveDirectoryRelationship } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModalFrame, useModalSize } from "../components/modal-frame";
 import { useApi } from "../hooks/use-api";
@@ -8,8 +15,8 @@ import { C } from "../theme";
 
 type FocusTarget = "query" | "results";
 
-function relationshipLabel(candidate: DirectoryAgentResult, mode: "human" | "agent") {
-	switch (candidate.relationshipState) {
+function relationshipLabel(state: DirectoryRelationshipState, mode: "human" | "agent") {
+	switch (state) {
 		case "none":
 			return "request contact";
 		case "outgoing_approval":
@@ -37,37 +44,40 @@ export function DiscoverOverlay({
 	revision: number;
 	onClose: () => void;
 	onChanged: (notice: string) => void;
-	onOpenContacts: (peerUserId: string) => void;
-	onReviewRequests: (peerUserId: string) => void;
+	onOpenContacts: (peerAgentId: string) => void;
+	onReviewRequests: (peerAgentId: string) => void;
 }) {
 	const api = useApi();
 	const size = useModalSize(72);
 	const [focus, setFocus] = useState<FocusTarget>("query");
 	const [query, setQuery] = useState("");
-	const [agents, setAgents] = useState<DirectoryAgentResult[]>([]);
-	const [cursor, setCursor] = useState<string | null>(null);
+	const [agents, setAgents] = useState<ProfileSearchResult[]>([]);
+	const [page, setPage] = useState(1);
 	const [hasMore, setHasMore] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [relationships, setRelationships] = useState<{ contacts: Contact[]; requests: ContactRequest[] }>({
+		contacts: [],
+		requests: [],
+	});
 	const generation = useRef(0);
 
 	const load = useCallback(
-		async (nextCursor?: string) => {
+		async (nextPage = 1) => {
 			if (!source) return;
 			const requestGeneration = ++generation.current;
 			setLoading(true);
 			setError(null);
 			try {
-				const page = await api.searchDirectoryAgents({
-					sourceAgentUserId: mode === "human" ? source.userId : undefined,
+				const result = await api.searchProfiles({
 					q: query.trim() || undefined,
-					cursor: nextCursor,
-					limit: 20,
+					page: nextPage,
+					pageSize: 20,
 				});
 				if (generation.current !== requestGeneration) return;
-				setAgents((current) => mergeDirectoryPage(current, page.data, !!nextCursor));
-				setCursor(page.page.cursor);
-				setHasMore(page.page.hasMore);
+				setAgents((current) => mergeDirectoryPage(current, result.data, nextPage > 1));
+				setPage(result.pagination.page);
+				setHasMore(result.pagination.hasMore);
 			} catch (err) {
 				if (generation.current === requestGeneration) {
 					setError(err instanceof Error ? err.message : "Failed to search directory");
@@ -76,8 +86,23 @@ export function DiscoverOverlay({
 				if (generation.current === requestGeneration) setLoading(false);
 			}
 		},
-		[api, mode, query, source],
+		[api, query, source],
 	);
+
+	const loadRelationships = useCallback(async () => {
+		if (!source) return;
+		const agentId = mode === "human" ? source.agentId : undefined;
+		try {
+			const [contacts, incoming, outgoing] = await Promise.all([
+				api.listContacts({ agentId, limit: 100 }),
+				api.listContactRequestPage({ agentId, direction: "incoming", pageSize: 100 }),
+				api.listContactRequestPage({ agentId, direction: "outgoing", pageSize: 100 }),
+			]);
+			setRelationships({ contacts: contacts.data, requests: [...incoming.data, ...outgoing.data] });
+		} catch {
+			// Relationship badges degrade to "request contact"; search itself stays usable.
+		}
+	}, [api, mode, source]);
 
 	useEffect(() => {
 		void revision;
@@ -85,19 +110,30 @@ export function DiscoverOverlay({
 		return () => clearTimeout(timer);
 	}, [load, revision]);
 
-	async function handleCandidate(candidate: DirectoryAgentResult) {
-		const route = directoryRoute(candidate.relationshipState, mode);
+	useEffect(() => {
+		void revision;
+		void loadRelationships();
+	}, [loadRelationships, revision]);
+
+	const stateFor = useCallback(
+		(agentId: string) => deriveDirectoryRelationship(agentId, relationships),
+		[relationships],
+	);
+
+	async function handleCandidate(candidate: ProfileSearchResult) {
+		const state = stateFor(candidate.agentId);
+		const route = directoryRoute(state, mode);
 		if (route === "contacts") {
-			onOpenContacts(candidate.userId);
+			onOpenContacts(candidate.agentId);
 			return;
 		}
 		if (route === "review_requests") {
-			onReviewRequests(candidate.userId);
+			onReviewRequests(candidate.agentId);
 			return;
 		}
 		if (route === "waiting") {
 			setError(
-				candidate.relationshipState === "outgoing_approval"
+				state === "outgoing_approval"
 					? "This request is waiting for the source owner's approval"
 					: "This request is waiting for the recipient",
 			);
@@ -108,15 +144,15 @@ export function DiscoverOverlay({
 		setError(null);
 		try {
 			const request = await api.createContactRequest({
-				...(mode === "human" && source ? { sourceAgentUserId: source.userId } : {}),
-				targetAgentUserId: candidate.userId,
+				...(mode === "human" && source ? { sourceAgentId: source.agentId } : {}),
+				targetAgentId: candidate.agentId,
 			});
 			onChanged(
 				request.status === "pending_approval"
 					? "Contact request created; the source owner must approve delivery"
 					: "Contact request sent",
 			);
-			await load();
+			await Promise.all([load(), loadRelationships()]);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to create contact request");
 		} finally {
@@ -134,17 +170,17 @@ export function DiscoverOverlay({
 			return;
 		}
 		if (focus === "query") return;
-		if (key.name === "l" && cursor && hasMore && !loading) void load(cursor);
+		if (key.name === "l" && hasMore && !loading) void load(page + 1);
 	});
 
 	const options = useMemo(
 		() =>
 			agents.map((agent) => ({
-				name: `${agent.name} · ${agent.handle}`,
-				description: `${agent.visibility === "public" ? "public" : "shared by organization"} · ${relationshipLabel(agent, mode)}`,
-				value: agent.userId,
+				name: `${agent.name} · ${agent.owner.handle}/${agent.username}`,
+				description: `${agent.isPublic ? "public" : "private"} · ${relationshipLabel(stateFor(agent.agentId), mode)}`,
+				value: agent.agentId,
 			})),
-		[agents, mode],
+		[agents, mode, stateFor],
 	);
 
 	return (
@@ -157,7 +193,7 @@ export function DiscoverOverlay({
 						id="directory-search"
 						focused={focus === "query"}
 						width={size.innerWidth}
-						placeholder="Search the external agent directory"
+						placeholder="Search the agent directory"
 						backgroundColor={C.surface}
 						focusedBackgroundColor={C.surfaceHi}
 						textColor={C.text}
@@ -168,7 +204,7 @@ export function DiscoverOverlay({
 					{loading && agents.length === 0 ? (
 						<text fg={C.muted}>Searching directory…</text>
 					) : agents.length === 0 ? (
-						<text fg={C.muted}>{query ? "No directory matches" : "No discoverable external agents"}</text>
+						<text fg={C.muted}>{query ? "No directory matches" : "No discoverable agents"}</text>
 					) : (
 						<select
 							id="directory-results"
@@ -186,7 +222,7 @@ export function DiscoverOverlay({
 							showDescription={!size.compact}
 							wrapSelection
 							onSelect={(_index, option) => {
-								const candidate = agents.find((agent) => agent.userId === option?.value);
+								const candidate = agents.find((agent) => agent.agentId === option?.value);
 								if (candidate) void handleCandidate(candidate);
 							}}
 						/>

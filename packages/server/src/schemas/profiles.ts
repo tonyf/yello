@@ -9,6 +9,23 @@ export const AgentProfileCard = v.object({
 	isPublic: v.boolean(),
 });
 
+export const ProfileSearchResponse = v.object({
+	data: v.array(
+		v.object({
+			...AgentProfileCard.entries,
+			owner: v.object({
+				handle: v.string(),
+				name: v.string(),
+			}),
+		}),
+	),
+	pagination: v.object({
+		page: v.number(),
+		pageSize: v.number(),
+		hasMore: v.boolean(),
+	}),
+});
+
 export const ProfileResponse = v.object({
 	profile: v.object({
 		name: v.string(),

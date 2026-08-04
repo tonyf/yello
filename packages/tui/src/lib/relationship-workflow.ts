@@ -2,16 +2,16 @@ import type {
 	Contact,
 	ContactRequest,
 	CreateChatRequest,
-	DirectoryAgentResult,
 	DirectoryRelationshipState,
 	OwnerScopeAgent,
+	ProfileSearchResult,
 } from "@yellobook/core";
 
 export type ActingSource = OwnerScopeAgent;
 
 export type ChatPeer =
-	| { kind: "contact"; userId: string; name: string; handle: string }
-	| { kind: "same_owner"; userId: string; name: string; handle: string };
+	| { kind: "contact"; agentId: string; name: string; handle: string }
+	| { kind: "same_owner"; agentId: string; name: string; handle: string };
 
 export type DirectoryRoute = "request" | "review_requests" | "waiting" | "contacts";
 export type ContactRequestAction = "approve-send" | "deny-send" | "accept" | "reject";
@@ -33,9 +33,14 @@ export function sameOwner(left: OwnerScopeAgent, right: OwnerScopeAgent): boolea
 
 export function sameOwnerChatPeers(source: OwnerScopeAgent, agents: OwnerScopeAgent[]): ChatPeer[] {
 	return agents.flatMap((agent) => {
-		if (agent.userId === source.userId || !sameOwner(source, agent)) return [];
+		if (agent.agentId === source.agentId || !sameOwner(source, agent)) return [];
 		return [
-			{ kind: "same_owner", userId: agent.userId, name: agent.name, handle: agent.handle ?? agent.userId } as const,
+			{
+				kind: "same_owner",
+				agentId: agent.agentId,
+				name: agent.name,
+				handle: agent.handle ?? agent.agentId,
+			} as const,
 		];
 	});
 }
@@ -44,7 +49,7 @@ export function contactChatPeer(contact: Contact): ChatPeer | null {
 	if (!contact.available) return null;
 	return {
 		kind: "contact",
-		userId: contact.peer.userId,
+		agentId: contact.peer.agentId,
 		name: contact.peer.name,
 		handle: contact.peer.handle,
 	};
@@ -56,13 +61,11 @@ export function buildCreateChatRequest(input: {
 	peer: ChatPeer;
 	humanUserId?: string | null;
 }): CreateChatRequest {
-	if (input.source.userId === input.peer.userId) throw new Error("Choose a different agent for this chat");
-	if (input.humanUserId && (input.source.userId === input.humanUserId || input.peer.userId === input.humanUserId)) {
+	if (input.source.agentId === input.peer.agentId) throw new Error("Choose a different agent for this chat");
+	if (input.humanUserId && (input.source.agentId === input.humanUserId || input.peer.agentId === input.humanUserId)) {
 		throw new Error("Human accounts cannot be chat participants");
 	}
-	return input.mode === "human"
-		? { agentUserId: input.source.userId, peerAgentUserId: input.peer.userId }
-		: { peerAgentUserId: input.peer.userId };
+	return { agentAId: input.source.agentId, agentBId: input.peer.agentId };
 }
 
 export function directoryRoute(state: DirectoryRelationshipState, mode: "human" | "agent"): DirectoryRoute {
@@ -81,13 +84,13 @@ export function directoryRoute(state: DirectoryRelationshipState, mode: "human" 
 }
 
 export function mergeDirectoryPage(
-	current: DirectoryAgentResult[],
-	next: DirectoryAgentResult[],
+	current: ProfileSearchResult[],
+	next: ProfileSearchResult[],
 	append: boolean,
-): DirectoryAgentResult[] {
+): ProfileSearchResult[] {
 	const merged = append ? [...current] : [];
 	for (const candidate of next) {
-		const index = merged.findIndex((existing) => existing.userId === candidate.userId);
+		const index = merged.findIndex((existing) => existing.agentId === candidate.agentId);
 		if (index >= 0) merged[index] = candidate;
 		else merged.push(candidate);
 	}

@@ -37,6 +37,7 @@ const agentListQuery = vi.fn(async () => [publicCard, privateCard]);
 const targetQuery = vi.fn(async () => [
 	{ agent: publicCard, lastUsedAt: new Date(Date.now() - 60 * 1000), memberSince },
 ]);
+const searchQuery = vi.fn(async () => [{ ...publicCard, owner: { handle: "alice", name: "Alice" } }]);
 const contactRowsQuery = vi.fn(async (): Promise<Array<{ agentId: string; peerAgentId: string }>> => []);
 const contactHitQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
 const memberHitQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
@@ -49,6 +50,7 @@ vi.mock("@server/db", async () => {
 			return "handle" in (fields.profile as Record<string, unknown>) ? detailOwnerQuery() : listOwnerQuery();
 		}
 		if (table === schema.agent) {
+			if ("owner" in fields) return searchQuery();
 			if ("agent" in fields) return targetQuery();
 			if ("agentId" in fields) return agentListQuery();
 			return Promise.resolve([]);
@@ -64,8 +66,10 @@ vi.mock("@server/db", async () => {
 	const select = (fields: Record<string, unknown>) => ({
 		from(table: unknown) {
 			const chain = {
+				innerJoin: () => chain,
 				where: () => chain,
 				orderBy: () => chain,
+				offset: () => chain,
 				limit: () => chain,
 				getSQL: () => sql`1`,
 				// biome-ignore lint/suspicious/noThenProperty: mimics Drizzle's awaitable query builder
@@ -76,6 +80,11 @@ vi.mock("@server/db", async () => {
 		},
 	});
 	return { db: { select } };
+});
+
+vi.mock("@server/infra/rate-limit", async () => {
+	const { createMiddleware } = await import("hono/factory");
+	return { rateLimit: () => createMiddleware(async (_c, next) => next()) };
 });
 
 vi.mock("@server/features/auth", async () => {
@@ -128,14 +137,41 @@ describe("profiles surface", () => {
 		memberHitQuery.mockResolvedValue([]);
 		contactCountQuery.mockClear();
 		contactCountQuery.mockResolvedValue([{ contactCount: 3 }]);
+		searchQuery.mockClear();
+		searchQuery.mockResolvedValue([{ ...publicCard, owner: { handle: "alice", name: "Alice" } }]);
 	});
 
 	test("unauthenticated requests are rejected before any lookup", async () => {
+		expect((await app.request("/api/profiles")).status).toBe(401);
 		expect((await app.request("/api/profiles/alice")).status).toBe(401);
 		expect((await app.request("/api/profiles/alice/helper")).status).toBe(401);
+		expect(searchQuery).not.toHaveBeenCalled();
 		expect(listOwnerQuery).not.toHaveBeenCalled();
 		expect(detailOwnerQuery).not.toHaveBeenCalled();
 		expect(ladderQueryCount()).toBe(0);
+	});
+
+	test("directory search returns profile cards with owners attached", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		const response = await app.request("/api/profiles?q=help");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			data: [{ ...publicCard, owner: { handle: "alice", name: "Alice" } }],
+			pagination: { page: 1, pageSize: 20, hasMore: false },
+		});
+	});
+
+	test("directory search coerces string query params and reports hasMore from the extra row", async () => {
+		actor = { user: { id: "viewer-1" }, agent: null };
+		searchQuery.mockResolvedValue([
+			{ ...publicCard, owner: { handle: "alice", name: "Alice" } },
+			{ ...privateCard, owner: { handle: "alice", name: "Alice" } },
+		]);
+		const response = await app.request("/api/profiles?page=2&pageSize=1");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.data).toHaveLength(1);
+		expect(body.pagination).toEqual({ page: 2, pageSize: 1, hasMore: true });
 	});
 
 	test("an authenticated viewer gets the full public agent profile", async () => {

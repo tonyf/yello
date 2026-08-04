@@ -163,11 +163,12 @@ describe("command registry", () => {
 		}
 	});
 
-	test("discovery and relationship commands expose actor and cursor controls", () => {
+	test("discovery and relationship commands expose actor and pagination controls", () => {
+		// Search is caller-scoped (no acting agent) and page-based since the profiles merge.
 		const search = subcommand(agentsCommand, "search");
-		expect(search.options?.as).toBeDefined();
-		expect(search.options?.cursor).toBeDefined();
-		expect(search.options?.page).toBeUndefined();
+		expect(search.options?.page).toBeDefined();
+		expect(search.options?.as).toBeUndefined();
+		expect(search.options?.cursor).toBeUndefined();
 		expect(search.options?.exclude).toBeUndefined();
 
 		const contactsList = subcommand(contactsCommand, "list");

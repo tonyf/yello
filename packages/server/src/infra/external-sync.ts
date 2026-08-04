@@ -1,13 +1,12 @@
 import { db, dbPool } from "@server/db";
 import * as schema from "@server/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@server/features/billing";
-import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { logger } from "@server/infra/logger";
-import { syncAgentDirectorySearchDocumentByUserId } from "@server/infra/search";
-import { and, count, eq, or } from "drizzle-orm";
+import { chatStreamName, deleteStream } from "@server/infra/s2";
+import { count, eq, or } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-export type ExternalSyncJobKind = "agent_search" | "agent_billing" | "s2_chat_stream_delete";
+export type ExternalSyncJobKind = "agent_billing" | "s2_chat_stream_delete";
 
 export type ClaimedExternalSyncJob = {
 	id: string;
@@ -22,9 +21,6 @@ type Queryable = Pick<PoolClient, "query">;
 type Connectable = Pick<Pool, "connect" | "query">;
 
 export type ExternalSyncAdapters = {
-	search: {
-		reconcileAgent(subjectId: string): Promise<void>;
-	};
 	billing: {
 		getObservedAgentCount(subjectId: string): Promise<number>;
 		applyAgentCountDifference(
@@ -43,17 +39,6 @@ export type ExternalSyncDesiredState = {
 };
 
 const defaultAdapters: ExternalSyncAdapters = {
-	search: {
-		async reconcileAgent(subjectId) {
-			const result = await syncAgentDirectorySearchDocumentByUserId(subjectId);
-			if (!result.ok) throw new Error("agent_search_provider_error", { cause: result.reason });
-			if (result.action === "skipped") {
-				const error = new Error(result.reason);
-				error.name = "ExternalSyncProviderUnavailableError";
-				throw error;
-			}
-		},
-	},
 	billing: {
 		getObservedAgentCount: getAgentBillingUsage,
 		applyAgentCountDifference: trackAgentBillingDifference,
@@ -70,13 +55,7 @@ const defaultDesiredState: ExternalSyncDesiredState = {
 		const [row] = await db
 			.select({ value: count() })
 			.from(schema.agentOwnership)
-			.innerJoin(schema.user, eq(schema.user.id, schema.agentOwnership.agentUserId))
-			.where(
-				and(
-					eq(schema.user.role, "agent"),
-					or(eq(schema.agentOwnership.ownerUserId, subjectId), eq(schema.agentOwnership.ownerOrgId, subjectId)),
-				),
-			);
+			.where(or(eq(schema.agentOwnership.ownerUserId, subjectId), eq(schema.agentOwnership.ownerOrgId, subjectId)));
 		return Number(row?.value ?? 0);
 	},
 };
@@ -147,9 +126,7 @@ export async function processExternalSyncJob(
 	const desiredState = options.desiredState ?? defaultDesiredState;
 	const maxAttempts = options.maxAttempts ?? 8;
 	try {
-		if (job.kind === "agent_search") {
-			await adapters.search.reconcileAgent(job.subjectId);
-		} else if (job.kind === "agent_billing") {
+		if (job.kind === "agent_billing") {
 			const desired = await desiredState.countOwnedAgents(job.subjectId);
 			const observed = await adapters.billing.getObservedAgentCount(job.subjectId);
 			const difference = desired - observed;

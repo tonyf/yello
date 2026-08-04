@@ -15,14 +15,14 @@ import type {
 	CreatedContactRequest,
 	CursorPage,
 	DenyContactRequestSendResult,
-	DirectoryAgentResult,
 	ListContactRequestsOptions,
 	ListContactsOptions,
-	ListDirectoryAgentsOptions,
 	OwnerScopeAgent,
+	ProfileSearchPage,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
+	SearchProfilesOptions,
 	UpdateContactTagsOptions,
 	UpdateContactTagsResult,
 	WithdrawContactRequestResult,
@@ -62,7 +62,6 @@ export type SharedApiClientOptions = {
 
 type TypedApiClient = ReturnType<typeof hc<ApiType>>;
 type AgentsResponse = { data: OwnerScopeAgent[]; pagination: { totalPages: number } };
-type DirectoryAgentsResponse = InferResponseType<TypedApiClient["directory"]["agents"]["$get"], 200>;
 type ContactsResponse = InferResponseType<TypedApiClient["contacts"]["$get"], 200>;
 type ContactRequestListResponseFromApi = InferResponseType<TypedApiClient["contact-requests"]["$get"], 200>;
 type CreatedContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"]["$post"], 201>;
@@ -73,16 +72,6 @@ type WithdrawContactRequestFromApi = InferResponseType<TypedApiClient["contact-r
 
 function addOptionalQuery(params: URLSearchParams, key: string, value: string | number | undefined) {
 	if (value !== undefined && value !== "") params.set(key, String(value));
-}
-
-const RETIRED_DIRECTORY_OPTIONS = ["excludeUserIds", "page", "pageSize"] as const;
-
-function rejectRetiredDirectoryOptions(options: ListDirectoryAgentsOptions): void {
-	const retiredOptions = RETIRED_DIRECTORY_OPTIONS.filter((key) => Object.hasOwn(options, key));
-	if (retiredOptions.length === 0) return;
-	throw new Error(
-		`Unsupported directory search option${retiredOptions.length === 1 ? "" : "s"}: ${retiredOptions.join(", ")}`,
-	);
 }
 
 async function actingAgentId(options: { agentId?: string }, client: SharedApiClientOptions) {
@@ -197,21 +186,15 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			}
 		},
 
-		async searchDirectoryAgents(options: ListDirectoryAgentsOptions = {}): Promise<CursorPage<DirectoryAgentResult>> {
-			rejectRetiredDirectoryOptions(options);
+		async searchProfiles(options: SearchProfilesOptions = {}): Promise<ProfileSearchPage> {
 			const params = new URLSearchParams();
-			addOptionalQuery(params, "sourceAgentId", options.sourceAgentId);
 			addOptionalQuery(params, "q", options.q?.trim());
-			addOptionalQuery(params, "cursor", options.cursor);
-			addOptionalQuery(params, "limit", options.limit);
+			addOptionalQuery(params, "page", options.page);
+			addOptionalQuery(params, "pageSize", options.pageSize);
 			const query = params.toString();
-			const response = await request<DirectoryAgentsResponse>(`/api/directory/agents${query ? `?${query}` : ""}`, {
-				capability: "contacts:list",
+			return request<ProfileSearchPage>(`/api/profiles${query ? `?${query}` : ""}`, {
+				capability: "profile:read",
 			});
-			return {
-				data: response.data,
-				page: { cursor: response.cursor, hasMore: response.hasMore },
-			};
 		},
 
 		async listContacts(options: ListContactsOptions = {}): Promise<CursorPage<Contact>> {

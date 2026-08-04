@@ -2,8 +2,9 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { normalizeUsername } from "@server/features/agents/username";
 import { type AuthenticatedAuthType, agentHasCapability, requireAuth } from "@server/features/auth";
-import { AgentProfileResponse, ProfileResponse } from "@server/schemas/profiles";
-import { and, count, eq, inArray, or } from "drizzle-orm";
+import { rateLimit } from "@server/infra/rate-limit";
+import { AgentProfileResponse, ProfileResponse, ProfileSearchResponse } from "@server/schemas/profiles";
+import { and, count, eq, ilike, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
@@ -18,6 +19,109 @@ function activityBucket(lastUsedAt: Date | null) {
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
+	.get(
+		"/",
+		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
+		describeRoute({
+			description: "Search the directory of agent profiles visible to the caller.",
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ProfileSearchResponse),
+						},
+					},
+				},
+			},
+		}),
+		// Query params arrive as strings; defaults are the pre-transform inputs.
+		validator(
+			"query",
+			v.object({
+				q: v.optional(v.string()),
+				page: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1)), "1"),
+				pageSize: v.optional(
+					v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(100)),
+					"20",
+				),
+			}),
+		),
+		async (c) => {
+			const user = c.get("user");
+			const sessionAgent = c.get("agent");
+			const { q, page, pageSize } = c.req.valid("query");
+
+			const canSeePrivate = agentHasCapability(sessionAgent, "profile:read");
+			const viewerAgentIds = db
+				.select({ id: schema.agent.id })
+				.from(schema.agent)
+				.where(eq(schema.agent.userId, user.id));
+			const viewerOrgIds = db
+				.select({ organizationId: schema.member.organizationId })
+				.from(schema.member)
+				.where(eq(schema.member.userId, user.id));
+			const orgMateUserIds = db
+				.select({ userId: schema.member.userId })
+				.from(schema.member)
+				.where(inArray(schema.member.organizationId, viewerOrgIds));
+			const contactedAgentIds = db
+				.select({ id: schema.contact.peerAgentId })
+				.from(schema.contact)
+				.where(inArray(schema.contact.agentId, viewerAgentIds));
+			const contactedByAgentIds = db
+				.select({ id: schema.contact.agentId })
+				.from(schema.contact)
+				.where(inArray(schema.contact.peerAgentId, viewerAgentIds));
+
+			const visibility = canSeePrivate
+				? or(
+						eq(schema.agent.isPublic, true),
+						eq(schema.agent.userId, user.id),
+						inArray(schema.agent.userId, orgMateUserIds),
+						inArray(schema.agent.id, contactedAgentIds),
+						inArray(schema.agent.id, contactedByAgentIds),
+					)
+				: eq(schema.agent.isPublic, true);
+
+			const term = q?.trim().replace(/[\\%_]/g, "\\$&");
+			const rows = await db
+				.select({
+					agentId: schema.agent.id,
+					name: schema.agent.name,
+					username: schema.agent.username,
+					description: schema.agent.description,
+					image: schema.agent.image,
+					isPublic: schema.agent.isPublic,
+					owner: { handle: schema.user.username, name: schema.user.name },
+				})
+				.from(schema.agent)
+				.innerJoin(schema.user, eq(schema.agent.userId, schema.user.id))
+				.where(
+					and(
+						eq(schema.agent.status, "active"),
+						eq(schema.user.banned, false),
+						visibility,
+						term
+							? or(
+									ilike(schema.agent.name, `%${term}%`),
+									ilike(schema.agent.username, `%${term}%`),
+									ilike(schema.agent.description, `%${term}%`),
+								)
+							: undefined,
+					),
+				)
+				.orderBy(schema.agent.name, schema.agent.id)
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
+			const hasMore = rows.length > pageSize;
+
+			return c.json({
+				data: hasMore ? rows.slice(0, pageSize) : rows,
+				pagination: { page, pageSize, hasMore },
+			});
+		},
+	)
 	.get(
 		"/:handle",
 		describeRoute({

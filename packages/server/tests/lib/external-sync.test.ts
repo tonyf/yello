@@ -1,15 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const poolQuery = vi.hoisted(() => vi.fn());
-const mockSyncAgentDirectorySearchDocumentByUserId = vi.hoisted(() => vi.fn());
 vi.mock("@server/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
 vi.mock("@server/db/schema", () => ({ agentOwnership: {} }));
 vi.mock("@server/features/billing", () => ({
 	getAgentBillingUsage: vi.fn(),
 	trackAgentBillingDifference: vi.fn(),
-}));
-vi.mock("@server/infra/search", () => ({
-	syncAgentDirectorySearchDocumentByUserId: mockSyncAgentDirectorySearchDocumentByUserId,
 }));
 vi.mock("@server/infra/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn() } }));
 
@@ -31,7 +27,6 @@ function job(overrides: Record<string, unknown> = {}) {
 
 function adapters() {
 	return {
-		search: { reconcileAgent: vi.fn(async () => {}) },
 		billing: {
 			getObservedAgentCount: vi.fn(async () => 2),
 			applyAgentCountDifference: vi.fn(async () => {}),
@@ -47,7 +42,7 @@ describe("external sync worker", () => {
 		const query = vi
 			.fn()
 			.mockResolvedValueOnce({})
-			.mockResolvedValueOnce({ rows: [job({ kind: "agent_search", id: "agent_search:a" })] })
+			.mockResolvedValueOnce({ rows: [job()] })
 			.mockResolvedValueOnce({});
 		const client = { query, release: vi.fn() };
 		const pool = { connect: vi.fn(async () => client), query: vi.fn() };
@@ -62,20 +57,22 @@ describe("external sync worker", () => {
 
 	test("keeps provider outages scheduled after raising the bounded-attempt alert", async () => {
 		const provider = adapters();
-		provider.search.reconcileAgent.mockRejectedValue(new Error("outage"));
+		provider.billing.getObservedAgentCount.mockRejectedValue(new Error("outage"));
 		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
 
 		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", attemptCount: 2 }), {
+			processExternalSyncJob(job({ attemptCount: 2 }), {
 				client: client as never,
 				adapters: provider,
+				desiredState: { countOwnedAgents: vi.fn(async () => 1) },
 				maxAttempts: 3,
 			}),
 		).resolves.toBe("retried");
 		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", attemptCount: 3 }), {
+			processExternalSyncJob(job({ attemptCount: 3 }), {
 				client: client as never,
 				adapters: provider,
+				desiredState: { countOwnedAgents: vi.fn(async () => 1) },
 				maxAttempts: 3,
 			}),
 		).resolves.toBe("dead");
@@ -83,52 +80,16 @@ describe("external sync worker", () => {
 		expect(String(client.query.mock.calls[1]?.[0])).toContain("available_at = now()");
 	});
 
-	test("does not mark an unconfigured search provider as converged", async () => {
-		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValue({
-			ok: true,
-			action: "skipped",
-			reason: "Missing search index config",
-			userId: "agent-1",
-		});
-		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
-
-		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", subjectId: "agent-1" }), {
-				client: client as never,
-			}),
-		).resolves.toBe("retried");
-		expect(client.query.mock.calls[0]?.[1]).toContain("pending");
-	});
-
-	test("recovers search after an outage and does not complete a superseded version", async () => {
+	test("does not complete a superseded version", async () => {
 		const provider = adapters();
-		provider.search.reconcileAgent.mockRejectedValueOnce(new Error("outage")).mockResolvedValue(undefined);
-		const client = {
-			query: vi
-				.fn()
-				.mockResolvedValueOnce({ rowCount: 1 })
-				.mockResolvedValueOnce({ rowCount: 1 })
-				.mockResolvedValueOnce({ rowCount: 0 }),
-		};
+		const client = { query: vi.fn(async () => ({ rowCount: 0 })) };
 		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", attemptCount: 1 }), {
+			processExternalSyncJob(job({ version: 5 }), {
 				client: client as never,
 				adapters: provider,
-			}),
-		).resolves.toBe("retried");
-		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", attemptCount: 2 }), {
-				client: client as never,
-				adapters: provider,
-			}),
-		).resolves.toBe("succeeded");
-		await expect(
-			processExternalSyncJob(job({ kind: "agent_search", version: 5 }), {
-				client: client as never,
-				adapters: provider,
+				desiredState: { countOwnedAgents: vi.fn(async () => 2) },
 			}),
 		).resolves.toBe("superseded");
-		expect(provider.search.reconcileAgent).toHaveBeenCalledTimes(3);
 	});
 
 	test("converges absolute billing usage and supplies a stable idempotency header", async () => {

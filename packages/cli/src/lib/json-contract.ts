@@ -5,10 +5,10 @@ import type {
 	Contact,
 	ContactRequest,
 	ContactRequestAgent,
-	DirectoryAgentResult,
 	OrganizationMember,
 	OrganizationTeam,
 	OwnerScopeAgent,
+	ProfileSearchResult,
 	UserScope,
 	WebhookDeliveryAttempt,
 	WebhookEndpoint,
@@ -113,16 +113,15 @@ export function projectAgent(agent: Agent) {
 	};
 }
 
-export function projectSearchAgent(agent: DirectoryAgentResult) {
+export function projectSearchAgent(agent: ProfileSearchResult) {
 	const ownerHandle = agent.owner.handle;
 	return {
 		agentId: agent.agentId,
 		name: agent.name,
-		handle: agent.handle,
+		handle: `${ownerHandle}/${agent.username}`,
 		username: agent.username,
 		ownerHandle,
-		visibility: agent.visibility,
-		relationshipState: agent.relationshipState,
+		isPublic: agent.isPublic,
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
 		profilePath: profilePath(ownerHandle, agent.username),

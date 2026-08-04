@@ -1,51 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import type { DirectoryAgentResult } from "@yellobook/core";
-import {
-	AGENT_SEARCH_JSON_COMMAND,
-	directoryResultMetadata,
-	formatAgentSearchContinuation,
-	formatAgentSearchPagination,
-} from "./search";
+import { AGENT_SEARCH_JSON_COMMAND, formatAgentSearchContinuation, formatAgentSearchPagination } from "./search";
 
 describe("agents search human-readable metadata", () => {
 	test("preserves the v1 JSON command name", () => {
 		expect(AGENT_SEARCH_JSON_COMMAND).toBe("agents.search");
 	});
-
-	test("includes both visibility and relationship state", () => {
-		const result = {
-			visibility: "organization_grant",
-			relationshipState: "incoming_pending",
-		} as DirectoryAgentResult;
-		expect(directoryResultMetadata(result)).toBe("shared · incoming pending");
-	});
 });
 
 describe("formatAgentSearchContinuation", () => {
-	test("keeps a cursor-bound text query in the continuation command", () => {
-		expect(formatAgentSearchContinuation({ cursor: "next-token", query: "stripe payments" })).toBe(
-			"yello agents search 'stripe payments' --cursor 'next-token'",
+	test("keeps a page-bound text query in the continuation command", () => {
+		expect(formatAgentSearchContinuation({ page: 2, query: "stripe payments" })).toBe(
+			"yello agents search 'stripe payments' --page 2",
 		);
 	});
 
-	test("keeps the explicit acting agent and safely quotes shell values", () => {
-		expect(
-			formatAgentSearchContinuation({
-				cursor: "next token",
-				query: "Tony's agents",
-				actingAgent: "acme/search bot",
-			}),
-		).toBe("yello agents search 'Tony'\\''s agents' --as 'acme/search bot' --cursor 'next token'");
+	test("safely quotes shell values", () => {
+		expect(formatAgentSearchContinuation({ page: 3, query: "Tony's agents" })).toBe(
+			"yello agents search 'Tony'\\''s agents' --page 3",
+		);
 	});
 });
 
 describe("formatAgentSearchPagination", () => {
-	test("preserves the formatVersion 1 cursor pagination wrapper", () => {
-		expect(formatAgentSearchPagination({ cursor: "next-token", hasMore: true }, 25)).toEqual({
-			mode: "cursor",
+	test("wraps the page pagination contract", () => {
+		expect(formatAgentSearchPagination({ page: 2, pageSize: 25, hasMore: true })).toEqual({
+			mode: "page",
+			page: 2,
 			pageSize: 25,
 			hasMore: true,
-			cursor: "next-token",
 		});
 	});
 });

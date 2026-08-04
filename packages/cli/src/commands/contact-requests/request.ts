@@ -13,11 +13,11 @@ import {
 } from "../../lib/relationships.js";
 import { requireDirectMutationRuntime } from "../../lib/runtime.js";
 
-export function projectContactRequestActor(actingAgent: ActingAgent | null, sourceAgentUserId: string) {
+export function projectContactRequestActor(actingAgent: ActingAgent | null, sourceAgentId: string) {
 	return actingAgent
 		? projectActingAgent(actingAgent)
 		: {
-				userId: sourceAgentUserId,
+				agentId: sourceAgentId,
 				name: null,
 				handle: null,
 				username: null,
@@ -51,21 +51,23 @@ const requestCommand = defineCommand({
 				runtime.mode === "human" && actingAgent
 					? await resolveDirectoryTarget(runtime.runtime, actingAgent, target)
 					: null;
-			if (peer) assertRequestableDirectoryTarget(peer);
+			if (peer && actingAgent && runtime.mode === "human") {
+				await assertRequestableDirectoryTarget(runtime.runtime, actingAgent, peer);
+			}
 			const selector = directAgentSelector(target);
 			const request = await runtime.api.createContactRequest({
-				sourceAgentUserId: runtime.mode === "human" ? (actingAgent as ActingAgent).userId : undefined,
+				sourceAgentId: runtime.mode === "human" ? (actingAgent as ActingAgent).agentId : undefined,
 				...(peer
-					? { targetAgentUserId: peer.userId }
+					? { targetAgentId: peer.agentId }
 					: selector.kind === "user_id"
-						? { targetAgentUserId: selector.value }
+						? { targetAgentId: selector.value }
 						: { targetAgentHandle: selector.value }),
 				reason: flags.reason,
 			});
 			const peerProjection = peer
 				? projectSearchAgent(peer)
 				: {
-						userId: request.targetAgentUserId,
+						agentId: request.targetAgentId,
 						handle: selector.kind === "handle" ? selector.value : null,
 					};
 
@@ -74,7 +76,7 @@ const requestCommand = defineCommand({
 					jsonDocument(
 						"contactRequests.request",
 						{
-							actingAgent: projectContactRequestActor(actingAgent, request.sourceAgentUserId),
+							actingAgent: projectContactRequestActor(actingAgent, request.sourceAgentId),
 							peer: peerProjection,
 							request: {
 								...request,
@@ -88,7 +90,7 @@ const requestCommand = defineCommand({
 				return;
 			}
 			console.log(
-				`${green("✓")} Requested contact with ${bold(peer?.handle ?? (selector.kind === "handle" ? selector.value : request.targetAgentUserId))}`,
+				`${green("✓")} Requested contact with ${bold(peer ? `${peer.owner.handle}/${peer.username}` : selector.kind === "handle" ? selector.value : request.targetAgentId)}`,
 			);
 			console.log(`  ${dim(`id: ${request.id} · status: ${request.status}`)}`);
 		}),

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
-import type { DirectoryAgentResult, ListDirectoryAgentsOptions, OwnerScopeAgent } from "@yellobook/core";
+import type { OwnerScopeAgent, ProfileSearchResult, SearchProfilesOptions } from "@yellobook/core";
 import { act } from "react";
 import { ApiProvider } from "../hooks/use-api";
 import { DiscoverOverlay } from "./discover";
@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 const source: OwnerScopeAgent = {
-	userId: "agent-1",
+	agentId: "agent-1",
 	name: "Scout",
 	username: "scout",
 	handle: "acme/scout",
@@ -23,42 +23,46 @@ const source: OwnerScopeAgent = {
 	isPublic: true,
 	canManage: true,
 	callerRelation: "managed",
-	agentAuthId: "auth-1",
 	createdAt: "2026-01-01T00:00:00.000Z",
 	teamId: null,
 	ownerHandle: "acme",
 };
 
-function directoryAgent(userId: string, name: string): DirectoryAgentResult {
+function directoryAgent(agentId: string, name: string): ProfileSearchResult {
 	return {
-		userId,
+		agentId,
 		name,
 		username: name.toLowerCase(),
-		handle: `other/${name.toLowerCase()}`,
-		image: null,
-		owner: {
-			type: "user",
-			userId: "owner-2",
-			name: "Other",
-			username: "other",
-			image: null,
-			handle: "other",
-		},
 		description: null,
-		visibility: "public",
-		relationshipState: "none",
+		image: null,
+		isPublic: true,
+		owner: { handle: "other", name: "Other" },
+	};
+}
+
+function emptyRequestPage() {
+	return {
+		data: [],
+		pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 },
+		scope: { type: "agent" as const, agentId: "agent-1" },
 	};
 }
 
 describe("DiscoverOverlay", () => {
 	test("typing the pagination hotkey in a loaded query stays in the input, then paginates from results focus", async () => {
-		const calls: ListDirectoryAgentsOptions[] = [];
+		const calls: SearchProfilesOptions[] = [];
 		const api = {
-			async searchDirectoryAgents(options: ListDirectoryAgentsOptions) {
+			async searchProfiles(options: SearchProfilesOptions) {
 				calls.push(options);
-				return options.cursor
-					? { data: [directoryAgent("agent-3", "Second")], page: { cursor: null, hasMore: false } }
-					: { data: [directoryAgent("agent-2", "First")], page: { cursor: "next", hasMore: true } };
+				return (options.page ?? 1) > 1
+					? { data: [directoryAgent("agent-3", "Second")], pagination: { page: 2, pageSize: 20, hasMore: false } }
+					: { data: [directoryAgent("agent-2", "First")], pagination: { page: 1, pageSize: 20, hasMore: true } };
+			},
+			async listContacts() {
+				return { data: [], page: { cursor: null, hasMore: false } };
+			},
+			async listContactRequestPage() {
+				return emptyRequestPage();
 			},
 		};
 		const result = await testRender(
@@ -85,13 +89,13 @@ describe("DiscoverOverlay", () => {
 		await act(result.renderOnce);
 
 		expect(calls.at(-1)?.q).toBe("l");
-		expect(calls.some((call) => call.cursor === "next")).toBe(false);
+		expect(calls.some((call) => (call.page ?? 1) > 1)).toBe(false);
 
 		await act(async () => result.mockInput.pressKeys(["TAB"]));
 		await act(async () => result.mockInput.typeText("l"));
 		await act(result.renderOnce);
 
-		expect(calls.at(-1)?.cursor).toBe("next");
+		expect(calls.at(-1)?.page).toBe(2);
 		expect(result.captureCharFrame()).toContain("Second");
 	});
 });

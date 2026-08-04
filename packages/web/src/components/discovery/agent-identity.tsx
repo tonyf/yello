@@ -1,4 +1,4 @@
-import type { AgentIdentity, DirectoryRelationshipState } from "@yellobook/core/contracts";
+import type { DirectoryRelationshipState } from "@yellobook/core/contracts";
 import { BotIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +24,11 @@ export function RelationshipStateBadge({ state }: { state: DirectoryRelationship
 	return <Badge variant={state === "contact" ? "default" : "secondary"}>{relationshipLabels[state]}</Badge>;
 }
 
-export function AgentIdentityView({ agent }: { agent: AgentIdentity }) {
+export function AgentIdentityView({
+	agent,
+}: {
+	agent: { name: string; handle: string | null; image: string | null; owner: { name: string } };
+}) {
 	return (
 		<div className="flex min-w-0 items-start gap-3">
 			<Avatar className="size-10">

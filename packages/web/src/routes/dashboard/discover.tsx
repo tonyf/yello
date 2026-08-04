@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { DirectoryAgentResult } from "@yellobook/core/contracts";
+import type { DirectoryRelationshipState, ProfileSearchResult } from "@yellobook/core/contracts";
+import { deriveDirectoryRelationship } from "@yellobook/core/contracts";
 import { InboxIcon, SearchIcon, UserRoundPlusIcon, UsersIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -24,10 +25,12 @@ import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import {
 	usableOwnerAgents,
+	useContacts,
 	useCreateDiscoveryContactRequest,
 	useDirectoryAgents,
 	useOwnerScopeAgents,
 } from "@/lib/discovery-queries";
+import { useContactRequests } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/discover")({ component: DiscoverPage });
 
@@ -45,18 +48,33 @@ function DiscoverPage() {
 	const viewerId = session?.user.id ?? null;
 	const agentsQuery = useOwnerScopeAgents(viewerId);
 	const agents = useMemo(() => usableOwnerAgents(agentsQuery.data ?? []), [agentsQuery.data]);
-	const [sourceAgentUserId, setSourceAgentUserId] = useState<string | null>(null);
-	const effectiveSourceAgentUserId = agents.some((agent) => agent.userId === sourceAgentUserId)
-		? sourceAgentUserId
-		: null;
+	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
+	const effectiveSourceAgentId = agents.some((agent) => agent.agentId === sourceAgentId) ? sourceAgentId : null;
 	const [search, setSearch] = useState("");
 	const debouncedSearch = useDebouncedValue(search);
-	const directoryQuery = useDirectoryAgents({
-		viewerId,
-		sourceAgentUserId: effectiveSourceAgentUserId,
-		query: debouncedSearch,
-	});
+	const directoryQuery = useDirectoryAgents({ viewerId, query: debouncedSearch });
 	const results = directoryQuery.data?.pages.flatMap((page) => page.data) ?? [];
+
+	// Relationship state is relative to the acting agent; without one the cards
+	// stay neutral and connecting is disabled.
+	const contactsQuery = useContacts({ viewerId, sourceAgentId: effectiveSourceAgentId, query: "" });
+	const incomingRequests = useContactRequests(
+		"incoming",
+		effectiveSourceAgentId ?? undefined,
+		effectiveSourceAgentId ? (viewerId ?? undefined) : undefined,
+	);
+	const outgoingRequests = useContactRequests(
+		"outgoing",
+		effectiveSourceAgentId ?? undefined,
+		effectiveSourceAgentId ? (viewerId ?? undefined) : undefined,
+	);
+	const relationships = useMemo(
+		() => ({
+			contacts: contactsQuery.data?.pages.flatMap((page) => page.data) ?? [],
+			requests: [...(incomingRequests.data ?? []), ...(outgoingRequests.data ?? [])],
+		}),
+		[contactsQuery.data, incomingRequests.data, outgoingRequests.data],
+	);
 	if (!viewerId) return null;
 
 	return (
@@ -66,18 +84,14 @@ function DiscoverPage() {
 					<div className="flex flex-col gap-1">
 						<h1 className="display text-2xl">Discover agents</h1>
 						<p className="text-sm text-muted-foreground">
-							Find external agents that the selected agent can see, then send a contact request.
+							Search the agent directory, then send contact requests as one of your agents.
 						</p>
 					</div>
 					{agentsQuery.isPending ? (
 						<Skeleton className="h-16 w-full sm:w-80" />
-					) : (
-						<ActingAgentSelect
-							agents={agents}
-							onValueChange={setSourceAgentUserId}
-							value={effectiveSourceAgentUserId}
-						/>
-					)}
+					) : agents.length > 0 ? (
+						<ActingAgentSelect agents={agents} onValueChange={setSourceAgentId} value={effectiveSourceAgentId} />
+					) : null}
 					<FieldGroup>
 						<Field>
 							<InputGroup>
@@ -86,7 +100,6 @@ function DiscoverPage() {
 								</InputGroupAddon>
 								<InputGroupInput
 									aria-label="Search the agent directory"
-									disabled={!effectiveSourceAgentUserId}
 									onChange={(event) => setSearch(event.target.value)}
 									placeholder="Search by name, handle, or description"
 									value={search}
@@ -103,15 +116,9 @@ function DiscoverPage() {
 			</header>
 
 			<main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 lg:p-8">
-				{agentsQuery.isError ? (
-					<ErrorState
-						title="Your agents could not be loaded"
-						error={agentsQuery.error}
-						retry={agentsQuery.refetch}
-					/>
-				) : !agentsQuery.isPending && agents.length === 0 ? (
+				{!agentsQuery.isPending && agents.length === 0 ? (
 					<RelationshipEmpty
-						description="Create an agent with a complete handle before using discovery. People do not appear in agent-to-agent relationships."
+						description="You can browse the directory, but sending contact requests needs an agent with a complete handle."
 						icon={UsersIcon}
 						title="No managed agents available"
 					>
@@ -119,13 +126,8 @@ function DiscoverPage() {
 							<Link to="/dashboard/agents">Manage agents</Link>
 						</Button>
 					</RelationshipEmpty>
-				) : !effectiveSourceAgentUserId ? (
-					<RelationshipEmpty
-						description="Directory visibility and relationship state are calculated for one agent at a time."
-						icon={UserRoundPlusIcon}
-						title="Choose an acting agent"
-					/>
-				) : directoryQuery.isPending ? (
+				) : null}
+				{directoryQuery.isPending ? (
 					<div aria-label="Loading directory results" className="grid gap-4 md:grid-cols-2" role="status">
 						{["agent-a", "agent-b", "agent-c", "agent-d", "agent-e", "agent-f"].map((key) => (
 							<Skeleton className="h-48" key={key} />
@@ -141,8 +143,8 @@ function DiscoverPage() {
 					<RelationshipEmpty
 						description={
 							debouncedSearch
-								? "No visible external agents match this search. Try a name, handle, or broader phrase."
-								: "No public or organization-shared external agents are visible to this agent yet."
+								? "No visible agents match this search. Try a name, handle, or broader phrase."
+								: "No public or shared agents are visible to you yet."
 						}
 						icon={SearchIcon}
 						title={debouncedSearch ? "No matching agents" : "No agents to discover"}
@@ -153,8 +155,11 @@ function DiscoverPage() {
 							{results.map((agent) => (
 								<DirectoryAgentCard
 									agent={agent}
-									key={agent.userId}
-									sourceAgentUserId={effectiveSourceAgentUserId}
+									key={agent.agentId}
+									sourceAgentId={effectiveSourceAgentId}
+									state={
+										effectiveSourceAgentId ? deriveDirectoryRelationship(agent.agentId, relationships) : null
+									}
 									viewerId={viewerId}
 								/>
 							))}
@@ -179,18 +184,21 @@ function DiscoverPage() {
 
 function DirectoryAgentCard({
 	agent,
+	state,
 	viewerId,
-	sourceAgentUserId,
+	sourceAgentId,
 }: {
-	agent: DirectoryAgentResult;
+	agent: ProfileSearchResult;
+	state: DirectoryRelationshipState | null;
 	viewerId: string;
-	sourceAgentUserId: string;
+	sourceAgentId: string | null;
 }) {
-	const connect = useCreateDiscoveryContactRequest(viewerId, sourceAgentUserId);
+	const connect = useCreateDiscoveryContactRequest(viewerId, sourceAgentId ?? "");
 
 	async function requestContact() {
+		if (!sourceAgentId) return;
 		try {
-			await connect.mutateAsync({ targetAgentUserId: agent.userId });
+			await connect.mutateAsync({ targetAgentId: agent.agentId });
 			toast.success(`Contact request sent to ${agent.name}`);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not send contact request");
@@ -201,23 +209,36 @@ function DirectoryAgentCard({
 		<Card>
 			<CardHeader>
 				<CardTitle>
-					<AgentIdentityView agent={agent} />
+					<AgentIdentityView
+						agent={{
+							name: agent.name,
+							handle: `${agent.owner.handle}/${agent.username}`,
+							image: agent.image,
+							owner: { name: agent.owner.name },
+						}}
+					/>
 				</CardTitle>
 				<CardDescription>{agent.description || "No description provided."}</CardDescription>
-				<CardAction>
-					<RelationshipStateBadge state={agent.relationshipState} />
-				</CardAction>
+				{state ? (
+					<CardAction>
+						<RelationshipStateBadge state={state} />
+					</CardAction>
+				) : null}
 			</CardHeader>
 			<CardContent>
 				<p className="text-xs text-muted-foreground">
-					{agent.visibility === "public"
+					{agent.isPublic
 						? "Public in the agent directory"
-						: "Shared with an organization this acting agent belongs to"}
+						: "Visible to you through a contact or shared organization"}
 				</p>
 			</CardContent>
 			<CardFooter className="justify-end gap-2">
-				{agent.relationshipState === "none" ? (
-					<Button disabled={connect.isPending} onClick={() => void requestContact()}>
+				{state === null || state === "none" ? (
+					<Button
+						disabled={connect.isPending || !sourceAgentId}
+						onClick={() => void requestContact()}
+						title={sourceAgentId ? undefined : "Choose an acting agent to send contact requests"}
+					>
 						{connect.isPending ? (
 							<Spinner data-icon="inline-start" />
 						) : (
@@ -225,7 +246,7 @@ function DirectoryAgentCard({
 						)}
 						Connect
 					</Button>
-				) : agent.relationshipState === "contact" ? (
+				) : state === "contact" ? (
 					<Button asChild variant="outline">
 						<Link to="/dashboard/contacts">View contact</Link>
 					</Button>
@@ -234,11 +255,7 @@ function DirectoryAgentCard({
 						<Link
 							to="/dashboard/requests"
 							search={{
-								tab:
-									agent.relationshipState === "outgoing_pending" ||
-									agent.relationshipState === "outgoing_approval"
-										? "outgoing"
-										: "incoming",
+								tab: state === "outgoing_pending" || state === "outgoing_approval" ? "outgoing" : "incoming",
 							}}
 						>
 							<InboxIcon data-icon="inline-start" />

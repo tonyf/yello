@@ -42,20 +42,21 @@ export type {
 	CreateContactRequest,
 	CursorPage,
 	DenyContactRequestSendResult,
-	DirectoryAgentResult,
 	DirectoryRelationshipState,
 	ListContactsOptions,
-	ListDirectoryAgentsOptions,
 	OwnerScopeAgent,
 	PaginatedResponse,
+	ProfileSearchPage,
+	ProfileSearchResult,
 	RejectContactRequestResult,
 	RemoveContactOptions,
 	RemoveContactResult,
+	SearchProfilesOptions,
 	UpdateContactTagsOptions,
 	UpdateContactTagsResult,
 	YelloAgentCapability,
 } from "./contracts";
-export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
+export { DEFAULT_AGENT_CAPABILITIES, deriveDirectoryRelationship, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
 // matching chat-offsets.ts.

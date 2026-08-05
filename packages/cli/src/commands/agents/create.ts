@@ -40,7 +40,7 @@ const createCommand = defineCommand({
 			if (flags.team && !flags.org) throw new Error("Specify --org when using --team.");
 
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
+			const scopes = await runtime.api.listUserScopes();
 			const orgScope = flags.org ? resolveOrganizationScope(scopes, flags.org) : null;
 			if (orgScope && !orgScope.canManage) {
 				throw new Error(`Only organization owners and admins can create agents in "${orgScope.slug}".`);
@@ -70,13 +70,11 @@ const createCommand = defineCommand({
 					jsonDocument(
 						"agents.create",
 						{
-							agentUserId: result.agentUserId,
-							agentAuthId: result.agentAuthId,
+							agentId: result.agentId,
 							owner: result.owner,
 							created: result.created,
 							next: {
 								runtimeAuthorization: "yello login --agent",
-								apiKeyLocation: "dashboard",
 							},
 						},
 						runtimeMeta(runtime),
@@ -87,16 +85,11 @@ const createCommand = defineCommand({
 
 			console.log(`${green("✓")} Agent created`);
 			printTable([
-				["Agent User ID", result.agentUserId],
-				["Agent Auth ID", result.agentAuthId],
+				["Agent ID", result.agentId],
 				["Owner", ownerLabel],
 				...(team ? ([["Team", `${team.name} (${team.id})`]] as [string, string][]) : []),
 			]);
-			console.log(
-				dim(
-					"Authorize a runtime with `yello login --agent`, or mint a capability-scoped API key from the dashboard.",
-				),
-			);
+			console.log(dim("Authorize a runtime with `yello login --agent`."));
 		}),
 });
 

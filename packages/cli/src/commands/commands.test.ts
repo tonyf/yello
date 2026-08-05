@@ -11,7 +11,6 @@ import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
 import { organizationInvitationRoleSchema } from "./orgs/invite";
 import privacyFilterCommand from "./privacy-filter/index";
-import runtimesCommand from "./runtimes/index";
 import skillCommand from "./skill";
 import webhooksCommand from "./webhooks/index";
 import whoamiCommand from "./whoami";
@@ -77,11 +76,6 @@ describe("command registry", () => {
 		]);
 	});
 
-	test("runtimes group registers its subcommands", () => {
-		expect(runtimesCommand.name).toBe("runtimes");
-		expect(subcommandNames(runtimesCommand)).toEqual(["list", "revoke"]);
-	});
-
 	test("webhooks group registers its subcommands", () => {
 		expect(webhooksCommand.name).toBe("webhooks");
 		expect(subcommandNames(webhooksCommand)).toEqual(["create", "deliveries", "list", "revoke", "rotate-secret"]);
@@ -107,7 +101,6 @@ describe("command registry", () => {
 			contactsCommand,
 			contactRequestsCommand,
 			privacyFilterCommand,
-			runtimesCommand,
 			webhooksCommand,
 		]) {
 			for (const command of group.commands ?? []) {
@@ -149,8 +142,6 @@ describe("command registry", () => {
 			subcommand(privacyFilterCommand, "start"),
 			subcommand(privacyFilterCommand, "status"),
 			subcommand(privacyFilterCommand, "stop"),
-			subcommand(runtimesCommand, "list"),
-			subcommand(runtimesCommand, "revoke"),
 			subcommand(webhooksCommand, "create"),
 			subcommand(webhooksCommand, "deliveries"),
 			subcommand(webhooksCommand, "list"),

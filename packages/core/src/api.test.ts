@@ -295,7 +295,7 @@ describe("createApiClient auth sources", () => {
 		expect(client.hasStoredToken).toBe(true);
 		expect(client.authSource).toBe("file");
 
-		await client.getMe();
+		await client.getSession();
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
@@ -317,7 +317,7 @@ describe("createApiClient auth sources", () => {
 		expect(client.authSource).toBe("file");
 		expect(client.humanSession?.token).toBe("file-token");
 
-		await client.getMe();
+		await client.getSession();
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
@@ -904,7 +904,7 @@ describe("agent runtime auth", () => {
 		const client = createApiClient("http://server.test", { auth: "agent" });
 		expect(client.hasStoredAgentConnection).toBe(true);
 
-		await client.getMe();
+		await client.getProfile("acme");
 		const header = authHeader(capturedRequest(captured, 0));
 		expect(header).toStartWith("Bearer ");
 		if (!header) throw new Error("Expected Authorization header");

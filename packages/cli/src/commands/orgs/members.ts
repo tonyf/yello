@@ -22,7 +22,7 @@ const membersCommand = defineCommand({
 			if (!slug) throw new Error("Specify an organization slug.");
 
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
+			const scopes = await runtime.api.listUserScopes();
 			const organization = resolveOrganizationScope(scopes, slug);
 			const result = await runtime.api.listOrganizationMembers(organization.id);
 

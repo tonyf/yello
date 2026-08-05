@@ -6,7 +6,6 @@ import type {
 	Agent,
 	AgentCapabilitiesResponse,
 	AgentDetail,
-	AgentRuntime,
 	BillingSummary,
 	Chat,
 	ChatPermissions,
@@ -15,7 +14,6 @@ import type {
 	ContactRequest,
 	CreatedWebhookEndpoint,
 	OrganizationTeam,
-	PendingAgentRuntime,
 	PiiCategory,
 	PiiMode,
 	Scope,
@@ -178,10 +176,6 @@ export const queryKeys = {
 			viewerId
 				? (["agents", "capabilities", agentId, "viewer", viewerId] as const)
 				: (["agents", "capabilities", agentId] as const),
-		runtimes: (agentId: string, viewerId?: string) =>
-			viewerId
-				? (["agents", "runtimes", agentId, "viewer", viewerId] as const)
-				: (["agents", "runtimes", agentId] as const),
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
 		visibilityGrants: (agentId: string) => ["agents", "visibilityGrants", agentId] as const,
 	},
@@ -254,17 +248,34 @@ export function useMeScopes(viewerId: string | undefined) {
 	return useQuery<{ scopes: Scope[] }>({
 		queryKey: queryKeys.scopes.me(viewerId),
 		queryFn: async () => {
-			const res = await api.users.me.scopes.$get();
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load scopes");
+			// Composed client-side from the RESTful auth surface (organization
+			// list/members/teams); there is no monolithic scopes endpoint.
+			const organizations = await authClient.organization.list();
+			if (organizations.error) {
+				throw new Error(organizations.error.message ?? "Failed to load organizations");
 			}
-			const data = (await res.json()) as { scopes: Scope[] };
-			return {
-				scopes: data.scopes.map((scope) =>
-					scope.type === "organization" ? { ...scope, teams: scope.teams ?? [] } : scope,
-				),
-			};
+			const organizationScopes = await Promise.all(
+				(organizations.data ?? []).map(async (organization): Promise<Scope> => {
+					const [members, teams] = await Promise.all([
+						authClient.organization.listMembers({ query: { organizationId: organization.id } }),
+						authClient.organization.listTeams({ query: { organizationId: organization.id } }),
+					]);
+					const memberRows = members.data?.members ?? [];
+					const role = memberRows.find((member) => member.userId === viewerId)?.role ?? "member";
+					const roles = role.split(",").map((value) => value.trim());
+					return {
+						type: "organization",
+						id: organization.id,
+						slug: organization.slug ?? organization.id,
+						name: organization.name,
+						logo: organization.logo ?? null,
+						role,
+						canManage: roles.includes("owner") || roles.includes("admin"),
+						teams: (teams.data ?? []).map((team) => ({ id: team.id, name: team.name })),
+					};
+				}),
+			);
+			return { scopes: [{ type: "personal" }, ...organizationScopes] };
 		},
 		enabled: !!viewerId,
 	});
@@ -328,107 +339,59 @@ export function useAgentCapabilities(agentId: string | undefined, viewerId: stri
 	});
 }
 
-export function usePendingAgentRuntime(authAgentId: string | undefined) {
-	return useQuery<PendingAgentRuntime | null>({
-		queryKey: queryKeys.agents.pendingRuntime(authAgentId ?? ""),
-		queryFn: async () => {
-			if (!authAgentId) throw new Error("authAgentId is required");
-			const res = await api["agent-runtimes"].$get({ query: { status: "pending", authAgentId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load runtime request");
-			}
-			const payload = (await res.json()) as unknown as { data?: PendingAgentRuntime[] };
-			const runtime = payload.data?.[0];
-			// An empty list for a specific authAgentId means the approval link is stale or
-			// expired — surface it as an error instead of rendering an empty approval page.
-			if (!runtime) throw new Error("Runtime request not found or expired");
-			return runtime;
-		},
-		enabled: !!authAgentId,
-	});
-}
+/** Pending device-approval details straight from the agent-auth plugin. */
+export type PendingAgentAuthRequest = {
+	agent_id: string;
+	name: string;
+	host_id: string;
+	status: string;
+	mode: string;
+	agent_capability_grants: Array<{ capability?: string; status?: string }>;
+};
 
-export function useAgentRuntimes(agentId: string | undefined, viewerId: string | undefined) {
-	return useQuery<AgentRuntime[]>({
-		queryKey: queryKeys.agents.runtimes(agentId ?? "", viewerId),
+export function usePendingAgentAuth(agentId: string | undefined) {
+	return useQuery<PendingAgentAuthRequest>({
+		queryKey: queryKeys.agents.pendingRuntime(agentId ?? ""),
 		queryFn: async () => {
 			if (!agentId) throw new Error("agentId is required");
-			const res = await api["agent-runtimes"].$get({ query: { agentId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load agent runtimes");
+			const status = await authClient.$fetch<PendingAgentAuthRequest>("/agent/status", {
+				query: { agent_id: agentId },
+			});
+			if (status.error) {
+				throw new Error(status.error.message ?? "Runtime request not found or expired");
 			}
-			const payload = (await res.json()) as { data?: AgentRuntime[] };
-			return payload.data ?? [];
+			return status.data as PendingAgentAuthRequest;
 		},
-		enabled: !!agentId && !!viewerId,
+		enabled: !!agentId,
 	});
 }
 
-export class RuntimeApprovalError extends Error {
-	constructor(
-		message: string,
-		readonly canRollbackNewAgent: boolean,
-	) {
-		super(message);
-		this.name = "RuntimeApprovalError";
-	}
-}
-
-export function useApproveAgentRuntime() {
+/** Approve or deny a device-authorization request through the agent-auth plugin. */
+export function useResolveAgentAuthRequest() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (body: { authAgentId: string; userCode: string; agentId: string; capabilities: string[] }) => {
-			const res = await api["agent-runtimes"].approve.$post({ json: body });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new RuntimeApprovalError(
-					(err as { error?: string; message?: string }).error ??
-						(err as { message?: string }).message ??
-						"Failed to approve runtime",
-					(err as { canRollbackNewAgent?: boolean }).canRollbackNewAgent === true,
-				);
+		mutationFn: async (body: {
+			agentId: string;
+			userCode: string;
+			action: "approve" | "deny";
+			capabilities?: string[];
+		}) => {
+			const result = await authClient.$fetch<{ status: string }>("/agent/approve-capability", {
+				method: "POST",
+				body: {
+					agent_id: body.agentId,
+					user_code: body.userCode,
+					action: body.action,
+					...(body.capabilities?.length ? { capabilities: body.capabilities } : {}),
+				},
+			});
+			if (result.error) {
+				throw new Error(result.error.message ?? `Failed to ${body.action} the runtime request`);
 			}
-			return res.json();
+			return result.data;
 		},
 		onSuccess: (_data, variables) => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.authAgentId) });
-		},
-	});
-}
-
-export function useDenyAgentRuntime() {
-	return useMutation({
-		mutationFn: async (body: { authAgentId: string; userCode: string; agentId?: string; reason?: string }) => {
-			const res = await api["agent-runtimes"].deny.$post({ json: body });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error(
-					(err as { error?: string; message?: string }).error ??
-						(err as { message?: string }).message ??
-						"Failed to deny runtime",
-				);
-			}
-			return res.json();
-		},
-	});
-}
-
-export function useRevokeAgentRuntime(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (runtimeLinkId: string) => {
-			const res = await api["agent-runtimes"][":runtimeLinkId"].$delete({ param: { runtimeLinkId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to revoke runtime");
-			}
-			return res.json();
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.runtimes(agentId) });
-			qc.invalidateQueries({ queryKey: queryKeys.agents.capabilities(agentId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 		},
 	});
 }

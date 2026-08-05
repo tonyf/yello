@@ -1,5 +1,5 @@
 import { defineCommand, option } from "@bunli/core";
-import { AUTH_TOKEN_ENV, createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
+import { createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
 import { CLIENT_ID, findProjectRoot, getProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
@@ -29,22 +29,13 @@ async function runHumanLogin() {
 	const api = createApiClient(SERVER_URL);
 
 	if (api.hasStoredToken) {
-		const user = await api.getMe();
-		if (user) {
-			if (api.authSource === "env" && user.role === "agent") {
-				console.log(`${AUTH_TOKEN_ENV} is set for agent API-key authorization.`);
-				console.log(dim(`Unset ${AUTH_TOKEN_ENV} before running human device login.`));
-				return;
-			}
-			console.log(`Already authorized as ${bold(user.name)} (${user.email})`);
-			const clearHint =
-				api.authSource === "env"
-					? `Use \`unset ${AUTH_TOKEN_ENV}\` to clear this shell's authorization.`
-					: "Use `yello logout` to clear the saved session.";
-			console.log(dim(clearHint));
+		const session = await api.getSession();
+		if (session) {
+			console.log(`Already authorized as ${bold(session.user.name)} (${session.user.email})`);
+			console.log(dim("Use `yello logout` to clear the saved session."));
 			return;
 		}
-		if (api.authSource !== "env") api.clearSession();
+		api.clearSession();
 	}
 
 	console.log(`${brand("▸ yello")} ${dim("device authorization")}\n`);
@@ -70,12 +61,6 @@ async function runHumanLogin() {
 			api.setToken(result.access_token);
 			const session = await api.getSession();
 			if (session) {
-				if (session.user.role === "agent") {
-					api.clearSession();
-					throw new Error(
-						"Device-code user login cannot save an agent identity. Run `yello login --agent` instead.",
-					);
-				}
 				api.saveHumanSession({
 					token: result.access_token,
 					user: session.user,
@@ -117,7 +102,7 @@ async function runAgentLogin(flags: {
 		if (current) {
 			const missingCapabilities = getMissingRuntimeCapabilities(current.grantedCapabilities, requestedCapabilities);
 			if (missingCapabilities.length === 0) {
-				console.log(`Already authorized as agent ${bold(current.yelloAgentUserId)}`);
+				console.log(`Already authorized as agent ${bold(current.agentId)}`);
 				console.log(`  Owner: ${bold(current.ownerHandle)}`);
 				console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
 				return;
@@ -159,7 +144,7 @@ async function runAgentLogin(flags: {
 	});
 
 	console.log(`\n${green("✓")} Agent runtime authorized`);
-	console.log(`  Agent user: ${bold(current.yelloAgentUserId)}`);
+	console.log(`  Agent: ${bold(`${current.agentName} (${current.agentId})`)}`);
 	console.log(`  Owner: ${bold(current.ownerHandle)}`);
 	if (current.grantedCapabilities.length > 0) {
 		console.log(`  Capabilities: ${current.grantedCapabilities.join(", ")}`);

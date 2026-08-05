@@ -43,8 +43,8 @@ export const AGENT_AUTH_ROUTE_POLICY = {
 		rationale: "Runtime protocol request; new grants remain pending for Yello approval.",
 	},
 	"POST /agent/approve-capability": {
-		exposure: "deny",
-		rationale: "Approval must establish a Yello link through /agent-runtimes/approve.",
+		exposure: "allow",
+		rationale: "Session-authenticated device approval; the plugin claims the agent for the approving user.",
 	},
 	"GET /capability/list": { exposure: "allow", rationale: "Capability discovery." },
 	"GET /capability/describe": { exposure: "allow", rationale: "Capability discovery." },

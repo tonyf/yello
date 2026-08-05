@@ -26,7 +26,7 @@ const inviteCommand = defineCommand({
 			if (!email) throw new Error("Specify an email address to invite.");
 
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
+			const scopes = await runtime.api.listUserScopes();
 			const organization = resolveOrganizationScope(scopes, slug);
 			assertCanInviteOrganizationRole(organization, flags.role);
 			const invitation = await withPlanLimitHint(() =>

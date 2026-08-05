@@ -1,7 +1,7 @@
-import { execFile, execFileSync, spawn as nodeSpawn } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { platform } from "node:os";
 import type { Agent, AgentOwner, OwnerScopeAgent, Session, UserScope } from "@yellobook/core";
-import { AUTH_TOKEN_ENV, createApiClient, formatAgentHandle } from "@yellobook/core";
+import { createApiClient, formatAgentHandle } from "@yellobook/core";
 
 export { formatAgentHandle } from "@yellobook/core";
 
@@ -21,12 +21,14 @@ export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEF
 export const CLIENT_ID = "yello-tui";
 
 export type ApiClient = ReturnType<typeof createApiClient>;
-export type AuthenticatedRuntime = {
+export type HumanRuntime = { api: ApiClient; user: Session["user"]; mode: "human" };
+export type AgentRuntime = {
 	api: ApiClient;
-	user: Session["user"];
-	mode: "human" | "agent";
-	agentOwner?: { owner: AgentOwner; ownerHandle: string };
+	agent: { id: string; name: string; username: string | null };
+	mode: "agent";
+	agentOwner: { owner: AgentOwner; ownerHandle: string };
 };
+export type AuthenticatedRuntime = HumanRuntime | AgentRuntime;
 
 export type DirectMutationRuntime =
 	| { api: ApiClient; mode: "agent" }
@@ -56,17 +58,9 @@ export async function requireSession(api: ApiClient) {
 export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntime> {
 	const api = createApiClient(SERVER_URL);
 	if (api.hasStoredToken) {
-		const user = await api.getMe();
-		if (user) {
-			if (api.authSource === "env" && user.role === "agent") {
-				const agentOwner = await api.getMyAgentOwner();
-				return { api, user, mode: "agent", agentOwner: agentOwner ?? undefined };
-			}
-			if (user.role === "agent") {
-				api.clearSession();
-				throw new Error("File-backed CLI login cannot act as an agent. Run `yello login --agent` instead.");
-			}
-			return { api, user, mode: "human" };
+		const session = await api.getSession();
+		if (session) {
+			return { api, user: session.user, mode: "human" };
 		}
 		api.clearSession();
 	}
@@ -74,13 +68,13 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 	const agentRuntime = await resolveAgentRuntime();
 	if (agentRuntime) return agentRuntime;
 
-	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
+	throw new Error("Not authorized. Run `yello login` for human auth or `yello login --agent` for Agent Auth.");
 }
 
 /**
- * Resolve credentials for an ID/handle-addressed mutation without requiring an
- * agent credential to also carry profile:read. Human sessions still hydrate
- * their identity because owner-scoped acting-agent selection depends on it.
+ * Resolve credentials for an ID/handle-addressed mutation. Human sessions
+ * hydrate their identity from the auth session because owner-scoped
+ * acting-agent selection depends on it; agent credentials carry their own.
  */
 export async function requireDirectMutationRuntime(
 	options: DirectMutationRuntimeOptions = {},
@@ -93,9 +87,6 @@ export async function requireDirectMutationRuntime(
 	}
 
 	const defaultApi = createApiClient(SERVER_URL);
-	if (defaultApi.authSource === "env") {
-		return { api: defaultApi, mode: "agent" };
-	}
 
 	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
 	if (agentApi.hasStoredAgentConnection) return { api: agentApi, mode: "agent" };
@@ -104,32 +95,24 @@ export async function requireDirectMutationRuntime(
 		return { api: defaultApi, mode: "human", runtime: await hydrateDirectHumanRuntime(defaultApi) };
 	}
 
-	throw new Error(`Not authorized. Run \`yello login\` for user auth or set ${AUTH_TOKEN_ENV} for agent auth.`);
+	throw new Error("Not authorized. Run `yello login` for human auth or `yello login --agent` for Agent Auth.");
 }
 
 async function hydrateDirectHumanRuntime(api: ApiClient): Promise<AuthenticatedRuntime & { mode: "human" }> {
-	const user = await api.getMe();
-	if (!user) {
+	const session = await api.getSession();
+	if (!session) {
 		api.clearSession();
 		throw new Error("Authorization expired. Run `yello login` again.");
 	}
-	if (user.role === "agent") {
-		api.clearSession();
-		throw new Error("File-backed CLI login cannot act as an agent. Run `yello login --agent` instead.");
-	}
-	return { api, user, mode: "human" };
+	return { api, user: session.user, mode: "human" };
 }
 
 /**
- * Return the agent identity already carried by a direct credential, without a
- * profile:read request. Stored runtimes carry the linked user ID; API-key
- * processes launched by Yello carry YELLO_AGENT_USER_ID.
+ * Return the agent identity already carried by a stored Agent Auth connection,
+ * without a separate profile request.
  */
-export function directMutationAgentUserId(runtime: Extract<DirectMutationRuntime, { mode: "agent" }>): string | null {
-	if (runtime.api.authSource === "env") {
-		return process.env.YELLO_AGENT_USER_ID?.trim() || runtime.api.agentConnection?.linkedYelloAgentUserId || null;
-	}
-	return runtime.api.agentConnection?.linkedYelloAgentUserId || null;
+export function directMutationAgentId(runtime: Extract<DirectMutationRuntime, { mode: "agent" }>): string | null {
+	return runtime.api.agentConnection?.linkedAgentId || null;
 }
 
 export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mode: "agent" }> {
@@ -143,28 +126,25 @@ export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mo
 export async function requireHumanRuntime(): Promise<AuthenticatedRuntime & { mode: "human" }> {
 	const runtime = await requireAuthenticatedRuntime();
 	if (runtime.mode !== "human") {
-		throw new Error(`This command must run as a human user. Unset ${AUTH_TOKEN_ENV} or clear agent login first.`);
+		throw new Error("This command must run as a human user. Clear the saved agent login first.");
 	}
 	return runtime as AuthenticatedRuntime & { mode: "human" };
 }
 
 async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "agent" }) | null> {
 	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-	if (!agentApi.hasStoredAgentConnection && agentApi.authSource !== "env") {
+	if (!agentApi.hasStoredAgentConnection) return null;
+	const current = await agentApi.refreshCurrentAgentRuntime();
+	if (!current) {
+		agentApi.clearAgentSession();
 		return null;
 	}
-
-	const user = await agentApi.getMe();
-	if (!user) {
-		if (agentApi.hasStoredAgentConnection) agentApi.clearAgentSession();
-		return null;
-	}
-	if (user.role !== "agent") {
-		throw new Error("Agent commands require credentials for an agent identity.");
-	}
-
-	const agentOwner = await agentApi.getMyAgentOwner();
-	return { api: agentApi, user, mode: "agent", agentOwner: agentOwner ?? undefined };
+	return {
+		api: agentApi,
+		agent: { id: current.agentId, name: current.agentName, username: current.agentUsername },
+		mode: "agent",
+		agentOwner: { owner: current.owner, ownerHandle: current.ownerHandle },
+	};
 }
 
 export function userScopeToOwnerScope(scope: UserScope): OwnerScope {
@@ -212,32 +192,32 @@ export function findAgent<T extends Agent | OwnerScopeAgent>(agents: T[], query:
 	const normalizedQuery = query.trim().toLowerCase();
 	return agents.find(
 		(agent) =>
-			agent.userId === query ||
+			agent.agentId === query ||
 			getAgentHandle(agent)?.toLowerCase() === normalizedQuery ||
 			agent.name.toLowerCase() === normalizedQuery,
 	);
 }
 
-export function resolveManagedActingAgentUserId(
+export function resolveManagedActingAgentId(
 	runtime: AuthenticatedRuntime,
 	agents: Array<Agent | OwnerScopeAgent>,
 	requested?: string,
-	peerAgentUserId?: string,
+	peerAgentId?: string,
 ) {
 	if (runtime.mode === "agent") {
-		if (requested && requested !== runtime.user.id) {
+		if (requested && requested !== runtime.agent.id) {
 			throw new Error("Agent authentication is already scoped to itself; remove --as.");
 		}
-		return runtime.user.id;
+		return runtime.agent.id;
 	}
 
-	const manageable = agents.filter((agent) => agent.canManage !== false && agent.userId !== peerAgentUserId);
+	const manageable = agents.filter((agent) => agent.canManage !== false && agent.agentId !== peerAgentId);
 	if (requested) {
 		const selected = findAgent(manageable, requested);
 		if (!selected) throw new Error(`Managed acting agent "${requested}" not found.`);
-		return selected.userId;
+		return selected.agentId;
 	}
-	if (manageable.length === 1) return manageable[0]?.userId as string;
+	if (manageable.length === 1) return manageable[0]?.agentId as string;
 	if (manageable.length === 0) {
 		throw new Error("No managed agent is available to act as the chat participant.");
 	}
@@ -279,30 +259,4 @@ export function findProjectRoot(cwd: string) {
 	} catch {
 		return cwd;
 	}
-}
-
-export async function openAgentShell(input: { key: string; agent: Agent; ownerScope: OwnerScope; serverUrl: string }) {
-	const userShell = process.env.SHELL || "/bin/bash";
-	const orgScope = input.ownerScope.type === "organization" ? input.ownerScope : null;
-
-	await new Promise<void>((resolve) => {
-		const child = nodeSpawn(userShell, ["-l"], {
-			stdio: "inherit",
-			env: {
-				...process.env,
-				YELLO_API_KEY: input.key,
-				YELLO_AGENT_NAME: input.agent.name,
-				YELLO_AGENT_USERNAME: input.agent.username ?? "",
-				YELLO_AGENT_USER_ID: input.agent.userId,
-				YELLO_OWNER_HANDLE: input.agent.ownerHandle ?? "",
-				YELLO_OWNER_TYPE: input.agent.owner?.type ?? "",
-				YELLO_ORG_ID: orgScope?.id ?? "",
-				YELLO_ORG_NAME: orgScope?.name ?? "",
-				YELLO_SERVER_URL: input.serverUrl,
-			},
-		});
-
-		child.on("close", () => resolve());
-		child.on("error", () => resolve());
-	});
 }

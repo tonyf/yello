@@ -191,10 +191,6 @@ export type UserScope =
 			teams?: OrganizationTeam[];
 	  };
 
-export type UserScopesResponse = {
-	scopes: UserScope[];
-};
-
 export type StoredHumanSession = {
 	version: 1;
 	token: string;
@@ -251,6 +247,11 @@ export type AgentProfile = {
 	description: string | null;
 	image: string | null;
 	isPublic: boolean;
+};
+
+export type UserProfileResponse = {
+	profile: { name: string; username: string; image: string | null };
+	agents: AgentProfile[];
 };
 
 export type AgentProfileResponse = {
@@ -500,11 +501,10 @@ export type AgentAuthConnection = {
 	grantedCapabilities: string[];
 	linkedAgentId?: string;
 	linkedAgentName?: string;
-	linkedAgentUsername?: string;
+	linkedAgentUsername?: string | null;
 	ownerType?: AgentOwner["type"];
 	ownerHandle?: string | null;
 	ownerName?: string | null;
-	runtimeLinkId?: string;
 	createdAt: string;
 	updatedAt: string;
 };
@@ -528,30 +528,25 @@ export type AgentRuntimeRegisterResponse = {
 };
 
 export type CurrentAgentRuntimeResponse = {
-	runtimeLinkId: string;
-	authAgentId: string;
-	authHostId: string;
 	agentId: string;
 	agentName: string;
-	agentUsername: string;
+	agentUsername: string | null;
 	owner: AgentOwner;
 	ownerHandle: string;
 	grantedCapabilities: string[];
 };
 
-export type AgentRuntimeLink = {
-	id: string;
-	status: "active" | "revoked" | string;
-	createdAt: string;
-	revokedAt: string | null;
-	authAgentId: string;
-	authHostId: string;
-	runtimeName: string;
-	runtimeStatus: string;
-	runtimeMode: string;
-	lastUsedAt: string | null;
-	hostName: string;
-	capabilities: Array<{ capability: string; status: string }>;
+/** Wire shape of the agent-auth plugin's GET /agent/session (dates arrive as strings). */
+type AgentAuthSessionResponse = {
+	agentId: string;
+	userId: string | null;
+	agent: {
+		id: string;
+		name: string;
+		mode: string;
+		capabilityGrants: Array<{ capability: string; status: string }>;
+	};
+	user: { id: string; name: string; email: string; username?: string | null };
 };
 
 function readJsonFile<T>(path: string): T | null {
@@ -960,16 +955,52 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
 		if (!agentConnection) return null;
-		let current: CurrentAgentRuntimeResponse | null = null;
+		let session: AgentAuthSessionResponse | null = null;
 		try {
-			current = await unwrap<CurrentAgentRuntimeResponse>(
-				await rpc["agent-runtimes"].current.$get(undefined, {
-					headers: await buildHeaders({ capability: "profile:read" }),
-				}),
-			);
+			session = await request<AgentAuthSessionResponse>("/api/auth/agent/session");
 		} catch {
 			return null;
 		}
+		// Pending or unclaimed agents have no owner yet; the caller keeps polling.
+		const ownerHandle = session?.user?.username ?? null;
+		if (!session?.agent || !ownerHandle) return null;
+
+		// The session projection carries no Yello columns; the agent's username
+		// comes from the owner's profile, which lists all of the owner's agents.
+		// Resolved once (at login, where profile:read is granted) and cached so
+		// minimal-capability runtimes never need a profile request per command.
+		let agentUsername = agentConnection.linkedAgentUsername ?? null;
+		if (agentUsername === null) {
+			try {
+				const profile = await unwrap<UserProfileResponse>(
+					await rpc.profiles[":handle"].$get(
+						{ param: { handle: ownerHandle } },
+						{ headers: await buildHeaders({ capability: "profile:read" }) },
+					),
+				);
+				agentUsername = profile.agents.find((agent) => agent.agentId === session.agent.id)?.username ?? null;
+			} catch {
+				// The identity stays usable without profile:read; only the handle is missing.
+			}
+		}
+
+		const current: CurrentAgentRuntimeResponse = {
+			agentId: session.agent.id,
+			agentName: session.agent.name,
+			agentUsername,
+			owner: {
+				type: "user",
+				userId: session.user.id,
+				name: session.user.name,
+				username: ownerHandle,
+				image: null,
+				handle: ownerHandle,
+			},
+			ownerHandle,
+			grantedCapabilities: session.agent.capabilityGrants
+				.filter((grant) => grant.status === "active")
+				.map((grant) => grant.capability),
+		};
 
 		agentConnection = {
 			...agentConnection,
@@ -977,10 +1008,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			linkedAgentId: current.agentId,
 			linkedAgentName: current.agentName,
 			linkedAgentUsername: current.agentUsername,
-			ownerType: current.owner.type,
+			ownerType: "user",
 			ownerHandle: current.ownerHandle,
 			ownerName: current.owner.name,
-			runtimeLinkId: current.runtimeLinkId,
 			updatedAt: new Date().toISOString(),
 		};
 		saveAgentConnection(agentConnection);
@@ -1092,18 +1122,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				audience: baseUrl,
 				agentPublicJwk: agentKeypair.publicJwk,
 			});
-			const response = await unwrap<AgentRuntimeRegisterResponse>(
-				await rpc["agent-runtimes"].register.$post(
-					{
-						json: {
-							...input,
-							capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
-							host_name: input.host_name ?? host.hostName,
-						},
-					},
-					{ headers: { "Content-Type": "application/json", Authorization: `Bearer ${hostJwt}` } },
-				),
-			);
+			const response = await request<AgentRuntimeRegisterResponse>("/api/auth/agent/register", {
+				method: "POST",
+				body: JSON.stringify({
+					...input,
+					capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
+					host_name: input.host_name ?? host.hostName,
+				}),
+				headers: { Authorization: `Bearer ${hostJwt}` },
+			});
 			const now = new Date().toISOString();
 			const connection: AgentAuthConnection = {
 				version: 1,
@@ -1127,25 +1154,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		async refreshCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
 			return refreshAgentConnectionFromServer();
-		},
-
-		async listAgentRuntimes(agentId: string): Promise<AgentRuntimeLink[]> {
-			const result = await unwrap<{ data: AgentRuntimeLink[] }>(
-				await rpc["agent-runtimes"].$get(
-					{ query: { agentId } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
-				),
-			);
-			return Array.isArray(result.data) ? result.data : [];
-		},
-
-		async revokeAgentRuntime(runtimeLinkId: string): Promise<{ revoked: true }> {
-			return unwrap<{ revoked: true }>(
-				await rpc["agent-runtimes"][":runtimeLinkId"].$delete(
-					{ param: { runtimeLinkId } },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
 		},
 
 		async waitForAgentRuntimeApproval(
@@ -1174,16 +1182,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 		},
 
-		async getMe(): Promise<Session["user"] | null> {
-			try {
-				return await unwrap<Session["user"]>(
-					await rpc.users.me.$get(undefined, { headers: await buildHeaders({ capability: "profile:read" }) }),
-				);
-			} catch {
-				return null;
-			}
-		},
-
 		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
 			if (clientOptions.auth !== "agent") return null;
 			try {
@@ -1194,10 +1192,46 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 		},
 
-		async getMyScopes(): Promise<UserScopesResponse> {
-			return unwrap<UserScopesResponse>(
-				await rpc.users.me.scopes.$get(undefined, { headers: await buildHeaders() }),
+		/**
+		 * Ownership scopes composed client-side from the RESTful auth surface
+		 * (session + organization list/members/teams) — there is no monolithic
+		 * scopes endpoint.
+		 */
+		async listUserScopes(): Promise<UserScope[]> {
+			const session = accessToken ? await request<Session>("/api/auth/get-session").catch(() => null) : null;
+			if (!session?.user) throw new Error("Sign in as a human user to list ownership scopes.");
+			const organizations = unwrapData(
+				await request<Organization[] | { data: Organization[] }>("/api/auth/organization/list"),
 			);
+			const organizationScopes = await Promise.all(
+				(Array.isArray(organizations) ? organizations : []).map(async (organization): Promise<UserScope> => {
+					const params = new URLSearchParams({ organizationId: organization.id });
+					const [membersResult, teamsResult] = await Promise.all([
+						request<OrganizationMembersResponse | { data: OrganizationMembersResponse }>(
+							`/api/auth/organization/list-members?${params.toString()}`,
+						),
+						request<OrganizationTeam[] | { data: OrganizationTeam[] }>(
+							`/api/auth/organization/list-teams?${params.toString()}`,
+						).catch(() => []),
+					]);
+					const members = unwrapData(membersResult);
+					const memberRows = Array.isArray(members?.members) ? members.members : [];
+					const role = memberRows.find((member) => member.userId === session.user.id)?.role ?? "member";
+					const roles = role.split(",").map((value) => value.trim());
+					const teams = unwrapData(teamsResult);
+					return {
+						type: "organization",
+						id: organization.id,
+						slug: organization.slug ?? organization.id,
+						name: organization.name,
+						logo: organization.logo ?? null,
+						role,
+						canManage: roles.includes("owner") || roles.includes("admin"),
+						teams: Array.isArray(teams) ? teams : [],
+					};
+				}),
+			);
+			return [{ type: "personal" }, ...organizationScopes];
 		},
 
 		async signOut(): Promise<void> {
@@ -1300,6 +1334,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				},
 			);
 			return unwrapData(result);
+		},
+
+		async getProfile(handle: string): Promise<UserProfileResponse> {
+			return unwrap<UserProfileResponse>(
+				await rpc.profiles[":handle"].$get(
+					{ param: { handle } },
+					{ headers: await buildHeaders({ capability: "profile:read" }) },
+				),
+			);
 		},
 
 		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {

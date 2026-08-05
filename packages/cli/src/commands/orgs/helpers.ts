@@ -1,4 +1,4 @@
-import type { OrganizationInvitationRole, OrganizationTeam, UserScope, UserScopesResponse } from "@yellobook/core";
+import type { OrganizationInvitationRole, OrganizationTeam, UserScope } from "@yellobook/core";
 
 export type OrganizationScope = Extract<UserScope, { type: "organization" }>;
 
@@ -6,12 +6,11 @@ export function isOrganizationScope(scope: UserScope): scope is OrganizationScop
 	return scope.type === "organization";
 }
 
-export function getOrganizationScopes(scopes: UserScopesResponse | UserScope[]): OrganizationScope[] {
-	const rows = Array.isArray(scopes) ? scopes : scopes.scopes;
-	return rows.filter(isOrganizationScope);
+export function getOrganizationScopes(scopes: UserScope[]): OrganizationScope[] {
+	return scopes.filter(isOrganizationScope);
 }
 
-export function resolveOrganizationScope(scopes: UserScopesResponse | UserScope[], slug: string): OrganizationScope {
+export function resolveOrganizationScope(scopes: UserScope[], slug: string): OrganizationScope {
 	const normalizedSlug = slug.trim().toLowerCase();
 	const scope = getOrganizationScopes(scopes).find((candidate) => candidate.slug.toLowerCase() === normalizedSlug);
 	if (!scope) throw new Error(`Organization "${slug}" is not in your scopes.`);

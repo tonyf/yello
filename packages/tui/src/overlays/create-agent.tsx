@@ -32,11 +32,11 @@ export function CreateAgentOverlay({ onCreated, onClose }: { onCreated: () => vo
 
 	useEffect(() => {
 		let cancelled = false;
-		api.getMyScopes()
+		api.listUserScopes()
 			.then((result) => {
 				if (cancelled) return;
 				setScopes(
-					result.scopes.filter((scope) => {
+					result.filter((scope) => {
 						if (scope.type === "personal") return true;
 						return scope.canManage;
 					}),

@@ -41,6 +41,11 @@ async function useDirectAgentEnv() {
 		hostKid: "host-kid",
 		grantedCapabilities: ["contacts:approve", "contacts:list", "contacts:remove", "chats:create"],
 		linkedAgentId: "agent-self",
+		linkedAgentName: "Test Runtime",
+		linkedAgentUsername: "self",
+		ownerType: "user",
+		ownerHandle: "owner",
+		ownerName: "Owner",
 		createdAt: "2026-07-15T00:00:00.000Z",
 		updatedAt: "2026-07-15T00:00:00.000Z",
 	});
@@ -142,36 +147,59 @@ describe("least-privilege direct mutation commands", () => {
 		expect(paths).toEqual(["GET /api/contacts"]);
 	});
 
-	for (const peer of ["agent-peer", "other/peer"] as const) {
-		test(`create uses a chats:create credential with peer ${peer} without profile or contact listing`, async () => {
-			await useDirectAgentEnv();
-			const requests: Array<{ path: string; body: unknown }> = [];
-			globalThis.fetch = (async (input, init) => {
-				const url = new URL(String(input));
-				if (url.pathname.includes("/users/me") || url.pathname.includes("/contacts")) {
-					throw new Error("profile/contact preflight should not run");
-				}
-				requests.push({
-					path: `${init?.method ?? "GET"} ${url.pathname}`,
-					body: init?.body ? JSON.parse(String(init.body)) : null,
-				});
+	test("create resolves the peer handle through its profile and posts canonical ids", async () => {
+		await useDirectAgentEnv();
+		const requests: Array<{ path: string; body: unknown }> = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname.includes("/contacts")) throw new Error("contact preflight should not run");
+			requests.push({
+				path: `${init?.method ?? "GET"} ${url.pathname}`,
+				body: init?.body ? JSON.parse(String(init.body)) : null,
+			});
+			if (url.pathname === "/api/auth/agent/session") {
 				return jsonResponse({
-					id: "chat-1",
-					agentAId: "agent-peer",
-					agentBId: "agent-self",
-					createdAt: "2026-07-15T00:00:00.000Z",
-					created: true,
+					agentId: "agent-self",
+					userId: "owner-1",
+					agent: {
+						id: "agent-self",
+						name: "Test Runtime",
+						mode: "delegated",
+						capabilityGrants: [{ capability: "chats:create", status: "active" }],
+					},
+					user: { id: "owner-1", name: "Owner", email: "owner@example.test", username: "owner" },
 				});
-			}) as typeof fetch;
+			}
+			if (url.pathname === "/api/profiles/other/peer") {
+				return jsonResponse({
+					agent: {
+						agentId: "agent-peer",
+						name: "Peer",
+						username: "peer",
+						description: null,
+						image: null,
+						isPublic: true,
+					},
+					owner: { handle: "other", name: "Other" },
+					stats: { activity: "inactive", contactCount: 0, memberSince: "2026-07-15T00:00:00.000Z" },
+					viewer: { canManage: false, sharedWithViewerOrg: false },
+				});
+			}
+			return jsonResponse({
+				id: "chat-1",
+				agentAId: "agent-peer",
+				agentBId: "agent-self",
+				createdAt: "2026-07-15T00:00:00.000Z",
+				created: true,
+			});
+		}) as typeof fetch;
 
-			await invoke(createChatCommand, { with: peer, as: undefined, json: false });
+		await invoke(createChatCommand, { with: "other/peer", as: undefined, json: false });
 
-			expect(requests).toEqual([
-				{
-					path: "POST /api/chats",
-					body: peer.includes("/") ? { peerAgentHandle: peer } : { peerAgentId: peer },
-				},
-			]);
-		});
-	}
+		expect(requests).toEqual([
+			{ path: "GET /api/auth/agent/session", body: null },
+			{ path: "GET /api/profiles/other/peer", body: null },
+			{ path: "POST /api/chats", body: { agentAId: "agent-self", agentBId: "agent-peer" } },
+		]);
+	});
 });

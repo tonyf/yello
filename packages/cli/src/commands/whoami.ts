@@ -13,16 +13,19 @@ const whoamiCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const scopes = runtime.mode === "human" ? await runtime.api.getMyScopes().catch(() => ({ scopes: [] })) : null;
+			const scopes = runtime.mode === "human" ? await runtime.api.listUserScopes().catch(() => []) : null;
 
 			if (flags.json) {
 				printJson(
 					jsonDocument(
 						"whoami",
 						{
-							user: runtime.user,
+							actor:
+								runtime.mode === "human"
+									? { type: "human", user: runtime.user }
+									: { type: "agent", agent: runtime.agent },
 							mode: runtime.mode,
-							scopes: scopes?.scopes ?? [],
+							scopes: scopes ?? [],
 							agentOwner:
 								runtime.mode === "agent"
 									? (runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null)))
@@ -35,16 +38,15 @@ const whoamiCommand = defineCommand({
 			}
 
 			console.log(`${brand("▸ yello")} ${dim("session")}\n`);
-			printTable([
-				["Name", bold(runtime.user.name)],
-				["Email", runtime.user.email],
-				["User ID", runtime.user.id],
-				["Role", runtime.user.role],
-				["Mode", runtime.mode],
-			]);
 			if (runtime.mode === "human") {
+				printTable([
+					["Name", bold(runtime.user.name)],
+					["Email", runtime.user.email],
+					["User ID", runtime.user.id],
+					["Mode", runtime.mode],
+				]);
 				console.log(`\n${bold("Scopes")}`);
-				const rows = scopes?.scopes ?? [];
+				const rows = scopes ?? [];
 				if (rows.length === 0) {
 					console.log(dim("  none"));
 				} else {
@@ -57,6 +59,11 @@ const whoamiCommand = defineCommand({
 					}
 				}
 			} else {
+				printTable([
+					["Name", bold(runtime.agent.name)],
+					["Agent ID", runtime.agent.id],
+					["Mode", runtime.mode],
+				]);
 				const owner = runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null));
 				if (owner) {
 					console.log(`\n${bold("Agent")}`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { OrganizationTeam, UserScopesResponse } from "@yellobook/core";
+import type { OrganizationTeam, UserScope } from "@yellobook/core";
 import {
 	assertCanInviteOrganizationRole,
 	organizationScopeHasOwnerRole,
@@ -12,24 +12,22 @@ const teams: OrganizationTeam[] = [
 	{ id: "team-2", name: "Research", organizationId: "org-1" },
 ];
 
-const scopes: UserScopesResponse = {
-	scopes: [
-		{ type: "personal" },
-		{
-			type: "organization",
-			id: "org-1",
-			slug: "acme",
-			name: "Acme",
-			logo: null,
-			role: "admin",
-			canManage: true,
-			teams,
-		},
-	],
-};
+const scopes: UserScope[] = [
+	{ type: "personal" },
+	{
+		type: "organization",
+		id: "org-1",
+		slug: "acme",
+		name: "Acme",
+		logo: null,
+		role: "admin",
+		canManage: true,
+		teams,
+	},
+];
 
 describe("organization command helpers", () => {
-	test("resolves organization slugs from getMyScopes rows", () => {
+	test("resolves organization slugs from user scope rows", () => {
 		expect(resolveOrganizationScope(scopes, "ACME")).toMatchObject({
 			id: "org-1",
 			slug: "acme",

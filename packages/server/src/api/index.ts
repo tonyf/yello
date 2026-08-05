@@ -3,7 +3,6 @@ import { setupAuth } from "@server/features/auth/auth";
 import { apiApp } from "@server/infra/hono";
 import { openApiDocumentation } from "@server/openapi";
 import { openAPIRouteHandler } from "hono-openapi";
-import agentRuntimes from "./agent-runtimes";
 import agents from "./agents";
 import auth from "./auth";
 import billing from "./billing";
@@ -51,7 +50,6 @@ const routes = app
 	.route("/presence", presenceAuthenticatedRoutes)
 	.route("/chats", permissions)
 	.route("/permission-requests", permissionRequests)
-	.route("/agent-runtimes", agentRuntimes)
 	.route("/webhook-endpoints", webhookEndpoints)
 	.route("/billing", billing)
 	.route("/enroll", enroll);

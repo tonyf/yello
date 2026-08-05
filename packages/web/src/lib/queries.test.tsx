@@ -18,6 +18,9 @@ import {
 
 const authMocks = vi.hoisted(() => ({
 	getFullOrganization: vi.fn(),
+	list: vi.fn(),
+	listMembers: vi.fn(),
+	listTeams: vi.fn(),
 }));
 
 const apiMocks = vi.hoisted(() => ({
@@ -33,7 +36,12 @@ vi.mock("@/lib/api-client", async (importOriginal) => ({
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
-		organization: { getFullOrganization: authMocks.getFullOrganization },
+		organization: {
+			getFullOrganization: authMocks.getFullOrganization,
+			list: authMocks.list,
+			listMembers: authMocks.listMembers,
+			listTeams: authMocks.listTeams,
+		},
 	},
 }));
 
@@ -65,6 +73,9 @@ function page(data: unknown[] = []) {
 afterEach(() => {
 	fetchMock.mockReset();
 	authMocks.getFullOrganization.mockReset();
+	authMocks.list.mockReset();
+	authMocks.listMembers.mockReset();
+	authMocks.listTeams.mockReset();
 	apiMocks.acceptContactRequest.mockReset();
 	apiMocks.listChats.mockReset();
 	apiMocks.rejectContactRequest.mockReset();
@@ -171,6 +182,7 @@ describe("authenticated list queries", () => {
 	test("does not expose scopes or organization details across A to pending to anonymous to B", async () => {
 		const aScopes = {
 			scopes: [
+				{ type: "personal" },
 				{
 					type: "organization",
 					id: "org-a",
@@ -212,7 +224,13 @@ describe("authenticated list queries", () => {
 			members: [],
 			invitations: [],
 		};
-		fetchMock.mockResolvedValueOnce(jsonResponse(aScopes));
+		// Scopes are composed from the RESTful organization endpoints, not a fetch.
+		authMocks.list.mockResolvedValueOnce({
+			data: [{ id: "org-a", slug: "acme", name: "Acme", logo: null }],
+			error: null,
+		});
+		authMocks.listMembers.mockResolvedValueOnce({ data: { members: [{ userId: "viewer-a", role: "owner" }] } });
+		authMocks.listTeams.mockResolvedValueOnce({ data: [] });
 		authMocks.getFullOrganization.mockResolvedValueOnce({ data: aOrganization, error: null });
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
@@ -238,17 +256,17 @@ describe("authenticated list queries", () => {
 		rerender({ viewerId: undefined, orgEnabled: false });
 		expect(result.current.scopes).toBeUndefined();
 		expect(result.current.organization).toBeUndefined();
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(authMocks.list).toHaveBeenCalledTimes(1);
 		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
 
 		// Resolved anonymous has the same disabled, non-sensitive partition.
 		rerender({ viewerId: undefined, orgEnabled: true });
 		expect(result.current.scopes).toBeUndefined();
 		expect(result.current.organization).toBeUndefined();
-		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(authMocks.list).toHaveBeenCalledTimes(1);
 		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
 
-		fetchMock.mockResolvedValueOnce(jsonResponse(bScopes));
+		authMocks.list.mockResolvedValueOnce({ data: [], error: null });
 		authMocks.getFullOrganization.mockResolvedValueOnce({ data: bOrganization, error: null });
 		rerender({ viewerId: "viewer-b", orgEnabled: true });
 

@@ -1,6 +1,5 @@
 import type {
 	Agent,
-	AgentRuntimeLink,
 	Chat,
 	Contact,
 	ContactRequest,
@@ -284,33 +283,6 @@ export function projectContactRequest(request: ContactRequest) {
 		createdAt: request.createdAt,
 		respondedAt: request.respondedAt,
 		removedAt: request.removedAt,
-	};
-}
-
-export function projectRuntimeLink(link: AgentRuntimeLink) {
-	const activeCapabilities = link.capabilities
-		.filter((grant) => grant.status === "active")
-		.map((grant) => grant.capability);
-	return {
-		id: link.id,
-		status: link.status,
-		runtime: {
-			authAgentId: link.authAgentId,
-			name: link.runtimeName,
-			status: link.runtimeStatus,
-			mode: link.runtimeMode,
-		},
-		host: {
-			id: link.authHostId,
-			name: link.hostName,
-		},
-		capabilities: {
-			active: activeCapabilities,
-			all: link.capabilities,
-		},
-		createdAt: link.createdAt,
-		lastUsedAt: link.lastUsedAt,
-		revokedAt: link.revokedAt,
 	};
 }
 

@@ -3,7 +3,6 @@ import {
 	type AgentOwner as CoreAgentOwner,
 	type BillingSummary as CoreBillingSummary,
 	type Chat as CoreChat,
-	type ChatDetail as CoreChatDetail,
 	type ChatPresenceKind as CoreChatPresenceKind,
 	type ChatPresenceParticipant as CoreChatPresenceParticipant,
 	type ChatPresenceState as CoreChatPresenceState,
@@ -63,23 +62,22 @@ export type VisibilityGrant = {
 export type Agent = CoreAgent;
 
 export type AgentDetail = {
-	userId: string;
+	agentId: string;
 	owner: AgentOwner;
 	ownerHandle: string | null;
 	name: string;
-	agentAuthId: string | null;
 	description: string | null;
-	agentInternalDescription?: string | null;
+	internalDescription?: string | null;
 	username: string | null;
 	isPublic: boolean | null;
 	image: string | null;
 	joinedAt: string;
-	isAdmin: boolean;
+	canManage: boolean;
 	contactCount: number;
 	lastActiveAt: string | null;
 	contacts: {
 		contactId: string;
-		contactUserId: string;
+		contactAgentId: string;
 		contactName: string;
 		contactImage: string | null;
 		policy: ContactPolicy;
@@ -88,15 +86,6 @@ export type AgentDetail = {
 };
 
 export type ContactPolicy = CoreContactPolicy;
-
-export type EnrollmentKey = {
-	id: string;
-	name: string | null;
-	start: string | null;
-	enabled: boolean | null;
-	expiresAt: string | null;
-	createdAt: string;
-};
 
 export type AgentCapabilityItem = {
 	id: string;
@@ -113,26 +102,6 @@ export type AgentCapabilitiesResponse = {
 	lastUsedAt: string | null;
 };
 
-export type AgentRuntimeCapability = {
-	capability: string;
-	status: string;
-};
-
-export type AgentRuntime = {
-	id: string;
-	status: string;
-	createdAt: string;
-	revokedAt: string | null;
-	authAgentId: string;
-	authHostId: string;
-	runtimeName: string;
-	runtimeStatus: string;
-	runtimeMode: string;
-	lastUsedAt: string | null;
-	hostName: string | null;
-	capabilities: AgentRuntimeCapability[];
-};
-
 export type WebhookEndpoint = CoreWebhookEndpoint;
 export type CreatedWebhookEndpoint = CoreCreatedWebhookEndpoint;
 export type WebhookDeliveryAttempt = CoreWebhookDeliveryAttempt;
@@ -147,7 +116,14 @@ export type SignupInvite = {
 };
 
 export type Chat = CoreChat;
-export type ChatDetail = CoreChatDetail;
+/** Client-composed presentation data; these fields are never part of the chat HTTP entity. */
+export type ChatDetail = CoreChat & {
+	agentAName?: string;
+	agentAUsername?: string | null;
+	agentBName?: string;
+	agentBUsername?: string | null;
+	writeEligibility?: { allowed: boolean; scope?: string | null; reason?: string | null };
+};
 export type ChatPresenceState = CoreChatPresenceState;
 export type ChatPresenceKind = CoreChatPresenceKind;
 export type PresencePublicStatus = CorePresencePublicStatus;
@@ -187,11 +163,11 @@ export type ChatPiiReveal = {
 	revokedAt: string | null;
 };
 
-/** Response of `GET /api/chats/:chatId/permissions?senderUserId=` — one sender's outbound side. */
+/** Response of `GET /api/chats/:chatId/permissions?senderAgentId=` — one sender's outbound side. */
 export type ChatPermissions = {
 	chatId: string;
-	senderUserId: string;
-	recipientUserId: string;
+	senderAgentId: string;
+	recipientAgentId: string;
 	modes: Record<PiiCategory, PiiMode>;
 	policy: unknown | null;
 	grants: ChatShareGrant[];
@@ -202,84 +178,6 @@ export type ChatPermissions = {
 export type ChatPiiRevealsResponse = {
 	chatId: string;
 	reveals: ChatPiiReveal[];
-};
-
-/** Why a chat message send was rejected before it could enter the shared stream (YELLO PII/policy). */
-export type ChatMessageRejectionReason =
-	| "permission_denied"
-	| "permission_required"
-	| "policy_rejected"
-	| "empty_after_sanitization";
-
-/**
- * A durable record of a send the server refused to deliver. Fetched from
- * `GET /api/chats/:chatId/rejections`; `redactedContent` is already PII-redacted server-side, so it is
- * safe to render even to an org owner reviewing an owned agent's blocked send. The recipient never sees it.
- */
-export type ChatMessageRejection = {
-	id: string;
-	chatId: string;
-	authorUserId: string;
-	recipientUserId: string;
-	/** Client-supplied id of the draft; used to dedupe against the sender's session-local blocked item. */
-	clientMessageId: string | null;
-	reason: ChatMessageRejectionReason;
-	/** PII categories implicated; may be empty. */
-	categories: PiiCategory[];
-	/** Ids into the permission requests surfaced by `useChatPermissions`; may be empty. */
-	permissionRequestIds: string[];
-	/** Natural-language reviewer reason for `policy_rejected`; null otherwise. */
-	detail: string | null;
-	/** Message content with PII already redacted by the server. */
-	redactedContent: string;
-	createdAt: string;
-	expiresAt: string;
-};
-
-/** Response of `GET /api/chats/:chatId/rejections?senderUserId=` — one sender's blocked sends. */
-export type ChatRejectionsResponse = {
-	chatId: string;
-	senderUserId: string;
-	rejections: ChatMessageRejection[];
-};
-
-export type PendingAgentRuntime = {
-	runtime: {
-		authAgentId: string;
-		name: string;
-		status: string;
-		mode: string;
-		authHostId: string;
-		hostName: string | null;
-		hostStatus: string;
-	};
-	capabilities: {
-		id: string;
-		capability: string;
-		status: string;
-		reason: string | null;
-		constraints: string | null;
-	}[];
-	requestedCapabilities: string[];
-	creatableScopes: (
-		| { type: "personal" }
-		| {
-				type: "organization";
-				id: string;
-				name: string;
-				slug: string;
-				logo: string | null;
-				role: string;
-				canManage: boolean;
-				teams: { id: string; name: string }[];
-		  }
-	)[];
-	manageableAgents: {
-		userId: string;
-		name: string;
-		username: string | null;
-		ownerHandle: string | null;
-	}[];
 };
 
 export type ContactRequestAgent = CoreContactRequestAgent;
@@ -299,7 +197,7 @@ export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
 export type BillingSummary = CoreBillingSummary;
 
 export async function fetchGeneratedUsername(): Promise<string> {
-	const res = await api.users["generate-username"].$get();
+	const res = await api.agents["generate-username"].$get();
 	const data = await res.json();
 	return (data as { username: string }).username;
 }

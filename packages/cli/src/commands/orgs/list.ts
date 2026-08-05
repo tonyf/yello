@@ -14,7 +14,7 @@ const listCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
+			const scopes = await runtime.api.listUserScopes();
 			const organizations = getOrganizationScopes(scopes);
 
 			if (flags.json) {

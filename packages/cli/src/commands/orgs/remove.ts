@@ -24,7 +24,7 @@ const removeCommand = defineCommand({
 			if (!memberIdOrEmail) throw new Error("Specify a member ID or email address to remove.");
 
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
+			const scopes = await runtime.api.listUserScopes();
 			const organization = resolveOrganizationScope(scopes, slug);
 			const result = await runtime.api.removeOrganizationMember(organization.id, memberIdOrEmail);
 

@@ -6,7 +6,6 @@ import {
 	GlobeIcon,
 	LoaderIcon,
 	LockIcon,
-	ServerIcon,
 	ShieldAlertIcon,
 	ShieldCheckIcon,
 	Trash2Icon,
@@ -15,13 +14,7 @@ import {
 import { toast } from "sonner";
 import { AgentEditForm, AgentIdentityForm } from "@/components/agents/agent-edit-form";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import { ApiKeysCard } from "@/components/agents/api-keys-card";
-import type {
-	AgentCapabilitiesResponse,
-	AgentCapabilityItem,
-	AgentDetail,
-	AgentRuntime,
-} from "@/components/agents/types";
+import type { AgentCapabilitiesResponse, AgentCapabilityItem, AgentDetail } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
 import {
@@ -43,13 +36,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
 import { usePresenceSnapshots } from "@/lib/presence";
-import {
-	useAgentCapabilities,
-	useAgentDetail,
-	useAgentRuntimes,
-	useRemoveAgent,
-	useRevokeAgentRuntime,
-} from "@/lib/queries";
+import { useAgentCapabilities, useAgentDetail, useRemoveAgent } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/agents/$agentId")({
 	component: AgentDetailPage,
@@ -126,10 +113,9 @@ function AgentDetailPage() {
 // ---------------------------------------------------------------------------
 
 function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: string }) {
-	const { data: caps } = useAgentCapabilities(agent.isAdmin ? agent.userId : undefined, viewerId);
-	const { data: runtimes } = useAgentRuntimes(agent.isAdmin ? agent.userId : undefined, viewerId);
-	const { data: presence } = usePresenceSnapshots([agent.userId], null, agent.isAdmin);
-	const livePresence = presence?.snapshots.find((snapshot) => snapshot.userId === agent.userId);
+	const { data: caps } = useAgentCapabilities(agent.canManage ? agent.agentId : undefined, viewerId);
+	const { data: presence } = usePresenceSnapshots([agent.agentId], null, agent.canManage);
+	const livePresence = presence?.snapshots.find((snapshot) => snapshot.agentId === agent.agentId);
 
 	const statusLevel =
 		livePresence === undefined
@@ -213,7 +199,7 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 			<Tabs defaultValue="profile" className="flex-1 px-4 pt-4 lg:px-6">
 				<TabsList variant="line">
 					<TabsTrigger value="profile">Profile</TabsTrigger>
-					{agent.isAdmin && <TabsTrigger value="settings">Settings</TabsTrigger>}
+					{agent.canManage && <TabsTrigger value="settings">Settings</TabsTrigger>}
 				</TabsList>
 
 				<TabsContent value="profile" className="mt-4 space-y-6 pb-8">
@@ -229,17 +215,15 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 						</CardContent>
 					</Card>
 					<OperatorCard agent={agent} />
-					{agent.isAdmin && <AgentIdentityForm agent={agent} />}
+					{agent.canManage && <AgentIdentityForm agent={agent} />}
 				</TabsContent>
 
-				{agent.isAdmin && (
+				{agent.canManage && (
 					<TabsContent value="settings" className="mt-4 space-y-6 pb-8">
 						<AgentEditForm agent={agent} />
 						<CapabilitiesSection caps={caps} />
-						<RuntimesSection agentUserId={agent.userId} runtimes={runtimes} />
 						<div className="mx-auto max-w-2xl space-y-6">
-							<ApiKeysCard agentUserId={agent.userId} />
-							<WebhookEndpointsCard agentUserId={agent.userId} />
+							<WebhookEndpointsCard agentId={agent.agentId} />
 							<ContactsCard contacts={agent.contacts} />
 							<DangerZone agent={agent} />
 						</div>
@@ -366,107 +350,6 @@ function CapabilitiesSection({ caps }: { caps: AgentCapabilitiesResponse | undef
 // Runtimes
 // ---------------------------------------------------------------------------
 
-function RuntimeStatusBadge({ runtime }: { runtime: AgentRuntime }) {
-	const isActive = runtime.status === "active" && runtime.runtimeStatus === "active";
-	return <Badge variant={isActive ? "default" : "secondary"}>{isActive ? "Active" : runtime.runtimeStatus}</Badge>;
-}
-
-function RuntimesSection({ agentUserId, runtimes }: { agentUserId: string; runtimes: AgentRuntime[] | undefined }) {
-	const revokeRuntime = useRevokeAgentRuntime(agentUserId);
-
-	if (!runtimes) return null;
-
-	return (
-		<Card>
-			<CardHeader className="pb-3">
-				<CardTitle className="flex items-center gap-2 text-base">
-					<ServerIcon className="size-4" />
-					Connected Runtimes
-				</CardTitle>
-				<CardDescription>
-					{runtimes.length} runtime{runtimes.length !== 1 ? "s" : ""} connected to this agent.
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				{runtimes.length === 0 ? (
-					<p className="text-sm text-muted-foreground">No runtimes connected yet.</p>
-				) : (
-					<div className="flex flex-col gap-3">
-						{runtimes.map((runtime) => (
-							<div
-								key={runtime.id}
-								className="flex flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-start"
-							>
-								<div className="min-w-0 flex-1">
-									<div className="flex flex-wrap items-center gap-2">
-										<p className="truncate text-sm font-medium">{runtime.runtimeName}</p>
-										<RuntimeStatusBadge runtime={runtime} />
-									</div>
-									<p className="mt-1 text-xs text-muted-foreground">
-										{runtime.hostName ?? "Unnamed host"} · Last used{" "}
-										{runtime.lastUsedAt
-											? new Date(runtime.lastUsedAt).toLocaleDateString(undefined, DATE_FORMAT)
-											: "never"}
-									</p>
-									<div className="mt-2 flex flex-wrap gap-1.5">
-										{runtime.capabilities
-											.filter((capability) => capability.status === "active")
-											.slice(0, 8)
-											.map((capability) => (
-												<Badge key={capability.capability} variant="outline">
-													{capability.capability}
-												</Badge>
-											))}
-									</div>
-								</div>
-								{runtime.status === "active" && (
-									<AlertDialog>
-										<AlertDialogTrigger asChild>
-											<Button variant="outline" size="sm">
-												<Trash2Icon className="size-4" />
-												Disconnect
-											</Button>
-										</AlertDialogTrigger>
-										<AlertDialogContent>
-											<AlertDialogHeader>
-												<AlertDialogTitle>Disconnect runtime?</AlertDialogTitle>
-												<AlertDialogDescription>
-													This revokes the Better Auth runtime and removes its active Yello agent binding.
-												</AlertDialogDescription>
-											</AlertDialogHeader>
-											<AlertDialogFooter>
-												<AlertDialogCancel>Cancel</AlertDialogCancel>
-												<AlertDialogAction
-													onClick={async () => {
-														try {
-															await revokeRuntime.mutateAsync(runtime.id);
-															toast.success("Runtime disconnected");
-														} catch (err) {
-															toast.error(
-																err instanceof Error ? err.message : "Failed to disconnect runtime",
-															);
-														}
-													}}
-												>
-													Disconnect
-												</AlertDialogAction>
-											</AlertDialogFooter>
-										</AlertDialogContent>
-									</AlertDialog>
-								)}
-							</div>
-						))}
-					</div>
-				)}
-			</CardContent>
-		</Card>
-	);
-}
-
-// ---------------------------------------------------------------------------
-// Contacts card
-// ---------------------------------------------------------------------------
-
 function redactionCategories(policy: AgentDetail["contacts"][number]["policy"]) {
 	const modes = policy.rules.communication?.pii?.modes;
 	if (!modes) return [];
@@ -557,7 +440,7 @@ function DangerZone({ agent }: { agent: AgentDetail }) {
 								disabled={removeAgent.isPending}
 								onClick={async () => {
 									try {
-										await removeAgent.mutateAsync(agent.userId);
+										await removeAgent.mutateAsync(agent.agentId);
 										toast.success(`${agent.name} removed`);
 										await navigate({ to: "/dashboard/agents" });
 									} catch (error) {

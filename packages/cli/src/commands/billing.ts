@@ -45,8 +45,8 @@ const billingCommand = defineCommand({
 		withJsonErrors(flags.json, async () => {
 			// Billing belongs to the human account owner; agents have no billing of their own.
 			const runtime = await requireHumanRuntime();
-			const scopes = await runtime.api.getMyScopes();
-			const orgScopes = scopes.scopes.filter((scope) => scope.type === "organization");
+			const scopes = await runtime.api.listUserScopes();
+			const orgScopes = scopes.filter((scope) => scope.type === "organization");
 			const personal = await runtime.api.getBillingSummary("personal");
 			const orgSummaries: Array<{ scope: (typeof orgScopes)[number]; summary: BillingSummary }> = [];
 			for (const scope of orgScopes) {

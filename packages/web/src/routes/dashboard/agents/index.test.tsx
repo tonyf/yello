@@ -1,7 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import type { Agent, Scope } from "@/components/agents/types";
-import { AgentsGroupedSections } from "@/routes/dashboard/agents/index";
+import { AgentsTable } from "@/components/agents/agents-table";
+import type { Agent } from "@/components/agents/types";
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => () => ({}),
@@ -10,15 +10,14 @@ vi.mock("@tanstack/react-router", () => ({
 
 const agents: Agent[] = [
 	{
-		userId: "agent-personal",
+		agentId: "agent-personal",
 		name: "Scout",
 		createdAt: "2026-06-01T00:00:00.000Z",
-		agentAuthId: null,
 		description: "Personal scout",
 		username: "scout",
 		image: null,
 		isPublic: true,
-		teamId: null,
+		canManage: true,
 		owner: {
 			type: "user",
 			userId: "user-1",
@@ -31,67 +30,38 @@ const agents: Agent[] = [
 		handle: "tony/scout",
 	},
 	{
-		userId: "agent-org",
+		agentId: "agent-two",
 		name: "Ops Bot",
 		createdAt: "2026-06-02T00:00:00.000Z",
-		agentAuthId: null,
-		description: "Org ops",
+		description: "Ops helper",
 		username: "ops",
 		image: null,
 		isPublic: false,
-		teamId: "team-1",
-		owner: {
-			type: "organization",
-			organizationId: "org-1",
-			name: "Acme",
-			slug: "acme",
-			logo: null,
-			handle: "acme",
-		},
-		ownerHandle: "acme",
-		handle: "acme/ops",
-	},
-];
-
-const scopes: Scope[] = [
-	{ type: "personal" },
-	{
-		type: "organization",
-		id: "org-1",
-		slug: "acme",
-		name: "Acme",
-		logo: null,
-		role: "admin",
 		canManage: true,
-		teams: [{ id: "team-1", name: "Platform" }],
+		owner: {
+			type: "user",
+			userId: "user-1",
+			name: "Tony",
+			username: "tony",
+			image: null,
+			handle: "tony",
+		},
+		ownerHandle: "tony",
+		handle: "tony/ops",
 	},
 ];
 
-describe("AgentsGroupedSections", () => {
-	test("renders personal agents first, followed by organization sections", () => {
-		render(
-			<AgentsGroupedSections
-				agents={agents}
-				scopes={scopes}
-				onEdit={vi.fn()}
-				onRemove={vi.fn()}
-				onCreate={vi.fn()}
-			/>,
-		);
+describe("agents table", () => {
+	test("renders every owned agent with handles and visibility badges", () => {
+		render(<AgentsTable agents={agents} isAdmin onEdit={() => {}} onRemove={() => {}} ownerHandle="tony" />);
+		expect(screen.getByText("Scout")).toBeInTheDocument();
+		expect(screen.getByText("Ops Bot")).toBeInTheDocument();
+		expect(screen.getByText("Public")).toBeInTheDocument();
+		expect(screen.getByText("Private")).toBeInTheDocument();
+	});
 
-		const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-		expect(headings).toEqual(["Your agents", "Acme"]);
-
-		const personalSection = screen.getByRole("heading", { name: "Your agents" }).closest("section");
-		const orgSection = screen.getByRole("heading", { name: "Acme" }).closest("section");
-		expect(personalSection).not.toBeNull();
-		expect(orgSection).not.toBeNull();
-
-		expect(within(personalSection as HTMLElement).getByText("Scout")).toBeInTheDocument();
-		expect(within(personalSection as HTMLElement).getByText("tony/")).toBeInTheDocument();
-		expect(within(orgSection as HTMLElement).getByText("Ops Bot")).toBeInTheDocument();
-		expect(within(orgSection as HTMLElement).getByText("acme/")).toBeInTheDocument();
-		expect(within(orgSection as HTMLElement).getByText("Platform")).toBeInTheDocument();
-		expect(within(orgSection as HTMLElement).getByRole("link", { name: /settings/i })).toBeInTheDocument();
+	test("hides management actions for non-admin viewers", () => {
+		render(<AgentsTable agents={agents} isAdmin={false} onEdit={() => {}} onRemove={() => {}} ownerHandle="tony" />);
+		expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
 	});
 });

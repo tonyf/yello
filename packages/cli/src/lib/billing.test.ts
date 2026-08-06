@@ -7,11 +7,11 @@ describe("withPlanLimitHint", () => {
 		expect(await withPlanLimitHint(async () => 42)).toBe(42);
 	});
 
-	test("augments 402 plan-limit errors with a `yello billing` hint", async () => {
+	test("augments 402 plan-limit errors with a billing-page hint", async () => {
 		const run = async () => {
 			throw new ApiError("Agent limit reached for your plan.", 402);
 		};
-		await expect(withPlanLimitHint(run)).rejects.toThrow(/Agent limit reached.*yello billing/s);
+		await expect(withPlanLimitHint(run)).rejects.toThrow(/Agent limit reached.*billing page/s);
 	});
 
 	test("rethrows non-402 errors unchanged", async () => {

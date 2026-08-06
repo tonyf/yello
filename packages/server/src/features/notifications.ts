@@ -1,7 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { type AgentOwner, resolveAgentOwner } from "@server/features/agents/agent-ownership";
-import { isOrgAdmin } from "@server/features/auth/authorization";
 import { contactRequestDashboardPath } from "@server/features/notification-links";
 import { sendContactRequestEmail, sendPiiShareEmail } from "@server/infra/email";
 import { logger, serializeError } from "@server/infra/logger";
@@ -13,25 +12,8 @@ import { eq } from "drizzle-orm";
  * failures are logged and never break the originating request.
  */
 
-async function listOrgAdminEmails(organizationId: string) {
-	const rows = await db
-		.select({ email: schema.user.email, role: schema.member.role })
-		.from(schema.member)
-		.innerJoin(schema.user, eq(schema.user.id, schema.member.userId))
-		.where(eq(schema.member.organizationId, organizationId));
-	return Array.from(
-		new Set(
-			rows
-				.filter((row) => isOrgAdmin(row.role))
-				.map((row) => row.email)
-				.filter(Boolean),
-		),
-	);
-}
-
 async function listOwnerEmails(owner: AgentOwner | null) {
 	if (!owner) return [];
-	if (owner.type === "organization") return listOrgAdminEmails(owner.organizationId);
 
 	const [row] = await db
 		.select({ email: schema.user.email })
@@ -46,9 +28,9 @@ function dashboardUrl(path: string) {
 }
 
 /**
- * Notify the relevant org admins about a new contact request:
- * - pending: the recipient org reviews accept/reject.
- * - pending_approval: the source org must approve sending first.
+ * Notify the relevant agent owner about a new contact request:
+ * - pending: the recipient's owner reviews accept/reject.
+ * - pending_approval: the source owner must approve sending first.
  */
 export function notifyContactRequestCreated(input: {
 	status: string;

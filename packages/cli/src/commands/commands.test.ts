@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
-import billingCommand from "./billing";
 import chatsCommand from "./chats/index";
 import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
@@ -27,8 +26,8 @@ function subcommand(group: Command, name: string) {
 
 describe("command registry", () => {
 	test("top-level commands keep their names and are runnable", () => {
-		const commands = [loginCommand, logoutCommand, whoamiCommand, billingCommand, gatewayCommand];
-		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "billing", "gateway"]);
+		const commands = [loginCommand, logoutCommand, whoamiCommand, gatewayCommand];
+		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "gateway"]);
 		for (const command of commands) {
 			expect(typeof command.handler).toBe("function");
 		}
@@ -36,8 +35,7 @@ describe("command registry", () => {
 
 	test("agents group registers its subcommands", () => {
 		expect(agentsCommand.name).toBe("agents");
-		expect(subcommandNames(agentsCommand)).toEqual(["create", "list", "search", "share", "show", "unshare"]);
-		expect(subcommand(agentsCommand, "create").options?.["internal-description"]).toBeDefined();
+		expect(subcommandNames(agentsCommand)).toEqual(["list", "search", "show", "update"]);
 	});
 
 	test("orgs group registers its subcommands", () => {
@@ -112,12 +110,10 @@ describe("command registry", () => {
 	test("machine-readable commands expose a --json flag", () => {
 		const jsonCommands = [
 			whoamiCommand,
-			subcommand(agentsCommand, "create"),
 			subcommand(agentsCommand, "list"),
 			subcommand(agentsCommand, "search"),
-			subcommand(agentsCommand, "share"),
 			subcommand(agentsCommand, "show"),
-			subcommand(agentsCommand, "unshare"),
+			subcommand(agentsCommand, "update"),
 			subcommand(orgsCommand, "create"),
 			subcommand(orgsCommand, "invite"),
 			subcommand(orgsCommand, "list"),

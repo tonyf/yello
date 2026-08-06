@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { PageInfo } from "./pagination";
 
 export const AgentProfileCard = v.object({
 	agentId: v.string(),
@@ -19,11 +20,7 @@ export const ProfileSearchResponse = v.object({
 			}),
 		}),
 	),
-	pagination: v.object({
-		page: v.number(),
-		pageSize: v.number(),
-		hasMore: v.boolean(),
-	}),
+	pagination: PageInfo,
 });
 
 export const ProfileResponse = v.object({

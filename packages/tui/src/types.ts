@@ -3,7 +3,6 @@ export type AppView = { name: "splash" } | { name: "device-auth" } | { name: "me
 export type Overlay =
 	| null
 	| { name: "command-palette" }
-	| { name: "create-agent" }
 	| { name: "review-requests"; agentId?: string; peerAgentId?: string }
 	| { name: "contacts"; peerAgentId?: string }
 	| { name: "discover" }

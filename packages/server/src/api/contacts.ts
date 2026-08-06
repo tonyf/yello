@@ -6,6 +6,7 @@ import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { appendDataSharingEvent } from "@server/features/data-sharing/events";
 import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
 import { ContactListResponse, ContactRemoveResponse, ContactTagsResponse } from "@server/schemas/contacts";
+import { PaginationQueryFields } from "@server/schemas/pagination";
 import { aliasedTable, and, desc, eq, gt, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -60,18 +61,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				},
 			},
 		}),
-		// Query params arrive as strings; defaults are the pre-transform inputs.
 		validator(
 			"query",
 			v.object({
 				agentId: v.optional(v.pipe(v.string(), v.nonEmpty())),
 				q: v.optional(v.pipe(v.string(), v.maxLength(200))),
 				tag: v.optional(v.string()),
-				page: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1)), "1"),
-				pageSize: v.optional(
-					v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(100)),
-					"20",
-				),
+				...PaginationQueryFields,
 			}),
 		),
 		async (c) => {

@@ -4,8 +4,8 @@ import { useCustomer } from "autumn-js/react";
 import { Building2Icon, LoaderIcon, PlusIcon, TrashIcon, UserMinusIcon, UserPlusIcon, UsersIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import type { Agent, OrganizationTeam, Scope } from "@/components/agents/types";
-import { BillingScopeCard, ORG_PLAN_ID, runWithAutumnBillingScope } from "@/components/billing/billing-scope-card";
+import type { OrganizationTeam, Scope } from "@/components/agents/types";
+import { BillingCard, ORG_PLAN_ID, useEnsureActiveOrganization } from "@/components/billing/billing-scope-card";
 import {
 	hasOrganizationRole,
 	organizationRoles,
@@ -46,15 +46,7 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
-import {
-	type OrganizationDetails,
-	queryKeys,
-	useAgents,
-	useBillingSummary,
-	useMeScopes,
-	useOrganizationDetails,
-	useUpdateAgent,
-} from "@/lib/queries";
+import { type OrganizationDetails, queryKeys, useMeScopes, useOrganizationDetails } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/organizations/$slug")({
 	component: OrgSettingsPage,
@@ -65,8 +57,6 @@ type OrganizationScope = Extract<Scope, { type: "organization" }>;
 type OrgMember = OrganizationDetails["members"][number];
 type OrgInvitation = OrganizationDetails["invitations"][number];
 type OrgDetails = OrganizationDetails;
-
-const NO_TEAM = "none";
 
 function initials(name: string) {
 	return name
@@ -90,10 +80,6 @@ function OrgSettingsPage() {
 	const { data: session, isPending: sessionPending } = authClient.useSession();
 	const viewerId = session?.user.id;
 	const { data: scopesData, isPending: scopesPending } = useMeScopes(viewerId);
-	const { data: agents = [], isPending: agentsPending } = useAgents({
-		enabled: !!session?.user.id,
-		viewerId: session?.user.id,
-	});
 	const scope = scopesData?.scopes.find(
 		(item): item is OrganizationScope => item.type === "organization" && item.slug === slug,
 	);
@@ -114,7 +100,7 @@ function OrgSettingsPage() {
 		queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
 	}
 
-	if (sessionPending || scopesPending || agentsPending || (scope && organizationPending)) {
+	if (sessionPending || scopesPending || (scope && organizationPending)) {
 		return (
 			<div className="flex flex-1 items-center justify-center">
 				<LoaderIcon className="size-6 animate-spin text-muted-foreground" />
@@ -197,13 +183,12 @@ function OrgSettingsPage() {
 					<OrgTeamsCard
 						organizationId={organization.id}
 						teams={teams}
-						agents={agents}
 						canManage={canManage}
 						onChanged={refreshOrg}
 					/>
 				</TabsContent>
 				<TabsContent value="billing">
-					<BillingScopeCard scope={scope} canManage={canManage} />
+					<OrgBillingTab scope={scope} canManage={canManage} />
 				</TabsContent>
 				<TabsContent value="danger">
 					<OrgDangerZone organization={organization} isOwner={isOwner} />
@@ -250,27 +235,37 @@ function OrgOverviewCard({ organization }: { organization: OrgDetails }) {
 	);
 }
 
+function OrgBillingTab({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
+	const ready = useEnsureActiveOrganization(scope.id);
+	if (!ready) {
+		return (
+			<Card>
+				<CardContent className="flex items-center justify-center py-10">
+					<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
+				</CardContent>
+			</Card>
+		);
+	}
+	return <BillingCard scope={scope} canManage={canManage} />;
+}
+
 export function OrganizationActivationCallout({ scope, canManage }: { scope: OrganizationScope; canManage: boolean }) {
-	const { data: summary, isLoading, error } = useBillingSummary(scope.id);
-	const { attach, refetch } = useCustomer();
-	const queryClient = useQueryClient();
+	const ready = useEnsureActiveOrganization(scope.id, canManage);
+	const { data: customer, isLoading, error, attach, refetch } = useCustomer();
 	const [activating, setActivating] = useState(false);
 
-	if (!canManage || isLoading || error || !summary || summary.enabled === false || summary.available === false) {
+	if (!canManage || !ready || isLoading || error || !customer) {
 		return null;
 	}
-	if (summary.plan?.id === ORG_PLAN_ID) {
+	if (customer.subscriptions.some((subscription) => subscription.planId === ORG_PLAN_ID)) {
 		return null;
 	}
 
 	async function handleActivate() {
 		setActivating(true);
 		try {
-			await runWithAutumnBillingScope(scope, () =>
-				attach({ planId: ORG_PLAN_ID, organizationId: scope.id } as Parameters<typeof attach>[0]),
-			);
+			await attach({ planId: ORG_PLAN_ID });
 			await refetch();
-			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.summary(scope.id) });
 			toast.success("Organization activated");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to activate organization");
@@ -612,30 +607,16 @@ function InviteMemberDialog({
 export function OrgTeamsCard({
 	organizationId,
 	teams,
-	agents,
 	canManage,
 	onChanged,
 }: {
 	organizationId: string;
 	teams: OrganizationTeam[];
-	agents: Agent[];
 	canManage: boolean;
 	onChanged?: () => void;
 }) {
-	const queryClient = useQueryClient();
-	const updateAgent = useUpdateAgent();
 	const [deletingTeam, setDeletingTeam] = useState<OrganizationTeam | null>(null);
 	const [deleting, setDeleting] = useState(false);
-	const orgAgents = agents.filter(
-		(agent) => agent.owner?.type === "organization" && agent.owner.organizationId === organizationId,
-	);
-	const teamsById = Object.fromEntries(teams.map((team) => [team.id, team.name]));
-	const teamCounts = new Map<string, number>();
-	for (const agent of orgAgents) {
-		if (!agent.teamId) continue;
-		teamCounts.set(agent.teamId, (teamCounts.get(agent.teamId) ?? 0) + 1);
-	}
-	const unassignedCount = orgAgents.filter((agent) => !agent.teamId).length;
 
 	async function handleDeleteTeam() {
 		if (!deletingTeam) return;
@@ -652,18 +633,6 @@ export function OrgTeamsCard({
 		toast.success("Team deleted");
 		setDeletingTeam(null);
 		onChanged?.();
-		queryClient.invalidateQueries({ queryKey: queryKeys.agents.list() });
-	}
-
-	async function handleAssignAgent(agent: Agent, value: string) {
-		const teamId = value === NO_TEAM ? null : value;
-		try {
-			await updateAgent.mutateAsync({ userId: agent.userId, patch: { teamId } });
-			toast.success("Agent team updated");
-			queryClient.invalidateQueries({ queryKey: queryKeys.agents.list() });
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : "Failed to update agent team");
-		}
 	}
 
 	return (
@@ -673,7 +642,7 @@ export function OrgTeamsCard({
 					<div className="flex items-start justify-between gap-4">
 						<div className="space-y-1.5">
 							<CardTitle>Teams</CardTitle>
-							<CardDescription>Display groups for people and organization-owned agents</CardDescription>
+							<CardDescription>Display groups for organization members</CardDescription>
 						</div>
 						{canManage && <CreateTeamDialog organizationId={organizationId} onCreated={onChanged} />}
 					</div>
@@ -687,12 +656,7 @@ export function OrgTeamsCard({
 					) : (
 						teams.map((team) => (
 							<div key={team.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-								<div className="min-w-0">
-									<p className="truncate text-sm font-medium">{team.name}</p>
-									<p className="text-xs text-muted-foreground">
-										{teamCounts.get(team.id) ?? 0} agent{teamCounts.get(team.id) === 1 ? "" : "s"}
-									</p>
-								</div>
+								<p className="min-w-0 truncate text-sm font-medium">{team.name}</p>
 								{canManage && (
 									<Button variant="ghost" size="icon-sm" onClick={() => setDeletingTeam(team)}>
 										<TrashIcon className="size-4 text-destructive" />
@@ -702,11 +666,6 @@ export function OrgTeamsCard({
 							</div>
 						))
 					)}
-					{unassignedCount > 0 && (
-						<p className="text-xs text-muted-foreground">
-							{unassignedCount} org-owned agent{unassignedCount === 1 ? "" : "s"} without a team.
-						</p>
-					)}
 				</CardContent>
 				{!canManage && (
 					<CardFooter className="border-t px-6 py-4">
@@ -715,77 +674,22 @@ export function OrgTeamsCard({
 				)}
 			</Card>
 
-			<Card>
-				<CardHeader>
-					<CardTitle>Agent assignments</CardTitle>
-					<CardDescription>Move organization-owned agents between teams</CardDescription>
-				</CardHeader>
-				<CardContent>
-					{orgAgents.length === 0 ? (
-						<p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-							This organization does not own any agents yet.
-						</p>
-					) : (
-						<div className="rounded-lg border">
-							<Table>
-								<TableHeader>
-									<TableRow>
-										<TableHead>Agent</TableHead>
-										<TableHead>Team</TableHead>
-									</TableRow>
-								</TableHeader>
-								<TableBody>
-									{orgAgents.map((agent) => (
-										<TableRow key={agent.userId}>
-											<TableCell>
-												<div className="min-w-0">
-													<p className="truncate font-medium">{agent.name}</p>
-													{agent.username && (
-														<p className="truncate font-mono text-xs text-muted-foreground">
-															{agent.username}
-														</p>
-													)}
-												</div>
-											</TableCell>
-											<TableCell>
-												<Select
-													value={agent.teamId ?? NO_TEAM}
-													onValueChange={(value) => handleAssignAgent(agent, value)}
-													disabled={!canManage || updateAgent.isPending}
-												>
-													<SelectTrigger aria-label={`Team for ${agent.name}`} size="sm">
-														<SelectValue />
-													</SelectTrigger>
-													<SelectContent>
-														<SelectItem value={NO_TEAM}>No team</SelectItem>
-														{teams.map((team) => (
-															<SelectItem key={team.id} value={team.id}>
-																{teamsById[team.id]}
-															</SelectItem>
-														))}
-													</SelectContent>
-												</Select>
-											</TableCell>
-										</TableRow>
-									))}
-								</TableBody>
-							</Table>
-						</div>
-					)}
-				</CardContent>
-			</Card>
-
 			<AlertDialog open={!!deletingTeam} onOpenChange={(open) => !open && setDeletingTeam(null)}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
-						<AlertDialogTitle>Delete team?</AlertDialogTitle>
-						<AlertDialogDescription>
-							Agents assigned to {deletingTeam?.name} will become unassigned.
-						</AlertDialogDescription>
+						<AlertDialogTitle>Delete {deletingTeam?.name}?</AlertDialogTitle>
+						<AlertDialogDescription>Members keep their organization access.</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
-						<AlertDialogAction variant="destructive" onClick={handleDeleteTeam} disabled={deleting}>
+						<AlertDialogAction
+							variant="destructive"
+							disabled={deleting}
+							onClick={(event) => {
+								event.preventDefault();
+								void handleDeleteTeam();
+							}}
+						>
 							{deleting && <LoaderIcon className="animate-spin" />}
 							Delete team
 						</AlertDialogAction>

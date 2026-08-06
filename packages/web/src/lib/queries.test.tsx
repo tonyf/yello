@@ -8,7 +8,6 @@ import {
 	useAgents,
 	useChatDetail,
 	useChats,
-	useCreateAgent,
 	useMeScopes,
 	useOrganizationDetails,
 	useRejectContactRequest,
@@ -331,23 +330,20 @@ describe("mutation cache invalidation", () => {
 		).toHaveLength(2);
 	});
 
-	test("agent create, update, and removal invalidate owner-agent selector inventories", async () => {
+	test("agent update and removal invalidate owner-agent selector inventories", async () => {
 		fetchMock
-			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1" }, 201))
 			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1" }))
 			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1", deleted: true }));
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
 		const { result } = renderHook(
 			() => ({
-				create: useCreateAgent(),
 				update: useUpdateAgent(),
 				remove: useRemoveAgent(),
 			}),
 			{ wrapper: wrapperFor(queryClient) },
 		);
 
-		await result.current.create.mutateAsync({ agentName: "Helper", owner: { type: "user" } });
 		await result.current.update.mutateAsync({ agentId: "agent-1", patch: { name: "Updated Helper" } });
 		await result.current.remove.mutateAsync("agent-1");
 
@@ -356,6 +352,6 @@ describe("mutation cache invalidation", () => {
 				const queryKey = filters?.queryKey;
 				return Array.isArray(queryKey) && queryKey[0] === "discovery" && queryKey[1] === "owner-agents";
 			}),
-		).toHaveLength(3);
+		).toHaveLength(2);
 	});
 });

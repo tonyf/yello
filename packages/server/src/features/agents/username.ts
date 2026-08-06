@@ -189,70 +189,14 @@ export function isValidUsername(value: string): boolean {
 }
 
 export async function isUsernameAvailable(username: string): Promise<boolean> {
-	const [existingUser] = await db
-		.select({ id: schema.user.id })
-		.from(schema.user)
-		.where(eq(schema.user.username, username))
+	// Agent handles are owner-scoped (owner/username), so agent usernames only
+	// contend with the agent namespace's own global unique column.
+	const [existingAgent] = await db
+		.select({ id: schema.agent.id })
+		.from(schema.agent)
+		.where(eq(schema.agent.username, username))
 		.limit(1);
-	if (existingUser) return false;
-
-	const [existingOrganization] = await db
-		.select({ id: schema.organization.id })
-		.from(schema.organization)
-		.where(eq(schema.organization.slug, username))
-		.limit(1);
-
-	return !existingOrganization;
-}
-
-/** Whether PostgreSQL rejected a user/org write at the shared handle registry boundary. */
-export function isHandleRegistryConflict(error: unknown): boolean {
-	let current = error;
-	for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
-		const candidate = current as { cause?: unknown; code?: unknown; constraint?: unknown; message?: unknown };
-		if (
-			candidate.code === "23505" &&
-			(candidate.constraint === "handle_registry_pkey" ||
-				(typeof candidate.message === "string" && candidate.message.includes("handle_registry_pkey")))
-		) {
-			return true;
-		}
-		current = candidate.cause;
-	}
-	return false;
-}
-
-/**
- * Decides what a user-update payload is allowed to do with `username`.
- * Pure: availability is checked separately by the caller (see auth.ts hooks).
- *
- * - `skip`      — the update doesn't touch username; pass through.
- * - `noop`      — the update sets the username the user already has; allow.
- * - `immutable` — the user already has a username and is trying to change it; reject.
- * - `claim`     — the user has no username yet and is setting one; validate + allow.
- */
-export type UsernameUpdateDecision =
-	| { kind: "skip" }
-	| { kind: "noop"; username: string }
-	| { kind: "immutable" }
-	| { kind: "claim"; username: string };
-
-export function decideUsernameUpdate(
-	requestedUsername: unknown,
-	currentUsername: string | null | undefined,
-): UsernameUpdateDecision {
-	if (requestedUsername === undefined) {
-		return { kind: "skip" };
-	}
-
-	const username = normalizeUsername(String(requestedUsername ?? ""));
-	const current = currentUsername ?? null;
-
-	if (current) {
-		return username === current ? { kind: "noop", username } : { kind: "immutable" };
-	}
-
-	return { kind: "claim", username };
+	return !existingAgent;
 }
 
 export async function generateUniqueUsername(): Promise<string> {

@@ -8,16 +8,15 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 const agent: Agent = {
-	userId: "agent-1",
+	agentId: "agent-1",
 	name: "Scout",
 	createdAt: "2026-07-14T00:00:00.000Z",
-	agentAuthId: null,
 	description: null,
 	username: "scout",
 	handle: "owner/scout",
 	image: null,
 	isPublic: false,
-	teamId: null,
+	canManage: true,
 	owner: {
 		type: "user",
 		userId: "owner-1",

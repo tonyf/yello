@@ -28,8 +28,6 @@ import { type ChatMessage, type ChatStreamEvent, parseChatStreamBlock } from "./
 export { ApiError } from "./client";
 export type {
 	AcceptContactRequestResult,
-	AgentIdentity,
-	AgentOwnerSummary,
 	ApproveContactRequestSendResult,
 	Contact,
 	ContactListPage,
@@ -44,7 +42,6 @@ export type {
 	DenyContactRequestSendResult,
 	DirectoryRelationshipState,
 	ListContactsOptions,
-	OwnerScopeAgent,
 	PaginatedResponse,
 	ProfileSearchPage,
 	ProfileSearchResult,
@@ -153,23 +150,9 @@ export type OrganizationTeam = {
 	updatedAt?: string | null;
 };
 
-export type AgentOwner =
-	| {
-			type: "user";
-			userId: string;
-			name: string;
-			username: string | null;
-			image: string | null;
-			handle?: string | null;
-	  }
-	| {
-			type: "organization";
-			organizationId: string;
-			name: string;
-			slug: string;
-			logo: string | null;
-			handle?: string | null;
-	  };
+export type { Agent, AgentOwner, OwnerScopeAgent } from "./contracts";
+
+import type { Agent, AgentOwner } from "./contracts";
 
 export function formatAgentHandle(
 	ownerHandle: string | null | undefined,
@@ -200,34 +183,7 @@ export type StoredHumanSession = {
 	updatedAt: string;
 };
 
-export type Agent = {
-	agentId: string;
-	name: string;
-	createdAt?: string;
-	joinedAt?: string;
-	description: string | null;
-	internalDescription?: string | null;
-	username: string | null;
-	owner: (AgentOwner & { handle?: string | null }) | null;
-	ownerHandle: string | null;
-	handle: string | null;
-	isPublic: boolean | null;
-	image?: string | null;
-	teamId?: string | null;
-	canManage?: boolean;
-	callerRelation?: "managed" | "self" | "same_owner";
-};
-
 export type ContactPolicy = SharedContactPolicy;
-
-export type AgentContact = {
-	contactId: string;
-	contactAgentId: string;
-	contactName: string;
-	contactImage: string | null;
-	policy: ContactPolicy;
-	addedAt: string;
-};
 
 export type ContactRequestStatus = SharedContactRequestStatus;
 export type ContactRequestDirection = SharedContactRequestDirection;
@@ -266,23 +222,6 @@ export type AgentProfileResponse = {
 		canManage: boolean;
 		sharedWithViewerOrg: boolean;
 	};
-};
-
-export type AgentDetailResponse = {
-	agentId: string;
-	owner: AgentOwner;
-	ownerHandle: string | null;
-	name: string;
-	description: string | null;
-	internalDescription?: string | null;
-	username: string | null;
-	isPublic: boolean | null;
-	image: string | null;
-	joinedAt: string;
-	canManage: boolean;
-	contactCount: number;
-	lastActiveAt: string | null;
-	contacts: AgentContact[];
 };
 
 /** Chat row as stored; the server returns no joined participant metadata — clients compose. */
@@ -372,21 +311,6 @@ export type RotatedWebhookEndpointSecret = {
 	id: string;
 	signingSecret: string;
 	updatedAt: string;
-};
-
-/** Billing summary for a personal or organization scope. */
-export type BillingSummary = {
-	scope: { type: "personal" } | { type: "organization"; organizationId: string };
-	/** Whether billing is configured; false ⇒ all limits are unlimited. */
-	enabled: boolean;
-	/** False when configured but the live Autumn read failed (outage) ⇒ summary fields are not reliable. */
-	available: boolean;
-	/** The account's active (non-add-on) plan. */
-	plan: { id: string; name: string | null } | null;
-	/** Live-agent allowance and usage. */
-	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
-	/** Whether the plan includes webhook endpoints. */
-	webhooks: boolean;
 };
 
 export type WebhookDeliveryAttempt = {
@@ -1345,42 +1269,30 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
+		async updateAgent(
+			agentId: string,
+			patch: {
+				name?: string;
+				username?: string;
+				description?: string | null;
+				image?: string | null;
+				isPublic?: boolean;
+			},
+		): Promise<Agent> {
+			return unwrap<Agent>(
+				await rpc.agents[":id"].$patch(
+					{ param: { id: agentId }, json: patch },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
+			);
+		},
+
 		async getAgentProfile(handle: string, username: string): Promise<AgentProfileResponse> {
 			return unwrap<AgentProfileResponse>(
 				await rpc.profiles[":handle"][":username"].$get(
 					{ param: { handle, username } },
 					{ headers: await buildHeaders({ capability: "profile:read" }) },
 				),
-			);
-		},
-
-		async getAgentDetail(agentId: string): Promise<AgentDetailResponse> {
-			return unwrap<AgentDetailResponse>(
-				await rpc.agents[":id"].detail.$get(
-					{ param: { id: agentId } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
-				),
-			);
-		},
-
-		async createAgent(body: {
-			agentName: string;
-			username?: string;
-			description?: string;
-			internalDescription?: string;
-			isPublic?: boolean;
-			owner?: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
-		}): Promise<{
-			agentId: string;
-			owner: { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
-			created: boolean;
-		}> {
-			return unwrap(await rpc.agents.$post({ json: body }, { headers: await buildHeaders() }));
-		},
-
-		async getBillingSummary(scope?: string): Promise<BillingSummary> {
-			return unwrap<BillingSummary>(
-				await rpc.billing.summary.$get({ query: scope ? { scope } : {} }, { headers: await buildHeaders() }),
 			);
 		},
 
@@ -1565,48 +1477,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				),
 			);
 			return Array.isArray(result) ? result : [];
-		},
-
-		async listVisibilityGrants(agentId: string): Promise<{
-			grants: Array<{
-				id: string;
-				audienceOrg: { id: string; slug: string; name: string; logo: string | null };
-				createdAt: string;
-			}>;
-		}> {
-			return unwrap(
-				await rpc.agents[":id"]["visibility-grants"].$get(
-					{ param: { id: agentId } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
-				),
-			);
-		},
-
-		async createVisibilityGrant(
-			agentId: string,
-			organizationSlug: string,
-		): Promise<{
-			grant: {
-				id: string;
-				audienceOrg: { id: string; slug: string; name: string; logo: string | null };
-				createdAt: string;
-			};
-		}> {
-			return unwrap(
-				await rpc.agents[":id"]["visibility-grants"].$post(
-					{ param: { id: agentId }, json: { organizationSlug } },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
-		},
-
-		async deleteVisibilityGrant(agentId: string, grantId: string): Promise<{ deleted: true }> {
-			return unwrap(
-				await rpc.agents[":id"]["visibility-grants"][":grantId"].$delete(
-					{ param: { id: agentId, grantId } },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
 		},
 
 		async createPresenceSession(body: {

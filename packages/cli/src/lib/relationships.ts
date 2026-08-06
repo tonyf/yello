@@ -1,4 +1,5 @@
 import type {
+	AgentOwner,
 	Contact,
 	ContactListPage,
 	ContactRequest,
@@ -38,7 +39,7 @@ export type ActingAgent = {
 	name: string;
 	username: string | null;
 	handle: string | null;
-	owner: OwnerScopeAgent["owner"];
+	owner: AgentOwner | null;
 };
 
 export type RequestScope = {
@@ -64,9 +65,7 @@ function normalized(value: string) {
 }
 
 function ownerKey(agent: Pick<OwnerScopeAgent, "owner"> | Pick<ActingAgent, "owner">) {
-	if (agent.owner?.type === "user") return `user:${agent.owner.userId}`;
-	if (agent.owner?.type === "organization") return `organization:${agent.owner.organizationId}`;
-	return null;
+	return agent.owner ? `user:${agent.owner.userId}` : null;
 }
 
 function ownerAgentMatches(agent: OwnerScopeAgent, query: string, includeName = true) {

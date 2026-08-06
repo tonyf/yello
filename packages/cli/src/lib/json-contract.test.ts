@@ -57,13 +57,14 @@ describe("json contract helpers", () => {
 		const agent: Agent = {
 			agentId: "agent-user-1",
 			name: "Scout",
-			joinedAt: "2026-06-01T00:00:00.000Z",
+			createdAt: "2026-06-01T00:00:00.000Z",
 			description: "Finds things",
 			username: "scout",
 			ownerHandle: "tony",
 			handle: "tony/scout",
 			owner,
 			isPublic: true,
+			canManage: true,
 			image: null,
 		};
 
@@ -77,8 +78,7 @@ describe("json contract helpers", () => {
 			visibility: "public",
 			description: "Finds things",
 			imageUrl: null,
-			teamId: null,
-			canManage: false,
+			canManage: true,
 			profilePath: "/u/tony/scout",
 		});
 	});

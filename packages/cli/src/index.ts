@@ -2,7 +2,6 @@
 import { createCLI } from "@bunli/core";
 
 import agentsCommand from "./commands/agents/index.js";
-import billingCommand from "./commands/billing.js";
 import chatsCommand from "./commands/chats/index.js";
 import contactRequestsCommand from "./commands/contact-requests/index.js";
 import contactsCommand from "./commands/contacts/index.js";
@@ -26,7 +25,6 @@ const cli = await createCLI({
 cli.command(loginCommand);
 cli.command(logoutCommand);
 cli.command(whoamiCommand);
-cli.command(billingCommand);
 cli.command(orgsCommand);
 cli.command(agentsCommand);
 cli.command(chatsCommand);

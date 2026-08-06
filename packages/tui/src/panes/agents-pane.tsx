@@ -10,42 +10,18 @@ type AgentOption = {
 	agent?: OwnerScopeAgent;
 };
 
-function ownerKey(agent: OwnerScopeAgent) {
-	return agent.owner?.type === "user" ? "personal" : (agent.ownerHandle ?? "unknown");
-}
-
-function ownerLabel(agent: OwnerScopeAgent) {
-	return agent.owner?.type === "user" ? "Personal" : (agent.ownerHandle ?? agent.owner?.name ?? "Unknown owner");
-}
-
-function groupedOptions(agents: OwnerScopeAgent[], runtimeStatuses?: Record<string, string>): AgentOption[] {
-	const personal = agents.filter((agent) => ownerKey(agent) === "personal");
-	const grouped = new Map<string, OwnerScopeAgent[]>();
-	for (const agent of agents.filter((candidate) => ownerKey(candidate) !== "personal")) {
-		const key = ownerKey(agent);
-		grouped.set(key, [...(grouped.get(key) ?? []), agent]);
-	}
-	const groups = [
-		...(personal.length ? [{ key: "personal", label: "Personal", agents: personal }] : []),
-		...Array.from(grouped.entries())
-			.sort(([a], [b]) => a.localeCompare(b))
-			.map(([key, values]) => ({ key, label: values[0] ? ownerLabel(values[0]) : key, agents: values })),
-	];
-
-	return groups.flatMap((group) => [
-		{ name: group.label, description: "", value: `owner:${group.key}` },
-		...group.agents.map((agent) => ({
-			name: `  ${agent.name}`,
-			description: [
-				runtimeStatuses?.[agent.userId] ? `[${runtimeStatuses[agent.userId]}]` : null,
-				agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : (agent.description ?? ""),
-			]
-				.filter(Boolean)
-				.join(" "),
-			value: agent.userId,
-			agent,
-		})),
-	]);
+function agentOptions(agents: OwnerScopeAgent[], runtimeStatuses?: Record<string, string>): AgentOption[] {
+	return agents.map((agent) => ({
+		name: agent.name,
+		description: [
+			runtimeStatuses?.[agent.agentId] ? `[${runtimeStatuses[agent.agentId]}]` : null,
+			agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : (agent.description ?? ""),
+		]
+			.filter(Boolean)
+			.join(" "),
+		value: agent.agentId,
+		agent,
+	}));
 }
 
 export function AgentsPane({
@@ -72,9 +48,9 @@ export function AgentsPane({
 		);
 	}
 
-	const options = groupedOptions(agents, runtimeStatuses);
+	const options = agentOptions(agents, runtimeStatuses);
 
-	const selectedIdx = selectedAgent ? options.findIndex((option) => option.value === selectedAgent.userId) : 1;
+	const selectedIdx = selectedAgent ? options.findIndex((option) => option.value === selectedAgent.agentId) : 1;
 
 	return (
 		<box width="20%" flexDirection="column" borderStyle="rounded" borderColor={focused ? C.brand : C.border}>

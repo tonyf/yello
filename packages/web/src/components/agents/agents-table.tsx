@@ -13,14 +13,12 @@ export function AgentsTable({
 	onEdit,
 	onRemove,
 	ownerHandle,
-	teamsById,
 }: {
 	agents: Agent[];
 	isAdmin: boolean;
 	onEdit: (agent: Agent) => void;
 	onRemove: (agent: Agent) => void;
 	ownerHandle?: string | null;
-	teamsById?: Record<string, string>;
 }) {
 	if (agents.length === 0) {
 		return (
@@ -57,13 +55,12 @@ export function AgentsTable({
 				</TableHeader>
 				<TableBody>
 					{agents.map((agent) => {
-						const teamName = agent.teamId ? teamsById?.[agent.teamId] : null;
 						return (
-							<TableRow key={agent.userId} className="group cursor-pointer">
+							<TableRow key={agent.agentId} className="group cursor-pointer">
 								<TableCell>
 									<Link
 										to="/dashboard/agents/$agentId"
-										params={{ agentId: agent.userId }}
+										params={{ agentId: agent.agentId }}
 										className="flex items-center gap-3"
 									>
 										<Avatar size="default">
@@ -75,23 +72,11 @@ export function AgentsTable({
 											<div className="truncate font-medium leading-tight group-hover:underline">
 												{agent.name}
 											</div>
-											{(agent.description || agent.agentInternalDescription || teamName) && (
+											{agent.description && (
 												<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-													{agent.description && (
-														<span className="truncate text-sm text-muted-foreground">
-															{agent.description}
-														</span>
-													)}
-													{agent.agentInternalDescription && (
-														<span className="truncate text-sm text-muted-foreground">
-															Internal: {agent.agentInternalDescription}
-														</span>
-													)}
-													{teamName && (
-														<Badge variant="outline" className="max-w-40 truncate">
-															{teamName}
-														</Badge>
-													)}
+													<span className="truncate text-sm text-muted-foreground">
+														{agent.description}
+													</span>
 												</div>
 											)}
 										</div>

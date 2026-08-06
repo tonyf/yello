@@ -11,7 +11,7 @@ const listCommand = defineCommand({
 	description: "List webhook endpoints for an agent",
 	options: {
 		agent: option(z.string(), {
-			description: "Agent handle as <username>/<agent-username>, agent name, or user ID",
+			description: "Agent handle as <username>/<agent-username>, agent name, or agent ID",
 		}),
 		json: jsonFlag,
 	},
@@ -22,7 +22,7 @@ const listCommand = defineCommand({
 			const agent = findAgent(agents, flags.agent);
 			if (!agent) throw new Error(`Agent "${flags.agent}" not found.`);
 
-			const endpoints = await runtime.api.listWebhookEndpoints({ agentUserId: agent.userId });
+			const endpoints = await runtime.api.listWebhookEndpoints({ agentId: agent.agentId });
 
 			if (flags.json) {
 				printJson(

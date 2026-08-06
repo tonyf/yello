@@ -17,13 +17,8 @@
  * than blocking core product flows on a billing outage.
  */
 
-import { db } from "@server/db";
-import * as schema from "@server/db/schema";
-import { type AgentOwnershipRow, resolveAgentOwner } from "@server/features/agents/agent-ownership";
-import { isOrgAdmin } from "@server/features/auth/authorization";
 import { logger } from "@server/infra/logger";
 import { Autumn } from "autumn-js";
-import { and, count, eq } from "drizzle-orm";
 
 export const BILLING_FEATURES = {
 	agents: "agents",
@@ -66,75 +61,6 @@ export function isBillingEnabled(): boolean {
 	return !!process.env.AUTUMN_SECRET_KEY;
 }
 
-export type AgentBillingOwner = { type: "user"; userId: string } | { type: "organization"; organizationId: string };
-
-type AgentQuotaDatabase = Pick<typeof db, "select">;
-
-/**
- * Serialize quota admission on the owner row and include every committed,
- * not-yet-reconciled agent in the provider balance check. Call inside the same
- * transaction that creates the agent so concurrent requests cannot share one slot.
- */
-export async function lockAndCheckAgentCreationQuota(
-	owner: AgentBillingOwner,
-	database: AgentQuotaDatabase,
-): Promise<boolean> {
-	const customerId = owner.type === "user" ? owner.userId : owner.organizationId;
-	const ownerTable = owner.type === "user" ? schema.user : schema.organization;
-	const [lockedOwner] = await database
-		.select({ id: ownerTable.id })
-		.from(ownerTable)
-		.where(eq(ownerTable.id, customerId))
-		.for("update");
-	if (!lockedOwner) return false;
-
-	const ownershipCondition =
-		owner.type === "user"
-			? and(eq(schema.agentOwnership.ownerType, "user"), eq(schema.agentOwnership.ownerUserId, owner.userId))
-			: and(
-					eq(schema.agentOwnership.ownerType, "organization"),
-					eq(schema.agentOwnership.ownerOrgId, owner.organizationId),
-				);
-	const [owned] = await database.select({ value: count() }).from(schema.agentOwnership).where(ownershipCondition);
-	return canAddAgent(customerId, Number(owned?.value ?? 0));
-}
-
-/**
- * Whether `userId` may manage billing for `organizationId` — i.e. is an owner or
- * admin of that org. Better Auth stores a member's role(s) as a comma-separated
- * string, so we split before matching. Used to gate the Autumn Better Auth
- * plugin's checkout/portal endpoints (see `auth.ts`) so a non-admin collaborator
- * can't drive plan changes for the shared account, even bypassing the UI.
- */
-export async function isOrgBillingManager(organizationId: string, userId: string): Promise<boolean> {
-	const [membership] = await db
-		.select({ role: schema.member.role })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)))
-		.limit(1);
-	if (!membership) {
-		return false;
-	}
-	return isOrgAdmin(membership.role);
-}
-
-/**
- * Whether `userId` is still a member of `organizationId`. Used by the read-only
- * summary route before returning an explicit organization billing scope.
- */
-export async function isOrgMember(organizationId: string, userId: string): Promise<boolean> {
-	const [membership] = await db
-		.select({ id: schema.member.id })
-		.from(schema.member)
-		.where(and(eq(schema.member.userId, userId), eq(schema.member.organizationId, organizationId)))
-		.limit(1);
-	return !!membership;
-}
-
-/**
- * Whether the account can add one more agent under its current plan.
- * Fails open (returns true) when billing is disabled or Autumn errors.
- */
 export async function canAddAgent(customerId: string, currentOwnedAgentCount: number): Promise<boolean> {
 	const autumn = getAutumn();
 	if (!autumn) {
@@ -220,93 +146,3 @@ export async function hasWebhooks(organizationId: string): Promise<boolean> {
  * Whether an organization has the Org plan feature enabled.
  * Fails open (returns true) when billing is disabled or Autumn errors.
  */
-export async function hasOrganizationPlan(organizationId: string): Promise<boolean> {
-	const autumn = getAutumn();
-	if (!autumn) {
-		return true;
-	}
-	try {
-		// Ensure checkout-created or pre-billing organizations have a customer
-		// before checking the boolean org entitlement.
-		await autumn.customers.getOrCreate({ customerId: organizationId });
-		const result = await autumn.check({
-			customerId: organizationId,
-			featureId: BILLING_FEATURES.organization,
-		});
-		return result.allowed ?? true;
-	} catch (error) {
-		logger.warn("billing: organization check failed, allowing (fail-open)", {
-			organizationId,
-			error: errorMessage(error),
-		});
-		return true;
-	}
-}
-
-export type BillingSummary = {
-	/** Whether billing is configured at all (false ⇒ everything is unlimited). */
-	enabled: boolean;
-	/**
-	 * Whether the summary below reflects live Autumn state. False when billing is
-	 * configured but the fetch failed (outage / transient error) — the dashboard
-	 * should show "Billing unavailable" rather than a misleading Free/off summary,
-	 * matching the enforcement gates that fail open during the same outage.
-	 */
-	available: boolean;
-	/** The customer's active (non-add-on) plan. */
-	plan: { id: string; name: string | null } | null;
-	/** Live-agent allowance and usage from the `agents` balance. */
-	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
-	/** Whether the plan includes webhook endpoints. */
-	webhooks: boolean;
-};
-
-/**
- * Read a billing summary (plan + agent allowance + webhook entitlement) for the
- * dashboard customer. Uses `getOrCreate` so a brand-new personal or org account
- * is provisioned with its free plan on first view. Returns a disabled summary
- * when billing is off.
- */
-export async function getBillingSummary(customerId: string): Promise<BillingSummary> {
-	const autumn = getAutumn();
-	if (!autumn) {
-		return { enabled: false, available: true, plan: null, agents: null, webhooks: true };
-	}
-
-	try {
-		const customer = await autumn.customers.getOrCreate({ customerId });
-		const subscription = customer.subscriptions.find((sub) => !sub.addOn) ?? customer.subscriptions[0] ?? null;
-		const agentBalance = customer.balances?.[BILLING_FEATURES.agents];
-
-		return {
-			enabled: true,
-			available: true,
-			plan: subscription ? { id: subscription.planId, name: subscription.plan?.name ?? null } : null,
-			agents: agentBalance
-				? {
-						used: agentBalance.usage,
-						granted: agentBalance.granted,
-						remaining: agentBalance.remaining,
-						unlimited: agentBalance.unlimited,
-					}
-				: null,
-			webhooks: !!customer.flags?.[BILLING_FEATURES.webhooks],
-		};
-	} catch (error) {
-		logger.warn("billing: summary fetch failed", { customerId, error: errorMessage(error) });
-		// Configured but couldn't read live state — flag as unavailable rather than
-		// reporting a misleading Free/webhooks-off summary.
-		return { enabled: true, available: false, plan: null, agents: null, webhooks: false };
-	}
-}
-
-/** Autumn customer id for an owner scope: personal user id or organization id. */
-export function ownerCustomerId(ownership: Pick<AgentOwnershipRow, "ownerOrgId" | "ownerType" | "ownerUserId">) {
-	return ownership.ownerType === "user" ? ownership.ownerUserId : ownership.ownerOrgId;
-}
-
-export async function ownerCustomerIdForAgent(agentUserId: string) {
-	const owner = await resolveAgentOwner(agentUserId);
-	if (!owner) return null;
-	return owner.type === "user" ? owner.userId : owner.organizationId;
-}

@@ -29,7 +29,7 @@ afterEach(() => {
 	for (const dir of temporaryConfigDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeAgent(overrides: Partial<Agent>): Agent {
+function makeAgent(overrides: Record<string, unknown>): Agent {
 	return {
 		agentId: "agent-user-1",
 		name: "Scout",
@@ -37,11 +37,11 @@ function makeAgent(overrides: Partial<Agent>): Agent {
 		ownerHandle: "acme",
 		handle: "acme/scout",
 		owner: {
-			type: "organization",
-			organizationId: "org-1",
+			type: "user",
+			userId: "owner-1",
 			name: "Acme",
-			slug: "acme",
-			logo: null,
+			username: "acme",
+			image: null,
 			handle: "acme",
 		},
 		description: null,

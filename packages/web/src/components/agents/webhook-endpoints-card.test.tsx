@@ -5,11 +5,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { WebhookEndpoint } from "@/components/agents/types";
 import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
 
-const AGENT_USER_ID = "agent-user-1";
+const AGENT_ID = "agent-1";
 
 const activeEndpoint: WebhookEndpoint = {
 	id: "ep-active",
-	yelloAgentUserId: "agent-user-1",
+	agentId: AGENT_ID,
 	url: "https://example.com/hooks/yello",
 	deliveryMode: "webhook",
 	status: "active",
@@ -20,7 +20,7 @@ const activeEndpoint: WebhookEndpoint = {
 
 const revokedEndpoint: WebhookEndpoint = {
 	id: "ep-revoked",
-	yelloAgentUserId: "agent-user-1",
+	agentId: AGENT_ID,
 	url: "https://old.example.com/hooks",
 	deliveryMode: "webhook",
 	status: "revoked",
@@ -46,7 +46,7 @@ function renderCard() {
 	});
 	return render(
 		<QueryClientProvider client={queryClient}>
-			<WebhookEndpointsCard agentUserId={AGENT_USER_ID} />
+			<WebhookEndpointsCard agentId={AGENT_ID} />
 		</QueryClientProvider>,
 	);
 }
@@ -59,7 +59,7 @@ describe("WebhookEndpointsCard", () => {
 	test("renders the endpoint list with status badges", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && init?.method === "GET") {
+			if (url === `/api/webhook-endpoints?agentId=${AGENT_ID}` && init?.method === "GET") {
 				return jsonResponse([activeEndpoint, revokedEndpoint]);
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -81,7 +81,7 @@ describe("WebhookEndpointsCard", () => {
 		const secret = "whsec_test_secret_value";
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === `/api/webhook-endpoints?agentUserId=${AGENT_USER_ID}` && init?.method === "GET") {
+			if (url === `/api/webhook-endpoints?agentId=${AGENT_ID}` && init?.method === "GET") {
 				return jsonResponse([]);
 			}
 			if (url === "/api/webhook-endpoints" && init?.method === "POST") {
@@ -107,7 +107,7 @@ describe("WebhookEndpointsCard", () => {
 		const [, createInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/webhook-endpoints") ?? [];
 		expect(createInit?.method).toBe("POST");
 		expect(JSON.parse(String(createInit?.body))).toEqual({
-			agentUserId: AGENT_USER_ID,
+			agentId: AGENT_ID,
 			url: "https://example.com/hooks/yello",
 		});
 

@@ -19,7 +19,7 @@ export function RemoveAgentDialog({ agent, onClose }: { agent: Agent | null; onC
 	async function handleRemove() {
 		if (!agent) return;
 		try {
-			await removeAgent.mutateAsync(agent.userId);
+			await removeAgent.mutateAsync(agent.agentId);
 			toast.success(`${agent.name} has been removed`);
 			onClose();
 		} catch (err) {

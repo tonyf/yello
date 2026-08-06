@@ -3,8 +3,6 @@ import { useMemo } from "react";
 import { C } from "../theme";
 
 const baseCommands = [
-	{ name: "  Create Agent", description: "  Create a new agent", value: "create-agent" },
-	{ name: "  Become Agent", description: "  Act as an agent in this TUI", value: "become-agent" },
 	{ name: "  Launch Agent Runtime", description: "  Start selected agent process", value: "launch-agent" },
 	{ name: "  Stop Agent Runtime", description: "  Stop selected agent process", value: "stop-agent" },
 	{ name: "  Launch Team Runtimes", description: "  Start every stopped agent process", value: "launch-team" },
@@ -18,18 +16,11 @@ const baseCommands = [
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
 ];
 
-const returnToSelfCommand = {
-	name: "  Return to Self",
-	description: "  Stop acting as agent",
-	value: "return-to-self",
-};
-
 export function CommandPalette({
 	onSelect,
 	onClose,
 	hasSelectedAgent,
 	hasActingSource,
-	isActingAsAgent,
 	selectedAgentRuntimeStatus,
 	agentCount,
 	hasRunningRuntimes,
@@ -39,7 +30,6 @@ export function CommandPalette({
 	onClose: () => void;
 	hasSelectedAgent: boolean;
 	hasActingSource: boolean;
-	isActingAsAgent: boolean;
 	selectedAgentRuntimeStatus?: string | null;
 	agentCount: number;
 	hasRunningRuntimes: boolean;
@@ -51,11 +41,6 @@ export function CommandPalette({
 
 	const availableCommands = useMemo(() => {
 		let cmds = [...baseCommands];
-
-		if (isActingAsAgent) {
-			cmds = cmds.filter((c) => c.value !== "become-agent");
-			cmds.unshift(returnToSelfCommand);
-		}
 
 		if (!hasSelectedAgent) {
 			cmds = cmds.filter((c) => !["launch-agent", "stop-agent"].includes(c.value));
@@ -85,7 +70,6 @@ export function CommandPalette({
 		hasRunningRuntimes,
 		hasActingSource,
 		hasSelectedAgent,
-		isActingAsAgent,
 		privacyFilterProcessRunning,
 		selectedAgentRuntimeStatus,
 	]);

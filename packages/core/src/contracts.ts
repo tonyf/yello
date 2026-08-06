@@ -29,6 +29,7 @@ export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
 
 export const DEFAULT_AGENT_CAPABILITIES = [
 	"profile:read",
+	"profile:update",
 	"contacts:list",
 	"contacts:request",
 	"contacts:approve",
@@ -53,87 +54,32 @@ export type PaginatedResponse<T> = {
 
 export type OrganizationTeam = { id: string; name: string; organizationId?: string };
 
-export type AgentOwner =
-	| {
-			type: "user";
-			userId: string;
-			name: string;
-			username: string | null;
-			image: string | null;
-			handle?: string | null;
-	  }
-	| {
-			type: "organization";
-			organizationId: string;
-			name: string;
-			slug: string;
-			logo: string | null;
-			handle?: string | null;
-	  };
+/** Agents are owned by exactly one user; org ownership died with the schema collapse. */
+export type AgentOwner = {
+	type: "user";
+	userId: string;
+	name: string;
+	username: string | null;
+	image: string | null;
+	handle?: string | null;
+};
 
+/** Row shape of GET /api/agents — the caller's own agents, always manageable. */
 export type Agent = {
 	agentId: string;
 	name: string;
-	createdAt: string;
-	description: string | null;
-	internalDescription?: string | null;
-	username: string | null;
-	image?: string | null;
-	isPublic: boolean | null;
-	canManage?: boolean;
-	teamId?: string | null;
-	owner: AgentOwner | null;
-	ownerHandle: string | null;
-	handle: string | null;
-	callerRelation?: "managed" | "self" | "same_owner";
-};
-
-/** Owner information carried with an agent identity. `handle` is the owner's canonical handle. */
-export type AgentOwnerSummary =
-	| {
-			type: "user";
-			userId: string;
-			name: string;
-			username: string | null;
-			image: string | null;
-			handle: string;
-	  }
-	| {
-			type: "organization";
-			organizationId: string;
-			name: string;
-			slug: string;
-			logo: string | null;
-			handle: string;
-	  };
-
-/** Canonical usable agent identity with a fully qualified agent handle and owner summary. */
-export type AgentIdentity = {
-	agentId: string;
-	name: string;
 	username: string;
-	handle: string;
+	description: string | null;
 	image: string | null;
-	owner: AgentOwnerSummary;
+	isPublic: boolean;
+	canManage: boolean;
+	createdAt: string;
+	handle: string;
+	ownerHandle: string;
+	owner: AgentOwner;
 };
 
-/** Owner inventory can include an incomplete managed identity that is not directory/contact-addressable yet. */
-export type OwnerScopeAgent = {
-	agentId: string;
-	name: string;
-	username: string | null;
-	handle: string | null;
-	image: string | null;
-	owner: AgentOwner | null;
-	description: string | null;
-	internalDescription?: string | null;
-	isPublic: boolean | null;
-	canManage: boolean;
-	callerRelation: "managed" | "self" | "same_owner";
-	createdAt: string;
-	teamId: string | null;
-	ownerHandle: string | null;
-};
+export type OwnerScopeAgent = Agent;
 
 export type DirectoryRelationshipState =
 	| "none"
@@ -379,13 +325,4 @@ export type PresenceSession = {
 	expiresAt: string;
 	ttlSeconds: number;
 	heartbeatIntervalSeconds: number;
-};
-
-export type BillingSummary = {
-	scope: { type: "personal" } | { type: "organization"; organizationId: string };
-	enabled: boolean;
-	available: boolean;
-	plan: { id: string; name: string | null } | null;
-	agents: { used: number; granted: number; remaining: number; unlimited: boolean } | null;
-	webhooks: boolean;
 };

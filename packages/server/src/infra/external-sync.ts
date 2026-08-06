@@ -52,10 +52,7 @@ const defaultAdapters: ExternalSyncAdapters = {
 
 const defaultDesiredState: ExternalSyncDesiredState = {
 	async countOwnedAgents(subjectId) {
-		const [row] = await db
-			.select({ value: count() })
-			.from(schema.agentOwnership)
-			.where(or(eq(schema.agentOwnership.ownerUserId, subjectId), eq(schema.agentOwnership.ownerOrgId, subjectId)));
+		const [row] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, subjectId));
 		return Number(row?.value ?? 0);
 	},
 };

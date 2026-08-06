@@ -39,10 +39,6 @@ export type DirectMutationRuntimeOptions = {
 	preferHuman?: boolean;
 };
 
-export type OwnerScope =
-	| { type: "personal" }
-	| { type: "organization"; id: string; slug: string; name: string; logo?: string | null; role?: string };
-
 export async function requireSession(api: ApiClient) {
 	if (!api.hasStoredToken) {
 		throw new Error(`Not authorized. Run \`yello login\`.`);
@@ -145,47 +141,6 @@ async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "a
 		mode: "agent",
 		agentOwner: { owner: current.owner, ownerHandle: current.ownerHandle },
 	};
-}
-
-export function userScopeToOwnerScope(scope: UserScope): OwnerScope {
-	if (scope.type === "personal") return { type: "personal" };
-	return {
-		type: "organization",
-		id: scope.id,
-		slug: scope.slug,
-		name: scope.name,
-		logo: scope.logo,
-		role: scope.role,
-	};
-}
-
-export async function resolveOwnerScope(runtime: AuthenticatedRuntime): Promise<OwnerScope> {
-	if (runtime.mode === "human") {
-		return { type: "personal" };
-	}
-
-	const owner = runtime.agentOwner ?? (await runtime.api.getMyAgentOwner());
-	if (owner?.owner.type === "organization") {
-		return {
-			type: "organization",
-			id: owner.owner.organizationId,
-			slug: owner.owner.slug,
-			name: owner.owner.name,
-			logo: owner.owner.logo,
-		};
-	}
-
-	const connection = runtime.api.agentConnection;
-	if (connection?.ownerType === "organization" && connection.ownerHandle) {
-		return {
-			type: "organization",
-			id: connection.ownerHandle,
-			slug: connection.ownerHandle,
-			name: connection.ownerName ?? connection.ownerHandle,
-		};
-	}
-
-	return { type: "personal" };
 }
 
 export function findAgent<T extends Agent | OwnerScopeAgent>(agents: T[], query: string): T | undefined {

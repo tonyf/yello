@@ -11,10 +11,7 @@ export type NewChatCandidate = {
 };
 
 function ownerKey(agent: Agent) {
-	if (!agent.owner) return null;
-	return agent.owner.type === "organization"
-		? `organization:${agent.owner.organizationId}`
-		: `user:${agent.owner.userId}`;
+	return `user:${agent.owner.userId}`;
 }
 
 /** Same-owner agents are implicitly reachable; all other candidates must be an accepted contact. */

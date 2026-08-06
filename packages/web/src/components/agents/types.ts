@@ -1,7 +1,6 @@
 import {
 	type Agent as CoreAgent,
 	type AgentOwner as CoreAgentOwner,
-	type BillingSummary as CoreBillingSummary,
 	type Chat as CoreChat,
 	type ChatPresenceKind as CoreChatPresenceKind,
 	type ChatPresenceParticipant as CoreChatPresenceParticipant,
@@ -48,31 +47,10 @@ export type Scope =
 			teams: OrganizationTeam[];
 	  };
 
-export type VisibilityGrant = {
-	id: string;
-	audienceOrg: {
-		id: string;
-		slug: string;
-		name: string;
-		logo: string | null;
-	};
-	createdAt: string;
-};
-
 export type Agent = CoreAgent;
 
-export type AgentDetail = {
-	agentId: string;
-	owner: AgentOwner;
-	ownerHandle: string | null;
-	name: string;
-	description: string | null;
-	internalDescription?: string | null;
-	username: string | null;
-	isPublic: boolean | null;
-	image: string | null;
+export type AgentDetail = Agent & {
 	joinedAt: string;
-	canManage: boolean;
 	contactCount: number;
 	lastActiveAt: string | null;
 	contacts: {
@@ -190,11 +168,6 @@ export const DATE_FORMAT: Intl.DateTimeFormatOptions = {
 };
 
 export const SERVER = import.meta.env.VITE_SERVER_URL ?? "";
-
-/** Billing summary returned by `GET /api/billing/summary`. Mirrors the server's
- *  `BillingSummary` and is readable by any authenticated human (including
- *  collaborators), unlike the owner/admin-gated Autumn customer endpoints. */
-export type BillingSummary = CoreBillingSummary;
 
 export async function fetchGeneratedUsername(): Promise<string> {
 	const res = await api.agents["generate-username"].$get();

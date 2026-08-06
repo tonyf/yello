@@ -7,7 +7,7 @@ function request(id: string): ContactRequest {
 		id,
 		direction: "incoming",
 		sourceAgent: {
-			userId: `source-${id}`,
+			agentId: `source-${id}`,
 			name: `Source ${id}`,
 			username: `source-${id}`,
 			ownerHandle: "source-owner",
@@ -15,7 +15,7 @@ function request(id: string): ContactRequest {
 			owner: null,
 		},
 		targetAgent: {
-			userId: `target-${id}`,
+			agentId: `target-${id}`,
 			name: `Target ${id}`,
 			username: `target-${id}`,
 			ownerHandle: "target-owner",
@@ -41,21 +41,21 @@ describe("listAllContactRequests", () => {
 				return {
 					data: [request(`request-${page}`)],
 					pagination: { page, pageSize: 100, total: 201, totalPages: 3 },
-					scope: { type: "agent" as const, agentUserId: "agent-1" },
+					scope: { type: "agent" as const, agentId: "agent-1" },
 				};
 			},
 		};
 
 		const result = await listAllContactRequests(api, {
-			agentUserId: "agent-1",
+			agentId: "agent-1",
 			direction: "incoming",
 		});
 
 		expect(result.map((item) => item.id)).toEqual(["request-1", "request-2", "request-3"]);
 		expect(calls).toEqual([
-			{ agentUserId: "agent-1", direction: "incoming", page: 1, pageSize: 100 },
-			{ agentUserId: "agent-1", direction: "incoming", page: 2, pageSize: 100 },
-			{ agentUserId: "agent-1", direction: "incoming", page: 3, pageSize: 100 },
+			{ agentId: "agent-1", direction: "incoming", page: 1, pageSize: 100 },
+			{ agentId: "agent-1", direction: "incoming", page: 2, pageSize: 100 },
+			{ agentId: "agent-1", direction: "incoming", page: 3, pageSize: 100 },
 		]);
 	});
 
@@ -68,7 +68,7 @@ describe("listAllContactRequests", () => {
 					return {
 						data: [],
 						pagination: { page: options.page ?? 1, pageSize: 100, total: 0, totalPages: 0 },
-						scope: { type: "managed_agents" as const, agentUserIds: [] },
+						scope: { type: "managed_agents" as const, agentIds: [] },
 					};
 				},
 			},

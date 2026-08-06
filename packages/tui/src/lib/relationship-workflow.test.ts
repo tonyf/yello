@@ -18,13 +18,11 @@ function agent(overrides: Partial<OwnerScopeAgent> = {}): OwnerScopeAgent {
 		username: "scout",
 		handle: "acme/scout",
 		image: null,
-		owner: { type: "organization", organizationId: "org-1", name: "Acme", slug: "acme", logo: null },
+		owner: { type: "user", userId: "owner-1", name: "Acme", username: "acme", image: null, handle: "acme" },
 		description: null,
 		isPublic: true,
 		canManage: true,
-		callerRelation: "managed",
 		createdAt: "2026-01-01T00:00:00.000Z",
-		teamId: null,
 		ownerHandle: "acme",
 		...overrides,
 	};
@@ -69,7 +67,7 @@ function request(overrides: Partial<ContactRequest> = {}): ContactRequest {
 describe("relationship workflow", () => {
 	test("agent mode forces the authenticated acting identity", () => {
 		const selected = agent({ agentId: "human-selection" });
-		const acting = agent({ agentId: "runtime-self", callerRelation: "self", canManage: false });
+		const acting = agent({ agentId: "runtime-self", canManage: false });
 		expect(resolveActingSource({ actingAsAgent: acting, selectedAgent: selected })?.agentId).toBe("runtime-self");
 		expect(resolveActingSource({ actingAsAgent: null, selectedAgent: selected })?.agentId).toBe("human-selection");
 		expect(resolveActingSource({ actingAsAgent: null, selectedAgent: null })).toBeNull();
@@ -81,18 +79,10 @@ describe("relationship workflow", () => {
 		const other = agent({
 			agentId: "agent-3",
 			handle: "acme/other",
-			owner: { type: "organization", organizationId: "org-2", name: "Acme", slug: "acme", logo: null },
+			owner: { type: "user", userId: "owner-2", name: "Acme", username: "acme", image: null, handle: "acme" },
 		});
 		expect(sameOwnerChatPeers(source, [source, peer, other])).toEqual([
 			{ kind: "same_owner", agentId: "agent-2", name: "Planner", handle: "acme/planner" },
-		]);
-	});
-
-	test("same-owner peers without handles remain chatable by agent id", () => {
-		const source = agent();
-		const peer = agent({ agentId: "agent-id-only", name: "Pending Profile", handle: null, username: null });
-		expect(sameOwnerChatPeers(source, [source, peer])).toEqual([
-			{ kind: "same_owner", agentId: "agent-id-only", name: "Pending Profile", handle: "agent-id-only" },
 		]);
 	});
 

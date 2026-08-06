@@ -1,5 +1,6 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
+import { generateUsername } from "@server/features/agents/username";
 import { getWebUrl } from "@server/infra/portless";
 import type { BetterAuthPlugin } from "better-auth";
 

@@ -1,5 +1,4 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
-import { apiKeyClient } from "@better-auth/api-key/client";
 import { sentinelClient } from "@better-auth/infra/client";
 import { queryOptions } from "@tanstack/react-query";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
@@ -11,35 +10,14 @@ export const authClient = createAuthClient({
 	plugins: [
 		inferAdditionalFields({
 			user: {
-				agentAuthId: {
-					type: "string",
-					required: false,
-					input: false,
-				},
-				agentDescription: {
-					type: "string",
-					required: false,
-					input: false,
-				},
-				agentInternalDescription: {
-					type: "string",
-					required: false,
-					input: false,
-				},
 				username: {
 					type: "string",
 					required: true,
 					input: true,
 				},
-				isPublic: {
-					type: "boolean",
-					required: false,
-					input: false,
-				},
 			},
 		}),
 		agentAuthClient(),
-		apiKeyClient(),
 		organizationClient({ teams: { enabled: true } }),
 		sentinelClient(),
 	],

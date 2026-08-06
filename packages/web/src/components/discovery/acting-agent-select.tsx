@@ -11,7 +11,7 @@ export function ActingAgentSelect({
 }: {
 	agents: ReadonlyArray<OwnerScopeAgent & { username: string; handle: string }>;
 	value: string | null;
-	onValueChange: (agentUserId: string) => void;
+	onValueChange: (agentId: string) => void;
 	disabled?: boolean;
 }) {
 	return (
@@ -25,7 +25,7 @@ export function ActingAgentSelect({
 				<SelectContent>
 					<SelectGroup>
 						{agents.map((agent) => (
-							<SelectItem key={agent.userId} value={agent.userId}>
+							<SelectItem key={agent.agentId} value={agent.agentId}>
 								<span className="truncate">{agent.name}</span>
 								<span className="truncate text-muted-foreground">{agent.handle}</span>
 							</SelectItem>

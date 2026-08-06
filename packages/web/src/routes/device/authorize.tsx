@@ -1,15 +1,14 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { Bot, CheckCircle2, Loader2, Monitor, User, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, Monitor, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
-import { type DeviceAuthOptions, deviceAuthScopeFromSelection, formatDeviceAgentLabel } from "@/lib/device-auth";
+import type { DeviceAuthOptions } from "@/lib/device-auth";
 
 type AuthorizeSearch = {
 	user_code?: string;
@@ -42,7 +41,6 @@ function DeviceAuthorizePage() {
 
 	const [code, setCode] = useState(user_code ?? "");
 	const [options, setOptions] = useState<DeviceAuthOptions | null>(null);
-	const [selectedScope, setSelectedScope] = useState("user");
 	const [state, setState] = useState<AuthState>("idle");
 	const [loadingOptions, setLoadingOptions] = useState(false);
 	const [errorMsg, setErrorMsg] = useState("");
@@ -64,7 +62,6 @@ function DeviceAuthorizePage() {
 			const data = (await res.json()) as DeviceAuthOptions;
 			setOptions(data);
 			setCode(data.request.userCode);
-			setSelectedScope("user");
 		} catch (err) {
 			setOptions(null);
 			setState("error");
@@ -96,7 +93,6 @@ function DeviceAuthorizePage() {
 				const data = (await res.json()) as DeviceAuthOptions;
 				setOptions(data);
 				setCode(data.request.userCode);
-				setSelectedScope("user");
 			} catch (err) {
 				setOptions(null);
 				setState("error");
@@ -123,11 +119,9 @@ function DeviceAuthorizePage() {
 		setErrorMsg("");
 
 		try {
-			const scope = deviceAuthScopeFromSelection(selectedScope);
 			const res = await api["device-auth"].approve.$post({
 				json: {
 					userCode: cleanUserCode(code),
-					scope,
 				},
 			});
 
@@ -205,8 +199,7 @@ function DeviceAuthorizePage() {
 					</div>
 					<h1 className="display text-2xl">Authorize Device</h1>
 					<p className="text-sm text-muted-foreground">
-						A terminal or CLI application is requesting access. Choose whether it should be authorized as you or
-						as one of your agents.
+						A terminal or CLI application is requesting access to your human account.
 					</p>
 				</div>
 
@@ -239,28 +232,9 @@ function DeviceAuthorizePage() {
 							</div>
 
 							{options && (
-								<div className="grid gap-2">
-									<Label htmlFor="scope">Authorize as</Label>
-									<Select value={selectedScope} onValueChange={setSelectedScope}>
-										<SelectTrigger id="scope">
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectGroup>
-												<SelectItem value="user">
-													<User className="size-4" />
-													{options.user.name} ({options.user.email})
-												</SelectItem>
-												{options.manageableAgents.map((agent) => (
-													<SelectItem key={agent.userId} value={`agent:${agent.userId}`}>
-														<Bot className="size-4" />
-														{formatDeviceAgentLabel(agent)}
-													</SelectItem>
-												))}
-											</SelectGroup>
-										</SelectContent>
-									</Select>
-								</div>
+								<p className="rounded-md border bg-muted/40 p-3 text-sm">
+									Authorize as {options.user.name} ({options.user.email})
+								</p>
 							)}
 
 							{state === "error" && (

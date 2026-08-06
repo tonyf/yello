@@ -13,7 +13,7 @@ import {
 	resolveRequestScope,
 	WorkflowError,
 } from "../../lib/relationships.js";
-import { type ApiClient, directMutationAgentUserId, requireDirectMutationRuntime } from "../../lib/runtime.js";
+import { type ApiClient, directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
 export type ContactRequestAction = "accept" | "reject" | "approve" | "deny";
 
@@ -79,7 +79,7 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 
 				if (directRuntime.mode === "agent") {
 					const result = await performAction(action, directRuntime, { id: requestId } as ContactRequest);
-					const actingAgentUserId = directMutationAgentUserId(directRuntime);
+					const actingAgentId = directMutationAgentId(directRuntime);
 
 					if (flags.json) {
 						printJson(
@@ -87,7 +87,7 @@ export function defineContactRequestAction(action: ContactRequestAction) {
 								`contactRequests.${action}`,
 								{
 									actingAgent: {
-										userId: actingAgentUserId,
+										agentId: actingAgentId,
 										name: directRuntime.api.agentConnection?.name ?? null,
 										handle: null,
 										username: null,

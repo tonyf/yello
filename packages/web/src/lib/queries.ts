@@ -6,7 +6,6 @@ import type {
 	Agent,
 	AgentCapabilitiesResponse,
 	AgentDetail,
-	BillingSummary,
 	Chat,
 	ChatPermissions,
 	ChatPiiRevealsResponse,
@@ -122,8 +121,6 @@ export type OrganizationDetails = {
 	teams?: OrganizationTeam[];
 };
 
-export type CreateAgentOwner = { type: "user" } | { type: "organization"; organizationId: string; teamId?: string };
-
 export class ApiRequestError extends Error {
 	constructor(
 		message: string,
@@ -177,7 +174,6 @@ export const queryKeys = {
 				? (["agents", "capabilities", agentId, "viewer", viewerId] as const)
 				: (["agents", "capabilities", agentId] as const),
 		pendingRuntime: (authAgentId: string) => ["agents", "pendingRuntime", authAgentId] as const,
-		visibilityGrants: (agentId: string) => ["agents", "visibilityGrants", agentId] as const,
 	},
 	scopes: {
 		me: (viewerId?: string) =>
@@ -215,9 +211,6 @@ export const queryKeys = {
 	},
 	username: {
 		generate: () => ["username", "generate"] as const,
-	},
-	billing: {
-		summary: (scope: string) => ["billing", "summary", scope] as const,
 	},
 	presence: {
 		snapshots: (userIds: readonly string[], chatId: string | null) =>
@@ -295,20 +288,6 @@ export function useOrganizationDetails(slug: string, viewerId: string | undefine
 		},
 		enabled: enabled && !!slug && !!viewerId,
 		retry: false,
-	});
-}
-
-export function useBillingSummary(scope = "personal") {
-	return useQuery<BillingSummary>({
-		queryKey: queryKeys.billing.summary(scope),
-		queryFn: async () => {
-			const res = await api.billing.summary.$get({ query: { scope } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load billing summary");
-			}
-			return (await res.json()) as BillingSummary;
-		},
 	});
 }
 
@@ -452,30 +431,6 @@ export function useAgentProfile(
 // Mutation Hooks
 // ---------------------------------------------------------------------------
 
-export function useCreateAgent() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (body: {
-			agentName: string;
-			description?: string;
-			internalDescription?: string;
-			username?: string;
-			isPublic?: boolean;
-			owner: CreateAgentOwner;
-		}) => {
-			const res = await api.agents.$post({ json: body });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new ApiRequestError((err as { error?: string }).error ?? "Failed to create agent", res.status);
-			}
-			return res.json();
-		},
-		onSuccess: () => {
-			invalidateOwnedAgentInventories(qc);
-		},
-	});
-}
-
 function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) {
 	void qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
 	void qc.invalidateQueries({ queryKey: ["discovery", "owner-agents"] });
@@ -492,10 +447,9 @@ export function useUpdateAgent() {
 			patch: {
 				name?: string;
 				username?: string;
-				description?: string;
-				internalDescription?: string;
+				description?: string | null;
+				image?: string | null;
 				isPublic?: boolean;
-				teamId?: string | null;
 			};
 		}) => {
 			const patchRes = await api.agents[":id"].$patch({ param: { id: agentId }, json: patch });
@@ -921,64 +875,6 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 		enabled: !!endpointId && enabled,
 	});
 }
-
-export function useVisibilityGrants(agentId: string | undefined) {
-	return useQuery<{ grants: VisibilityGrant[] }>({
-		queryKey: queryKeys.agents.visibilityGrants(agentId ?? ""),
-		queryFn: async () => {
-			const res = await api.agents[":id"]["visibility-grants"].$get({ param: { id: agentId ?? "" } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load visibility grants");
-			}
-			return res.json();
-		},
-		enabled: !!agentId,
-	});
-}
-
-export function useCreateVisibilityGrant(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (organizationSlug: string) => {
-			const res = await api.agents[":id"]["visibility-grants"].$post({
-				param: { id: agentId },
-				json: { organizationSlug },
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to add visibility grant");
-			}
-			return res.json() as Promise<{ grant: VisibilityGrant }>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentId) });
-		},
-	});
-}
-
-export function useDeleteVisibilityGrant(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (grantId: string) => {
-			const res = await api.agents[":id"]["visibility-grants"][":grantId"].$delete({
-				param: { id: agentId, grantId },
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to remove visibility grant");
-			}
-			return res.json() as Promise<{ deleted: boolean }>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.agents.visibilityGrants(agentId) });
-		},
-	});
-}
-
-// ---------------------------------------------------------------------------
-// Signup Invite Hooks
-// ---------------------------------------------------------------------------
 
 export function useSignupInvites() {
 	return useQuery<SignupInvite[]>({

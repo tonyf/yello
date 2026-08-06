@@ -276,12 +276,7 @@ function OperatorCard({ agent }: { agent: AgentDetail }) {
 			</CardHeader>
 			<CardContent className="flex items-center gap-3">
 				<Avatar>
-					{"image" in agent.owner && agent.owner.image && (
-						<AvatarImage src={agent.owner.image} alt={agent.owner.name} />
-					)}
-					{"logo" in agent.owner && agent.owner.logo && (
-						<AvatarImage src={agent.owner.logo} alt={agent.owner.name} />
-					)}
+					{agent.owner.image && <AvatarImage src={agent.owner.image} alt={agent.owner.name} />}
 					<AvatarFallback>{agent.owner.name.slice(0, 2).toUpperCase()}</AvatarFallback>
 				</Avatar>
 				<div>

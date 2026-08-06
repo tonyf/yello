@@ -10,9 +10,11 @@ function agent(agentId: string, ownerId: string): Agent {
 		username: agentId,
 		handle: `${ownerId}/${agentId}`,
 		ownerHandle: ownerId,
-		owner: { type: "organization", organizationId: ownerId, name: ownerId, slug: ownerId, logo: null },
+		owner: { type: "user", userId: ownerId, name: ownerId, username: ownerId, image: null, handle: ownerId },
 		description: null,
+		image: null,
 		isPublic: false,
+		canManage: true,
 	};
 }
 

@@ -29,19 +29,19 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 			username: "",
 			name: "",
 			description: "",
-			internalDescription: "",
 			isPublic: false,
 		},
 		onSubmit: async ({ value }) => {
 			if (!agent) return;
 			try {
 				await updateAgent.mutateAsync({
-					userId: agent.userId,
+					agentId: agent.agentId,
 					patch: {
 						name: value.name.trim(),
-						...(!agent.username ? { username: value.username.trim() || undefined } : {}),
+						...(value.username.trim() && value.username.trim() !== agent.username
+							? { username: value.username.trim() }
+							: {}),
 						description: value.description.trim(),
-						internalDescription: value.internalDescription.trim(),
 						isPublic: value.isPublic,
 					},
 				});
@@ -57,10 +57,9 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 		if (!agent) return;
 		form.reset();
 		form.setFieldValue("name", agent.name);
-		form.setFieldValue("username", agent.username ?? "");
+		form.setFieldValue("username", agent.username);
 		form.setFieldValue("description", agent.description ?? "");
-		form.setFieldValue("internalDescription", agent.agentInternalDescription ?? "");
-		form.setFieldValue("isPublic", agent.isPublic ?? false);
+		form.setFieldValue("isPublic", agent.isPublic);
 	}, [agent, form]);
 
 	return (
@@ -124,23 +123,6 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 										onChange={(e) => field.handleChange(e.target.value)}
 										rows={2}
 									/>
-								</div>
-							)}
-						</form.Field>
-
-						<form.Field name="internalDescription">
-							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="edit-internal-description">Internal description</Label>
-									<Textarea
-										id="edit-internal-description"
-										value={field.state.value}
-										onChange={(e) => field.handleChange(e.target.value)}
-										rows={2}
-									/>
-									<p className="text-xs text-muted-foreground">
-										Internal is for your team; the external description is what the directory shows.
-									</p>
 								</div>
 							)}
 						</form.Field>

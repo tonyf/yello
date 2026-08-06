@@ -1,9 +1,7 @@
 import "dotenv/config";
 import * as Sentry from "@sentry/bun";
 import api from "@server/api/index";
-import { dbPool } from "@server/db";
-import type { AuthType } from "@server/features/auth/auth";
-import { auth } from "@server/features/auth/auth";
+import { type AuthType, auth } from "@server/features/auth";
 import { validateEnv } from "@server/infra/env";
 import { logger, serializeError } from "@server/infra/logger";
 import { closeRedisClient, getRedisClient } from "@server/infra/redis";
@@ -122,7 +120,6 @@ const app = new Hono<{ Variables: AuthType }>({
 				logger.warn("readiness: redis check failed", serializeError(error));
 			}
 		}
-
 		return c.json({ ready, checks }, ready ? 200 : 503);
 	})
 	.get("/.well-known/agent-configuration", async (c) => {
@@ -160,6 +157,8 @@ app.onError((error, c) => {
 	return c.json({ error: "Internal server error" }, 500);
 });
 
+import { dbPool } from "@server/db";
+
 // Leave headroom inside Railway's 10s drain window (railway.toml drainingSeconds).
 const SHUTDOWN_GRACE_MS = 8_000;
 
@@ -194,6 +193,6 @@ if (import.meta.main) {
 	process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
-export { app };
 export type AppType = typeof app;
 export type { ApiType } from "@server/api/index";
+export { app };

@@ -18,13 +18,11 @@ const source: OwnerScopeAgent = {
 	username: "scout",
 	handle: "acme/scout",
 	image: null,
-	owner: { type: "organization", organizationId: "org-1", name: "Acme", slug: "acme", logo: null },
+	owner: { type: "user", userId: "owner-1", name: "Acme", username: "acme", image: null, handle: "acme" },
 	description: null,
 	isPublic: true,
 	canManage: true,
-	callerRelation: "managed",
 	createdAt: "2026-01-01T00:00:00.000Z",
-	teamId: null,
 	ownerHandle: "acme",
 };
 

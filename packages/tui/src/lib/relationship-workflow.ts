@@ -24,11 +24,7 @@ export function resolveActingSource(input: {
 }
 
 export function sameOwner(left: OwnerScopeAgent, right: OwnerScopeAgent): boolean {
-	if (!left.owner || !right.owner || left.owner.type !== right.owner.type) return false;
-	return left.owner.type === "user"
-		? left.owner.userId === (right.owner as Extract<OwnerScopeAgent["owner"], { type: "user" }>).userId
-		: left.owner.organizationId ===
-				(right.owner as Extract<OwnerScopeAgent["owner"], { type: "organization" }>).organizationId;
+	return left.owner.userId === right.owner.userId;
 }
 
 export function sameOwnerChatPeers(source: OwnerScopeAgent, agents: OwnerScopeAgent[]): ChatPeer[] {
@@ -39,7 +35,7 @@ export function sameOwnerChatPeers(source: OwnerScopeAgent, agents: OwnerScopeAg
 				kind: "same_owner",
 				agentId: agent.agentId,
 				name: agent.name,
-				handle: agent.handle ?? agent.agentId,
+				handle: agent.handle,
 			} as const,
 		];
 	});

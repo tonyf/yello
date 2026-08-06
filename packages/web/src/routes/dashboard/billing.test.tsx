@@ -1,6 +1,19 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BillingPage } from "@/routes/dashboard/billing";
+
+const mocks = vi.hoisted(() => ({
+	setActive: vi.fn(),
+	refetch: vi.fn(),
+	attach: vi.fn(),
+	openCustomerPortal: vi.fn(),
+	customer: {
+		subscriptions: [{ planId: "standard", addOn: false, plan: { name: "Standard" } }],
+		balances: { agents: { usage: 2, granted: 10, remaining: 8, unlimited: false } },
+		flags: { webhooks: true },
+	},
+}));
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => () => ({}),
@@ -8,57 +21,26 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("autumn-js/react", () => ({
 	useCustomer: () => ({
-		attach: vi.fn(),
-		openCustomerPortal: vi.fn(),
-		refetch: vi.fn(),
-	}),
-}));
-
-vi.mock("@tanstack/react-query", () => ({
-	useQueryClient: () => ({
-		invalidateQueries: vi.fn(),
+		data: mocks.customer,
+		isLoading: false,
+		error: null,
+		attach: mocks.attach,
+		openCustomerPortal: mocks.openCustomerPortal,
+		refetch: mocks.refetch,
 	}),
 }));
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
-		useSession: () => ({ data: { user: { id: "viewer-1" } }, isPending: false }),
+		useSession: () => ({
+			data: { user: { id: "viewer-1" }, session: { activeOrganizationId: null } },
+			isPending: false,
+		}),
+		organization: { setActive: mocks.setActive },
 	},
 }));
 
-const summaries = {
-	personal: {
-		scope: { type: "personal" as const },
-		enabled: true,
-		available: true,
-		plan: { id: "standard", name: "Standard" },
-		agents: { used: 2, granted: 10, remaining: 8, unlimited: false },
-		webhooks: true,
-	},
-	"org-admin": {
-		scope: { type: "organization" as const, organizationId: "org-admin" },
-		enabled: true,
-		available: true,
-		plan: { id: "free", name: "Free" },
-		agents: { used: 1, granted: 1, remaining: 0, unlimited: false },
-		webhooks: false,
-	},
-	"org-member": {
-		scope: { type: "organization" as const, organizationId: "org-member" },
-		enabled: true,
-		available: true,
-		plan: { id: "org", name: "Org" },
-		agents: { used: 12, granted: 0, remaining: 0, unlimited: true },
-		webhooks: true,
-	},
-};
-
 vi.mock("@/lib/queries", () => ({
-	queryKeys: {
-		billing: {
-			summary: (scope: string) => ["billing", "summary", scope],
-		},
-	},
 	useMeScopes: () => ({
 		data: {
 			scopes: [
@@ -87,39 +69,46 @@ vi.mock("@/lib/queries", () => ({
 		},
 		isPending: false,
 	}),
-	useBillingSummary: (scope = "personal") => ({
-		data: summaries[scope as keyof typeof summaries],
-		isLoading: false,
-		error: null,
-	}),
 }));
 
 describe("BillingPage", () => {
-	test("renders personal and organization billing scopes with actions only for managers", () => {
+	beforeEach(() => {
+		mocks.setActive.mockReset().mockResolvedValue({});
+		mocks.refetch.mockReset().mockResolvedValue(undefined);
+	});
+
+	test("renders only the active scope, derived from the Autumn customer", () => {
 		render(<BillingPage />);
 
-		expect(screen.getByText("Personal")).toBeInTheDocument();
-		expect(screen.getByText("Acme")).toBeInTheDocument();
-		expect(screen.getByText("Readonly Org")).toBeInTheDocument();
+		expect(screen.getByText("Your personal billing scope")).toBeInTheDocument();
+		expect(screen.getAllByText("Standard").length).toBeGreaterThan(0);
+		expect(screen.getByText("2 / 10")).toBeInTheDocument();
+		expect(screen.getByText("Enabled")).toBeInTheDocument();
+		expect(screen.queryByText("@acme organization billing")).not.toBeInTheDocument();
+	});
 
-		const personalCard = screen.getByText("Personal").closest('[data-slot="card"]');
-		const adminOrgCard = screen.getByText("Acme").closest('[data-slot="card"]');
-		const memberOrgCard = screen.getByText("Readonly Org").closest('[data-slot="card"]');
-		expect(personalCard).not.toBeNull();
-		expect(adminOrgCard).not.toBeNull();
-		expect(memberOrgCard).not.toBeNull();
+	test("switching scope sets the active organization before showing its billing", async () => {
+		const user = userEvent.setup();
+		render(<BillingPage />);
 
-		expect(within(personalCard as HTMLElement).getByText("2 / 10")).toBeInTheDocument();
-		expect(within(adminOrgCard as HTMLElement).getByText("@acme organization billing")).toBeInTheDocument();
-		expect(
-			within(adminOrgCard as HTMLElement).getAllByRole("button", { name: /choose plan/i }).length,
-		).toBeGreaterThan(0);
-		expect(within(memberOrgCard as HTMLElement).getByText("@readonly organization billing")).toBeInTheDocument();
-		expect(
-			within(memberOrgCard as HTMLElement).queryByRole("button", { name: /choose plan/i }),
-		).not.toBeInTheDocument();
-		expect(
-			within(memberOrgCard as HTMLElement).getByText("Only owners and admins can change this plan."),
-		).toBeInTheDocument();
+		await user.click(screen.getByRole("combobox", { name: "Billing scope" }));
+		await user.click(await screen.findByRole("option", { name: "Acme" }));
+
+		expect(mocks.setActive).toHaveBeenCalledWith({ organizationId: "org-admin" });
+		expect(mocks.refetch).toHaveBeenCalled();
+		expect(await screen.findByText("@acme organization billing")).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: /choose plan/i }).length).toBeGreaterThan(0);
+	});
+
+	test("non-managers get a read-only card for their organization", async () => {
+		const user = userEvent.setup();
+		render(<BillingPage />);
+
+		await user.click(screen.getByRole("combobox", { name: "Billing scope" }));
+		await user.click(await screen.findByRole("option", { name: "Readonly Org" }));
+
+		expect(mocks.setActive).toHaveBeenCalledWith({ organizationId: "org-member" });
+		expect(await screen.findByText("Only owners and admins can change this plan.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /choose plan/i })).not.toBeInTheDocument();
 	});
 });

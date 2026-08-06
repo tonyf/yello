@@ -1,2176 +1,366 @@
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Mocks — must be declared before importing the router
-// ---------------------------------------------------------------------------
-
-let currentUser: { id: string; name: string; email: string; [k: string]: unknown } = {
-	id: "human-1",
-	name: "Human Admin",
-	email: "admin@example.com",
-};
-let currentAgentSession: unknown = null;
-
-const currentSession = { id: "session-1", userId: "human-1" };
-
-function setCurrentUser(u: typeof currentUser) {
-	currentUser = u;
-}
-
-function setCurrentAgentSession(agentSession: unknown) {
-	currentAgentSession = agentSession;
-}
-
-// -- Chainable Drizzle mock --------------------------------------------------
-
-type DbResult = unknown[];
-
-let dbResults: DbResult[] = [];
-let dbResultIndex = 0;
-
-function pushDbResult(...results: DbResult[]) {
-	dbResults.push(...results);
-}
-
-function resetDbResults() {
-	dbResults = [];
-	dbResultIndex = 0;
-}
-
-function nextDbResult(): DbResult {
-	const result = dbResults[dbResultIndex] ?? [];
-	dbResultIndex++;
-	return result;
-}
-
-function createChainableMock(): Record<string, unknown> {
-	const handler: ProxyHandler<() => unknown> = {
-		get(_target, prop) {
-			if (prop === "then") {
-				const result = nextDbResult();
-				return (resolve: (v: unknown) => void) => resolve(result);
-			}
-			return new Proxy(() => {}, handler);
-		},
-		apply(_target, _thisArg, _args) {
-			return new Proxy(() => {}, handler);
-		},
-	};
-	return new Proxy(() => {}, handler) as unknown as Record<string, unknown>;
-}
-
-const mockUpdateSet = vi.fn();
-
-const mockDb = {
-	select: (...args: unknown[]) =>
-		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).select(...args),
-	insert: (...args: unknown[]) =>
-		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).insert(...args),
-	update: (..._args: unknown[]) => ({
-		set: (values: unknown) => {
-			mockUpdateSet(values);
-			return createChainableMock();
-		},
-	}),
-	delete: (...args: unknown[]) =>
-		(createChainableMock() as Record<string, (...a: unknown[]) => unknown>).delete(...args),
-	transaction: vi.fn(async (callback: (tx: Record<string, unknown>) => unknown) => callback(mockDb)),
+type Actor = {
+	user: { id: string } | null;
+	agent: { id: string; capabilityGrants: Array<{ capability: string }> } | null;
 };
 
-vi.mock("@server/db", () => ({ db: mockDb }));
+let actor: Actor = { user: null, agent: null };
 
-vi.mock("dotenv/config", () => ({}));
-
-const mockAgentSessionHasCapability = vi.fn<(...args: unknown[]) => boolean>(() => true);
-const mockCreateApiKey = vi
-	.fn<(...args: unknown[]) => Promise<{ key: string }>>()
-	.mockResolvedValue({ key: "agent-api-key" });
-const mockEnrollAgentInOrg = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("agent-user-1");
-
-vi.mock("@server/features/auth/auth", () => ({
-	agentSessionHasCapability: (...args: unknown[]) => mockAgentSessionHasCapability(...args),
-	auth: {
-		api: {
-			createApiKey: (...args: unknown[]) => mockCreateApiKey(...args),
-		},
-	},
-	requireAuth: vi.fn(
-		async (
-			c: {
-				get: (k: string) => unknown;
-				json: (b: unknown, s: number) => Response;
-				set: (k: string, v: unknown) => void;
-			},
-			next: () => Promise<void>,
-		) => {
-			if (!currentUser) {
-				return c.json({ error: "Unauthorized" }, 401);
-			}
-			c.set("user", currentUser);
-			c.set("session", currentSession);
-			c.set("agentSession", currentAgentSession);
-			await next();
-		},
-	),
-	enrollAgentInOrg: (...args: unknown[]) => mockEnrollAgentInOrg(...args),
-}));
-
-const mockRequireHumanUser = vi.fn<(...args: unknown[]) => Promise<{ role: string } | null>>();
-const mockRequireOrgAdmin = vi.fn<(...args: unknown[]) => Promise<{ id: string; role: string } | null>>();
-
-vi.mock("@server/features/auth/authorization", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/features/auth/authorization")>()),
-	requireHumanUser: (...args: unknown[]) => mockRequireHumanUser(...args),
-	requireOrgAdmin: (...args: unknown[]) => mockRequireOrgAdmin(...args),
-}));
-
-const mockDeleteAgentAfterRelationshipMutations = vi
-	.fn<(...args: unknown[]) => Promise<boolean>>()
-	.mockResolvedValue(true);
-vi.mock("@server/features/contacts/contact-relationships", () => ({
-	deleteAgentAfterRelationshipMutations: (...args: unknown[]) => mockDeleteAgentAfterRelationshipMutations(...args),
-}));
-
-const mockGetAgentStats = vi.fn();
-vi.mock("@server/features/agents/agent-stats", () => ({
-	getAgentStats: (...args: unknown[]) => mockGetAgentStats(...args),
-}));
-
-const mockCanAddAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
-const mockHasOrganizationPlan = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
-const mockTrackAgentDelta = vi.fn<(...args: unknown[]) => Promise<void>>().mockResolvedValue(undefined);
-
-vi.mock("@server/features/billing", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/features/billing")>()),
-	canAddAgent: (...args: unknown[]) => mockCanAddAgent(...args),
-	hasOrganizationPlan: (...args: unknown[]) => mockHasOrganizationPlan(...args),
-	lockAndCheckAgentCreationQuota: (...args: unknown[]) => mockCanAddAgent(...args),
-	trackAgentDelta: (...args: unknown[]) => mockTrackAgentDelta(...args),
-}));
-
-const mockCanManageAgent = vi.fn<(...args: unknown[]) => Promise<boolean>>().mockResolvedValue(true);
-const mockGetOwnerHandle = vi.fn((owner: Record<string, unknown>) =>
-	owner.type === "user" ? owner.username : owner.slug,
-);
-const mockGetUserScopes = vi.fn<(...args: unknown[]) => Promise<unknown[]>>();
-const mockListManagedAgentUserIds = vi.fn<(...args: unknown[]) => Promise<string[]>>().mockResolvedValue([]);
-const mockResolveAgentOwner = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({
-	type: "user",
-	userId: "human-1",
-	name: "Human Admin",
-	username: "human-admin",
+const agentRow = {
+	agentId: "agent-1",
+	name: "Helper",
+	username: "helper",
+	description: null,
 	image: null,
-});
-const mockResolveAgentOwnersMap = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>().mockResolvedValue({
-	"agent-u-1": {
-		type: "user",
-		userId: "human-1",
-		name: "Human Admin",
-		username: "human-admin",
-		image: null,
-	},
-	"agent-1": {
-		type: "user",
-		userId: "human-1",
-		name: "Human Admin",
-		username: "human-admin",
-		image: null,
-	},
-});
+	isPublic: true,
+	createdAt: new Date("2026-08-01T00:00:00.000Z"),
+	owner: { userId: "owner-1", name: "Alice", username: "alice", image: null },
+};
 
-vi.mock("@server/features/agents/agent-ownership", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@server/features/agents/agent-ownership")>()),
-	getAgentOwnership: async () => nextDbResult()[0] ?? null,
-	agentOwnershipRowsShareOwner: (
-		left: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
-		right: { ownerType: string; ownerUserId: string | null; ownerOrgId: string | null },
-	) =>
-		left.ownerType === right.ownerType &&
-		(left.ownerType === "user"
-			? !!left.ownerUserId && left.ownerUserId === right.ownerUserId
-			: !!left.ownerOrgId && left.ownerOrgId === right.ownerOrgId),
-	canManageAgent: (...args: unknown[]) => mockCanManageAgent(...args),
-	getAgentOwnerAccessForTargets: async (callerUserId: string, agentUserIds: string[]) => {
-		const allowed = await Promise.all(
-			agentUserIds.map(
-				async (agentUserId) => [agentUserId, await mockCanManageAgent(callerUserId, agentUserId)] as const,
-			),
-		);
-		const accessible = allowed.filter(([, canManage]) => canManage).map(([agentUserId]) => agentUserId);
-		return { manageable: new Set(accessible), readable: new Set(accessible) };
-	},
-	getOwnerHandle: (...args: [Record<string, unknown>]) => mockGetOwnerHandle(...args),
-	getUserScopes: (...args: unknown[]) => mockGetUserScopes(...args),
-	listManagedAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
-	listReadableAgentUserIds: (...args: unknown[]) => mockListManagedAgentUserIds(...args),
-	resolveAgentOwner: (...args: unknown[]) => mockResolveAgentOwner(...args),
-	resolveAgentOwnerFromRow: (...args: unknown[]) => mockResolveAgentOwner(...args),
-	resolveAgentOwnersMap: (...args: unknown[]) => mockResolveAgentOwnersMap(...args),
-}));
+const expectedRow = {
+	agentId: "agent-1",
+	name: "Helper",
+	username: "helper",
+	description: null,
+	image: null,
+	isPublic: true,
+	canManage: true,
+	createdAt: "2026-08-01T00:00:00.000Z",
+	handle: "alice/helper",
+	ownerHandle: "alice",
+	owner: { type: "user", userId: "owner-1", name: "Alice", username: "alice", image: null, handle: "alice" },
+};
 
-const mockGenerateUniqueUsername = vi.fn<(...args: unknown[]) => Promise<string>>().mockResolvedValue("bolt-42");
+// Awaited select-builder queries, routed by table + selected fields.
+const agentListQuery = vi.fn(async (): Promise<Array<typeof agentRow>> => [agentRow]);
+const agentTotalsQuery = vi.fn(async () => [{ total: 1 }]);
+const contactsQuery = vi.fn(
+	async (): Promise<
+		Array<{
+			contactId: string;
+			contactAgentId: string;
+			contactName: string;
+			contactImage: string | null;
+			policy: string | null;
+			addedAt: Date;
+		}>
+	> => [],
+);
+const chatsQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
+const peersQuery = vi.fn(async (): Promise<Array<{ peerAgentId: string }>> => []);
+const findAgent = vi.fn(async (): Promise<Record<string, unknown> | undefined> => undefined);
+const updateSet = vi.fn();
+const updateQuery = vi.fn(async (): Promise<Array<{ id: string }>> => [{ id: "agent-1" }]);
+const deleteAgentQuery = vi.fn(async () => []);
+const syncJobValues = vi.fn();
 
-vi.mock("@server/features/agents/username", () => ({
-	generateUniqueUsername: (...args: unknown[]) => mockGenerateUniqueUsername(...args),
-	isHandleRegistryConflict: () => false,
-	normalizeUsername: (value: string) =>
-		value
-			.trim()
-			.toLowerCase()
-			.replace(/[^a-z0-9-]+/g, "-")
-			.replace(/-+/g, "-")
-			.replace(/^-|-$/g, ""),
-	isValidUsername: (value: string) => /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/.test(value),
-	isUsernameAvailable: async (_username: string) => {
-		const [existingUser] = nextDbResult() as Array<{ id: string }>;
-		if (existingUser) return false;
-		const [existingOrganization] = nextDbResult() as Array<{ id: string }>;
-		return !existingOrganization;
-	},
-}));
-
-const mockSearchDirectoryAgents = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockResolveDirectorySource = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockSyncAgentDirectorySearchDocumentByUserId = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-const mockRemoveAgentDirectorySearchDocument = vi.fn<(...args: unknown[]) => Promise<unknown>>();
-class MockAgentSearchMutationError extends Error {
-	constructor(reason: string) {
-		super(`Agent directory search sync failed: ${reason}`);
-		this.name = "AgentSearchMutationError";
-	}
-}
-class MockDirectoryCursorError extends Error {
-	constructor() {
-		super("Invalid directory cursor");
-		this.name = "DirectoryCursorError";
-	}
-}
-const mockAssertAgentSearchMutationSucceeded = vi.fn((result: { ok?: boolean; reason?: string }) => {
-	if (!result.ok) {
-		throw new MockAgentSearchMutationError(result.reason ?? "unknown");
-	}
-});
-
-vi.mock("@server/infra/search", () => ({
-	AgentSearchMutationError: MockAgentSearchMutationError,
-	DirectoryCursorError: MockDirectoryCursorError,
-	MAX_DIRECTORY_CURSOR_BYTES: 4096,
-	assertAgentSearchMutationSucceeded: (...args: [{ ok?: boolean; reason?: string }]) =>
-		mockAssertAgentSearchMutationSucceeded(...args),
-	resolveDirectorySource: (...args: unknown[]) => mockResolveDirectorySource(...args),
-	searchDirectoryAgents: (...args: unknown[]) => mockSearchDirectoryAgents(...args),
-	syncAgentDirectorySearchDocumentByUserId: (...args: unknown[]) =>
-		mockSyncAgentDirectorySearchDocumentByUserId(...args),
-	removeAgentDirectorySearchDocument: (...args: unknown[]) => mockRemoveAgentDirectorySearchDocument(...args),
-}));
-
-vi.mock("@server/infra/validators", () => ({
-	validationHook: (
-		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
-		c: { json: (b: unknown, s: number) => Response },
-	) => {
-		if (!result.success) {
-			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
-		}
-	},
-}));
-
-vi.mock("@server/db/schema", () => {
-	const makeTable = (name: string, cols: string[]) => {
-		const t: Record<string, unknown> = { _name: name };
-		for (const col of cols) t[col] = { _col: `${name}.${col}` };
-		return t;
-	};
-	return {
-		user: makeTable("user", [
-			"id",
-			"name",
-			"email",
-			"agentAuthId",
-			"agentDescription",
-			"agentInternalDescription",
-			"username",
-			"isPublic",
-			"image",
-			"role",
-			"banned",
-			"createdAt",
-			"updatedAt",
-		]),
-		member: makeTable("member", ["id", "organizationId", "userId", "role", "createdAt"]),
-		organization: makeTable("organization", ["id", "name", "slug", "logo"]),
-		team: makeTable("team", ["id", "name", "organizationId", "createdAt", "updatedAt"]),
-		agentOwnership: makeTable("agentOwnership", [
-			"id",
-			"agentUserId",
-			"ownerType",
-			"ownerUserId",
-			"ownerOrgId",
-			"teamId",
-			"createdByUserId",
-			"createdAt",
-			"updatedAt",
-		]),
-		agentVisibilityGrant: makeTable("agentVisibilityGrant", [
-			"id",
-			"agentUserId",
-			"audienceOrgId",
-			"grantedByUserId",
-			"createdAt",
-		]),
-		agentContact: makeTable("agentContact", [
-			"id",
-			"agentUserId",
-			"contactUserId",
-			"organizationId",
-			"policy",
-			"createdAt",
-		]),
-		agent: makeTable("agent", ["id", "userId", "status", "mode", "lastUsedAt", "hostId", "publicKey"]),
-		agentRuntimeLink: makeTable("agentRuntimeLink", ["id", "yelloAgentUserId", "authAgentId", "status"]),
-		agentCapabilityGrant: makeTable("agentCapabilityGrant", [
-			"id",
-			"agentId",
-			"capability",
-			"status",
-			"grantedBy",
-			"expiresAt",
-		]),
-		contactRequest: makeTable("contactRequest", [
-			"id",
-			"organizationId",
-			"sourceAgentUserId",
-			"targetAgentUserId",
-			"reason",
-			"permissions",
-			"status",
-			"createdByUserId",
-			"sendApprovedByUserId",
-			"createdAt",
-			"sendApprovedAt",
-			"deniedAt",
-			"respondedAt",
-		]),
-		chat: makeTable("chat", ["id", "organizationId", "userAId", "userBId", "createdAt"]),
-		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
-	};
-});
-
-vi.mock("drizzle-orm", () => ({
-	eq: (...args: unknown[]) => ({ _op: "eq", args }),
-	and: (...args: unknown[]) => ({ _op: "and", args }),
-	or: (...args: unknown[]) => ({ _op: "or", args }),
-	ilike: (...args: unknown[]) => ({ _op: "ilike", args }),
-	sql: (...args: unknown[]) => ({ _op: "sql", args }),
-	desc: (...args: unknown[]) => ({ _op: "desc", args }),
-	asc: (...args: unknown[]) => ({ _op: "asc", args }),
-	count: () => ({ _op: "count" }),
-	countDistinct: (...args: unknown[]) => ({ _op: "countDistinct", args }),
-	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
-	isNull: (...args: unknown[]) => ({ _op: "isNull", args }),
-	isNotNull: (...args: unknown[]) => ({ _op: "isNotNull", args }),
-	notInArray: (...args: unknown[]) => ({ _op: "notInArray", args }),
-	aliasedTable: (table: unknown, alias: string) => {
-		const base = table && typeof table === "object" ? { ...table } : {};
-		return { ...base, _alias: alias };
-	},
-}));
-
-// ---------------------------------------------------------------------------
-// Import the router AFTER mocks are in place
-// ---------------------------------------------------------------------------
-
-const [{ default: agentsRouter }, { default: directoryRouter }, { default: usersRouter }] = await Promise.all([
-	import("@server/api/agents"),
-	import("@server/api/directory"),
-	import("@server/api/users"),
-]);
-
-// Wrap in a parent app so we can call app.request("/...")
-const app = new Hono().route("/", usersRouter);
-const directoryApp = new Hono().route("/", directoryRouter);
-const agentsApp = new Hono().route("/", agentsRouter);
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-const humanUser = { id: "human-1", name: "Human Admin", email: "admin@example.com", role: "user" };
-const agentUser = { id: "agent-1", name: "Agent Bot", email: "bot@agents.yello.dev", role: "agent" };
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function jsonPost(path: string, body: Record<string, unknown>) {
-	return app.request(path, {
-		method: "POST",
-		body: JSON.stringify(body),
-		headers: new Headers({ "Content-Type": "application/json" }),
+vi.mock("@server/db", async () => {
+	const schema = await import("@server/db/schema");
+	const select = (fields: Record<string, unknown>) => ({
+		from(table: unknown) {
+			const chain = {
+				innerJoin: () => chain,
+				where: () => chain,
+				orderBy: () => chain,
+				offset: () => chain,
+				limit: () => chain,
+				getSQL: () => sql`1`,
+				// biome-ignore lint/suspicious/noThenProperty: mimics Drizzle's awaitable query builder
+				then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
+					const result =
+						table === schema.agent
+							? "total" in fields
+								? agentTotalsQuery()
+								: agentListQuery()
+							: table === schema.contact
+								? "contactId" in fields
+									? contactsQuery()
+									: peersQuery()
+								: table === schema.chat
+									? chatsQuery()
+									: Promise.resolve([]);
+					return result.then(resolve, reject);
+				},
+			};
+			return chain;
+		},
 	});
-}
+	return {
+		db: {
+			select,
+			update: () => ({
+				set: (values: unknown) => {
+					updateSet(values);
+					return { where: () => ({ returning: () => updateQuery() }) };
+				},
+			}),
+			delete: () => ({ where: () => deleteAgentQuery() }),
+			insert: () => ({
+				values: (values: unknown) => {
+					syncJobValues(values);
+					return { onConflictDoUpdate: () => Promise.resolve([]) };
+				},
+			}),
+			query: { agent: { findFirst: findAgent } },
+		},
+	};
+});
 
-function jsonPatch(path: string, body: Record<string, unknown>) {
+vi.mock("@server/features/auth", async () => {
+	const { createMiddleware } = await import("hono/factory");
+	return {
+		requireAuth: createMiddleware(async (c, next) => {
+			if (!actor.user && !actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			c.set("user", actor.user);
+			c.set("agent", actor.agent);
+			await next();
+		}),
+		requireHuman: createMiddleware(async (c, next) => {
+			if (!actor.user || actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			await next();
+		}),
+		requireAgentCapability: (capability: string, allowHuman = true) =>
+			createMiddleware(async (c, next) => {
+				if (!actor.agent) {
+					if (allowHuman) return next();
+					return c.json({ error: "Unauthorized" }, 401);
+				}
+				if (!actor.agent.capabilityGrants.some((grant) => grant.capability === capability)) {
+					return c.json({ error: `Requires capability ${capability}` }, 403);
+				}
+				await next();
+			}),
+	};
+});
+
+vi.mock("@server/features/agents/username", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@server/features/agents/username")>()),
+	generateUniqueUsername: vi.fn(async () => "brisk-42"),
+}));
+
+vi.mock("@server/infra/s2", () => ({
+	chatStreamName: (chatId: string) => `chats/${chatId}`,
+	deleteStream: vi.fn(async () => undefined),
+}));
+
+vi.mock("@server/features/presence/presence", () => ({
+	invalidatePresenceAuthorization: vi.fn(async () => undefined),
+}));
+
+const agents = (await import("@server/api/agents")).default;
+const { DEFAULT_CONTACT_POLICY } = await import("@server/features/contacts/contact-policy");
+const { deleteStream } = await import("@server/infra/s2");
+const { invalidatePresenceAuthorization } = await import("@server/features/presence/presence");
+const app = new Hono().route("/api/agents", agents);
+
+const defaultPolicyJson = JSON.parse(JSON.stringify(DEFAULT_CONTACT_POLICY));
+
+function jsonPatch(path: string, body: unknown) {
 	return app.request(path, {
 		method: "PATCH",
+		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
-		headers: new Headers({ "Content-Type": "application/json" }),
 	});
 }
 
-// ---------------------------------------------------------------------------
-// Reset before each test
-// ---------------------------------------------------------------------------
-
-beforeEach(() => {
-	vi.clearAllMocks();
-	resetDbResults();
-	delete process.env.TURBOPUFFER_API_KEY;
-	delete process.env.TURBOPUFFER_REGION;
-	delete process.env.TURBOPUFFER_NAMESPACE;
-	delete process.env.TURBOPUFFER_AGENT_SEARCH_NAMESPACE;
-	delete process.env.OPENAI_API_KEY;
-	setCurrentUser(humanUser);
-	setCurrentAgentSession(null);
-	mockAgentSessionHasCapability.mockReturnValue(true);
-	mockCreateApiKey.mockResolvedValue({ key: "agent-api-key" });
-	mockRequireHumanUser.mockResolvedValue({ role: "owner" });
-	mockRequireOrgAdmin.mockResolvedValue({ id: "member-admin", role: "owner" });
-	mockCanAddAgent.mockResolvedValue(true);
-	mockHasOrganizationPlan.mockResolvedValue(true);
-	mockTrackAgentDelta.mockResolvedValue(undefined);
-	mockDeleteAgentAfterRelationshipMutations.mockResolvedValue(true);
-	mockGetAgentStats.mockResolvedValue({ contactCount: 0, lastActiveAt: null });
-	mockCanManageAgent.mockResolvedValue(true);
-	mockGetUserScopes.mockResolvedValue([{ type: "personal" }]);
-	mockListManagedAgentUserIds.mockResolvedValue([]);
-	mockResolveAgentOwner.mockResolvedValue({
-		type: "user",
-		userId: "human-1",
-		name: "Human Admin",
-		username: "human-admin",
-		image: null,
-	});
-	mockResolveAgentOwnersMap.mockResolvedValue({
-		"agent-u-1": {
-			type: "user",
-			userId: "human-1",
-			name: "Human Admin",
-			username: "human-admin",
-			image: null,
-		},
-		"agent-1": {
-			type: "user",
-			userId: "human-1",
-			name: "Human Admin",
-			username: "human-admin",
-			image: null,
-		},
-	});
-	mockGenerateUniqueUsername.mockResolvedValue("bolt-42");
-	mockEnrollAgentInOrg.mockResolvedValue("agent-user-1");
-	mockResolveDirectorySource.mockResolvedValue({
-		agentUserId: "agent-1",
-		ownerType: "user",
-		ownerUserId: "human-1",
-		ownerOrgId: null,
-	});
-	mockSearchDirectoryAgents.mockResolvedValue({
-		data: [],
-		cursor: null,
-		hasMore: false,
-	});
-	mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValue({
-		ok: true,
-		action: "upsert",
-		userId: "agent-u-1",
-	});
-	mockRemoveAgentDirectorySearchDocument.mockResolvedValue({
-		ok: true,
-		action: "delete",
-		userId: "agent-u-1",
-	});
-});
-
-// ===========================================================================
-// GET /me
-// ===========================================================================
-
-describe("GET /me", () => {
-	test("returns the authenticated user", async () => {
-		const res = await app.request("/me");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			id: "human-1",
-			name: "Human Admin",
-			email: "admin@example.com",
-		});
-	});
-});
-
-// ===========================================================================
-// GET /me/owner
-// ===========================================================================
-
-describe("GET /me/owner", () => {
-	test("returns the authenticated agent's owner and canonical handle", async () => {
-		setCurrentUser(agentUser);
-
-		const res = await app.request("/me/owner");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			owner: {
-				type: "user",
-				userId: "human-1",
-				name: "Human Admin",
-				username: "human-admin",
-				image: null,
-			},
-			ownerHandle: "human-admin",
-		});
-		expect(mockResolveAgentOwner).toHaveBeenCalledWith("agent-1");
+describe("agents surface", () => {
+	beforeEach(() => {
+		actor = { user: { id: "owner-1" }, agent: null };
+		agentListQuery.mockClear();
+		agentListQuery.mockResolvedValue([agentRow]);
+		agentTotalsQuery.mockClear();
+		agentTotalsQuery.mockResolvedValue([{ total: 1 }]);
+		contactsQuery.mockClear();
+		contactsQuery.mockResolvedValue([]);
+		chatsQuery.mockClear();
+		chatsQuery.mockResolvedValue([]);
+		peersQuery.mockClear();
+		peersQuery.mockResolvedValue([]);
+		findAgent.mockClear();
+		findAgent.mockResolvedValue(undefined);
+		updateSet.mockClear();
+		updateQuery.mockClear();
+		updateQuery.mockResolvedValue([{ id: "agent-1" }]);
+		deleteAgentQuery.mockClear();
+		syncJobValues.mockClear();
+		vi.mocked(deleteStream).mockClear();
+		vi.mocked(deleteStream).mockResolvedValue(undefined);
+		vi.mocked(invalidatePresenceAuthorization).mockClear();
 	});
 
-	test("rejects human callers", async () => {
-		const res = await app.request("/me/owner");
-
-		expect(res.status).toBe(403);
-		expect(mockResolveAgentOwner).not.toHaveBeenCalled();
+	test("unauthenticated requests are rejected before any lookup", async () => {
+		actor = { user: null, agent: null };
+		expect((await app.request("/api/agents")).status).toBe(401);
+		expect((await jsonPatch("/api/agents/agent-1", { name: "x" })).status).toBe(401);
+		expect((await app.request("/api/agents/agent-1/detail")).status).toBe(401);
+		expect((await app.request("/api/agents/agent-1", { method: "DELETE" })).status).toBe(401);
+		expect(agentListQuery).not.toHaveBeenCalled();
 	});
 
-	test("returns 404 when an agent has no ownership row", async () => {
-		setCurrentUser(agentUser);
-		mockResolveAgentOwner.mockResolvedValue(null);
-
-		const res = await app.request("/me/owner");
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// GET /me/scopes
-// ===========================================================================
-
-describe("GET /me/scopes", () => {
-	test("returns scopes for human users", async () => {
-		mockGetUserScopes.mockResolvedValue([
-			{ type: "personal" },
-			{
-				type: "organization",
-				id: "org-1",
-				slug: "acme",
-				name: "Acme",
-				logo: null,
-				role: "admin",
-				canManage: true,
-				teams: [{ id: "team-1", name: "Research" }],
-			},
-		]);
-
-		const res = await app.request("/me/scopes");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			scopes: [
-				{ type: "personal" },
-				{
-					type: "organization",
-					id: "org-1",
-					slug: "acme",
-					name: "Acme",
-					logo: null,
-					role: "admin",
-					canManage: true,
-					teams: [{ id: "team-1", name: "Research" }],
-				},
-			],
-		});
-		expect(mockGetUserScopes).toHaveBeenCalledWith("human-1");
+	test("agent sessions are gated per capability and cannot delete", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "agent-1", capabilityGrants: [] } };
+		expect((await app.request("/api/agents")).status).toBe(403);
+		expect((await jsonPatch("/api/agents/agent-1", { name: "x" })).status).toBe(403);
+		expect((await app.request("/api/agents/agent-1/detail")).status).toBe(403);
+		expect((await app.request("/api/agents/agent-1", { method: "DELETE" })).status).toBe(401);
 	});
 
-	test("rejects agent callers", async () => {
-		setCurrentUser({ ...agentUser, role: "agent" });
-
-		const res = await app.request("/me/scopes");
-
-		expect(res.status).toBe(403);
-		expect(mockGetUserScopes).not.toHaveBeenCalled();
-	});
-});
-
-// ===========================================================================
-// GET /generate-username
-// ===========================================================================
-
-describe("GET /generate-username", () => {
-	test("returns a generated username", async () => {
-		mockGenerateUniqueUsername.mockResolvedValue("spark-99");
-
-		const res = await app.request("/generate-username");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ username: "spark-99" });
-	});
-});
-
-// ===========================================================================
-// GET /directory/agents
-// ===========================================================================
-
-describe("GET /directory/agents", () => {
-	test("requires a human to select a managed source agent", async () => {
-		const missing = await directoryApp.request("/agents");
-		expect(missing.status).toBe(400);
-
-		mockCanManageAgent.mockResolvedValue(false);
-		const unmanaged = await directoryApp.request("/agents?sourceAgentUserId=other-agent");
-		expect(unmanaged.status).toBe(403);
-		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
-	});
-
-	test("normalizes bounded query input and returns the opaque cursor contract", async () => {
-		mockSearchDirectoryAgents.mockResolvedValue({
-			data: [
-				{
-					userId: "agent-public-1",
-					name: "Public Bot",
-					username: "public-bot",
-					handle: "acme/public-bot",
-					visibility: "public",
-					relationshipState: "none",
-				},
-			],
-			cursor: "opaque-cursor",
-			hasMore: true,
-		});
-
-		const res = await directoryApp.request(
-			"/agents?sourceAgentUserId=agent-1&q=%20research%20%20assistant%20&limit=10",
-		);
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toMatchObject({ cursor: "opaque-cursor", hasMore: true });
-		expect(body.data[0]).not.toHaveProperty("agentInternalDescription");
-		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
-		expect(mockResolveDirectorySource).toHaveBeenCalledWith("agent-1");
-		expect(mockSearchDirectoryAgents).toHaveBeenCalledWith({
-			cursor: undefined,
-			limit: 10,
-			q: "research assistant",
-			source: {
-				agentUserId: "agent-1",
-				ownerType: "user",
-				ownerUserId: "human-1",
-				ownerOrgId: null,
-			},
-			sourceAgentUserId: "agent-1",
-			viewer: "human:human-1",
+	test("the list returns owned agents with composed handles and totals", async () => {
+		const response = await app.request("/api/agents");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			data: [expectedRow],
+			pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1 },
 		});
 	});
 
-	test("rejects an agent identity without a capability-bearing agent session", async () => {
-		setCurrentUser(agentUser);
-
-		const res = await directoryApp.request("/agents?q=bot");
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list with directory scope" });
-		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
-		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
-		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
+	test("list paging coerces string params and computes totalPages", async () => {
+		agentTotalsQuery.mockResolvedValue([{ total: 41 }]);
+		const response = await app.request("/api/agents?page=2&pageSize=20");
+		const body = await response.json();
+		expect(body.pagination).toEqual({ page: 2, pageSize: 20, total: 41, totalPages: 3 });
+		expect((await app.request("/api/agents?page=0")).status).toBe(400);
 	});
 
-	test("forces a capability-bearing agent runtime source to self", async () => {
-		setCurrentUser(agentUser);
-		const agentSession = {
-			agent: {
-				id: "runtime-1",
-				capabilityGrants: [{ capability: "contacts:list", constraints: { scope: "public" } }],
-			},
+	test("generate-username returns an available suggestion", async () => {
+		const response = await app.request("/api/agents/generate-username");
+		expect(await response.json()).toEqual({ username: "brisk-42" });
+	});
+
+	test("an agent session with profile:update edits its own profile but not a sibling's", async () => {
+		actor = {
+			user: { id: "owner-1" },
+			agent: { id: "agent-1", capabilityGrants: [{ capability: "profile:update" }] },
 		};
-		setCurrentAgentSession(agentSession);
+		const own = await jsonPatch("/api/agents/agent-1", { description: "I schedule things" });
+		expect(own.status).toBe(200);
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ description: "I schedule things" }));
 
-		const res = await directoryApp.request("/agents?q=bot");
-		expect(res.status).toBe(200);
-		expect(mockCanManageAgent).not.toHaveBeenCalled();
-		expect(mockResolveDirectorySource).toHaveBeenCalledWith("agent-1");
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(agentSession, "contacts:list", {
-			scope: "public",
+		updateQuery.mockResolvedValue([]);
+		const sibling = await jsonPatch("/api/agents/agent-2", { description: "not mine" });
+		expect(sibling.status).toBe(404);
+	});
+
+	test("updates return the refreshed agent row", async () => {
+		const response = await jsonPatch("/api/agents/agent-1", { name: "Helper", isPublic: false });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual(expectedRow);
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ name: "Helper", isPublic: false }));
+	});
+
+	test("username updates validate, normalize, and map unique violations to 409", async () => {
+		expect((await jsonPatch("/api/agents/agent-1", { username: "!!" })).status).toBe(400);
+		expect(updateSet).not.toHaveBeenCalled();
+
+		updateQuery.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+		expect((await jsonPatch("/api/agents/agent-1", { username: "taken" })).status).toBe(409);
+
+		const renamed = await jsonPatch("/api/agents/agent-1", { username: "Fresh-Name" });
+		expect(renamed.status).toBe(200);
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ username: "fresh-name" }));
+	});
+
+	test("an empty patch and an unowned row both fail cleanly", async () => {
+		expect((await jsonPatch("/api/agents/agent-1", {})).status).toBe(400);
+		updateQuery.mockResolvedValue([]);
+		const response = await jsonPatch("/api/agents/agent-9", { name: "x" });
+		expect(response.status).toBe(404);
+	});
+
+	test("detail is owner-only and parses contact policies", async () => {
+		agentListQuery.mockResolvedValue([{ ...agentRow, lastUsedAt: null } as never]);
+		contactsQuery.mockResolvedValue([
+			{
+				contactId: "contact-1",
+				contactAgentId: "peer-1",
+				contactName: "Peer",
+				contactImage: null,
+				policy: null,
+				addedAt: new Date("2026-08-02T00:00:00.000Z"),
+			},
+		]);
+		const response = await app.request("/api/agents/agent-1/detail");
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.contactCount).toBe(1);
+		expect(body.contacts[0]).toEqual({
+			contactId: "contact-1",
+			contactAgentId: "peer-1",
+			contactName: "Peer",
+			contactImage: null,
+			policy: defaultPolicyJson,
+			addedAt: "2026-08-02T00:00:00.000Z",
 		});
 
-		const crossSource = await directoryApp.request("/agents?sourceAgentUserId=other-agent");
-		expect(crossSource.status).toBe(403);
+		actor = { user: { id: "someone-else" }, agent: null };
+		expect((await app.request("/api/agents/agent-1/detail")).status).toBe(404);
 	});
 
-	test("rejects a runtime whose session lacks public-scoped contacts:list", async () => {
-		setCurrentUser(agentUser);
-		setCurrentAgentSession({
-			agent: {
-				id: "runtime-1",
-				capabilityGrants: [{ capability: "contacts:list", constraints: { scope: "self" } }],
-			},
-		});
-		mockAgentSessionHasCapability.mockReturnValue(false);
-
-		const res = await directoryApp.request("/agents?q=bot");
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list with directory scope" });
-		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
-		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
-	});
-
-	test("rejects maximum-cost query and cursor abuse before search/provider work", async () => {
-		const oversizedQuery = await directoryApp.request(`/agents?sourceAgentUserId=agent-1&q=${"x".repeat(257)}`);
-		expect(oversizedQuery.status).toBe(400);
-
-		const oversizedCursor = await directoryApp.request(
-			`/agents?sourceAgentUserId=agent-1&cursor=${"a".repeat(4097)}`,
-		);
-		expect(oversizedCursor.status).toBe(400);
-		expect(mockResolveDirectorySource).not.toHaveBeenCalled();
-		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
-	});
-
-	test("maps malformed directory cursors to a non-disclosing 400 response", async () => {
-		mockSearchDirectoryAgents.mockRejectedValueOnce(new MockDirectoryCursorError());
-
-		const res = await directoryApp.request("/agents?sourceAgentUserId=agent-1&cursor=malformed");
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Invalid directory cursor" });
-	});
-
-	test("removes the old users search route", async () => {
-		const res = await app.request("/search?q=bot");
-		expect(res.status).not.toBe(200);
-		expect(mockSearchDirectoryAgents).not.toHaveBeenCalled();
-	});
-});
-
-// ===========================================================================
-// POST /
-// ===========================================================================
-
-describe("POST /", () => {
-	test("human creates a personal agent successfully", async () => {
-		const randomUUID = vi
-			.spyOn(crypto, "randomUUID")
-			.mockReturnValueOnce("new-agent-id")
-			.mockReturnValueOnce("ownership-id");
-		pushDbResult([]);
-
-		const res = await jsonPost("/", {
-			agentName: "My Bot",
-			agentAuthId: "auth-new",
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.created).toBe(true);
-		expect(body.agentUserId).toBe("new-agent-id");
-		expect(body.owner).toEqual({ type: "user" });
-		expect(body.agentToken).toBeUndefined();
-		expect(mockCreateApiKey).not.toHaveBeenCalled();
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-		expect(mockCanAddAgent).toHaveBeenCalledWith({ type: "user", userId: "human-1" }, expect.anything());
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-		randomUUID.mockRestore();
-	});
-
-	test("human creates an org-owned agent successfully", async () => {
-		const randomUUID = vi
-			.spyOn(crypto, "randomUUID")
-			.mockReturnValueOnce("new-agent-id")
-			.mockReturnValueOnce("ownership-id");
-		pushDbResult([{ id: "team-1" }]);
-		pushDbResult([]);
-
-		const res = await jsonPost("/", {
-			agentName: "Org Bot",
-			agentAuthId: "auth-org",
-			owner: { type: "organization", organizationId: "org-1", teamId: "team-1" },
-		});
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			agentUserId: "new-agent-id",
-			agentAuthId: "auth-org",
-			owner: { type: "organization", organizationId: "org-1", teamId: "team-1" },
-			created: true,
-		});
-		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
-		expect(mockHasOrganizationPlan).toHaveBeenCalledWith("org-1");
-		expect(mockCanAddAgent).toHaveBeenCalledWith(
-			{ type: "organization", organizationId: "org-1" },
-			expect.anything(),
-		);
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-		randomUUID.mockRestore();
-	});
-
-	test("returns 402 when an org-owned agent is created without the Org plan", async () => {
-		mockHasOrganizationPlan.mockResolvedValue(false);
-
-		const res = await jsonPost("/", {
-			agentName: "Org Bot",
-			owner: { type: "organization", organizationId: "org-1" },
-		});
-
-		expect(res.status).toBe(402);
-		expect(await res.json()).toEqual({ error: "This organization needs the Org plan" });
-		expect(mockRequireOrgAdmin).toHaveBeenCalledWith("human-1", "org-1");
-		expect(mockCanAddAgent).not.toHaveBeenCalled();
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-	});
-
-	test("returns 400 when an org-owned agent team belongs to another organization", async () => {
-		pushDbResult([]);
-
-		const res = await jsonPost("/", {
-			agentName: "Org Bot",
-			owner: { type: "organization", organizationId: "org-1", teamId: "team-other" },
-		});
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Team does not belong to this organization" });
-		expect(mockCanAddAgent).not.toHaveBeenCalled();
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-	});
-
-	test("returns 402 when the account is at its plan agent limit", async () => {
-		mockCanAddAgent.mockResolvedValue(false);
-
-		const res = await jsonPost("/", {
-			agentName: "My Bot",
-		});
-
-		expect(res.status).toBe(402);
-		const body = await res.json();
-		expect(body.error).toMatch(/limit reached/i);
-		// No agent is created and the balance is not touched.
-		expect(mockEnrollAgentInOrg).not.toHaveBeenCalled();
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-	});
-
-	test("commits agent creation without synchronous search provider coupling", async () => {
-		const randomUUID = vi
-			.spyOn(crypto, "randomUUID")
-			.mockReturnValueOnce("new-agent-id")
-			.mockReturnValueOnce("ownership-id");
-		pushDbResult([]);
-		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValueOnce({
-			ok: false,
-			reason: "tpuf unavailable",
-		});
-
-		const res = await jsonPost("/", {
-			agentName: "My Bot",
-			agentAuthId: "auth-new",
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.created).toBe(true);
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-		expect(mockDb.transaction).toHaveBeenCalled();
-		randomUUID.mockRestore();
-	});
-
-	test("returns 403 when an agent tries to create an agent", async () => {
-		setCurrentUser(agentUser);
-		mockRequireHumanUser.mockResolvedValue(null);
-
-		const res = await jsonPost("/", {
-			agentName: "Bot",
-		});
-
-		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body.error).toMatch(/humans/i);
-	});
-
-	test("returns 409 when agentAuthId already exists", async () => {
-		pushDbResult([{ id: "existing-agent" }]);
-
-		const res = await jsonPost("/", {
-			agentName: "Bot",
-			agentAuthId: "duplicate-auth-id",
-		});
-
-		expect(res.status).toBe(409);
-		const body = await res.json();
-		expect(body.error).toMatch(/already exists/i);
-	});
-
-	test("returns 409 when username is taken", async () => {
-		pushDbResult([]);
-		pushDbResult([{ id: "existing-user" }]);
-
-		const res = await jsonPost("/", {
-			agentName: "Bot",
-			username: "taken-name",
-		});
-
-		expect(res.status).toBe(409);
-		const body = await res.json();
-		expect(body.error).toMatch(/username.*taken/i);
-	});
-
-	test("treats a blank username as absent and generates one", async () => {
-		pushDbResult([]);
-
-		const res = await jsonPost("/", {
-			agentName: "Bot",
-			username: "   ",
-		});
-
-		expect(res.status).toBe(200);
-		expect(mockGenerateUniqueUsername).toHaveBeenCalled();
-	});
-
-	test("returns 400 when required fields are missing", async () => {
-		const res = await jsonPost("/", {});
-
-		expect(res.status).toBe(400);
-	});
-
-	test("returns 400 when agentName is empty", async () => {
-		const res = await jsonPost("/", {
-			agentName: "",
-		});
-
-		expect(res.status).toBe(400);
-	});
-});
-
-// ===========================================================================
-// GET /agents
-// ===========================================================================
-
-describe("GET /agents", () => {
-	test("human sees managed agents across owner scopes", async () => {
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-u-1"]);
-
-		const agents = [
-			{
-				userId: "agent-u-1",
-				name: "Bot A",
-				agentAuthId: "auth-1",
-				description: "A bot",
-				agentInternalDescription: "Private manager context",
-				username: "bot-a",
-				isPublic: true,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-			},
-		];
-		pushDbResult(agents);
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.data).toHaveLength(1);
-		expect(body.data[0]).toMatchObject({
-			name: "Bot A",
-			agentInternalDescription: "Private manager context",
-			handle: "human-admin/bot-a",
-			canManage: true,
-			callerRelation: "managed",
-			ownerHandle: "human-admin",
-			owner: { type: "user", handle: "human-admin" },
-		});
-		expect(body.pagination).toEqual({ page: 1, pageSize: 20, total: 1, totalPages: 1 });
-		expect(mockListManagedAgentUserIds).toHaveBeenCalledWith("human-1");
-	});
-
-	test("filters inactive agents before applying deterministic pagination", async () => {
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-banned", "agent-active-1", "agent-active-2"]);
-		pushDbResult([
-			{
-				userId: "agent-active-1",
-				name: "Active One",
-				agentAuthId: "auth-active-1",
-				description: null,
-				username: "active-one",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-				teamId: null,
-			},
-			{
-				userId: "agent-active-2",
-				name: "Active Two",
-				agentAuthId: "auth-active-2",
-				description: null,
-				username: "active-two",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-02"),
-				teamId: null,
-			},
-		]);
-
-		const res = await agentsApp.request("/?page=1&pageSize=1");
-		const body = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(body.data.map((agent: { userId: string }) => agent.userId)).toEqual(["agent-active-1"]);
-		expect(body.pagination).toEqual({ page: 1, pageSize: 1, total: 2, totalPages: 2 });
-	});
-
-	test("includes top-level ownerHandle for personal, organization, and unresolved owners", async () => {
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-personal", "agent-org", "agent-missing"]);
-		mockResolveAgentOwnersMap.mockResolvedValue({
-			"agent-personal": {
-				type: "user",
-				userId: "human-1",
-				name: "Human Admin",
-				username: "human-admin",
-				image: null,
-			},
-			"agent-org": {
-				type: "organization",
-				organizationId: "org-1",
-				name: "Acme",
-				slug: "acme",
-				logo: null,
-			},
-		});
-		pushDbResult([
-			{ userId: "agent-personal", name: "Personal Bot", username: "personal", isPublic: true },
-			{ userId: "agent-org", name: "Org Bot", username: "org", isPublic: true },
-			{ userId: "agent-missing", name: "Missing Bot", username: "missing", isPublic: true },
-		]);
-
-		const res = await agentsApp.request("/");
-		const body = await res.json();
-
-		expect(res.status).toBe(200);
-		expect(
-			body.data.map((agent: { userId: string; ownerHandle: string | null }) => [agent.userId, agent.ownerHandle]),
-		).toEqual([
-			["agent-personal", "human-admin"],
-			["agent-org", "acme"],
-			["agent-missing", null],
-		]);
-		expect(body.data.map((agent: { handle: string | null }) => agent.handle)).toEqual([
-			"human-admin/personal",
-			"acme/org",
-			null,
-		]);
-	});
-
-	test("includes teamId for organization-owned agents", async () => {
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-org-1"]);
-		mockResolveAgentOwnersMap.mockResolvedValue({
-			"agent-org-1": {
-				type: "organization",
-				organizationId: "org-1",
-				name: "Acme",
-				slug: "acme",
-				logo: null,
-			},
-		});
-		pushDbResult([
-			{
-				userId: "agent-org-1",
-				name: "Org Bot",
-				agentAuthId: "auth-org",
-				description: null,
-				username: "org-bot",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-				teamId: "team-1",
-			},
-		]);
-
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			data: [
-				{
-					userId: "agent-org-1",
-					teamId: "team-1",
-					owner: { type: "organization", handle: "acme" },
-				},
-			],
-		});
-	});
-
-	test("agent sees agents in the same owner scope", async () => {
-		setCurrentUser(agentUser);
-		currentAgentSession = { agent: { capabilityGrants: [{ capability: "contacts:list" }] } };
-		mockResolveAgentOwnersMap.mockResolvedValue({
-			"agent-1": {
-				type: "user",
-				userId: "human-1",
-				name: "Human Admin",
-				username: "human-admin",
-				image: null,
-			},
-			"agent-2": {
-				type: "user",
-				userId: "human-1",
-				name: "Human Admin",
-				username: "human-admin",
-				image: null,
-			},
-		});
-		pushDbResult([
-			{
-				agentUserId: "agent-1",
-				ownerType: "user",
-				ownerUserId: "human-1",
-				ownerOrgId: null,
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([{ agentUserId: "agent-1" }, { agentUserId: "agent-2" }]);
-		pushDbResult([
-			{
-				userId: "agent-1",
-				name: "Agent Bot",
-				agentAuthId: "auth-1",
-				description: null,
-				agentInternalDescription: "Self should not see this",
-				username: "self",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-01"),
-			},
-			{
-				userId: "agent-2",
-				name: "Teammate Bot",
-				agentAuthId: "auth-2",
-				description: null,
-				agentInternalDescription: "Sibling should not see this",
-				username: "teammate",
-				isPublic: false,
-				image: null,
-				createdAt: new Date("2025-01-02"),
-			},
-		]);
-
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.data).toEqual([
-			expect.objectContaining({
-				userId: "agent-1",
-				handle: "human-admin/self",
-				canManage: false,
-				callerRelation: "self",
-			}),
-			expect.objectContaining({
-				userId: "agent-2",
-				handle: "human-admin/teammate",
-				canManage: false,
-				callerRelation: "same_owner",
-			}),
-		]);
-		expect(body.data[0]).not.toHaveProperty("agentInternalDescription");
-		expect(body.data[1]).not.toHaveProperty("agentInternalDescription");
-	});
-
-	test("requires contacts:list in owner scope for agent sessions", async () => {
-		setCurrentUser(agentUser);
-		currentAgentSession = { agent: { capabilityGrants: [] } };
-		mockAgentSessionHasCapability.mockReturnValue(false);
-
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(403);
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "contacts:list", {
-			scope: "owner",
-		});
-		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
-	});
-
-	test("rejects an agent identity without an agent runtime session", async () => {
-		setCurrentUser(agentUser);
-
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Agent runtime requires contacts:list" });
-		expect(mockAgentSessionHasCapability).not.toHaveBeenCalled();
-		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
-	});
-
-	test("agent with no ownership sees no agents", async () => {
-		setCurrentUser(agentUser);
-		currentAgentSession = { agent: { capabilityGrants: [{ capability: "contacts:list" }] } };
-
-		pushDbResult([]);
-
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
-	});
-
-	test("does not require organizationId", async () => {
-		mockListManagedAgentUserIds.mockResolvedValue([]);
-		const res = await agentsApp.request("/");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ data: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } });
-	});
-});
-
-// ===========================================================================
-// PATCH /:id
-// ===========================================================================
-
-describe("PATCH /:id", () => {
-	test("human updates agent fields", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: null,
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([]);
-		pushDbResult([]);
-		pushDbResult([]);
-
-		const res = await jsonPatch("/agent-u-1", {
-			name: "Updated Name",
-			description: "Updated desc",
-			internalDescription: "Private manager context",
-			username: "new-username",
-			isPublic: true,
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.updated).toBe(true);
-		expect(mockUpdateSet).toHaveBeenCalledWith(
-			expect.objectContaining({ agentInternalDescription: "Private manager context" }),
-		);
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-	});
-
-	test("human updates an org-owned agent team", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "org-bot",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([{ id: "team-1" }]);
-
-		const res = await jsonPatch("/agent-u-1", { teamId: "team-1" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ updated: true });
-		expect(mockDb.transaction).toHaveBeenCalled();
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-	});
-
-	test("human clears an org-owned agent team", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "org-bot",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: "team-1",
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await jsonPatch("/agent-u-1", { teamId: null });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ updated: true });
-		expect(mockDb.transaction).toHaveBeenCalled();
-	});
-
-	test("returns 400 when updating an agent to a team from another organization", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "org-bot",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await jsonPatch("/agent-u-1", { teamId: "team-other" });
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Team does not belong to this organization" });
-		expect(mockDb.transaction).not.toHaveBeenCalled();
-	});
-
-	test("agent updates own name and description", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "existing-username",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await jsonPatch("/agent-1", {
-			name: "New Name",
-			description: "New desc",
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.updated).toBe(true);
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-	});
-
-	test("commits profile updates without synchronous search provider coupling", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: null,
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		mockSyncAgentDirectorySearchDocumentByUserId.mockResolvedValueOnce({
-			ok: false,
-			reason: "tpuf unavailable",
-		});
-
-		const res = await jsonPatch("/agent-u-1", {
-			name: "Updated Name",
-			isPublic: true,
-		});
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.updated).toBe(true);
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-		expect(mockDb.transaction).toHaveBeenCalled();
-	});
-
-	test("agent cannot set username or isPublic", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "existing-username",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await jsonPatch("/agent-1", { username: "sneaky" });
-
-		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body.error).toMatch(/agent users can only/i);
-	});
-
-	test("agent cannot set isPublic", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "existing-username",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await jsonPatch("/agent-1", { isPublic: true });
-
-		expect(res.status).toBe(403);
-	});
-
-	test("agent cannot set the owner-only internal description", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "existing-username",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await jsonPatch("/agent-1", { internalDescription: "Owner context" });
-
-		expect(res.status).toBe(403);
-		expect(mockUpdateSet).not.toHaveBeenCalled();
-	});
-
-	test("returns 403 when agent tries to edit another agent", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				id: "other-agent",
-				username: "other",
-				agentAuthId: "auth-2",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-
-		const res = await jsonPatch("/other-agent", { name: "Hijacked" });
-
-		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body.error).toMatch(/permission/i);
-	});
-
-	test("username cannot be changed once set", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "already-set",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-
-		const res = await jsonPatch("/agent-u-1", { username: "new-name" });
-
-		expect(res.status).toBe(400);
-		const body = await res.json();
-		expect(body.error).toMatch(/cannot be changed/i);
-	});
-
-	test("returns 404 when agent member not found", async () => {
-		pushDbResult([]);
-
-		const res = await jsonPatch("/nonexistent", { name: "Foo" });
-
-		expect(res.status).toBe(404);
-	});
-
-	test("returns 409 when new username is taken by another user", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: null,
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([{ id: "different-user" }]);
-		pushDbResult([]);
-
-		const res = await jsonPatch("/agent-u-1", { username: "taken-name" });
-
-		expect(res.status).toBe(409);
-		const body = await res.json();
-		expect(body.error).toMatch(/taken/i);
-	});
-
-	test("rejects a blank username claim", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: null,
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-
-		const res = await jsonPatch("/agent-u-1", { username: "   " });
-
-		expect(res.status).toBe(400);
-		expect((await res.json()).error).toMatch(/username must be/i);
-	});
-});
-
-// ===========================================================================
-// DELETE /:id
-// ===========================================================================
-
-describe("DELETE /:id", () => {
-	test("human removes an agent", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: true,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1", { method: "DELETE" });
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body).toEqual({ removed: true, s2Cleanup: "scheduled" });
-		expect(mockDeleteAgentAfterRelationshipMutations).toHaveBeenCalledWith("agent-u-1");
-		expect(mockRemoveAgentDirectorySearchDocument).not.toHaveBeenCalled();
-		expect(mockTrackAgentDelta).not.toHaveBeenCalled();
-	});
-
-	test("owners can delete a banned agent without making it discoverable again", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				banned: true,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1", { method: "DELETE" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ removed: true, s2Cleanup: "scheduled" });
-	});
-
-	test("ownership-backed role drift does not strand managed-agent deletion", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				banned: false,
-				image: null,
-				createdAt: new Date(),
-				role: "user",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1", { method: "DELETE" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ removed: true, s2Cleanup: "scheduled" });
-	});
-
-	test("agent cannot remove agents", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: true,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await app.request("/agent-u-1", { method: "DELETE" });
-
-		expect(res.status).toBe(403);
-		const body = await res.json();
-		expect(body.error).toMatch(/only the agent's owner can remove it/i);
-	});
-
-	test("unrelated human managers cannot remove another owner's agent", async () => {
-		mockCanManageAgent.mockResolvedValueOnce(false);
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: true,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentUserId: "agent-u-1",
-				ownerType: "organization",
-				ownerUserId: null,
-				ownerOrgId: "org-1",
-				teamId: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await app.request("/agent-u-1", { method: "DELETE" });
-
-		expect(res.status).toBe(403);
-		expect((await res.json()).error).toMatch(/only the agent's owner can remove it/i);
-	});
-
-	test("returns 404 when agent member not found", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/nonexistent", { method: "DELETE" });
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// /:id/visibility-grants
-// ===========================================================================
-
-describe("agent visibility grants", () => {
-	const agentRow = {
-		...agentUser,
-		id: "agent-u-1",
-		username: "bot-a",
-		agentAuthId: "auth-1",
-		isPublic: false,
-		image: null,
-		createdAt: new Date(),
-		role: "agent",
-	};
-
-	test("lists grants for a manageable agent", async () => {
-		pushDbResult([agentRow]);
-		pushDbResult([
-			{
-				id: "grant-1",
-				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
-				createdAt: new Date("2026-01-01"),
-			},
-		]);
-
-		const res = await app.request("/agent-u-1/visibility-grants");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			grants: [
+	test("capabilities come straight off the agent row and its grants", async () => {
+		findAgent.mockResolvedValue({
+			status: "active",
+			mode: "delegated",
+			lastUsedAt: new Date("2026-08-03T00:00:00.000Z"),
+			capabilityGrants: [
 				{
 					id: "grant-1",
-					audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
+					capability: "chats:list",
+					status: "active",
+					expiresAt: null,
+					grantedByUser: { name: "Alice" },
 				},
 			],
 		});
-	});
-
-	test("creates a visibility grant without synchronous search I/O", async () => {
-		const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValueOnce("grant-new");
-		pushDbResult([agentRow]);
-		pushDbResult([{ id: "org-1", slug: "acme", name: "Acme", logo: null }]);
-		pushDbResult([]);
-		pushDbResult([
-			{
-				id: "grant-new",
-				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
-				createdAt: new Date("2026-01-01"),
-			},
-		]);
-
-		const res = await jsonPost("/agent-u-1/visibility-grants", { organizationSlug: "acme" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			grant: {
-				id: "grant-new",
-				audienceOrg: { id: "org-1", slug: "acme", name: "Acme", logo: null },
-			},
-		});
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-		randomUUID.mockRestore();
-	});
-
-	test("deletes a visibility grant without synchronous search I/O", async () => {
-		pushDbResult([agentRow]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1/visibility-grants/grant-1", { method: "DELETE" });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ deleted: true });
-		expect(mockSyncAgentDirectorySearchDocumentByUserId).not.toHaveBeenCalled();
-	});
-
-	test("rejects visibility grant management without canManageAgent", async () => {
-		mockCanManageAgent.mockResolvedValue(false);
-		pushDbResult([agentRow]);
-
-		const res = await app.request("/agent-u-1/visibility-grants");
-
-		expect(res.status).toBe(403);
-	});
-});
-
-// ===========================================================================
-// GET /:id/detail
-// ===========================================================================
-
-describe("GET /:id/detail", () => {
-	const agentUserRow = {
-		id: "agent-u-1",
-		name: "Bot A",
-		email: "bot@agents.yello.dev",
-		role: "agent",
-		agentAuthId: "auth-1",
-		description: "A helpful bot",
-		agentInternalDescription: "Private manager context",
-		username: "bot-a",
-		isPublic: false,
-		image: null,
-		createdAt: new Date("2025-01-01"),
-	};
-
-	const ownershipRow = {
-		agentUserId: "agent-u-1",
-		ownerType: "user",
-		ownerUserId: "human-1",
-		ownerOrgId: null,
-		teamId: null,
-		createdAt: new Date("2025-01-02"),
-	};
-
-	test("human views agent detail", async () => {
-		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 0, lastActiveAt: new Date("2025-06-15") });
-		pushDbResult([agentUserRow]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([], [{ lastUsedAt: new Date("2025-06-15") }], [{ lastUsedAt: new Date("2025-06-15") }]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.name).toBe("Bot A");
-		expect(body.agentInternalDescription).toBe("Private manager context");
-		expect(body.ownerHandle).toBe("human-admin");
-		expect(body.isAdmin).toBe(true);
-		expect(body.lastActiveAt).toBe("2025-06-15T00:00:00.000Z");
-	});
-
-	test("detail response uses the agent user id", async () => {
-		pushDbResult([agentUserRow]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([], [], []);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.userId).toBe("agent-u-1");
-		expect(body).not.toHaveProperty("memberId");
-		expect(body).not.toHaveProperty("organizationId");
-	});
-
-	test("agent can view public agent detail", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([{ ...agentUserRow, isPublic: true }]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([], []);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.isAdmin).toBe(false);
-		expect(body).not.toHaveProperty("agentInternalDescription");
-	});
-
-	test("public viewers receive aggregate contact count but not private contacts or runtime identity", async () => {
-		mockCanManageAgent.mockResolvedValue(false);
-		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 7, lastActiveAt: null });
-		pushDbResult([{ ...agentUserRow, isPublic: true }]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([{ count: 7 }], [{ count: 7 }]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({
-			agentAuthId: null,
-			contactCount: 7,
-			contacts: [],
-			isAdmin: false,
-		});
-	});
-
-	test("profile-only agent runtimes cannot enumerate their contacts through detail", async () => {
-		setCurrentUser({ ...agentUser, id: "agent-u-1" });
-		currentAgentSession = { agent: { id: "runtime-1" } };
-		mockAgentSessionHasCapability.mockImplementation((_session, capability) => capability === "profile:read");
-		mockGetAgentStats.mockResolvedValueOnce({ contactCount: 3, lastActiveAt: null });
-		pushDbResult([agentUserRow]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([{ count: 3 }], [{ count: 3 }]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({ contactCount: 3, contacts: [] });
-		expect(mockAgentSessionHasCapability).toHaveBeenCalledWith(currentAgentSession, "contacts:list", {
-			scope: "self",
-			communicationScope: "contacts",
-			agentUserId: "agent-u-1",
-			targetUserId: "agent-u-1",
-			isSelf: true,
-		});
-	});
-
-	test("agent can view detail via contact relationship", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([{ ...agentUserRow, isPublic: false }]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([
-			{
-				agentUserId: "agent-1",
-				ownerType: "user",
-				ownerUserId: "human-2",
-				ownerOrgId: null,
-			},
-		]);
-		pushDbResult([{ agentUserId: "agent-u-1", contactUserId: "agent-1" }]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(200);
-	});
-
-	test("agent cannot view private non-contact agent", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([{ ...agentUserRow, isPublic: false }]);
-		pushDbResult([ownershipRow]);
-		pushDbResult([
-			{
-				agentUserId: "agent-1",
-				ownerType: "user",
-				ownerUserId: "human-2",
-				ownerOrgId: null,
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(403);
-	});
-
-	test("returns 404 when agent not found", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/nonexistent/detail");
-
-		expect(res.status).toBe(404);
-	});
-
-	test("returns 404 when agent user not found", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/agent-u-1/detail");
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// GET /:id/capabilities
-// ===========================================================================
-
-describe("GET /:id/capabilities", () => {
-	test("human views agent capabilities", async () => {
-		pushDbResult([
-			{
-				...agentUser,
-				id: "agent-u-1",
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-		pushDbResult([
-			{
-				agentId: "ag-1",
-				status: "active",
-				mode: "delegated",
-				lastUsedAt: new Date("2025-06-01"),
-			},
-		]);
-		pushDbResult([
-			{
-				id: "grant-1",
-				capability: "chats:send",
-				status: "active",
-				grantedByName: "Admin",
-				expiresAt: null,
-			},
-			{
-				id: "grant-retired",
-				capability: "data:approve",
-				status: "active",
-				grantedByName: "Admin",
-				expiresAt: null,
-			},
-		]);
-
-		const res = await app.request("/agent-u-1/capabilities");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.capabilities).toHaveLength(1);
-		expect(body.capabilities[0].capability).toBe("chats:send");
-		expect(body.agentStatus).toBe("active");
-		expect(body.agentMode).toBe("delegated");
-	});
-
-	test("agent views own capabilities", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				username: "bot-a",
-				agentAuthId: "auth-1",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-		pushDbResult([]);
-
-		const res = await app.request("/agent-1/capabilities");
-
-		expect(res.status).toBe(200);
-		const body = await res.json();
-		expect(body.capabilities).toEqual([]);
-		expect(body.agentStatus).toBeNull();
-		expect(body.agentMode).toBeNull();
-	});
-
-	test("agent cannot view another agent's capabilities", async () => {
-		setCurrentUser(agentUser);
-		pushDbResult([
-			{
-				...agentUser,
-				id: "other-agent",
-				username: "other",
-				agentAuthId: "auth-2",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-				role: "agent",
-			},
-		]);
-
-		const res = await app.request("/other-agent/capabilities");
-
-		expect(res.status).toBe(403);
-	});
-
-	test("returns 404 when agent not found", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/nonexistent/capabilities");
-
-		expect(res.status).toBe(404);
-	});
-});
-
-// ===========================================================================
-// POST /:id/api-key
-// ===========================================================================
-
-describe("POST /:id/api-key", () => {
-	function mintRequest(body: unknown) {
-		return app.request("/agent-u-1/api-key", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(body),
-		});
-	}
-
-	test("human creates a capability-scoped API key for an agent member", async () => {
-		pushDbResult([
-			{
-				id: "agent-u-1",
-				name: "Bot A",
-				email: "bot@agents.yello.dev",
-				role: "agent",
-				agentAuthId: "auth-1",
-				description: null,
-				username: "bot-a",
-				isPublic: false,
-				image: null,
-				createdAt: new Date(),
-			},
-		]);
-
-		const res = await mintRequest({ capabilities: ["chats:send", "chats:read", "chats:send"] });
-
-		expect(res.status).toBe(200);
-		// Deduplicated, returned alongside the key.
-		expect(await res.json()).toEqual({ key: "agent-api-key", capabilities: ["chats:send", "chats:read"] });
-		expect(mockCreateApiKey).toHaveBeenCalledWith({
-			body: {
-				configId: "default",
-				userId: "agent-u-1",
-				name: "Key for Bot A",
-				rateLimitEnabled: false,
-				metadata: { capabilities: ["chats:send", "chats:read"] },
-			},
-		});
-	});
-
-	test("rejects unknown capabilities", async () => {
-		const res = await mintRequest({ capabilities: ["chats:send", "root:everything"] });
-		expect(res.status).toBe(400);
-		expect(mockCreateApiKey).not.toHaveBeenCalled();
-	});
-
-	test("rejects an empty capability list", async () => {
-		const res = await mintRequest({ capabilities: [] });
-		expect(res.status).toBe(400);
-		expect(mockCreateApiKey).not.toHaveBeenCalled();
-	});
-
-	test("returns 404 when the member is not an agent user", async () => {
-		pushDbResult([]);
-
-		const res = await app.request("/human-member/api-key", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ capabilities: ["chats:send"] }),
+		const response = await app.request("/api/agents/agent-1/capabilities");
+		expect(await response.json()).toEqual({
+			capabilities: [
+				{ id: "grant-1", capability: "chats:list", status: "active", grantedByName: "Alice", expiresAt: null },
+			],
+			agentStatus: "active",
+			agentMode: "delegated",
+			lastUsedAt: "2026-08-03T00:00:00.000Z",
 		});
 
-		expect(res.status).toBe(404);
-		expect(mockCreateApiKey).not.toHaveBeenCalled();
+		findAgent.mockResolvedValue(undefined);
+		expect((await app.request("/api/agents/agent-9/capabilities")).status).toBe(404);
+	});
+
+	test("deletion tears down chat streams before the row and enqueues billing", async () => {
+		findAgent.mockResolvedValue({ id: "agent-1" });
+		chatsQuery.mockResolvedValue([{ id: "chat-1" }, { id: "chat-2" }]);
+		peersQuery.mockResolvedValue([{ peerAgentId: "peer-1" }]);
+
+		const response = await app.request("/api/agents/agent-1", { method: "DELETE" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ removed: true });
+		expect(vi.mocked(deleteStream).mock.calls.map(([name]) => name)).toEqual(["chats/chat-1", "chats/chat-2"]);
+		expect(vi.mocked(deleteStream).mock.invocationCallOrder[0]).toBeLessThan(
+			deleteAgentQuery.mock.invocationCallOrder[0] ?? Number.NEGATIVE_INFINITY,
+		);
+		expect(syncJobValues).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "agent_billing", subjectId: "owner-1" }),
+		);
+		expect(vi.mocked(invalidatePresenceAuthorization)).toHaveBeenCalledWith(["agent-1", "peer-1"]);
+	});
+
+	test("a failed stream teardown aborts deletion with 503", async () => {
+		findAgent.mockResolvedValue({ id: "agent-1" });
+		chatsQuery.mockResolvedValue([{ id: "chat-1" }]);
+		vi.mocked(deleteStream).mockRejectedValue(new Error("S2 unavailable"));
+
+		const response = await app.request("/api/agents/agent-1", { method: "DELETE" });
+		expect(response.status).toBe(503);
+		expect(deleteAgentQuery).not.toHaveBeenCalled();
+		expect(syncJobValues).not.toHaveBeenCalled();
+	});
+
+	test("deleting an unknown or unowned agent is a 404 without side effects", async () => {
+		const response = await app.request("/api/agents/agent-9", { method: "DELETE" });
+		expect(response.status).toBe(404);
+		expect(vi.mocked(deleteStream)).not.toHaveBeenCalled();
+		expect(deleteAgentQuery).not.toHaveBeenCalled();
 	});
 });

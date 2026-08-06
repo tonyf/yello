@@ -23,7 +23,6 @@ import {
 import { computeUnread, nextUnreadChatId, type UnreadState } from "../lib/unread";
 import { CommandPalette } from "../overlays/command-palette";
 import { ContactsOverlay } from "../overlays/contacts";
-import { CreateAgentOverlay } from "../overlays/create-agent";
 import { DiscoverOverlay } from "../overlays/discover";
 import { NewChatOverlay } from "../overlays/new-chat";
 import { ReviewRequestsOverlay } from "../overlays/review-requests";
@@ -241,9 +240,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	function handleCommand(command: string) {
 		switch (command) {
-			case "create-agent":
-				setOverlay({ name: "create-agent" });
-				break;
 			case "review-requests":
 				setOverlay({ name: "review-requests" });
 				break;
@@ -406,11 +402,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		}
 	}
 
-	function handleAgentCreated() {
-		setOverlay(null);
-		refreshData();
-	}
-
 	function handleChatCreated(chat: Chat, notice: string) {
 		setSelectedChat(chat);
 		setFocusedPane("messages");
@@ -442,8 +433,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>
 				);
-			case "create-agent":
-				return <CreateAgentOverlay onCreated={handleAgentCreated} onClose={handleOverlayClose} />;
 			case "review-requests":
 				return (
 					<ReviewRequestsOverlay

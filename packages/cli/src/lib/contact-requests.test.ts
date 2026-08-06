@@ -11,7 +11,7 @@ describe("listAllContactRequests", () => {
 					return {
 						data: [{ id: `request-${page}` }],
 						pagination: { page: page ?? 1, pageSize: 100, total: 3, totalPages: 3 },
-						scope: { type: "agent", agentUserId: "agent-1" },
+						scope: { type: "agent", agentId: "agent-1" },
 					} as never;
 				},
 			} as never,

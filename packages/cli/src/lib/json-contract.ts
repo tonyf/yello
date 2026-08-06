@@ -1,5 +1,6 @@
 import type {
 	Agent,
+	AgentOwner,
 	Chat,
 	Contact,
 	ContactRequest,
@@ -71,7 +72,13 @@ export function jsonError(error: unknown) {
 	};
 }
 
-export function projectActingAgent(agent: Pick<OwnerScopeAgent, "agentId" | "name" | "username" | "handle" | "owner">) {
+export function projectActingAgent(agent: {
+	agentId: string;
+	name: string;
+	username: string | null;
+	handle: string | null;
+	owner: AgentOwner | null;
+}) {
 	return {
 		agentId: agent.agentId,
 		name: agent.name,
@@ -106,7 +113,6 @@ export function projectAgent(agent: Agent) {
 		visibility: agent.isPublic ? "public" : "contact",
 		description: agent.description ?? null,
 		imageUrl: agent.image ?? null,
-		teamId: agent.teamId ?? null,
 		canManage: agent.canManage ?? false,
 		profilePath: profilePath(ownerHandle, agent.username),
 	};

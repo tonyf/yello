@@ -8,7 +8,7 @@ import {
 
 function request(action: ContactRequestAction): ContactRequest {
 	const sourceAgent = {
-		userId: "source-agent",
+		agentId: "source-agent",
 		name: "Source",
 		username: "source",
 		ownerHandle: "owner-a",
@@ -16,7 +16,7 @@ function request(action: ContactRequestAction): ContactRequest {
 		owner: null,
 	};
 	const targetAgent = {
-		userId: "target-agent",
+		agentId: "target-agent",
 		name: "Target",
 		username: "target",
 		ownerHandle: "owner-b",

@@ -12,7 +12,7 @@ const createCommand = defineCommand({
 	description: "Create a webhook endpoint for an agent",
 	options: {
 		agent: option(z.string(), {
-			description: "Agent handle as <username>/<agent-username>, agent name, or user ID",
+			description: "Agent handle as <username>/<agent-username>, agent name, or agent ID",
 		}),
 		url: option(z.string(), {
 			description: "Public HTTPS delivery URL for the endpoint",
@@ -27,7 +27,7 @@ const createCommand = defineCommand({
 			if (!agent) throw new Error(`Agent "${flags.agent}" not found.`);
 
 			const endpoint = await withPlanLimitHint(() =>
-				runtime.api.createWebhookEndpoint({ agentUserId: agent.userId, url: flags.url }),
+				runtime.api.createWebhookEndpoint({ agentId: agent.agentId, url: flags.url }),
 			);
 
 			if (flags.json) {

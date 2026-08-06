@@ -37,10 +37,7 @@ export type AgentChatSelection = {
 };
 
 function ownerKey(agent: Agent) {
-	if (!agent.owner) return null;
-	return agent.owner.type === "organization"
-		? `organization:${agent.owner.organizationId}`
-		: `user:${agent.owner.userId}`;
+	return `user:${agent.owner.userId}`;
 }
 
 export function findExactAgentChat(chats: readonly Chat[], agentId: string, peerAgentId: string) {
@@ -73,20 +70,7 @@ export function NewChatDialog({ agents, chats, viewerId, disabled, isLoading, on
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const contactSearch = useDebouncedContactSearch(search);
-	const ownerAgents = useMemo(
-		() =>
-			usableOwnerAgents(
-				agents.map((agent) => ({
-					...agent,
-					canManage: agent.canManage ?? true,
-					callerRelation: agent.callerRelation ?? "managed",
-					teamId: agent.teamId ?? null,
-					ownerHandle: agent.ownerHandle ?? null,
-					image: agent.image ?? null,
-				})),
-			),
-		[agents],
-	);
+	const ownerAgents = useMemo(() => usableOwnerAgents(agents), [agents]);
 	const sourceAgent = agents.find((agent) => agent.agentId === sourceAgentId);
 	const effectiveSourceAgentId = sourceAgent?.agentId ?? null;
 	const sourceOwnerKey = sourceAgent ? ownerKey(sourceAgent) : null;

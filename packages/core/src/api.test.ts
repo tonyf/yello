@@ -135,11 +135,11 @@ function capturedRequest(captured: CapturedRequest[], index: number) {
 }
 
 const owner = {
-	type: "organization" as const,
-	organizationId: "org-1",
+	type: "user" as const,
+	userId: "human-1",
 	name: "Acme",
-	slug: "acme",
-	logo: null,
+	username: "acme",
+	image: null,
 	handle: "acme",
 };
 
@@ -155,9 +155,7 @@ const ownerScopeFixture = {
 			description: "First agent",
 			isPublic: true,
 			canManage: true,
-			callerRelation: "managed",
 			createdAt: "2026-07-14T00:00:00.000Z",
-			teamId: null,
 			ownerHandle: "acme",
 		},
 	],

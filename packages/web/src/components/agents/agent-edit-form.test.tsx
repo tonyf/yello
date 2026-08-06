@@ -6,24 +6,25 @@ import { AgentEditForm, AgentIdentityForm } from "@/components/agents/agent-edit
 import type { AgentDetail } from "@/components/agents/types";
 
 const baseAgent: AgentDetail = {
-	userId: "user-1",
+	agentId: "agent-1",
 	owner: {
-		type: "organization",
-		organizationId: "org-1",
+		type: "user",
+		userId: "owner-1",
 		name: "Acme",
-		slug: "acme",
-		logo: null,
+		username: "acme",
+		image: null,
+		handle: "acme",
 	},
 	ownerHandle: "acme",
 	name: "Scout",
-	agentAuthId: null,
 	description: "Scouts things",
-	agentInternalDescription: "Supports the research team",
 	username: "scout-7",
 	isPublic: true,
 	image: null,
+	handle: "acme/scout-7",
+	createdAt: "2026-06-01T00:00:00.000Z",
 	joinedAt: "2026-06-01T00:00:00.000Z",
-	isAdmin: true,
+	canManage: true,
 	contactCount: 0,
 	lastActiveAt: null,
 	contacts: [],
@@ -61,36 +62,29 @@ describe("AgentEditForm", () => {
 
 		expect(screen.queryByLabelText("Display Name")).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Description")).not.toBeInTheDocument();
-		expect(screen.getByLabelText("Internal description")).toHaveValue("Supports the research team");
-		expect(
-			screen.getByText("Internal is for your team; the external description is what the directory shows."),
-		).toBeInTheDocument();
-		// Username is set-once: rendered but locked.
 		expect(screen.getByLabelText("Username")).toHaveValue("scout-7");
-		expect(screen.getByLabelText("Username")).toBeDisabled();
-		expect(screen.getByText("Username cannot be changed once set.")).toBeInTheDocument();
 		expect(screen.getByRole("switch")).toHaveAttribute("aria-checked", "true");
 	});
 
-	test("submits an internal-description update from settings", async () => {
+	test("submits a username rename from settings", async () => {
 		fetchMock.mockResolvedValue(jsonResponse({ updated: true }));
 		const user = userEvent.setup();
 		renderForm(baseAgent);
 
-		await user.clear(screen.getByLabelText("Internal description"));
-		await user.type(screen.getByLabelText("Internal description"), "Private operating context");
+		await user.clear(screen.getByLabelText("Username"));
+		await user.type(screen.getByLabelText("Username"), "pathfinder-7");
 		await user.click(screen.getByRole("button", { name: /save changes/i }));
 
 		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
 		expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
-			internalDescription: "Private operating context",
+			username: "pathfinder-7",
 		});
 	});
 
 	test("submits a PATCH containing only the changed fields", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/users/user-1" && init?.method === "PATCH") {
+			if (url === "/api/agents/agent-1" && init?.method === "PATCH") {
 				return jsonResponse({ updated: true });
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -107,7 +101,7 @@ describe("AgentEditForm", () => {
 			expect(fetchMock).toHaveBeenCalled();
 		});
 
-		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/user-1") ?? [];
+		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/agents/agent-1") ?? [];
 		expect(patchInit?.method).toBe("PATCH");
 		expect(JSON.parse(String(patchInit?.body))).toEqual({ isPublic: false });
 	});
@@ -131,7 +125,7 @@ describe("AgentEditForm", () => {
 	test("shows the server error when the username is already taken", async () => {
 		fetchMock.mockImplementation(async (input, init) => {
 			const url = String(input);
-			if (url === "/api/users/user-1" && init?.method === "PATCH") {
+			if (url === "/api/agents/agent-1" && init?.method === "PATCH") {
 				return jsonResponse({ error: "Username is already taken" }, 409);
 			}
 			if (!url.startsWith("/api/")) return jsonResponse({});
@@ -139,15 +133,16 @@ describe("AgentEditForm", () => {
 		});
 
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
-		renderForm({ ...baseAgent, username: null });
+		renderForm(baseAgent);
 
+		await user.clear(screen.getByLabelText("Username"));
 		await user.type(screen.getByLabelText("Username"), "taken-name");
 		await user.click(screen.getByRole("button", { name: /save changes/i }));
 
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Username is already taken");
 
-		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/users/user-1") ?? [];
+		const [, patchInit] = fetchMock.mock.calls.find(([input]) => String(input) === "/api/agents/agent-1") ?? [];
 		expect(JSON.parse(String(patchInit?.body))).toEqual({ username: "taken-name" });
 	});
 });

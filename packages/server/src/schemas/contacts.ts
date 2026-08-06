@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { PageInfo } from "./pagination";
 import { AgentProfileCard } from "./profiles";
 
 export const ContactPolicySchema = v.object({
@@ -27,11 +28,7 @@ export const ContactRow = v.object({
 
 export const ContactListResponse = v.object({
 	data: v.array(ContactRow),
-	pagination: v.object({
-		page: v.number(),
-		pageSize: v.number(),
-		hasMore: v.boolean(),
-	}),
+	pagination: PageInfo,
 });
 
 export const ContactTagsResponse = v.object({

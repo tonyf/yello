@@ -13,13 +13,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 			bearerAuth: {
 				type: "http",
 				scheme: "bearer",
-				description: "Human, agent API-key, or delegated runtime bearer credential.",
-			},
-			enrollmentApiKey: {
-				type: "apiKey",
-				in: "header",
-				name: "x-api-key",
-				description: "Organization-scoped agent enrollment key.",
+				description: "Human session/device token or delegated Agent Auth runtime credential.",
 			},
 			presenceLeaseToken: {
 				type: "apiKey",

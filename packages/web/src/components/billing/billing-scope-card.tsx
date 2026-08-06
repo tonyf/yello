@@ -1,15 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useCustomer } from "autumn-js/react";
 import { CheckIcon, CreditCardIcon, LoaderIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { queryKeys, useBillingSummary } from "@/lib/queries";
+import { authClient } from "@/lib/auth-client";
 
 export const ORG_PLAN_ID = "org";
+export const BILLING_FEATURES = { agents: "agents", webhooks: "webhooks" } as const;
 
 const PERSONAL_PLANS = [
 	{
@@ -48,44 +48,69 @@ export function hasBillingRole(scope: Scope) {
 	return scope.canManage;
 }
 
-function getScopeId(scope: Scope) {
-	return scope.type === "personal" ? "personal" : scope.id;
+/**
+ * Make the given organization the session's active scope before reading or
+ * mutating its billing — the Autumn plugin resolves the customer from the
+ * active organization, never from a request parameter. Resolves true once
+ * the switch (and customer refetch) has settled.
+ */
+export function useEnsureActiveOrganization(organizationId: string, enabled = true) {
+	const { data: session, isPending } = authClient.useSession();
+	const { refetch } = useCustomer();
+	const [ready, setReady] = useState(false);
+	const isActive = session?.session.activeOrganizationId === organizationId;
+
+	useEffect(() => {
+		if (!enabled || isPending) return;
+		if (isActive) {
+			setReady(true);
+			return;
+		}
+		let cancelled = false;
+		void authClient.organization
+			.setActive({ organizationId })
+			.then(() => refetch())
+			.finally(() => {
+				if (!cancelled) setReady(true);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [enabled, isPending, isActive, organizationId, refetch]);
+
+	return ready;
 }
 
-export async function runWithAutumnBillingScope<T>(scope: Scope, action: () => Promise<T>) {
-	void scope;
-	return action();
-}
-
-function autumnScopePayload(scope: Scope) {
-	return scope.type === "organization" ? { organizationId: scope.id } : { organizationId: null };
-}
-
-export function BillingScopeCard({ scope, canManage }: { scope: Scope; canManage: boolean }) {
-	const scopeId = getScopeId(scope);
+/**
+ * Billing for the session's active scope. The Autumn Better Auth plugin
+ * resolves the customer from the session (active organization, else the
+ * personal user), so this card never passes a scope to the billing calls —
+ * switching scope means switching the active organization first.
+ */
+export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boolean }) {
 	const title = scope.type === "personal" ? "Personal" : scope.name;
 	const description =
 		scope.type === "personal" ? "Your personal billing scope" : `@${scope.slug} organization billing`;
-	const { data: summary, isLoading, error } = useBillingSummary(scopeId);
-	const { attach, openCustomerPortal, refetch } = useCustomer();
-	const queryClient = useQueryClient();
+	const { data: customer, isLoading, error, attach, openCustomerPortal, refetch } = useCustomer();
 	const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
 	const [openingPortal, setOpeningPortal] = useState(false);
 
-	const billingUnavailable = !!error || summary?.enabled === false || summary?.available === false;
-	const currentPlanId = summary ? (summary.plan?.id ?? "free") : null;
-	const agentBalance = summary?.agents;
-	const webhooksEnabled = !!summary?.webhooks;
+	// Plugin errors cover both "billing unconfigured" (dev/self-host) and outages;
+	// either way the gates fail open server-side, so show a calm unavailable state.
+	const billingUnavailable = !!error;
+	const subscription = customer
+		? (customer.subscriptions.find((sub) => !sub.addOn) ?? customer.subscriptions[0])
+		: null;
+	const currentPlanId = customer ? (subscription?.planId ?? "free") : null;
+	const agentBalance = customer?.balances?.[BILLING_FEATURES.agents] ?? null;
+	const webhooksEnabled = !!customer?.flags?.[BILLING_FEATURES.webhooks];
 	const plans = scope.type === "organization" ? ORG_PLANS : PERSONAL_PLANS;
 
 	async function handleSelectPlan(planId: string) {
 		setPendingPlanId(planId);
 		try {
-			await runWithAutumnBillingScope(scope, () =>
-				attach({ planId, ...autumnScopePayload(scope) } as Parameters<typeof attach>[0]),
-			);
+			await attach({ planId });
 			await refetch();
-			await queryClient.invalidateQueries({ queryKey: queryKeys.billing.summary(scopeId) });
 			toast.success("Plan updated");
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to update plan");
@@ -97,12 +122,7 @@ export function BillingScopeCard({ scope, canManage }: { scope: Scope; canManage
 	async function handleManageBilling() {
 		setOpeningPortal(true);
 		try {
-			await runWithAutumnBillingScope(scope, () =>
-				openCustomerPortal({
-					returnUrl: window.location.href,
-					...autumnScopePayload(scope),
-				} as Parameters<typeof openCustomerPortal>[0]),
-			);
+			await openCustomerPortal({ returnUrl: window.location.href });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Failed to open billing portal");
 			setOpeningPortal(false);
@@ -129,7 +149,7 @@ export function BillingScopeCard({ scope, canManage }: { scope: Scope; canManage
 					<p className="text-sm text-muted-foreground">
 						Billing is unavailable for this environment. Plan limits are currently unlimited.
 					</p>
-				) : isLoading || !summary ? (
+				) : isLoading || !customer ? (
 					<div className="flex items-center justify-center py-6">
 						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 					</div>
@@ -138,15 +158,15 @@ export function BillingScopeCard({ scope, canManage }: { scope: Scope; canManage
 						<div className="flex flex-wrap items-center gap-x-8 gap-y-4">
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Plan</p>
-								<p className="text-lg font-semibold capitalize">{currentPlanId}</p>
+								<p className="text-lg font-semibold capitalize">{subscription?.plan?.name ?? currentPlanId}</p>
 							</div>
 							<div>
 								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Agents</p>
 								<p className="text-lg font-semibold">
 									{agentBalance
 										? agentBalance.unlimited
-											? `${agentBalance.used} / unlimited`
-											: `${agentBalance.used} / ${agentBalance.granted}`
+											? `${agentBalance.usage} / unlimited`
+											: `${agentBalance.usage} / ${agentBalance.granted}`
 										: "-"}
 								</p>
 							</div>
@@ -208,7 +228,7 @@ export function BillingScopeCard({ scope, canManage }: { scope: Scope; canManage
 					</>
 				)}
 			</CardContent>
-			{canManage && currentPlanId !== "free" && !billingUnavailable && (
+			{canManage && !!customer && currentPlanId !== "free" && !billingUnavailable && (
 				<CardFooter className="border-t px-6 py-4">
 					<Button variant="outline" size="sm" onClick={handleManageBilling} disabled={openingPortal}>
 						{openingPortal ? <LoaderIcon className="animate-spin" /> : <CreditCardIcon />}

@@ -3,6 +3,7 @@ import * as schema from "@server/db/schema";
 import { normalizeUsername } from "@server/features/agents/username";
 import { type AuthenticatedAuthType, agentHasCapability, requireAuth } from "@server/features/auth";
 import { rateLimit } from "@server/infra/rate-limit";
+import { PaginationQueryFields } from "@server/schemas/pagination";
 import { AgentProfileResponse, ProfileResponse, ProfileSearchResponse } from "@server/schemas/profiles";
 import { and, count, eq, ilike, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
@@ -35,16 +36,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				},
 			},
 		}),
-		// Query params arrive as strings; defaults are the pre-transform inputs.
 		validator(
 			"query",
 			v.object({
 				q: v.optional(v.string()),
-				page: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1)), "1"),
-				pageSize: v.optional(
-					v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(100)),
-					"20",
-				),
+				...PaginationQueryFields,
 			}),
 		),
 		async (c) => {

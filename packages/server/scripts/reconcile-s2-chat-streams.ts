@@ -22,8 +22,17 @@ async function enqueueMissingChatStreams(streamNames: string[], prefix: string) 
 	if (orphanIds.length === 0) return 0;
 
 	await dbPool.query(
-		`SELECT yello_enqueue_external_sync_job('s2_chat_stream_delete', chat_id)
-		FROM unnest($1::text[]) AS orphan(chat_id)`,
+		`INSERT INTO external_sync_job (id, kind, "subjectId")
+		SELECT gen_random_uuid()::text, 's2_chat_stream_delete', orphan.chat_id
+		FROM unnest($1::text[]) AS orphan(chat_id)
+		ON CONFLICT (kind, "subjectId") DO UPDATE SET
+			version = external_sync_job.version + 1,
+			status = 'pending',
+			"availableAt" = now(),
+			"updatedAt" = now(),
+			"claimToken" = NULL,
+			"claimedAt" = NULL,
+			"claimExpiresAt" = NULL`,
 		[orphanIds],
 	);
 	return orphanIds.length;

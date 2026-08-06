@@ -50,9 +50,9 @@ describe("external sync worker", () => {
 		await expect(claimExternalSyncJobs({ limit: 1, leaseMs: 5000 }, pool as never)).resolves.toHaveLength(1);
 		const claimSql = String(query.mock.calls[1]?.[0]);
 		expect(claimSql).toContain("FOR UPDATE SKIP LOCKED");
-		expect(claimSql).toContain("claim_expires_at <= now()");
+		expect(claimSql).toContain('"claimExpiresAt" <= now()');
 		expect(claimSql).toContain("status IN ('pending', 'dead')");
-		expect(claimSql).toContain("attempt_count = job.attempt_count + 1");
+		expect(claimSql).toContain('"attemptCount" = job."attemptCount" + 1');
 	});
 
 	test("keeps provider outages scheduled after raising the bounded-attempt alert", async () => {
@@ -77,7 +77,25 @@ describe("external sync worker", () => {
 			}),
 		).resolves.toBe("dead");
 		expect(client.query.mock.calls[1]?.[1]).toContain("dead");
-		expect(String(client.query.mock.calls[1]?.[0])).toContain("available_at = now()");
+		expect(String(client.query.mock.calls[1]?.[0])).toContain('"availableAt" = now()');
+	});
+
+	test("dead-letters unknown kinds without executing any side effect", async () => {
+		const provider = adapters();
+		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+
+		await expect(
+			processExternalSyncJob(job({ kind: "agent_search", subjectId: "agent-1" }), {
+				client: client as never,
+				adapters: provider,
+			}),
+		).resolves.toBe("dead");
+
+		expect(provider.billing.getObservedAgentCount).not.toHaveBeenCalled();
+		expect(provider.s2.deleteChatStream).not.toHaveBeenCalled();
+		const sql = String(client.query.mock.calls[0]?.[0]);
+		expect(sql).toContain("status = 'dead'");
+		expect(client.query.mock.calls[0]?.[1]).toContain("UnknownJobKind:agent_search");
 	});
 
 	test("does not complete a superseded version", async () => {

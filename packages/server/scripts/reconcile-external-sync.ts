@@ -1,23 +1,28 @@
-/** Enqueue every current search and billing subject for desired-state reconciliation. */
+/** Enqueue an agent-billing reconciliation job for every user. */
 import "dotenv/config";
 import { dbPool } from "../src/db";
 
 try {
 	const result = await dbPool.query<{ enqueued: number }>(`
-		WITH subjects AS (
-			SELECT 'agent_search'::text AS kind, id AS subject_id FROM "user" WHERE role = 'agent'
-			UNION
-			SELECT 'agent_billing', id FROM "user" WHERE role IS DISTINCT FROM 'agent'
-			UNION
-			SELECT 'agent_billing', id FROM organization
-		), enqueued AS (
-			SELECT yello_enqueue_external_sync_job(kind, subject_id) FROM subjects
+		WITH enqueued AS (
+			INSERT INTO external_sync_job (id, kind, "subjectId")
+			SELECT gen_random_uuid()::text, 'agent_billing', u.id
+			FROM "user" u
+			ON CONFLICT (kind, "subjectId") DO UPDATE SET
+				version = external_sync_job.version + 1,
+				status = 'pending',
+				"availableAt" = now(),
+				"updatedAt" = now(),
+				"claimToken" = NULL,
+				"claimedAt" = NULL,
+				"claimExpiresAt" = NULL
+			RETURNING 1
 		)
 		SELECT count(*)::int AS enqueued FROM enqueued
 	`);
-	console.info("[external-sync-backfill] reconciliation enqueued", { enqueued: result.rows[0]?.enqueued ?? 0 });
+	console.info("[external-sync] reconciliation enqueued", { enqueued: result.rows[0]?.enqueued ?? 0 });
 } catch (error) {
-	console.error("[external-sync-backfill] failed", {
+	console.error("[external-sync] enqueue failed", {
 		errorCode: error instanceof Error ? error.name : "NonError",
 	});
 	process.exitCode = 1;

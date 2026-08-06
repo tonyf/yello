@@ -10,7 +10,8 @@ export type ExternalSyncJobKind = "agent_billing" | "s2_chat_stream_delete";
 
 export type ClaimedExternalSyncJob = {
 	id: string;
-	kind: ExternalSyncJobKind;
+	/** Read from the database, so legacy or unknown kinds can appear here. */
+	kind: string;
 	subjectId: string;
 	version: number;
 	attemptCount: number;
@@ -70,7 +71,7 @@ export async function claimExternalSyncJobs(
 		await client.query("BEGIN");
 		const result = await client.query<{
 			id: string;
-			kind: ExternalSyncJobKind;
+			kind: string;
 			subjectId: string;
 			version: number;
 			attemptCount: number;
@@ -79,23 +80,23 @@ export async function claimExternalSyncJobs(
 			`WITH claimable AS (
 				SELECT id
 				FROM external_sync_job
-				WHERE (status IN ('pending', 'dead') AND available_at <= now())
-					OR (status = 'processing' AND claim_expires_at <= now())
-				ORDER BY available_at, created_at, id
+				WHERE (status IN ('pending', 'dead') AND "availableAt" <= now())
+					OR (status = 'processing' AND "claimExpiresAt" <= now())
+				ORDER BY "availableAt", "createdAt", id
 				FOR UPDATE SKIP LOCKED
 				LIMIT $1
 			)
 			UPDATE external_sync_job AS job
 			SET status = 'processing',
-				attempt_count = job.attempt_count + 1,
-				claim_token = md5(random()::text || clock_timestamp()::text || job.id),
-				claimed_at = now(),
-				claim_expires_at = now() + ($2 * interval '1 millisecond'),
-				updated_at = now()
+				"attemptCount" = job."attemptCount" + 1,
+				"claimToken" = md5(random()::text || clock_timestamp()::text || job.id),
+				"claimedAt" = now(),
+				"claimExpiresAt" = now() + ($2 * interval '1 millisecond'),
+				"updatedAt" = now()
 			FROM claimable
 			WHERE job.id = claimable.id
-			RETURNING job.id, job.kind, job.subject_id AS "subjectId", job.version,
-				job.attempt_count AS "attemptCount", job.claim_token AS "claimToken"`,
+			RETURNING job.id, job.kind, job."subjectId", job.version,
+				job."attemptCount", job."claimToken"`,
 			[Math.max(1, Math.floor(options.limit)), Math.max(1, Math.floor(options.leaseMs))],
 		);
 		await client.query("COMMIT");
@@ -122,6 +123,24 @@ export async function processExternalSyncJob(
 	const adapters = options.adapters ?? defaultAdapters;
 	const desiredState = options.desiredState ?? defaultDesiredState;
 	const maxAttempts = options.maxAttempts ?? 8;
+
+	// A kind this worker does not understand (legacy rows, forward-compat) is
+	// dead-lettered without executing anything: falling through to a default
+	// handler would run the wrong side effect. The long availableAt keeps the
+	// dead-job revisit loop from spinning on it while staying visible in logs.
+	if (job.kind !== "agent_billing" && job.kind !== "s2_chat_stream_delete") {
+		const result = await client.query(
+			`UPDATE external_sync_job
+			SET status = 'dead', "claimToken" = NULL, "claimedAt" = NULL, "claimExpiresAt" = NULL,
+				"availableAt" = now() + interval '7 days', "lastError" = $4, "updatedAt" = now()
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
+			[job.id, job.version, job.claimToken, `UnknownJobKind:${job.kind}`.slice(0, 120)],
+		);
+		if ((result.rowCount ?? 0) === 0) return "superseded";
+		logger.warn("external sync job has an unknown kind; dead-lettered", jobMetadata(job));
+		return "dead";
+	}
+
 	try {
 		if (job.kind === "agent_billing") {
 			const desired = await desiredState.countOwnedAgents(job.subjectId);
@@ -138,9 +157,9 @@ export async function processExternalSyncJob(
 
 		const result = await client.query(
 			`UPDATE external_sync_job
-			SET status = 'succeeded', claim_token = NULL, claimed_at = NULL,
-				claim_expires_at = NULL, last_error = NULL, completed_at = now(), updated_at = now()
-			WHERE id = $1 AND version = $2 AND status = 'processing' AND claim_token = $3`,
+			SET status = 'succeeded', "claimToken" = NULL, "claimedAt" = NULL,
+				"claimExpiresAt" = NULL, "lastError" = NULL, "completedAt" = now(), "updatedAt" = now()
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
 			[job.id, job.version, job.claimToken],
 		);
 		if ((result.rowCount ?? 0) === 0) return "superseded";
@@ -151,10 +170,10 @@ export async function processExternalSyncJob(
 		const retryMs = Math.min((options.baseRetryMs ?? 1_000) * 2 ** Math.max(0, job.attemptCount - 1), 60 * 60_000);
 		const result = await client.query(
 			`UPDATE external_sync_job
-			SET status = $4, claim_token = NULL, claimed_at = NULL, claim_expires_at = NULL,
-				available_at = now() + ($5 * interval '1 millisecond'),
-				last_error = $6, updated_at = now()
-			WHERE id = $1 AND version = $2 AND status = 'processing' AND claim_token = $3`,
+			SET status = $4, "claimToken" = NULL, "claimedAt" = NULL, "claimExpiresAt" = NULL,
+				"availableAt" = now() + ($5 * interval '1 millisecond'),
+				"lastError" = $6, "updatedAt" = now()
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
 			[job.id, job.version, job.claimToken, dead ? "dead" : "pending", retryMs, errorCode(error)],
 		);
 		if ((result.rowCount ?? 0) === 0) return "superseded";

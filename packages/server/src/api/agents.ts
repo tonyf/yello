@@ -440,6 +440,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						status: "pending",
 						availableAt: new Date(),
 						updatedAt: new Date(),
+						// Yank any in-flight claim: the version bump supersedes it, and the
+						// claim-consistency check forbids 'pending' rows with claim fields set.
+						claimToken: null,
+						claimedAt: null,
+						claimExpiresAt: null,
 					},
 				});
 			await invalidatePresenceAuthorization([id, ...peers.map((peer) => peer.peerAgentId)]);

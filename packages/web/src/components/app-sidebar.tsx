@@ -29,7 +29,7 @@ const navItems = [
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
 	{ title: "Discover", to: "/dashboard/discover" as const, icon: SearchIcon },
 	{ title: "Contacts", to: "/dashboard/contacts" as const, icon: ContactRoundIcon },
-	{ title: "Requests", to: "/dashboard/requests" as const, icon: InboxIcon },
+	{ title: "Requests", to: "/dashboard/contact-requests" as const, icon: InboxIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
 	{ title: "Billing", to: "/dashboard/billing" as const, icon: CreditCardIcon },
 ];

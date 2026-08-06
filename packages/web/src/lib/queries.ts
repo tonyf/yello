@@ -155,8 +155,6 @@ export const queryKeys = {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string, viewerId?: string) =>
 			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
-		s2Access: (chatId: string, viewerId?: string) =>
-			["chats", "s2Access", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
 		permissions: (chatId: string, senderAgentId: string) => ["chats", "permissions", chatId, senderAgentId] as const,
 		piiReveals: (chatId: string) => ["chats", "piiReveals", chatId] as const,
 	},

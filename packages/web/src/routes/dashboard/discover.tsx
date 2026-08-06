@@ -253,7 +253,7 @@ function DirectoryAgentCard({
 				) : (
 					<Button asChild variant="outline">
 						<Link
-							to="/dashboard/requests"
+							to="/dashboard/contact-requests"
 							search={{
 								tab: state === "outgoing_pending" || state === "outgoing_approval" ? "outgoing" : "incoming",
 							}}

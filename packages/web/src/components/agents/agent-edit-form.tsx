@@ -18,7 +18,6 @@ type AgentPatch = {
 	name?: string;
 	username?: string;
 	description?: string;
-	internalDescription?: string;
 	isPublic?: boolean;
 };
 

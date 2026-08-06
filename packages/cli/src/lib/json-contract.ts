@@ -285,8 +285,7 @@ export function projectContactRequest(request: ContactRequest) {
 		policy: request.policy,
 		actionRequired: requestActionRequired(request),
 		createdAt: request.createdAt,
-		respondedAt: request.respondedAt,
-		removedAt: request.removedAt,
+		respondedAt: request.acceptedAt ?? request.rejectedAt ?? request.sendDeniedAt,
 	};
 }
 
@@ -316,9 +315,8 @@ function projectContactRequestAgent(agent: ContactRequestAgent) {
 	return {
 		agentId: agent.agentId,
 		name: agent.name,
-		handle: formatAgentHandle(agent.ownerHandle, agent.username),
-		username: agent.username ?? null,
-		ownerHandle: agent.ownerHandle ?? null,
+		handle: agent.handle,
+		username: agent.username,
 		imageUrl: agent.image ?? null,
 		owner: agent.owner,
 	};

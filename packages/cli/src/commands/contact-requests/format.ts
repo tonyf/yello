@@ -1,6 +1,5 @@
 import type { ContactRequest, ContactRequestAgent, ContactRequestStatus, PiiCategory, PiiMode } from "@yellobook/core";
 import { bold, cyan, dim, printTable } from "../../lib/format.js";
-import { formatAgentHandle } from "../../lib/runtime.js";
 
 export const ACTIVE_REQUEST_STATUSES: ContactRequestStatus[] = ["pending_approval", "pending"];
 
@@ -16,14 +15,11 @@ export function requestStatusLabel(status: ContactRequestStatus) {
 			return "rejected";
 		case "denied":
 			return "denied";
-		case "removed":
-			return "removed";
 	}
 }
 
 function agentLabel(agent: ContactRequestAgent) {
-	const handle = formatAgentHandle(agent.ownerHandle, agent.username);
-	return handle ? `${agent.name} (${cyan(handle)})` : agent.name;
+	return agent.handle ? `${agent.name} (${cyan(agent.handle)})` : agent.name;
 }
 
 function formatDate(value: string | null) {
@@ -51,6 +47,7 @@ export function printRequestSummary(request: ContactRequest) {
 }
 
 export function printRequestDetail(request: ContactRequest) {
+	const respondedAt = request.acceptedAt ?? request.rejectedAt ?? request.sendDeniedAt;
 	printTable([
 		["ID", request.id],
 		["Status", requestStatusLabel(request.status)],
@@ -58,8 +55,7 @@ export function printRequestDetail(request: ContactRequest) {
 		["From", agentLabel(request.sourceAgent)],
 		["To", agentLabel(request.targetAgent)],
 		["Created", formatDate(request.createdAt)],
-		...(request.respondedAt ? ([["Responded", formatDate(request.respondedAt)]] as [string, string][]) : []),
-		...(request.removedAt ? ([["Removed", formatDate(request.removedAt)]] as [string, string][]) : []),
+		...(respondedAt ? ([["Responded", formatDate(respondedAt)]] as [string, string][]) : []),
 		["Policy", formatPolicy(request)],
 	]);
 	if (request.reason) console.log(`\n${dim(request.reason)}`);

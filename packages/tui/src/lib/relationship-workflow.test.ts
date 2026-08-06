@@ -45,7 +45,7 @@ function request(overrides: Partial<ContactRequest> = {}): ContactRequest {
 		agentId: "agent-1",
 		name: "Scout",
 		username: "scout",
-		ownerHandle: "acme",
+		handle: "acme/scout",
 		image: null,
 		owner: null,
 	};
@@ -53,13 +53,21 @@ function request(overrides: Partial<ContactRequest> = {}): ContactRequest {
 		id: "request-1",
 		direction: "outgoing",
 		sourceAgent: requestAgent,
-		targetAgent: { ...requestAgent, agentId: "agent-2", name: "Planner", username: "planner" },
+		targetAgent: {
+			...requestAgent,
+			agentId: "agent-2",
+			name: "Planner",
+			username: "planner",
+			handle: "acme/planner",
+		},
 		reason: null,
 		policy: { version: 2, rules: {} },
 		status: "pending_approval",
 		createdAt: "2026-01-01T00:00:00.000Z",
-		respondedAt: null,
-		removedAt: null,
+		sendApprovedAt: null,
+		sendDeniedAt: null,
+		acceptedAt: null,
+		rejectedAt: null,
 		...overrides,
 	};
 }
@@ -160,7 +168,7 @@ describe("relationship workflow", () => {
 		const seen: number[] = [];
 		const items = await collectRequestPages(async (page) => {
 			seen.push(page);
-			return { data: [`request-${page}`], pagination: { totalPages: 3 } };
+			return { data: [`request-${page}`], pagination: { hasMore: page < 3 } };
 		});
 		expect(seen).toEqual([1, 2, 3]);
 		expect(items).toEqual(["request-1", "request-2", "request-3"]);

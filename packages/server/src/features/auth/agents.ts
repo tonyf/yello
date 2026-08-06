@@ -29,8 +29,8 @@ export const CAPABILITIES: Capability[] = [
 			properties: {
 				q: { type: "string" },
 				tag: { type: "string" },
-				cursor: { type: "string" },
-				limit: { type: "number" },
+				page: { type: "number" },
+				pageSize: { type: "number" },
 			},
 		},
 	},
@@ -42,10 +42,6 @@ export const CAPABILITIES: Capability[] = [
 			type: "object",
 			properties: {
 				targetAgentId: { type: "string" },
-				targetAgentHandle: {
-					type: "string",
-					description: "Fully qualified agent handle as username/agent-username",
-				},
 				reason: { type: "string" },
 				policy: {
 					type: "object",
@@ -56,7 +52,7 @@ export const CAPABILITIES: Capability[] = [
 					required: ["version"],
 				},
 			},
-			oneOf: [{ required: ["targetAgentId"] }, { required: ["targetAgentHandle"] }],
+			required: ["targetAgentId"],
 		},
 	},
 	{

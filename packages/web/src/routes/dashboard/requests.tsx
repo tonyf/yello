@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowDownLeftIcon, ArrowUpRightIcon, BotIcon, CheckIcon, ShieldIcon, UserIcon, XIcon } from "lucide-react";
 import { useState } from "react";
-import { AgentHandle } from "@/components/agents/agent-handle";
 import type { ContactPolicy, ContactRequest, PiiCategory } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -279,6 +278,14 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 
 	const primaryAgent = isOutgoing ? request.targetAgent : request.sourceAgent;
 	const secondaryAgent = isOutgoing ? request.sourceAgent : request.targetAgent;
+	const respondedAt =
+		request.status === "accepted"
+			? request.acceptedAt
+			: request.status === "rejected"
+				? request.rejectedAt
+				: request.status === "denied"
+					? request.sendDeniedAt
+					: null;
 
 	return (
 		<Card className="transition-colors hover:bg-muted/30">
@@ -296,7 +303,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 							<span className="font-medium truncate">{primaryAgent.name}</span>
 							{primaryAgent.username && (
 								<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-									<AgentHandle ownerHandle={primaryAgent.ownerHandle} username={primaryAgent.username} />
+									{primaryAgent.handle ?? primaryAgent.username}
 								</code>
 							)}
 							<StatusBadge status={request.status} />
@@ -324,10 +331,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 									<>
 										{" "}
 										<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
-											<AgentHandle
-												ownerHandle={secondaryAgent.ownerHandle}
-												username={secondaryAgent.username}
-											/>
+											{secondaryAgent.handle ?? secondaryAgent.username}
 										</code>
 									</>
 								)}
@@ -363,14 +367,14 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 								<UserIcon className="size-3 shrink-0" />
 								<span>
 									Owned by <span className="font-medium text-foreground">{primaryAgent.owner.name}</span>{" "}
-									<span className="text-muted-foreground">({primaryAgent.owner.email})</span>
+									<span className="text-muted-foreground">({primaryAgent.owner.handle})</span>
 								</span>
 							</div>
 						)}
 
 						<span className="text-xs text-muted-foreground mt-0.5">
 							{new Date(request.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
-							{request.respondedAt && (
+							{respondedAt && (
 								<>
 									{" · "}
 									{request.status === "accepted"
@@ -378,7 +382,7 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 										: request.status === "denied"
 											? "Denied"
 											: "Rejected"}{" "}
-									{new Date(request.respondedAt).toLocaleDateString(undefined, DATE_FORMAT)}
+									{new Date(respondedAt).toLocaleDateString(undefined, DATE_FORMAT)}
 								</>
 							)}
 						</span>
@@ -613,12 +617,6 @@ function StatusBadge({ status }: { status: ContactRequest["status"] }) {
 				<Badge variant="destructive" className="text-xs">
 					<XIcon className="size-3" />
 					Denied
-				</Badge>
-			);
-		case "removed":
-			return (
-				<Badge variant="outline" className="text-xs">
-					Removed
 				</Badge>
 			);
 	}

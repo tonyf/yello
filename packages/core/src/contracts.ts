@@ -158,16 +158,16 @@ export type ContactPolicy = {
 	rules: ContactPolicyRules;
 };
 
-export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied" | "removed";
+export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
 export type ContactRequestDirection = "incoming" | "outgoing";
-export type ContactRequestScope = { type: "agent"; agentId: string } | { type: "managed_agents"; agentIds: string[] };
-export type ContactRequestOwnerCard = { name: string; email: string; image: string | null };
+/** Disclosed only for the counterpart side of a request; never includes email. */
+export type ContactRequestOwnerCard = { handle: string; name: string };
 export type ContactRequestAgent = {
 	agentId: string;
 	name: string;
-	username: string | null;
-	ownerHandle: string | null;
+	username: string;
 	image: string | null;
+	handle: string | null;
 	owner: ContactRequestOwnerCard | null;
 };
 export type ContactRequest = {
@@ -179,15 +179,23 @@ export type ContactRequest = {
 	policy: ContactPolicy;
 	status: ContactRequestStatus;
 	createdAt: string;
-	respondedAt: string | null;
-	removedAt: string | null;
+	sendApprovedAt: string | null;
+	sendDeniedAt: string | null;
+	acceptedAt: string | null;
+	rejectedAt: string | null;
 };
-export type ContactRequestListResponse = PaginatedResponse<ContactRequest> & { scope: ContactRequestScope };
+export type ContactRequestListPage = {
+	data: ContactRequest[];
+	pagination: { page: number; pageSize: number; hasMore: boolean };
+};
 
-export type CreateContactRequest = { sourceAgentId?: string; reason?: string; policy?: ContactPolicyInput } & (
-	| { targetAgentId: string; targetAgentHandle?: never }
-	| { targetAgentId?: never; targetAgentHandle: string }
-);
+/** Targets are canonical agent ids; resolve handles through the profiles API first. */
+export type CreateContactRequest = {
+	sourceAgentId?: string;
+	targetAgentId: string;
+	reason?: string;
+	policy?: ContactPolicyInput;
+};
 
 export type ListContactRequestsOptions = {
 	agentId?: string;

@@ -14,7 +14,7 @@ import { createBrowserApiClient, createSharedApiClient, type SharedApiRequestOpt
 import type {
 	Contact,
 	ContactListPage,
-	ContactRequestListResponse,
+	ContactRequestListPage,
 	ContactRequest as ContractContactRequest,
 	CreateChatRequest as ContractCreateChatRequest,
 	OwnerScopeAgent,
@@ -36,21 +36,15 @@ void legacyCreateChat;
 // @ts-expect-error Both participant ids are required.
 const missingCreateChatPeer = { agentAId: "agent-1" } satisfies ApiCreateChatRequest;
 void missingCreateChatPeer;
-const createContactRequestById = { targetAgentId: "agent-2" } satisfies CreateContactRequestOptions;
-const createContactRequestByHandle = {
-	targetAgentHandle: "acme/agent-two",
+const createContactRequestById = {
+	targetAgentId: "agent-2",
 	reason: "Collaborate",
 	policy: { version: 2 },
 } satisfies CreateContactRequestOptions;
 void createContactRequestById;
-void createContactRequestByHandle;
-const ambiguousContactRequestIsRejected: {
-	targetAgentId: string;
-	targetAgentHandle: string;
-} extends CreateContactRequestOptions
-	? false
-	: true = true;
-void ambiguousContactRequestIsRejected;
+// @ts-expect-error Handle resolution is a client concern; the wire contract takes canonical ids only.
+const legacyCreateContactRequestByHandle = { targetAgentHandle: "acme/agent-two" } satisfies CreateContactRequestOptions;
+void legacyCreateContactRequestByHandle;
 const deliveredContactRequest = {
 	id: "request-1",
 	sourceAgentId: "agent-1",
@@ -222,29 +216,30 @@ const requestFixture = {
 				agentId: "agent-1",
 				name: "Agent One",
 				username: "one",
-				ownerHandle: "acme",
 				image: null,
+				handle: "acme/one",
 				owner: null,
 			},
 			targetAgent: {
 				agentId: "agent-2",
 				name: "Agent Two",
 				username: "two",
-				ownerHandle: "other",
 				image: null,
-				owner: { name: "Other", email: "other@example.com", image: null },
+				handle: "other/two",
+				owner: { handle: "other", name: "Other" },
 			},
 			reason: null,
 			policy: { version: 2, rules: {} },
-			status: "removed",
+			status: "rejected",
 			createdAt: "2026-07-14T00:00:00.000Z",
-			respondedAt: "2026-07-14T01:00:00.000Z",
-			removedAt: "2026-07-14T02:00:00.000Z",
+			sendApprovedAt: "2026-07-14T00:30:00.000Z",
+			sendDeniedAt: null,
+			acceptedAt: null,
+			rejectedAt: "2026-07-14T01:00:00.000Z",
 		},
 	],
-	pagination: { page: 2, pageSize: 10, total: 11, totalPages: 2 },
-	scope: { type: "agent", agentId: "agent-1" },
-} satisfies ContactRequestListResponse;
+	pagination: { page: 2, pageSize: 10, hasMore: false },
+} satisfies ContactRequestListPage;
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
@@ -629,7 +624,7 @@ describe("discovery and contact client contract", () => {
 		).resolves.toEqual(requestFixture);
 		await client.createContactRequest({
 			sourceAgentId: "agent-1",
-			targetAgentHandle: "other/two",
+			targetAgentId: "agent-2",
 			reason: "Hello",
 		});
 		await client.acceptContactRequest("request/1", { policy: { version: 2, rules: {} } });
@@ -794,36 +789,16 @@ describe("paginated collection helpers", () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key";
 		const captured = stubFetch((_url) =>
-			jsonResponse({ data: [], pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 } }),
+			jsonResponse({ data: [], pagination: { page: 1, pageSize: 100, hasMore: false } }),
 		);
 
 		const client = createApiClient("http://server.test");
-		await client.listContactRequests({ agentId: "agent-1", direction: "outgoing" });
+		await client.listContactRequestPage({ agentId: "agent-1", direction: "outgoing" });
 		const url = new URL(capturedRequest(captured, 0).url);
 		expect(url.searchParams.get("direction")).toBe("outgoing");
 		expect(url.searchParams.get("agentId")).toBe("agent-1");
 		expect(url.searchParams.get("pageSize")).toBe("100");
 		expect(url.searchParams.get("page")).toBe("1");
-	});
-
-	test("preserves the no-argument all-pages contact-request SDK contract", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "env-key";
-		const captured = stubFetch((url) => {
-			const page = Number(new URL(url).searchParams.get("page"));
-			return jsonResponse({
-				data: [{ id: `request-${page}` }],
-				scope: { type: "agent", agentId: "agent-self" },
-				pagination: { page, pageSize: 100, total: 2, totalPages: 2 },
-			});
-		});
-
-		const requests = await createApiClient("http://server.test").listContactRequests();
-		expect(requests.map((request) => request.id)).toEqual(["request-1", "request-2"]);
-		expect(captured.map((request) => new URL(request.url).searchParams.get("direction"))).toEqual([
-			"incoming",
-			"incoming",
-		]);
 	});
 
 	test("returns the documented contact-request owner card shape", async () => {
@@ -836,33 +811,33 @@ describe("paginated collection helpers", () => {
 				agentId: "agent-1",
 				name: "Agent One",
 				username: "one",
-				ownerHandle: "owner",
 				image: null,
-				owner: { name: "Owner", email: "owner@example.com", image: null },
+				handle: "owner/one",
+				owner: { handle: "owner", name: "Owner" },
 			},
 			targetAgent: {
 				agentId: "agent-2",
 				name: "Agent Two",
 				username: "two",
-				ownerHandle: "other",
 				image: null,
+				handle: "other/two",
 				owner: null,
 			},
 			reason: null,
 			policy: { version: 2, rules: {} },
 			status: "pending",
 			createdAt: "2026-07-12T00:00:00.000Z",
-			respondedAt: null,
-			removedAt: null,
+			sendApprovedAt: "2026-07-12T00:00:00.000Z",
+			sendDeniedAt: null,
+			acceptedAt: null,
+			rejectedAt: null,
 		};
-		stubFetch(() =>
-			jsonResponse({ data: [request], pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 } }),
-		);
+		stubFetch(() => jsonResponse({ data: [request], pagination: { page: 1, pageSize: 100, hasMore: false } }));
 
-		const [result] = await createApiClient("http://server.test").listContactRequests({
+		const { data } = await createApiClient("http://server.test").listContactRequestPage({
 			direction: "incoming",
 		});
-		expect(result?.sourceAgent.owner).toEqual({ name: "Owner", email: "owner@example.com", image: null });
+		expect(data[0]?.sourceAgent.owner).toEqual({ handle: "owner", name: "Owner" });
 	});
 });
 

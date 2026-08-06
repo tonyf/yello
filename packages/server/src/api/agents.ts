@@ -5,6 +5,7 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
+import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { ContactPolicySchema } from "@server/schemas/contacts";
 import { PaginationQueryFields, TotalsPageInfo } from "@server/schemas/pagination";
@@ -80,14 +81,6 @@ const agentRowColumns = {
 };
 
 /** Postgres unique-constraint violation, possibly wrapped by the driver. */
-function isUniqueViolation(error: unknown): boolean {
-	for (let cause = error, depth = 0; cause && typeof cause === "object" && depth < 5; depth++) {
-		if ((cause as { code?: unknown }).code === "23505") return true;
-		cause = (cause as { cause?: unknown }).cause;
-	}
-	return false;
-}
-
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(

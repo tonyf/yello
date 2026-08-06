@@ -10,7 +10,7 @@ function request(id: string): ContactRequest {
 			agentId: `source-${id}`,
 			name: `Source ${id}`,
 			username: `source-${id}`,
-			ownerHandle: "source-owner",
+			handle: `source-owner/source-${id}`,
 			image: null,
 			owner: null,
 		},
@@ -18,7 +18,7 @@ function request(id: string): ContactRequest {
 			agentId: `target-${id}`,
 			name: `Target ${id}`,
 			username: `target-${id}`,
-			ownerHandle: "target-owner",
+			handle: `target-owner/target-${id}`,
 			image: null,
 			owner: null,
 		},
@@ -26,8 +26,10 @@ function request(id: string): ContactRequest {
 		policy: { version: 2, rules: {} },
 		status: "pending",
 		createdAt: "2026-07-15T00:00:00.000Z",
-		respondedAt: null,
-		removedAt: null,
+		sendApprovedAt: null,
+		sendDeniedAt: null,
+		acceptedAt: null,
+		rejectedAt: null,
 	};
 }
 
@@ -40,8 +42,7 @@ describe("listAllContactRequests", () => {
 				const page = options.page ?? 1;
 				return {
 					data: [request(`request-${page}`)],
-					pagination: { page, pageSize: 100, total: 201, totalPages: 3 },
-					scope: { type: "agent" as const, agentId: "agent-1" },
+					pagination: { page, pageSize: 100, hasMore: page < 3 },
 				};
 			},
 		};
@@ -67,8 +68,7 @@ describe("listAllContactRequests", () => {
 					calls += 1;
 					return {
 						data: [],
-						pagination: { page: options.page ?? 1, pageSize: 100, total: 0, totalPages: 0 },
-						scope: { type: "managed_agents" as const, agentIds: [] },
+						pagination: { page: options.page ?? 1, pageSize: 100, hasMore: false },
 					};
 				},
 			},

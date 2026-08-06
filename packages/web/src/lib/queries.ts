@@ -663,7 +663,7 @@ export function useContactRequests(
 			for (let page = 1; ; page += 1) {
 				const response = await browserApi.listContactRequestPage({ direction, agentId, page, pageSize: 100 });
 				requests.push(...response.data);
-				if (page >= response.pagination.totalPages) return requests;
+				if (!response.pagination.hasMore) return requests;
 			}
 		},
 		enabled: !!viewerId,

@@ -92,7 +92,7 @@ function pendingRequest(): ContactRequest {
 			agentId: "agent-self",
 			name: "Self",
 			username: "self",
-			ownerHandle: "owner",
+			handle: "owner/self",
 			image: null,
 			owner: null,
 		},
@@ -100,7 +100,7 @@ function pendingRequest(): ContactRequest {
 			agentId: "peer-1",
 			name: "Scout",
 			username: "scout",
-			ownerHandle: "peer",
+			handle: "peer/scout",
 			image: null,
 			owner: null,
 		},
@@ -108,16 +108,17 @@ function pendingRequest(): ContactRequest {
 		policy: { version: 2, rules: {} },
 		status: "pending",
 		createdAt: "2026-07-01T00:00:00.000Z",
-		respondedAt: null,
-		removedAt: null,
+		sendApprovedAt: null,
+		sendDeniedAt: null,
+		acceptedAt: null,
+		rejectedAt: null,
 	};
 }
 
 function emptyRequestPage() {
 	return {
 		data: [],
-		pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 },
-		scope: { type: "agent" as const, agentId: "agent-self" },
+		pagination: { page: 1, pageSize: 100, hasMore: false },
 	};
 }
 
@@ -212,7 +213,6 @@ describe("relationship resolution", () => {
 					? {
 							...emptyRequestPage(),
 							data: [pendingRequest()],
-							pagination: { page: 1, pageSize: 100, total: 1, totalPages: 1 },
 						}
 					: emptyRequestPage(),
 		});

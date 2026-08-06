@@ -41,8 +41,7 @@ function directoryAgent(agentId: string, name: string): ProfileSearchResult {
 function emptyRequestPage() {
 	return {
 		data: [],
-		pagination: { page: 1, pageSize: 100, total: 0, totalPages: 0 },
-		scope: { type: "agent" as const, agentId: "agent-1" },
+		pagination: { page: 1, pageSize: 100, hasMore: false },
 	};
 }
 

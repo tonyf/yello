@@ -1,770 +1,481 @@
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-let currentUser: { id: string; name: string; email: string; role?: string } = {
-	id: "agent-1",
-	name: "Agent One",
-	email: "agent1@example.com",
-	role: "agent",
-};
-const currentSession = { id: "session-1", userId: "agent-1" };
-let currentAgentSession: { agent: { id: string; capabilityGrants: never[] } } | null = {
-	agent: { id: "runtime-agent-1", capabilityGrants: [] },
+type Actor = {
+	user: { id: string } | null;
+	agent: { id: string; capabilityGrants: Array<{ capability: string }> } | null;
 };
 
-type DbResult = unknown[];
+let actor: Actor = { user: null, agent: null };
 
-let dbResults: DbResult[] = [];
-let dbResultIndex = 0;
-let dbOps: { method: string; args: unknown[] }[] = [];
+const listRow = {
+	id: "request-1",
+	reason: "let's collaborate",
+	permissions: null,
+	createdAt: new Date("2026-08-01T00:00:00.000Z"),
+	sendApprovedAt: new Date("2026-08-01T01:00:00.000Z"),
+	sendDeniedAt: null,
+	acceptedAt: null,
+	rejectedAt: null,
+	source: {
+		agentId: "agent-2",
+		name: "Scout",
+		username: "scout",
+		image: null,
+		ownerHandle: "bob",
+		ownerName: "Bob",
+	},
+	target: {
+		agentId: "agent-1",
+		name: "Concierge",
+		username: "concierge",
+		image: null,
+		ownerHandle: "alice",
+		ownerName: "Alice",
+	},
+};
 
-const mockCanManageAgent = vi.hoisted(() => vi.fn());
-const mockCanAgentDiscoverAgent = vi.hoisted(() => vi.fn());
-const mockListManagedAgentUserIds = vi.hoisted(() => vi.fn());
-const mockResolveAgentOwnersMap = vi.hoisted(() => vi.fn());
-const mockResolveAgentOwnerDirectory = vi.hoisted(() => vi.fn());
-const mockResolveAgentIdentifier = vi.hoisted(() => vi.fn());
-const relationshipExclusiveState = vi.hoisted(() => ({ inactive: false }));
+const patchRow = {
+	id: "request-1",
+	fromAgentId: "agent-2",
+	toAgentId: "agent-1",
+	permissions: '{"version":2}',
+	sendApprovedAt: new Date("2026-08-01T01:00:00.000Z"),
+	acceptedAt: null,
+	fromUserId: "owner-2",
+	toUserId: "owner-1",
+};
 
-function pushDbResult(...results: DbResult[]) {
-	dbResults.push(...results);
-}
+const withdrawRow = {
+	id: "request-1",
+	fromAgentId: "agent-2",
+	acceptedAt: null as Date | null,
+	fromUserId: "owner-2",
+};
 
-function resetDb() {
-	dbResults = [];
-	dbResultIndex = 0;
-	dbOps = [];
-}
+const createdRow = {
+	id: "request-1",
+	fromAgentId: "agent-2",
+	toAgentId: "agent-1",
+	reason: "let's collaborate",
+	permissions: null,
+	createdAt: new Date("2026-08-01T00:00:00.000Z"),
+	sendApprovedAt: null as Date | null,
+	sendDeniedAt: null,
+	acceptedAt: null,
+	rejectedAt: null,
+};
 
-function nextDbResult() {
-	const result = dbResults[dbResultIndex] ?? [];
-	dbResultIndex++;
-	return result;
-}
+// Awaited queries, routed by table + selected fields. The owned-agent-id
+// subquery is only embedded via inArray and never resolves.
+const listQuery = vi.fn(async (): Promise<Array<typeof listRow>> => [listRow]);
+const sourceAgentQuery = vi.fn(
+	async (): Promise<Array<{ id: string; name: string; userId: string | null }>> => [
+		{ id: "agent-2", name: "Scout", userId: "owner-2" },
+	],
+);
+const targetAgentQuery = vi.fn(
+	async (): Promise<Array<{ id: string; name: string }>> => [{ id: "agent-1", name: "Concierge" }],
+);
+const existingContactQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
+const patchLookupQuery = vi.fn(async (): Promise<Array<typeof patchRow>> => [patchRow]);
+const withdrawLookupQuery = vi.fn(async (): Promise<Array<typeof withdrawRow>> => [withdrawRow]);
+const insertValues = vi.fn();
+const insertQuery = vi.fn(async (): Promise<Array<typeof createdRow>> => [createdRow]);
+const contactInsertValues = vi.fn();
+const updateSet = vi.fn();
+const updateQuery = vi.fn(async (): Promise<Array<{ id: string }>> => [{ id: "request-1" }]);
+const deleteQuery = vi.fn(async () => []);
 
-function createChainableMock() {
-	let proxy: unknown;
-	const handler: ProxyHandler<() => unknown> = {
-		get(_target, prop) {
-			if (prop === "then") {
-				const result = nextDbResult();
-				return (resolve: (value: unknown) => void) => resolve(result);
-			}
-			return (...args: unknown[]) => {
-				dbOps.push({ method: String(prop), args });
-				return proxy;
+vi.mock("@server/db", async () => {
+	const schema = await import("@server/db/schema");
+	const select = (fields: Record<string, unknown>) => ({
+		from(table: unknown) {
+			const chain = {
+				innerJoin: () => chain,
+				leftJoin: () => chain,
+				where: () => chain,
+				orderBy: () => chain,
+				offset: () => chain,
+				limit: () => chain,
+				getSQL: () => sql`1`,
+				// biome-ignore lint/suspicious/noThenProperty: mimics Drizzle's awaitable query builder
+				then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) => {
+					const result =
+						table === schema.contactRequest
+							? "source" in fields
+								? listQuery()
+								: "toUserId" in fields
+									? patchLookupQuery()
+									: withdrawLookupQuery()
+							: table === schema.contact
+								? existingContactQuery()
+								: "userId" in fields
+									? sourceAgentQuery()
+									: targetAgentQuery();
+					return result.then(resolve, reject);
+				},
 			};
+			return chain;
 		},
-		apply() {
-			return proxy;
-		},
-	};
-	proxy = new Proxy(() => {}, handler);
-	return proxy as Record<string, (...args: unknown[]) => unknown>;
-}
-
-const mockDb = {
-	select: (...args: unknown[]) => {
-		dbOps.push({ method: "select", args });
-		return createChainableMock();
-	},
-	insert: (...args: unknown[]) => {
-		dbOps.push({ method: "insert", args });
-		return createChainableMock();
-	},
-	update: (...args: unknown[]) => {
-		dbOps.push({ method: "update", args });
-		return createChainableMock();
-	},
-	delete: (...args: unknown[]) => {
-		dbOps.push({ method: "delete", args });
-		return createChainableMock();
-	},
-	transaction: async (callback: (tx: typeof mockDb) => unknown) => {
-		dbOps.push({ method: "transaction", args: [] });
-		return callback(mockDb);
-	},
-};
-
-vi.mock("@server/db", () => ({ db: mockDb }));
-vi.mock("dotenv/config", () => ({}));
-
-vi.mock("@server/features/auth/auth", () => ({
-	agentSessionHasCapability: vi.fn(() => true),
-	requireAgentCapability: vi.fn(() => null),
-	requireAuth: vi.fn(
-		async (
-			c: {
-				set: (key: string, value: unknown) => void;
+	});
+	const insert = (table: unknown) => ({
+		values: (values: unknown) => ({
+			returning: () => {
+				insertValues(values);
+				return insertQuery();
 			},
-			next: () => Promise<void>,
-		) => {
-			c.set("user", currentUser);
-			c.set("session", currentSession);
-			c.set("agentSession", currentAgentSession);
-			await next();
-		},
-	),
-}));
+			onConflictDoNothing: () => {
+				contactInsertValues(values);
+				return Promise.resolve([]);
+			},
+		}),
+	});
+	const update = () => ({
+		set: (values: unknown) => ({
+			where: () => ({
+				returning: () => {
+					updateSet(values);
+					return updateQuery();
+				},
+			}),
+		}),
+	});
+	const del = () => ({ where: () => deleteQuery() });
+	const tx = { update, insert };
+	const transaction = vi.fn(async (callback: (transactionDb: typeof tx) => Promise<unknown>) => callback(tx));
+	return { db: { select, insert, update, delete: del, transaction } };
+});
 
-vi.mock("@server/infra/validators", () => ({
-	validationHook: (
-		result: { success: boolean; issues?: ReadonlyArray<{ message: string }> },
-		c: { json: (body: unknown, status: number) => Response },
-	) => {
-		if (!result.success) {
-			return c.json({ error: result.issues?.[0]?.message ?? "Validation failed" }, 400);
-		}
-	},
+vi.mock("@server/features/auth", async () => {
+	const { createMiddleware } = await import("hono/factory");
+	return {
+		requireAuth: createMiddleware(async (c, next) => {
+			if (!actor.user && !actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			c.set("user", actor.user);
+			c.set("agent", actor.agent);
+			await next();
+		}),
+		requireAgentCapability: (capability: string, allowHuman = true) =>
+			createMiddleware(async (c, next) => {
+				if (!actor.agent) {
+					if (allowHuman) return next();
+					return c.json({ error: "Unauthorized" }, 401);
+				}
+				if (!actor.agent.capabilityGrants.some((grant) => grant.capability === capability)) {
+					return c.json({ error: `Requires capability ${capability}` }, 403);
+				}
+				await next();
+			}),
+	};
+});
+
+vi.mock("@server/features/presence/presence", () => ({
+	invalidatePresenceAuthorization: vi.fn(async () => undefined),
 }));
 
 vi.mock("@server/features/agents/agent-ownership", () => ({
-	canAgentDiscoverAgent: mockCanAgentDiscoverAgent,
-	canManageAgent: mockCanManageAgent,
-	getOwnerHandle: vi.fn((owner: { type: "user" | "organization"; username?: string | null; slug?: string }) =>
-		owner.type === "user" ? (owner.username ?? null) : owner.slug,
-	),
-	listManagedAgentUserIds: mockListManagedAgentUserIds,
-	resolveAgentOwnerDirectory: mockResolveAgentOwnerDirectory,
-	resolveAgentOwnersMap: mockResolveAgentOwnersMap,
+	resolveAgentOwner: vi.fn(async (agentId: string) => ({
+		type: "user",
+		userId: `owner-of-${agentId}`,
+		name: "Owner",
+		username: "owner",
+		image: null,
+	})),
 }));
 
-vi.mock("@server/features/agents/agent-handles", () => ({
-	resolveAgentIdentifier: mockResolveAgentIdentifier,
+vi.mock("@server/features/notifications", () => ({
+	notifyContactRequestCreated: vi.fn(),
 }));
 
-vi.mock("@server/db/schema", () => {
-	const makeTable = (name: string, cols: string[]) => {
-		const t: Record<string, unknown> = { _name: name };
-		for (const col of cols) t[col] = { _col: `${name}.${col}` };
-		return t;
-	};
-	return {
-		user: makeTable("user", ["id", "name", "username", "image", "role"]),
-		member: makeTable("member", ["id", "organizationId", "userId", "role"]),
-		contactRequest: makeTable("contactRequest", [
-			"id",
-			"sourceAgentUserId",
-			"targetAgentUserId",
-			"reason",
-			"permissions",
-			"status",
-			"createdByUserId",
-			"sendApprovedByUserId",
-			"createdAt",
-			"sendApprovedAt",
-			"deniedAt",
-			"respondedAt",
-		]),
-		agentContact: makeTable("agentContact", ["id", "agentUserId", "contactUserId", "policy", "createdAt"]),
-		contactRelationship: makeTable("contactRelationship", ["id", "generation", "status", "updatedAt"]),
-		chat: makeTable("chat", ["id", "userAId", "userBId", "createdAt"]),
-		chatReadCursor: makeTable("chatReadCursor", ["id", "chatId", "userId", "lastReadSeqNum", "updatedAt"]),
-		organization: makeTable("organization", ["id", "name", "slug"]),
-	};
-});
+const contactRequests = (await import("@server/api/contact-requests")).default;
+const { DEFAULT_CONTACT_POLICY } = await import("@server/features/contacts/contact-policy");
+const { invalidatePresenceAuthorization } = await import("@server/features/presence/presence");
+const { notifyContactRequestCreated } = await import("@server/features/notifications");
+const { db } = await import("@server/db");
+const transaction = vi.mocked(db.transaction);
+const app = new Hono().route("/api/contact-requests", contactRequests);
 
-vi.mock("drizzle-orm", () => ({
-	eq: (...args: unknown[]) => ({ _op: "eq", args }),
-	and: (...args: unknown[]) => ({ _op: "and", args }),
-	or: (...args: unknown[]) => ({ _op: "or", args }),
-	sql: (...args: unknown[]) => ({ _op: "sql", args }),
-	desc: (...args: unknown[]) => ({ _op: "desc", args }),
-	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
-	aliasedTable: (table: unknown, alias: string) => ({ ...(table as object), _alias: alias }),
-}));
+const defaultPolicyJson = JSON.parse(JSON.stringify(DEFAULT_CONTACT_POLICY));
 
-vi.mock("@server/features/contacts/contact-relationships", () => {
-	class ContactRelationshipInactiveError extends Error {}
-	return {
-		ContactRelationshipInactiveError,
-		withContactRelationshipExclusive: async (
-			_tx: unknown,
-			userAId: string,
-			userBId: string,
-			callback: (input: {
-				pair: [string, string];
-				state: { id: string; generation: number; status: string };
-			}) => unknown,
-		) => {
-			if (relationshipExclusiveState.inactive) throw new ContactRelationshipInactiveError();
-			return callback({
-				pair: [userAId, userBId].sort() as [string, string],
-				state: { id: "relationship-1", generation: 0, status: "removed" },
-			});
-		},
-	};
-});
-
-const { default: contactRequestsRouter } = await import("@server/api/contact-requests");
-const { DEFAULT_PII_MODES } = await import("@server/features/contacts/contact-policy");
-const app = new Hono().route("/", contactRequestsRouter);
-
-function serializedV2Policy(modes: Record<string, string>, instructions?: { mode: "review"; text: string }): string {
-	return JSON.stringify({
-		version: 2,
-		rules: {
-			communication: {
-				pii: { modes: { ...DEFAULT_PII_MODES, ...modes } },
-				...(instructions ? { instructions } : {}),
-			},
-		},
-	});
-}
-
-function jsonPost(path: string, body: Record<string, unknown>) {
-	const transition = path.match(/^\/([^/]+)\/(approve-send|deny-send|accept|reject)$/);
-	const statusByAction = {
-		"approve-send": "approved",
-		"deny-send": "denied",
-		accept: "accepted",
-		reject: "rejected",
-	} as const;
-	const requestPath = transition ? `/${transition[1]}` : path;
-	const requestBody = transition
-		? { ...body, status: statusByAction[transition[2] as keyof typeof statusByAction] }
-		: body;
-	return app.request(requestPath, {
-		method: transition ? "PATCH" : "POST",
-		body: JSON.stringify(requestBody),
-		headers: new Headers({ "Content-Type": "application/json" }),
+function jsonRequest(path: string, method: string, body: unknown) {
+	return app.request(path, {
+		method,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
 	});
 }
 
 beforeEach(() => {
+	actor = { user: { id: "owner-1" }, agent: null };
 	vi.clearAllMocks();
-	resetDb();
-	currentUser = { id: "agent-1", name: "Agent One", email: "agent1@example.com", role: "agent" };
-	currentAgentSession = { agent: { id: "runtime-agent-1", capabilityGrants: [] } };
-	mockCanManageAgent.mockResolvedValue(true);
-	relationshipExclusiveState.inactive = false;
-	mockCanAgentDiscoverAgent.mockResolvedValue(true);
-	mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
-	mockResolveAgentIdentifier.mockImplementation(async (input: { userId?: string; handle?: string }) => ({
-		userId: input.handle === "target-org/agent-two" ? "agent-2" : input.userId,
-		handle: input.handle ? { username: "agent-two" } : null,
-	}));
-	mockResolveAgentOwnersMap.mockResolvedValue({
-		"agent-1": { type: "organization", organizationId: "org-source", name: "Source", slug: "source-org", logo: null },
-		"agent-2": { type: "organization", organizationId: "org-target", name: "Target", slug: "target-org", logo: null },
-	});
-	mockResolveAgentOwnerDirectory.mockImplementation(async (agentUserIds: string[]) => ({
-		owners: await mockResolveAgentOwnersMap(agentUserIds),
-		cards: {},
-	}));
+	listQuery.mockResolvedValue([listRow]);
+	sourceAgentQuery.mockResolvedValue([{ id: "agent-2", name: "Scout", userId: "owner-2" }]);
+	targetAgentQuery.mockResolvedValue([{ id: "agent-1", name: "Concierge" }]);
+	existingContactQuery.mockResolvedValue([]);
+	patchLookupQuery.mockResolvedValue([patchRow]);
+	withdrawLookupQuery.mockResolvedValue([withdrawRow]);
+	insertQuery.mockResolvedValue([createdRow]);
+	updateQuery.mockResolvedValue([{ id: "request-1" }]);
 });
 
-describe("contact request lifecycle", () => {
-	test.each([
-		["list", () => app.request("/?direction=incoming")],
-		["create", () => jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" })],
-	] as const)("rejects bare agent sessions that try to %s contact requests", async (_operation, request) => {
-		currentAgentSession = null;
-
-		const response = await request();
-
-		expect(response.status).toBe(403);
-		expect(dbOps).toEqual([]);
+describe("auth posture", () => {
+	test("401 when unauthenticated", async () => {
+		actor = { user: null, agent: null };
+		expect((await app.request("/api/contact-requests")).status).toBe(401);
 	});
 
-	test("incoming lists disclose only the requesting agent's owner card", async () => {
-		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
-		mockResolveAgentOwnerDirectory.mockResolvedValue({
-			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
-			cards: {
-				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
-				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
-			},
-		});
-		pushDbResult([
-			{
-				total: "1",
-				id: "request-1",
-				sourceAgentUserId: "agent-1",
-				sourceAgentName: "Agent One",
-				sourceAgentUsername: "one",
-				sourceAgentImage: null,
-				targetAgentUserId: "agent-2",
-				targetAgentName: "Agent Two",
-				targetAgentUsername: "two",
-				targetAgentImage: null,
-				reason: "Collaborate",
-				permissions: null,
-				status: "pending",
-				createdAt: new Date("2026-07-10T12:00:00.000Z"),
-				respondedAt: null,
-			},
-		]);
+	test("agents need the matching capability per route", async () => {
+		actor = { user: null, agent: { id: "agent-1", capabilityGrants: [{ capability: "profile:read" }] } };
+		expect((await app.request("/api/contact-requests")).status).toBe(403);
+		expect((await jsonRequest("/api/contact-requests", "POST", { targetAgentId: "agent-1" })).status).toBe(403);
+		expect((await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "accepted" })).status).toBe(403);
+		expect((await app.request("/api/contact-requests/request-1", { method: "DELETE" })).status).toBe(403);
+	});
+});
 
-		const res = await app.request("/?direction=incoming");
-		const { data, pagination, scope } = (await res.json()) as {
-			data: Array<{
-				sourceAgent: { owner: unknown; ownerHandle: string | null };
-				targetAgent: { owner: unknown; ownerHandle: string | null };
-			}>;
-			pagination: { total: number };
-			scope: unknown;
-		};
-		const [request] = data;
-
+describe("GET /contact-requests", () => {
+	test("maps incoming rows: counterpart owner disclosed, own side's owner null", async () => {
+		const res = await app.request("/api/contact-requests?direction=incoming");
 		expect(res.status).toBe(200);
-		expect(request?.sourceAgent.owner).toEqual({
-			name: "Source Owner",
-			email: "source@example.com",
-			image: "source.png",
-		});
-		expect(request?.targetAgent.owner).toBeNull();
-		expect(request?.sourceAgent.ownerHandle).toBe("source-org");
-		expect(request?.targetAgent.ownerHandle).toBe("target-org");
-		expect(request?.sourceAgent).not.toHaveProperty("agentInternalDescription");
-		expect(request?.targetAgent).not.toHaveProperty("agentInternalDescription");
-		expect(pagination.total).toBe(1);
-		expect(scope).toEqual({ type: "managed_agents", agentUserIds: ["agent-2"] });
-	});
-
-	test("outgoing lists disclose only the recipient agent's owner card", async () => {
-		currentUser = { id: "human-1", name: "Source Owner", email: "source@example.com", role: "user" };
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-1"]);
-		mockResolveAgentOwnerDirectory.mockResolvedValue({
-			owners: await mockResolveAgentOwnersMap(["agent-1", "agent-2"]),
-			cards: {
-				"agent-1": { name: "Source Owner", email: "source@example.com", image: "source.png" },
-				"agent-2": { name: "Target Owner", email: "target@example.com", image: "target.png" },
-			},
-		});
-		pushDbResult([
-			{
-				id: "request-1",
-				sourceAgentUserId: "agent-1",
-				sourceAgentName: "Agent One",
-				sourceAgentUsername: "one",
-				sourceAgentImage: null,
-				targetAgentUserId: "agent-2",
-				targetAgentName: "Agent Two",
-				targetAgentUsername: "two",
-				targetAgentImage: null,
-				reason: "Collaborate",
-				permissions: null,
-				status: "pending",
-				createdAt: new Date("2026-07-10T12:00:00.000Z"),
-				respondedAt: null,
-			},
-		]);
-
-		const res = await app.request("/?direction=outgoing");
-		const { data } = (await res.json()) as {
-			data: Array<{
-				sourceAgent: { owner: unknown };
-				targetAgent: { owner: unknown };
-			}>;
-		};
-		const [request] = data;
-
-		expect(res.status).toBe(200);
-		expect(request?.sourceAgent.owner).toBeNull();
-		expect(request?.targetAgent.owner).toEqual({
-			name: "Target Owner",
-			email: "target@example.com",
-			image: "target.png",
-		});
-	});
-
-	test("out-of-range pages preserve the request total", async () => {
-		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		mockListManagedAgentUserIds.mockResolvedValue(["agent-2"]);
-		pushDbResult([], [{ total: 21 }]);
-
-		const res = await app.request("/?direction=incoming&page=2&pageSize=20");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			data: [],
-			pagination: { page: 2, pageSize: 20, total: 21, totalPages: 2 },
-			scope: { type: "managed_agents", agentUserIds: ["agent-2"] },
-		});
-	});
-
-	test("explicit human list scope requires management access and identifies the selected agent", async () => {
-		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
-		pushDbResult([]);
-
-		const res = await app.request("/?agentUserId=agent-1&direction=outgoing");
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({
-			data: [],
-			pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
-			scope: { type: "agent", agentUserId: "agent-1" },
-		});
-		expect(mockCanManageAgent).toHaveBeenCalledWith("human-1", "agent-1");
-		expect(mockListManagedAgentUserIds).not.toHaveBeenCalled();
-
-		mockCanManageAgent.mockResolvedValue(false);
-		const forbidden = await app.request("/?agentUserId=agent-2");
-		expect(forbidden.status).toBe(403);
-	});
-
-	test("agent-created requests wait for source organization approval", async () => {
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			[],
-			[],
-			[],
-			[
-				{ id: "agent-1", name: "Agent One" },
-				{ id: "agent-2", name: "Agent Two" },
-			],
-		);
-
-		const res = await jsonPost("/", {
-			targetAgentUserId: "agent-2",
-		});
-
-		expect(res.status).toBe(201);
 		const body = await res.json();
-		expect(body.status).toBe("pending_approval");
-		expect(body.policy.rules.communication.pii.modes.email).toBe("redact");
-		expect(body.policy.rules.communication.pii.modes.url).toBe("allow");
-	});
-
-	test("agent-created requests can target a fully qualified agent handle", async () => {
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			[],
-			[],
-			[],
-			[
-				{ id: "agent-1", name: "Agent One" },
-				{ id: "agent-2", name: "Agent Two" },
-			],
-		);
-
-		const res = await jsonPost("/", {
-			targetAgentHandle: "target-org/agent-two",
-		});
-
-		expect(res.status).toBe(201);
-		const body = await res.json();
-		expect(body.targetAgentUserId).toBe("agent-2");
-		expect(body.status).toBe("pending_approval");
-	});
-
-	test("source admins can create already-approved requests for one of their agents", async () => {
-		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			[],
-			[],
-			[],
-			[
-				{ id: "agent-1", name: "Agent One" },
-				{ id: "agent-2", name: "Agent Two" },
-			],
-		);
-
-		const res = await jsonPost("/", {
-			sourceAgentUserId: "agent-1",
-			targetAgentUserId: "agent-2",
-		});
-
-		expect(res.status).toBe(201);
-		const body = await res.json();
-		expect(body.status).toBe("pending");
-		expect(body).not.toHaveProperty("createdByUserId");
-		expect(body).not.toHaveProperty("sendApprovedByUserId");
-		expect(body).not.toHaveProperty("permissions");
-	});
-
-	test("does not allow a direct id to bypass target discoverability", async () => {
-		mockCanAgentDiscoverAgent.mockResolvedValue(false);
-		pushDbResult([
-			{ id: "agent-1", role: "agent" },
-			{ id: "agent-2", role: "agent" },
-		]);
-
-		const res = await jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" });
-
-		expect(res.status).toBe(404);
-		expect(await res.json()).toEqual({ error: "Agent not found" });
-	});
-
-	test("rejects a sender the recipient cannot discover (YELLO-123)", async () => {
-		// First call: source can discover target. Second call: target cannot see the sender.
-		mockCanAgentDiscoverAgent.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			// The visibility check runs after duplicate handling: existing requests, existing contacts.
-			[],
-			[],
-		);
-
-		const res = await jsonPost("/", { sourceAgentUserId: "agent-1", targetAgentUserId: "agent-2" });
-
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({
-			error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
-		});
-		expect(mockCanAgentDiscoverAgent).toHaveBeenNthCalledWith(1, "agent-1", "agent-2");
-		expect(mockCanAgentDiscoverAgent).toHaveBeenNthCalledWith(2, "agent-2", "agent-1");
-	});
-
-	test("reports active contacts before retained accepted request history", async () => {
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			[{ id: "request-accepted", status: "accepted" }],
-			[{ id: "contact-1" }],
-		);
-
-		const res = await jsonPost("/", { targetAgentUserId: "agent-2" });
-
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "These agents are already contacts" });
-		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
-	});
-
-	test("reports a pending request conflict when the agents are not contacts", async () => {
-		pushDbResult(
-			[
-				{ id: "agent-1", role: "agent" },
-				{ id: "agent-2", role: "agent" },
-			],
-			[{ id: "request-pending", status: "pending" }],
-			[],
-		);
-
-		const res = await jsonPost("/", { targetAgentUserId: "agent-2" });
-
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({ error: "A contact request already exists between these agents" });
-		expect(dbOps.some((operation) => operation.method === "insert")).toBe(false);
-	});
-
-	test("source admins approve sending agent-created requests", async () => {
-		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
-		const policy = {
-			version: 2,
-			rules: {
-				communication: {
-					pii: { modes: { email: "ask" } },
-					instructions: { mode: "review", text: "Only discuss roadmap planning." },
-				},
-			},
-		};
-		pushDbResult(
-			[
+		expect(body).toEqual({
+			data: [
 				{
 					id: "request-1",
-					sourceAgentUserId: "agent-1",
-					targetAgentUserId: "agent-2",
-					status: "pending_approval",
-				},
-			],
-			[{ id: "request-1" }],
-		);
-
-		const res = await jsonPost("/request-1/approve-send", { policy });
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ id: "request-1", status: "approved" });
-		const setCall = dbOps.find((op) => op.method === "set");
-		expect(setCall?.args[0]).toMatchObject({
-			status: "pending",
-			permissions: serializedV2Policy({ email: "ask" }, { mode: "review", text: "Only discuss roadmap planning." }),
-			sendApprovedByUserId: "human-1",
-		});
-	});
-
-	test("accept re-checks sender visibility (YELLO-123)", async () => {
-		mockCanAgentDiscoverAgent.mockResolvedValue(false);
-		pushDbResult([
-			{
-				id: "request-1",
-				sourceAgentUserId: "agent-2",
-				targetAgentUserId: "agent-1",
-				status: "pending",
-				permissions: null,
-			},
-		]);
-
-		const res = await jsonPost("/request-1/accept", {});
-
-		expect(res.status).toBe(403);
-		expect(mockCanAgentDiscoverAgent).toHaveBeenCalledWith("agent-1", "agent-2");
-		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
-	});
-
-	test("approve-send re-checks sender visibility at delivery time (YELLO-123)", async () => {
-		mockCanAgentDiscoverAgent.mockResolvedValue(false);
-		pushDbResult([
-			{
-				id: "request-1",
-				sourceAgentUserId: "agent-1",
-				targetAgentUserId: "agent-2",
-				status: "pending_approval",
-			},
-		]);
-
-		const res = await jsonPost("/request-1/approve-send", {});
-
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({
-			error: "Your agent's listing is not visible to the recipient. Make it public or grant their organization visibility before requesting contact.",
-		});
-		expect(mockCanAgentDiscoverAgent).toHaveBeenCalledWith("agent-2", "agent-1");
-		// The request must remain pending_approval: no status transition ran.
-		expect(dbOps.some((op) => op.method === "set")).toBe(false);
-	});
-
-	test("source admins deny sending agent-created requests", async () => {
-		currentUser = { id: "human-1", name: "Owner", email: "owner@example.com", role: "user" };
-		pushDbResult(
-			[
-				{
-					id: "request-1",
-					sourceAgentUserId: "agent-1",
-					targetAgentUserId: "agent-2",
-					status: "pending_approval",
-				},
-			],
-			[{ id: "request-1" }],
-		);
-
-		const res = await jsonPost("/request-1/deny-send", {});
-
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ id: "request-1", status: "denied" });
-		const setCall = dbOps.find((op) => op.method === "set");
-		expect(setCall?.args[0]).toMatchObject({
-			status: "denied",
-			deniedAt: expect.any(Date),
-			respondedAt: expect.any(Date),
-		});
-	});
-
-	test.each(["reject", "deny-send"] as const)("rejects policy payloads for %s transitions", async (action) => {
-		const res = await jsonPost(`/request-1/${action}`, {
-			policy: { version: 2, rules: { communication: { pii: { modes: { email: "redact" } } } } },
-		});
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "policy is only allowed for accepted and approved transitions" });
-		expect(dbOps).toEqual([]);
-	});
-
-	test("recipient admins accept pending requests and create directional contacts with local policies", async () => {
-		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		const sourcePolicy = '{"version":2,"rules":{"communication":{"pii":{"modes":{"email":"ask"}}}}}';
-		const recipientPolicy = {
-			version: 2,
-			rules: {
-				communication: {
-					pii: { modes: { phone: "ask" } },
-					instructions: { mode: "review", text: "Keep replies about scheduling." },
-				},
-			},
-		};
-		pushDbResult(
-			[
-				{
-					id: "request-1",
-					sourceAgentUserId: "agent-1",
-					targetAgentUserId: "agent-2",
+					direction: "incoming",
+					sourceAgent: {
+						agentId: "agent-2",
+						name: "Scout",
+						username: "scout",
+						image: null,
+						handle: "bob/scout",
+						owner: { handle: "bob", name: "Bob" },
+					},
+					targetAgent: {
+						agentId: "agent-1",
+						name: "Concierge",
+						username: "concierge",
+						image: null,
+						handle: "alice/concierge",
+						owner: null,
+					},
+					reason: "let's collaborate",
+					policy: defaultPolicyJson,
 					status: "pending",
-					permissions: sourcePolicy,
+					createdAt: "2026-08-01T00:00:00.000Z",
+					sendApprovedAt: "2026-08-01T01:00:00.000Z",
+					sendDeniedAt: null,
+					acceptedAt: null,
+					rejectedAt: null,
 				},
 			],
-			[{ id: "request-1" }],
-			[],
-			[],
+			pagination: { page: 1, pageSize: 20, hasMore: false },
+		});
+	});
+
+	test("outgoing flips the owner disclosure to the target side", async () => {
+		const res = await app.request("/api/contact-requests?direction=outgoing");
+		const body = await res.json();
+		expect(body.data[0].direction).toBe("outgoing");
+		expect(body.data[0].sourceAgent.owner).toBeNull();
+		expect(body.data[0].targetAgent.owner).toEqual({ handle: "alice", name: "Alice" });
+	});
+
+	test("derives denied status and reports hasMore", async () => {
+		const denied = { ...listRow, sendApprovedAt: null, sendDeniedAt: new Date("2026-08-01T02:00:00.000Z") };
+		listQuery.mockResolvedValueOnce([denied, listRow]);
+		const res = await app.request("/api/contact-requests?direction=outgoing&pageSize=1");
+		const body = await res.json();
+		expect(body.data).toHaveLength(1);
+		expect(body.data[0].status).toBe("denied");
+		expect(body.pagination).toEqual({ page: 1, pageSize: 1, hasMore: true });
+	});
+
+	test("rejects invalid pagination", async () => {
+		expect((await app.request("/api/contact-requests?page=0")).status).toBe(400);
+	});
+});
+
+describe("POST /contact-requests", () => {
+	const validBody = { sourceAgentId: "agent-2", targetAgentId: "agent-1", reason: "let's collaborate" };
+
+	test("human creates a pre-approved request and notifies", async () => {
+		const approved = { ...createdRow, sendApprovedAt: new Date("2026-08-01T00:00:00.000Z") };
+		insertQuery.mockResolvedValueOnce([approved]);
+		const res = await jsonRequest("/api/contact-requests", "POST", validBody);
+		expect(res.status).toBe(201);
+		expect(await res.json()).toEqual({
+			id: "request-1",
+			sourceAgentId: "agent-2",
+			targetAgentId: "agent-1",
+			reason: "let's collaborate",
+			policy: defaultPolicyJson,
+			status: "pending",
+			createdAt: "2026-08-01T00:00:00.000Z",
+			sendApprovedAt: "2026-08-01T00:00:00.000Z",
+		});
+		expect(insertValues).toHaveBeenCalledWith(
+			expect.objectContaining({ fromAgentId: "agent-2", toAgentId: "agent-1", sendApprovedAt: expect.any(Date) }),
 		);
+		expect(notifyContactRequestCreated).toHaveBeenCalledWith(expect.objectContaining({ status: "pending" }));
+	});
 
-		const res = await jsonPost("/request-1/accept", { policy: recipientPolicy });
+	test("agent creates an approval-gated request as itself", async () => {
+		actor = { user: null, agent: { id: "agent-2", capabilityGrants: [{ capability: "contacts:request" }] } };
+		const res = await jsonRequest("/api/contact-requests", "POST", { targetAgentId: "agent-1" });
+		expect(res.status).toBe(201);
+		expect((await res.json()).status).toBe("pending_approval");
+		expect(insertValues).toHaveBeenCalledWith(expect.objectContaining({ sendApprovedAt: null }));
+		expect(notifyContactRequestCreated).toHaveBeenCalledWith(expect.objectContaining({ status: "pending_approval" }));
+	});
 
+	test("agent cannot create for another agent", async () => {
+		actor = { user: null, agent: { id: "agent-2", capabilityGrants: [{ capability: "contacts:request" }] } };
+		const res = await jsonRequest("/api/contact-requests", "POST", {
+			sourceAgentId: "agent-9",
+			targetAgentId: "agent-1",
+		});
+		expect(res.status).toBe(403);
+	});
+
+	test("human must name a source agent", async () => {
+		expect((await jsonRequest("/api/contact-requests", "POST", { targetAgentId: "agent-1" })).status).toBe(400);
+	});
+
+	test("self-request, unowned source, and invisible target are rejected", async () => {
+		expect(
+			(await jsonRequest("/api/contact-requests", "POST", { sourceAgentId: "a", targetAgentId: "a" })).status,
+		).toBe(400);
+		sourceAgentQuery.mockResolvedValueOnce([]);
+		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(404);
+		targetAgentQuery.mockResolvedValueOnce([]);
+		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(404);
+	});
+
+	test("existing contact and live duplicate request both 409", async () => {
+		existingContactQuery.mockResolvedValueOnce([{ id: "contact-1" }]);
+		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(409);
+		insertQuery.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(409);
+	});
+
+	test("targetAgentHandle is no longer accepted", async () => {
+		const res = await jsonRequest("/api/contact-requests", "POST", {
+			sourceAgentId: "agent-2",
+			targetAgentHandle: "bob/scout",
+		});
+		expect(res.status).toBe(400);
+	});
+});
+
+describe("PATCH /contact-requests/:id", () => {
+	test("unknown request 404s", async () => {
+		patchLookupQuery.mockResolvedValueOnce([]);
+		expect((await jsonRequest("/api/contact-requests/missing", "PATCH", { status: "accepted" })).status).toBe(404);
+	});
+
+	test("recipient cannot see an unapproved request", async () => {
+		patchLookupQuery.mockResolvedValueOnce([{ ...patchRow, sendApprovedAt: null }]);
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "accepted" });
+		expect(res.status).toBe(404);
+	});
+
+	test("wrong side 404s: the recipient cannot approve", async () => {
+		// actor owner-1 is the target side
+		expect((await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "approved" })).status).toBe(404);
+	});
+
+	test("policy on a decline is rejected", async () => {
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", {
+			status: "rejected",
+			policy: { version: 2 },
+		});
+		expect(res.status).toBe(400);
+	});
+
+	test("source approves with a policy override", async () => {
+		actor = { user: { id: "owner-2" }, agent: null };
+		patchLookupQuery.mockResolvedValueOnce([{ ...patchRow, sendApprovedAt: null }]);
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", {
+			status: "approved",
+			policy: { version: 2 },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ id: "request-1", status: "pending" });
+		expect(updateSet).toHaveBeenCalledWith(
+			expect.objectContaining({ sendApprovedAt: expect.any(Date), permissions: expect.any(String) }),
+		);
+	});
+
+	test("source denies", async () => {
+		actor = { user: { id: "owner-2" }, agent: null };
+		patchLookupQuery.mockResolvedValueOnce([{ ...patchRow, sendApprovedAt: null }]);
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "denied" });
+		expect(await res.json()).toEqual({ id: "request-1", status: "denied" });
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ sendDeniedAt: expect.any(Date) }));
+	});
+
+	test("already-handled transitions 409 without side effects", async () => {
+		updateQuery.mockResolvedValueOnce([]);
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "rejected" });
+		expect(res.status).toBe(409);
+	});
+
+	test("accept flips the request, creates both contact directions, and invalidates presence", async () => {
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", {
+			status: "accepted",
+			policy: { version: 2 },
+		});
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ id: "request-1", status: "accepted" });
-		const valueCalls = dbOps.filter((op) => op.method === "values");
-		expect(
-			valueCalls.some((op) => {
-				const row = op.args[0] as {
-					agentUserId?: string;
-					contactUserId?: string;
-					policy?: string;
-				};
-				return (
-					row.agentUserId === "agent-1" &&
-					row.contactUserId === "agent-2" &&
-					row.policy === serializedV2Policy({ email: "ask" })
-				);
+		expect(transaction).toHaveBeenCalledTimes(1);
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ acceptedAt: expect.any(Date) }));
+		expect(contactInsertValues).toHaveBeenCalledWith([
+			expect.objectContaining({
+				agentId: "agent-2",
+				peerAgentId: "agent-1",
+				// Sender's outbound policy comes from the request…
+				policy: '{"version":2}',
 			}),
-		).toBe(true);
-		expect(
-			valueCalls.some((op) => {
-				const row = op.args[0] as {
-					agentUserId?: string;
-					contactUserId?: string;
-					policy?: string;
-				};
-				return (
-					row.agentUserId === "agent-2" &&
-					row.contactUserId === "agent-1" &&
-					row.policy ===
-						serializedV2Policy({ phone: "ask" }, { mode: "review", text: "Keep replies about scheduling." })
-				);
+			expect.objectContaining({
+				agentId: "agent-1",
+				peerAgentId: "agent-2",
+				// …the recipient's from the accept body.
+				policy: expect.stringContaining('"version":2'),
 			}),
-		).toBe(true);
+		]);
+		expect(invalidatePresenceAuthorization).toHaveBeenCalledWith(["agent-2", "agent-1"]);
 	});
 
-	test("normalizes participant deletion between request read and relationship locking", async () => {
-		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		relationshipExclusiveState.inactive = true;
-		pushDbResult([
-			{
-				id: "request-deleted-race",
-				sourceAgentUserId: "agent-1",
-				targetAgentUserId: "agent-2",
-				status: "pending",
-				permissions: null,
-			},
-		]);
+	test("accept race 409s and skips contact creation", async () => {
+		updateQuery.mockResolvedValueOnce([]);
+		const res = await jsonRequest("/api/contact-requests/request-1", "PATCH", { status: "accepted" });
+		expect(res.status).toBe(409);
+		expect(contactInsertValues).not.toHaveBeenCalled();
+		expect(invalidatePresenceAuthorization).not.toHaveBeenCalled();
+	});
+});
 
-		const res = await jsonPost("/request-deleted-race/accept", {});
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Contact request has already been responded to" });
+describe("DELETE /contact-requests/:id", () => {
+	test("only the source side may withdraw", async () => {
+		// actor owner-1 is not the source owner
+		expect((await app.request("/api/contact-requests/request-1", { method: "DELETE" })).status).toBe(404);
+		expect(deleteQuery).not.toHaveBeenCalled();
 	});
 
-	test("recipient admins cannot discover requests still awaiting source approval", async () => {
-		currentUser = { id: "human-2", name: "Recipient Owner", email: "owner2@example.com", role: "user" };
-		mockCanManageAgent.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-		pushDbResult([
-			{
-				id: "request-1",
-				sourceAgentUserId: "agent-1",
-				targetAgentUserId: "agent-2",
-				status: "pending_approval",
-			},
-		]);
+	test("accepted requests are history", async () => {
+		actor = { user: { id: "owner-2" }, agent: null };
+		withdrawLookupQuery.mockResolvedValueOnce([{ ...withdrawRow, acceptedAt: new Date() }]);
+		expect((await app.request("/api/contact-requests/request-1", { method: "DELETE" })).status).toBe(400);
+	});
 
-		const res = await jsonPost("/request-1/accept", {});
-
-		expect(res.status).toBe(404);
-		expect(await res.json()).toEqual({ error: "Contact request not found" });
-		expect(dbOps.some((op) => op.method === "transaction")).toBe(false);
+	test("source agent withdraws its own request", async () => {
+		actor = { user: null, agent: { id: "agent-2", capabilityGrants: [{ capability: "contacts:request" }] } };
+		const res = await app.request("/api/contact-requests/request-1", { method: "DELETE" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ deleted: true });
+		expect(deleteQuery).toHaveBeenCalledTimes(1);
 	});
 });

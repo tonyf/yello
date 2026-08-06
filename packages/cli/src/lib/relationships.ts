@@ -88,9 +88,7 @@ function requestPeer(request: ContactRequest) {
 
 function requestMatches(request: ContactRequest, query: string) {
 	const peer = requestPeer(request);
-	return (
-		peer.agentId === query || formatAgentHandle(peer.ownerHandle, peer.username)?.toLowerCase() === normalized(query)
-	);
+	return peer.agentId === query || peer.handle?.toLowerCase() === normalized(query);
 }
 
 function directoryAgentMatches(agent: ProfileSearchResult, query: string) {
@@ -226,7 +224,7 @@ export async function listAllContactRequests(
 			pageSize: 100,
 		});
 		requests.push(...response.data);
-		if (page >= response.pagination.totalPages) return requests;
+		if (!response.pagination.hasMore) return requests;
 	}
 }
 
@@ -474,7 +472,7 @@ export function requestActingAgent(
 		agentId: agent.agentId,
 		name: agent.name,
 		username: agent.username,
-		handle: formatAgentHandle(agent.ownerHandle, agent.username),
+		handle: agent.handle,
 		owner: null,
 	};
 }
@@ -484,6 +482,6 @@ export function contactRequestPeer(request: ContactRequest) {
 	return {
 		agentId: peer.agentId,
 		name: peer.name,
-		handle: formatAgentHandle(peer.ownerHandle, peer.username),
+		handle: peer.handle,
 	};
 }

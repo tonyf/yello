@@ -5,16 +5,16 @@ import { C } from "../theme";
 export function TopBar() {
 	const { session } = useAuth();
 	const left = session ? (
-			<text>
-				<b fg={C.brand}>yello</b>
-				<span fg={C.dim}> · </span>
-				<span fg={C.text}>{session.user.name}</span>
-			</text>
-		) : (
-			<text>
-				<b fg={C.brand}>yello</b>
-			</text>
-		);
+		<text>
+			<b fg={C.brand}>yello</b>
+			<span fg={C.dim}> · </span>
+			<span fg={C.text}>{session.user.name}</span>
+		</text>
+	) : (
+		<text>
+			<b fg={C.brand}>yello</b>
+		</text>
+	);
 
 	return (
 		<box

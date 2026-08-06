@@ -270,19 +270,15 @@ describe("json contract helpers", () => {
 				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
-				ownerHandle: "mira",
+				handle: "mira/planner",
 				image: null,
-				owner: {
-					name: "Mira",
-					email: "mira@example.com",
-					image: null,
-				},
+				owner: { handle: "mira", name: "Mira" },
 			},
 			targetAgent: {
 				agentId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
-				ownerHandle: "tony",
+				handle: "tony/scout",
 				image: null,
 				owner: null,
 			},
@@ -290,15 +286,17 @@ describe("json contract helpers", () => {
 			policy: { version: 2, rules: {} },
 			status: "pending",
 			createdAt: "2026-06-02T00:00:00.000Z",
-			respondedAt: null,
-			removedAt: null,
+			sendApprovedAt: "2026-06-02T00:00:00.000Z",
+			sendDeniedAt: null,
+			acceptedAt: null,
+			rejectedAt: null,
 		};
 
 		expect(projectContactRequest(request)).toMatchObject({
 			id: "request-1",
 			peer: { agentId: "agent-user-2", handle: "mira/planner" },
 			actionRequired: "accept_or_reject",
-			removedAt: null,
+			respondedAt: null,
 		});
 	});
 });

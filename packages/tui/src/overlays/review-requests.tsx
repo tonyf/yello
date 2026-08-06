@@ -3,7 +3,6 @@ import type { ContactRequest, ContactRequestAgent } from "@yellobook/core";
 import { useCallback, useEffect, useState } from "react";
 import { ModalFrame, useModalSize } from "../components/modal-frame";
 import { useApi } from "../hooks/use-api";
-import { formatAgentHandle } from "../lib/agent-handle";
 import { listAllContactRequests } from "../lib/contact-request-pages";
 import { type ContactRequestAction, contactRequestActions } from "../lib/relationship-workflow";
 import { C } from "../theme";
@@ -17,7 +16,7 @@ type ActionOption = {
 };
 
 function agentLabel(agent: ContactRequestAgent) {
-	return agent.ownerHandle && agent.username ? formatAgentHandle(agent.ownerHandle, agent.username) : agent.name;
+	return agent.handle ?? agent.name;
 }
 
 function requestLabel(request: ContactRequest) {

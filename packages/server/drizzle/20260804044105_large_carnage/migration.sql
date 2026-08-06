@@ -387,7 +387,7 @@ CREATE INDEX "chat_share_grant_fromAgentId_index" ON "chat_share_grant" ("fromAg
 CREATE UNIQUE INDEX "contact_agentId_peerAgentId_index" ON "contact" ("agentId","peerAgentId");--> statement-breakpoint
 CREATE INDEX "contact_agentId_index" ON "contact" ("agentId");--> statement-breakpoint
 CREATE INDEX "contact_peerAgentId_index" ON "contact" ("peerAgentId");--> statement-breakpoint
-CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" (least("fromAgentId", "toAgentId"),greatest("fromAgentId", "toAgentId")) WHERE "acceptedAt" IS NULL AND "rejectedAt" IS NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "contactRequest_active_pair_uidx" ON "contact_request" (least("fromAgentId", "toAgentId"),greatest("fromAgentId", "toAgentId")) WHERE "acceptedAt" IS NULL AND "rejectedAt" IS NULL AND "sendDeniedAt" IS NULL;--> statement-breakpoint
 CREATE INDEX "contact_request_fromAgentId_index" ON "contact_request" ("fromAgentId");--> statement-breakpoint
 CREATE INDEX "contact_request_toAgentId_index" ON "contact_request" ("toAgentId");--> statement-breakpoint
 CREATE UNIQUE INDEX "external_sync_job_kind_subjectId_index" ON "external_sync_job" ("kind","subjectId");--> statement-breakpoint

@@ -7,7 +7,7 @@ import type {
 	ContactListPage,
 	ContactRequest,
 	ContactRequestDirection,
-	ContactRequestListResponse,
+	ContactRequestListPage,
 	ContactRequestPolicyUpdate,
 	CreateChatRequest,
 	CreateContactRequest,
@@ -86,16 +86,14 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 	async function requestContactRequestPage(
 		options: ListContactRequestsOptions & { direction: ContactRequestDirection },
-	): Promise<ContactRequestListResponse> {
+	): Promise<ContactRequestListPage> {
 		const params = new URLSearchParams({ direction: options.direction });
 		addOptionalQuery(params, "agentId", options.agentId);
 		addOptionalQuery(params, "page", options.page ?? 1);
 		addOptionalQuery(params, "pageSize", options.pageSize ?? 100);
-		const response = await request<ContactRequestListResponseFromApi>(`/api/contact-requests?${params.toString()}`, {
+		return (await request<ContactRequestListResponseFromApi>(`/api/contact-requests?${params.toString()}`, {
 			capability: "contacts:list",
-		});
-		// TODO(YELLO-130): reconcile the legacy status union with InferResponseType.
-		return response as unknown as ContactRequestListResponse;
+		})) as ContactRequestListPage;
 	}
 
 	return {
@@ -213,30 +211,17 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 		async listContactRequestPage(
 			options: ListContactRequestsOptions & { direction: ContactRequestDirection },
-		): Promise<ContactRequestListResponse> {
+		): Promise<ContactRequestListPage> {
 			return requestContactRequestPage(options);
 		},
 
-		async listContactRequests(
-			options: Omit<ListContactRequestsOptions, "page" | "pageSize"> = {},
-		): Promise<ContactRequest[]> {
-			const direction = options.direction ?? "incoming";
-			const requests: ContactRequest[] = [];
-			for (let page = 1; ; page += 1) {
-				const response = await requestContactRequestPage({ ...options, direction, page, pageSize: 100 });
-				requests.push(...response.data);
-				if (page >= response.pagination.totalPages) return requests;
-			}
-		},
-
 		async createContactRequest(body: CreateContactRequest): Promise<CreatedContactRequest> {
-			const wireBody = body as CreateContactRequest;
 			const response = await request<CreatedContactRequestFromApi>("/api/contact-requests", {
 				method: "POST",
-				body: JSON.stringify(wireBody),
+				body: JSON.stringify(body),
 				capability: "contacts:request",
 			});
-			return response as unknown as CreatedContactRequest;
+			return response as CreatedContactRequest;
 		},
 
 		async acceptContactRequest(

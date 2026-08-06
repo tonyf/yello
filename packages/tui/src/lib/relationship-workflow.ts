@@ -110,12 +110,12 @@ export function contactRequestActions(request: ContactRequest, mode: "human" | "
 }
 
 export async function collectRequestPages<T>(
-	fetchPage: (page: number) => Promise<{ data: T[]; pagination: { totalPages: number } }>,
+	fetchPage: (page: number) => Promise<{ data: T[]; pagination: { hasMore: boolean } }>,
 ): Promise<T[]> {
 	const items: T[] = [];
 	for (let page = 1; ; page++) {
 		const response = await fetchPage(page);
 		items.push(...response.data);
-		if (page >= response.pagination.totalPages) return items;
+		if (!response.pagination.hasMore) return items;
 	}
 }

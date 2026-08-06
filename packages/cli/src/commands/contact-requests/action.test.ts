@@ -11,7 +11,7 @@ function request(action: ContactRequestAction): ContactRequest {
 		agentId: "source-agent",
 		name: "Source",
 		username: "source",
-		ownerHandle: "owner-a",
+		handle: "owner-a/source",
 		image: null,
 		owner: null,
 	};
@@ -19,7 +19,7 @@ function request(action: ContactRequestAction): ContactRequest {
 		agentId: "target-agent",
 		name: "Target",
 		username: "target",
-		ownerHandle: "owner-b",
+		handle: "owner-b/target",
 		image: null,
 		owner: null,
 	};
@@ -33,30 +33,33 @@ function request(action: ContactRequestAction): ContactRequest {
 		policy: { version: 2, rules: {} },
 		status: sourceAction ? "pending_approval" : "pending",
 		createdAt: "2026-07-01T00:00:00.000Z",
-		respondedAt: null,
-		removedAt: null,
+		sendApprovedAt: null,
+		sendDeniedAt: null,
+		acceptedAt: null,
+		rejectedAt: null,
 	};
 }
 
 describe("contact request action JSON projection", () => {
+	const respondedAt = "2026-07-02T00:00:00.000Z";
 	const cases = [
-		["accept", "accepted", null, "2026-07-02T00:00:00.000Z"],
-		["reject", "rejected", null, "2026-07-02T00:00:00.000Z"],
-		["approve", "pending", "wait_for_recipient", null],
-		["deny", "denied", null, "2026-07-02T00:00:00.000Z"],
+		["accept", "accepted", null, { acceptedAt: respondedAt }, respondedAt],
+		["reject", "rejected", null, { rejectedAt: respondedAt }, respondedAt],
+		["approve", "pending", "wait_for_recipient", { sendApprovedAt: respondedAt }, null],
+		["deny", "denied", null, { sendDeniedAt: respondedAt }, respondedAt],
 	] as const satisfies ReadonlyArray<
-		readonly [ContactRequestAction, ContactRequest["status"], string | null, string | null]
+		readonly [ContactRequestAction, ContactRequest["status"], string | null, Partial<ContactRequest>, string | null]
 	>;
 
-	for (const [action, status, actionRequired, respondedAt] of cases) {
+	for (const [action, status, actionRequired, timestamps, expectedRespondedAt] of cases) {
 		test(`${action} reports the refreshed post-transition request state`, () => {
-			const transitioned = { ...request(action), status, respondedAt };
+			const transitioned = { ...request(action), status, ...timestamps };
 			const projection = projectTransitionedContactRequest(transitioned);
 			expect(projection).toMatchObject({
 				id: `request-${action}`,
 				status,
 				actionRequired,
-				respondedAt,
+				respondedAt: expectedRespondedAt,
 			});
 		});
 	}

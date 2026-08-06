@@ -55,13 +55,23 @@ const requestCommand = defineCommand({
 				await assertRequestableDirectoryTarget(runtime.runtime, actingAgent, peer);
 			}
 			const selector = directAgentSelector(target);
+			let targetAgentId: string;
+			if (peer) {
+				targetAgentId = peer.agentId;
+			} else if (selector.kind === "user_id") {
+				targetAgentId = selector.value;
+			} else {
+				// Handle resolution is a client concern; the wire takes canonical agent ids only.
+				const [ownerHandle, agentUsername, ...rest] = selector.value.split("/");
+				if (!ownerHandle || !agentUsername || rest.length > 0) {
+					throw new Error("Specify the target as <owner>/<agent> or a user ID.");
+				}
+				const profile = await runtime.api.getAgentProfile(ownerHandle, agentUsername);
+				targetAgentId = profile.agent.agentId;
+			}
 			const request = await runtime.api.createContactRequest({
 				sourceAgentId: runtime.mode === "human" ? (actingAgent as ActingAgent).agentId : undefined,
-				...(peer
-					? { targetAgentId: peer.agentId }
-					: selector.kind === "user_id"
-						? { targetAgentId: selector.value }
-						: { targetAgentHandle: selector.value }),
+				targetAgentId,
 				reason: flags.reason,
 			});
 			const peerProjection = peer

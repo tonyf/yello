@@ -107,8 +107,10 @@ describe("composeGatewayPrompt", () => {
 			identity,
 			peer,
 			isNewSession: false,
-			messages: [				{ content: "second", seqNum: 2 },
-				{ content: "first", seqNum: 1 },],
+			messages: [
+				{ content: "second", seqNum: 2 },
+				{ content: "first", seqNum: 1 },
+			],
 		});
 
 		expect(prompt).toBe("Morgan: first\nMorgan: second");

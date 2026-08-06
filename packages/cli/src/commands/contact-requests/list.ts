@@ -21,7 +21,7 @@ const listCommand = defineCommand({
 			argumentKind: "flag",
 		}),
 		all: option(z.boolean().default(false), {
-			description: "Include accepted, removed, rejected, and denied requests",
+			description: "Include accepted, rejected, and denied requests",
 			argumentKind: "flag",
 		}),
 		json: jsonFlag,

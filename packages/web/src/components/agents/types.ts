@@ -84,15 +84,6 @@ export type WebhookEndpoint = CoreWebhookEndpoint;
 export type CreatedWebhookEndpoint = CoreCreatedWebhookEndpoint;
 export type WebhookDeliveryAttempt = CoreWebhookDeliveryAttempt;
 
-export type SignupInvite = {
-	id: string;
-	email: string;
-	status: "pending" | "accepted" | "revoked" | "expired";
-	expiresAt: string;
-	createdAt: string;
-	acceptedAt: string | null;
-};
-
 export type Chat = CoreChat;
 /** Client-composed presentation data; these fields are never part of the chat HTTP entity. */
 export type ChatDetail = CoreChat & {

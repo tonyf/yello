@@ -51,29 +51,69 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 
 ### Packages
 
-- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts`, request/response valibot schemas in `src/schemas/`, domain logic in `src/features/<domain>/` (agents, auth, chat, contacts, webhooks, billing), and domain-agnostic infrastructure and integrations in `src/infra/` (env, logger, redis, rate-limit, email, search, …). Route files hold only `describeRoute` + validators + thin handlers plus helpers that take a Hono `Context`; any helper that doesn't take `Context` belongs in `features/` or `infra/`. OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@server/` → `src/`.
+- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts` and carry their logic inline — queries, access filters, and per-route valibot shapes are written in the handler, not extracted (see "Endpoint style: no slop"). `src/schemas/` holds only shared schemas (table-derived entity shapes, pagination fragments); `src/features/<domain>/` (agents, auth, chat, contacts, webhooks, billing) holds domain logic reused across routes or with no HTTP in it; `src/infra/` holds domain-agnostic infrastructure and integrations (env, logger, redis, rate-limit, email, search, …). OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@server/` → `src/`.
 - `packages/web` — Vite + React app: TanStack Router (file-based routes in `src/routes/`), TanStack Query, Tailwind 4, Better Auth client. Path alias `#/` → `src/`. In dev it proxies `/api` to the server.
 - `packages/cli` — `yello` CLI built with Bunli; commands in `src/commands/`.
 - `packages/tui` — terminal UI built with OpenTUI React.
-- `packages/core` (`@yellobook/core`) — shared client code used by cli/tui: the HTTP API client with credential storage under `~/.config/yello/` (human session, agent runtime auth, agent API keys), the agent capability list, and the S2 chat client.
+- `packages/core` (`@yellobook/core`) — shared client code used by cli/tui: the HTTP API client with credential storage under `~/.config/yello/` (human session, agent runtime auth), the agent capability list, and the S2 chat client.
 - `packages/postgres` / `packages/redis` — dev-only Portless entries that run `scripts/postgres.ts` (PGlite + pglite-server, data in `.db/`) and `scripts/redis.ts` (redis-memory-server).
 
 ### Local dev model: Portless
 
-`portless.json` names the dev services (`api.yello.dev`, `web.yello.dev`, `postgres.yello.dev`, `redis.yello.dev`). `bun run dev` runs `scripts/dev-stack.ts`, which starts one single-app `portless` process per package; `scripts/dev-surface.ts` is how cli/tui sessions find (or boot) the backend. Docker Compose is the alternative path — see `docs/local-development.md`.
+`portless.json` names the dev services (`api.yello.dev`, `web.yello.dev`, `postgres.yello.dev`, `redis.yello.dev`). `bun run dev` runs `scripts/dev-stack.ts`, which starts one single-app `portless` process per package; `scripts/dev-surface.ts` is how cli/tui sessions find (or boot) the backend. Docker Compose is the alternative path.
 
 Git worktrees run concurrently: Portless prefixes hostnames with the branch name (branch `fix-ui` → `fix-ui.api.yello.dev.localhost`; the main checkout keeps unprefixed names), and each worktree has its own PGlite `.db/` and redis — run `bun run db:migrate` once per worktree with its stack up. Consumers resolve effective hostnames via `portless get` (worktree-aware); `.env` files keep base hostnames. Caveats: same branch name in two worktrees collides; `~/.config/yello/` CLI credentials are shared (set `YELLO_CONFIG_DIR` to isolate); `portless doctor` for troubleshooting.
 
 ### Auth surfaces
 
-All requests pass through `setupAuth` in `packages/server/src/features/auth/auth.ts` (Better Auth + plugins: agent-auth, api-key, organization, admin, device-authorization). Four caller types, and route files decide which they accept:
+All requests pass through `setupAuth` in `packages/server/src/features/auth/middleware.ts`, which resolves the caller against Better Auth (config in `features/auth/auth.ts`; plugins: agent-auth, api-key, organization, admin, device-authorization, autumn). Better Auth owns everything under `/api/auth/*` — there is no bespoke auth surface. Two caller types, and route files declare which they accept through middleware (`requireAuth`, `requireHuman`, `requireAgent`, `requireAgentCapability("…")`):
 
-- **Human users** — browser sessions or bearer tokens (CLI/TUI use the device authorization flow).
-- **Agent users** — Better Auth users with `role: "agent"`, owned through `agent_ownership` by a personal user or real organization. Agent management authorization uses `canManageAgent`; API keys authenticate as the agent user with a stored capability subset.
-- **Agent runtimes** — delegated agent-auth credentials constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `YELLO_AGENT_CAPABILITIES` in `src/features/auth/auth.ts`, mirrored in `packages/core/src/api.ts`.
-- **Enrollment clients** — `x-api-key` with the `agent-enrollment` API-key config.
+- **Human users** — browser sessions or bearer tokens (CLI/TUI sign in through the device-authorization plugin flow).
+- **Agents** — rows in the plugin-owned `agent` table, created only by runtime registration under a host (`yello login --agent`) and owner approval; there is no dashboard create. Agent requests are constrained by capability grants (`chats:send`, `contacts:list`, …). The canonical capability list is `CAPABILITIES` in `src/features/auth/agents.ts`, mirrored in `packages/core/src/api.ts`; Yello's agent columns (username, description, image, isPublic) ride on the plugin's agent model via `yelloAgentFieldsPlugin`.
 
-Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGNUP_INVITE_REQUIRED`).
+The agent quota (Autumn `canAddAgent`) is enforced by a Better Auth `hooks.before` in `features/auth/auth.ts`, 402ing capability approval and linked-host registration past the plan limit. Account signup is open (email verification required).
+
+### Endpoint style: no slop
+
+The `chats.ts` rewrite is the reference for what route handlers should look like. Rules, in priority order:
+
+**Inline by default**
+
+- Write db queries inline in the handler. A helper that wraps one query and is called from one route (`getChatDetail`, `canAccessChat`, `getActiveChatAgent` in the old code) is indirection, not abstraction: the reader should see the table, the filters, and the access rule at the point of use without chasing an import.
+- Inline request/response valibot schemas at the `validator()` / `describeRoute` call site. Only schemas shared across files belong in `src/schemas/` — entity shapes derived from the tables (`ChatSelectSchema`, `ChatInsertSchema`) and reusable fragments (`PaginationQueryFields`). Do not mint a named `FooBarResponse` export for a shape used by one route.
+- Extract only when one of these is true: the code is used by a second route file; it's domain logic with no HTTP in it (signing, hashing, stream clients → `features/`); it's cross-domain infrastructure (rate limiting, email → `infra/`). Reuse must exist before the extraction — never extract for anticipated reuse.
+- Prefer a duplicated five-line query in two handlers over a parameterized helper that hides the where-clause. Duplication is visible and greppable; premature abstraction is how the old 700-line file happened.
+
+**Structure**
+
+- Auth is middleware, declared once per route: `requireAuth`, `requireAgent`, `requireHuman`, `requireAgentCapability("…")`. Never re-check capabilities inline in the handler body, and never repeat a capability guard per error branch. If a route needs a check the middleware can't express, that's a signal to extend the middleware, not to inline it.
+- A handler reads top to bottom: validate → query → act → respond. No nested try/catch pyramids and no recovery-paths-for-recovery-paths. Map known domain errors to status codes in one flat place; let unexpected errors throw to the app-level handler.
+- Fetch independent facts in one `Promise.all` up front, then run flat guard clauses over the results — not await-check-await-check.
+- Prefer the `db.query` relational API with nested relation filters (`agentA: { userId: { eq: user.id } }`) over the select/join builder with `aliasedTable`. Drop to the builder only for what the relational API can't express (subquery `inArray`, raw `sql`).
+- Route-scoped resources come from middleware on typed context — `new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()` with `useChatStore` mounted on `/:chatId/*` — not from clients imported and wired up inside each handler.
+- Fold "does it exist" and "may the caller see it" into one relational query (`db.query.x.findFirst` with nested filters on the owning user/agent), returning 404 for both. Don't fetch-then-check in two steps, and don't decorate responses with data the client didn't ask for.
+- Don't build speculative machinery for requirements that aren't scheduled. Defer with a `// TODO:` naming the missing piece instead. Guard-by-default only where the middleware already provides it.
+
+**API shape**
+
+- Endpoints take canonical ids. No id-or-handle dual params with server-side resolution (`resolveAgentIdentifier` is the old pattern); handle lookup is a separate concern.
+- No acting-as parameters. The old API let callers pass `senderUserId` / `readerUserId` / `agentUserId` and then policed impersonation with `canManageAgent` checks in every handler. The credential is the identity: an agent acts as itself, a human manages and observes. If a param would need an "are you allowed to be this person" check, the param is wrong.
+- Requests and responses are entity-shaped: table-derived Insert schemas double as request bodies, handlers return the row matching the Select schema. Clients compose; the server doesn't pre-join owner handles, cursors, and eligibility flags into one bespoke payload.
+- Authorization failures are coarse. Not-found and not-permitted collapse into one 404 (or one generic 403 like "Cannot create a chat with the specified recipient"), which leaks less about what exists and deletes the per-branch guard ceremony the old code needed to avoid existence leaks. Don't hand back distinct errors for "no such agent" vs "not your agent".
+
+**Semantics that are never "slop" — removing any of these is a product decision, not a cleanup, so flag it explicitly:**
+
+- Rate limits on write endpoints.
+- Idempotency: client-supplied ids (`clientMessageId`) deduplicate retries; unique pairs are canonicalized (sorted) and inserted with `onConflict`, never find-then-insert (that's a race).
+- Ordering against external stores: on delete, tear down the external resource (e.g. the S2 stream) before the DB row, so a failed cleanup doesn't orphan the resource.
+- PII/policy enforcement hook points on outbound content.
+
+**Hygiene (each of these shipped as a bug in a past draft):**
+
+- `await` every Drizzle query; returning a builder from `c.json` serializes the builder.
+- The `describeRoute` response schema must match what the handler actually returns. No `validator("json", …)` on GET routes; use query params.
+- No dead code: no fetched-but-unused rows, no branches the middleware makes unreachable (e.g. `if (agent)` inside a `requireHuman` route), no copy-pasted comments or TODOs from a neighboring handler.
+- Run `bunx biome check --write` before finishing: tabs, indent width 3, double quotes. Run `bun run typecheck` — a route file that doesn't parse is not a draft, it's broken.
 
 ### External stores
 
@@ -81,44 +121,3 @@ Account signup is invite-gated by default (`SIGNUP_INVITE_REQUIRED` / `VITE_SIGN
 - **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/infra/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
 - **Redis** — presence.
 - **Resend** + react-email — transactional email (`src/infra/email/templates/`).
-
-### API documentation convention
-
-Each `packages/server/src/api/*.ts` route file has a matching Markdown page in `docs/` (indexed by `docs/api-index.md`). When you change routes or auth behavior, update the corresponding doc page.
-
-## Task management (Linear)
-
-Work on this repo is tracked in Linear (via the Linear MCP tools — load them with ToolSearch). Issues live in the **Yello** team (prefix `YELLO-`); attach them to the **Yello** project.
-
-Tie every piece of work to an issue, and keep its status in sync:
-
-- Starting on an existing issue → mark it **In Progress**.
-- No issue exists for the work → create one (team `Yello`), label it, and mark it In Progress.
-- PR pushed → mark it **In Review**. Conductor branch names don't match Linear's, so autolinking won't fire — include the issue ID (e.g. `YELLO-72`) in the PR title or body, and add the PR URL as a link on the issue.
-- PR merged → mark it **Done**.
-
-When you build out a spec, save it as the issue's description (Markdown). If the work decomposes cleanly, create sub-issues (`parentId` → parent) — see YELLO-60 → YELLO-61..64 for the pattern.
-
-Add labels to keep things organized. Current Yello labels: `Backend`, `Auth/RBAC`, `Privacy`, `DevEx`. Create new labels team-scoped to Yello (with a description) when a recurring theme has no label; don't use other projects' workspace labels (Marketplace, Robotics, GPUI, Desktop App, …).
-
-Available statuses: Backlog, Todo, In Progress, In Review, Done, Canceled, Duplicate.
-
-## Development
-
-Using gpt-5.6 inside workflows and subagents:
-- Direct dispatch first: from the main session, don't spawn a wrapper — run `codex exec` yourself via Bash with `run_in_background: true` and keep planning or validating while it runs. Backgrounding is safe only from the main session (harness-tracked); inside a wrapper agent, codex must run foreground or the child dies when the wrapper exits.
-- Wrappers are only for Workflow scripts, where agent() is the sole primitive. The wrapper is pure plumbing: spawn `model: 'sonnet', effort: 'low'`, put the complete, final `codex exec …` command in its prompt (the main agent writes it — see spec-before-code), and instruct it to run that exact command and return codex's stdout verbatim. The wrapper must not compose or rewrite the codex prompt, and must not add its own analysis, edits, or commentary on top of codex's work.
-- Spec before code: before dispatching any implementation work, write a spec — objective, constraints, acceptance criteria (the exact test command that must pass), and what not to touch. For frontend work the spec also carries the design intent. The spec is the body of the codex prompt.
-- The codex prompt must be fully self-contained: gpt-5.6 sees nothing of the parent conversation, so include absolute file paths, relevant context, constraints, and explicit acceptance criteria in the prompt itself.
-- Parallel fan-out: independent codex tasks run concurrently — multiple background Bash dispatches from the main session, pipeline()/parallel() over wrappers in workflows — never one at a time.
-- Reasoning effort: xhigh (the config default) is right for most work — codex is essentially free, so don't trade quality for speed. Drop to `-c model_reasoning_effort="medium"` only for small mechanical tasks (rename sweeps, single-file transforms) where xhigh just burns minutes.
-- Resume for feedback loops: on corrective re-dispatch (visual-validation rounds, two-strikes retry), continue the session with `codex exec resume <session-id> '<feedback>'` instead of a fresh full-context run — codex keeps everything it already learned about the repo. The session id is printed in each run's output header; `--last` is safe only when a single codex session is running.
-- Git stays in the main session: codex never touches git. When the diff comes back, the main agent reviews it, commits, and opens PRs itself.
-- Sandbox: use `codex exec -s read-only` for investigation/analysis/review; plain `codex exec` (workspace-write) when codex should edit files. Parallel file-editing codex runs each need their own worktree so they don't clobber each other: `isolation: 'worktree'` on wrappers in workflows, `git worktree add` for main-session dispatches.
-- Structured output: put the JSON `schema` on the wrapper agent() call and tell the wrapper to parse codex's output into it — codex itself just needs to be told to emit JSON.
-- Timeouts: codex at xhigh can take several minutes on hard problems; pass a generous Bash `timeout` (up to 600000 ms) rather than letting the default kill a long run.
-- Verify before trusting: codex output re-enters the workflow like any other agent result — apply the same review/verify stages you'd use for a Claude agent's work.
-- Frontend visual validation loop: codex types the UI, then the premium model runs the app, screenshots it, judges it against the design intent from the spec, and re-dispatches to codex with concrete feedback (via `resume`) until it looks right.
-- UI PR screenshots: every UI PR gets its QA screenshots (desktop/tablet/mobile + meaningful states like reduced-motion) attached to the PR description or a PR comment. Never commit screenshots to the repo in any form (no docs/ paths, no assets branches). GitHub's attachment upload has no API, so the agent delivers the images to Tony in-session and Tony drag-drops them into the PR in the web UI.
-- Escape hatch (two strikes): never predict that codex will fail ("this is too hard for it") — struggle has to be observed. But if a re-dispatch with corrective feedback still misses the acceptance criteria, stop looping: the premium model writes the code itself and salvages what it can from codex's diff.
-- Example wrapper prompt: "Run this exact command via Bash and return its stdout verbatim: codex exec -s read-only 'Analyze /abs/path/foo.ts for N+1 query patterns. For each, report file:line and a one-line fix. Output JSON: [{file, line, issue, fix}]'"

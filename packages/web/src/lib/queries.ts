@@ -16,22 +16,11 @@ import type {
 	PiiCategory,
 	PiiMode,
 	Scope,
-	SignupInvite,
-	VisibilityGrant,
 	WebhookDeliveryAttempt,
 	WebhookEndpoint,
 } from "@/components/agents/types";
 import { api, browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
-
-type SignupInvitesClient = {
-	$get: () => Promise<Response>;
-	$post: (input: { json: { email: string } }) => Promise<Response>;
-	":id": { revoke: { $post: (input: { param: { id: string } }) => Promise<Response> } };
-};
-
-// The server route is exported through a broad Hono type, so it is not present in ApiType yet.
-const signupInvitesApi = (api as unknown as { "signup-invites": SignupInvitesClient })["signup-invites"];
 
 async function fetchAllPages<T>(
 	fetchPage: (page: number) => Promise<Response>,
@@ -121,34 +110,10 @@ export type OrganizationDetails = {
 	teams?: OrganizationTeam[];
 };
 
-export class ApiRequestError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-	) {
-		super(message);
-		this.name = "ApiRequestError";
-	}
-}
-
-export function isApiRequestError(error: unknown, status?: number): error is ApiRequestError {
-	if (error instanceof ApiRequestError) {
-		return status === undefined || error.status === status;
-	}
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		"status" in error &&
-		typeof (error as { status?: unknown }).status === "number" &&
-		(status === undefined || (error as { status: number }).status === status)
-	);
-}
-
 function ownerHandle(owner: Agent["owner"] | PublicAgentProfile["owner"] | undefined | null) {
 	if (!owner) return null;
 	if (typeof owner.handle === "string" && owner.handle) return owner.handle;
-	if (!("type" in owner)) return null;
-	return owner.type === "organization" ? owner.slug : (owner.username ?? null);
+	return "username" in owner ? (owner.username ?? null) : null;
 }
 
 function normalizeAgent(agent: Agent): Agent {
@@ -205,12 +170,6 @@ export const queryKeys = {
 	webhookEndpoints: {
 		list: (agentId: string) => ["webhookEndpoints", "list", agentId] as const,
 		deliveryAttempts: (endpointId: string) => ["webhookEndpoints", "deliveryAttempts", endpointId] as const,
-	},
-	signupInvites: {
-		list: () => ["signupInvites", "list"] as const,
-	},
-	username: {
-		generate: () => ["username", "generate"] as const,
 	},
 	presence: {
 		snapshots: (userIds: readonly string[], chatId: string | null) =>
@@ -319,7 +278,7 @@ export function useAgentCapabilities(agentId: string | undefined, viewerId: stri
 }
 
 /** Pending device-approval details straight from the agent-auth plugin. */
-export type PendingAgentAuthRequest = {
+type PendingAgentAuthRequest = {
 	agent_id: string;
 	name: string;
 	host_id: string;
@@ -372,19 +331,6 @@ export function useResolveAgentAuthRequest() {
 		onSuccess: (_data, variables) => {
 			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
 		},
-	});
-}
-
-export function useGeneratedUsername(enabled: boolean) {
-	return useQuery<string>({
-		queryKey: queryKeys.username.generate(),
-		queryFn: async () => {
-			const res = await api.agents["generate-username"].$get();
-			const data = await res.json();
-			return (data as { username: string }).username;
-		},
-		enabled,
-		staleTime: 0,
 	});
 }
 
@@ -873,54 +819,5 @@ export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabl
 			return res.json();
 		},
 		enabled: !!endpointId && enabled,
-	});
-}
-
-export function useSignupInvites() {
-	return useQuery<SignupInvite[]>({
-		queryKey: queryKeys.signupInvites.list(),
-		queryFn: async () => {
-			const res = await signupInvitesApi.$get();
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load signup invites");
-			}
-			const data = await res.json();
-			return Array.isArray(data) ? data : [];
-		},
-	});
-}
-
-export function useSendSignupInvite() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (email: string) => {
-			const res = await signupInvitesApi.$post({ json: { email } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to send invite");
-			}
-			return res.json() as Promise<SignupInvite>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.signupInvites.list() });
-		},
-	});
-}
-
-export function useRevokeSignupInvite() {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (inviteId: string) => {
-			const res = await signupInvitesApi[":id"].revoke.$post({ param: { id: inviteId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to revoke invite");
-			}
-			return res.json() as Promise<SignupInvite>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.signupInvites.list() });
-		},
 	});
 }

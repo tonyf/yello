@@ -1,6 +1,7 @@
 import { apiKey } from "@better-auth/api-key";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { canAddAgent } from "@server/features/billing";
 import {
 	sendCollaboratorInviteEmail,
 	sendEmail,
@@ -11,9 +12,55 @@ import { getPortlessTrustedOrigins, getWebUrl } from "@server/infra/portless";
 import { autumn } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { admin, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
+import { count, eq } from "drizzle-orm";
 import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
+
+function decodeBearerClaims(headers: Headers | undefined): Record<string, unknown> | null {
+	const payload = headers
+		?.get("authorization")
+		?.replace(/^Bearer /i, "")
+		.split(".")[1];
+	if (!payload) return null;
+	try {
+		return JSON.parse(Buffer.from(payload, "base64url").toString());
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The user whose agent quota gates this request, or null to pass through.
+ * Billable agents come into existence exactly two ways: an owner approving a
+ * capability request, and registration under a linked host whose default
+ * capabilities auto-approve the agent. (request-capability needs no gate: the
+ * plugin's bearer auth rejects pending agents, so its caller is always an
+ * already-counted active agent.) The register case reads the host id from the
+ * *unverified* bearer `iss` claim — the plugin verifies the signature
+ * afterward, so a forged token at worst sees a 402 instead of its 401.
+ */
+async function agentQuotaSubject(ctx: {
+	path: string;
+	body?: { action?: unknown };
+	headers?: Headers;
+}): Promise<string | null> {
+	if (ctx.path === "/agent/approve-capability" && ctx.body?.action === "approve") {
+		// biome-ignore lint/suspicious/noExplicitAny: getSessionFromCtx wants the full endpoint context this narrowed type elides
+		const session = await getSessionFromCtx(ctx as any);
+		return session?.user.id ?? null;
+	}
+	if (ctx.path === "/agent/register") {
+		const iss = decodeBearerClaims(ctx.headers)?.iss;
+		if (typeof iss !== "string" || !iss) return null;
+		const host =
+			(await db.query.agentHost.findFirst({ where: { id: { eq: iss } } })) ??
+			(await db.query.agentHost.findFirst({ where: { kid: { eq: iss } } }));
+		return host?.userId ?? null;
+	}
+	return null;
+}
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -66,6 +113,21 @@ export const auth = betterAuth({
 		}),
 		autumn({ customerScope: "user_and_organization" }),
 	],
+	hooks: {
+		// Registering under a linked host 402s at quota even when approval would
+		// still be pending — better a fast failure than a pending agent the owner
+		// can never approve. Quota reads aren't transactional with grant writes;
+		// concurrent approvals can slip past by one and Autumn reconciliation
+		// catches the drift.
+		before: createAuthMiddleware(async (ctx) => {
+			const ownerId = await agentQuotaSubject(ctx);
+			if (!ownerId) return;
+			const [owned] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, ownerId));
+			if (!(await canAddAgent(ownerId, Number(owned?.value ?? 0)))) {
+				throw new APIError("PAYMENT_REQUIRED", { message: "Agent limit reached for your plan." });
+			}
+		}),
+	},
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,

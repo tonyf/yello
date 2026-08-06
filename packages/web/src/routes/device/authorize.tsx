@@ -6,9 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
-import type { DeviceAuthOptions } from "@/lib/device-auth";
 
 type AuthorizeSearch = {
 	user_code?: string;
@@ -40,12 +38,14 @@ function DeviceAuthorizePage() {
 	const { session } = Route.useRouteContext();
 
 	const [code, setCode] = useState(user_code ?? "");
-	const [options, setOptions] = useState<DeviceAuthOptions | null>(null);
+	const [verified, setVerified] = useState(false);
 	const [state, setState] = useState<AuthState>("idle");
 	const [loadingOptions, setLoadingOptions] = useState(false);
 	const [errorMsg, setErrorMsg] = useState("");
 
-	async function loadOptions(nextCode = code) {
+	// GET /device validates the code and claims it for the signed-in user —
+	// the plugin's approve endpoint requires that claim to have happened.
+	async function verifyCode(nextCode: string) {
 		const normalizedCode = cleanUserCode(nextCode);
 		if (!normalizedCode) return;
 
@@ -53,102 +53,54 @@ function DeviceAuthorizePage() {
 		setState("idle");
 		setErrorMsg("");
 
-		try {
-			const res = await api["device-auth"].options.$get({ query: { userCode: normalizedCode } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load device request");
-			}
-			const data = (await res.json()) as DeviceAuthOptions;
-			setOptions(data);
-			setCode(data.request.userCode);
-		} catch (err) {
-			setOptions(null);
+		const result = await authClient.device({ query: { user_code: normalizedCode } });
+		setLoadingOptions(false);
+		if (result.error || result.data.status !== "pending") {
+			setVerified(false);
 			setState("error");
-			const msg = err instanceof Error ? err.message : "Something went wrong";
+			const msg = result.error
+				? (result.error.error_description ?? "Failed to load device request")
+				: "This code has already been used";
 			setErrorMsg(msg);
 			toast.error(msg);
-		} finally {
-			setLoadingOptions(false);
+			return;
 		}
+		setVerified(true);
+		setCode(normalizedCode);
 	}
 
 	useEffect(() => {
-		if (!user_code) return;
-
-		async function loadInitialOptions() {
-			const normalizedCode = cleanUserCode(user_code ?? "");
-			if (!normalizedCode) return;
-
-			setLoadingOptions(true);
-			setState("idle");
-			setErrorMsg("");
-
-			try {
-				const res = await api["device-auth"].options.$get({ query: { userCode: normalizedCode } });
-				if (!res.ok) {
-					const err = await res.json().catch(() => ({}));
-					throw new Error((err as { error?: string }).error ?? "Failed to load device request");
-				}
-				const data = (await res.json()) as DeviceAuthOptions;
-				setOptions(data);
-				setCode(data.request.userCode);
-			} catch (err) {
-				setOptions(null);
-				setState("error");
-				const msg = err instanceof Error ? err.message : "Something went wrong";
-				setErrorMsg(msg);
-				toast.error(msg);
-			} finally {
-				setLoadingOptions(false);
-			}
-		}
-
-		void loadInitialOptions();
+		if (user_code) void verifyCode(user_code);
 	}, [user_code]);
 
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
 		if (!code.trim()) return;
-		if (!options) {
-			await loadOptions();
+		if (!verified) {
+			await verifyCode(code);
 			return;
 		}
 
 		setState("approving");
 		setErrorMsg("");
 
-		try {
-			const res = await api["device-auth"].approve.$post({
-				json: {
-					userCode: cleanUserCode(code),
-				},
-			});
-
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Approval failed");
-			}
-
-			setState("approved");
-			toast.success("Device authorized successfully");
-		} catch (err) {
+		const result = await authClient.device.approve({ userCode: cleanUserCode(code) });
+		if (result.error) {
 			setState("error");
-			const msg = err instanceof Error ? err.message : "Something went wrong";
+			const msg = result.error.error_description ?? "Approval failed";
 			setErrorMsg(msg);
 			toast.error(msg);
+			return;
 		}
+		setState("approved");
+		toast.success("Device authorized successfully");
 	}
 
 	async function handleDeny() {
 		setState("approving");
-		try {
-			await api["device-auth"].deny.$post({ json: { userCode: cleanUserCode(code) } });
-			setState("denied");
-			toast.info("Device request denied");
-		} catch {
-			setState("denied");
-		}
+		await authClient.device.deny({ userCode: cleanUserCode(code) }).catch(() => {});
+		setState("denied");
+		toast.info("Device request denied");
 	}
 
 	if (state === "approved") {
@@ -220,7 +172,7 @@ function DeviceAuthorizePage() {
 									value={code}
 									onChange={(e) => {
 										setCode(e.target.value);
-										setOptions(null);
+										setVerified(false);
 									}}
 									className="font-mono text-lg tracking-[0.3em]"
 									autoFocus={!user_code}
@@ -231,9 +183,9 @@ function DeviceAuthorizePage() {
 								</p>
 							</div>
 
-							{options && (
+							{verified && (
 								<p className="rounded-md border bg-muted/40 p-3 text-sm">
-									Authorize as {options.user.name} ({options.user.email})
+									Authorize as {session.user.name} ({session.user.email})
 								</p>
 							)}
 
@@ -263,7 +215,7 @@ function DeviceAuthorizePage() {
 									? "Loading..."
 									: state === "approving"
 										? "Authorizing..."
-										: options
+										: verified
 											? "Authorize"
 											: "Continue"}
 							</Button>

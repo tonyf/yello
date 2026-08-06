@@ -130,8 +130,6 @@ export const agentAuthPlugin = agentAuth({
 	capabilities: CAPABILITIES,
 });
 
-delete (agentAuthPlugin.endpoints as Record<string, unknown>).deviceCode;
-
 // Yello-owned columns on the agent-auth plugin's `agent` model. Better Auth merges
 // plugin schemas per model, which keeps these fields in the generated db:auth output
 // instead of hand-edits to src/db/schema/auth.ts.

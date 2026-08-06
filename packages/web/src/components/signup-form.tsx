@@ -1,87 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api-client";
 import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
 
-const SIGNUP_INVITE_REQUIRED = !["0", "false", "no", "off"].includes(
-	String(import.meta.env.VITE_SIGNUP_INVITE_REQUIRED ?? "true")
-		.trim()
-		.toLowerCase(),
-);
-
-type SignupFormProps = React.ComponentProps<typeof Card> & {
-	inviteToken?: string;
-};
-
-type SignupInviteVerifyClient = {
-	$get: (input: { query: { token: string } }) => Promise<Response>;
-};
-
-// This route is exported through a broad Hono type, so its runtime client path is typed locally until ApiType includes it.
-const signupInviteVerifyApi = (api as unknown as { "signup-invites": { verify: SignupInviteVerifyClient } })[
-	"signup-invites"
-].verify;
-
-export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
+export function SignupForm(props: React.ComponentProps<typeof Card>) {
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [success, setSuccess] = useState(false);
-	const [inviteEmail, setInviteEmail] = useState("");
-	const [inviteLoading, setInviteLoading] = useState(SIGNUP_INVITE_REQUIRED);
 	const [usernamePreview, setUsernamePreview] = useState("");
-
-	useEffect(() => {
-		const token = inviteToken?.trim();
-		setError(null);
-		setInviteEmail("");
-
-		if (!token) {
-			setInviteLoading(false);
-			setError(SIGNUP_INVITE_REQUIRED ? "You need an invite link to create a Yello account." : null);
-			return;
-		}
-
-		let cancelled = false;
-		setInviteLoading(true);
-
-		signupInviteVerifyApi
-			.$get({ query: { token } })
-			.then(async (res) => {
-				const data = await res.json().catch(() => ({}));
-				if (!res.ok) {
-					throw new Error((data as { error?: string }).error ?? "Invite link is invalid or expired");
-				}
-				return data as { email: string };
-			})
-			.then((data) => {
-				if (!cancelled) {
-					setInviteEmail(data.email);
-				}
-			})
-			.catch((err) => {
-				if (!cancelled) {
-					setError(
-						SIGNUP_INVITE_REQUIRED
-							? err instanceof Error
-								? err.message
-								: "Invite link is invalid or expired"
-							: null,
-					);
-				}
-			})
-			.finally(() => {
-				if (!cancelled) {
-					setInviteLoading(false);
-				}
-			});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [inviteToken]);
 
 	if (success) {
 		return (
@@ -97,33 +25,6 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 					<FieldDescription>
 						Already have an account? <a href="/sign-in">Sign in</a>
 					</FieldDescription>
-				</CardContent>
-			</Card>
-		);
-	}
-
-	if (inviteLoading) {
-		return (
-			<Card {...props}>
-				<CardHeader>
-					<CardTitle>Checking invite</CardTitle>
-					<CardDescription>Validating your signup link.</CardDescription>
-				</CardHeader>
-			</Card>
-		);
-	}
-
-	if (SIGNUP_INVITE_REQUIRED && !inviteEmail) {
-		return (
-			<Card {...props}>
-				<CardHeader>
-					<CardTitle>Invite required</CardTitle>
-					<CardDescription>{error ?? "You need an invite link to create a Yello account."}</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<Button asChild variant="outline">
-						<a href="/sign-in">Sign in</a>
-					</Button>
 				</CardContent>
 			</Card>
 		);
@@ -163,16 +64,11 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 
 						setLoading(true);
 
-						const signupBody = {
-							email: inviteEmail || form.email.value.trim().toLowerCase(),
+						const { data, error } = await authClient.signUp.email({
+							email: form.email.value.trim().toLowerCase(),
 							password,
 							name: form.fullname.value,
 							username,
-							inviteToken: inviteToken?.trim() ?? "",
-						} as Parameters<typeof authClient.signUp.email>[0] & { inviteToken: string };
-
-						const { data, error } = await authClient.signUp.email({
-							...signupBody,
 						});
 
 						setLoading(false);
@@ -223,14 +119,7 @@ export function SignupForm({ inviteToken, ...props }: SignupFormProps) {
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="email">Email</FieldLabel>
-							{inviteEmail ? (
-								<Input id="email" type="email" value={inviteEmail} readOnly required />
-							) : (
-								<Input id="email" type="email" placeholder="you@example.com" autoComplete="email" required />
-							)}
-							{inviteEmail && (
-								<FieldDescription>This invite can only be used with this email address.</FieldDescription>
-							)}
+							<Input id="email" type="email" placeholder="you@example.com" autoComplete="email" required />
 						</Field>
 						<Field>
 							<FieldLabel htmlFor="password">Password</FieldLabel>

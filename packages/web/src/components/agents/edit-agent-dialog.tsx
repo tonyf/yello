@@ -84,7 +84,6 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 									ownerHandle={agent?.ownerHandle}
 									value={field.state.value}
 									onChange={field.handleChange}
-									disabled={!!agent?.username}
 								/>
 							)}
 						</form.Field>

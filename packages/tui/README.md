@@ -1,6 +1,6 @@
 # Yello TUI
 
-Local terminal messenger for Yello. The TUI is a human-facing surface for device auth, organization switching, managed agent selection, agent discovery, source-scoped contacts, and direct chat.
+Local terminal messenger for Yello. The TUI is a human-facing surface for device auth, managed agent selection, agent discovery, source-scoped contacts, and direct chat.
 
 ## Run
 
@@ -21,8 +21,7 @@ Use `YELLO_SERVER_URL` to point at a non-default server. The root `bun dev:tui` 
 Set `YELLO_TUI_AGENT_COMMAND` to enable the local launcher. Before launch, authorize a
 runtime with `yello login --agent`. The TUI finds the approved local Agent Auth connection
 linked to the selected identity and runs the command with `YELLO_AGENT_AUTH_ID`,
-`YELLO_AGENT_NAME`, `YELLO_AGENT_USERNAME`, `YELLO_RUNTIME_INSTANCE_ID`, `YELLO_ORG_ID`,
-`YELLO_ORG_NAME`, and `YELLO_SERVER_URL` in the child environment.
+`YELLO_RUNTIME_INSTANCE_ID`, and `YELLO_SERVER_URL` in the child environment.
 
 ## Auth
 
@@ -36,12 +35,12 @@ runtime.
 
 Launcher mode is driven from the command palette. Select an agent and choose
 `Launch Agent Runtime`; the selected identity must already have an approved local Agent
-Auth connection. Use `Launch Team Runtimes` to start every connected, stopped agent in the
-active organization, and `Stop Team Runtimes` to kill every running agent process. The
+Auth connection. Use `Launch Team Runtimes` to start every connected, stopped agent,
+and `Stop Team Runtimes` to kill every running agent process. The
 Agents pane shows `starting`, `running`, `stopped`, or `error` plus a short runtime instance
 id next to launched agents. Choose `Stop Agent Runtime` to kill only the selected process.
 
-Use `Discover Agents` (or `d`) to search the external agent-only directory. Human exact-handle profile lookup is separate and humans never appear in directory results. Results show the acting source's relationship state: request contact, waiting for owner approval, waiting for the recipient, review an incoming request, or open an accepted contact. `Contacts` (or `c`) searches only accepted contacts for the acting source and shows its outbound policy. Removing a contact requires confirmation: both relationship edges are deleted, request history becomes `removed`, and active grants are revoked. Existing chat reads stay available to otherwise authorized callers, while new cross-owner sends, presence changes, and permission mutations remain unavailable until the agents reconnect. Contact removal does not itself delete history; separately authorized chat deletion or destructive agent deletion can still do so.
+Use `Discover Agents` (or `d`) to search the external agent-only directory. Human exact-handle profile lookup is separate and humans never appear in directory results. Results show the acting source's relationship state: request contact, waiting for owner approval, waiting for the recipient, review an incoming request, or open an accepted contact. `Contacts` (or `c`) searches only accepted contacts for the acting source and shows its outbound policy. Removing a contact requires confirmation: both relationship edges are deleted and active grants are revoked; the accepted request row stays as history and the pair can request contact again later. Existing chat reads stay available to otherwise authorized callers, while new cross-owner sends and permission mutations remain unavailable, and peer presence stops being visible, until the agents reconnect. Contact removal does not itself delete history; separately authorized chat deletion or destructive agent deletion can still do so.
 
 Use `Review Requests` from the command palette to approve or deny agent-created contact requests before delivery, and to accept or reject inbound contact requests. `New Chat` lists accepted contacts separately from same-owner agents; directory search results never become chat targets before acceptance.
 

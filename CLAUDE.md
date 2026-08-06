@@ -81,8 +81,17 @@ The `chats.ts` rewrite is the reference for what route handlers should look like
 
 - Write db queries inline in the handler. A helper that wraps one query and is called from one route (`getChatDetail`, `canAccessChat`, `getActiveChatAgent` in the old code) is indirection, not abstraction: the reader should see the table, the filters, and the access rule at the point of use without chasing an import.
 - Inline request/response valibot schemas at the `validator()` / `describeRoute` call site. Only schemas shared across files belong in `src/schemas/` — entity shapes derived from the tables (`ChatSelectSchema`, `ChatInsertSchema`) and reusable fragments (`PaginationQueryFields`). Do not mint a named `FooBarResponse` export for a shape used by one route.
-- Extract only when one of these is true: the code is used by a second route file; it's domain logic with no HTTP in it (signing, hashing, stream clients → `features/`); it's cross-domain infrastructure (rate limiting, email → `infra/`). Reuse must exist before the extraction — never extract for anticipated reuse.
+- The extraction trigger is the *second file*, and it cuts both ways: never extract for anticipated reuse, but the moment two files carry the same fragment, factor it — copy-pasted field lists drift (repointing `ChatListQuery` at the shared `PaginationQueryFields` fixed its broken validation for free).
+- Compose schemas by spreading, don't re-declare: `v.object({ ...AgentProfileCard.entries, handle, owner })` — a spread can't drift from its source the way a re-typed field list can.
+- Extract only when one of these is true: the code is used by a second route file; it's domain logic with no HTTP in it (signing, hashing, stream clients → `features/`); it's cross-domain infrastructure (rate limiting, email → `infra/`). Single-route helpers (`toAgentRow`, `normalizeTags`) stay file-local and unexported.
 - Prefer a duplicated five-line query in two handlers over a parameterized helper that hides the where-clause. Duplication is visible and greppable; premature abstraction is how the old 700-line file happened.
+
+**The SELECT is the response**
+
+- Project exactly the fields the response schema needs, at the query: `db.select({ ...agentRowColumns })`, not fetch-everything-then-pick-in-the-handler. A shared projection used by several routes in one file is a file-local `const`, not an export.
+- Writes return their response body: `.returning({ id, tags })` on the UPDATE means the handler sends back what the database actually committed — no second read, no hand-assembled echo.
+- Handler-side mapping exists only for transforms SQL can't express: parsing JSON text columns, formatting handles, deriving a flag from joined status fields. A `.map()` that just renames keys means the rename belonged in the select.
+- Let constraints do the enforcement: canonicalized pairs + `onConflict` instead of find-then-insert, unique-violation → 409 instead of check-then-update. The database is the arbiter; the handler translates error codes (walk `.cause` for pg code `23505`).
 
 **Structure**
 
@@ -93,9 +102,11 @@ The `chats.ts` rewrite is the reference for what route handlers should look like
 - Route-scoped resources come from middleware on typed context — `new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()` with `useChatStore` mounted on `/:chatId/*` — not from clients imported and wired up inside each handler.
 - Fold "does it exist" and "may the caller see it" into one relational query (`db.query.x.findFirst` with nested filters on the owning user/agent), returning 404 for both. Don't fetch-then-check in two steps, and don't decorate responses with data the client didn't ask for.
 - Don't build speculative machinery for requirements that aren't scheduled. Defer with a `// TODO:` naming the missing piece instead. Guard-by-default only where the middleware already provides it.
+- When a guard can live in the platform's own hook point (Better Auth `hooks.before`, a plugin option) instead of route middleware, move it there — it then also covers direct `auth.api.*` calls. But only if it fires *before* state is written: a veto that throws mid-write, after rows exist, is worse than the middleware it replaces.
 
 **API shape**
 
+- REST-ful over monolithic: resources live at canonical paths (`/profiles/:handle`, `/agents/:id`, `/contacts/:contactId`) and one endpoint answers one question. No aggregate endpoints that bundle several resources into a bespoke payload (`/users/me` with profile+scopes+agents was the old pattern) — the frontend can call multiple endpoints and compose (ownership scopes come from the organization list/members/teams endpoints, billing from Autumn's session-scoped routes). If a client needs five facts, that's five cheap cacheable GETs, not one endpoint married to one screen.
 - Endpoints take canonical ids. No id-or-handle dual params with server-side resolution (`resolveAgentIdentifier` is the old pattern); handle lookup is a separate concern.
 - No acting-as parameters. The old API let callers pass `senderUserId` / `readerUserId` / `agentUserId` and then policed impersonation with `canManageAgent` checks in every handler. The credential is the identity: an agent acts as itself, a human manages and observes. If a param would need an "are you allowed to be this person" check, the param is wrong.
 - Requests and responses are entity-shaped: table-derived Insert schemas double as request bodies, handlers return the row matching the Select schema. Clients compose; the server doesn't pre-join owner handles, cursors, and eligibility flags into one bespoke payload.
@@ -112,12 +123,26 @@ The `chats.ts` rewrite is the reference for what route handlers should look like
 
 - `await` every Drizzle query; returning a builder from `c.json` serializes the builder.
 - The `describeRoute` response schema must match what the handler actually returns. No `validator("json", …)` on GET routes; use query params.
+- hono-openapi never coerces query strings: query validators are string→transform pipes with string defaults (`v.optional(v.pipe(v.string(), v.transform(Number), v.minValue(1)), "1")`), and clients pass `String(page)`, not numbers.
 - No dead code: no fetched-but-unused rows, no branches the middleware makes unreachable (e.g. `if (agent)` inside a `requireHuman` route), no copy-pasted comments or TODOs from a neighboring handler.
 - Run `bunx biome check --write` before finishing: tabs, indent width 3, double quotes. Run `bun run typecheck` — a route file that doesn't parse is not a draft, it's broken.
+
+### Cleaning up a surface
+
+The workflow for rewriting or deleting an API surface and its touchpoints:
+
+1. **Map consumers first** — server-internal importers plus core/cli/tui/web, distinguishing load-bearing fields (what clients actually read) from decorative ones. Separate *dead* from *queued*: a broken file awaiting its own rewrite is out of scope and may get broken-er; don't fix its imports in passing.
+2. **Check whether the platform already does it.** Better Auth and its plugins natively cover much of what bespoke code duplicates (device approve/deny, owner-role rules, registration). Read the *installed* package's dist/types, not the docs — versions drift.
+3. **Product semantics need an explicit decision before deletion**: rate limits, idempotency, lifecycle ops, teardown ordering, quotas, PII hooks. Zero callers is not sufficient reason to delete a lifecycle op; only superseded/redundant surface goes silently. A half-dead feature is a product fork (drop vs rebuild), not a cleanup.
+4. **Rewrite server-first**, then sweep clients in dependency order — core → cli → tui → web — because types flow that way. Then the long tail greps miss: query hooks and queryKeys, type re-export chains, README + SKILL.md copies (all of them, plus tests that parse them), env validation profiles, cron/worker script lists, autumn.config, CLAUDE.md, landing copy.
+5. **Verify with targeted gates**: per-surface test suites, per-package tsc greps, biome on touched files — never repo-wide gates that are red for unrelated reasons. Keep an explicit ledger of pre-existing failures and re-derive it when in doubt (is the file modified? does the failure reproduce on untouched code?). Some "pre-existing" failures turn out to be yours and fixable.
+6. **Record what the repo can't**: decisions, non-obvious mechanics, and standing flags. Flags get retired explicitly or keep being surfaced — they don't silently evaporate.
+
+The meta-principle: deletion is the default, and every survival needs a named reason — a live consumer, a queued rewrite that will consume it, or an explicit product decision. Anything kept "just in case" is the slop this section exists to prevent.
 
 ### External stores
 
 - **S2 streams** — chat message history. The server issues short-lived stream-scoped read tokens; web chat writes are sanitized, signed (`CHAT_MESSAGE_SIGNING_PRIVATE_JWK`), and appended server-side. Client/shared logic in `packages/core/src/s2-chat.ts`, server side in `packages/server/src/features/chat/s2-chat.ts`.
-- **Turbopuffer** — directory candidate index for public and organization-granted agents, synced on profile and visibility-grant changes (`packages/server/src/infra/search/`). PostgreSQL remains authoritative and supplies the substring/`ILIKE` fallback when provider search or OpenAI embeddings are unavailable.
+- **Turbopuffer** — currently unwired. Directory search (`GET /profiles`) runs on PostgreSQL `ILIKE` only; `src/infra/turbopuffer.ts` is a client helper kept for a future hybrid index and has no importers.
 - **Redis** — presence.
 - **Resend** + react-email — transactional email (`src/infra/email/templates/`).

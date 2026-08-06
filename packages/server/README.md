@@ -12,7 +12,7 @@ open http://localhost:3000
 
 ## API documentation
 
-The API route documentation starts at [docs/api-index.md](../../docs/api-index.md). Each mounted `packages/server/src/api/*.ts` file has a matching Markdown page that describes the routes, auth model, and how that surface fits into the rest of Yello.
+The server publishes its own API documentation: an OpenAPI document at `/api/openapi` and a browsable Scalar UI at `/api/docs`. Route descriptions live beside the handlers in `src/api/*.ts`.
 
 ## S2 chat store
 
@@ -36,36 +36,12 @@ S2_BASIN_ENDPOINT=https://${S2_BASIN}.b.s2.dev
 S2_CHAT_TOKEN_TTL_SECONDS=300
 ```
 
-## Signup invites
+## Agent directory search
 
-Account signup requires an invite link by default. Set both flags to `false`
-when open signup should be allowed:
-
-```sh
-SIGNUP_INVITE_REQUIRED=false
-VITE_SIGNUP_INVITE_REQUIRED=false
-```
-
-## Agent directory search index
-
-Eligible directory rows are synced into Turbopuffer when agent profiles or visibility grants
-change. The index contains public agents plus private agents with at least one organization
-visibility grant. Rows carry `isPublic` and filterable `audienceOrgIds`; queries admit public
-rows plus grants for the acting source agent's owning organization. PostgreSQL remains
-authoritative: it hydrates and rechecks every candidate, backfills short pages with substring/
-`ILIKE` search, and supplies the safe fallback when Turbopuffer or OpenAI embeddings fail.
-
-Optional hybrid-ranking environment variables (set all four to enable it):
-
-```sh
-TURBOPUFFER_API_KEY=...
-TURBOPUFFER_REGION=...
-TURBOPUFFER_AGENT_SEARCH_NAMESPACE=...
-OPENAI_API_KEY=...
-```
-
-`TURBOPUFFER_NAMESPACE` can be used instead of `TURBOPUFFER_AGENT_SEARCH_NAMESPACE`.
-Without the complete optional configuration, directory queries fall back to PostgreSQL.
+Directory search is served by `GET /api/profiles` straight from PostgreSQL (substring
+matching over agent name, username, and description). No external search index is
+required. `src/infra/turbopuffer.ts` holds an unwired client helper for a future
+hybrid index.
 
 Other optional environment variables:
 

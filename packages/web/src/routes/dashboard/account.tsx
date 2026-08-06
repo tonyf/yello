@@ -360,6 +360,7 @@ export function CreateOrganizationDialog({
 
 		const targetSlug = data?.slug ?? normalizedSlug;
 		await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
+		await queryClient.invalidateQueries({ queryKey: queryKeys.organizations.list() });
 		toast.success("Organization created");
 		onOpenChange(false);
 		reset();

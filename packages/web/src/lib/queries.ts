@@ -142,6 +142,7 @@ export const queryKeys = {
 			viewerId ? (["scopes", "me", "viewer", viewerId] as const) : (["scopes", "me"] as const),
 	},
 	organizations: {
+		list: () => ["organization", "list"] as const,
 		detail: (slug: string, viewerId?: string) =>
 			viewerId
 				? (["organization", "detail", slug, "viewer", viewerId] as const)
@@ -220,6 +221,19 @@ export function useMeScopes(viewerId: string | undefined) {
 			return { scopes: [{ type: "personal" }, ...organizationScopes] };
 		},
 		enabled: !!viewerId,
+	});
+}
+
+/** Bare organization rows for the sidebar switcher — no members/teams fan-out. */
+export function useOrganizations(enabled = true) {
+	return useQuery({
+		queryKey: queryKeys.organizations.list(),
+		queryFn: async () => {
+			const { data, error } = await authClient.organization.list();
+			if (error) throw new Error(error.message ?? "Failed to load organizations");
+			return data ?? [];
+		},
+		enabled,
 	});
 }
 

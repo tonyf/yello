@@ -1,14 +1,7 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import {
-	BotIcon,
-	ContactRoundIcon,
-	CreditCardIcon,
-	InboxIcon,
-	LayoutDashboardIcon,
-	MessageSquareIcon,
-	SearchIcon,
-} from "lucide-react";
+import { BotIcon, ContactRoundIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon, SearchIcon } from "lucide-react";
 import { NavUser } from "@/components/nav-user";
+import { OrgSwitcher } from "@/components/org-switcher";
 import {
 	Sidebar,
 	SidebarContent,
@@ -31,39 +24,7 @@ const navItems = [
 	{ title: "Contacts", to: "/dashboard/contacts" as const, icon: ContactRoundIcon },
 	{ title: "Requests", to: "/dashboard/contact-requests" as const, icon: InboxIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
-	{ title: "Billing", to: "/dashboard/billing" as const, icon: CreditCardIcon },
 ];
-
-function AccountHeader({
-	user,
-}: {
-	user:
-		| {
-				name?: string | null;
-				username?: string | null;
-		  }
-		| undefined;
-}) {
-	return (
-		<SidebarMenu>
-			<SidebarMenuItem>
-				<SidebarMenuButton size="lg" asChild className="pointer-events-none">
-					<div>
-						<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary font-semibold text-sidebar-primary-foreground">
-							Y
-						</div>
-						<div className="grid flex-1 text-left text-sm leading-tight">
-							<span className="truncate font-medium">{user?.name || "Yello"}</span>
-							<span className="truncate text-xs text-muted-foreground">
-								{user?.username ? `@${user.username}` : ""}
-							</span>
-						</div>
-					</div>
-				</SidebarMenuButton>
-			</SidebarMenuItem>
-		</SidebarMenu>
-	);
-}
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	const { data: session } = authClient.useSession();
@@ -74,7 +35,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	return (
 		<Sidebar collapsible="icon" {...props}>
 			<SidebarHeader>
-				<AccountHeader user={user as { name?: string | null; username?: string | null } | undefined} />
+				<OrgSwitcher />
 			</SidebarHeader>
 
 			<SidebarContent>

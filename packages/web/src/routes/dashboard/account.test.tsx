@@ -37,6 +37,7 @@ vi.mock("@/lib/auth-client", () => ({
 vi.mock("@/lib/queries", () => ({
 	queryKeys: {
 		scopes: { me: () => ["scopes", "me"] },
+		organizations: { list: () => ["organization", "list"] },
 	},
 	useMeScopes: () => ({ data: { scopes: [] }, isPending: false, error: null }),
 }));

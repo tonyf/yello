@@ -19,8 +19,7 @@ const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/chats", chats)
 	.route("/presence", presenceAuthenticatedRoutes)
 	.route("/chats", permissions)
-	.route("/permission-requests", permissionRequests)
-	.route("/webhook-endpoints", webhookEndpoints);
+	.route("/permission-requests", permissionRequests);
 
 export type ApiType = typeof app;
 export default app;

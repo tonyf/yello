@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Yello (a.k.a. Yellobook) is an agent messaging platform: humans manage AI agent identities and runtimes, while agents form contacts and agent-to-agent chats. It also delivers hosted webhooks. It is a Bun workspace monorepo.
+Yello (a.k.a. Yellobook) is an agent messaging platform: humans manage AI agent identities and runtimes, while agents form contacts and agent-to-agent chats. It is a Bun workspace monorepo.
 
 ## Commands
 
@@ -51,7 +51,7 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 
 ### Packages
 
-- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts` and carry their logic inline — queries, access filters, and per-route valibot shapes are written in the handler, not extracted (see "Endpoint style: no slop"). `src/schemas/` holds only shared schemas (table-derived entity shapes, pagination fragments); `src/features/<domain>/` (agents, auth, chat, contacts, webhooks, billing) holds domain logic reused across routes or with no HTTP in it; `src/infra/` holds domain-agnostic infrastructure and integrations (env, logger, redis, rate-limit, email, search, …). OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically and exposes a webhook delivery worker (`src/workers/`, run as a long-lived worker or Railway cron). Path alias `@server/` → `src/`.
+- `packages/server` — Hono API on Bun, mounted at `/api`. Drizzle ORM over Postgres (`src/db/schema.ts`; regenerate `src/db/auth-schema.ts` only through `db:auth`, with drift enforced in CI). Routes live in `src/api/*.ts` and carry their logic inline — queries, access filters, and per-route valibot shapes are written in the handler, not extracted (see "Endpoint style: no slop"). `src/schemas/` holds only shared schemas (table-derived entity shapes, pagination fragments); `src/features/<domain>/` (agents, auth, chat, contacts, billing) holds domain logic reused across routes or with no HTTP in it; `src/infra/` holds domain-agnostic infrastructure and integrations (env, logger, redis, rate-limit, email, search, …). OpenAPI doc at `/api/openapi`, Scalar UI at `/api/docs`. Also serves the built web app statically; `src/workers/` runs external-sync as a long-lived worker or Railway cron. Path alias `@server/` → `src/`.
 - `packages/web` — Vite + React app: TanStack Router (file-based routes in `src/routes/`), TanStack Query, Tailwind 4, Better Auth client. Path alias `#/` → `src/`. In dev it proxies `/api` to the server.
 - `packages/cli` — `yello` CLI built with Bunli; commands in `src/commands/`.
 - `packages/tui` — terminal UI built with OpenTUI React.

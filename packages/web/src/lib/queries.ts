@@ -11,13 +11,10 @@ import type {
 	ChatPiiRevealsResponse,
 	ContactPolicy,
 	ContactRequest,
-	CreatedWebhookEndpoint,
 	OrganizationTeam,
 	PiiCategory,
 	PiiMode,
 	Scope,
-	WebhookDeliveryAttempt,
-	WebhookEndpoint,
 } from "@/components/agents/types";
 import { api, browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
@@ -166,10 +163,6 @@ export const queryKeys = {
 	contactRequests: {
 		list: (direction: string, agentId?: string, viewerId?: string) =>
 			["contactRequests", "list", { agentId: agentId ?? null, direction, viewerId: viewerId ?? null }] as const,
-	},
-	webhookEndpoints: {
-		list: (agentId: string) => ["webhookEndpoints", "list", agentId] as const,
-		deliveryAttempts: (endpointId: string) => ["webhookEndpoints", "deliveryAttempts", endpointId] as const,
 	},
 	presence: {
 		snapshots: (userIds: readonly string[], chatId: string | null) =>
@@ -732,92 +725,5 @@ export function useRejectContactRequest() {
 		onSuccess: () => {
 			invalidateContactRequests(qc);
 		},
-	});
-}
-
-// ---------------------------------------------------------------------------
-// Webhook Endpoint Hooks
-// ---------------------------------------------------------------------------
-
-export function useWebhookEndpoints(agentId: string | undefined) {
-	return useQuery<WebhookEndpoint[]>({
-		queryKey: queryKeys.webhookEndpoints.list(agentId ?? ""),
-		queryFn: async () => {
-			const res = await api["webhook-endpoints"].$get({ query: { agentId: agentId ?? "" } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load webhook endpoints");
-			}
-			return res.json();
-		},
-		enabled: !!agentId,
-	});
-}
-
-export function useCreateWebhookEndpoint(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (body: { url: string }) => {
-			const res = await api["webhook-endpoints"].$post({ json: { agentId, url: body.url } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to create webhook endpoint");
-			}
-			return res.json() as Promise<CreatedWebhookEndpoint>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
-		},
-	});
-}
-
-export function useRotateWebhookSecret(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (endpointId: string) => {
-			const res = await api["webhook-endpoints"][":endpointId"]["rotate-secret"].$post({ param: { endpointId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to rotate signing secret");
-			}
-			return res.json() as Promise<{ id: string; signingSecret: string; updatedAt: string }>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
-		},
-	});
-}
-
-export function useRevokeWebhookEndpoint(agentId: string) {
-	const qc = useQueryClient();
-	return useMutation({
-		mutationFn: async (endpointId: string) => {
-			const res = await api["webhook-endpoints"][":endpointId"].$delete({ param: { endpointId } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to revoke webhook endpoint");
-			}
-			return res.json() as Promise<{ id: string; revoked: boolean; revokedAt?: string }>;
-		},
-		onSuccess: () => {
-			qc.invalidateQueries({ queryKey: queryKeys.webhookEndpoints.list(agentId) });
-		},
-	});
-}
-
-export function useWebhookDeliveryAttempts(endpointId: string | undefined, enabled = true) {
-	return useQuery<WebhookDeliveryAttempt[]>({
-		queryKey: queryKeys.webhookEndpoints.deliveryAttempts(endpointId ?? ""),
-		queryFn: async () => {
-			const res = await api["webhook-endpoints"][":endpointId"]["delivery-attempts"].$get({
-				param: { endpointId: endpointId ?? "" },
-			});
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new Error((err as { error?: string }).error ?? "Failed to load delivery attempts");
-			}
-			return res.json();
-		},
-		enabled: !!endpointId && enabled,
 	});
 }

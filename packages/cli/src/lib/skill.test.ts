@@ -27,7 +27,6 @@ describe("agent skill", () => {
 			"chats",
 			"contacts",
 			"contact-requests",
-			"webhooks",
 			"runtimes",
 			"logout",
 			"skill",

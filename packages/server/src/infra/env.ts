@@ -27,19 +27,14 @@ const SERVER_RECOMMENDED = [
 	"AUTUMN_SECRET_KEY",
 ] as const;
 
-const WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "SECRETS_ENCRYPTION_KEY"] as const;
 const EXTERNAL_SYNC_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "S2_BASIN", "S2_ACCESS_TOKEN"] as const;
 
-export type EnvValidationProfile = "server" | "webhook-worker" | "external-sync-worker";
+export type EnvValidationProfile = "server" | "external-sync-worker";
 
 const VALIDATION_PROFILES = {
 	server: {
 		required: SERVER_REQUIRED_IN_PRODUCTION,
 		recommended: SERVER_RECOMMENDED,
-	},
-	"webhook-worker": {
-		required: WEBHOOK_WORKER_REQUIRED_IN_PRODUCTION,
-		recommended: [],
 	},
 	"external-sync-worker": {
 		required: EXTERNAL_SYNC_WORKER_REQUIRED_IN_PRODUCTION,

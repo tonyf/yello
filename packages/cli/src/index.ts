@@ -11,7 +11,6 @@ import logoutCommand from "./commands/logout.js";
 import orgsCommand from "./commands/orgs/index.js";
 import privacyFilterCommand from "./commands/privacy-filter/index.js";
 import skillCommand from "./commands/skill.js";
-import webhooksCommand from "./commands/webhooks/index.js";
 import whoamiCommand from "./commands/whoami.js";
 
 process.argv = normalizeGatewayRunnerArgv(process.argv);
@@ -30,7 +29,6 @@ cli.command(agentsCommand);
 cli.command(chatsCommand);
 cli.command(contactsCommand);
 cli.command(contactRequestsCommand);
-cli.command(webhooksCommand);
 cli.command(privacyFilterCommand);
 cli.command(skillCommand);
 cli.command(gatewayCommand);

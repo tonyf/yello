@@ -50,14 +50,7 @@ function expectedSecurity(path: string, method: string) {
 
 function needsJsonBody(method: string, path: string) {
 	if (!["POST", "PUT", "PATCH"].includes(method)) return false;
-	if (
-		method === "POST" &&
-		[
-			"/signup-invites/:id/revoke",
-			"/webhook-endpoints/:endpointId/rotate-secret",
-			"/webhook-endpoints/:endpointId/delivery-attempts/:attemptId/retry",
-		].includes(path)
-	) {
+	if (method === "POST" && ["/signup-invites/:id/revoke"].includes(path)) {
 		return false;
 	}
 	return true;

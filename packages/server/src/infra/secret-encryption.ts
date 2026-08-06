@@ -1,5 +1,5 @@
 /**
- * At-rest encryption for stored secrets (webhook signing secrets).
+ * At-rest encryption for stored secrets.
  *
  * AES-256-GCM under SECRETS_ENCRYPTION_KEY (base64url-encoded 32 bytes).
  * Stored format: `enc:v1:<iv base64url>:<ciphertext+tag base64url>`.

@@ -9,7 +9,6 @@
  *
  * Three features are defined in `src/autumn.config.ts`:
  *   - `agents`       — metered balance, +1 on agent create / -1 on delete.
- *   - `webhooks`     — boolean entitlement (off on Free).
  *   - `organization` — boolean entitlement for real org functionality.
  *
  * Gates **fail open**: if billing is unconfigured (no AUTUMN_SECRET_KEY, e.g. in
@@ -23,7 +22,6 @@ import { Autumn } from "autumn-js";
 export const BILLING_FEATURES = {
 	agents: "agents",
 	organization: "organization",
-	webhooks: "webhooks",
 } as const;
 
 let cachedClient: Autumn | null = null;
@@ -113,33 +111,6 @@ export async function trackAgentBillingDifference(
 		{ customerId, featureId: BILLING_FEATURES.agents, value: difference },
 		{ headers: options.headers },
 	);
-}
-
-/**
- * Whether the account's plan includes webhook endpoints.
- * Fails open (returns true) when billing is disabled or Autumn errors.
- */
-export async function hasWebhooks(organizationId: string): Promise<boolean> {
-	const autumn = getAutumn();
-	if (!autumn) {
-		return true;
-	}
-	try {
-		// Ensure the customer exists first (see canAddAgent) so a missing customer
-		// doesn't fail open and hand out webhooks the Free plan shouldn't have.
-		await autumn.customers.getOrCreate({ customerId: organizationId });
-		const result = await autumn.check({
-			customerId: organizationId,
-			featureId: BILLING_FEATURES.webhooks,
-		});
-		return result.allowed ?? true;
-	} catch (error) {
-		logger.warn("billing: webhook check failed, allowing (fail-open)", {
-			organizationId,
-			error: errorMessage(error),
-		});
-		return true;
-	}
 }
 
 /**

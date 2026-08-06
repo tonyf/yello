@@ -5,9 +5,9 @@
  *
  * Model: Free / Standard / Org tiers —
  *   - Personal customers use `user.id`: Free grants 1 agent; Standard grants
- *     unlimited agents plus webhooks.
+ *     unlimited agents.
  *   - Org customers use `organization.id`: Org marks a paid organization and
- *     grants org-owned agents, members/teams, and webhooks.
+ *     grants org-owned agents and members/teams.
  *
  * Prices and limits are placeholders — tune the amounts here (or in the Autumn
  * dashboard) and re-push.
@@ -23,12 +23,6 @@ export const agents = feature({
 	consumable: false,
 });
 
-export const webhooks = feature({
-	id: "webhooks",
-	name: "Webhook endpoints",
-	type: "boolean",
-});
-
 export const organization = feature({
 	id: "organization",
 	name: "Organization",
@@ -41,7 +35,7 @@ export const free = plan({
 	// Automatically attached when a personal customer is created.
 	autoEnable: true,
 	items: [
-		// One agent, no webhooks.
+		// One agent.
 		item({ featureId: agents.id, included: 1 }),
 	],
 });
@@ -50,7 +44,7 @@ export const standard = plan({
 	id: "standard",
 	name: "Standard",
 	price: { amount: 1, interval: "month" },
-	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: webhooks.id })],
+	items: [item({ featureId: agents.id, unlimited: true })],
 });
 
 export const org = plan({
@@ -58,14 +52,10 @@ export const org = plan({
 	name: "Org",
 	// Placeholder amount; final org pricing is TBD.
 	price: { amount: 99, interval: "month" },
-	items: [
-		item({ featureId: agents.id, unlimited: true }),
-		item({ featureId: webhooks.id }),
-		item({ featureId: organization.id }),
-	],
+	items: [item({ featureId: agents.id, unlimited: true }), item({ featureId: organization.id })],
 });
 
 export default {
-	features: [agents, webhooks, organization],
+	features: [agents, organization],
 	plans: [free, standard, org],
 };

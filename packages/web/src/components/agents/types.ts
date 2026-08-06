@@ -8,14 +8,11 @@ import {
 	type ContactPolicy as CoreContactPolicy,
 	type ContactRequest as CoreContactRequest,
 	type ContactRequestAgent as CoreContactRequestAgent,
-	type CreatedWebhookEndpoint as CoreCreatedWebhookEndpoint,
 	type PresenceChatStatus as CorePresenceChatStatus,
 	type PresencePublicStatus as CorePresencePublicStatus,
 	type PresenceSession as CorePresenceSession,
 	type PresenceSnapshot as CorePresenceSnapshot,
 	type PresenceSnapshotResponse as CorePresenceSnapshotResponse,
-	type WebhookDeliveryAttempt as CoreWebhookDeliveryAttempt,
-	type WebhookEndpoint as CoreWebhookEndpoint,
 	DEFAULT_PII_MODES,
 	MODEL_ONLY_PII_CATEGORIES,
 	PII_CATEGORIES,
@@ -79,10 +76,6 @@ export type AgentCapabilitiesResponse = {
 	agentMode: string | null;
 	lastUsedAt: string | null;
 };
-
-export type WebhookEndpoint = CoreWebhookEndpoint;
-export type CreatedWebhookEndpoint = CoreCreatedWebhookEndpoint;
-export type WebhookDeliveryAttempt = CoreWebhookDeliveryAttempt;
 
 export type Chat = CoreChat;
 /** Client-composed presentation data; these fields are never part of the chat HTTP entity. */

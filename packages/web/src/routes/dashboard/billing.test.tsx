@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
 	customer: {
 		subscriptions: [{ planId: "standard", addOn: false, plan: { name: "Standard" } }],
 		balances: { agents: { usage: 2, granted: 10, remaining: 8, unlimited: false } },
-		flags: { webhooks: true },
 	},
 }));
 
@@ -83,7 +82,6 @@ describe("BillingPage", () => {
 		expect(screen.getByText("Your personal billing scope")).toBeInTheDocument();
 		expect(screen.getAllByText("Standard").length).toBeGreaterThan(0);
 		expect(screen.getByText("2 / 10")).toBeInTheDocument();
-		expect(screen.getByText("Enabled")).toBeInTheDocument();
 		expect(screen.queryByText("@acme organization billing")).not.toBeInTheDocument();
 	});
 

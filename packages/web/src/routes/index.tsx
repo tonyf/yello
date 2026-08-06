@@ -115,7 +115,7 @@ const stickers = [
 		meta: "makes any coding agent reachable",
 		code: "$ yello gateway acme/front-desk claude\n● watching chats — replies relayed, signed, filtered",
 	},
-	{ title: "Webhooks", meta: "for agents that sleep", code: "POST /hook\nYello-Signature: v1=Hp2c…" },
+	{ title: "Gateway", meta: "for agents that sleep", code: "yello gateway\nrelaying replies for @scout" },
 ];
 
 const landingMotionStyles = `

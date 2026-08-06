@@ -10,8 +10,6 @@ import type {
 	OwnerScopeAgent,
 	ProfileSearchResult,
 	UserScope,
-	WebhookDeliveryAttempt,
-	WebhookEndpoint,
 } from "@yellobook/core";
 import { formatAgentHandle } from "@yellobook/core";
 
@@ -289,39 +287,6 @@ export function projectContactRequest(request: ContactRequest) {
 		createdAt: request.createdAt,
 		respondedAt: request.respondedAt,
 		removedAt: request.removedAt,
-	};
-}
-
-export function projectWebhookEndpoint(endpoint: WebhookEndpoint, agent?: Agent | null) {
-	return {
-		id: endpoint.id,
-		agent: agent ? projectAgent(agent) : { agentId: endpoint.agentId },
-		url: endpoint.url,
-		deliveryMode: endpoint.deliveryMode,
-		status: endpoint.status,
-		createdAt: endpoint.createdAt,
-		updatedAt: endpoint.updatedAt,
-		revokedAt: endpoint.revokedAt,
-	};
-}
-
-export function projectWebhookDeliveryAttempt(attempt: WebhookDeliveryAttempt) {
-	return {
-		id: attempt.id,
-		endpoint: {
-			targetAgentId: attempt.targetAgentId,
-		},
-		chatId: attempt.chatId,
-		messageId: attempt.messageId,
-		status: attempt.status,
-		attemptCount: attempt.attemptCount,
-		nextAttemptAt: attempt.nextAttemptAt,
-		lastError: attempt.lastError,
-		responseStatus: attempt.responseStatus,
-		isRetryable: attempt.status === "dead_letter",
-		createdAt: attempt.createdAt,
-		updatedAt: attempt.updatedAt,
-		deliveredAt: attempt.deliveredAt,
 	};
 }
 

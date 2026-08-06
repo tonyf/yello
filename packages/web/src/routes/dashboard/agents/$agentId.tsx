@@ -16,7 +16,6 @@ import { AgentEditForm, AgentIdentityForm } from "@/components/agents/agent-edit
 import { AgentHandle } from "@/components/agents/agent-handle";
 import type { AgentCapabilitiesResponse, AgentCapabilityItem, AgentDetail } from "@/components/agents/types";
 import { DATE_FORMAT, PII_CATEGORIES } from "@/components/agents/types";
-import { WebhookEndpointsCard } from "@/components/agents/webhook-endpoints-card";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -223,7 +222,6 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 						<AgentEditForm agent={agent} />
 						<CapabilitiesSection caps={caps} />
 						<div className="mx-auto max-w-2xl space-y-6">
-							<WebhookEndpointsCard agentId={agent.agentId} />
 							<ContactsCard contacts={agent.contacts} />
 							<DangerZone agent={agent} />
 						</div>

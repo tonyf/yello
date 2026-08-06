@@ -11,7 +11,6 @@ import orgsCommand from "./orgs/index";
 import { organizationInvitationRoleSchema } from "./orgs/invite";
 import privacyFilterCommand from "./privacy-filter/index";
 import skillCommand from "./skill";
-import webhooksCommand from "./webhooks/index";
 import whoamiCommand from "./whoami";
 
 function subcommandNames(group: Command) {
@@ -74,11 +73,6 @@ describe("command registry", () => {
 		]);
 	});
 
-	test("webhooks group registers its subcommands", () => {
-		expect(webhooksCommand.name).toBe("webhooks");
-		expect(subcommandNames(webhooksCommand)).toEqual(["create", "deliveries", "list", "revoke", "rotate-secret"]);
-	});
-
 	test("privacy-filter group registers its subcommands", () => {
 		expect(privacyFilterCommand.name).toBe("privacy-filter");
 		expect(subcommandNames(privacyFilterCommand)).toEqual(["install", "redact", "start", "status", "stop"]);
@@ -99,7 +93,6 @@ describe("command registry", () => {
 			contactsCommand,
 			contactRequestsCommand,
 			privacyFilterCommand,
-			webhooksCommand,
 		]) {
 			for (const command of group.commands ?? []) {
 				expect(typeof command.handler).toBe("function");
@@ -138,11 +131,6 @@ describe("command registry", () => {
 			subcommand(privacyFilterCommand, "start"),
 			subcommand(privacyFilterCommand, "status"),
 			subcommand(privacyFilterCommand, "stop"),
-			subcommand(webhooksCommand, "create"),
-			subcommand(webhooksCommand, "deliveries"),
-			subcommand(webhooksCommand, "list"),
-			subcommand(webhooksCommand, "revoke"),
-			subcommand(webhooksCommand, "rotate-secret"),
 			gatewayCommand,
 		];
 		for (const command of jsonCommands) {

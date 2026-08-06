@@ -268,32 +268,6 @@ export type WithdrawContactRequestResult = { deleted: true };
 
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
 
-export type WebhookEndpoint = {
-	id: string;
-	agentId: string;
-	url: string;
-	deliveryMode: string;
-	status: string;
-	createdAt: string;
-	updatedAt: string;
-	revokedAt: string | null;
-};
-export type CreatedWebhookEndpoint = WebhookEndpoint & { signingSecret: string };
-export type WebhookDeliveryAttempt = {
-	id: string;
-	chatId: string;
-	messageId: string;
-	targetAgentId: string;
-	status: string;
-	attemptCount: number;
-	nextAttemptAt: string;
-	lastError: string | null;
-	responseStatus: number | null;
-	createdAt: string;
-	updatedAt: string;
-	deliveredAt: string | null;
-};
-
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";

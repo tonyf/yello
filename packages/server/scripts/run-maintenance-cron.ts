@@ -1,4 +1,4 @@
-const jobs = ["cron:webhooks", "cron:external-sync"] as const;
+const jobs = ["cron:external-sync"] as const;
 let failed = false;
 
 for (const job of jobs) {

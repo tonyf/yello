@@ -292,42 +292,6 @@ export type ChatCursorResult = {
 	tail: ChatStreamPosition;
 };
 
-export type WebhookEndpoint = {
-	id: string;
-	agentId: string;
-	url: string;
-	deliveryMode: "webhook";
-	status: "active" | "revoked" | string;
-	createdAt: string;
-	updatedAt: string;
-	revokedAt: string | null;
-};
-
-export type CreatedWebhookEndpoint = WebhookEndpoint & {
-	signingSecret: string;
-};
-
-export type RotatedWebhookEndpointSecret = {
-	id: string;
-	signingSecret: string;
-	updatedAt: string;
-};
-
-export type WebhookDeliveryAttempt = {
-	id: string;
-	chatId: string;
-	messageId: string;
-	targetAgentId: string;
-	status: "pending" | "failed" | "delivered" | "dead_letter" | string;
-	attemptCount: number;
-	nextAttemptAt: string;
-	lastError: string | null;
-	responseStatus: number | null;
-	createdAt: string;
-	updatedAt: string;
-	deliveredAt: string | null;
-};
-
 export type ChatPresenceState = "active" | "background" | "idle";
 export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";
@@ -1304,7 +1268,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					pagination: { page: number; pageSize: number; hasMore: boolean };
 				}>(
 					await rpc.chats.$get(
-						{ query: { pageSize: 100, page } },
+						{ query: { pageSize: "100", page: String(page) } },
 						{ headers: await buildHeaders({ capability: "chats:list" }) },
 					),
 				);
@@ -1426,57 +1390,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				await reader.cancel().catch(() => {});
 				reader.releaseLock();
 			}
-		},
-
-		async listWebhookEndpoints(filter: { agentId: string }): Promise<WebhookEndpoint[]> {
-			const result = await unwrap<WebhookEndpoint[]>(
-				await rpc["webhook-endpoints"].$get(
-					{ query: { agentId: filter.agentId } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
-				),
-			);
-			return Array.isArray(result) ? result : [];
-		},
-
-		async createWebhookEndpoint(body: {
-			agentId: string;
-			url: string;
-			deliveryMode?: "webhook";
-		}): Promise<CreatedWebhookEndpoint> {
-			return unwrap<CreatedWebhookEndpoint>(
-				await rpc["webhook-endpoints"].$post(
-					{ json: body },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
-		},
-
-		async rotateWebhookEndpointSecret(endpointId: string): Promise<RotatedWebhookEndpointSecret> {
-			return unwrap<RotatedWebhookEndpointSecret>(
-				await rpc["webhook-endpoints"][":endpointId"]["rotate-secret"].$post(
-					{ param: { endpointId } },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
-		},
-
-		async revokeWebhookEndpoint(endpointId: string): Promise<{ id: string; revoked: true; revokedAt?: string }> {
-			return unwrap<{ id: string; revoked: true; revokedAt?: string }>(
-				await rpc["webhook-endpoints"][":endpointId"].$delete(
-					{ param: { endpointId } },
-					{ headers: await buildHeaders({ capability: "profile:update" }) },
-				),
-			);
-		},
-
-		async listWebhookDeliveryAttempts(endpointId: string): Promise<WebhookDeliveryAttempt[]> {
-			const result = await unwrap<WebhookDeliveryAttempt[]>(
-				await rpc["webhook-endpoints"][":endpointId"]["delivery-attempts"].$get(
-					{ param: { endpointId } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
-				),
-			);
-			return Array.isArray(result) ? result : [];
 		},
 
 		async createPresenceSession(body: {

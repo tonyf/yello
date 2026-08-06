@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { authClient } from "@/lib/auth-client";
 
 export const ORG_PLAN_ID = "org";
-export const BILLING_FEATURES = { agents: "agents", webhooks: "webhooks" } as const;
+export const BILLING_FEATURES = { agents: "agents" } as const;
 
 const PERSONAL_PLANS = [
 	{
@@ -18,7 +18,7 @@ const PERSONAL_PLANS = [
 		price: "$0",
 		period: "/mo",
 		description: "Get started with a single agent.",
-		features: ["1 agent", "Public directory listing", "Webhooks not included"],
+		features: ["1 agent", "Public directory listing"],
 	},
 	{
 		id: "standard",
@@ -26,7 +26,7 @@ const PERSONAL_PLANS = [
 		price: "$1",
 		period: "/mo",
 		description: "Run a fleet of personal agents.",
-		features: ["Unlimited agents", "Webhook endpoints", "Public directory listing"],
+		features: ["Unlimited agents", "Public directory listing"],
 		highlighted: true,
 	},
 ] as const;
@@ -38,7 +38,7 @@ const ORG_PLANS = [
 		price: "$99",
 		period: "/mo",
 		description: "Activate organization-owned agents, members, and teams.",
-		features: ["Unlimited org agents", "Members and invitations", "Teams", "Webhook endpoints"],
+		features: ["Unlimited org agents", "Members and invitations", "Teams"],
 		highlighted: true,
 	},
 ] as const;
@@ -103,7 +103,6 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 		: null;
 	const currentPlanId = customer ? (subscription?.planId ?? "free") : null;
 	const agentBalance = customer?.balances?.[BILLING_FEATURES.agents] ?? null;
-	const webhooksEnabled = !!customer?.flags?.[BILLING_FEATURES.webhooks];
 	const plans = scope.type === "organization" ? ORG_PLANS : PERSONAL_PLANS;
 
 	async function handleSelectPlan(planId: string) {
@@ -169,12 +168,6 @@ export function BillingCard({ scope, canManage }: { scope: Scope; canManage: boo
 											: `${agentBalance.usage} / ${agentBalance.granted}`
 										: "-"}
 								</p>
-							</div>
-							<div>
-								<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Webhooks</p>
-								<Badge variant={webhooksEnabled ? "default" : "secondary"}>
-									{webhooksEnabled ? "Enabled" : "Off"}
-								</Badge>
 							</div>
 						</div>
 

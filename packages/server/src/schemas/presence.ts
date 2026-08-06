@@ -1,52 +1,47 @@
 import * as v from "valibot";
 
-export const PresenceSessionContext = v.object({
-	chatId: v.optional(
-		v.nullable(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
-	),
-});
-
-export const PresenceState = v.optional(v.picklist(["active", "idle", "background"]), "active");
-
-export const CreatePresenceSessionBody = v.object({
-	state: PresenceState,
-	context: v.optional(v.nullable(PresenceSessionContext)),
-});
-
-export const UpdatePresenceSessionBody = v.object({
-	state: PresenceState,
-	context: v.optional(v.nullable(PresenceSessionContext)),
+export const PresenceSessionBody = v.object({
+	state: v.optional(v.picklist(["active", "idle", "background"])),
 });
 
 export const PresenceSessionParams = v.object({
 	sessionId: v.pipe(v.string(), v.nonEmpty("sessionId is required"), v.maxLength(128)),
 });
 
-export const QueryPresenceBody = v.object({
+export const PresenceAgentIdsQuery = v.object({
 	agentIds: v.pipe(
-		v.array(
-			v.pipe(
-				v.string(),
-				v.nonEmpty("agentIds cannot contain empty ids"),
-				v.maxLength(128, "agentIds cannot contain ids longer than 128 characters"),
+		v.string(),
+		v.transform((value) =>
+			Array.from(
+				new Set(
+					value
+						.split(",")
+						.map((id) => id.trim())
+						.filter(Boolean),
+				),
 			),
 		),
-		v.minLength(1, "At least one agentId is required"),
-		v.maxLength(100, "Presence query supports at most 100 agents"),
+		v.check((ids) => ids.length > 0, "At least one agentId is required"),
+		v.check((ids) => ids.length <= 100, "Presence supports at most 100 agents"),
+		v.check((ids) => ids.every((id) => id.length <= 128), "agentIds cannot contain ids longer than 128 characters"),
 	),
-	chatId: v.optional(v.pipe(v.string(), v.nonEmpty("chatId cannot be empty"), v.maxLength(128, "chatId is too long"))),
 });
 
-export const PresenceSessionResponse = v.looseObject({
+export const PresenceLeaseResponse = v.object({
 	sessionId: v.string(),
-	agentId: v.string(),
-	state: v.string(),
-	kind: v.string(),
 	expiresAt: v.string(),
-	token: v.string(),
+	ttlSeconds: v.number(),
+	heartbeatIntervalSeconds: v.number(),
 });
 
-export const PresenceQueryResponse = v.looseObject({
+export const PresenceSnapshotsResponse = v.object({
 	available: v.boolean(),
-	snapshots: v.array(v.unknown()),
+	asOf: v.string(),
+	snapshots: v.array(
+		v.object({
+			agentId: v.string(),
+			status: v.picklist(["online", "offline", "unknown"]),
+			state: v.nullable(v.picklist(["active", "idle", "background"])),
+		}),
+	),
 });

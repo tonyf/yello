@@ -1,6 +1,5 @@
 import type { Chat, ChatStreamEvent } from "@yellobook/core";
 import { useEffect, useRef, useState } from "react";
-import { type ChatPresenceHeartbeat, startChatPresenceHeartbeat } from "../chat-presence";
 import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
@@ -12,7 +11,6 @@ export function MessagesPane({
 	chat,
 	focused,
 	myAgentId,
-	publishAgentPresence,
 	canSend,
 	readOnlyMessage,
 	onRead,
@@ -21,10 +19,8 @@ export function MessagesPane({
 	chat: Chat | null;
 	focused: boolean;
 	myAgentId: string;
-	publishAgentPresence: boolean;
 	canSend: boolean;
 	readOnlyMessage: string;
-	canPersistReadCursor: boolean;
 	onRead?: (chatId: string, seqNum: number) => void;
 	onError?: (message: string | null) => void;
 }) {
@@ -36,7 +32,6 @@ export function MessagesPane({
 	const [sendError, setSendError] = useState<string | null>(null);
 	const [composerText, setComposerText] = useState("");
 	const sendingRef = useRef(false);
-	const presenceRef = useRef<ChatPresenceHeartbeat | null>(null);
 
 	useEffect(() => {
 		setEvents([]);
@@ -73,18 +68,6 @@ export function MessagesPane({
 		return () => abortController.abort();
 	}, [api, chat, onError, onRead]);
 
-	useEffect(() => {
-		if (!chat || !publishAgentPresence) return;
-		const heartbeat = startChatPresenceHeartbeat(api, {
-			chatId: chat.id,
-			kind: "agent",
-			getState: () => (sendingRef.current ? "active" : "idle"),
-			onError: (message) => onError?.(`Presence unavailable: ${message}`),
-		});
-		presenceRef.current = heartbeat;
-		return () => heartbeat.stop();
-	}, [api, chat, onError, publishAgentPresence]);
-
 	if (!chat) {
 		return (
 			<box flexGrow={1} flexDirection="column" borderStyle="rounded" borderColor={focused ? C.brand : C.border}>
@@ -116,7 +99,6 @@ export function MessagesPane({
 			onError?.(message);
 		} finally {
 			sendingRef.current = false;
-			void presenceRef.current?.beat();
 		}
 	}
 

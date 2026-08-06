@@ -14,12 +14,6 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 				scheme: "bearer",
 				description: "Human session/device token or delegated Agent Auth runtime credential.",
 			},
-			presenceLeaseToken: {
-				type: "apiKey",
-				in: "header",
-				name: "x-presence-token",
-				description: "Short-lived scoped token issued when a presence session is created.",
-			},
 		},
 	},
 };

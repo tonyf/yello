@@ -4,7 +4,7 @@ import { generateUniqueUsername, isValidUsername, normalizeUsername } from "@ser
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
-import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
+import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { ContactPolicySchema } from "@server/schemas/contacts";

@@ -1,57 +1,44 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "@yellobook/core";
-import { startChatFollowPresence, startCliPresence, startGatewayPresence } from "./presence";
+import { startCliPresence, startGatewayPresence } from "./presence";
+
+function lease(sessionId: string) {
+	return {
+		sessionId,
+		expiresAt: "later",
+		ttlSeconds: 60,
+		heartbeatIntervalSeconds: 20,
+	};
+}
 
 describe("startCliPresence", () => {
-	test("publishes only for long-lived chat follow and starts gateway idle", async () => {
+	test("starts the gateway lease idle", async () => {
 		const creates: unknown[] = [];
 		const api = {
 			async createPresenceSession(body: unknown) {
 				creates.push(body);
-				return {
-					sessionId: `session-${creates.length}`,
-					token: `token-${creates.length}`,
-					expiresAt: "later",
-					ttlSeconds: 60,
-					heartbeatIntervalSeconds: 20,
-				};
+				return lease(`session-${creates.length}`);
 			},
-			async renewPresenceSession() {
-				return { token: null, expiresAt: "later" };
-			},
+			async renewPresenceSession() {},
 			async deletePresenceSession() {},
 		};
 
-		expect(startChatFollowPresence(api, "chat-1", false)).toBeNull();
-		const followPresence = startChatFollowPresence(api, "chat-1", true);
 		const gatewayPresence = startGatewayPresence(api);
-		await followPresence?.beat();
 		await gatewayPresence.beat();
-		await followPresence?.stop();
 		await gatewayPresence.stop();
 
-		expect(creates).toEqual([
-			{ state: "active", context: { chatId: "chat-1" } },
-			{ state: "idle", context: null },
-		]);
+		expect(creates).toEqual([{ state: "idle" }]);
 	});
 
-	test("creates, renews, rotates, tracks activity, and deletes a lease", async () => {
+	test("creates, renews, tracks activity, and deletes a lease", async () => {
 		const calls: Array<{ method: string; args: unknown[] }> = [];
 		const api = {
 			async createPresenceSession(...args: unknown[]) {
 				calls.push({ method: "create", args });
-				return {
-					sessionId: "session-1",
-					token: "token-1",
-					expiresAt: "later",
-					ttlSeconds: 60,
-					heartbeatIntervalSeconds: 20,
-				};
+				return lease("session-1");
 			},
 			async renewPresenceSession(...args: unknown[]) {
 				calls.push({ method: "renew", args });
-				return { token: "token-2", expiresAt: "later" };
 			},
 			async deletePresenceSession(...args: unknown[]) {
 				calls.push({ method: "delete", args });
@@ -60,38 +47,29 @@ describe("startCliPresence", () => {
 
 		const presence = startCliPresence(api, { heartbeatIntervalMs: 60_000, initialState: "idle" });
 		await presence.beat();
-		const endActivity = presence.beginActivity("chat-1");
+		const endActivity = presence.beginActivity();
 		await presence.beat();
 		endActivity();
 		await presence.beat();
 		await presence.stop();
 
 		expect(calls).toEqual([
-			{ method: "create", args: [{ state: "idle", context: null }] },
-			{
-				method: "renew",
-				args: ["session-1", "token-1", { state: "active", context: { chatId: "chat-1" } }],
-			},
-			{ method: "renew", args: ["session-1", "token-2", { state: "idle", context: null }] },
-			{ method: "delete", args: ["session-1", "token-2"] },
+			{ method: "create", args: [{ state: "idle" }] },
+			{ method: "renew", args: ["session-1", { state: "active" }] },
+			{ method: "renew", args: ["session-1", { state: "idle" }] },
+			{ method: "delete", args: ["session-1"] },
 		]);
 	});
 
-	test("recreates after an expired scoped token", async () => {
+	test("recreates after an expired credential rejects a renewal", async () => {
 		let creates = 0;
 		let renews = 0;
 		const api = {
 			async createPresenceSession() {
 				creates++;
-				return {
-					sessionId: `session-${creates}`,
-					token: `token-${creates}`,
-					expiresAt: "later",
-					ttlSeconds: 60,
-					heartbeatIntervalSeconds: 20,
-				};
+				return lease(`session-${creates}`);
 			},
-			async renewPresenceSession() {
+			async renewPresenceSession(): Promise<void> {
 				renews++;
 				throw new ApiError("expired", 401);
 			},
@@ -107,66 +85,24 @@ describe("startCliPresence", () => {
 		expect(renews).toBe(1);
 	});
 
-	test("recreates with normal auth when a chat context change is rejected", async () => {
-		const calls: Array<{ method: string; args: unknown[] }> = [];
-		let creates = 0;
-		const api = {
-			async createPresenceSession(...args: unknown[]) {
-				creates++;
-				calls.push({ method: "create", args });
-				return {
-					sessionId: `session-${creates}`,
-					token: `token-${creates}`,
-					expiresAt: "later",
-					ttlSeconds: 60,
-					heartbeatIntervalSeconds: 20,
-				};
-			},
-			async renewPresenceSession(...args: unknown[]) {
-				calls.push({ method: "renew", args });
-				throw new ApiError("context change requires a new lease", 403);
-			},
-			async deletePresenceSession(...args: unknown[]) {
-				calls.push({ method: "delete", args });
-			},
-		};
-
-		const presence = startCliPresence(api, { heartbeatIntervalMs: 60_000, initialState: "idle" });
-		await presence.beat();
-		presence.beginActivity("chat-1");
-		await presence.beat();
-		await presence.stop();
-
-		expect(calls).toContainEqual({ method: "delete", args: ["session-1", "token-1"] });
-		expect(calls.filter((call) => call.method === "create")).toHaveLength(2);
-		expect(calls.at(-1)).toEqual({ method: "delete", args: ["session-2", "token-2"] });
-	});
-
-	test("keeps the newest concurrent gateway activity visible and falls back safely", async () => {
-		const updates: Array<{ state?: string; context?: { chatId?: string | null } | null }> = [];
+	test("keeps active while any concurrent gateway activity is running", async () => {
+		const updates: Array<{ state?: string }> = [];
 		const api = {
 			async createPresenceSession(body: (typeof updates)[number]) {
 				updates.push(body);
-				return {
-					sessionId: "session-1",
-					token: "token-1",
-					expiresAt: "later",
-					ttlSeconds: 60,
-					heartbeatIntervalSeconds: 20,
-				};
+				return lease("session-1");
 			},
-			async renewPresenceSession(_sessionId: string, _token: string, body: (typeof updates)[number]) {
+			async renewPresenceSession(_sessionId: string, body: (typeof updates)[number]) {
 				updates.push(body);
-				return { token: null, expiresAt: "later" };
 			},
 			async deletePresenceSession() {},
 		};
 
 		const presence = startCliPresence(api, { heartbeatIntervalMs: 60_000, initialState: "idle" });
 		await presence.beat();
-		const endFirst = presence.beginActivity("chat-1");
+		const endFirst = presence.beginActivity();
 		await presence.beat();
-		const endSecond = presence.beginActivity("chat-2");
+		const endSecond = presence.beginActivity();
 		await presence.beat();
 		endSecond();
 		await presence.beat();
@@ -175,11 +111,11 @@ describe("startCliPresence", () => {
 		await presence.stop();
 
 		expect(updates).toEqual([
-			{ state: "idle", context: null },
-			{ state: "active", context: { chatId: "chat-1" } },
-			{ state: "active", context: { chatId: "chat-2" } },
-			{ state: "active", context: { chatId: "chat-1" } },
-			{ state: "idle", context: null },
+			{ state: "idle" },
+			{ state: "active" },
+			{ state: "active" },
+			{ state: "active" },
+			{ state: "idle" },
 		]);
 	});
 
@@ -190,9 +126,7 @@ describe("startCliPresence", () => {
 				creates++;
 				throw new ApiError("missing presence:write", 403);
 			},
-			async renewPresenceSession() {
-				return { token: null, expiresAt: "later" };
-			},
+			async renewPresenceSession() {},
 			async deletePresenceSession() {},
 		};
 
@@ -208,10 +142,10 @@ describe("startCliPresence", () => {
 
 	test("keeps callers usable when presence is unavailable", async () => {
 		const api = {
-			async createPresenceSession() {
+			async createPresenceSession(): Promise<never> {
 				throw new Error("unavailable");
 			},
-			async renewPresenceSession() {
+			async renewPresenceSession(): Promise<void> {
 				throw new Error("unavailable");
 			},
 			async deletePresenceSession() {},

@@ -523,10 +523,8 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				<MessagesPane
 					chat={selectedChat}
 					focused={!overlay && focusedPane === "messages"}
-					publishAgentPresence={false}
 					canSend={false}
 					readOnlyMessage={readOnlyMessage}
-					canPersistReadCursor={false}
 					myAgentId={myAgentId}
 					onRead={handleChatRead}
 					onError={setWorkflowError}

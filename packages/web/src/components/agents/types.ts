@@ -2,16 +2,9 @@ import {
 	type Agent as CoreAgent,
 	type AgentOwner as CoreAgentOwner,
 	type Chat as CoreChat,
-	type ChatPresenceKind as CoreChatPresenceKind,
-	type ChatPresenceParticipant as CoreChatPresenceParticipant,
-	type ChatPresenceState as CoreChatPresenceState,
 	type ContactPolicy as CoreContactPolicy,
 	type ContactRequest as CoreContactRequest,
 	type ContactRequestAgent as CoreContactRequestAgent,
-	type PresenceChatStatus as CorePresenceChatStatus,
-	type PresencePublicStatus as CorePresencePublicStatus,
-	type PresenceSession as CorePresenceSession,
-	type PresenceSnapshot as CorePresenceSnapshot,
 	type PresenceSnapshotResponse as CorePresenceSnapshotResponse,
 	DEFAULT_PII_MODES,
 	MODEL_ONLY_PII_CATEGORIES,
@@ -86,14 +79,7 @@ export type ChatDetail = CoreChat & {
 	agentBUsername?: string | null;
 	writeEligibility?: { allowed: boolean; scope?: string | null; reason?: string | null };
 };
-export type ChatPresenceState = CoreChatPresenceState;
-export type ChatPresenceKind = CoreChatPresenceKind;
-export type PresencePublicStatus = CorePresencePublicStatus;
-export type PresenceChatStatus = CorePresenceChatStatus;
-export type ChatPresenceParticipant = CoreChatPresenceParticipant;
-export type PresenceSnapshot = CorePresenceSnapshot;
 export type PresenceSnapshotResponse = CorePresenceSnapshotResponse;
-export type PresenceSession = CorePresenceSession;
 
 // Explicit PII sharing permissions (YELLO-58). A sender's outbound side of a chat has a per-category
 // mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.

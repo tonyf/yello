@@ -37,14 +37,11 @@ function isExcludedRoute(route: { method: string; path: string }) {
 	return false;
 }
 
-function expectedSecurity(path: string, method: string) {
+function expectedSecurity(path: string) {
 	if (path === "/signup-invites/verify") {
 		return undefined;
 	}
 	if (path === "/enroll") return [{ enrollmentApiKey: [] }];
-	if (path === "/presence/sessions/:sessionId" && ["PUT", "DELETE"].includes(method)) {
-		return [{ presenceLeaseToken: [] }];
-	}
 	return [{ bearerAuth: [] }];
 }
 
@@ -88,9 +85,7 @@ describe("OpenAPI contract", () => {
 				).toBe(true);
 			}
 
-			expect(operation?.security, `${route.method} ${route.path} security`).toEqual(
-				expectedSecurity(route.path, route.method),
-			);
+			expect(operation?.security, `${route.method} ${route.path} security`).toEqual(expectedSecurity(route.path));
 			if (needsJsonBody(route.method, route.path)) {
 				expect(operation?.requestBody, `${route.method} ${route.path} request body`).toBeDefined();
 				expect(operation?.requestBody?.content?.["application/json"]?.schema).toBeDefined();
@@ -101,10 +96,6 @@ describe("OpenAPI contract", () => {
 		expect(document.components.securitySchemes.enrollmentApiKey).toMatchObject({
 			type: "apiKey",
 			name: "x-api-key",
-		});
-		expect(document.components.securitySchemes.presenceLeaseToken).toMatchObject({
-			type: "apiKey",
-			name: "x-presence-token",
 		});
 
 		expect(document.paths["/users"]?.get).toBeUndefined();

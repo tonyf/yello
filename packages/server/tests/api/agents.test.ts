@@ -146,14 +146,14 @@ vi.mock("@server/infra/s2", () => ({
 	deleteStream: vi.fn(async () => undefined),
 }));
 
-vi.mock("@server/features/presence/presence", () => ({
+vi.mock("@server/features/presence/fanout", () => ({
 	invalidatePresenceAuthorization: vi.fn(async () => undefined),
 }));
 
 const agents = (await import("@server/api/agents")).default;
 const { DEFAULT_CONTACT_POLICY } = await import("@server/features/contacts/contact-policy");
 const { deleteStream } = await import("@server/infra/s2");
-const { invalidatePresenceAuthorization } = await import("@server/features/presence/presence");
+const { invalidatePresenceAuthorization } = await import("@server/features/presence/fanout");
 const app = new Hono().route("/api/agents", agents);
 
 const defaultPolicyJson = JSON.parse(JSON.stringify(DEFAULT_CONTACT_POLICY));

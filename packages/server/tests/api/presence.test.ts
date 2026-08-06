@@ -1,119 +1,56 @@
-import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/presence/presence";
-import { resetRateLimitMemory } from "@server/infra/rate-limit";
+import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/presence/store";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-let currentUser: { id: string; role?: string } = { id: "human-1", role: "user" };
-let currentAgentSession: unknown = null;
-let capabilityAllowed = (_capability: string, _context?: unknown) => true;
-let dbResults: unknown[][] = [];
-let dbResultIndex = 0;
-const getChatDetail = vi.fn();
-const getOrgMembership = vi.fn();
-const listManagedAgentIds = vi.fn();
-class MockContactRelationshipRequiredError extends Error {}
-const mockAssertChatMutationAllowed = vi.fn(async () => "contacts" as const);
-
-function nextDbResult() {
-	const result = dbResults[dbResultIndex] ?? [];
-	dbResultIndex++;
-	return result;
-}
-
-function createChainableMock() {
-	let proxy: unknown;
-	const handler: ProxyHandler<() => unknown> = {
-		get(_target, prop) {
-			if (prop === "then") {
-				const result = nextDbResult();
-				return (resolve: (value: unknown) => void) => resolve(result);
-			}
-			return () => proxy;
-		},
-		apply() {
-			return proxy;
-		},
-	};
-	proxy = new Proxy(() => {}, handler);
-	return proxy as Record<string, (...args: unknown[]) => unknown>;
-}
-
-const mockDb = {
-	select: () => createChainableMock(),
+type Actor = {
+	user: { id: string } | null;
+	agent: { id: string; capabilityGrants: Array<{ capability: string }> } | null;
 };
 
-vi.mock("@server/db", () => ({ db: mockDb }));
-vi.mock("@server/db/schema", () => {
-	const makeTable = (name: string, cols: string[]) => {
-		const table: Record<string, unknown> = { _name: name };
-		for (const col of cols) table[col] = { _col: `${name}.${col}` };
-		return table;
-	};
-	return {
-		member: makeTable("member", ["userId", "organizationId", "role"]),
-		chat: makeTable("chat", ["agentAId", "agentBId"]),
-		agentContact: makeTable("agentContact", ["agentId", "contactAgentId"]),
-	};
-});
-vi.mock("drizzle-orm", () => ({
-	eq: (...args: unknown[]) => ({ _op: "eq", args }),
-	and: (...args: unknown[]) => ({ _op: "and", args }),
-	or: (...args: unknown[]) => ({ _op: "or", args }),
-	inArray: (...args: unknown[]) => ({ _op: "inArray", args }),
-}));
-vi.mock("@server/features/auth/auth", () => ({
-	agentSessionHasCapability: (_agentSession: unknown, capability: string, context?: unknown) =>
-		capabilityAllowed(capability, context),
-	requireAuth: vi.fn(async (c: { set: (key: string, value: unknown) => void }, next: () => Promise<void>) => {
-		c.set("user", currentUser);
-		c.set("session", { id: "session-1", userId: currentUser.id });
-		c.set("agentSession", currentAgentSession);
-		await next();
-	}),
-}));
-vi.mock("@server/features/agents/agent-ownership", () => ({
-	listManagedAgentIds: (...args: unknown[]) => listManagedAgentIds(...args),
-}));
-vi.mock("@server/features/chat/access", () => ({
-	assertChatMutationAllowed: (...args: unknown[]) => mockAssertChatMutationAllowed(...args),
-	withChatMutationRelationship: async (chat: unknown, callback: (scope: "internal" | "contacts") => unknown) =>
-		callback(await mockAssertChatMutationAllowed(chat)),
-	canAccessChat: async (caller: { id: string }, chat: { agentAId: string; agentBId: string }) =>
-		chat.agentAId === caller.id || chat.agentBId === caller.id,
-	capabilityError: (capability: string) => ({ error: `Agent runtime requires ${capability}` }),
-	ContactRelationshipRequiredError: MockContactRelationshipRequiredError,
-	getAgentChatCommunicationScope: vi.fn(async () => "contacts"),
-	getChatDetail: (...args: unknown[]) => getChatDetail(...args),
-	getOrgMembership: (...args: unknown[]) => getOrgMembership(...args),
-	isChatParticipant: (chat: { agentAId: string; agentBId: string }, userId: string) =>
-		chat.agentAId === userId || chat.agentBId === userId,
-	isOrgInspector: (role: string) => role === "owner" || role === "admin",
+let actor: Actor = { user: null, agent: null };
+
+// canReadPresence's two lookups: bilateral contact rows for agents, owned agent
+// ids for humans.
+const contactPairsQuery = vi.fn(async (): Promise<Array<{ agentId: string; peerAgentId: string }>> => []);
+const findManagedAgents = vi.fn(async (): Promise<Array<{ id: string }>> => []);
+
+vi.mock("@server/db", () => ({
+	db: {
+		select: () => ({
+			from: () => ({
+				where: () => contactPairsQuery(),
+			}),
+		}),
+		query: { agent: { findMany: findManagedAgents } },
+	},
 }));
 
-const { presenceAuthenticatedRoutes, presenceLeaseRoutes } = await import("@server/api/presence");
-const {
-	invalidatePresenceAuthorization,
-	setPresenceAdapterForTest,
-	signPresenceLeaseToken,
-	upsertPresenceSession,
-}: {
-	invalidatePresenceAuthorization: (userIds: string[]) => Promise<void>;
-	setPresenceAdapterForTest: (adapter: PresenceAdapter | null) => void;
-	signPresenceLeaseToken: (input: {
-		sessionId: string;
-		userId: string;
-		kind: "web" | "agent";
-		contextChatId?: string | null;
-		nowMs?: number;
-		ttlSeconds?: number;
-	}) => string;
-	upsertPresenceSession: (input: {
-		sessionId: string;
-		userId: string;
-		kind: "web" | "agent";
-		state: "active" | "background" | "idle";
-	}) => Promise<unknown>;
-} = await import("@server/features/presence/presence");
+vi.mock("@server/features/auth", async () => {
+	const { createMiddleware } = await import("hono/factory");
+	return {
+		requireAuth: createMiddleware(async (c, next) => {
+			if (!actor.user && !actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			c.set("user", actor.user);
+			c.set("agent", actor.agent);
+			await next();
+		}),
+		requireAgentCapability: (capability: string, allowHuman = true) =>
+			createMiddleware(async (c, next) => {
+				if (!actor.agent) {
+					if (allowHuman) return next();
+					return c.json({ error: `Requires capability ${capability}` }, 403);
+				}
+				if (!actor.agent.capabilityGrants.some((grant) => grant.capability === capability)) {
+					return c.json({ error: `Requires capability ${capability}` }, 403);
+				}
+				await next();
+			}),
+	};
+});
+
+const presence = (await import("@server/api/presence")).default;
+const { invalidatePresenceAuthorization } = await import("@server/features/presence/fanout");
+const { setPresenceAdapterForTest, upsertPresenceSession } = await import("@server/features/presence/presence");
 
 class RecordingPresenceAdapter implements PresenceAdapter {
 	records = new Map<string, PresenceSessionRecord>();
@@ -130,414 +67,276 @@ class RecordingPresenceAdapter implements PresenceAdapter {
 		this.records.delete(input.sessionId);
 	}
 
-	async readUsersSessions(input: { userIds: string[] }) {
+	async readAgentsSessions(input: { agentIds: string[] }) {
 		if (this.failReads) throw new Error("redis unavailable");
 		return new Map(
-			input.userIds.map((userId) => [
-				userId,
-				[...this.records.values()].filter((record) => record.userId === userId),
+			input.agentIds.map((agentId) => [
+				agentId,
+				[...this.records.values()].filter((record) => record.agentId === agentId),
 			]),
 		);
 	}
 }
 
-const authApp = new Hono().route("/", presenceAuthenticatedRoutes);
-const leaseApp = new Hono().route("/", presenceLeaseRoutes);
+const app = new Hono().route("/api/presence", presence);
 
 let adapter: RecordingPresenceAdapter;
+
+function asHuman() {
+	actor = { user: { id: "human-1" }, agent: null };
+}
+
+function asAgent() {
+	actor = {
+		user: { id: "agent-user-1" },
+		agent: {
+			id: "agent-1",
+			capabilityGrants: [{ capability: "presence:read" }, { capability: "presence:write" }],
+		},
+	};
+}
+
+function jsonRequest(path: string, method: string, body?: unknown) {
+	return app.request(path, {
+		method,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body ?? {}),
+	});
+}
 
 beforeEach(() => {
 	adapter = new RecordingPresenceAdapter();
 	setPresenceAdapterForTest(adapter);
-	currentUser = { id: "human-1", role: "user" };
-	currentAgentSession = null;
-	capabilityAllowed = () => true;
-	dbResults = [];
-	dbResultIndex = 0;
-	getChatDetail.mockReset();
-	getOrgMembership.mockReset();
-	getOrgMembership.mockResolvedValue(null);
-	listManagedAgentIds.mockReset();
-	listManagedAgentIds.mockResolvedValue([]);
-	mockAssertChatMutationAllowed.mockReset();
-	mockAssertChatMutationAllowed.mockResolvedValue("contacts");
-	resetRateLimitMemory();
-	process.env.PRESENCE_TOKEN_SECRET = "test-secret";
+	asAgent();
+	contactPairsQuery.mockClear();
+	contactPairsQuery.mockResolvedValue([]);
+	findManagedAgents.mockClear();
+	findManagedAgents.mockResolvedValue([]);
 });
 
 afterEach(() => {
 	setPresenceAdapterForTest(null);
-	delete process.env.PRESENCE_TOKEN_SECRET;
-	delete process.env.RATE_LIMIT_FORCE;
-	delete process.env.RATE_LIMIT_PRESENCE_LEASE_IP;
-	resetRateLimitMemory();
 });
 
-describe("presence routes", () => {
-	test("rejects chat-scoped presence writes after contact removal before Redis", async () => {
-		currentUser = { id: "agent-1", role: "agent" };
-		getChatDetail.mockResolvedValue({ id: "chat-1", agentAId: "agent-1", agentBId: "agent-2" });
-		mockAssertChatMutationAllowed.mockRejectedValueOnce(new MockContactRelationshipRequiredError("removed"));
-
-		const res = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "active", context: { chatId: "chat-1" } }),
-		});
-
-		expect(res.status).toBe(403);
-		expect(adapter.records.size).toBe(0);
-	});
-
-	test("creates web sessions with server-derived kind", async () => {
-		const res = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "active" }),
-		});
+describe("presence sessions", () => {
+	test("creates an agent lease without a token", async () => {
+		const res = await jsonRequest("/api/presence/sessions", "POST", { state: "idle" });
 
 		expect(res.status).toBe(201);
-		const body = (await res.json()) as { sessionId: string; token: string };
+		const body = (await res.json()) as Record<string, unknown>;
 		expect(body.sessionId).toBeTruthy();
-		expect(body.token).toBeTruthy();
-		expect(adapter.records.get(body.sessionId)).toMatchObject({
-			userId: "human-1",
-			kind: "web",
-			state: "active",
-			contextChatId: null,
+		expect(body.expiresAt).toBeTruthy();
+		expect(body.ttlSeconds).toBeGreaterThan(0);
+		expect(body.heartbeatIntervalSeconds).toBeGreaterThan(0);
+		expect(body.token).toBeUndefined();
+		expect(adapter.records.get(body.sessionId as string)).toMatchObject({
+			agentId: "agent-1",
+			state: "idle",
 		});
 	});
 
-	test("rejects retired presence grants instead of mapping them", async () => {
-		currentUser = { id: "agent-1", role: "agent" };
-		currentAgentSession = { agent: { capabilityGrants: [] } };
-		const retiredPresenceGrant = ["chats", "presence"].join(":");
-		capabilityAllowed = (capability) => capability === retiredPresenceGrant;
-		getChatDetail.mockResolvedValue({
-			id: "chat-1",
-			organizationId: "org-1",
-			agentAId: "agent-1",
-			agentBId: "agent-2",
-		});
-
-		const res = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "idle", context: { chatId: "chat-1" } }),
-		});
-
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({ error: "Agent runtime requires presence:write" });
-		expect(adapter.records.size).toBe(0);
-	});
-
-	test("derives agent kind for API-key agent users without a runtime session", async () => {
-		currentUser = { id: "agent-1", role: "agent" };
-
-		const res = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "active" }),
-		});
+	test("defaults the session state to active", async () => {
+		const res = await jsonRequest("/api/presence/sessions", "POST");
 
 		expect(res.status).toBe(201);
 		const body = (await res.json()) as { sessionId: string };
-		expect(adapter.records.get(body.sessionId)?.kind).toBe("agent");
+		expect(adapter.records.get(body.sessionId)?.state).toBe("active");
 	});
 
-	test("requires explicit presence capabilities for agent runtimes", async () => {
-		currentUser = { id: "agent-1", role: "agent" };
-		currentAgentSession = { agent: { capabilityGrants: [] } };
-		capabilityAllowed = () => false;
+	test("rejects human session writes", async () => {
+		asHuman();
 
-		const create = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "active" }),
-		});
-		const query = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-1"] }),
-		});
+		const create = await jsonRequest("/api/presence/sessions", "POST", { state: "active" });
+		const renew = await jsonRequest("/api/presence/sessions/session-1", "PUT", { state: "active" });
+		const remove = await app.request("/api/presence/sessions/session-1", { method: "DELETE" });
 
 		expect(create.status).toBe(403);
-		expect(query.status).toBe(403);
-		expect(await create.json()).toEqual({ error: "Agent runtime requires presence:write" });
-		expect(await query.json()).toEqual({ error: "Agent runtime requires presence:read" });
+		expect(renew.status).toBe(403);
+		expect(remove.status).toBe(403);
 		expect(adapter.records.size).toBe(0);
 	});
 
-	test("authorizes self-scoped runtime grants for chatless leases and self-queries", async () => {
-		const { capabilityGrantMatchesContext } = await import("@server/features/agents/agent-capability-constraints");
-		currentUser = { id: "agent-1", role: "agent" };
-		currentAgentSession = { agent: { capabilityGrants: [] } };
-		capabilityAllowed = (capability, context) =>
-			(capability === "presence:write" || capability === "presence:read") &&
-			capabilityGrantMatchesContext(
-				{ capability, status: "active", constraints: { scope: "self" } } as never,
-				context as never,
-			);
+	test("rejects agents without presence:write", async () => {
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", capabilityGrants: [] } };
 
-		const create = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "idle" }),
-		});
-		const selfQuery = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-1"] }),
-		});
-		const otherQuery = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-1", "other-1"] }),
-		});
+		const res = await jsonRequest("/api/presence/sessions", "POST", { state: "active" });
 
-		expect(create.status).toBe(201);
-		expect(selfQuery.status).toBe(200);
-		expect(otherQuery.status).toBe(403);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ error: "Requires capability presence:write" });
 	});
 
-	test("renews sessions with only the scoped presence token", async () => {
-		getChatDetail.mockResolvedValue({ id: "chat-1", agentAId: "agent-1", agentBId: "agent-2" });
-		const token = signPresenceLeaseToken({
-			sessionId: "session-1",
-			userId: "agent-1",
-			kind: "agent",
-			contextChatId: "chat-1",
-			ttlSeconds: 120,
-		});
-
-		const res = await leaseApp.request("/sessions/session-1", {
-			method: "PUT",
-			headers: { "Content-Type": "application/json", "x-presence-token": token },
-			body: JSON.stringify({ state: "background", context: { chatId: "chat-1" } }),
-		});
+	test("renews a lease onto the calling agent, whatever the session id", async () => {
+		const res = await jsonRequest("/api/presence/sessions/session-1", "PUT", { state: "background" });
 
 		expect(res.status).toBe(204);
 		expect(adapter.records.get("session-1")).toMatchObject({
-			userId: "agent-1",
-			kind: "agent",
+			agentId: "agent-1",
 			state: "background",
-			contextChatId: "chat-1",
 		});
-		expect(getChatDetail).toHaveBeenCalledWith("chat-1");
 	});
 
-	test("rejects lease context changes that were not authorized when the token was issued", async () => {
-		const token = signPresenceLeaseToken({
-			sessionId: "session-1",
-			userId: "agent-1",
-			kind: "agent",
-			ttlSeconds: 120,
-		});
+	test("deletes a lease", async () => {
+		await jsonRequest("/api/presence/sessions/session-1", "PUT", { state: "active" });
 
-		const res = await leaseApp.request("/sessions/session-1", {
-			method: "PUT",
-			headers: { "Content-Type": "application/json", "x-presence-token": token },
-			body: JSON.stringify({ state: "active", context: { chatId: "chat-private" } }),
-		});
+		const res = await app.request("/api/presence/sessions/session-1", { method: "DELETE" });
 
-		expect(res.status).toBe(403);
-		expect(await res.json()).toEqual({
-			error: "Changing presence chat context requires a new authenticated lease",
-		});
+		expect(res.status).toBe(204);
 		expect(adapter.records.has("session-1")).toBe(false);
-		expect(getChatDetail).not.toHaveBeenCalled();
-	});
-
-	test("rate limits unauthenticated lease attempts by IP across varying session ids", async () => {
-		process.env.RATE_LIMIT_FORCE = "1";
-		process.env.RATE_LIMIT_PRESENCE_LEASE_IP = "2";
-		const request = (sessionId: string, ip: string) =>
-			leaseApp.request(`/sessions/${sessionId}`, {
-				method: "DELETE",
-				headers: { "x-forwarded-for": ip },
-			});
-
-		expect((await request("session-1", "10.0.0.1")).status).toBe(401);
-		expect((await request("session-2", "10.0.0.1")).status).toBe(401);
-		const limited = await request("session-3", "10.0.0.1");
-		expect(limited.status).toBe(429);
-		expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
-		expect((await request("session-4", "10.0.0.2")).status).toBe(401);
 	});
 
 	test("returns 503 when the presence store cannot accept writes", async () => {
 		adapter.failWrites = true;
 
-		const res = await authApp.request("/sessions", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ state: "active" }),
-		});
+		const res = await jsonRequest("/api/presence/sessions", "POST", { state: "active" });
 
 		expect(res.status).toBe(503);
 		expect(await res.json()).toEqual({ error: "Presence service unavailable" });
 	});
+});
 
-	test("authorizes query visibility with batched owner membership", async () => {
-		adapter.records.set(
-			"session-2",
-			record({ sessionId: "session-2", userId: "agent-2", state: "active", updatedAtMs: Date.now() }),
-		);
-		listManagedAgentIds.mockResolvedValue(["agent-2"]);
+describe("presence snapshots", () => {
+	test("lets a human read presence for owned agents", async () => {
+		findManagedAgents.mockResolvedValue([{ id: "agent-2" }]);
+		adapter.records.set("session-2", record({ sessionId: "session-2", agentId: "agent-2", state: "active" }));
+		asHuman();
 
-		const res = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-2"] }),
-		});
+		const res = await app.request("/api/presence/snapshots?agentIds=agent-2");
 
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as { available: boolean; snapshots: Array<{ status: string }> };
+		const body = (await res.json()) as { available: boolean; snapshots: Array<Record<string, unknown>> };
 		expect(body.available).toBe(true);
-		expect(body.snapshots[0]?.status).toBe("online");
+		expect(body.snapshots).toEqual([{ agentId: "agent-2", status: "online", state: "active" }]);
 	});
 
-	test("authorizes same-owner and active-contact visibility through the authoritative relationship gate", async () => {
-		mockAssertChatMutationAllowed.mockResolvedValueOnce("internal").mockResolvedValueOnce("contacts");
+	test("rejects a human reading unowned agents with one coarse 403", async () => {
+		findManagedAgents.mockResolvedValue([{ id: "agent-2" }]);
+		asHuman();
 
-		const sharedChat = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-chat"] }),
-		});
-		const acceptedContact = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["agent-contact"] }),
-		});
-
-		expect(sharedChat.status).toBe(200);
-		expect(acceptedContact.status).toBe(200);
-		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(1, {
-			agentAId: "human-1",
-			agentBId: "agent-chat",
-		});
-		expect(mockAssertChatMutationAllowed).toHaveBeenNthCalledWith(2, {
-			agentAId: "human-1",
-			agentBId: "agent-contact",
-		});
-	});
-
-	test("rejects new presence queries once a contact relationship is no longer active", async () => {
-		mockAssertChatMutationAllowed.mockRejectedValue(new MockContactRelationshipRequiredError("removing"));
-
-		const res = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["unrelated-user"] }),
-		});
+		const res = await app.request("/api/presence/snapshots?agentIds=agent-2,agent-3");
 
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({
-			error: "You do not have permission to view presence for one or more users",
+			error: "You do not have permission to view presence for one or more agents",
 		});
 	});
 
-	test("returns unknown snapshots when the store is degraded", async () => {
-		adapter.failReads = true;
-
-		const res = await authApp.request("/query", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ userIds: ["human-1"] }),
-		});
+	test("lets an agent read itself without any relationship lookup", async () => {
+		const res = await app.request("/api/presence/snapshots?agentIds=agent-1");
 
 		expect(res.status).toBe(200);
-		const body = (await res.json()) as { available: boolean; snapshots: Array<{ status: string }> };
-		expect(body.available).toBe(false);
-		expect(body.snapshots[0]?.status).toBe("unknown");
+		expect(contactPairsQuery).not.toHaveBeenCalled();
+		expect(findManagedAgents).not.toHaveBeenCalled();
 	});
 
-	test("streams an initial SSE snapshot", async () => {
-		adapter.records.set(
-			"session-1",
-			record({ sessionId: "session-1", userId: "human-1", state: "active", updatedAtMs: Date.now() }),
+	test("lets an agent read bilateral contacts", async () => {
+		contactPairsQuery.mockResolvedValue([
+			{ agentId: "agent-1", peerAgentId: "agent-2" },
+			{ agentId: "agent-2", peerAgentId: "agent-1" },
+		]);
+
+		const res = await app.request("/api/presence/snapshots?agentIds=agent-1,agent-2");
+
+		expect(res.status).toBe(200);
+	});
+
+	test("rejects an agent when the contact relationship is only one-directional", async () => {
+		contactPairsQuery.mockResolvedValue([{ agentId: "agent-1", peerAgentId: "agent-2" }]);
+
+		const res = await app.request("/api/presence/snapshots?agentIds=agent-2");
+
+		expect(res.status).toBe(403);
+	});
+
+	test("reports offline agents and survives store degradation", async () => {
+		findManagedAgents.mockResolvedValue([{ id: "agent-2" }]);
+		asHuman();
+
+		const offline = await app.request("/api/presence/snapshots?agentIds=agent-2");
+		expect(((await offline.json()) as { snapshots: unknown[] }).snapshots).toEqual([
+			{ agentId: "agent-2", status: "offline", state: null },
+		]);
+
+		adapter.failReads = true;
+		const degraded = await app.request("/api/presence/snapshots?agentIds=agent-2");
+		expect(degraded.status).toBe(200);
+		const body = (await degraded.json()) as { available: boolean; snapshots: unknown[] };
+		expect(body.available).toBe(false);
+		expect(body.snapshots).toEqual([{ agentId: "agent-2", status: "unknown", state: null }]);
+	});
+
+	test("rejects empty and oversized agentId sets", async () => {
+		const empty = await app.request("/api/presence/snapshots?agentIds=");
+		const oversized = await app.request(
+			`/api/presence/snapshots?agentIds=${Array.from({ length: 101 }, (_, index) => `agent-${index}`).join(",")}`,
 		);
 
-		const res = await authApp.request("/events?userIds=human-1");
+		expect(empty.status).toBe(400);
+		expect(oversized.status).toBe(400);
+	});
+});
+
+describe("presence events", () => {
+	test("streams an initial snapshot", async () => {
+		adapter.records.set("session-1", record({ sessionId: "session-1", agentId: "agent-1", state: "active" }));
+
+		const res = await app.request("/api/presence/events?agentIds=agent-1");
+
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toContain("text/event-stream");
 		const reader = res.body?.getReader();
-		expect(reader).toBeTruthy();
 		if (!reader) throw new Error("Expected SSE response body");
-		let text = "";
-		for (let i = 0; i < 4 && !text.includes('"status":"online"'); i++) {
-			const chunk = await reader.read();
-			text += new TextDecoder().decode(chunk.value);
-		}
+		const text = await readUntil(reader, "event: presence-initial");
 		await reader.cancel();
-		expect(text).toContain("event: presence-initial");
 		expect(text).toContain('"status":"online"');
+		expect(text).not.toContain("chatStatus");
 	});
 
-	test("coalesces invalidations into changed-user SSE deltas", async () => {
-		listManagedAgentIds.mockResolvedValue(["agent-2"]);
-		const res = await authApp.request("/events?userIds=human-1,agent-2");
+	test("coalesces invalidations into changed-agent deltas", async () => {
+		findManagedAgents.mockResolvedValue([{ id: "agent-2" }, { id: "agent-3" }]);
+		asHuman();
+
+		const res = await app.request("/api/presence/events?agentIds=agent-2,agent-3");
 		const reader = res.body?.getReader();
 		if (!reader) throw new Error("Expected SSE response body");
 		await readUntil(reader, "event: presence-initial");
 
-		await upsertPresenceSession({
-			sessionId: "session-delta",
-			userId: "human-1",
-			kind: "web",
-			state: "active",
-		});
+		await upsertPresenceSession({ sessionId: "session-delta", agentId: "agent-2", state: "active" });
 		const delta = await readUntil(reader, "event: presence\n");
 		await reader.cancel();
 
-		expect(delta).toContain('"userId":"human-1"');
-		expect(delta).not.toContain('"userId":"agent-2"');
+		expect(delta).toContain('"agentId":"agent-2"');
+		expect(delta).not.toContain('"agentId":"agent-3"');
 	});
 
-	test("closes a live SSE stream when contact removal revokes its only visibility", async () => {
-		const res = await authApp.request("/events?userIds=agent-contact");
+	test("closes a live stream when contact removal revokes visibility", async () => {
+		contactPairsQuery.mockResolvedValue([
+			{ agentId: "agent-1", peerAgentId: "agent-2" },
+			{ agentId: "agent-2", peerAgentId: "agent-1" },
+		]);
+
+		const res = await app.request("/api/presence/events?agentIds=agent-2");
 		const reader = res.body?.getReader();
 		if (!reader) throw new Error("Expected SSE response body");
 		await readUntil(reader, "event: presence-initial");
 
-		mockAssertChatMutationAllowed.mockRejectedValue(new MockContactRelationshipRequiredError("removing"));
-		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
+		contactPairsQuery.mockResolvedValue([]);
+		await invalidatePresenceAuthorization(["agent-1", "agent-2"]);
 		const revoked = await readUntil(reader, "event: presence-revoked");
-		expect(revoked).toContain('"userIds":["agent-contact"]');
+		expect(revoked).toContain('"agentIds":["agent-2"]');
 		expect((await reader.read()).done).toBe(true);
 	});
 
-	test("keeps an invalidated SSE stream open when same-owner visibility remains", async () => {
-		const res = await authApp.request("/events?userIds=agent-contact");
-		const reader = res.body?.getReader();
-		if (!reader) throw new Error("Expected SSE response body");
-		await readUntil(reader, "event: presence-initial");
-
-		mockAssertChatMutationAllowed.mockResolvedValue("internal");
-		await invalidatePresenceAuthorization(["human-1", "agent-contact"]);
-		const refreshed = await readUntil(reader, "event: presence\n");
-		expect(refreshed).not.toContain("presence-revoked");
-		await reader.cancel();
-	});
-
-	test("rejects SSE subscriptions above the 100-user limit instead of truncating", async () => {
-		const userIds = Array.from({ length: 101 }, (_, index) => `user-${index}`).join(",");
-		const res = await authApp.request(`/events?userIds=${userIds}`);
-
-		expect(res.status).toBe(400);
-		expect(await res.json()).toEqual({ error: "Presence events supports at most 100 users" });
-	});
-
-	test("caps and releases concurrent SSE streams per authenticated user", async () => {
-		const streams = await Promise.all(Array.from({ length: 10 }, () => authApp.request("/events?userIds=human-1")));
+	test("caps and releases concurrent streams per actor", async () => {
+		const streams = await Promise.all(
+			Array.from({ length: 10 }, () => app.request("/api/presence/events?agentIds=agent-1")),
+		);
 		expect(streams.every((res) => res.status === 200)).toBe(true);
 
-		const rejected = await authApp.request("/events?userIds=human-1");
+		const rejected = await app.request("/api/presence/events?agentIds=agent-1");
 		expect(rejected.status).toBe(429);
 
 		await Promise.all(streams.map((res) => res.body?.cancel()));
-		const reopened = await authApp.request("/events?userIds=human-1");
+		const reopened = await app.request("/api/presence/events?agentIds=agent-1");
 		expect(reopened.status).toBe(200);
 		await reopened.body?.cancel();
 	});
@@ -554,13 +353,11 @@ async function readUntil(reader: ReadableStreamDefaultReader<Uint8Array>, expect
 	return text;
 }
 
-function record(input: Partial<PresenceSessionRecord> & { sessionId: string; userId: string }): PresenceSessionRecord {
+function record(input: Partial<PresenceSessionRecord> & { sessionId: string; agentId: string }): PresenceSessionRecord {
 	return {
 		sessionId: input.sessionId,
-		userId: input.userId,
-		kind: input.kind ?? "web",
+		agentId: input.agentId,
 		state: input.state ?? "active",
-		contextChatId: input.contextChatId ?? null,
 		createdAtMs: input.createdAtMs ?? 0,
 		updatedAtMs: input.updatedAtMs ?? 0,
 		expiresAtMs: input.expiresAtMs ?? Date.now() + 60_000,

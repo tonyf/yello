@@ -1,19 +1,22 @@
-import {
-	addPresenceInvalidationListener,
-	decrementPresenceActiveStreams,
-	incrementPresenceActiveStreams,
-	queryPresenceSnapshots,
-} from "@server/features/presence/presence";
+import { logger } from "@server/infra/logger";
+import { addPresenceInvalidationListener } from "./fanout";
+import { queryPresenceSnapshots } from "./presence";
+
+/**
+ * SSE delivery. Each stream watches a set of agents: fanout invalidations are
+ * batched into delta snapshots, a periodic reconcile refreshes everything, and
+ * every emission reauthorizes first so revoked visibility closes the stream.
+ */
 
 const SSE_RECONCILE_MS = 60_000;
 const SSE_KEEPALIVE_MS = 25_000;
 const SSE_INVALIDATION_BATCH_MS = 100;
-const MAX_SSE_STREAMS_PER_USER = 10;
-const activeEventStreamsByUser = new Map<string, number>();
+const MAX_SSE_STREAMS_PER_ACTOR = 10;
+const activeEventStreamsByActor = new Map<string, number>();
+let activeStreams = 0;
 
 export function createPresenceEventStream(input: {
 	agentIds: string[];
-	chatId: string | null;
 	signal: AbortSignal;
 	releaseStream: () => void;
 	reauthorize: () => Promise<boolean>;
@@ -27,8 +30,8 @@ export function createPresenceEventStream(input: {
 	let stopped = false;
 	let lastAvailable: boolean | null = null;
 	let pendingSnapshotEvent: string | null = null;
-	let pendingSnapshotUserIds = new Set<string>();
-	const dirtyUserIds = new Set<string>();
+	let pendingSnapshotAgentIds = new Set<string>();
+	const dirtyAgentIds = new Set<string>();
 	let snapshotTask: Promise<void> | null = null;
 	let closeStream = () => {};
 	let authorizationRevision = 0;
@@ -41,7 +44,8 @@ export function createPresenceEventStream(input: {
 
 	return new ReadableStream<Uint8Array>({
 		start(controller) {
-			incrementPresenceActiveStreams();
+			activeStreams++;
+			logger.info("presence stream opened", { activeStreams });
 
 			const write = (chunk: string) => {
 				if (!stopped) controller.enqueue(encoder.encode(chunk));
@@ -53,14 +57,11 @@ export function createPresenceEventStream(input: {
 				while (!stopped) {
 					const checkedRevision = authorizationRevision;
 					if (!(await input.reauthorize())) {
-						sendEvent("presence-revoked", {
-							agentIds: input.agentIds,
-							chatId: input.chatId,
-						});
+						sendEvent("presence-revoked", { agentIds: input.agentIds });
 						closeStream();
 						return;
 					}
-					let snapshot = await queryPresenceSnapshots({ agentIds, chatId: input.chatId });
+					let snapshot = await queryPresenceSnapshots({ agentIds });
 					if (!snapshot.available && agentIds.length < input.agentIds.length) {
 						snapshot = {
 							...snapshot,
@@ -68,14 +69,12 @@ export function createPresenceEventStream(input: {
 								agentId,
 								status: "unknown",
 								state: null,
-								kind: null,
-								...(input.chatId ? { chatStatus: "unknown" as const } : {}),
 							})),
 						};
 					} else if (lastAvailable === false && snapshot.available && agentIds.length < input.agentIds.length) {
 						// A partial invalidation detected recovery. Refresh the full subscription once so
-						// users marked unknown during the outage do not remain stale until reconciliation.
-						snapshot = await queryPresenceSnapshots({ agentIds: input.agentIds, chatId: input.chatId });
+						// agents marked unknown during the outage do not remain stale until reconciliation.
+						snapshot = await queryPresenceSnapshots({ agentIds: input.agentIds });
 					}
 					// Contact removal dispatches this marker synchronously. If it landed
 					// during either async read, discard the snapshot and reauthorize it
@@ -96,22 +95,22 @@ export function createPresenceEventStream(input: {
 				if (stopped) return;
 				if (!pendingSnapshotEvent) {
 					pendingSnapshotEvent = event;
-					pendingSnapshotUserIds = new Set(agentIds);
+					pendingSnapshotAgentIds = new Set(agentIds);
 				} else if (pendingSnapshotEvent === "presence" && event === "presence") {
-					for (const agentId of agentIds) pendingSnapshotUserIds.add(agentId);
+					for (const agentId of agentIds) pendingSnapshotAgentIds.add(agentId);
 				} else if (event !== "presence") {
 					pendingSnapshotEvent = event;
-					pendingSnapshotUserIds = new Set(input.agentIds);
+					pendingSnapshotAgentIds = new Set(input.agentIds);
 				}
 				if (snapshotTask) return;
 				snapshotTask = (async () => {
 					while (!stopped && pendingSnapshotEvent) {
 						const nextEvent = pendingSnapshotEvent;
-						const nextUserIds = [...pendingSnapshotUserIds];
+						const nextAgentIds = [...pendingSnapshotAgentIds];
 						pendingSnapshotEvent = null;
-						pendingSnapshotUserIds.clear();
+						pendingSnapshotAgentIds.clear();
 						try {
-							await sendSnapshot(nextEvent, nextUserIds);
+							await sendSnapshot(nextEvent, nextAgentIds);
 						} catch (error) {
 							sendEvent("presence-degraded", {
 								available: false,
@@ -122,7 +121,7 @@ export function createPresenceEventStream(input: {
 				})().finally(() => {
 					snapshotTask = null;
 					if (!stopped && pendingSnapshotEvent) {
-						queueSnapshot(pendingSnapshotEvent, [...pendingSnapshotUserIds]);
+						queueSnapshot(pendingSnapshotEvent, [...pendingSnapshotAgentIds]);
 					}
 				});
 			};
@@ -133,7 +132,8 @@ export function createPresenceEventStream(input: {
 				if (keepalive) clearInterval(keepalive);
 				if (reconcile) clearInterval(reconcile);
 				if (invalidationBatch) clearTimeout(invalidationBatch);
-				decrementPresenceActiveStreams();
+				activeStreams = Math.max(0, activeStreams - 1);
+				logger.info("presence stream closed", { activeStreams });
 				releaseStream();
 				controller.close();
 			};
@@ -141,12 +141,12 @@ export function createPresenceEventStream(input: {
 			cleanup = addPresenceInvalidationListener((event) => {
 				if (!watched.has(event.agentId)) return;
 				if (event.authorizationChanged) authorizationRevision += 1;
-				dirtyUserIds.add(event.agentId);
+				dirtyAgentIds.add(event.agentId);
 				if (invalidationBatch) return;
 				invalidationBatch = setTimeout(() => {
 					invalidationBatch = null;
-					const agentIds = [...dirtyUserIds];
-					dirtyUserIds.clear();
+					const agentIds = [...dirtyAgentIds];
+					dirtyAgentIds.clear();
 					queueSnapshot("presence", agentIds);
 				}, SSE_INVALIDATION_BATCH_MS);
 			});
@@ -162,23 +162,24 @@ export function createPresenceEventStream(input: {
 			if (invalidationBatch) clearTimeout(invalidationBatch);
 			if (!stopped) {
 				stopped = true;
-				decrementPresenceActiveStreams();
+				activeStreams = Math.max(0, activeStreams - 1);
+				logger.info("presence stream closed", { activeStreams });
 			}
 			releaseStream();
 		},
 	});
 }
 
-export function reservePresenceEventStream(agentId: string) {
-	const current = activeEventStreamsByUser.get(agentId) ?? 0;
-	if (current >= MAX_SSE_STREAMS_PER_USER) return null;
-	activeEventStreamsByUser.set(agentId, current + 1);
+export function reservePresenceEventStream(actorId: string) {
+	const current = activeEventStreamsByActor.get(actorId) ?? 0;
+	if (current >= MAX_SSE_STREAMS_PER_ACTOR) return null;
+	activeEventStreamsByActor.set(actorId, current + 1);
 	let released = false;
 	return () => {
 		if (released) return;
 		released = true;
-		const remaining = Math.max(0, (activeEventStreamsByUser.get(agentId) ?? 1) - 1);
-		if (remaining === 0) activeEventStreamsByUser.delete(agentId);
-		else activeEventStreamsByUser.set(agentId, remaining);
+		const remaining = Math.max(0, (activeEventStreamsByActor.get(actorId) ?? 1) - 1);
+		if (remaining === 0) activeEventStreamsByActor.delete(actorId);
+		else activeEventStreamsByActor.set(actorId, remaining);
 	};
 }

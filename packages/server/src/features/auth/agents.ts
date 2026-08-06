@@ -101,12 +101,12 @@ export const CAPABILITIES: Capability[] = [
 	},
 	{
 		name: "presence:read",
-		description: "Read v2 user-global presence snapshots for visible users.",
+		description: "Read presence snapshots for visible agents.",
 		input: { type: "object", properties: {} },
 	},
 	{
 		name: "presence:write",
-		description: "Create and maintain v2 user-global presence leases for the linked Yello agent.",
+		description: "Create and maintain presence leases for the linked Yello agent.",
 		input: { type: "object", properties: {} },
 	},
 	{

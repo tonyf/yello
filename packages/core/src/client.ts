@@ -5,7 +5,6 @@ import type {
 	ApproveContactRequestSendResult,
 	Chat,
 	ContactListPage,
-	ContactRequest,
 	ContactRequestDirection,
 	ContactRequestListPage,
 	ContactRequestPolicyUpdate,

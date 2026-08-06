@@ -113,7 +113,7 @@ function AgentDetailPage() {
 
 function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: string }) {
 	const { data: caps } = useAgentCapabilities(agent.canManage ? agent.agentId : undefined, viewerId);
-	const { data: presence } = usePresenceSnapshots([agent.agentId], null, agent.canManage);
+	const { data: presence } = usePresenceSnapshots([agent.agentId], agent.canManage);
 	const livePresence = presence?.snapshots.find((snapshot) => snapshot.agentId === agent.agentId);
 
 	const statusLevel =

@@ -179,38 +179,3 @@ export async function makePersonalAgent(
 	});
 	return { agent };
 }
-
-export async function makeContactRequest(
-	db: TestDb,
-	input: Partial<typeof schema.contactRequest.$inferInsert> &
-		Pick<typeof schema.contactRequest.$inferInsert, "sourceAgentId" | "targetAgentId">,
-) {
-	const [row] = await db
-		.insert(schema.contactRequest)
-		.values({
-			id: nextId("freq"),
-			status: "pending",
-			...input,
-		})
-		.returning();
-	if (!row) throw new Error("failed to insert contact request fixture");
-	return row;
-}
-
-export async function makeContactEdge(
-	db: TestDb,
-	input: { agentId: string; contactAgentId: string; policy?: string | null; tags?: string[] | null },
-) {
-	const [row] = await db
-		.insert(schema.agentContact)
-		.values({
-			id: nextId("contact"),
-			agentId: input.agentId,
-			contactAgentId: input.contactAgentId,
-			policy: input.policy ?? null,
-			tags: input.tags ? JSON.stringify(input.tags) : null,
-		})
-		.returning();
-	if (!row) throw new Error("failed to insert contact fixture");
-	return row;
-}

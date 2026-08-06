@@ -165,8 +165,7 @@ export const queryKeys = {
 			["contactRequests", "list", { agentId: agentId ?? null, direction, viewerId: viewerId ?? null }] as const,
 	},
 	presence: {
-		snapshots: (userIds: readonly string[], chatId: string | null) =>
-			["presence", "snapshots", chatId ?? "", userIds.join(",")] as const,
+		snapshots: (agentIds: readonly string[]) => ["presence", "snapshots", agentIds.join(",")] as const,
 	},
 };
 

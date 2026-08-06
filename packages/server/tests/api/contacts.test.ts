@@ -126,7 +126,7 @@ vi.mock("@server/features/auth", async () => {
 	};
 });
 
-vi.mock("@server/features/presence/presence", () => ({
+vi.mock("@server/features/presence/fanout", () => ({
 	invalidatePresenceAuthorization: vi.fn(async () => undefined),
 }));
 
@@ -136,7 +136,7 @@ vi.mock("@server/features/data-sharing/events", () => ({
 
 const contacts = (await import("@server/api/contacts")).default;
 const { DEFAULT_CONTACT_POLICY } = await import("@server/features/contacts/contact-policy");
-const { invalidatePresenceAuthorization } = await import("@server/features/presence/presence");
+const { invalidatePresenceAuthorization } = await import("@server/features/presence/fanout");
 const { appendDataSharingEvent } = await import("@server/features/data-sharing/events");
 const { db } = await import("@server/db");
 const transaction = vi.mocked(db.transaction);

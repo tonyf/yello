@@ -1,107 +1,90 @@
 import {
 	createPresenceSession,
 	deletePresenceSession,
-	type PresenceAdapter,
-	type PresenceSessionRecord,
 	projectPresenceSnapshots,
 	queryPresenceSnapshots,
 	setPresenceAdapterForTest,
-	shouldRotatePresenceLeaseToken,
-	signPresenceLeaseToken,
 	upsertPresenceSession,
-	verifyPresenceLeaseToken,
 } from "@server/features/presence/presence";
+import type { PresenceAdapter, PresenceSessionRecord } from "@server/features/presence/store";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 class MemoryPresenceAdapter implements PresenceAdapter {
 	readonly sessions = new Map<string, Map<string, PresenceSessionRecord>>();
 
-	async upsertSession(input: PresenceSessionRecord, options: { maxSessionsPerUser: number }) {
-		const userSessions = this.sessions.get(input.userId) ?? new Map<string, PresenceSessionRecord>();
-		this.sessions.set(input.userId, userSessions);
-		this.prune(input.userId, input.updatedAtMs);
-		if (!userSessions.has(input.sessionId) && userSessions.size >= options.maxSessionsPerUser) {
-			const oldest = [...userSessions.values()].sort((a, b) => a.expiresAtMs - b.expiresAtMs)[0];
-			if (oldest) userSessions.delete(oldest.sessionId);
+	async upsertSession(input: PresenceSessionRecord, options: { maxSessionsPerAgent: number }) {
+		const agentSessions = this.sessions.get(input.agentId) ?? new Map<string, PresenceSessionRecord>();
+		this.sessions.set(input.agentId, agentSessions);
+		this.prune(input.agentId, input.updatedAtMs);
+		if (!agentSessions.has(input.sessionId) && agentSessions.size >= options.maxSessionsPerAgent) {
+			const oldest = [...agentSessions.values()].sort((a, b) => a.expiresAtMs - b.expiresAtMs)[0];
+			if (oldest) agentSessions.delete(oldest.sessionId);
 		}
-		userSessions.set(input.sessionId, input);
+		agentSessions.set(input.sessionId, input);
 	}
 
-	async deleteSession(input: { userId: string; sessionId: string; nowMs: number }) {
-		this.prune(input.userId, input.nowMs);
-		this.sessions.get(input.userId)?.delete(input.sessionId);
+	async deleteSession(input: { agentId: string; sessionId: string; nowMs: number }) {
+		this.prune(input.agentId, input.nowMs);
+		this.sessions.get(input.agentId)?.delete(input.sessionId);
 	}
 
-	async readUsersSessions(input: { userIds: string[]; nowMs: number }) {
+	async readAgentsSessions(input: { agentIds: string[]; nowMs: number }) {
 		return new Map(
-			input.userIds.map((userId) => {
-				this.prune(userId, input.nowMs);
-				return [userId, [...(this.sessions.get(userId)?.values() ?? [])]];
+			input.agentIds.map((agentId) => {
+				this.prune(agentId, input.nowMs);
+				return [agentId, [...(this.sessions.get(agentId)?.values() ?? [])]];
 			}),
 		);
 	}
 
-	private prune(userId: string, nowMs: number) {
-		const userSessions = this.sessions.get(userId);
-		if (!userSessions) return;
-		for (const session of userSessions.values()) {
-			if (session.expiresAtMs <= nowMs) userSessions.delete(session.sessionId);
+	private prune(agentId: string, nowMs: number) {
+		const agentSessions = this.sessions.get(agentId);
+		if (!agentSessions) return;
+		for (const session of agentSessions.values()) {
+			if (session.expiresAtMs <= nowMs) agentSessions.delete(session.sessionId);
 		}
 	}
 }
 
 afterEach(() => {
 	setPresenceAdapterForTest(null);
-	delete process.env.PRESENCE_TOKEN_SECRET;
-	delete process.env.BETTER_AUTH_SECRET;
 });
 
 describe("presence projections", () => {
 	test("aggregates multi-session state priority without exposing counts", () => {
 		const sessions = new Map([
 			[
-				"user-1",
+				"agent-1",
 				[
-					record({ sessionId: "s1", userId: "user-1", state: "background", updatedAtMs: 100 }),
-					record({ sessionId: "s2", userId: "user-1", state: "idle", updatedAtMs: 200 }),
-					record({ sessionId: "s3", userId: "user-1", state: "active", updatedAtMs: 150 }),
+					record({ sessionId: "s1", agentId: "agent-1", state: "background", updatedAtMs: 100 }),
+					record({ sessionId: "s2", agentId: "agent-1", state: "idle", updatedAtMs: 200 }),
+					record({ sessionId: "s3", agentId: "agent-1", state: "active", updatedAtMs: 150 }),
 				],
 			],
 		]);
 
 		expect(
 			projectPresenceSnapshots({
-				userIds: ["user-1"],
-				sessionsByUser: sessions,
-				chatId: null,
+				agentIds: ["agent-1"],
+				sessionsByAgent: sessions,
 				available: true,
 			}),
-		).toEqual([
-			{
-				userId: "user-1",
-				status: "online",
-				state: "active",
-				kind: "web",
-			},
-		]);
+		).toEqual([{ agentId: "agent-1", status: "online", state: "active" }]);
 	});
 
-	test("distinguishes active in requested chat from online elsewhere", () => {
+	test("prefers idle over background when no session is active", () => {
 		const sessions = new Map([
-			["user-1", [record({ sessionId: "s1", userId: "user-1", state: "active", contextChatId: "chat-1" })]],
-			["user-2", [record({ sessionId: "s2", userId: "user-2", state: "active", contextChatId: "chat-2" })]],
+			[
+				"agent-1",
+				[
+					record({ sessionId: "s1", agentId: "agent-1", state: "background" }),
+					record({ sessionId: "s2", agentId: "agent-1", state: "idle" }),
+				],
+			],
 		]);
 
-		expect(
-			projectPresenceSnapshots({
-				userIds: ["user-1", "user-2"],
-				sessionsByUser: sessions,
-				chatId: "chat-1",
-				available: true,
-			}).map((snapshot) => ({ userId: snapshot.userId, chatStatus: snapshot.chatStatus })),
-		).toEqual([
-			{ userId: "user-1", chatStatus: "active_in_chat" },
-			{ userId: "user-2", chatStatus: "online_elsewhere" },
+		expect(projectPresenceSnapshots({ agentIds: ["agent-1"], sessionsByAgent: sessions, available: true })).toEqual([
+			{ agentId: "agent-1", status: "online", state: "idle" },
 		]);
 	});
 });
@@ -111,48 +94,47 @@ describe("presence store seam", () => {
 		const adapter = new MemoryPresenceAdapter();
 		setPresenceAdapterForTest(adapter);
 
-		await createPresenceSession({ userId: "user-1", kind: "web", state: "active", nowMs: 1_000 });
-		const live = await queryPresenceSnapshots({ userIds: ["user-1"], nowMs: 30_000 });
+		await createPresenceSession({ agentId: "agent-1", state: "active", nowMs: 1_000 });
+		const live = await queryPresenceSnapshots({ agentIds: ["agent-1"], nowMs: 30_000 });
 		expect(live.snapshots[0]?.status).toBe("online");
 
-		const expired = await queryPresenceSnapshots({ userIds: ["user-1"], nowMs: 70_000 });
+		const expired = await queryPresenceSnapshots({ agentIds: ["agent-1"], nowMs: 70_000 });
 		expect(expired.available).toBe(true);
-		expect(expired.snapshots[0]).toMatchObject({ userId: "user-1", status: "offline" });
+		expect(expired.snapshots[0]).toMatchObject({ agentId: "agent-1", status: "offline" });
 	});
 
-	test("enforces the per-user session cap atomically through the adapter", async () => {
+	test("enforces the per-agent session cap atomically through the adapter", async () => {
 		const adapter = new MemoryPresenceAdapter();
 		setPresenceAdapterForTest(adapter);
 
 		for (let i = 0; i < 10; i++) {
 			await upsertPresenceSession({
 				sessionId: `session-${i}`,
-				userId: "user-1",
-				kind: "web",
+				agentId: "agent-1",
 				state: "active",
 				nowMs: 1_000 + i,
 			});
 		}
 
-		expect(adapter.sessions.get("user-1")?.size).toBe(8);
-		expect(adapter.sessions.get("user-1")?.has("session-0")).toBe(false);
-		expect(adapter.sessions.get("user-1")?.has("session-1")).toBe(false);
+		expect(adapter.sessions.get("agent-1")?.size).toBe(8);
+		expect(adapter.sessions.get("agent-1")?.has("session-0")).toBe(false);
+		expect(adapter.sessions.get("agent-1")?.has("session-1")).toBe(false);
 	});
 
 	test("degrades snapshots to unknown when store reads fail", async () => {
 		setPresenceAdapterForTest({
 			async upsertSession() {},
 			async deleteSession() {},
-			async readUsersSessions() {
+			async readAgentsSessions() {
 				throw new Error("redis down");
 			},
 		});
 
-		const result = await queryPresenceSnapshots({ userIds: ["user-1", "user-2"], chatId: "chat-1" });
+		const result = await queryPresenceSnapshots({ agentIds: ["agent-1", "agent-2"] });
 		expect(result.available).toBe(false);
 		expect(result.snapshots).toEqual([
-			{ userId: "user-1", status: "unknown", state: null, kind: null, chatStatus: "unknown" },
-			{ userId: "user-2", status: "unknown", state: null, kind: null, chatStatus: "unknown" },
+			{ agentId: "agent-1", status: "unknown", state: null },
+			{ agentId: "agent-2", status: "unknown", state: null },
 		]);
 	});
 
@@ -160,72 +142,31 @@ describe("presence store seam", () => {
 		const adapter = new MemoryPresenceAdapter();
 		setPresenceAdapterForTest(adapter);
 
-		await createPresenceSession({ userId: "user-1", kind: "web", nowMs: 1_000 });
-		await deletePresenceSession({ sessionId: "missing", userId: "user-1", nowMs: 2_000 });
-		expect(adapter.sessions.get("user-1")?.size).toBe(1);
+		await createPresenceSession({ agentId: "agent-1", nowMs: 1_000 });
+		await deletePresenceSession({ sessionId: "missing", agentId: "agent-1", nowMs: 2_000 });
+		expect(adapter.sessions.get("agent-1")?.size).toBe(1);
 	});
 
-	test("uses one bounded adapter batch for multi-user queries", async () => {
+	test("uses one bounded adapter batch for multi-agent queries", async () => {
 		const adapter = new MemoryPresenceAdapter();
-		const readUsersSessions = vi.spyOn(adapter, "readUsersSessions");
+		const readAgentsSessions = vi.spyOn(adapter, "readAgentsSessions");
 		setPresenceAdapterForTest(adapter);
 
-		await queryPresenceSnapshots({ userIds: ["user-1", "user-2", "user-1"] });
+		await queryPresenceSnapshots({ agentIds: ["agent-1", "agent-2", "agent-1"] });
 
-		expect(readUsersSessions).toHaveBeenCalledTimes(1);
-		expect(readUsersSessions).toHaveBeenCalledWith(
-			{ userIds: ["user-1", "user-2"], nowMs: expect.any(Number) },
+		expect(readAgentsSessions).toHaveBeenCalledTimes(1);
+		expect(readAgentsSessions).toHaveBeenCalledWith(
+			{ agentIds: ["agent-1", "agent-2"], nowMs: expect.any(Number) },
 			expect.any(Object),
 		);
 	});
 });
 
-describe("presence lease tokens", () => {
-	test("rejects tampering, wrong session ids, and expiry", () => {
-		process.env.PRESENCE_TOKEN_SECRET = "test-secret";
-		const token = signPresenceLeaseToken({
-			sessionId: "session-1",
-			userId: "user-1",
-			kind: "agent",
-			contextChatId: "chat-1",
-			nowMs: 1_000,
-			ttlSeconds: 60,
-		});
-
-		expect(verifyPresenceLeaseToken(token, { sessionId: "session-1", nowMs: 30_000 })).toMatchObject({
-			sessionId: "session-1",
-			userId: "user-1",
-			kind: "agent",
-			contextChatId: "chat-1",
-		});
-		expect(verifyPresenceLeaseToken(token, { sessionId: "session-2", nowMs: 30_000 })).toBeNull();
-		expect(verifyPresenceLeaseToken(`${token.slice(0, -2)}xx`, { sessionId: "session-1", nowMs: 30_000 })).toBeNull();
-		expect(verifyPresenceLeaseToken(token, { sessionId: "session-1", nowMs: 70_000 })).toBeNull();
-	});
-
-	test("rotates short-lived tokens before expiry", () => {
-		process.env.PRESENCE_TOKEN_SECRET = "test-secret";
-		const token = signPresenceLeaseToken({
-			sessionId: "session-1",
-			userId: "user-1",
-			kind: "web",
-			nowMs: 1_000,
-			ttlSeconds: 100,
-		});
-		const payload = verifyPresenceLeaseToken(token, { sessionId: "session-1", nowMs: 2_000 });
-		expect(payload).not.toBeNull();
-		if (!payload) throw new Error("Expected valid lease token payload");
-		expect(shouldRotatePresenceLeaseToken(payload, 20_000)).toBe(true);
-	});
-});
-
-function record(input: Partial<PresenceSessionRecord> & { sessionId: string; userId: string }): PresenceSessionRecord {
+function record(input: Partial<PresenceSessionRecord> & { sessionId: string; agentId: string }): PresenceSessionRecord {
 	return {
 		sessionId: input.sessionId,
-		userId: input.userId,
-		kind: input.kind ?? "web",
+		agentId: input.agentId,
 		state: input.state ?? "active",
-		contextChatId: input.contextChatId ?? null,
 		createdAtMs: input.createdAtMs ?? 0,
 		updatedAtMs: input.updatedAtMs ?? 0,
 		expiresAtMs: input.expiresAtMs ?? 60_000,

@@ -5,7 +5,7 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@server/features/contacts/contact-policy";
 import { notifyContactRequestCreated } from "@server/features/notifications";
-import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
+import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { ContactPolicySchema, CreateContactRequestBody } from "@server/schemas/contact-requests";
 import { PageInfo, PaginationQueryFields } from "@server/schemas/pagination";

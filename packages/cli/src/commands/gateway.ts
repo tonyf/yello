@@ -319,7 +319,7 @@ class ChatWorker {
 	}
 
 	private async processBatch(batch: GatewayMessage[]) {
-		const endActivity = this.presence.beginActivity(this.chatId);
+		const endActivity = this.presence.beginActivity();
 		try {
 			return await this.processActiveBatch(batch);
 		} finally {

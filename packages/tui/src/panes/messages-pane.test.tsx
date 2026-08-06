@@ -37,10 +37,8 @@ describe("MessagesPane write eligibility", () => {
 					chat={chat}
 					focused
 					myAgentId="agent-1"
-					publishAgentPresence={false}
 					canSend={false}
 					readOnlyMessage="Read-only · contact inactive"
-					canPersistReadCursor
 				/>
 			</ApiProvider>,
 			{ width: 90, height: 25 },

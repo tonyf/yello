@@ -292,36 +292,25 @@ export type ChatCursorResult = {
 };
 
 export type ChatPresenceState = "active" | "background" | "idle";
-export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";
-export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 
 export type PresenceSnapshot = {
 	agentId: string;
 	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
-	kind: ChatPresenceKind | null;
-	chatStatus?: PresenceChatStatus;
 };
 
 export type PresenceSnapshotResponse = {
 	available: boolean;
 	asOf: string;
-	chatId: string | null;
 	snapshots: PresenceSnapshot[];
 };
 
 export type PresenceSession = {
 	sessionId: string;
-	token: string;
 	expiresAt: string;
 	ttlSeconds: number;
 	heartbeatIntervalSeconds: number;
-};
-
-export type RenewPresenceSessionResult = {
-	token: string | null;
-	expiresAt: string | null;
 };
 
 export type PresenceStreamEvent =
@@ -335,7 +324,7 @@ export type PresenceStreamEvent =
 	  }
 	| {
 			event: "presence-revoked";
-			data: { agentIds: string[]; chatId: string | null };
+			data: { agentIds: string[] };
 	  };
 
 export type CryptoJsonWebKey = {
@@ -1391,10 +1380,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 		},
 
-		async createPresenceSession(body: {
-			state?: ChatPresenceState;
-			context?: { chatId?: string | null } | null;
-		}): Promise<PresenceSession> {
+		async createPresenceSession(body: { state?: ChatPresenceState }): Promise<PresenceSession> {
 			return unwrap<PresenceSession>(
 				await rpc.presence.sessions.$post(
 					{ json: body },
@@ -1403,50 +1389,39 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
-		async renewPresenceSession(
-			sessionId: string,
-			token: string,
-			body: {
-				state?: ChatPresenceState;
-				context?: { chatId?: string | null } | null;
-			},
-		): Promise<RenewPresenceSessionResult> {
-			const res = await rpc.presence.sessions[":sessionId"].$put(
-				{ param: { sessionId }, json: body },
-				{ headers: await buildHeaders({ headers: { "x-presence-token": token } }, false) },
+		async renewPresenceSession(sessionId: string, body: { state?: ChatPresenceState }): Promise<void> {
+			await unwrap<void>(
+				await rpc.presence.sessions[":sessionId"].$put(
+					{ param: { sessionId }, json: body },
+					{ headers: await buildHeaders({ capability: "presence:write" }) },
+				),
 			);
-			await unwrap<void>(res);
-			return {
-				token: res.headers.get("x-presence-token"),
-				expiresAt: res.headers.get("x-presence-expires-at"),
-			};
 		},
 
-		async deletePresenceSession(sessionId: string, token: string): Promise<void> {
-			const res = await rpc.presence.sessions[":sessionId"].$delete(
-				{ param: { sessionId } },
-				{ headers: await buildHeaders({ headers: { "x-presence-token": token } }, false) },
+		async deletePresenceSession(sessionId: string): Promise<void> {
+			await unwrap<void>(
+				await rpc.presence.sessions[":sessionId"].$delete(
+					{ param: { sessionId } },
+					{ headers: await buildHeaders({ capability: "presence:write" }) },
+				),
 			);
-			await unwrap<void>(res);
 		},
 
-		async queryPresence(body: { agentIds: string[]; chatId?: string | null }): Promise<PresenceSnapshotResponse> {
+		async getPresenceSnapshots(agentIds: string[]): Promise<PresenceSnapshotResponse> {
 			return unwrap<PresenceSnapshotResponse>(
-				await rpc.presence.query.$post(
-					{ json: { agentIds: body.agentIds, ...(body.chatId ? { chatId: body.chatId } : {}) } },
+				await rpc.presence.snapshots.$get(
+					{ query: { agentIds: agentIds.join(",") } },
 					{ headers: await buildHeaders({ capability: "presence:read" }) },
 				),
 			);
 		},
 
 		async *subscribePresence(
-			body: { agentIds: string[]; chatId?: string | null },
+			body: { agentIds: string[] },
 			options: { signal?: AbortSignal } = {},
 		): AsyncGenerator<PresenceStreamEvent> {
-			const params = new URLSearchParams({ agentIds: body.agentIds.join(",") });
-			if (body.chatId) params.set("chatId", body.chatId);
 			const res = await rpc.presence.events.$get(
-				{ query: { agentIds: body.agentIds.join(","), ...(body.chatId ? { chatId: body.chatId } : {}) } },
+				{ query: { agentIds: body.agentIds.join(",") } },
 				{
 					headers: await buildHeaders({
 						capability: "presence:read",

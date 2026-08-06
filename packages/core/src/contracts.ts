@@ -277,33 +277,19 @@ export type WithdrawContactRequestResult = { deleted: true };
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
 
 export type ChatPresenceState = "active" | "background" | "idle";
-export type ChatPresenceKind = "web" | "agent";
 export type PresencePublicStatus = "online" | "offline" | "unknown";
-export type PresenceChatStatus = "active_in_chat" | "online_elsewhere" | "offline" | "unknown";
 export type PresenceSnapshot = {
 	agentId: string;
 	status: PresencePublicStatus;
 	state: ChatPresenceState | null;
-	kind: ChatPresenceKind | null;
-	chatStatus?: PresenceChatStatus;
-};
-export type ChatPresenceParticipant = PresenceSnapshot & { connectionCount?: number; lastSeenAt: string | null };
-export type ChatPresence = {
-	chatId: string;
-	expiresInSeconds: number;
-	available?: boolean;
-	asOf?: string;
-	participants: ChatPresenceParticipant[];
 };
 export type PresenceSnapshotResponse = {
 	available: boolean;
 	asOf: string;
-	chatId: string | null;
 	snapshots: PresenceSnapshot[];
 };
 export type PresenceSession = {
 	sessionId: string;
-	token: string;
 	expiresAt: string;
 	ttlSeconds: number;
 	heartbeatIntervalSeconds: number;

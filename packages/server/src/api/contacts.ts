@@ -4,7 +4,7 @@ import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { appendDataSharingEvent } from "@server/features/data-sharing/events";
-import { invalidatePresenceAuthorization } from "@server/features/presence/presence";
+import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { ContactListResponse, ContactRemoveResponse, ContactTagsResponse } from "@server/schemas/contacts";
 import { PaginationQueryFields } from "@server/schemas/pagination";
 import { aliasedTable, and, desc, eq, gt, ilike, inArray, isNull, or, sql } from "drizzle-orm";

@@ -31,65 +31,37 @@ afterAll(async () => {
 describe("presence Redis integration", () => {
 	test("runs the multi-session lease lifecycle through the real Lua adapter", async () => {
 		const nowMs = Date.now();
-		const active = await createPresenceSession({
-			userId: "redis-user-1",
-			kind: "web",
-			state: "active",
-			context: { chatId: "chat-1" },
-			nowMs,
-		});
+		const active = await createPresenceSession({ agentId: "redis-agent-1", state: "active", nowMs });
 		const background = await createPresenceSession({
-			userId: "redis-user-1",
-			kind: "agent",
+			agentId: "redis-agent-1",
 			state: "background",
-			context: { chatId: "chat-2" },
 			nowMs: nowMs + 1,
 		});
 
 		const online = await queryPresenceSnapshots({
-			userIds: ["redis-user-1", "redis-user-2"],
-			chatId: "chat-1",
+			agentIds: ["redis-agent-1", "redis-agent-2"],
 			nowMs: nowMs + 2,
 		});
 		expect(online).toMatchObject({
 			available: true,
 			snapshots: [
-				{
-					userId: "redis-user-1",
-					status: "online",
-					state: "active",
-					chatStatus: "active_in_chat",
-				},
-				{
-					userId: "redis-user-2",
-					status: "offline",
-					chatStatus: "offline",
-				},
+				{ agentId: "redis-agent-1", status: "online", state: "active" },
+				{ agentId: "redis-agent-2", status: "offline", state: null },
 			],
 		});
 
 		await upsertPresenceSession({
 			sessionId: active.sessionId,
-			userId: "redis-user-1",
-			kind: "web",
+			agentId: "redis-agent-1",
 			state: "idle",
-			context: { chatId: "chat-2" },
 			nowMs: nowMs + 3,
 		});
-		const moved = await queryPresenceSnapshots({
-			userIds: ["redis-user-1"],
-			chatId: "chat-1",
-			nowMs: nowMs + 4,
-		});
-		expect(moved.snapshots[0]).toMatchObject({
-			status: "online",
-			state: "idle",
-			chatStatus: "online_elsewhere",
-		});
+		const idled = await queryPresenceSnapshots({ agentIds: ["redis-agent-1"], nowMs: nowMs + 4 });
+		expect(idled.snapshots[0]).toMatchObject({ status: "online", state: "idle" });
 
-		await deletePresenceSession({ sessionId: active.sessionId, userId: "redis-user-1", nowMs: nowMs + 5 });
-		await deletePresenceSession({ sessionId: background.sessionId, userId: "redis-user-1", nowMs: nowMs + 6 });
-		const offline = await queryPresenceSnapshots({ userIds: ["redis-user-1"], nowMs: nowMs + 7 });
+		await deletePresenceSession({ sessionId: active.sessionId, agentId: "redis-agent-1", nowMs: nowMs + 5 });
+		await deletePresenceSession({ sessionId: background.sessionId, agentId: "redis-agent-1", nowMs: nowMs + 6 });
+		const offline = await queryPresenceSnapshots({ agentIds: ["redis-agent-1"], nowMs: nowMs + 7 });
 		expect(offline.snapshots[0]?.status).toBe("offline");
 	});
 
@@ -97,28 +69,20 @@ describe("presence Redis integration", () => {
 		const nowMs = Date.now();
 		const redis = getRedisClient();
 		if (!redis) throw new Error("Expected the Bun Redis client");
-		const revisionKey = "presence:v2:{redis-renewal-user}:revision";
-		const sessionsKey = "presence:v2:{redis-renewal-user}:sessions";
+		const revisionKey = "presence:v2:{redis-renewal-agent}:revision";
+		const sessionsKey = "presence:v2:{redis-renewal-agent}:sessions";
 
-		const lease = await createPresenceSession({
-			userId: "redis-renewal-user",
-			kind: "web",
-			state: "active",
-			context: { chatId: "chat-1" },
-			nowMs,
-		});
+		const lease = await createPresenceSession({ agentId: "redis-renewal-agent", state: "active", nowMs });
 		const createdRevision = Number(await redis.send("GET", [revisionKey]));
 		const createdEntry = JSON.parse((await redis.send("HGET", [sessionsKey, lease.sessionId])) as string) as {
 			createdAtMs: number;
 		};
 
-		// Same state and context: a pure TTL refresh must not bump the revision or republish.
+		// Same state: a pure TTL refresh must not bump the revision or republish.
 		await upsertPresenceSession({
 			sessionId: lease.sessionId,
-			userId: "redis-renewal-user",
-			kind: "web",
+			agentId: "redis-renewal-agent",
 			state: "active",
-			context: { chatId: "chat-1" },
 			nowMs: nowMs + 1_000,
 		});
 		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision);
@@ -132,96 +96,30 @@ describe("presence Redis integration", () => {
 		// A state transition is observable and must publish.
 		await upsertPresenceSession({
 			sessionId: lease.sessionId,
-			userId: "redis-renewal-user",
-			kind: "web",
+			agentId: "redis-renewal-agent",
 			state: "idle",
-			context: { chatId: "chat-1" },
 			nowMs: nowMs + 2_000,
 		});
 		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision + 1);
 
-		// A context switch is observable too.
-		await upsertPresenceSession({
-			sessionId: lease.sessionId,
-			userId: "redis-renewal-user",
-			kind: "web",
-			state: "idle",
-			context: { chatId: "chat-2" },
-			nowMs: nowMs + 3_000,
-		});
-		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision + 2);
-
 		// Deleting a missing session is a no-op and must not bump the revision.
-		await deletePresenceSession({ sessionId: "missing", userId: "redis-renewal-user", nowMs: nowMs + 4_000 });
-		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision + 2);
-	});
-
-	test("publishes when a renewal changes the aggregate visible kind", async () => {
-		const nowMs = Date.now();
-		const redis = getRedisClient();
-		if (!redis) throw new Error("Expected the Bun Redis client");
-		const revisionKey = "presence:v2:{redis-kind-user}:revision";
-
-		const webLease = await createPresenceSession({
-			userId: "redis-kind-user",
-			kind: "web",
-			state: "idle",
-			nowMs,
-		});
-		await createPresenceSession({
-			userId: "redis-kind-user",
-			kind: "agent",
-			state: "idle",
-			nowMs: nowMs + 1,
-		});
-
-		const before = await queryPresenceSnapshots({ userIds: ["redis-kind-user"], nowMs: nowMs + 2 });
-		expect(before.snapshots[0]?.kind).toBe("agent");
-		const beforeRevision = Number(await redis.send("GET", [revisionKey]));
-
-		await upsertPresenceSession({
-			sessionId: webLease.sessionId,
-			userId: "redis-kind-user",
-			kind: "web",
-			state: "idle",
-			nowMs: nowMs + 3,
-		});
-
-		const after = await queryPresenceSnapshots({ userIds: ["redis-kind-user"], nowMs: nowMs + 4 });
-		expect(after.snapshots[0]?.kind).toBe("web");
-		const changedRevision = Number(await redis.send("GET", [revisionKey]));
-		expect(changedRevision).toBe(beforeRevision + 1);
-
-		// Once this session is already the aggregate winner, its next pure renewal
-		// is again unobservable and should not fan out.
-		await upsertPresenceSession({
-			sessionId: webLease.sessionId,
-			userId: "redis-kind-user",
-			kind: "web",
-			state: "idle",
-			nowMs: nowMs + 5,
-		});
-		expect(Number(await redis.send("GET", [revisionKey]))).toBe(changedRevision);
+		await deletePresenceSession({ sessionId: "missing", agentId: "redis-renewal-agent", nowMs: nowMs + 3_000 });
+		expect(Number(await redis.send("GET", [revisionKey]))).toBe(createdRevision + 1);
 	});
 
 	test("publishes when delete prunes expired sessions even if its target is absent", async () => {
 		const nowMs = Date.now();
 		const redis = getRedisClient();
 		if (!redis) throw new Error("Expected the Bun Redis client");
-		const revisionKey = "presence:v2:{redis-delete-prune-user}:revision";
-		const sessionsKey = "presence:v2:{redis-delete-prune-user}:sessions";
+		const revisionKey = "presence:v2:{redis-delete-prune-agent}:revision";
+		const sessionsKey = "presence:v2:{redis-delete-prune-agent}:sessions";
 
-		await createPresenceSession({
-			userId: "redis-delete-prune-user",
-			kind: "web",
-			state: "active",
-			nowMs,
-		});
+		await createPresenceSession({ agentId: "redis-delete-prune-agent", state: "active", nowMs });
 		const beforeRevision = Number(await redis.send("GET", [revisionKey]));
 
 		await deletePresenceSession({
 			sessionId: "missing",
-			userId: "redis-delete-prune-user",
+			agentId: "redis-delete-prune-agent",
 			nowMs: nowMs + PRESENCE_LEASE_TTL_SECONDS * 1_000 + 1,
 		});
 
@@ -234,8 +132,7 @@ describe("presence Redis integration", () => {
 		for (let index = 0; index < 10; index++) {
 			await upsertPresenceSession({
 				sessionId: `capped-session-${index}`,
-				userId: "redis-capped-user",
-				kind: "agent",
+				agentId: "redis-capped-agent",
 				state: "active",
 				nowMs: nowMs + index,
 			});
@@ -243,17 +140,16 @@ describe("presence Redis integration", () => {
 
 		const redis = getRedisClient();
 		if (!redis) throw new Error("Expected the Bun Redis client");
-		const sessionCount = await redis.send("HLEN", ["presence:v2:{redis-capped-user}:sessions"]);
+		const sessionCount = await redis.send("HLEN", ["presence:v2:{redis-capped-agent}:sessions"]);
 		expect(sessionCount).toBe(8);
 
 		await upsertPresenceSession({
 			sessionId: "already-expired",
-			userId: "redis-expired-user",
-			kind: "web",
+			agentId: "redis-expired-agent",
 			state: "active",
 			nowMs: nowMs - 61_000,
 		});
-		const expired = await queryPresenceSnapshots({ userIds: ["redis-expired-user"], nowMs });
+		const expired = await queryPresenceSnapshots({ agentIds: ["redis-expired-agent"], nowMs });
 		expect(expired).toMatchObject({ available: true, snapshots: [{ status: "offline" }] });
 	});
 });

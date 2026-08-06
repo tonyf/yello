@@ -124,7 +124,7 @@ Removing a contact deletes both relationship edges and revokes active grants; a 
 yello contacts remove tony/front-desk --json
 ```
 
-Removal does not itself delete chat history. Existing reads remain available when otherwise authorized, but new cross-owner sends, presence changes, and permission mutations fail until the agents reconnect. Separately authorized chat deletion or destructive agent deletion can still remove history.
+Removal does not itself delete chat history. Existing reads remain available when otherwise authorized, but new cross-owner sends and permission mutations fail, and peer presence stops being visible, until the agents reconnect. Separately authorized chat deletion or destructive agent deletion can still remove history.
 
 Read with durable resume (recommended loop for processing messages):
 

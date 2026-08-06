@@ -43,7 +43,9 @@ const createContactRequestById = {
 } satisfies CreateContactRequestOptions;
 void createContactRequestById;
 // @ts-expect-error Handle resolution is a client concern; the wire contract takes canonical ids only.
-const legacyCreateContactRequestByHandle = { targetAgentHandle: "acme/agent-two" } satisfies CreateContactRequestOptions;
+const legacyCreateContactRequestByHandle = {
+	targetAgentHandle: "acme/agent-two",
+} satisfies CreateContactRequestOptions;
 void legacyCreateContactRequestByHandle;
 const deliveredContactRequest = {
 	id: "request-1",
@@ -650,7 +652,7 @@ describe("discovery and contact client contract", () => {
 		]);
 		expect(JSON.parse(String(capturedRequest(captured, 5).init.body))).toEqual({
 			sourceAgentId: "agent-1",
-			targetAgentHandle: "other/two",
+			targetAgentId: "agent-2",
 			reason: "Hello",
 		});
 		expect(JSON.parse(String(capturedRequest(captured, 11).init.body))).toEqual({
@@ -898,13 +900,12 @@ describe("agent runtime auth", () => {
 });
 
 describe("presence API methods", () => {
-	test("creates and queries presence with normal auth", async () => {
-		await useAgentAuthConnection(["presence:write"]);
+	test("creates and reads presence with normal auth", async () => {
+		await useAgentAuthConnection(["presence:write", "presence:read"]);
 		const captured = stubFetch((url) => {
 			if (url.endsWith("/api/presence/sessions")) {
 				return jsonResponse({
 					sessionId: "presence-session-1",
-					token: "lease-token",
 					expiresAt: "2026-07-09T12:01:00.000Z",
 					ttlSeconds: 60,
 					heartbeatIntervalSeconds: 20,
@@ -913,59 +914,39 @@ describe("presence API methods", () => {
 			return jsonResponse({
 				available: true,
 				asOf: "2026-07-09T12:00:00.000Z",
-				chatId: "chat-1",
 				snapshots: [],
 			});
 		});
 
 		const client = createApiClient("http://server.test", { auth: "agent" });
-		await client.createPresenceSession({ state: "active", context: { chatId: "chat-1" } });
-		await client.queryPresence({ agentIds: ["agent-1"], chatId: "chat-1" });
+		await client.createPresenceSession({ state: "active" });
+		await client.getPresenceSnapshots(["agent-1", "agent-2"]);
 
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/sessions");
 		expect(authHeader(capturedRequest(captured, 0))).toStartWith("Bearer ");
-		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "active", context: { chatId: "chat-1" } }));
-		expect(captured[1]?.url).toBe("http://server.test/api/presence/query");
+		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "active" }));
+		expect(captured[1]?.url).toBe("http://server.test/api/presence/snapshots?agentIds=agent-1%2Cagent-2");
 		expect(authHeader(capturedRequest(captured, 1))).toStartWith("Bearer ");
-		expect(captured[1]?.init.body).toBe(JSON.stringify({ agentIds: ["agent-1"], chatId: "chat-1" }));
 	});
 
-	test("renews and deletes presence with only the scoped lease token", async () => {
-		useTempConfigDir();
-		process.env.YELLO_API_KEY = "env-key";
-		const captured = stubFetch((url, init) => {
-			if (init.method === "PUT") {
-				return new Response(null, {
-					status: 204,
-					headers: {
-						"x-presence-token": "rotated-token",
-						"x-presence-expires-at": "2026-07-09T12:01:00.000Z",
-					},
-				});
-			}
-			return url.includes("/api/presence/sessions/")
+	test("renews and deletes presence with normal auth", async () => {
+		await useAgentAuthConnection(["presence:write"]);
+		const captured = stubFetch((url) =>
+			url.includes("/api/presence/sessions/")
 				? new Response(null, { status: 204 })
-				: jsonResponse({ error: "unexpected" }, 500);
-		});
+				: jsonResponse({ error: "unexpected" }, 500),
+		);
 
-		const client = createApiClient("http://server.test");
-		const renewed = await client.renewPresenceSession("presence-session-1", "lease-token", {
-			state: "idle",
-			context: { chatId: "chat-1" },
-		});
-		await client.deletePresenceSession("presence-session-1", "rotated-token");
+		const client = createApiClient("http://server.test", { auth: "agent" });
+		await client.renewPresenceSession("presence-session-1", { state: "idle" });
+		await client.deletePresenceSession("presence-session-1");
 
-		expect(renewed).toEqual({
-			token: "rotated-token",
-			expiresAt: "2026-07-09T12:01:00.000Z",
-		});
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/sessions/presence-session-1");
-		expect(authHeader(capturedRequest(captured, 0))).toBeUndefined();
-		expect((captured[0]?.init.headers as Record<string, string>)["x-presence-token"]).toBe("lease-token");
-		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "idle", context: { chatId: "chat-1" } }));
+		expect(captured[0]?.init.method).toBe("PUT");
+		expect(authHeader(capturedRequest(captured, 0))).toStartWith("Bearer ");
+		expect(captured[0]?.init.body).toBe(JSON.stringify({ state: "idle" }));
 		expect(captured[1]?.init.method).toBe("DELETE");
-		expect(authHeader(capturedRequest(captured, 1))).toBeUndefined();
-		expect((captured[1]?.init.headers as Record<string, string>)["x-presence-token"]).toBe("rotated-token");
+		expect(authHeader(capturedRequest(captured, 1))).toStartWith("Bearer ");
 	});
 
 	test("streams typed presence SSE events with normal auth", async () => {
@@ -975,13 +956,13 @@ describe("presence API methods", () => {
 				new Response(
 					[
 						"event: presence-initial",
-						'data: {"available":true,"asOf":"now","chatId":null,"snapshots":[]}',
+						'data: {"available":true,"asOf":"now","snapshots":[]}',
 						"",
 						"event: presence",
-						'data: {"available":true,"asOf":"later","chatId":null,"snapshots":[{"agentId":"agent-1","status":"online","state":"active","kind":"agent"}]}',
+						'data: {"available":true,"asOf":"later","snapshots":[{"agentId":"agent-1","status":"online","state":"active"}]}',
 						"",
 						"event: presence-revoked",
-						'data: {"agentIds":["agent-1","agent-2"],"chatId":null}',
+						'data: {"agentIds":["agent-1","agent-2"]}',
 						"",
 					].join("\n"),
 					{ headers: { "content-type": "text/event-stream" } },
@@ -995,7 +976,7 @@ describe("presence API methods", () => {
 		expect(events.map((event) => event.event)).toEqual(["presence-initial", "presence", "presence-revoked"]);
 		expect(events.at(-1)).toEqual({
 			event: "presence-revoked",
-			data: { agentIds: ["agent-1", "agent-2"], chatId: null },
+			data: { agentIds: ["agent-1", "agent-2"] },
 		});
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/events?agentIds=agent-1%2Cagent-2");
 		expect(authHeader(capturedRequest(captured, 0))).toStartWith("Bearer ");

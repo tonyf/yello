@@ -9,6 +9,136 @@ import {
 } from "../../scripts/auth-schema-generation";
 
 const userReference = 'userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),';
+const legacyRelationsFixture = `export const userRelations = relations(user, ({ many }) => ({
+  sessions: many(session),
+  accounts: many(account),
+  agentHosts: many(agentHost),
+  agents: many(agent),
+  agentCapabilityGrants: many(agentCapabilityGrant),
+  approvalRequests: many(approvalRequest),
+  teamMembers: many(teamMember),
+  members: many(member),
+  invitations: many(invitation),
+}));
+
+export const sessionRelations = relations(session, ({ one }) => ({
+  user: one(user, {
+    fields: [session.userId],
+    references: [user.id],
+  }),
+}));
+
+export const accountRelations = relations(account, ({ one }) => ({
+  user: one(user, {
+    fields: [account.userId],
+    references: [user.id],
+  }),
+}));
+
+export const agentHostRelations = relations(agentHost, ({ one, many }) => ({
+  user: one(user, {
+    fields: [agentHost.userId],
+    references: [user.id],
+  }),
+  agents: many(agent),
+  approvalRequests: many(approvalRequest),
+}));
+
+export const agentRelations = relations(agent, ({ one, many }) => ({
+  user: one(user, {
+    fields: [agent.userId],
+    references: [user.id],
+  }),
+  agentHost: one(agentHost, {
+    fields: [agent.hostId],
+    references: [agentHost.id],
+  }),
+  agentCapabilityGrants: many(agentCapabilityGrant),
+  approvalRequests: many(approvalRequest),
+}));
+
+export const agentCapabilityGrantDeniedByRelations = relations(agentCapabilityGrant, ({ one }) => ({
+  user: one(user, {
+    fields: [agentCapabilityGrant.deniedBy],
+    references: [user.id],
+  }),
+}));
+
+export const agentCapabilityGrantGrantedByRelations = relations(agentCapabilityGrant, ({ one }) => ({
+  user: one(user, {
+    fields: [agentCapabilityGrant.grantedBy],
+    references: [user.id],
+  }),
+}));
+
+export const agentCapabilityGrantRelations = relations(agentCapabilityGrant, ({ one }) => ({
+  agent: one(agent, {
+    fields: [agentCapabilityGrant.agentId],
+    references: [agent.id],
+  }),
+}));
+
+export const approvalRequestRelations = relations(approvalRequest, ({ one }) => ({
+  agent: one(agent, {
+    fields: [approvalRequest.agentId],
+    references: [agent.id],
+  }),
+  agentHost: one(agentHost, {
+    fields: [approvalRequest.hostId],
+    references: [agentHost.id],
+  }),
+  user: one(user, {
+    fields: [approvalRequest.userId],
+    references: [user.id],
+  }),
+}));
+
+export const organizationRelations = relations(organization, ({ many }) => ({
+  teams: many(team),
+  members: many(member),
+  invitations: many(invitation),
+}));
+
+export const teamRelations = relations(team, ({ one, many }) => ({
+  organization: one(organization, {
+    fields: [team.organizationId],
+    references: [organization.id],
+  }),
+  teamMembers: many(teamMember),
+}));
+
+export const teamMemberRelations = relations(teamMember, ({ one }) => ({
+  team: one(team, {
+    fields: [teamMember.teamId],
+    references: [team.id],
+  }),
+  user: one(user, {
+    fields: [teamMember.userId],
+    references: [user.id],
+  }),
+}));
+
+export const memberRelations = relations(member, ({ one }) => ({
+  organization: one(organization, {
+    fields: [member.organizationId],
+    references: [organization.id],
+  }),
+  user: one(user, {
+    fields: [member.userId],
+    references: [user.id],
+  }),
+}));
+
+export const invitationRelations = relations(invitation, ({ one }) => ({
+  organization: one(organization, {
+    fields: [invitation.organizationId],
+    references: [organization.id],
+  }),
+  user: one(user, {
+    fields: [invitation.inviterId],
+    references: [user.id],
+  }),
+}));`;
 const temporaryDirectories: string[] = [];
 
 function rawFixture() {
@@ -111,7 +241,12 @@ export const deviceCode = pgTable("device_code", {
   clientId: text("client_id"),
   scope: text("scope"),
 });
+${legacyRelationsFixture}
 `;
+}
+
+function insertBeforeLegacyRelations(source: string, addition: string): string {
+	return source.replace(legacyRelationsFixture, `${addition}\n${legacyRelationsFixture}`);
 }
 
 async function makeTemporaryDirectory() {
@@ -139,6 +274,27 @@ describe("transformAuthSchema", () => {
 		expect(transformed).toContain('index("deviceCode_userCode_idx").on(table.userCode)');
 		expect(transformed).toContain('index("deviceCode_userId_idx").on(table.userId)');
 		expect(transformed).toContain('index("deviceCode_status_idx").on(table.status)');
+		expect(transformed).not.toContain(legacyRelationsFixture);
+		expect(transformed).not.toContain('import { relations } from "drizzle-orm"');
+		expect(transformed).not.toContain("Relations = relations(");
+	});
+
+	it("fails closed when the legacy relation section is missing", () => {
+		expect(() => transformAuthSchema(rawFixture().replace(legacyRelationsFixture, ""))).toThrow(
+			"legacy relation section occurred 0 times; expected exactly 1",
+		);
+	});
+
+	it("fails closed when the legacy relation section is malformed", () => {
+		expect(() =>
+			transformAuthSchema(rawFixture().replace("sessions: many(session)", "sessions: many(account)")),
+		).toThrow("legacy relation section was malformed");
+	});
+
+	it("fails closed instead of deleting unexpected code after the legacy relation section", () => {
+		expect(() => transformAuthSchema(`${rawFixture()}export const unexpected = true;\n`)).toThrow(
+			"legacy relation section was malformed or followed by unexpected code",
+		);
 	});
 
 	it("fails closed when a required anchor is missing", () => {
@@ -159,7 +315,7 @@ describe("transformAuthSchema", () => {
 
 	it("does not rewrite an identical user reference in an unrelated table", () => {
 		const unrelatedReference = `export const auditLog = pgTable("audit_log", {\n  ${userReference}\n});\n`;
-		const transformed = transformAuthSchema(`${rawFixture()}${unrelatedReference}`);
+		const transformed = transformAuthSchema(insertBeforeLegacyRelations(rawFixture(), unrelatedReference));
 
 		expect(transformed).toContain(unrelatedReference.trim());
 	});
@@ -168,9 +324,9 @@ describe("transformAuthSchema", () => {
 		const missingHostReference = rawFixture().replace(userReference, 'userId: text("user_id"),');
 		const adversarialReference = `export const auditLog = pgTable("audit_log", {\n  ${userReference}\n});\n`;
 
-		expect(() => transformAuthSchema(`${missingHostReference}${adversarialReference}`)).toThrow(
-			"Agent Auth nullable host user reference anchor occurred 0 times in agent_host; expected 1",
-		);
+		expect(() =>
+			transformAuthSchema(insertBeforeLegacyRelations(missingHostReference, adversarialReference)),
+		).toThrow("Agent Auth nullable host user reference anchor occurred 0 times in agent_host; expected 1");
 	});
 
 	it("rejects a user timestamp repair moved to an unrelated table", () => {
@@ -183,9 +339,9 @@ describe("transformAuthSchema", () => {
 		const missingUserTimestamp = rawFixture().replace(userTimestampAnchor, 'image: text("image"),');
 		const adversarialTimestamp = `export const auditLog = pgTable("audit_log", {\n  ${userTimestampAnchor}\n});\n`;
 
-		expect(() => transformAuthSchema(`${missingUserTimestamp}${adversarialTimestamp}`)).toThrow(
-			"user timestamp defaults anchor occurred 0 times in user; expected 1",
-		);
+		expect(() =>
+			transformAuthSchema(insertBeforeLegacyRelations(missingUserTimestamp, adversarialTimestamp)),
+		).toThrow("user timestamp defaults anchor occurred 0 times in user; expected 1");
 	});
 });
 

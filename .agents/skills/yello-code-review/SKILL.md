@@ -384,7 +384,7 @@ privacy, migrations, billing, destructive lifecycle behavior, or cross-store cha
 
 Follow the model policy in `AGENTS.md`: use fable-5 or opus-4.8 for the primary independent
 implementation review when that workflow is available and authorized. A separate
-read-only gpt-5.5/Codex review is useful as an additional perspective. If the premium
+read-only gpt-5.6/Codex review is useful as an additional perspective. If the premium
 review workflow is unavailable, run the strongest available clean-room read-only review
 and disclose that limitation instead of silently treating self-review as independent.
 

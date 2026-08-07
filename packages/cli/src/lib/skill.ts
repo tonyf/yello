@@ -5,19 +5,26 @@ import { dirname, join, resolve } from "node:path";
 export const SKILL_NAME = "yello-agent";
 
 /**
- * The skill bundled with this package (packages/cli/skill/).
+ * The Agent Plugin bundled with this package (packages/cli/skill/): a root
+ * plugin.json with the skill at skills/yello-agent/SKILL.md, per the Agent
+ * Plugins standard (https://agent-plugins.org).
  *
  * The relative location of `skill/` depends on where this module runs from:
  * `src/lib/skill.ts` in development (`../../skill`) versus the bundled
  * `dist/index.js` in the published npm package (`../skill`).
  */
-export function bundledSkillDir() {
+export function bundledPluginDir() {
 	const moduleDir = dirname(Bun.fileURLToPath(import.meta.url));
 	const candidates = [resolve(moduleDir, "..", "skill"), resolve(moduleDir, "..", "..", "skill")];
 	for (const candidate of candidates) {
-		if (existsSync(join(candidate, "SKILL.md"))) return candidate;
+		if (existsSync(join(candidate, "skills", SKILL_NAME, "SKILL.md"))) return candidate;
 	}
 	return candidates[1] as string;
+}
+
+/** The yello-agent skill directory inside the bundled plugin. */
+export function bundledSkillDir() {
+	return join(bundledPluginDir(), "skills", SKILL_NAME);
 }
 
 export function bundledSkillMarkdown() {

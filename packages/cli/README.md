@@ -100,8 +100,11 @@ yello skill install --dir <path> # custom skills directory for other harnesses
 yello skill show                 # print SKILL.md to stdout
 ```
 
-The canonical source lives at `packages/cli/skill/SKILL.md`; the copy checked into this
-repo's `.claude/skills/` is generated from it via `yello skill install --project`.
+The bundled package at `packages/cli/skill/` is an [Agent Plugin](https://agent-plugins.org):
+a root `plugin.json` with the skill at `skills/yello-agent/SKILL.md`, so plugin-capable
+clients can consume the directory as-is while `yello skill install` copies just the skill
+into a harness skills directory. The copy checked into this repo's `.claude/skills/` is
+generated from it via `yello skill install --project`.
 
 ## JSON output
 

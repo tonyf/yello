@@ -30,12 +30,9 @@
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
 	"dependencies": {
-		"@better-auth/agent-auth": "^0.4.5",
-		"@yellobook/core": "workspace:*",
-		"autumn-js": "^1.2.31",
-		"@better-auth/api-key": "1.6.14",
-		"@better-auth/core": "1.6.14",
-		"@better-auth/infra": "^0.2.6",
+		"@better-auth/agent-auth": "^0.6.2",
+		"@better-auth/core": "1.6.25",
+		"@better-auth/infra": "^0.3.7",
 		"@hono/standard-validator": "^0.2.2",
 		"@react-email/components": "^1.0.12",
 		"@s2-dev/streamstore": "^0.22.8",
@@ -43,9 +40,11 @@
 		"@sentry/bun": "^10.56.0",
 		"@turbopuffer/turbopuffer": "^1.22.0",
 		"@valibot/to-json-schema": "^1.6.0",
-		"better-auth": "1.6.14",
+		"@yellobook/core": "workspace:*",
+		"autumn-js": "^1.2.31",
+		"better-auth": "1.6.25",
 		"dotenv": "^17.4.1",
-		"drizzle-orm": "^0.45.2",
+		"drizzle-orm": "^1.0.0-rc.4",
 		"hono": "^4.12.12",
 		"hono-openapi": "^1.3.0",
 		"openai": "^6.34.0",
@@ -60,7 +59,7 @@
 		"@types/pg": "^8.20.0",
 		"@types/react": "^19.2.14",
 		"atmn": "^1.1.10",
-		"drizzle-kit": "^0.31.10",
+		"drizzle-kit": "^1.0.0-rc.4",
 		"vitest": "3"
 	}
 }

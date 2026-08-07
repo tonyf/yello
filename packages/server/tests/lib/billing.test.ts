@@ -6,7 +6,26 @@ const autumnMocks = vi.hoisted(() => ({
 	track: vi.fn(),
 }));
 
+const insertChain = vi.hoisted(() => ({
+	values: vi.fn(),
+	onConflictDoUpdate: vi.fn(async () => undefined),
+}));
+
 vi.mock("@server/infra/logger", () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("@server/db", () => ({
+	db: {
+		insert: vi.fn(() => {
+			insertChain.values.mockReturnValue({ onConflictDoUpdate: insertChain.onConflictDoUpdate });
+			return { values: insertChain.values };
+		}),
+	},
+}));
+vi.mock("@server/db/schema", () => ({
+	externalSyncJob: { kind: { name: "kind" }, subjectId: { name: "subjectId" }, version: { name: "version" } },
+}));
+vi.mock("drizzle-orm", () => ({
+	sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }),
+}));
 vi.mock("autumn-js", () => ({
 	Autumn: vi.fn(() => ({
 		check: autumnMocks.check,
@@ -15,7 +34,28 @@ vi.mock("autumn-js", () => ({
 	})),
 }));
 
-const { canAddAgent, getAgentBillingUsage, trackAgentBillingDifference } = await import("@server/features/billing");
+const { canAddAgent, enqueueAgentBillingSync, getAgentBillingUsage, trackAgentBillingDifference } = await import(
+	"@server/features/billing"
+);
+
+describe("agent billing enqueue", () => {
+	test("upserts the reconciliation job pending with claim columns cleared", async () => {
+		await enqueueAgentBillingSync("owner-1");
+
+		expect(insertChain.values).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "agent_billing", subjectId: "owner-1" }),
+		);
+		const conflict = insertChain.onConflictDoUpdate.mock.calls[0]?.[0] as {
+			set: Record<string, unknown>;
+		};
+		expect(conflict.set).toMatchObject({
+			status: "pending",
+			claimToken: null,
+			claimedAt: null,
+			claimExpiresAt: null,
+		});
+	});
+});
 
 describe("agent billing", () => {
 	beforeEach(() => {

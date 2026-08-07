@@ -1,13 +1,14 @@
 import { apiKey } from "@better-auth/api-key";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { canAddAgent } from "@server/features/billing";
+import { canAddAgent, enqueueAgentBillingSync } from "@server/features/billing";
 import {
 	sendCollaboratorInviteEmail,
 	sendEmail,
 	sendResetPasswordEmail,
 	sendVerificationEmail,
 } from "@server/infra/email";
+import { logger, serializeError } from "@server/infra/logger";
 import { getPortlessTrustedOrigins, getWebUrl } from "@server/infra/portless";
 import { autumn } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
@@ -52,14 +53,19 @@ async function agentQuotaSubject(ctx: {
 		return session?.user.id ?? null;
 	}
 	if (ctx.path === "/agent/register") {
-		const iss = decodeBearerClaims(ctx.headers)?.iss;
-		if (typeof iss !== "string" || !iss) return null;
-		const host =
-			(await db.query.agentHost.findFirst({ where: { id: { eq: iss } } })) ??
-			(await db.query.agentHost.findFirst({ where: { kid: { eq: iss } } }));
-		return host?.userId ?? null;
+		return registeringHostOwnerId(ctx.headers);
 	}
 	return null;
+}
+
+/** The linked host's owning user for a /agent/register request, from the bearer `iss` claim. */
+async function registeringHostOwnerId(headers: Headers | undefined): Promise<string | null> {
+	const iss = decodeBearerClaims(headers)?.iss;
+	if (typeof iss !== "string" || !iss) return null;
+	const host =
+		(await db.query.agentHost.findFirst({ where: { id: { eq: iss } } })) ??
+		(await db.query.agentHost.findFirst({ where: { kid: { eq: iss } } }));
+	return host?.userId ?? null;
 }
 
 export const auth = betterAuth({
@@ -125,6 +131,21 @@ export const auth = betterAuth({
 			const [owned] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, ownerId));
 			if (!(await canAddAgent(ownerId, Number(owned?.value ?? 0)))) {
 				throw new APIError("PAYMENT_REQUIRED", { message: "Agent limit reached for your plan." });
+			}
+		}),
+		// Registration creates the agent row inside the plugin, so the Autumn
+		// usage job enqueues here — the deletion counterpart lives in the agents
+		// route. After hooks also run for failed endpoints (returned is the
+		// APIError), and a failed enqueue must not fail a registration that
+		// already committed: the reconcile-all script is the backstop.
+		after: createAuthMiddleware(async (ctx) => {
+			if (ctx.path !== "/agent/register") return;
+			if (ctx.context.returned instanceof APIError) return;
+			try {
+				const ownerId = await registeringHostOwnerId(ctx.headers);
+				if (ownerId) await enqueueAgentBillingSync(ownerId);
+			} catch (error) {
+				logger.warn("agent billing enqueue failed after registration", serializeError(error));
 			}
 		}),
 	},

@@ -16,13 +16,40 @@
  * than blocking core product flows on a billing outage.
  */
 
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { logger } from "@server/infra/logger";
 import { Autumn } from "autumn-js";
+import { sql } from "drizzle-orm";
 
 export const BILLING_FEATURES = {
 	agents: "agents",
 	organization: "organization",
 } as const;
+
+/**
+ * Enqueue (or re-arm) the durable agent-billing reconciliation job for a user.
+ * Desired-state convergence makes double-enqueues harmless. The version bump
+ * supersedes any in-flight claim, and clearing the claim columns keeps the
+ * claim-consistency check satisfied when re-arming a 'processing' row.
+ */
+export async function enqueueAgentBillingSync(userId: string) {
+	await db
+		.insert(schema.externalSyncJob)
+		.values({ id: crypto.randomUUID(), kind: "agent_billing", subjectId: userId })
+		.onConflictDoUpdate({
+			target: [schema.externalSyncJob.kind, schema.externalSyncJob.subjectId],
+			set: {
+				version: sql`${schema.externalSyncJob.version} + 1`,
+				status: "pending",
+				availableAt: new Date(),
+				updatedAt: new Date(),
+				claimToken: null,
+				claimedAt: null,
+				claimExpiresAt: null,
+			},
+		});
+}
 
 let cachedClient: Autumn | null = null;
 

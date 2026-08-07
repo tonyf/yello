@@ -3,6 +3,7 @@ import * as schema from "@server/db/schema";
 import { generateUniqueUsername, isValidUsername, normalizeUsername } from "@server/features/agents/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { enqueueAgentBillingSync } from "@server/features/billing";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
@@ -430,23 +431,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			await db.delete(schema.agent).where(eq(schema.agent.id, id));
 
 			// Billing reconciles from the durable job, replacing the old DB triggers.
-			await db
-				.insert(schema.externalSyncJob)
-				.values({ id: crypto.randomUUID(), kind: "agent_billing", subjectId: user.id })
-				.onConflictDoUpdate({
-					target: [schema.externalSyncJob.kind, schema.externalSyncJob.subjectId],
-					set: {
-						version: sql`${schema.externalSyncJob.version} + 1`,
-						status: "pending",
-						availableAt: new Date(),
-						updatedAt: new Date(),
-						// Yank any in-flight claim: the version bump supersedes it, and the
-						// claim-consistency check forbids 'pending' rows with claim fields set.
-						claimToken: null,
-						claimedAt: null,
-						claimExpiresAt: null,
-					},
-				});
+			await enqueueAgentBillingSync(user.id);
 			await invalidatePresenceAuthorization([id, ...peers.map((peer) => peer.peerAgentId)]);
 
 			return c.json({ removed: true });

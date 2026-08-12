@@ -85,47 +85,36 @@ export type PresenceSnapshotResponse = CorePresenceSnapshotResponse;
 // mode; an `ask` value blocks a send until the sender's owner approves a per-value grant.
 export type ChatPermissionRequest = {
 	id: string;
-	kind: "pii";
 	category: PiiCategory;
 	/** Masked preview of the requested value (e.g. `t***@example.com`); never the raw PII. */
 	preview: string;
 	/** Free-text justification supplied by the requesting agent. Render as untrusted text. */
 	context: string | null;
-	status: "pending" | "approved" | "denied";
+	status: "pending" | "approved" | "denied" | "expired";
 	createdAt: string;
 	decidedAt: string | null;
 	expiresAt: string | null;
 };
 
+/** Item of `GET /api/chats/:chatId/grants` — `value` is decrypted for active grants, null when revoked. */
 export type ChatShareGrant = {
 	id: string;
+	fromAgentId: string;
+	toAgentId: string;
 	category: PiiCategory;
 	valueHash: string;
-	createdAt: string;
-};
-
-export type ChatPiiReveal = {
-	id: string;
-	category: PiiCategory;
 	value: string | null;
+	createdAt: string;
 	revokedAt: string | null;
 };
 
-/** Response of `GET /api/chats/:chatId/permissions?senderAgentId=` — one sender's outbound side. */
-export type ChatPermissions = {
+/** Response of `GET /api/chats/:chatId/policies/:agentId` — one sender's outbound side. */
+export type ChatPolicyModes = {
 	chatId: string;
 	senderAgentId: string;
 	recipientAgentId: string;
-	modes: Record<PiiCategory, PiiMode>;
 	policy: unknown | null;
-	grants: ChatShareGrant[];
-	requests: ChatPermissionRequest[];
-};
-
-/** Response of `GET /api/chats/:chatId/permissions/reveals` — active or revoked granted PII values. */
-export type ChatPiiRevealsResponse = {
-	chatId: string;
-	reveals: ChatPiiReveal[];
+	modes: Record<PiiCategory, PiiMode>;
 };
 
 export type ContactRequestAgent = CoreContactRequestAgent;

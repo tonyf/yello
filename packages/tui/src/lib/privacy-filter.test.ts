@@ -6,8 +6,8 @@ describe("TUI outbound privacy guard", () => {
 	test("requests policy modes for the selected managed sender", async () => {
 		let requestedSenderAgentId: string | undefined;
 		const api: ChatPermissionsSource = {
-			getChatPermissions: async (_chatId, options) => {
-				requestedSenderAgentId = options?.senderAgentId;
+			getChatPolicy: async (_chatId, agentId) => {
+				requestedSenderAgentId = agentId;
 				return { modes: { email: "redact" } };
 			},
 		};

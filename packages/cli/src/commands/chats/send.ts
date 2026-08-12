@@ -60,7 +60,7 @@ const sendCommand = defineCommand({
 
 			// On-device PII redaction (redact-mode categories only): model stage
 			// when the daemon is running, then local regexes for structured values.
-			const guarded = await guardChatMessage(runtime.api, chatId, message);
+			const guarded = await guardChatMessage(runtime.api, chatId, runtime.agent.id, message);
 
 			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text });
 			const offset = result.append.start.seqNum;

@@ -381,8 +381,8 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 	});
 
 	test("guardChatMessage redacts using the chat's modes", async () => {
-		const api = { getChatPermissions: async () => ({ modes: { email: "redact" as const } }) };
-		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+		const api = { getChatPolicy: async () => ({ modes: { email: "redact" as const } }) };
+		const result = await guardChatMessage(api, "chat-1", "agent-1", "a@b.co", {
 			client: new PrivacyFilterClient(socketPath),
 		});
 		expect(result).toEqual({
@@ -397,20 +397,20 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 	test("fetches chat modes for an explicitly selected sender", async () => {
 		let requestedSenderAgentId: string | undefined;
 		const api = {
-			getChatPermissions: async (_chatId: string, options?: { senderAgentId?: string }) => {
-				requestedSenderAgentId = options?.senderAgentId;
+			getChatPolicy: async (_chatId: string, agentId: string) => {
+				requestedSenderAgentId = agentId;
 				return { modes: { email: "redact" as const } };
 			},
 		};
 
-		await getChatPiiModesWithDeadline(api, "chat-1", 100, "managed-agent-1");
+		await getChatPiiModesWithDeadline(api, "chat-1", "managed-agent-1", 100);
 
 		expect(requestedSenderAgentId).toBe("managed-agent-1");
 	});
 
 	test("guardChatMessage still applies regex when the daemon is down", async () => {
-		const api = { getChatPermissions: async () => ({ modes: { email: "redact" as const } }) };
-		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+		const api = { getChatPolicy: async () => ({ modes: { email: "redact" as const } }) };
+		const result = await guardChatMessage(api, "chat-1", "agent-1", "a@b.co", {
 			client: new PrivacyFilterClient(join(dir, "missing.sock")),
 		});
 		expect(result).toEqual({
@@ -424,11 +424,11 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 
 	test("guardChatMessage passes through when the modes fetch fails", async () => {
 		const api = {
-			getChatPermissions: async () => {
+			getChatPolicy: async () => {
 				throw new Error("403");
 			},
 		};
-		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+		const result = await guardChatMessage(api, "chat-1", "agent-1", "a@b.co", {
 			client: new PrivacyFilterClient(socketPath),
 		});
 		expect(result).toEqual({
@@ -443,13 +443,13 @@ describe("daemon-backed flows (fake privacy-filter-serve over a unix socket)", (
 	test("guardChatMessage fails open after a never-resolving modes lookup deadline and aborts it", async () => {
 		let signal: AbortSignal | undefined;
 		const api = {
-			getChatPermissions: (_chatId: string, options?: { signal?: AbortSignal }) => {
+			getChatPolicy: (_chatId: string, _agentId: string, options?: { signal?: AbortSignal }) => {
 				signal = options?.signal;
 				return new Promise<never>(() => {});
 			},
 		};
 		const startedAt = Date.now();
-		const result = await guardChatMessage(api, "chat-1", "a@b.co", {
+		const result = await guardChatMessage(api, "chat-1", "agent-1", "a@b.co", {
 			client: new PrivacyFilterClient(socketPath),
 			permissionsTimeoutMs: 10,
 		});

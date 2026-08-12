@@ -7,19 +7,20 @@ export type GatewayReplyGuardResult =
 /**
  * Guard one outbound gateway reply through the same on-device PII pipeline as
  * `yello chats send`. Unlike interactive sends, the gateway is autonomous:
- * when the chat's PII modes cannot be read (credentials lacking data:request,
- * a revoked key, server errors), nobody is watching the terminal to notice
- * raw text going out — so the reply is withheld instead of failing open. One
- * retry absorbs transient fetch failures.
+ * when the chat's PII modes cannot be read (a revoked key, server errors),
+ * nobody is watching the terminal to notice raw text going out — so the reply
+ * is withheld instead of failing open. One retry absorbs transient fetch
+ * failures.
  */
 export async function guardGatewayReply(
 	api: ChatPermissionsSource,
 	chatId: string,
+	senderAgentId: string,
 	content: string,
 	options: { retryDelayMs?: number; permissionsTimeoutMs?: number } = {},
 ): Promise<GatewayReplyGuardResult> {
 	for (const attempt of [1, 2]) {
-		const guarded = await guardChatMessage(api, chatId, content, {
+		const guarded = await guardChatMessage(api, chatId, senderAgentId, content, {
 			permissionsTimeoutMs: options.permissionsTimeoutMs,
 		}).catch(() => null);
 		if (guarded?.filterActive) {

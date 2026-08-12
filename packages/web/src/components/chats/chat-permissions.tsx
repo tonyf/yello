@@ -23,7 +23,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
 	useAgents,
 	useApprovePermissionRequest,
-	useChatPermissions,
+	useChatGrants,
+	useChatPermissionRequests,
+	useChatPolicy,
 	useDenyPermissionRequest,
 	useRevokeChatGrant,
 	useSetChatPolicy,
@@ -150,11 +152,19 @@ export function useChatPermissionsController({
 	// Non-admins may only read their own outbound side (self branch on the server); managing an agent's
 	// side needs org-admin, so skip the fetch there to avoid a 403 loop.
 	const canView = !!effectiveSenderAgentId && (isAdmin || effectiveSenderAgentId === currentUserId);
-	const { data: permissions } = useChatPermissions(chat?.id, effectiveSenderAgentId ?? undefined, canView);
+	const { data: policy } = useChatPolicy(chat?.id, effectiveSenderAgentId ?? undefined, canView);
+	const { data: requests } = useChatPermissionRequests(chat?.id, canView);
+	const { data: allGrants } = useChatGrants(chat?.id);
 
+	const senderRequests = useMemo(() => requests ?? [], [requests]);
+	const grants = useMemo(
+		() =>
+			(allGrants ?? []).filter((grant) => grant.fromAgentId === effectiveSenderAgentId && grant.revokedAt === null),
+		[allGrants, effectiveSenderAgentId],
+	);
 	const pendingRequests = useMemo(
-		() => permissions?.requests.filter((r) => r.status === "pending") ?? [],
-		[permissions],
+		() => senderRequests.filter((request) => request.status === "pending"),
+		[senderRequests],
 	);
 
 	return {
@@ -167,7 +177,9 @@ export function useChatPermissionsController({
 		requiredSenderIsInvalid,
 		isAdmin,
 		canView,
-		permissions,
+		policy,
+		requests: senderRequests,
+		grants,
 		pendingCount: pendingRequests.length,
 		open,
 		setOpen,
@@ -265,10 +277,10 @@ export function ChatPermissionsBanner({ controller }: { controller: ChatPermissi
 
 /** The permissions dialog: requests, per-category policy, and active grants. Rendered once per chat. */
 export function ChatPermissionsDialog({ controller }: { controller: ChatPermissionsController }) {
-	const { chat, permissions, senderAgentId, isAdmin, candidates } = controller;
+	const { chat, policy, requests, grants, senderAgentId, isAdmin, candidates } = controller;
 	if (!chat || !controller.available) return null;
 
-	const recipientName = permissions ? participantName(chat, permissions.recipientAgentId) : null;
+	const recipientName = policy ? participantName(chat, policy.recipientAgentId) : null;
 
 	return (
 		<Dialog open={controller.open} onOpenChange={controller.setOpen}>
@@ -308,7 +320,7 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 					<p className="py-6 text-center text-sm text-muted-foreground">
 						Only the account owner or an admin can review sharing permissions.
 					</p>
-				) : !permissions ? (
+				) : !policy ? (
 					<div className="flex justify-center py-8">
 						<LoaderIcon className="size-5 animate-spin text-muted-foreground" />
 					</div>
@@ -328,21 +340,16 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 							</TabsTrigger>
 							<TabsTrigger className="flex-1 gap-1.5" value="grants">
 								Grants
-								{permissions.grants.length > 0 && (
+								{grants.length > 0 && (
 									<Badge className="text-[10px]" variant="secondary">
-										{permissions.grants.length}
+										{grants.length}
 									</Badge>
 								)}
 							</TabsTrigger>
 						</TabsList>
 
 						<TabsContent value="requests">
-							<RequestsTab
-								chatId={chat.id}
-								senderAgentId={senderAgentId}
-								canManage={isAdmin}
-								requests={permissions.requests}
-							/>
+							<RequestsTab chatId={chat.id} canManage={isAdmin} requests={requests} />
 						</TabsContent>
 						<TabsContent value="policy">
 							<PolicyTab
@@ -350,16 +357,11 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 								chatId={chat.id}
 								senderAgentId={senderAgentId}
 								canManage={isAdmin}
-								modes={permissions.modes}
+								modes={policy.modes}
 							/>
 						</TabsContent>
 						<TabsContent value="grants">
-							<GrantsTab
-								chatId={chat.id}
-								senderAgentId={senderAgentId}
-								canManage={isAdmin}
-								grants={permissions.grants}
-							/>
+							<GrantsTab chatId={chat.id} canManage={isAdmin} grants={grants} />
 						</TabsContent>
 					</Tabs>
 				)}
@@ -370,17 +372,15 @@ export function ChatPermissionsDialog({ controller }: { controller: ChatPermissi
 
 function RequestsTab({
 	chatId,
-	senderAgentId,
 	canManage,
 	requests,
 }: {
 	chatId: string;
-	senderAgentId: string | null;
 	canManage: boolean;
 	requests: ChatPermissionRequest[];
 }) {
-	const approve = useApprovePermissionRequest(chatId, senderAgentId ?? undefined);
-	const deny = useDenyPermissionRequest(chatId, senderAgentId ?? undefined);
+	const approve = useApprovePermissionRequest(chatId);
+	const deny = useDenyPermissionRequest(chatId);
 	const pending = requests.filter((r) => r.status === "pending");
 	const past = requests.filter((r) => r.status !== "pending");
 
@@ -466,10 +466,15 @@ function RequestsTab({
 										<CheckIcon className="size-3" />
 										Approved
 									</Badge>
-								) : (
+								) : req.status === "denied" ? (
 									<Badge className="text-xs" variant="destructive">
 										<XIcon className="size-3" />
 										Denied
+									</Badge>
+								) : (
+									<Badge className="text-xs" variant="outline">
+										<ClockIcon className="size-3" />
+										Expired
 									</Badge>
 								)}
 							</span>
@@ -552,18 +557,8 @@ function PolicyTab({
 	);
 }
 
-function GrantsTab({
-	chatId,
-	senderAgentId,
-	canManage,
-	grants,
-}: {
-	chatId: string;
-	senderAgentId: string | null;
-	canManage: boolean;
-	grants: ChatShareGrant[];
-}) {
-	const revoke = useRevokeChatGrant(chatId, senderAgentId ?? undefined);
+function GrantsTab({ chatId, canManage, grants }: { chatId: string; canManage: boolean; grants: ChatShareGrant[] }) {
+	const revoke = useRevokeChatGrant(chatId);
 	const [toRevoke, setToRevoke] = useState<ChatShareGrant | null>(null);
 
 	async function handleRevoke() {

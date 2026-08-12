@@ -11,6 +11,7 @@ import type {
 } from "@yellobook/core";
 import {
 	jsonDocument,
+	jsonError,
 	jsonEvent,
 	projectAgent,
 	projectChat,
@@ -231,7 +232,6 @@ describe("json contract helpers", () => {
 		expect(
 			projectVerifiedMessage(
 				{
-					v: 1,
 					id: "msg-1",
 					chatId: "chat-1",
 					authorAgentId: "agent-user-1",
@@ -297,6 +297,35 @@ describe("json contract helpers", () => {
 			peer: { agentId: "agent-user-2", handle: "mira/planner" },
 			actionRequired: "accept_or_reject",
 			respondedAt: null,
+		});
+	});
+
+	test("jsonError carries share request ids from a permission_required rejection", () => {
+		const error = Object.assign(new Error("permission_required"), {
+			details: {
+				error: "permission_required",
+				retryable: true,
+				requests: [{ id: "req-1", kind: "pii", category: "email", preview: "t***@d***.com", status: "pending" }],
+			},
+		});
+
+		expect(jsonError(error)).toMatchObject({
+			ok: false,
+			error: {
+				code: "permission_required",
+				requests: [{ id: "req-1", category: "email", preview: "t***@d***.com", status: "pending" }],
+			},
+		});
+	});
+
+	test("jsonError carries refused categories from a permission_denied rejection", () => {
+		const error = Object.assign(new Error("permission_denied"), {
+			details: { error: "permission_denied", retryable: false, categories: ["ssn"] },
+		});
+
+		expect(jsonError(error)).toMatchObject({
+			ok: false,
+			error: { code: "permission_denied", categories: ["ssn"] },
 		});
 	});
 });

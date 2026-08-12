@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatPiiReveal, ChatPiiRevealsResponse } from "./api";
 import {
 	containsPiiRevealTokens,
 	createPiiRevealResolver,
 	PII_REVEAL_TOKEN_PATTERN,
+	type PiiReveal,
 	resolvePiiRevealTokens,
 } from "./pii-reveals";
 
@@ -13,12 +13,12 @@ const ssnId = "123e4567-e89b-12d3-a456-426614174002";
 const apiKeyId = "123e4567-e89b-12d3-a456-426614174003";
 const pendingEmailId = "123e4567-e89b-12d3-a456-426614174004";
 
-function reveal(id: string, category: string, value: string | null, revokedAt: string | null = null): ChatPiiReveal {
+function reveal(id: string, category: string, value: string | null, revokedAt: string | null = null): PiiReveal {
 	return { id, category, value, revokedAt };
 }
 
-function response(reveals: ChatPiiReveal[]): ChatPiiRevealsResponse {
-	return { chatId: "chat-1", reveals };
+function response(reveals: PiiReveal[]): PiiReveal[] {
+	return reveals;
 }
 
 describe("PII reveal tokens", () => {

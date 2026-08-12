@@ -35,6 +35,10 @@ export type JsonErrorBody = {
 	message: string;
 	code?: string;
 	capability?: string;
+	/** Pending PII share requests from a permission_required rejection; poll them by id. */
+	requests?: Array<{ id: string; category: string | null; preview: string | null; status: string }>;
+	/** Refused PII categories from a permission_denied rejection. */
+	categories?: string[];
 };
 
 export function jsonDocument(command: string, data: unknown, meta: JsonMeta = {}) {
@@ -63,11 +67,44 @@ export function jsonError(error: unknown) {
 		error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string"
 			? (error as { code: string }).code
 			: undefined;
+	const details = error && typeof error === "object" ? (error as { details?: unknown }).details : undefined;
 	return {
 		formatVersion: JSON_FORMAT_VERSION,
 		ok: false,
-		error: classifyError(message, explicitCode),
+		error: withRejectionDetails(classifyError(message, explicitCode), details),
 	};
+}
+
+/** Copy the share-request ids (permission_required) or refused categories (permission_denied) off the server error body. */
+function withRejectionDetails(body: JsonErrorBody, details: unknown): JsonErrorBody {
+	if (!details || typeof details !== "object") return body;
+	if (body.code === "permission_required") {
+		const requests = (details as { requests?: unknown }).requests;
+		if (Array.isArray(requests)) {
+			return {
+				...body,
+				requests: requests
+					.filter((request): request is Record<string, unknown> => !!request && typeof request === "object")
+					.filter((request) => typeof request.id === "string")
+					.map((request) => ({
+						id: request.id as string,
+						category: typeof request.category === "string" ? request.category : null,
+						preview: typeof request.preview === "string" ? request.preview : null,
+						status: typeof request.status === "string" ? request.status : "pending",
+					})),
+			};
+		}
+	}
+	if (body.code === "permission_denied") {
+		const categories = (details as { categories?: unknown }).categories;
+		if (Array.isArray(categories)) {
+			return {
+				...body,
+				categories: categories.filter((category): category is string => typeof category === "string"),
+			};
+		}
+	}
+	return body;
 }
 
 export function projectActingAgent(agent: {
@@ -334,11 +371,13 @@ function profilePath(ownerSlug: string | null | undefined, username: string | nu
 }
 
 function classifyError(message: string, explicitCode?: string): JsonErrorBody {
-	const capabilityMatch = message.match(/requires ([a-z]+:[a-z]+)/);
+	const capabilityMatch = message.match(/requires (?:capability )?([a-z]+:[a-z]+)/i);
 	if (capabilityMatch?.[1]) {
 		return { message, code: "missing_capability", capability: capabilityMatch[1] };
 	}
 	if (explicitCode) return { message, code: explicitCode };
+	if (message === "permission_required") return { message, code: "permission_required" };
+	if (message === "permission_denied") return { message, code: "permission_denied" };
 	if (message.includes("These agents are already contacts")) return { message, code: "already_contact" };
 	if (message.includes("contact request already exists")) return { message, code: "pending_contact_request" };
 	if (message.includes("Participants must share an owner scope or be active contacts")) {

@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	type Chat,
-	type ChatPermissions,
+	type ChatPermissionRequest,
+	type ChatPolicyModes,
+	type ChatShareGrant,
 	PII_CATEGORIES,
 	type PiiCategory,
 	type PiiMode,
@@ -19,8 +21,8 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
-// approve/deny/revoke calls. useAgents/useChatPermissions are only used by the controller hook, which
-// these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
+// approve/deny/revoke calls. useAgents and the three read hooks are only used by the controller hook,
+// which these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
 const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
 	agentsState: { data: [] as Array<{ agentId: string; canManage?: boolean }> },
 	approveMutate: vi.fn(),
@@ -31,7 +33,9 @@ const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } 
 
 vi.mock("@/lib/queries", () => ({
 	useAgents: () => ({ data: agentsState.data }),
-	useChatPermissions: () => ({ data: undefined }),
+	useChatPolicy: () => ({ data: undefined }),
+	useChatPermissionRequests: () => ({ data: undefined }),
+	useChatGrants: () => ({ data: undefined }),
 	useApprovePermissionRequest: () => ({ mutateAsync: approveMutate, isPending: false, variables: undefined }),
 	useDenyPermissionRequest: () => ({ mutateAsync: denyMutate, isPending: false, variables: undefined }),
 	useSetChatPolicy: () => ({ mutateAsync: setPolicyMutate, isPending: false }),
@@ -57,31 +61,43 @@ const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [ca
 	PiiMode
 >;
 
-const PERMISSIONS: ChatPermissions = {
+const POLICY: ChatPolicyModes = {
 	chatId: CHAT.id,
 	senderAgentId: SENDER_ID,
 	recipientAgentId: RECIPIENT_ID,
+	policy: null,
 	modes: {
 		...REDACT_ALL_MODES,
 		email: "ask",
 		credit_card: "deny",
 	},
-	policy: null,
-	grants: [{ id: "grant-1", category: "email", valueHash: "abc123def4567890", createdAt: "2026-06-02T00:00:00.000Z" }],
-	requests: [
-		{
-			id: "req-1",
-			kind: "pii",
-			category: "email",
-			preview: "t***@example.com",
-			context: "Need to CC the client on the thread.",
-			status: "pending",
-			createdAt: "2026-06-30T00:00:00.000Z",
-			decidedAt: null,
-			expiresAt: "2026-07-02T00:00:00.000Z",
-		},
-	],
 };
+
+const GRANTS: ChatShareGrant[] = [
+	{
+		id: "grant-1",
+		fromAgentId: SENDER_ID,
+		toAgentId: RECIPIENT_ID,
+		category: "email",
+		valueHash: "abc123def4567890",
+		value: "tony@example.com",
+		createdAt: "2026-06-02T00:00:00.000Z",
+		revokedAt: null,
+	},
+];
+
+const REQUESTS: ChatPermissionRequest[] = [
+	{
+		id: "req-1",
+		category: "email",
+		preview: "t***@example.com",
+		context: "Need to CC the client on the thread.",
+		status: "pending",
+		createdAt: "2026-06-30T00:00:00.000Z",
+		decidedAt: null,
+		expiresAt: "2026-07-02T00:00:00.000Z",
+	},
+];
 
 function makeController(overrides: Partial<ChatPermissionsController> = {}): ChatPermissionsController {
 	return {
@@ -94,7 +110,9 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		requiredSenderIsInvalid: false,
 		isAdmin: true,
 		canView: true,
-		permissions: PERMISSIONS,
+		policy: POLICY,
+		requests: REQUESTS,
+		grants: GRANTS,
 		pendingCount: 1,
 		open: true,
 		setOpen: vi.fn(),

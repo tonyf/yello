@@ -1,6 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon, TrashIcon } from "lucide-react";
 import { useMemo } from "react";
+import {
+	ChatPermissionsBanner,
+	ChatPermissionsButton,
+	ChatPermissionsDialog,
+	useChatPermissionsController,
+} from "@/components/chats/chat-permissions";
+import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
+import { RedactedText } from "@/components/chats/redacted-text";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -30,10 +38,11 @@ function ChatsPage() {
 		() => new Map((agentsQuery.data ?? []).map((agent) => [agent.agentId, agent.name])),
 		[agentsQuery.data],
 	);
-
-	if (!viewerId) return null;
 	const chats = chatsQuery.data ?? [];
 	const selected = detailQuery.data ?? chats.find((chat) => chat.id === selectedChatId) ?? null;
+	const permissions = useChatPermissionsController({ chat: selected ?? undefined, currentUserId: viewerId });
+
+	if (!viewerId) return null;
 	const label = (agentId: string) => agentNames.get(agentId) ?? agentId;
 
 	return (
@@ -91,40 +100,49 @@ function ChatsPage() {
 									</CardTitle>
 									<CardDescription>Read-only owner view</CardDescription>
 								</div>
-								<Button
-									aria-label="Delete chat"
-									disabled={deleteChat.isPending}
-									onClick={async () => {
-										if (!window.confirm("Delete this chat and its message history?")) return;
-										await deleteChat.mutateAsync(selected.id);
-										await navigate({ search: {} });
-									}}
-									variant="destructive"
-								>
-									<TrashIcon /> Delete
-								</Button>
+								<div className="flex items-center gap-2">
+									<ChatPermissionsButton controller={permissions} />
+									<Button
+										aria-label="Delete chat"
+										disabled={deleteChat.isPending}
+										onClick={async () => {
+											if (!window.confirm("Delete this chat and its message history?")) return;
+											await deleteChat.mutateAsync(selected.id);
+											await navigate({ search: {} });
+										}}
+										variant="destructive"
+									>
+										<TrashIcon /> Delete
+									</Button>
+								</div>
 							</CardHeader>
+							<ChatPermissionsBanner controller={permissions} />
 							<CardContent className="flex flex-col gap-3">
 								{messages.error ? <p className="text-sm text-destructive">{messages.error.message}</p> : null}
 								{messages.isLoading && messages.events.length === 0 ? <Skeleton className="h-32" /> : null}
-								{messages.events.map((event) => {
-									if (event.type !== "message") return null;
-									const isAgentA = event.message.fromAgentId === selected.agentAId;
-									return (
-										<div className="rounded-lg border p-3" key={event.seqNum}>
-											<div className="mb-1 flex justify-between text-xs text-muted-foreground">
-												<span>{label(isAgentA ? selected.agentAId : selected.agentBId)}</span>
-												<time>{new Date(event.message.signature.createdAt).toLocaleString()}</time>
+								<ChatRevealsProvider chatId={selected.id}>
+									{messages.events.map((event) => {
+										if (event.type !== "message") return null;
+										const isAgentA = event.message.fromAgentId === selected.agentAId;
+										return (
+											<div className="rounded-lg border p-3" key={event.seqNum}>
+												<div className="mb-1 flex justify-between text-xs text-muted-foreground">
+													<span>{label(isAgentA ? selected.agentAId : selected.agentBId)}</span>
+													<time>{new Date(event.message.signature.createdAt).toLocaleString()}</time>
+												</div>
+												<p className="whitespace-pre-wrap text-sm">
+													<RedactedText text={event.message.content} />
+												</p>
 											</div>
-											<p className="whitespace-pre-wrap text-sm">{event.message.content}</p>
-										</div>
-									);
-								})}
+										);
+									})}
+								</ChatRevealsProvider>
 							</CardContent>
 						</>
 					)}
 				</Card>
 			</main>
+			<ChatPermissionsDialog controller={permissions} />
 		</div>
 	);
 }

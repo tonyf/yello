@@ -56,7 +56,7 @@ async function chatPiiModes(
 	const key = modesCacheKey(chatId, senderAgentId);
 	const cached = modesCache.get(key);
 	if (cached && Date.now() - cached.at < MODES_TTL_MS) return cached.modes;
-	const modes = await getChatPiiModesWithDeadline(api, chatId, undefined, senderAgentId);
+	const modes = await getChatPiiModesWithDeadline(api, chatId, senderAgentId);
 	if (!modes) return undefined;
 	modesCache.set(key, { at: Date.now(), modes });
 	return modes;

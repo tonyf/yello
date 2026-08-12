@@ -1,22 +1,22 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { ChatPiiReveal } from "@/components/agents/types";
+import type { ChatShareGrant } from "@/components/agents/types";
 import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
 import { RedactedText } from "@/components/chats/redacted-text";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { useChatPiiReveals } from "@/lib/queries";
+import { useChatGrants } from "@/lib/queries";
 
 vi.mock("@/lib/queries", () => ({
-	useChatPiiReveals: vi.fn(),
+	useChatGrants: vi.fn(),
 }));
 
 const CHAT_ID = "chat-1";
 const UNKNOWN_GRANT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const SECOND_UNKNOWN_GRANT_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
-type RevealsQuery = ReturnType<typeof useChatPiiReveals>;
+type RevealsQuery = ReturnType<typeof useChatGrants>;
 
-const mockUseChatPiiReveals = vi.mocked(useChatPiiReveals);
+const mockUseChatGrants = vi.mocked(useChatGrants);
 let queryState: RevealsQuery;
 let refetch: ReturnType<typeof vi.fn>;
 
@@ -26,13 +26,13 @@ function makeQuery({
 	isPending = false,
 	isError = false,
 }: {
-	reveals: ChatPiiReveal[];
+	reveals: ChatShareGrant[];
 	dataUpdatedAt: number;
 	isPending?: boolean;
 	isError?: boolean;
 }) {
 	return {
-		data: { chatId: CHAT_ID, reveals },
+		data: reveals,
 		dataUpdatedAt,
 		isPending,
 		isError,
@@ -44,8 +44,17 @@ function setQueryState(options: Parameters<typeof makeQuery>[0]) {
 	queryState = makeQuery(options);
 }
 
-function reveal(id: string, value: string | null, revokedAt: string | null = null): ChatPiiReveal {
-	return { id, category: "email", value, revokedAt };
+function reveal(id: string, value: string | null, revokedAt: string | null = null): ChatShareGrant {
+	return {
+		id,
+		fromAgentId: "agent-a",
+		toAgentId: "agent-b",
+		category: "email",
+		valueHash: "hash",
+		value,
+		createdAt: "2026-06-02T00:00:00.000Z",
+		revokedAt,
+	};
 }
 
 function renderTree(text: string) {
@@ -64,7 +73,7 @@ describe("ChatRevealsProvider unknown grant ids", () => {
 	beforeEach(() => {
 		refetch = vi.fn(() => Promise.resolve(queryState));
 		setQueryState({ reveals: [], dataUpdatedAt: 1 });
-		mockUseChatPiiReveals.mockImplementation(() => queryState);
+		mockUseChatGrants.mockImplementation(() => queryState);
 	});
 
 	test("keeps a new unknown token neutral and refetches once for repeated renders and duplicate chips", async () => {

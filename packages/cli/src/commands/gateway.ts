@@ -394,14 +394,13 @@ class ChatWorker {
 
 	private async guardReply(content: string) {
 		// Autonomous sends fail closed: a reply whose PII modes cannot be read
-		// (e.g. credentials minted without data:request) is withheld, not sent
-		// raw — nobody is at the terminal to catch an unguarded message.
-		const guarded = await guardGatewayReply(this.agent.api, this.chatId, content);
+		// is withheld, not sent raw — nobody is at the terminal to catch an
+		// unguarded message.
+		const guarded = await guardGatewayReply(this.agent.api, this.chatId, this.agent.agentId, content);
 		if (!guarded.ok) {
 			this.output.error(
 				"gateway.reply.blocked",
-				`[chat ${shortId(this.chatId)}] reply withheld: chat PII modes are unreadable ` +
-					`(do the gateway credentials include data:request?)`,
+				`[chat ${shortId(this.chatId)}] reply withheld: chat PII modes are unreadable`,
 				{ chatId: this.chatId },
 			);
 			return null;

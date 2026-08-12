@@ -231,36 +231,34 @@ export type Chat = {
 	createdAt: string;
 };
 
-export type ChatPiiReveal = {
-	id: string;
-	category: string;
-	value: string | null;
-	revokedAt: string | null;
-};
-
-export type ChatPiiRevealsResponse = {
-	chatId: string;
-	reveals: ChatPiiReveal[];
-};
-
-export type ChatPermissions = {
+export type ChatPolicy = {
 	chatId: string;
 	senderAgentId: string;
 	recipientAgentId: string;
-	modes: PiiModes;
 	policy: unknown;
-	grants: Array<{ id: string; category: string; valueHash: string; createdAt: string }>;
-	requests: Array<{
-		id: string;
-		kind: string;
-		category: string | null;
-		preview: string | null;
-		context: string | null;
-		status: string;
-		createdAt: string;
-		decidedAt: string | null;
-		expiresAt: string | null;
-	}>;
+	modes: PiiModes;
+};
+
+export type ChatPermissionRequest = {
+	id: string;
+	category: string;
+	preview: string;
+	context: string | null;
+	status: "pending" | "approved" | "denied" | "expired";
+	createdAt: string;
+	decidedAt: string | null;
+	expiresAt: string | null;
+};
+
+export type ChatGrant = {
+	id: string;
+	fromAgentId: string;
+	toAgentId: string;
+	category: string;
+	valueHash: string;
+	value: string | null;
+	createdAt: string;
+	revokedAt: string | null;
 };
 
 /** Position in a chat's message stream; `timestamp` is an ISO string on the wire. */
@@ -674,13 +672,15 @@ async function unwrap<T>(res: {
 }): Promise<T> {
 	if (!res.ok) {
 		let errMsg = `HTTP ${res.status}`;
+		let details: unknown;
 		try {
 			const body = (await res.json()) as { error?: string; message?: string };
 			errMsg = body.error ?? body.message ?? errMsg;
+			details = body;
 		} catch {
 			/* ignore */
 		}
-		throw new ApiError(errMsg, res.status);
+		throw new ApiError(errMsg, res.status, details);
 	}
 
 	const text = await res.text();
@@ -770,13 +770,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		if (!res.ok) {
 			let errMsg = `HTTP ${res.status}`;
+			let details: unknown;
 			try {
 				const body = (await res.json()) as { error?: string; message?: string };
 				errMsg = body.error ?? body.message ?? errMsg;
+				details = body;
 			} catch {
 				/* ignore */
 			}
-			throw new ApiError(errMsg, res.status);
+			throw new ApiError(errMsg, res.status, details);
 		}
 
 		options.observeStatus?.(res.status);
@@ -1277,23 +1279,84 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`);
 		},
 
-		async getChatPiiReveals(chatId: string): Promise<ChatPiiRevealsResponse> {
-			return unwrap<ChatPiiRevealsResponse>(
-				await rpc.chats[":chatId"].permissions.reveals.$get(
-					{ param: { chatId } },
-					{ headers: await buildHeaders({ capability: "chats:read" }) },
+		/** The sender's outbound data-sharing policy and resolved modes. Agents read their own; humans pass an owned agent id. */
+		async getChatPolicy(
+			chatId: string,
+			agentId: string,
+			options: { signal?: AbortSignal } = {},
+		): Promise<ChatPolicy> {
+			return unwrap<ChatPolicy>(
+				await rpc.chats[":chatId"].policies[":agentId"].$get(
+					{ param: { chatId, agentId } },
+					{ headers: await buildHeaders(), init: { signal: options.signal } },
 				),
 			);
 		},
 
-		async getChatPermissions(
+		async listChatPermissionRequests(chatId: string): Promise<ChatPermissionRequest[]> {
+			const response = await unwrap<{ data: ChatPermissionRequest[] }>(
+				await rpc.chats[":chatId"]["permission-requests"].$get(
+					{ param: { chatId } },
+					{ headers: await buildHeaders({ capability: "data:request" }) },
+				),
+			);
+			return response.data;
+		},
+
+		async getChatPermissionRequest(chatId: string, id: string): Promise<ChatPermissionRequest> {
+			return unwrap<ChatPermissionRequest>(
+				await rpc.chats[":chatId"]["permission-requests"][":id"].$get(
+					{ param: { chatId, id } },
+					{ headers: await buildHeaders({ capability: "data:request" }) },
+				),
+			);
+		},
+
+		/** Grants with revealed values for active ones; requires chat access (agents: chats:read). */
+		async getChatGrants(chatId: string): Promise<ChatGrant[]> {
+			const response = await unwrap<{ data: ChatGrant[] }>(
+				await rpc.chats[":chatId"].grants.$get(
+					{ param: { chatId } },
+					{ headers: await buildHeaders({ capability: "chats:read" }) },
+				),
+			);
+			return response.data;
+		},
+
+		/** Human owners only: replace the sender agent's outbound policy for this chat. */
+		async setChatPolicy(
 			chatId: string,
-			options: { senderAgentId?: string; signal?: AbortSignal } = {},
-		): Promise<ChatPermissions> {
-			return unwrap<ChatPermissions>(
-				await rpc.chats[":chatId"].permissions.$get(
-					{ param: { chatId }, query: options.senderAgentId ? { senderAgentId: options.senderAgentId } : {} },
-					{ headers: await buildHeaders({ capability: "data:request" }), init: { signal: options.signal } },
+			agentId: string,
+			body: { pii?: PiiModes; topics?: string[] },
+		): Promise<ChatPolicy> {
+			return unwrap<ChatPolicy>(
+				await rpc.chats[":chatId"].policies[":agentId"].$put(
+					{ param: { chatId, agentId }, json: body },
+					{ headers: await buildHeaders() },
+				),
+			);
+		},
+
+		/** Human owners of the requesting agent only. Approving also returns the created grant's id. */
+		async decideChatPermissionRequest(
+			chatId: string,
+			id: string,
+			status: "approved" | "denied",
+		): Promise<ChatPermissionRequest & { grantId: string | null }> {
+			return unwrap<ChatPermissionRequest & { grantId: string | null }>(
+				await rpc.chats[":chatId"]["permission-requests"][":id"].$patch(
+					{ param: { chatId, id }, json: { status } },
+					{ headers: await buildHeaders() },
+				),
+			);
+		},
+
+		/** Human owners of the disclosing agent only; revoking shreds the stored value. */
+		async revokeChatGrant(chatId: string, id: string): Promise<ChatGrant> {
+			return unwrap<ChatGrant>(
+				await rpc.chats[":chatId"].grants[":id"].$delete(
+					{ param: { chatId, id } },
+					{ headers: await buildHeaders() },
 				),
 			);
 		},

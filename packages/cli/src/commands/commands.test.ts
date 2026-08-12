@@ -52,7 +52,16 @@ describe("command registry", () => {
 
 	test("chats group registers its subcommands", () => {
 		expect(chatsCommand.name).toBe("chats");
-		expect(subcommandNames(chatsCommand)).toEqual(["create", "list", "read", "send"]);
+		expect(subcommandNames(chatsCommand)).toEqual([
+			"approve",
+			"create",
+			"deny",
+			"list",
+			"permissions",
+			"read",
+			"revoke",
+			"send",
+		]);
 	});
 
 	test("contacts group registers its subcommands", () => {
@@ -115,6 +124,7 @@ describe("command registry", () => {
 			subcommand(orgsCommand, "teams"),
 			subcommand(chatsCommand, "create"),
 			subcommand(chatsCommand, "list"),
+			subcommand(chatsCommand, "permissions"),
 			subcommand(chatsCommand, "read"),
 			subcommand(chatsCommand, "send"),
 			subcommand(contactsCommand, "list"),

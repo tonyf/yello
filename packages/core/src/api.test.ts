@@ -42,8 +42,8 @@ const createContactRequestById = {
 	policy: { version: 2 },
 } satisfies CreateContactRequestOptions;
 void createContactRequestById;
-// @ts-expect-error Handle resolution is a client concern; the wire contract takes canonical ids only.
 const legacyCreateContactRequestByHandle = {
+	// @ts-expect-error Handle resolution is a client concern; the wire contract takes canonical ids only.
 	targetAgentHandle: "acme/agent-two",
 } satisfies CreateContactRequestOptions;
 void legacyCreateContactRequestByHandle;
@@ -496,7 +496,7 @@ describe("chat read contract", () => {
 });
 
 describe("chat permissions contract", () => {
-	test("serializes the managed sender selected by a human session", async () => {
+	test("addresses the sender's policy as a canonical path resource", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "human-key";
 		const captured = stubFetch(() =>
@@ -506,17 +506,48 @@ describe("chat permissions contract", () => {
 				recipientAgentId: "agent-2",
 				modes: {},
 				policy: null,
-				grants: [],
-				requests: [],
 			}),
 		);
 
 		const client = createApiClient("http://server.test");
-		await client.getChatPermissions("chat-1", { senderAgentId: "agent-1" });
+		await client.getChatPolicy("chat-1", "agent-1");
 
-		expect(capturedRequest(captured, 0).url).toBe(
-			"http://server.test/api/chats/chat-1/permissions?senderAgentId=agent-1",
-		);
+		expect(capturedRequest(captured, 0).url).toBe("http://server.test/api/chats/chat-1/policies/agent-1");
+	});
+
+	test("unwraps the data envelope on permission-request and grant collections", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "human-key";
+		const captured = stubFetch(() => jsonResponse({ data: [] }));
+
+		const client = createApiClient("http://server.test");
+		await expect(client.listChatPermissionRequests("chat-1")).resolves.toEqual([]);
+		await expect(client.getChatGrants("chat-1")).resolves.toEqual([]);
+
+		expect(capturedRequest(captured, 0).url).toBe("http://server.test/api/chats/chat-1/permission-requests");
+		expect(capturedRequest(captured, 1).url).toBe("http://server.test/api/chats/chat-1/grants");
+	});
+
+	test("issues human write operations against the id-addressed resources", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "human-key";
+		const captured = stubFetch(() => jsonResponse({}));
+
+		const client = createApiClient("http://server.test");
+		await client.setChatPolicy("chat-1", "agent-1", { pii: { email: "allow" } });
+		await client.decideChatPermissionRequest("chat-1", "req-1", "approved");
+		await client.revokeChatGrant("chat-1", "grant-1");
+
+		const put = capturedRequest(captured, 0);
+		expect(put.url).toBe("http://server.test/api/chats/chat-1/policies/agent-1");
+		expect(put.init?.method).toBe("PUT");
+		const patch = capturedRequest(captured, 1);
+		expect(patch.url).toBe("http://server.test/api/chats/chat-1/permission-requests/req-1");
+		expect(patch.init?.method).toBe("PATCH");
+		expect(patch.init?.body).toBe(JSON.stringify({ status: "approved" }));
+		const del = capturedRequest(captured, 2);
+		expect(del.url).toBe("http://server.test/api/chats/chat-1/grants/grant-1");
+		expect(del.init?.method).toBe("DELETE");
 	});
 });
 

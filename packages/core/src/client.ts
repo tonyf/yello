@@ -280,23 +280,28 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 export class ApiError extends Error {
 	readonly status: number;
+	/** The parsed JSON error body, when the response carried one (e.g. permission_required includes `requests`). */
+	readonly details: unknown;
 
-	constructor(message: string, status: number) {
+	constructor(message: string, status: number, details?: unknown) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
+		this.details = details;
 	}
 }
 
 async function apiErrorFromResponse(response: Response) {
 	let message = `HTTP ${response.status}`;
+	let details: unknown;
 	try {
 		const body = (await response.json()) as { error?: string; message?: string };
 		message = body.error ?? body.message ?? message;
+		details = body;
 	} catch {
 		// Preserve the status fallback for non-JSON errors.
 	}
-	return new ApiError(message, response.status);
+	return new ApiError(message, response.status, details);
 }
 
 async function* parseChatMessageResponse(response: Response, signal?: AbortSignal): AsyncGenerator<ChatStreamEvent> {

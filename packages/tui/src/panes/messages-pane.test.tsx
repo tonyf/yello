@@ -26,9 +26,9 @@ describe("MessagesPane write eligibility", () => {
 				await Bun.sleep(100);
 				yield* [];
 			},
-			async getChatPiiReveals() {
+			async getChatGrants() {
 				await Bun.sleep(0);
-				return { chatId: "chat-1", reveals: [] };
+				return [];
 			},
 		};
 		const result = await testRender(

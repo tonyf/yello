@@ -1,4 +1,7 @@
-import type { ChatPiiReveal, ChatPiiRevealsResponse } from "./api";
+import type { ChatGrant } from "./api";
+
+/** The slice of a chat grant the token resolver reads. */
+export type PiiReveal = Pick<ChatGrant, "id" | "category" | "value" | "revokedAt">;
 
 export const PII_REVEAL_TOKEN_PATTERN =
 	/\[\[pii:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\]\]/g;
@@ -32,7 +35,7 @@ export function containsPiiRevealTokens(content: string): boolean {
 
 export function resolvePiiRevealTokens(
 	content: string,
-	byId: Map<string, ChatPiiReveal> | null | undefined,
+	byId: Map<string, PiiReveal> | null | undefined,
 	decorate: PiiRevealDecorators = {},
 ) {
 	if (!content.includes("[[pii:")) return content;
@@ -55,12 +58,9 @@ export function resolvePiiRevealTokens(
 	return resolved;
 }
 
-export function createPiiRevealResolver(
-	fetchReveals: () => Promise<ChatPiiRevealsResponse>,
-	decorate: PiiRevealDecorators = {},
-) {
-	let byId: Map<string, ChatPiiReveal> | undefined;
-	let fetchPromise: Promise<Map<string, ChatPiiReveal>> | null = null;
+export function createPiiRevealResolver(fetchReveals: () => Promise<PiiReveal[]>, decorate: PiiRevealDecorators = {}) {
+	let byId: Map<string, PiiReveal> | undefined;
+	let fetchPromise: Promise<Map<string, PiiReveal>> | null = null;
 	const missingAfterRefetch = new Set<string>();
 	const pendingAfterRefetch = new Set<string>();
 	const fetchFailedForIds = new Set<string>();
@@ -68,8 +68,8 @@ export function createPiiRevealResolver(
 	async function refresh(failedIds: Iterable<string>) {
 		if (!fetchPromise) {
 			fetchPromise = fetchReveals()
-				.then((response) => {
-					const nextById = new Map(response.reveals.map((reveal) => [reveal.id, reveal]));
+				.then((reveals) => {
+					const nextById = new Map(reveals.map((reveal) => [reveal.id, reveal]));
 					byId = nextById;
 					return nextById;
 				})

@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { PiiCategory } from "@/components/agents/types";
-import { useChatPiiReveals } from "@/lib/queries";
+import { useChatGrants } from "@/lib/queries";
 
 export type ChatRevealValue = {
 	category: PiiCategory;
@@ -33,7 +33,7 @@ export function useChatReveals() {
 }
 
 export function ChatRevealsProvider({ chatId, children }: { chatId: string | undefined; children: ReactNode }) {
-	const reveals = useChatPiiReveals(chatId);
+	const reveals = useChatGrants(chatId);
 	const chatIdRef = useRef(chatId);
 	const dataUpdatedAtRef = useRef(reveals.dataUpdatedAt);
 	const refetchRef = useRef(reveals.refetch);
@@ -54,8 +54,8 @@ export function ChatRevealsProvider({ chatId, children }: { chatId: string | und
 
 	const byId = useMemo(() => {
 		const next = new Map<string, ChatRevealValue>();
-		for (const reveal of reveals.data?.reveals ?? []) {
-			next.set(reveal.id, { category: reveal.category, value: reveal.value, revoked: reveal.revokedAt !== null });
+		for (const grant of reveals.data ?? []) {
+			next.set(grant.id, { category: grant.category, value: grant.value, revoked: grant.revokedAt !== null });
 		}
 		return next;
 	}, [reveals.data]);

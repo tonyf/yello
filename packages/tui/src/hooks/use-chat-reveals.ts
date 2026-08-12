@@ -49,15 +49,15 @@ export function useChatReveals(api: ApiClient, chatId: string | null): ChatRevea
 
 		async function fetchReveals() {
 			try {
-				const response = await apiRef.current.getChatPiiReveals(requestChatId);
+				const grants = await apiRef.current.getChatGrants(requestChatId);
 				if (generationRef.current !== generation || chatIdRef.current !== requestChatId) return;
 
 				const byId = new Map<string, ChatRevealValue>();
-				for (const reveal of response.reveals) {
-					byId.set(reveal.id, {
-						category: reveal.category,
-						value: reveal.value,
-						revoked: reveal.revokedAt !== null,
+				for (const grant of grants) {
+					byId.set(grant.id, {
+						category: grant.category,
+						value: grant.value,
+						revoked: grant.revokedAt !== null,
 					});
 				}
 

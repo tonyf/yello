@@ -338,9 +338,10 @@ export async function redactOutboundText(
 }
 
 export type ChatPermissionsSource = {
-	getChatPermissions(
+	getChatPolicy(
 		chatId: string,
-		options?: { senderAgentId?: string; signal?: AbortSignal },
+		agentId: string,
+		options?: { signal?: AbortSignal },
 	): Promise<{ modes?: PiiModes | null }>;
 };
 
@@ -354,8 +355,8 @@ export const DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS = 1500;
 export async function getChatPiiModesWithDeadline(
 	api: ChatPermissionsSource,
 	chatId: string,
+	senderAgentId: string,
 	timeoutMs = DEFAULT_CHAT_PERMISSIONS_TIMEOUT_MS,
-	senderAgentId?: string,
 ): Promise<PiiModes | undefined> {
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -367,7 +368,7 @@ export async function getChatPiiModesWithDeadline(
 	});
 	try {
 		const request = api
-			.getChatPermissions(chatId, { senderAgentId, signal: controller.signal })
+			.getChatPolicy(chatId, senderAgentId, { signal: controller.signal })
 			.then((result) => result.modes ?? undefined)
 			.catch(() => undefined);
 		return await Promise.race([request, deadline]);
@@ -394,11 +395,12 @@ export type GuardedChatMessage = GuardedText & {
 export async function guardChatMessage(
 	api: ChatPermissionsSource,
 	chatId: string,
+	senderAgentId: string,
 	content: string,
 	options: { client?: PrivacyFilterClient; healthTimeoutMs?: number; permissionsTimeoutMs?: number } = {},
 ): Promise<GuardedChatMessage> {
 	const client = options.client ?? new PrivacyFilterClient();
-	const modes = await getChatPiiModesWithDeadline(api, chatId, options.permissionsTimeoutMs);
+	const modes = await getChatPiiModesWithDeadline(api, chatId, senderAgentId, options.permissionsTimeoutMs);
 	if (!modes) return { text: content, redacted: false, filterActive: false, modelActive: false, regexActive: false };
 	const modelActive = await client.health(options.healthTimeoutMs ?? 400);
 	const guarded = await redactOutboundText(client, modes, content, { modelEnabled: modelActive });

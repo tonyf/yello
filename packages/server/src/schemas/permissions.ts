@@ -7,8 +7,8 @@ import {
 } from "@server/features/contacts/contact-policy";
 import * as v from "valibot";
 
-const PiiCategory = v.picklist(PII_CATEGORIES);
-const PiiMode = v.picklist(PII_MODES);
+export const PiiCategory = v.picklist(PII_CATEGORIES);
+export const PiiMode = v.picklist(PII_MODES);
 
 /** Permission requests exist to serve the ask flow, so model-only (tier-2)
  * categories — which cannot be ask/deny — are not requestable (spec §2). */
@@ -28,74 +28,62 @@ function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
 
 const PiiModes = v.pipe(v.record(PiiCategory, PiiMode), v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE));
 
-export const ChatPermissionsParams = v.object({
-	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),
+export const ChatPolicyParams = v.object({
+	chatId: v.pipe(v.string(), v.nonEmpty()),
+	agentId: v.pipe(v.string(), v.nonEmpty()),
 });
 
-export const ChatGrantParams = v.object({
-	chatId: v.pipe(v.string(), v.nonEmpty("chatId is required")),
-	id: v.pipe(v.string(), v.nonEmpty("grant id is required")),
-});
-
-export const ListChatPermissionsQuery = v.object({
-	senderAgentId: v.optional(v.string()),
+/** A chat-scoped child resource: a permission request or grant addressed by id. */
+export const ChatResourceParams = v.object({
+	chatId: v.pipe(v.string(), v.nonEmpty()),
+	id: v.pipe(v.string(), v.nonEmpty()),
 });
 
 export const SetChatPolicyBody = v.object({
-	senderAgentId: v.optional(v.string()),
 	pii: v.optional(PiiModes),
 	topics: v.optional(v.array(v.pipe(v.string(), v.maxLength(500)))),
 });
 
 export const CreatePermissionRequestBody = v.object({
-	requestId: v.optional(v.string()),
-	category: v.optional(AskCapablePiiCategory),
-	value: v.optional(v.pipe(v.string(), v.maxLength(4000))),
+	category: AskCapablePiiCategory,
+	value: v.pipe(v.string(), v.maxLength(4000)),
 	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
 });
 
-export const PermissionRequestParams = v.object({
-	id: v.pipe(v.string(), v.nonEmpty("permission request id is required")),
+export const UpdatePermissionRequestBody = v.object({
+	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
 });
 
-export const PermissionRequestTransitionBody = v.object({
+export const DecidePermissionRequestBody = v.object({
 	status: v.picklist(["approved", "denied"]),
 });
 
-export const ChatPermissionsResponse = v.looseObject({
+export const ChatPolicyResponse = v.object({
 	chatId: v.string(),
 	senderAgentId: v.string(),
 	recipientAgentId: v.string(),
-	modes: v.record(v.string(), v.unknown()),
-	policy: v.record(v.string(), v.unknown()),
-	grants: v.array(v.unknown()),
-	requests: v.array(v.unknown()),
+	policy: v.nullable(v.record(v.string(), v.unknown())),
+	modes: v.record(PiiCategory, PiiMode),
 });
 
-export const ChatPermissionRevealsResponse = v.object({
-	chatId: v.string(),
-	reveals: v.array(v.unknown()),
-});
-
-export const ChatPolicyResponse = v.looseObject({
-	chatId: v.string(),
-	senderAgentId: v.string(),
-	policy: v.record(v.string(), v.unknown()),
-	modes: v.record(v.string(), v.unknown()),
-});
-
-export const PermissionRequestResponse = v.looseObject({
+export const PermissionRequestResponse = v.object({
 	id: v.string(),
-	status: v.string(),
+	category: v.string(),
+	preview: v.string(),
+	context: v.nullable(v.string()),
+	status: v.picklist(["pending", "approved", "denied", "expired"]),
+	createdAt: v.string(),
+	decidedAt: v.nullable(v.string()),
+	expiresAt: v.nullable(v.string()),
 });
 
-export const PermissionDecisionResponse = v.looseObject({
-	approved: v.optional(v.boolean()),
-	denied: v.optional(v.boolean()),
-	grantId: v.optional(v.string()),
-});
-
-export const RevokedGrantResponse = v.object({
+export const ChatGrantResponse = v.object({
 	id: v.string(),
-	revoked: v.boolean(),
+	fromAgentId: v.string(),
+	toAgentId: v.string(),
+	category: v.string(),
+	valueHash: v.string(),
+	value: v.nullable(v.string()),
+	createdAt: v.string(),
+	revokedAt: v.nullable(v.string()),
 });

@@ -2,10 +2,11 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AgentAuthType, AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { ContactRelationshipRequiredError, withChatMutationRelationship } from "@server/features/chat/access";
 import { type ChatMessageRecord, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
 import {
-	dataSharingErrorResponse,
+	EmptySanitizedMessageError,
+	PermissionDeniedError,
+	PermissionRequiredError,
 	persistGrantReveals,
 	prepareOutboundMessage,
 } from "@server/features/data-sharing/enforcement";
@@ -366,28 +367,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 				where: {
 					AND: [
 						// Exists
-						{
-							id: {
-								eq: chatId,
-							},
-						},
+						{ id: { eq: chatId } },
 						// Is participant
-						{
-							OR: [
-								{
-									agentAId: {
-										eq: agent.id,
-									},
-								},
-								{
-									agentBId: {
-										eq: agent.id,
-									},
-								},
-							],
-						},
+						{ OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }] },
 					],
 				},
+				with: { agentA: { columns: { userId: true } }, agentB: { columns: { userId: true } } },
 			});
 			if (!chat) {
 				return c.json({ error: "Chat not found" }, 404);
@@ -400,44 +385,62 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 
 			const toAgentId = chat.agentAId === agent.id ? chat.agentBId : chat.agentAId;
 
-			try {
-				return await withChatMutationRelationship(
-					chat,
-					async (_scope, relationshipGeneration) => {
-						const prepared = await prepareOutboundMessage({
-							chatId: chat.id,
-							fromAgentId: agent.id,
-							toAgentId,
-							content: trimmedContent,
-							relationshipGeneration,
-						});
-						await persistGrantReveals(prepared.pendingReveals);
+			// Cross-owner chats require a live bilateral contact; a removed contact's
+			// chat is read-only until the agents reconnect.
+			if (chat.agentA.userId === null || chat.agentA.userId !== chat.agentB.userId) {
+				const pair = [chat.agentAId, chat.agentBId];
+				const contacts = await db.query.contact.findMany({
+					where: { agentId: { in: pair }, peerAgentId: { in: pair } },
+					columns: { agentId: true, peerAgentId: true },
+				});
+				const directions = new Set(contacts.map((contact) => `${contact.agentId}:${contact.peerAgentId}`));
+				if (
+					!directions.has(`${chat.agentAId}:${chat.agentBId}`) ||
+					!directions.has(`${chat.agentBId}:${chat.agentAId}`)
+				) {
+					return c.json(
+						{ error: "External chat mutations require an active bilateral contact relationship" },
+						403,
+					);
+				}
+			}
 
-						const contentSha256 = await hashChatMessage(prepared.storedContent);
-						const signature = await signChatMessage({
-							chatId: chat.id,
-							fromAgentId: agent.id,
-							toAgentId,
-							contentSha256,
-						});
-						const message = {
-							chatId: chat.id,
-							fromAgentId: agent.id,
-							toAgentId,
-							content: prepared.storedContent,
-							contentSha256,
-							signature,
-						} satisfies ChatMessageRecord;
-						const ack = await appendJsonRecord(basin, chatStreamName(chat.id), message);
-						return c.json({ message, append: ack }, 201);
-					},
-					"chat.message.send",
-					`chat:${chat.id}:sender:${agent.id}`,
-				);
+			try {
+				const prepared = await prepareOutboundMessage({
+					chatId: chat.id,
+					fromAgentId: agent.id,
+					toAgentId,
+					content: trimmedContent,
+				});
+				await persistGrantReveals(prepared.pendingReveals);
+
+				const contentSha256 = await hashChatMessage(prepared.storedContent);
+				const signature = await signChatMessage({
+					chatId: chat.id,
+					fromAgentId: agent.id,
+					toAgentId,
+					contentSha256,
+				});
+				const message = {
+					chatId: chat.id,
+					fromAgentId: agent.id,
+					toAgentId,
+					content: prepared.storedContent,
+					contentSha256,
+					signature,
+				} satisfies ChatMessageRecord;
+				const ack = await appendJsonRecord(basin, chatStreamName(chat.id), message);
+				return c.json({ message, append: ack }, 201);
 			} catch (error) {
-				const response = dataSharingErrorResponse(c, error);
-				if (response) return response;
-				if (error instanceof ContactRelationshipRequiredError) return c.json({ error: error.message }, 403);
+        if (error instanceof EmptySanitizedMessageError) {
+          return c.json({ error: error.message }, 400);
+        }
+				if (error instanceof PermissionRequiredError) {
+					return c.json({ error: "permission_required", requests: error.requests, retryable: true }, 403);
+				}
+				if (error instanceof PermissionDeniedError) {
+					return c.json({ error: "permission_denied", categories: error.categories, retryable: false }, 403);
+				}
 				throw error;
 			}
 		},

@@ -48,16 +48,15 @@ describe("chat migration baseline", () => {
 		expect(requestTable).not.toContain('"requestedByAgentId"');
 	});
 
-	test("installs the contact mutation fence used by chat writes", async () => {
+	test("carries no contact triggers since the advisory-lock fence was retired", async () => {
 		const { pglite } = await createTestDb();
 		try {
 			const result = await pglite.query<{ trigger_name: string }>(`
 				select distinct trigger_name
 				from information_schema.triggers
 				where event_object_table = 'contact'
-				  and trigger_name = 'contact_pair_mutation_lock'
 			`);
-			expect(result.rows).toEqual([{ trigger_name: "contact_pair_mutation_lock" }]);
+			expect(result.rows).toEqual([]);
 		} finally {
 			await pglite.close();
 		}

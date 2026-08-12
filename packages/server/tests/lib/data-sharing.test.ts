@@ -66,7 +66,6 @@ vi.mock("@server/features/data-sharing/requests", () => ({
 					? "expired"
 					: "pending",
 }));
-vi.mock("@server/features/notifications", () => ({ notifyPiiShareRequested: vi.fn() }));
 vi.mock("@server/features/chat/access", () => ({ getDirectionalContactPolicy: vi.fn(async () => null) }));
 
 const { enforceOutboundPii, PermissionDeniedError, PermissionRequiredError } = await import(
@@ -78,7 +77,6 @@ const sendContext = {
 	chatId: "chat-1",
 	fromAgentId: "agent-1",
 	toAgentId: "agent-2",
-	relationshipGeneration: null,
 };
 
 beforeEach(() => {

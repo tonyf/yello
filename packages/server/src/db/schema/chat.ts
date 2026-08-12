@@ -105,7 +105,6 @@ export const chatPermissionRequest = pgTable(
 		valueHash: text().notNull(),
 		preview: text().notNull(),
 		context: text(),
-		relationshipGeneration: integer(),
 		// Infer status from timestamps
 		createdAt: timestamp().defaultNow().notNull(),
 		approvedAt: timestamp(),
@@ -113,13 +112,7 @@ export const chatPermissionRequest = pgTable(
 		expiresAt: timestamp(),
 	},
 	(table) => [
-		unique()
-			.on(table.chatId, table.fromAgentId, table.category, table.valueHash, table.relationshipGeneration)
-			.nullsNotDistinct(),
-		check(
-			"chatPermissionRequest_relationship_generation_check",
-			sql`${table.relationshipGeneration} IS NULL OR ${table.relationshipGeneration} > 0`,
-		),
+		unique().on(table.chatId, table.fromAgentId, table.category, table.valueHash),
 		check(
 			"chatPermissionRequest_single_decision_check",
 			sql`NOT (${table.approvedAt} IS NOT NULL AND ${table.deniedAt} IS NOT NULL)`,

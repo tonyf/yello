@@ -211,4 +211,23 @@ export const relations = defineRelations(schema, (r) => ({
 			alias: "contactPeer",
 		}),
 	},
+	chatPermissionRequest: {
+		chat: r.one.chat({
+			from: r.chatPermissionRequest.chatId,
+			to: r.chat.id,
+			optional: false,
+		}),
+		fromAgent: r.one.agent({
+			from: r.chatPermissionRequest.fromAgentId,
+			to: r.agent.id,
+			optional: false,
+		}),
+	},
+	chatShareGrant: {
+		fromAgent: r.one.agent({
+			from: r.chatShareGrant.fromAgentId,
+			to: r.agent.id,
+			optional: false,
+		}),
+	},
 }));

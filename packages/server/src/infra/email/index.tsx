@@ -1,8 +1,6 @@
 import { CollaboratorInviteEmail } from "@server/infra/email/templates/collaborator-invite-email";
 import { ContactRequestEmail } from "@server/infra/email/templates/contact-request-email";
-import { PiiShareEmail } from "@server/infra/email/templates/pii-share-email";
 import { ResetPasswordEmail } from "@server/infra/email/templates/reset-password-email";
-import { SignupInviteEmail } from "@server/infra/email/templates/signup-invite-email";
 import { VerificationEmail } from "@server/infra/email/templates/verification-email";
 import { Resend } from "resend";
 
@@ -90,49 +88,6 @@ export const sendContactRequestEmail = async (
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send contact request email through Resend: ${errorMessage}`);
-	}
-};
-
-export const sendPiiShareEmail = async (
-	email: string,
-	input: {
-		agentName: string;
-		contactName: string;
-		previews: { category: string; preview: string }[];
-		context?: string | null;
-		dashboardUrl: string;
-	},
-) => {
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject: `Approval needed: ${input.agentName} wants to share data with ${input.contactName}`,
-		react: (
-			<PiiShareEmail
-				agentName={input.agentName}
-				contactName={input.contactName}
-				previews={input.previews}
-				context={input.context}
-				dashboardUrl={input.dashboardUrl}
-			/>
-		),
-	});
-	const errorMessage = getResendErrorMessage(error);
-	if (errorMessage) {
-		throw new Error(`Failed to send PII share email through Resend: ${errorMessage}`);
-	}
-};
-
-export const sendSignupInviteEmail = async (email: string, inviteUrl: string, inviterName: string) => {
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject: `${inviterName} invited you to Yello`,
-		react: <SignupInviteEmail email={email} inviteUrl={inviteUrl} inviterName={inviterName} />,
-	});
-	const errorMessage = getResendErrorMessage(error);
-	if (errorMessage) {
-		throw new Error(`Failed to send signup invite email through Resend: ${errorMessage}`);
 	}
 };
 

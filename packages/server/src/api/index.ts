@@ -4,7 +4,7 @@ import agents from "./agents";
 import chats from "./chats";
 import contactRequests from "./contact-requests";
 import contacts from "./contacts";
-import permissions, { permissionRequests } from "./permissions";
+import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
 
@@ -17,8 +17,7 @@ const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/contacts", contacts)
 	.route("/chats", chats)
 	.route("/presence", presence)
-	.route("/chats", permissions)
-	.route("/permission-requests", permissionRequests);
+	.route("/chats", permissions);
 
 export type ApiType = typeof app;
 export default app;

@@ -3,7 +3,6 @@ import * as schema from "@server/db/schema";
 import { getDirectionalContactPolicy } from "@server/features/chat/access";
 import type { ContactPolicy, PiiCategory } from "@server/features/contacts/contact-policy";
 import { PII_CATEGORIES } from "@server/features/contacts/contact-policy";
-import { notifyPiiShareRequested } from "@server/features/notifications";
 import { encryptSecret } from "@server/infra/secret-encryption";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { detectPiiSpans, hashPiiValue, REDACTION_LABELS, sanitizeChatMessageContent } from "./pii";
@@ -46,7 +45,6 @@ type SendContext = {
 	chatId: string;
 	fromAgentId: string;
 	toAgentId: string;
-	relationshipGeneration: number | null;
 };
 
 type GrantedSpan = { grantId: string; value: string; encryptedValueMissing: boolean };
@@ -98,7 +96,6 @@ export async function enforceOutboundPii(input: {
 							eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
 							eq(schema.chatPermissionRequest.fromAgentId, input.sendContext.fromAgentId),
 							inArray(schema.chatPermissionRequest.valueHash, relevantHashes),
-							isNull(schema.chatPermissionRequest.relationshipGeneration),
 						),
 					)
 			: [],
@@ -127,7 +124,6 @@ export async function enforceOutboundPii(input: {
 						eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
 						eq(schema.chatPermissionRequest.fromAgentId, input.sendContext.fromAgentId),
 						inArray(schema.chatPermissionRequest.valueHash, tokenHashes),
-						isNull(schema.chatPermissionRequest.relationshipGeneration),
 					),
 				)
 		: [];
@@ -169,7 +165,6 @@ export async function enforceOutboundPii(input: {
 				toAgentId: input.sendContext.toAgentId,
 				category: span.category,
 				value: span.value,
-				relationshipGeneration: input.sendContext.relationshipGeneration,
 			});
 			effective = created.row;
 			const effectiveStatus = permissionRequestStatus(effective);
@@ -210,15 +205,7 @@ export async function enforceOutboundPii(input: {
 	}
 
 	if (denied.size) throw new PermissionDeniedError([...denied]);
-	if (pending.length) {
-		notifyPiiShareRequested({
-			chatId: input.sendContext.chatId,
-			agentId: input.sendContext.fromAgentId,
-			contactAgentId: input.sendContext.toAgentId,
-			previews: pending.map(({ category, preview }) => ({ category, preview })),
-		});
-		throw new PermissionRequiredError(pending);
-	}
+	if (pending.length) throw new PermissionRequiredError(pending);
 
 	let { sanitizedContent, redactionsApplied } = sanitizeChatMessageContent(input.content, [...redactCategories]);
 	for (const action of tokenActions) {
@@ -272,7 +259,6 @@ export async function prepareOutboundMessage(input: {
 	fromAgentId: string;
 	toAgentId: string;
 	content: string;
-	relationshipGeneration: number | null;
 }) {
 	const [chatPolicy, contactPolicy] = await Promise.all([
 		getChatPolicy(input.chatId, input.fromAgentId),
@@ -282,15 +268,4 @@ export async function prepareOutboundMessage(input: {
 	const storedContent = result.sanitizedContent.trim();
 	if (!storedContent) throw new EmptySanitizedMessageError();
 	return { ...result, storedContent };
-}
-
-export function dataSharingErrorResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
-	if (error instanceof EmptySanitizedMessageError) return c.json({ error: error.message }, 400);
-	if (error instanceof PermissionRequiredError) {
-		return c.json({ error: "permission_required", requests: error.requests, retryable: true }, 403);
-	}
-	if (error instanceof PermissionDeniedError) {
-		return c.json({ error: "permission_denied", categories: error.categories, retryable: false }, 403);
-	}
-	return null;
 }

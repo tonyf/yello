@@ -4,8 +4,24 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 type Actor = { user: { id: string }; agent: { id: string } | null };
 
 let actor: Actor = { user: { id: "owner-1" }, agent: null };
-const chat = { id: "chat-1", agentAId: "agent-1", agentBId: "agent-2", createdAt: new Date() };
+// Same-owner by default so sends skip the cross-owner contact fence; the fence
+// test swaps in a cross-owner chat.
+const chat = {
+	id: "chat-1",
+	agentAId: "agent-1",
+	agentBId: "agent-2",
+	createdAt: new Date(),
+	agentA: { userId: "agent-user-1" },
+	agentB: { userId: "agent-user-1" },
+};
+const crossOwnerChat = { ...chat, agentA: { userId: "agent-user-1" }, agentB: { userId: "agent-user-2" } };
 const findChat = vi.fn(async (): Promise<typeof chat | undefined> => chat);
+const findContactPair = vi.fn(
+	async (): Promise<Array<{ agentId: string; peerAgentId: string }>> => [
+		{ agentId: "agent-1", peerAgentId: "agent-2" },
+		{ agentId: "agent-2", peerAgentId: "agent-1" },
+	],
+);
 const findContact = vi.fn(async () => ({ agentId: "agent-1", peerAgentId: "agent-2" }));
 const findCursor = vi.fn(async () => ({
 	id: "cursor-1",
@@ -48,7 +64,7 @@ vi.mock("@server/db", () => ({
 			agent: { findFirst: vi.fn(async () => ({ id: "agent-1", userId: "owner-1" })) },
 			chat: { findFirst: findChat },
 			chatReadCursor: { findFirst: findCursor },
-			contact: { findFirst: findContact },
+			contact: { findFirst: findContact, findMany: findContactPair },
 		},
 		insert: vi.fn(() => ({ values: cursorValues })),
 	},
@@ -87,16 +103,10 @@ vi.mock("@server/features/chat/chat-message", () => ({
 	})),
 }));
 
-vi.mock("@server/features/chat/access", () => ({
-	ContactRelationshipRequiredError: class ContactRelationshipRequiredError extends Error {},
-	withChatMutationRelationship: vi.fn(
-		async (_chat: unknown, callback: (scope: "contacts", relationshipGeneration: null) => Promise<unknown>) =>
-			callback("contacts", null),
-	),
-}));
-
 vi.mock("@server/features/data-sharing/enforcement", () => ({
-	dataSharingErrorResponse: () => null,
+	EmptySanitizedMessageError: class EmptySanitizedMessageError extends Error {},
+	PermissionRequiredError: class PermissionRequiredError extends Error {},
+	PermissionDeniedError: class PermissionDeniedError extends Error {},
 	persistGrantReveals: vi.fn(async () => undefined),
 	prepareOutboundMessage: vi.fn(async ({ content }: { content: string }) => ({
 		storedContent: content,
@@ -125,7 +135,6 @@ vi.mock("@server/infra/s2", async () => {
 });
 
 const chats = (await import("@server/api/chats")).default;
-const access = await import("@server/features/chat/access");
 const enforcement = await import("@server/features/data-sharing/enforcement");
 const app = new Hono().route("/api/chats", chats);
 
@@ -138,9 +147,10 @@ describe("mounted simplified chat actor surface", () => {
 		readSession.mockClear();
 		followAtTail = false;
 		basin.stream.mockClear();
-		vi.mocked(access.withChatMutationRelationship).mockImplementation(async (_chat, callback) =>
-			callback("contacts", null),
-		);
+		findContactPair.mockResolvedValue([
+			{ agentId: "agent-1", peerAgentId: "agent-2" },
+			{ agentId: "agent-2", peerAgentId: "agent-1" },
+		]);
 		vi.mocked(enforcement.persistGrantReveals).mockResolvedValue(undefined);
 		vi.mocked(enforcement.prepareOutboundMessage).mockImplementation(async ({ content }) => ({
 			sanitizedContent: content,
@@ -249,9 +259,9 @@ describe("mounted simplified chat actor surface", () => {
 
 	test("relationship removal and reveal-encryption failure both prevent S2 append", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
-		vi.mocked(access.withChatMutationRelationship).mockRejectedValueOnce(
-			new access.ContactRelationshipRequiredError(),
-		);
+		// Cross-owner chat whose reverse contact edge is gone: the inline fence 403s.
+		findChat.mockResolvedValueOnce(crossOwnerChat);
+		findContactPair.mockResolvedValueOnce([{ agentId: "agent-1", peerAgentId: "agent-2" }]);
 		const removed = await app.request("/api/chats/chat-1/messages", {
 			method: "POST",
 			headers: { "content-type": "application/json" },

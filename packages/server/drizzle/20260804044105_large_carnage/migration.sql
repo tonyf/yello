@@ -223,13 +223,11 @@ CREATE TABLE "chat_permission_request" (
 	"valueHash" text NOT NULL,
 	"preview" text NOT NULL,
 	"context" text,
-	"relationshipGeneration" integer,
 	"createdAt" timestamp DEFAULT now() NOT NULL,
 	"approvedAt" timestamp,
 	"deniedAt" timestamp,
 	"expiresAt" timestamp,
-	CONSTRAINT "chat_permission_request_chatId_fromAgentId_category_valueHash_relationshipGeneration_unique" UNIQUE NULLS NOT DISTINCT("chatId","fromAgentId","category","valueHash","relationshipGeneration"),
-	CONSTRAINT "chatPermissionRequest_relationship_generation_check" CHECK ("relationshipGeneration" IS NULL OR "relationshipGeneration" > 0),
+	CONSTRAINT "chat_permission_request_chatId_fromAgentId_category_valueHash_unique" UNIQUE("chatId","fromAgentId","category","valueHash"),
 	CONSTRAINT "chatPermissionRequest_single_decision_check" CHECK (NOT ("approvedAt" IS NOT NULL AND "deniedAt" IS NOT NULL))
 );
 --> statement-breakpoint
@@ -271,28 +269,6 @@ CREATE TABLE "contact" (
 	"createdAt" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "agentContact_not_self_check" CHECK ("agentId" <> "peerAgentId")
 );
---> statement-breakpoint
-CREATE FUNCTION "lock_contact_pair_mutation"() RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-DECLARE
-	contact_row record;
-	lock_key text;
-BEGIN
-	IF TG_OP = 'DELETE' THEN
-		contact_row := OLD;
-	ELSE
-		contact_row := NEW;
-	END IF;
-	lock_key := 'contact:' || least(contact_row."agentId", contact_row."peerAgentId") || ':' || greatest(contact_row."agentId", contact_row."peerAgentId");
-	PERFORM pg_advisory_xact_lock(hashtextextended(lock_key, 0));
-	RETURN contact_row;
-END;
-$$;
---> statement-breakpoint
-CREATE TRIGGER "contact_pair_mutation_lock"
-BEFORE INSERT OR UPDATE OR DELETE ON "contact"
-FOR EACH ROW EXECUTE FUNCTION "lock_contact_pair_mutation"();
 --> statement-breakpoint
 CREATE TABLE "contact_request" (
 	"id" text PRIMARY KEY,

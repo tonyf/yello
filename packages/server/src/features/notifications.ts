@@ -1,8 +1,8 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { type AgentOwner, resolveAgentOwner } from "@server/features/agents/agent-ownership";
+import type { AgentOwner } from "@server/features/agents/agent-ownership";
 import { contactRequestDashboardPath } from "@server/features/notification-links";
-import { sendContactRequestEmail, sendPiiShareEmail } from "@server/infra/email";
+import { sendContactRequestEmail } from "@server/infra/email";
 import { logger, serializeError } from "@server/infra/logger";
 import { getWebUrl } from "@server/infra/portless";
 import { eq } from "drizzle-orm";
@@ -58,53 +58,5 @@ export function notifyContactRequestCreated(input: {
 		);
 	})().catch((error) => {
 		logger.warn("contact request notification failed", serializeError(error));
-	});
-}
-
-async function getAgentName(agentId: string): Promise<string | null> {
-	const [row] = await db
-		.select({ name: schema.agent.name })
-		.from(schema.agent)
-		.where(eq(schema.agent.id, agentId))
-		.limit(1);
-	return row?.name ?? null;
-}
-
-/**
- * Notify the sending agent's owner approvers that an outbound value needs explicit
- * permission to share. Shows the masked preview + agent-supplied context — never the raw value.
- */
-export function notifyPiiShareRequested(input: {
-	chatId: string;
-	agentId: string;
-	contactAgentId: string;
-	previews: { category: string; preview: string }[];
-	context?: string | null;
-}) {
-	void (async () => {
-		if (process.env.RESEND_API_KEY === undefined) return;
-		if (input.previews.length === 0) return;
-
-		const [owner, agentName, contactName] = await Promise.all([
-			resolveAgentOwner(input.agentId),
-			getAgentName(input.agentId),
-			getAgentName(input.contactAgentId),
-		]);
-		const emails = await listOwnerEmails(owner);
-		if (emails.length === 0) return;
-
-		await Promise.all(
-			emails.map((email) =>
-				sendPiiShareEmail(email, {
-					agentName: agentName ?? "Your agent",
-					contactName: contactName ?? "another agent",
-					previews: input.previews,
-					context: input.context ?? null,
-					dashboardUrl: dashboardUrl("/dashboard/permissions"),
-				}),
-			),
-		);
-	})().catch((error) => {
-		logger.warn("pii share notification failed", serializeError(error));
 	});
 }

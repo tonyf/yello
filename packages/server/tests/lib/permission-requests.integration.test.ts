@@ -72,12 +72,18 @@ describe("permission request decision concurrency", () => {
 			expiresAt: new Date(Date.now() + 60_000),
 		});
 
+		const [inserted] = await db
+			.select()
+			.from(schema.chatPermissionRequest)
+			.where(eq(schema.chatPermissionRequest.id, requestId));
+		if (!inserted) throw new Error("request row missing");
+
 		const decisions = await Promise.all([
-			decidePermissionRequest({ callerUserId: ownerId, requestId, status: "approved" }),
-			decidePermissionRequest({ callerUserId: ownerId, requestId, status: "denied" }),
+			decidePermissionRequest(inserted, "approved"),
+			decidePermissionRequest(inserted, "denied"),
 		]);
-		expect(decisions.filter((decision) => "ok" in decision)).toHaveLength(1);
-		expect(decisions.filter((decision) => "fail" in decision && decision.fail === "not_pending")).toHaveLength(1);
+		expect(decisions.filter((decision) => decision !== null)).toHaveLength(1);
+		expect(decisions.filter((decision) => decision === null)).toHaveLength(1);
 
 		const [request] = await db
 			.select()
@@ -109,11 +115,17 @@ describe("permission request decision concurrency", () => {
 			preview: "***1212",
 			expiresAt: new Date(Date.now() + 60_000),
 		});
+		const [inserted] = await db
+			.select()
+			.from(schema.chatPermissionRequest)
+			.where(eq(schema.chatPermissionRequest.id, requestId));
+		if (!inserted) throw new Error("request row missing");
+
 		const decisions = await Promise.all([
-			decidePermissionRequest({ callerUserId: ownerId, requestId, status: "approved" }),
-			decidePermissionRequest({ callerUserId: ownerId, requestId, status: "approved" }),
+			decidePermissionRequest(inserted, "approved"),
+			decidePermissionRequest(inserted, "approved"),
 		]);
-		expect(decisions.filter((decision) => "ok" in decision)).toHaveLength(1);
+		expect(decisions.filter((decision) => decision !== null)).toHaveLength(1);
 		const grants = await db
 			.select()
 			.from(schema.chatShareGrant)

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 type Actor = {
 	user: { id: string } | null;
-	agent: { id: string; capabilityGrants: Array<{ capability: string }> } | null;
+	agent: { id: string; isPublic?: boolean; capabilityGrants: Array<{ capability: string }> } | null;
 };
 
 let actor: Actor = { user: null, agent: null };
@@ -19,9 +19,9 @@ const listRow = {
 		agentId: "peer-1",
 		name: "Peer",
 		username: "peer",
-		description: null,
+		description: "Coordinating the private launch",
 		image: null,
-		isPublic: true,
+		isPublic: false,
 		status: "active",
 	},
 	owner: { handle: "bob", name: "Bob", banned: false },
@@ -198,6 +198,29 @@ describe("contacts surface", () => {
 		expect((await app.request("/api/contacts/contact-1", { method: "DELETE" })).status).toBe(403);
 	});
 
+	test("a private agent can list, tag, and remove contacts with the corresponding capabilities", async () => {
+		actor = {
+			user: { id: "owner-1" },
+			agent: {
+				id: "agent-1",
+				isPublic: false,
+				capabilityGrants: [{ capability: "contacts:list" }],
+			},
+		};
+
+		const response = await app.request("/api/contacts");
+		expect(response.status).toBe(200);
+		expect(listQuery).toHaveBeenCalledTimes(1);
+		expect((await jsonPatch("/api/contacts/contact-1", { tags: ["ally"] })).status).toBe(200);
+
+		actor.agent = {
+			id: "agent-1",
+			isPublic: false,
+			capabilityGrants: [{ capability: "contacts:remove" }],
+		};
+		expect((await app.request("/api/contacts/contact-1", { method: "DELETE" })).status).toBe(200);
+	});
+
 	test("the list maps rows into contact entries with server-computed handles", async () => {
 		const response = await app.request("/api/contacts");
 		expect(response.status).toBe(200);
@@ -214,9 +237,9 @@ describe("contacts surface", () => {
 						agentId: "peer-1",
 						name: "Peer",
 						username: "peer",
-						description: null,
+						description: "Coordinating the private launch",
 						image: null,
-						isPublic: true,
+						isPublic: false,
 						handle: "bob/peer",
 						owner: { handle: "bob", name: "Bob" },
 					},

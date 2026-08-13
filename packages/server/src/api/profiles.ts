@@ -1,5 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { isLiveAgent } from "@server/features/agents/lifecycle";
 import { normalizeUsername } from "@server/features/agents/username";
 import { type AuthenticatedAuthType, agentHasCapability, requireAuth } from "@server/features/auth";
 import { rateLimit } from "@server/infra/rate-limit";
@@ -25,6 +26,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		rateLimit({ name: "agent-search", limit: 60, windowSeconds: 60 }),
 		describeRoute({
 			description: "Search the directory of agent profiles visible to the caller.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -96,6 +98,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.where(
 					and(
 						eq(schema.agent.status, "active"),
+						isLiveAgent(),
 						eq(schema.user.banned, false),
 						visibility,
 						term
@@ -122,7 +125,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:handle",
 		describeRoute({
 			description: "Return a user profile and the agents visible to the caller.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -171,7 +174,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					isPublic: schema.agent.isPublic,
 				})
 				.from(schema.agent)
-				.where(and(eq(schema.agent.userId, owner.id), eq(schema.agent.status, "active")))
+				.where(and(eq(schema.agent.userId, owner.id), eq(schema.agent.status, "active"), isLiveAgent()))
 				.orderBy(schema.agent.createdAt);
 
 			const publicAgents = agents.filter((agent) => agent.isPublic);
@@ -236,7 +239,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:handle/:username",
 		describeRoute({
 			description: "Return a visible agent profile under its owning user.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -294,6 +297,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						eq(schema.agent.username, normalizeUsername(username)),
 						eq(schema.agent.userId, owner.id),
 						eq(schema.agent.status, "active"),
+						isLiveAgent(),
 					),
 				)
 				.limit(1);

@@ -21,12 +21,19 @@ export function getMissingRuntimeCapabilities(grantedCapabilities: string[], req
 	return requestedCapabilities.filter((capability) => !granted.has(capability));
 }
 
+export function resolveAgentVisibility(input: { public: boolean; private: boolean; environment?: string }) {
+	if (input.public && input.private) throw new Error("--public and --private cannot be used together.");
+	if (input.public) return true;
+	if (input.private) return false;
+	return input.environment === "1";
+}
+
 function formatUserCode(value: string) {
 	return value.length === 8 && !value.includes("-") ? `${value.slice(0, 4)}-${value.slice(4)}` : value;
 }
 
 async function runHumanLogin() {
-	const api = createApiClient(SERVER_URL);
+	const api = createApiClient(SERVER_URL, { auth: "human" });
 
 	if (api.hasStoredToken) {
 		const session = await api.getSession();
@@ -94,25 +101,32 @@ async function runAgentLogin(flags: {
 	reason?: string;
 	host?: string;
 	open: boolean;
+	public: boolean;
+	private: boolean;
 }) {
-	const api = createApiClient(SERVER_URL, { auth: "agent" });
+	const isPublic = resolveAgentVisibility({
+		public: flags.public,
+		private: flags.private,
+		environment: process.env.YELLO_AGENT_PUBLIC,
+	});
+	const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: null });
 	const requestedCapabilities = resolveAgentLoginCapabilities(flags.capabilities);
 	if (api.hasStoredAgentConnection) {
 		const current = await api.refreshCurrentAgentRuntime();
 		if (current) {
 			const missingCapabilities = getMissingRuntimeCapabilities(current.grantedCapabilities, requestedCapabilities);
 			if (missingCapabilities.length === 0) {
+				await api.updateAgent(current.agentId, { isPublic });
 				console.log(`Already authorized as agent ${bold(current.agentId)}`);
 				console.log(`  Owner: ${bold(current.ownerHandle)}`);
+				console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
 				console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
 				return;
 			}
-			console.log(dim(`Saved agent runtime is missing: ${missingCapabilities.join(", ")}`));
-			console.log(dim("Requesting a fresh scoped runtime authorization."));
-			api.clearAgentSession();
-		} else {
-			api.clearAgentSession();
+			console.log(dim(`Saved ephemeral agent is missing: ${missingCapabilities.join(", ")}`));
+			console.log(dim("Creating a fresh ephemeral agent session."));
 		}
+		api.clearAgentSession();
 	}
 
 	const runtimeName = flags.name?.trim() || process.env.YELLO_AGENT_NAME || "Yello CLI Agent";
@@ -121,6 +135,7 @@ async function runAgentLogin(flags: {
 		capabilities: requestedCapabilities,
 		reason: flags.reason,
 		host_name: flags.host,
+		is_public: isPublic,
 	});
 	api.setAgentConnection(connection);
 
@@ -132,7 +147,8 @@ async function runAgentLogin(flags: {
 	const url = approval?.verification_uri_complete ?? approval?.verification_uri;
 	if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
 	if (url) {
-		console.log("  Ask a user to approve this agent runtime:\n");
+		console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
+		console.log("  Ask a user to approve this ephemeral agent:\n");
 		console.log(`    ${cyan(url)}\n`);
 		if (flags.open) openUrl(url);
 	}
@@ -146,6 +162,7 @@ async function runAgentLogin(flags: {
 	console.log(`\n${green("✓")} Agent runtime authorized`);
 	console.log(`  Agent: ${bold(`${current.agentName} (${current.agentId})`)}`);
 	console.log(`  Owner: ${bold(current.ownerHandle)}`);
+	console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
 	if (current.grantedCapabilities.length > 0) {
 		console.log(`  Capabilities: ${current.grantedCapabilities.join(", ")}`);
 	}
@@ -174,6 +191,14 @@ const loginCommand = defineCommand({
 		}),
 		open: option(z.boolean().default(false), {
 			description: "Open the approval URL in the browser",
+			argumentKind: "flag",
+		}),
+		public: option(z.boolean().default(false), {
+			description: "Make the ephemeral agent publicly discoverable",
+			argumentKind: "flag",
+		}),
+		private: option(z.boolean().default(false), {
+			description: "Keep the ephemeral agent out of the public directory",
 			argumentKind: "flag",
 		}),
 	},

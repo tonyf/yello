@@ -1,19 +1,13 @@
+import type { Agent, AgentOwner } from "@yellobook/core";
 import {
-	type AgentAuthConnection,
-	type AgentOwner,
+	clearPersistentAgentApiKey,
 	createApiClient,
 	formatAgentHandle,
-	listAgentConnections,
+	listPersistentAgentApiKeys,
+	loadPersistentAgentApiKey,
+	savePersistentAgentApiKey,
 } from "@yellobook/core";
 import { SERVER_URL } from "../runtime.js";
-
-const GATEWAY_CONTROL_CAPABILITIES = ["chats:list"] as const;
-// data:request covers reading the caller's own chat PII modes — without it the
-// reply guard withholds every send, so run mode fails fast at startup instead.
-// Control commands (--stop/--status) only touch the local pidfile/state and
-// keep the pre-data:request requirement, so gateways started under older
-// grants can still be stopped and inspected.
-const GATEWAY_RUN_CAPABILITIES = [...GATEWAY_CONTROL_CAPABILITIES, "data:request"] as const;
 
 export type GatewayCapabilityMode = "run" | "control";
 
@@ -26,77 +20,126 @@ export type ResolvedGatewayAgent = {
 	ownerHandle: string;
 };
 
-function normalize(value: string) {
-	return value.trim().toLowerCase();
-}
+type GatewayIdentity = Pick<Agent, "agentId" | "name" | "username" | "ownerHandle">;
 
-export function matchAgentConnections(connections: AgentAuthConnection[], query: string) {
-	const trimmed = query.trim();
-	const normalized = normalize(trimmed);
-	return connections.filter(
-		(connection) =>
-			connection.authAgentId === trimmed ||
-			connection.linkedAgentId === trimmed ||
-			normalize(connection.linkedAgentName ?? "") === normalized ||
-			normalize(connection.linkedAgentUsername ?? "") === normalized ||
-			normalize(connection.name) === normalized,
+function matches(agent: GatewayIdentity, query: string) {
+	const normalized = query.trim().toLowerCase();
+	return (
+		agent.agentId === query ||
+		agent.username.toLowerCase() === normalized ||
+		agent.name.toLowerCase() === normalized ||
+		formatAgentHandle(agent.ownerHandle, agent.username)?.toLowerCase() === normalized
 	);
 }
 
-export function selectAgentConnection(connections: AgentAuthConnection[], query: string) {
-	const matches = matchAgentConnections(connections, query);
-	if (matches.length === 1) return matches[0] ?? null;
-	if (matches.length > 1) {
+export function selectPersistentAgent(agents: Agent[], query: string) {
+	const candidates = agents.filter((agent) => agent.kind === "persistent" && matches(agent, query));
+	if (candidates.length === 0) throw new Error(`Persistent agent "${query}" was not found.`);
+	if (candidates.length > 1) {
 		throw new Error(
-			`Multiple agent credentials match "${query}": ${matches.map(formatConnectionCandidate).join(", ")}.`,
+			`Agent name "${query}" is ambiguous: ${candidates.map((agent) => `${agent.ownerHandle}/${agent.username}`).join(", ")}.`,
 		);
 	}
-	throw new Error(
-		`No agent credentials found for "${query}". Run \`yello login --agent\` from the agent environment first.`,
-	);
+	return candidates[0] as Agent;
 }
 
-export function getMissingGatewayCapabilities(connection: AgentAuthConnection, mode: GatewayCapabilityMode = "run") {
-	const required = mode === "run" ? GATEWAY_RUN_CAPABILITIES : GATEWAY_CONTROL_CAPABILITIES;
-	return required.filter((capability) => !connection.grantedCapabilities.includes(capability));
-}
-
-function formatConnectionCandidate(connection: AgentAuthConnection) {
-	return `${connection.name} (${connection.authAgentId})`;
+function resolved(api: ReturnType<typeof createApiClient>, agent: Agent): ResolvedGatewayAgent {
+	return {
+		api,
+		agentId: agent.agentId,
+		agentName: agent.name,
+		agentHandle: formatAgentHandle(agent.ownerHandle, agent.username) ?? agent.name,
+		owner: agent.owner,
+		ownerHandle: agent.ownerHandle,
+	};
 }
 
 export async function resolveGatewayAgent(
 	query: string,
 	mode: GatewayCapabilityMode = "run",
 ): Promise<ResolvedGatewayAgent> {
-	const connection = selectAgentConnection(listAgentConnections(), query);
-	if (!connection) {
-		throw new Error(
-			`No agent credentials found for "${query}". Run \`yello login --agent\` from the agent environment first.`,
-		);
+	// An environment key is already the durable agent credential. It must match
+	// the requested gateway identity and never falls back to a human session.
+	if (process.env.YELLO_API_KEY) {
+		const api = createApiClient(SERVER_URL, { auth: "agent" });
+		const current = await api.refreshCurrentAgentRuntime();
+		if (!current || current.kind !== "persistent")
+			throw new Error("YELLO_API_KEY is not a valid persistent agent key.");
+		const identity: GatewayIdentity = {
+			agentId: current.agentId,
+			name: current.agentName,
+			username: current.agentUsername ?? "",
+			ownerHandle: current.ownerHandle,
+		};
+		if (!matches(identity, query)) {
+			throw new Error(
+				`YELLO_API_KEY belongs to ${formatAgentHandle(current.ownerHandle, current.agentUsername)}, not "${query}".`,
+			);
+		}
+		return {
+			api,
+			agentId: current.agentId,
+			agentName: current.agentName,
+			agentHandle: formatAgentHandle(current.ownerHandle, current.agentUsername) ?? current.agentName,
+			owner: current.owner,
+			ownerHandle: current.ownerHandle,
+		};
 	}
 
-	const api = createApiClient(SERVER_URL, { auth: "agent", agentId: connection.authAgentId });
-	const current = await api.refreshCurrentAgentRuntime();
-	if (!current) {
-		throw new Error(`Agent Auth credentials for "${connection.name}" are no longer active.`);
-	}
-	const missingCapabilities = getMissingGatewayCapabilities(
-		{ ...connection, grantedCapabilities: current.grantedCapabilities },
-		mode,
-	);
-	if (missingCapabilities.length > 0) {
-		throw new Error(
-			`Agent credentials for "${connection.name}" are missing capabilities: ${missingCapabilities.join(", ")}.`,
+	const normalizedQuery = query.trim().toLowerCase();
+	const localCredentials = listPersistentAgentApiKeys().filter((credential) => {
+		const handle = formatAgentHandle(credential.ownerHandle, credential.agentUsername);
+		return (
+			credential.baseUrl.replace(/\/$/, "") === SERVER_URL.replace(/\/$/, "") &&
+			(credential.agentId === query ||
+				credential.agentName?.toLowerCase() === normalizedQuery ||
+				credential.agentUsername?.toLowerCase() === normalizedQuery ||
+				handle?.toLowerCase() === normalizedQuery)
 		);
+	});
+	if (localCredentials.length > 1)
+		throw new Error(`Gateway agent "${query}" is ambiguous; use its id or full handle.`);
+	const localCredential = localCredentials[0];
+	if (localCredential) {
+		const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: localCredential.key });
+		const current = await api.refreshCurrentAgentRuntime();
+		if (current?.agentId === localCredential.agentId && current.kind === "persistent") {
+			return {
+				api,
+				agentId: current.agentId,
+				agentName: current.agentName,
+				agentHandle: formatAgentHandle(current.ownerHandle, current.agentUsername) ?? current.agentName,
+				owner: current.owner,
+				ownerHandle: current.ownerHandle,
+			};
+		}
+		clearPersistentAgentApiKey(localCredential.agentId);
 	}
 
-	return {
-		api,
-		agentId: current.agentId,
-		agentName: current.agentName,
-		agentHandle: formatAgentHandle(current.ownerHandle, current.agentUsername) ?? current.agentName,
-		owner: current.owner,
-		ownerHandle: current.ownerHandle,
-	};
+	const humanApi = createApiClient(SERVER_URL, { auth: "human" });
+	const session = await humanApi.getSession();
+	if (!session) throw new Error("Sign in with `yello login` or set YELLO_API_KEY.");
+	const agent = selectPersistentAgent(await humanApi.listOwnerScopeAgents(), query);
+
+	const stored = loadPersistentAgentApiKey(agent.agentId);
+	if (stored?.baseUrl.replace(/\/$/, "") === SERVER_URL.replace(/\/$/, "")) {
+		const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: stored.key });
+		const current = await api.refreshCurrentAgentRuntime();
+		if (current?.agentId === agent.agentId) return resolved(api, agent);
+		clearPersistentAgentApiKey(agent.agentId);
+	}
+
+	if (mode === "control") return resolved(humanApi, agent);
+
+	const created = await humanApi.createAgentApiKey(agent.agentId, "Yello gateway");
+	savePersistentAgentApiKey({
+		baseUrl: SERVER_URL,
+		agentId: agent.agentId,
+		agentName: agent.name,
+		agentUsername: agent.username,
+		ownerHandle: agent.ownerHandle,
+		owner: agent.owner,
+		key: created.key,
+	});
+	return resolved(createApiClient(SERVER_URL, { auth: "agent", apiKey: created.key }), agent);
 }

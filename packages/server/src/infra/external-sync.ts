@@ -3,7 +3,7 @@ import * as schema from "@server/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@server/features/billing";
 import { logger } from "@server/infra/logger";
 import { chatStreamName, deleteStream } from "@server/infra/s2";
-import { count, eq, or } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 export type ExternalSyncJobKind = "agent_billing" | "s2_chat_stream_delete";
@@ -53,7 +53,10 @@ const defaultAdapters: ExternalSyncAdapters = {
 
 const defaultDesiredState: ExternalSyncDesiredState = {
 	async countOwnedAgents(subjectId) {
-		const [row] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, subjectId));
+		const [row] = await db
+			.select({ value: count() })
+			.from(schema.agent)
+			.where(and(eq(schema.agent.userId, subjectId), eq(schema.agent.kind, "persistent")));
 		return Number(row?.value ?? 0);
 	},
 };

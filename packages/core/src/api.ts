@@ -3,7 +3,16 @@
  * Uses Bearer token auth from the device authorization flow.
  */
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ApiType } from "@yellobook/server";
@@ -20,6 +29,7 @@ import {
 	type ContactRequestStatus as SharedContactRequestStatus,
 	type CreatedContactRequest as SharedCreatedContactRequest,
 	type ListContactRequestsOptions as SharedListContactRequestsOptions,
+	YELLO_AGENT_CAPABILITIES,
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
@@ -70,6 +80,9 @@ function hostFile() {
 }
 function agentsDir() {
 	return join(agentAuthDir(), "agents");
+}
+function persistentAgentKeysDir() {
+	return join(tokenDir(), "api-keys", "agents");
 }
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
@@ -222,6 +235,18 @@ export type AgentProfileResponse = {
 		sharedWithViewerOrg: boolean;
 	};
 };
+
+export type AgentApiKey = {
+	id: string;
+	name: string | null;
+	start: string | null;
+	enabled: boolean;
+	expiresAt: string | null;
+	createdAt: string;
+	lastRequest: string | null;
+};
+
+export type CreatedAgentApiKey = AgentApiKey & { key: string };
 
 /** Chat row as stored; the server returns no joined participant metadata — clients compose. */
 export type Chat = {
@@ -383,6 +408,18 @@ export type AgentAuthConnection = {
 	updatedAt: string;
 };
 
+export type StoredPersistentAgentApiKey = {
+	version: 1;
+	baseUrl: string;
+	agentId: string;
+	agentName?: string;
+	agentUsername?: string;
+	ownerHandle?: string;
+	owner?: AgentOwner;
+	key: string;
+	createdAt: string;
+};
+
 export type AgentRuntimeRegisterResponse = {
 	agent_id: string;
 	host_id: string;
@@ -405,6 +442,7 @@ export type CurrentAgentRuntimeResponse = {
 	agentId: string;
 	agentName: string;
 	agentUsername: string | null;
+	kind: "persistent" | "ephemeral";
 	owner: AgentOwner;
 	ownerHandle: string;
 	grantedCapabilities: string[];
@@ -439,7 +477,9 @@ function writeJsonFile(path: string, data: unknown) {
 	} catch {
 		/* ignore */
 	}
-	writeFileSync(path, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+	const temporaryPath = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+	writeFileSync(temporaryPath, JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+	renameSync(temporaryPath, path);
 	try {
 		chmodSync(path, 0o600);
 	} catch {
@@ -548,6 +588,45 @@ export function clearAgentConnection(agentId?: string) {
 	}
 }
 
+function persistentAgentKeyPath(agentId: string) {
+	return join(persistentAgentKeysDir(), `${agentId}.json`);
+}
+
+export function loadPersistentAgentApiKey(agentId: string): StoredPersistentAgentApiKey | null {
+	return readJsonFile<StoredPersistentAgentApiKey>(persistentAgentKeyPath(agentId));
+}
+
+export function listPersistentAgentApiKeys(): StoredPersistentAgentApiKey[] {
+	try {
+		if (!existsSync(persistentAgentKeysDir())) return [];
+		return readdirSync(persistentAgentKeysDir())
+			.filter((file) => file.endsWith(".json"))
+			.flatMap((file) => {
+				const credential = readJsonFile<StoredPersistentAgentApiKey>(join(persistentAgentKeysDir(), file));
+				return credential ? [credential] : [];
+			});
+	} catch {
+		return [];
+	}
+}
+
+export function savePersistentAgentApiKey(input: Omit<StoredPersistentAgentApiKey, "version" | "createdAt">) {
+	writeJsonFile(persistentAgentKeyPath(input.agentId), {
+		version: 1,
+		...input,
+		createdAt: new Date().toISOString(),
+	} satisfies StoredPersistentAgentApiKey);
+}
+
+export function clearPersistentAgentApiKey(agentId: string) {
+	try {
+		const path = persistentAgentKeyPath(agentId);
+		if (existsSync(path)) unlinkSync(path);
+	} catch {
+		/* ignore */
+	}
+}
+
 async function createEd25519JwkPair() {
 	const { publicKey, privateKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
 	const publicJwk = (await exportJWK(publicKey)) as CryptoJsonWebKey;
@@ -633,9 +712,11 @@ export async function signAgentJwt(input: {
 	});
 }
 
-type ApiClientOptions = {
+export type ApiClientOptions = {
 	auth?: "human" | "agent";
 	agentId?: string;
+	/** Persistent-agent API key. Defaults to YELLO_API_KEY outside human-only flows. Pass null to ignore it. */
+	apiKey?: string | null;
 };
 
 function shouldUseLocalTlsOptions(baseUrl: string) {
@@ -717,10 +798,21 @@ function parsePresenceStreamBlock(block: string): PresenceStreamEvent | null {
 export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions = {}) {
 	const storedToken = resolveStoredToken(clientOptions.auth);
 	let accessToken: string | null = storedToken.token;
-	let authSource: "file" | "memory" | "none" = storedToken.source;
+	let authSource: "env" | "file" | "memory" | "none" = storedToken.source;
 	let humanSession: StoredHumanSession | null = storedToken.session;
+	const agentApiKey =
+		clientOptions.auth === "human" || clientOptions.apiKey === null
+			? null
+			: (clientOptions.apiKey ?? process.env.YELLO_API_KEY ?? null);
+	if (agentApiKey) {
+		// An explicit agent credential is a hard actor boundary: never attach a
+		// coexisting human bearer token to Better Auth or application requests.
+		accessToken = null;
+		humanSession = null;
+		authSource = clientOptions.apiKey ? "memory" : "env";
+	}
 	let agentConnection: AgentAuthConnection | null =
-		clientOptions.auth === "agent"
+		clientOptions.auth === "agent" && !agentApiKey
 			? loadAgentConnection(clientOptions.agentId ?? process.env.YELLO_AGENT_AUTH_ID)
 			: null;
 	const shouldUseLocalTls = shouldUseLocalTlsOptions(baseUrl);
@@ -752,6 +844,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					: undefined;
 		return {
 			"Content-Type": "application/json",
+			...(includeAuth && agentApiKey ? { "X-API-Key": agentApiKey } : {}),
 			...(authorization ? { Authorization: authorization } : {}),
 			...((options.headers as Record<string, string>) ?? {}),
 		};
@@ -832,6 +925,22 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 	});
 
 	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
+		if (agentApiKey) {
+			try {
+				const agent = await request<Agent>("/api/agents/self");
+				return {
+					agentId: agent.agentId,
+					agentName: agent.name,
+					agentUsername: agent.username,
+					kind: agent.kind,
+					owner: agent.owner,
+					ownerHandle: agent.ownerHandle,
+					grantedCapabilities: [...YELLO_AGENT_CAPABILITIES],
+				};
+			} catch {
+				return null;
+			}
+		}
 		if (!agentConnection) return null;
 		let session: AgentAuthSessionResponse | null = null;
 		try {
@@ -866,6 +975,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			agentId: session.agent.id,
 			agentName: session.agent.name,
 			agentUsername,
+			kind: "ephemeral",
 			owner: {
 				type: "user",
 				userId: session.user.id,
@@ -901,7 +1011,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return !!accessToken;
 		},
 
-		get authSource(): "file" | "memory" | "none" {
+		get authSource(): "env" | "file" | "memory" | "none" {
 			return authSource;
 		},
 
@@ -911,6 +1021,14 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 
 		get hasStoredAgentConnection(): boolean {
 			return !!agentConnection;
+		},
+
+		get hasAgentCredentials(): boolean {
+			return !!agentApiKey || !!agentConnection;
+		},
+
+		get usesAgentApiKey(): boolean {
+			return !!agentApiKey;
 		},
 
 		get agentConnection(): AgentAuthConnection | null {
@@ -992,6 +1110,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			host_name?: string;
 			login_hint?: string;
 			binding_message?: string;
+			is_public?: boolean;
 		}): Promise<{ response: AgentRuntimeRegisterResponse; connection: AgentAuthConnection }> {
 			const host = await getOrCreateAgentAuthHost(input.host_name);
 			const agentKeypair = await createAgentKeypair();
@@ -1003,11 +1122,17 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			const response = await request<AgentRuntimeRegisterResponse>("/api/auth/agent/register", {
 				method: "POST",
 				body: JSON.stringify({
-					...input,
+					name: input.name,
+					reason: input.reason,
+					login_hint: input.login_hint,
+					binding_message: input.binding_message,
 					capabilities: input.capabilities ?? [...DEFAULT_AGENT_CAPABILITIES],
 					host_name: input.host_name ?? host.hostName,
 				}),
-				headers: { Authorization: `Bearer ${hostJwt}` },
+				headers: {
+					Authorization: `Bearer ${hostJwt}`,
+					"X-Yello-Agent-Public": input.is_public === true ? "1" : "0",
+				},
 			});
 			const now = new Date().toISOString();
 			const connection: AgentAuthConnection = {
@@ -1051,7 +1176,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async getSession(): Promise<Session | null> {
-			if (!accessToken) return null;
+			if (agentApiKey || !accessToken) return null;
 			try {
 				const result = await request<Session>("/api/auth/get-session");
 				return result?.user ? result : null;
@@ -1061,7 +1186,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		async getMyAgentOwner(): Promise<{ owner: AgentOwner; ownerHandle: string } | null> {
-			if (clientOptions.auth !== "agent") return null;
+			if (clientOptions.auth !== "agent" && !agentApiKey) return null;
 			try {
 				const current = await refreshAgentConnectionFromServer();
 				return current ? { owner: current.owner, ownerHandle: current.ownerHandle } : null;
@@ -1238,6 +1363,37 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 					{ param: { id: agentId }, json: patch },
 					{ headers: await buildHeaders({ capability: "profile:update" }) },
 				),
+			);
+		},
+
+		async createPersistentAgent(input: {
+			name: string;
+			username?: string;
+			description?: string | null;
+			isPublic?: boolean;
+		}): Promise<Agent> {
+			return request<Agent>("/api/agents", {
+				method: "POST",
+				body: JSON.stringify(input),
+			});
+		},
+
+		async listAgentApiKeys(agentId: string): Promise<AgentApiKey[]> {
+			const response = await request<{ data: AgentApiKey[] }>(`/api/agents/${encodeURIComponent(agentId)}/api-keys`);
+			return response.data;
+		},
+
+		async createAgentApiKey(agentId: string, name?: string): Promise<CreatedAgentApiKey> {
+			return request<CreatedAgentApiKey>(`/api/agents/${encodeURIComponent(agentId)}/api-keys`, {
+				method: "POST",
+				body: JSON.stringify(name ? { name } : {}),
+			});
+		},
+
+		async revokeAgentApiKey(agentId: string, keyId: string): Promise<{ success: true }> {
+			return request<{ success: true }>(
+				`/api/agents/${encodeURIComponent(agentId)}/api-keys/${encodeURIComponent(keyId)}`,
+				{ method: "DELETE" },
 			);
 		},
 

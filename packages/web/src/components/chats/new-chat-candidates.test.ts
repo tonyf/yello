@@ -5,6 +5,7 @@ import { buildNewChatCandidates } from "./new-chat-candidates";
 function agent(agentId: string, ownerId: string): Agent {
 	return {
 		agentId,
+		kind: "persistent",
 		name: agentId,
 		createdAt: "2026-07-15T00:00:00.000Z",
 		username: agentId,

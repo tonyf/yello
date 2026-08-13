@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { platform } from "node:os";
-import type { Agent, AgentOwner, OwnerScopeAgent, Session, UserScope } from "@yellobook/core";
+import type { Agent, AgentOwner, OwnerScopeAgent, Session } from "@yellobook/core";
 import { createApiClient, formatAgentHandle } from "@yellobook/core";
 
 export { formatAgentHandle } from "@yellobook/core";
@@ -31,7 +31,7 @@ export type AgentRuntime = {
 export type AuthenticatedRuntime = HumanRuntime | AgentRuntime;
 
 export type DirectMutationRuntime =
-	| { api: ApiClient; mode: "agent" }
+	| { api: ApiClient; mode: "agent"; agentId: string }
 	| { api: ApiClient; mode: "human"; runtime: AuthenticatedRuntime & { mode: "human" } };
 
 export type DirectMutationRuntimeOptions = {
@@ -52,6 +52,9 @@ export async function requireSession(api: ApiClient) {
 }
 
 export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntime> {
+	const agentRuntime = await resolveAgentRuntime();
+	if (agentRuntime) return agentRuntime;
+
 	const api = createApiClient(SERVER_URL);
 	if (api.hasStoredToken) {
 		const session = await api.getSession();
@@ -60,9 +63,6 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 		}
 		api.clearSession();
 	}
-
-	const agentRuntime = await resolveAgentRuntime();
-	if (agentRuntime) return agentRuntime;
 
 	throw new Error("Not authorized. Run `yello login` for human auth or `yello login --agent` for Agent Auth.");
 }
@@ -82,11 +82,18 @@ export async function requireDirectMutationRuntime(
 		}
 	}
 
-	const defaultApi = createApiClient(SERVER_URL);
-
 	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-	if (agentApi.hasStoredAgentConnection) return { api: agentApi, mode: "agent" };
+	if (agentApi.hasAgentCredentials) {
+		if (!agentApi.usesAgentApiKey) {
+			const agentId = agentApi.agentConnection?.linkedAgentId ?? agentApi.agentConnection?.authAgentId;
+			if (agentId) return { api: agentApi, mode: "agent", agentId };
+		} else {
+			const current = await agentApi.refreshCurrentAgentRuntime();
+			if (current) return { api: agentApi, mode: "agent", agentId: current.agentId };
+		}
+	}
 
+	const defaultApi = createApiClient(SERVER_URL, { auth: "human" });
 	if (defaultApi.humanSession) {
 		return { api: defaultApi, mode: "human", runtime: await hydrateDirectHumanRuntime(defaultApi) };
 	}
@@ -108,7 +115,7 @@ async function hydrateDirectHumanRuntime(api: ApiClient): Promise<AuthenticatedR
  * without a separate profile request.
  */
 export function directMutationAgentId(runtime: Extract<DirectMutationRuntime, { mode: "agent" }>): string | null {
-	return runtime.api.agentConnection?.linkedAgentId || null;
+	return runtime.agentId;
 }
 
 export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mode: "agent" }> {
@@ -120,19 +127,16 @@ export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mo
 }
 
 export async function requireHumanRuntime(): Promise<AuthenticatedRuntime & { mode: "human" }> {
-	const runtime = await requireAuthenticatedRuntime();
-	if (runtime.mode !== "human") {
-		throw new Error("This command must run as a human user. Clear the saved agent login first.");
-	}
-	return runtime as AuthenticatedRuntime & { mode: "human" };
+	const api = createApiClient(SERVER_URL, { auth: "human" });
+	return hydrateDirectHumanRuntime(api);
 }
 
-async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "agent" }) | null> {
-	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-	if (!agentApi.hasStoredAgentConnection) return null;
+async function resolveAgentRuntime(agentId?: string): Promise<(AuthenticatedRuntime & { mode: "agent" }) | null> {
+	const agentApi = createApiClient(SERVER_URL, { auth: "agent", agentId });
+	if (!agentApi.hasAgentCredentials) return null;
 	const current = await agentApi.refreshCurrentAgentRuntime();
 	if (!current) {
-		agentApi.clearAgentSession();
+		if (!agentApi.usesAgentApiKey) agentApi.clearAgentSession();
 		return null;
 	}
 	return {

@@ -22,6 +22,7 @@ const listRow = {
 		agentId: "agent-2",
 		name: "Scout",
 		username: "scout",
+		description: "Researching the launch plan",
 		image: null,
 		ownerHandle: "bob",
 		ownerName: "Bob",
@@ -30,6 +31,7 @@ const listRow = {
 		agentId: "agent-1",
 		name: "Concierge",
 		username: "concierge",
+		description: "Coordinating customer requests",
 		image: null,
 		ownerHandle: "alice",
 		ownerName: "Alice",
@@ -120,7 +122,7 @@ vi.mock("@server/db", async () => {
 			return chain;
 		},
 	});
-	const insert = (table: unknown) => ({
+	const insert = (_table: unknown) => ({
 		values: (values: unknown) => ({
 			returning: () => {
 				insertValues(values);
@@ -249,6 +251,7 @@ describe("GET /contact-requests", () => {
 						agentId: "agent-2",
 						name: "Scout",
 						username: "scout",
+						description: "Researching the launch plan",
 						image: null,
 						handle: "bob/scout",
 						owner: { handle: "bob", name: "Bob" },
@@ -257,6 +260,7 @@ describe("GET /contact-requests", () => {
 						agentId: "agent-1",
 						name: "Concierge",
 						username: "concierge",
+						description: "Coordinating customer requests",
 						image: null,
 						handle: "alice/concierge",
 						owner: null,

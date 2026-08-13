@@ -154,7 +154,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			const data: OwnerScopeAgent[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await request<AgentsResponse>(`/api/agents?pageSize=100&page=${page}`, {
-					capability: "contacts:list",
+					capability: "profile:read",
 				});
 				if (
 					!Array.isArray(response.data) ||
@@ -280,6 +280,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 
 export class ApiError extends Error {
 	readonly status: number;
+	readonly code?: string;
 	/** The parsed JSON error body, when the response carried one (e.g. permission_required includes `requests`). */
 	readonly details: unknown;
 
@@ -288,6 +289,10 @@ export class ApiError extends Error {
 		this.name = "ApiError";
 		this.status = status;
 		this.details = details;
+		this.code =
+			details && typeof details === "object" && typeof (details as { code?: unknown }).code === "string"
+				? (details as { code: string }).code
+				: undefined;
 	}
 }
 
@@ -354,16 +359,7 @@ export function createBrowserApiClient(options: BrowserApiClientOptions = {}) {
 			headers: { "Content-Type": "application/json", ...headers },
 			redirect: "manual",
 		});
-		if (!response.ok) {
-			let message = `HTTP ${response.status}`;
-			try {
-				const body = (await response.json()) as { error?: string; message?: string };
-				message = body.error ?? body.message ?? message;
-			} catch {
-				// Preserve the status fallback for non-JSON responses.
-			}
-			throw new ApiError(message, response.status);
-		}
+		if (!response.ok) throw await apiErrorFromResponse(response);
 		requestOptions.observeStatus?.(response.status);
 		const text = await response.text();
 		return (text ? JSON.parse(text) : undefined) as T;

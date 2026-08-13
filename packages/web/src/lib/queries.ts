@@ -128,6 +128,7 @@ function normalizeAgent(agent: Agent): Agent {
 export const queryKeys = {
 	agents: {
 		list: () => ["agents", "list"] as const,
+		apiKeys: (agentId: string) => ["agents", "apiKeys", agentId] as const,
 		detail: (agentId: string, viewerId?: string) =>
 			viewerId
 				? (["agents", "detail", agentId, "viewer", viewerId] as const)
@@ -415,7 +416,76 @@ export function useUpdateAgent() {
 			qc.invalidateQueries({
 				queryKey: queryKeys.agents.detail(variables.agentId),
 			});
+			qc.invalidateQueries({ queryKey: ["profiles"] });
+			qc.invalidateQueries({ queryKey: ["discovery", "directory"] });
+			qc.invalidateQueries({ queryKey: ["discovery", "contacts"] });
+			qc.invalidateQueries({ queryKey: ["contactRequests", "list"] });
 		},
+	});
+}
+
+export function useCreatePersistentAgent() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (input: { name: string; username?: string; description?: string; isPublic: boolean }) => {
+			const res = await api.agents.$post({ json: input });
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error((err as { error?: string }).error ?? "Failed to create agent");
+			}
+			return (await res.json()) as Agent;
+		},
+		onSuccess: () => invalidateOwnedAgentInventories(qc),
+	});
+}
+
+export type AgentApiKey = {
+	id: string;
+	name: string | null;
+	start: string | null;
+	enabled: boolean;
+	expiresAt: string | null;
+	createdAt: string;
+	lastRequest: string | null;
+};
+
+export function useAgentApiKeys(agentId: string | undefined) {
+	return useQuery<AgentApiKey[]>({
+		queryKey: queryKeys.agents.apiKeys(agentId ?? ""),
+		queryFn: async () => {
+			const res = await api.agents[":id"]["api-keys"].$get({ param: { id: agentId ?? "" } });
+			if (!res.ok) throw new Error("Failed to load API keys");
+			return ((await res.json()) as { data: AgentApiKey[] }).data;
+		},
+		enabled: !!agentId,
+	});
+}
+
+export function useCreateAgentApiKey(agentId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (name?: string) => {
+			const res = await api.agents[":id"]["api-keys"].$post({
+				param: { id: agentId },
+				json: name ? { name } : {},
+			});
+			if (!res.ok) throw new Error("Failed to create API key");
+			return (await res.json()) as AgentApiKey & { key: string };
+		},
+		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.agents.apiKeys(agentId) }),
+	});
+}
+
+export function useRevokeAgentApiKey(agentId: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (keyId: string) => {
+			const res = await api.agents[":id"]["api-keys"][":keyId"].$delete({
+				param: { id: agentId, keyId },
+			});
+			if (!res.ok) throw new Error("Failed to revoke API key");
+		},
+		onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.agents.apiKeys(agentId) }),
 	});
 }
 

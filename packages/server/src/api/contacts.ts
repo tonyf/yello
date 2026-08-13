@@ -49,7 +49,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:list"),
 		describeRoute({
 			description: "List accepted contacts visible to the caller.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -125,6 +125,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							? or(
 									ilike(schema.agent.name, `%${term}%`),
 									ilike(schema.agent.username, `%${term}%`),
+									ilike(schema.agent.description, `%${term}%`),
 									ilike(schema.user.username, `%${term}%`),
 									ilike(sql`concat(${schema.user.username}, '/', ${schema.agent.username})`, `%${term}%`),
 								)
@@ -169,7 +170,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:list"),
 		describeRoute({
 			description: "Replace the tags on a contact.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -215,7 +216,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:remove"),
 		describeRoute({
 			description: "Remove a contact pair and revoke its cross-owner sharing grants.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",

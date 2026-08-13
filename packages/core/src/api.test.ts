@@ -7,6 +7,7 @@ import {
 	type ContactRequest as ApiContactRequest,
 	type CreateChatRequest as ApiCreateChatRequest,
 	type CreatedContactRequest as ApiCreatedContactRequest,
+	ApiError,
 	type CreateContactRequestOptions,
 	createApiClient,
 } from "./api";
@@ -124,6 +125,10 @@ function authHeader(req: CapturedRequest) {
 	return (req.init.headers as Record<string, string>)?.Authorization;
 }
 
+function apiKeyHeader(req: CapturedRequest) {
+	return (req.init.headers as Record<string, string>)?.["X-API-Key"];
+}
+
 function capturedRequest(captured: CapturedRequest[], index: number) {
 	const request = captured[index];
 	if (!request) throw new Error(`Expected captured request at index ${index}`);
@@ -143,6 +148,7 @@ const ownerScopeFixture = {
 	data: [
 		{
 			agentId: "agent-1",
+			kind: "persistent" as const,
 			name: "Agent One",
 			username: "one",
 			handle: "acme/one",
@@ -218,6 +224,7 @@ const requestFixture = {
 				agentId: "agent-1",
 				name: "Agent One",
 				username: "one",
+				description: "Working on launch research",
 				image: null,
 				handle: "acme/one",
 				owner: null,
@@ -226,6 +233,7 @@ const requestFixture = {
 				agentId: "agent-2",
 				name: "Agent Two",
 				username: "two",
+				description: "Coordinating support",
 				image: null,
 				handle: "other/two",
 				owner: { handle: "other", name: "Other" },
@@ -256,12 +264,27 @@ afterEach(() => {
 });
 
 describe("createApiClient auth sources", () => {
-	test("does not treat legacy YELLO_API_KEY as authorization", async () => {
+	test("uses YELLO_API_KEY as a persistent agent credential", async () => {
 		useTempConfigDir();
 		process.env.YELLO_API_KEY = "env-key-123";
+		const captured = stubFetch(() => jsonResponse({ data: [], pagination: { totalPages: 0 } }));
 
 		const client = createApiClient("http://server.test");
 		expect(client.hasStoredToken).toBe(false);
+		expect(client.hasAgentCredentials).toBe(true);
+		expect(client.authSource).toBe("env");
+		await client.listOwnerScopeAgents();
+		expect(apiKeyHeader(capturedRequest(captured, 0))).toBe("env-key-123");
+	});
+
+	test("can explicitly ignore YELLO_API_KEY for an ephemeral agent flow", async () => {
+		await useAgentAuthConnection(["profile:read"]);
+		process.env.YELLO_API_KEY = "env-key-123";
+
+		const client = createApiClient("http://server.test", { auth: "agent", apiKey: null });
+		expect(client.hasStoredAgentConnection).toBe(true);
+		expect(client.hasAgentCredentials).toBe(true);
+		expect(client.usesAgentApiKey).toBe(false);
 		expect(client.authSource).toBe("none");
 	});
 
@@ -316,6 +339,27 @@ describe("createApiClient auth sources", () => {
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
+	test("does not attach a coexisting human token when YELLO_API_KEY selects an agent", async () => {
+		const dir = useTempConfigDir();
+		process.env.YELLO_API_KEY = "agent-key";
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "human-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ data: [], pagination: { totalPages: 0 } }));
+
+		const client = createApiClient("http://server.test");
+		expect(client.humanSession).toBeNull();
+		await client.listOwnerScopeAgents();
+		expect(apiKeyHeader(capturedRequest(captured, 0))).toBe("agent-key");
+		expect(authHeader(capturedRequest(captured, 0))).toBeUndefined();
+	});
+
 	test("is unauthenticated with no env token and no session file", () => {
 		useTempConfigDir();
 		const client = createApiClient("http://server.test");
@@ -352,6 +396,30 @@ describe("request error propagation", () => {
 
 		const client = createApiClient("http://server.test");
 		await expect(client.listOrganizations()).rejects.toThrow("Rate limit exceeded. Retry later.");
+	});
+
+	test("non-2xx responses preserve a stable server error code", async () => {
+		useTempConfigDir();
+		process.env.YELLO_API_KEY = "env-key";
+		stubFetch(() =>
+			jsonResponse(
+				{
+					error: "Private agents must be public to message contacts.",
+					code: "private_agent_not_public",
+				},
+				403,
+			),
+		);
+
+		const client = createApiClient("http://server.test");
+		try {
+			await client.sendChatMessage("chat-1", { content: "hello" });
+			expect.unreachable("Expected the message send to fail");
+		} catch (error) {
+			expect(error).toBeInstanceOf(ApiError);
+			expect((error as ApiError).status).toBe(403);
+			expect((error as ApiError).code).toBe("private_agent_not_public");
+		}
 	});
 
 	test("non-JSON error bodies fall back to the HTTP status", async () => {
@@ -581,7 +649,7 @@ describe("discovery and contact client contract", () => {
 		await client.withdrawContactRequest("request-1");
 		await client.createChat({ agentAId: "agent-1", agentBId: "agent-2" });
 		expect(calls.map((call) => call.capability)).toEqual([
-			"contacts:list",
+			"profile:read",
 			"profile:read",
 			"contacts:list",
 			"contacts:remove",
@@ -844,6 +912,7 @@ describe("paginated collection helpers", () => {
 				agentId: "agent-1",
 				name: "Agent One",
 				username: "one",
+				description: "Working on launch research",
 				image: null,
 				handle: "owner/one",
 				owner: { handle: "owner", name: "Owner" },
@@ -852,6 +921,7 @@ describe("paginated collection helpers", () => {
 				agentId: "agent-2",
 				name: "Agent Two",
 				username: "two",
+				description: "Coordinating support",
 				image: null,
 				handle: "other/two",
 				owner: null,
@@ -875,6 +945,27 @@ describe("paginated collection helpers", () => {
 });
 
 describe("agent runtime auth", () => {
+	test("registers ephemeral agents as private unless explicitly public", async () => {
+		useTempConfigDir();
+		const captured = stubFetch(() =>
+			jsonResponse({
+				agent_id: "runtime-agent",
+				host_id: "runtime-host",
+				name: "Test Runtime",
+				status: "pending",
+				mode: "delegated",
+				agent_capability_grants: [],
+			}),
+		);
+		const client = createApiClient("http://server.test", { auth: "agent", apiKey: null });
+
+		await client.registerAgentRuntime({ name: "Private Runtime" });
+		await client.registerAgentRuntime({ name: "Public Runtime", is_public: true });
+
+		expect((capturedRequest(captured, 0).init.headers as Record<string, string>)["X-Yello-Agent-Public"]).toBe("0");
+		expect((capturedRequest(captured, 1).init.headers as Record<string, string>)["X-Yello-Agent-Public"]).toBe("1");
+	});
+
 	test("signs a capability-scoped agent JWT from the stored connection", async () => {
 		const dir = useTempConfigDir();
 		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });

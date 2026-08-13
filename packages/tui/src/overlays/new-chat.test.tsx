@@ -14,6 +14,7 @@ afterEach(async () => {
 
 const source: OwnerScopeAgent = {
 	agentId: "agent-1",
+	kind: "persistent",
 	name: "Scout",
 	username: "scout",
 	handle: "acme/scout",

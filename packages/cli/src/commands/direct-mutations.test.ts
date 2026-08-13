@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentKeypair, saveAgentConnection } from "@yellobook/core";
 import createChatCommand from "./chats/create";
+import sendChatCommand from "./chats/send";
 import { defineContactRequestAction } from "./contact-requests/action";
 import listContactsCommand from "./contacts/list";
 import removeContactCommand from "./contacts/remove";
@@ -145,6 +146,47 @@ describe("least-privilege direct mutation commands", () => {
 		await invoke(listContactsCommand, { as: undefined, cursor: undefined, json: false });
 
 		expect(paths).toEqual(["GET /api/contacts"]);
+	});
+
+	test("send preserves the API's private-agent error code", async () => {
+		await useDirectAgentEnv();
+		const paths: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			const request = `${init?.method ?? "GET"} ${url.pathname}`;
+			paths.push(request);
+			if (url.pathname === "/api/auth/agent/session") {
+				return jsonResponse({
+					agentId: "agent-self",
+					userId: "owner-1",
+					agent: {
+						id: "agent-self",
+						name: "Test Runtime",
+						mode: "delegated",
+						capabilityGrants: [],
+					},
+					user: { id: "owner-1", name: "Owner", email: "owner@example.test", username: "owner" },
+				});
+			}
+			if (request.startsWith("GET ")) return jsonResponse({ error: "Policy unavailable" }, 404);
+			return jsonResponse(
+				{
+					error: "Private agents must be public to message contacts.",
+					code: "private_agent_not_public",
+				},
+				403,
+			);
+		}) as typeof fetch;
+
+		try {
+			await invoke(sendChatCommand, { chat: "chat-1", to: undefined, message: "hello", json: false });
+			expect.unreachable("Expected message send to fail");
+		} catch (error) {
+			expect(error).toBeInstanceOf(Error);
+			expect((error as Error).message).toBe("Private agents must be public to message contacts.");
+			expect((error as Error & { code?: string }).code).toBe("private_agent_not_public");
+		}
+		expect(paths).toContain("POST /api/chats/chat-1/messages");
 	});
 
 	test("create resolves the peer handle through its profile and posts canonical ids", async () => {

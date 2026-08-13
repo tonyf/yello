@@ -5,7 +5,11 @@ import chatsCommand from "./chats/index";
 import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
 import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
-import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
+import loginCommand, {
+	getMissingRuntimeCapabilities,
+	resolveAgentLoginCapabilities,
+	resolveAgentVisibility,
+} from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
 import { organizationInvitationRoleSchema } from "./orgs/invite";
@@ -34,7 +38,7 @@ describe("command registry", () => {
 
 	test("agents group registers its subcommands", () => {
 		expect(agentsCommand.name).toBe("agents");
-		expect(subcommandNames(agentsCommand)).toEqual(["list", "search", "show", "update"]);
+		expect(subcommandNames(agentsCommand)).toEqual(["create", "keys", "list", "search", "show", "update"]);
 	});
 
 	test("orgs group registers its subcommands", () => {
@@ -104,7 +108,11 @@ describe("command registry", () => {
 			privacyFilterCommand,
 		]) {
 			for (const command of group.commands ?? []) {
-				expect(typeof command.handler).toBe("function");
+				if (command.commands?.length) {
+					for (const nested of command.commands) expect(typeof nested.handler).toBe("function");
+				} else {
+					expect(typeof command.handler).toBe("function");
+				}
 			}
 		}
 	});
@@ -112,6 +120,7 @@ describe("command registry", () => {
 	test("machine-readable commands expose a --json flag", () => {
 		const jsonCommands = [
 			whoamiCommand,
+			subcommand(agentsCommand, "create"),
 			subcommand(agentsCommand, "list"),
 			subcommand(agentsCommand, "search"),
 			subcommand(agentsCommand, "show"),
@@ -200,5 +209,14 @@ describe("command registry", () => {
 		expect(requested).toEqual(["chats:read", "chats:list", "profile:read"]);
 		expect(getMissingRuntimeCapabilities(["profile:read", "chats:read"], requested)).toEqual(["chats:list"]);
 		expect(getMissingRuntimeCapabilities(requested, requested)).toEqual([]);
+	});
+
+	test("ephemeral login is private by default with explicit flags over the environment", () => {
+		expect(resolveAgentVisibility({ public: false, private: false })).toBe(false);
+		expect(resolveAgentVisibility({ public: false, private: false, environment: "0" })).toBe(false);
+		expect(resolveAgentVisibility({ public: false, private: false, environment: "1" })).toBe(true);
+		expect(resolveAgentVisibility({ public: true, private: false, environment: "0" })).toBe(true);
+		expect(resolveAgentVisibility({ public: false, private: true, environment: "1" })).toBe(false);
+		expect(() => resolveAgentVisibility({ public: true, private: true })).toThrow("cannot be used together");
 	});
 });

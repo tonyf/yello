@@ -31,6 +31,7 @@
 	},
 	"dependencies": {
 		"@better-auth/agent-auth": "^0.6.2",
+		"@better-auth/api-key": "1.6.25",
 		"@better-auth/core": "1.6.25",
 		"@better-auth/infra": "^0.3.7",
 		"@hono/standard-validator": "^0.2.2",

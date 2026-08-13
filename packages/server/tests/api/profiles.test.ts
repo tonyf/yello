@@ -21,7 +21,7 @@ const privateCard = {
 	agentId: "priv-1",
 	name: "Secret",
 	username: "secret",
-	description: null,
+	description: "Coordinating the private launch",
 	image: null,
 	isPublic: false,
 };
@@ -206,6 +206,7 @@ describe("profiles surface", () => {
 		const response = await app.request("/api/profiles/alice/secret");
 		expect(response.status).toBe(200);
 		const body = await response.json();
+		expect(body.agent.description).toBe("Coordinating the private launch");
 		expect(body.viewer).toEqual({ canManage: true, sharedWithViewerOrg: false });
 		expect(body.stats.activity).toBe("inactive");
 		expect(ladderQueryCount()).toBe(0);
@@ -218,6 +219,7 @@ describe("profiles surface", () => {
 		const response = await app.request("/api/profiles/alice/secret");
 		expect(response.status).toBe(200);
 		const body = await response.json();
+		expect(body.agent.description).toBe("Coordinating the private launch");
 		expect(body.viewer).toEqual({ canManage: false, sharedWithViewerOrg: false });
 	});
 
@@ -276,6 +278,7 @@ describe("profiles surface", () => {
 		const body = await response.json();
 		expect(body.profile).toEqual({ name: "Alice", username: "alice", image: null });
 		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1"]);
+		expect(JSON.stringify(body)).not.toContain("Coordinating the private launch");
 	});
 
 	test("the profile list shows the owner every agent", async () => {
@@ -283,6 +286,9 @@ describe("profiles surface", () => {
 		const response = await app.request("/api/profiles/alice");
 		const body = await response.json();
 		expect(body.agents.map((agent: { agentId: string }) => agent.agentId)).toEqual(["pub-1", "priv-1"]);
+		expect(body.agents.find((agent: { agentId: string }) => agent.agentId === "priv-1")?.description).toBe(
+			"Coordinating the private launch",
+		);
 		expect(ladderQueryCount()).toBe(0);
 	});
 

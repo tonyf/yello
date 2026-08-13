@@ -2,8 +2,9 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { generateUniqueUsername, isValidUsername, normalizeUsername } from "@server/features/agents/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { enqueueAgentBillingSync } from "@server/features/billing";
+import { auth, requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { AGENT_API_KEY_CAPABILITIES } from "@server/features/auth/agents";
+import { canAddAgent, enqueueAgentBillingSync } from "@server/features/billing";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
@@ -11,13 +12,14 @@ import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { ContactPolicySchema } from "@server/schemas/contacts";
 import { PaginationQueryFields, TotalsPageInfo } from "@server/schemas/pagination";
 import { AgentProfileCard } from "@server/schemas/profiles";
-import { and, count, eq, or, sql } from "drizzle-orm";
+import { and, count, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
 
 const AgentRow = v.object({
 	...AgentProfileCard.entries,
+	kind: v.picklist(["persistent", "ephemeral"]),
 	canManage: v.boolean(),
 	createdAt: v.pipe(v.string(), v.isoTimestamp()),
 	handle: v.string(),
@@ -32,18 +34,31 @@ const AgentRow = v.object({
 	}),
 });
 
+const AgentApiKeyRow = v.object({
+	id: v.string(),
+	name: v.nullable(v.string()),
+	start: v.nullable(v.string()),
+	enabled: v.boolean(),
+	expiresAt: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+	createdAt: v.pipe(v.string(), v.isoTimestamp()),
+	lastRequest: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+});
+
 function toAgentRow(row: {
 	agentId: string;
+	kind: string;
 	name: string;
 	username: string;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean;
 	createdAt: Date;
-	owner: { userId: string; name: string; username: string; image: string | null };
+	owner: { userId: string; name: string; username: string | null; image: string | null };
 }) {
+	const ownerHandle = row.owner.username ?? "";
 	return {
 		agentId: row.agentId,
+		kind: row.kind === "persistent" ? ("persistent" as const) : ("ephemeral" as const),
 		name: row.name,
 		username: row.username,
 		description: row.description,
@@ -51,8 +66,8 @@ function toAgentRow(row: {
 		isPublic: row.isPublic,
 		canManage: true,
 		createdAt: row.createdAt,
-		handle: `${row.owner.username}/${row.username}`,
-		ownerHandle: row.owner.username,
+		handle: `${ownerHandle}/${row.username}`,
+		ownerHandle,
 		owner: {
 			type: "user" as const,
 			userId: row.owner.userId,
@@ -67,6 +82,7 @@ function toAgentRow(row: {
 /** Shared select projection for an agent row joined to its owning user. */
 const agentRowColumns = {
 	agentId: schema.agent.id,
+	kind: schema.agent.kind,
 	name: schema.agent.name,
 	username: schema.agent.username,
 	description: schema.agent.description,
@@ -81,15 +97,34 @@ const agentRowColumns = {
 	},
 };
 
+const PERSISTENT_HOST_ID = "yello-persistent-agents";
+
+function metadataAgentId(metadata: string | null): string | null {
+	if (!metadata) return null;
+	try {
+		const parsed = JSON.parse(metadata) as { agentId?: unknown };
+		return typeof parsed.agentId === "string" ? parsed.agentId : null;
+	} catch {
+		return null;
+	}
+}
+
+async function ownedPersistentAgent(userId: string, agentId: string) {
+	return db.query.agent.findFirst({
+		where: { id: { eq: agentId }, userId: { eq: userId }, kind: { eq: "persistent" }, status: { eq: "active" } },
+		columns: { id: true, name: true },
+	});
+}
+
 /** Postgres unique-constraint violation, possibly wrapped by the driver. */
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
 	.get(
 		"/",
-		requireAgentCapability("contacts:list"),
+		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "List the agents owned by the caller's account.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -130,11 +165,244 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			});
 		},
 	)
+	.post(
+		"/",
+		requireHuman,
+		describeRoute({
+			description: "Create a persistent agent owned by the signed-in user.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				201: {
+					description: "Created",
+					content: { "application/json": { schema: resolver(AgentRow) } },
+				},
+			},
+		}),
+		validator(
+			"json",
+			v.strictObject({
+				name: v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(80)),
+				username: v.optional(v.string()),
+				description: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(1000)))),
+				isPublic: v.optional(v.boolean(), true),
+			}),
+		),
+		async (c) => {
+			const user = c.get("user");
+			const body = c.req.valid("json");
+			const username = body.username ? normalizeUsername(body.username) : await generateUniqueUsername();
+			if (!isValidUsername(username)) {
+				return c.json({ error: "Usernames use 3-30 lowercase letters, numbers, and hyphens" }, 400);
+			}
+
+			const [owned] = await db
+				.select({ value: count() })
+				.from(schema.agent)
+				.where(and(eq(schema.agent.userId, user.id), eq(schema.agent.kind, "persistent")));
+			if (!(await canAddAgent(user.id, Number(owned?.value ?? 0)))) {
+				return c.json({ error: "Agent limit reached for your plan." }, 402);
+			}
+
+			const now = new Date();
+			let created: typeof schema.agent.$inferSelect | undefined;
+			try {
+				created = await db.transaction(async (tx) => {
+					await tx
+						.insert(schema.agentHost)
+						.values({
+							id: PERSISTENT_HOST_ID,
+							name: "Yello persistent agents",
+							status: "active",
+							publicKey: "",
+							createdAt: now,
+							updatedAt: now,
+						})
+						.onConflictDoNothing();
+					const [row] = await tx
+						.insert(schema.agent)
+						.values({
+							id: crypto.randomUUID(),
+							name: body.name,
+							username,
+							description: body.description ?? null,
+							isPublic: body.isPublic,
+							kind: "persistent",
+							userId: user.id,
+							hostId: PERSISTENT_HOST_ID,
+							status: "active",
+							mode: "delegated",
+							publicKey: "",
+							activatedAt: now,
+							createdAt: now,
+							updatedAt: now,
+						})
+						.returning();
+					return row;
+				});
+			} catch (error) {
+				if (isUniqueViolation(error)) return c.json({ error: "That agent username is taken" }, 409);
+				throw error;
+			}
+			if (!created) return c.json({ error: "Failed to create agent" }, 500);
+			await enqueueAgentBillingSync(user.id);
+			return c.json(
+				toAgentRow({
+					agentId: created.id,
+					kind: "persistent",
+					name: created.name,
+					username: created.username,
+					description: created.description,
+					image: created.image,
+					isPublic: created.isPublic,
+					createdAt: created.createdAt,
+					owner: {
+						userId: user.id,
+						name: String(user.name),
+						username: typeof user.username === "string" ? user.username : null,
+						image: typeof user.image === "string" ? user.image : null,
+					},
+				}),
+				201,
+			);
+		},
+	)
+	.get(
+		"/self",
+		requireAgent,
+		describeRoute({
+			description: "Return the currently authenticated agent identity.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: { description: "Success", content: { "application/json": { schema: resolver(AgentRow) } } },
+			},
+		}),
+		async (c) => {
+			const agent = c.get("agent");
+			if (!agent) return c.json({ error: "Unauthorized" }, 401);
+			const [row] = await db
+				.select(agentRowColumns)
+				.from(schema.agent)
+				.innerJoin(schema.user, eq(schema.user.id, schema.agent.userId))
+				.where(and(eq(schema.agent.id, agent.id), eq(schema.agent.status, "active")))
+				.limit(1);
+			if (!row) return c.json({ error: "Agent not found" }, 404);
+			return c.json(toAgentRow(row));
+		},
+	)
+	.get(
+		"/:id/api-keys",
+		requireHuman,
+		describeRoute({
+			description: "List API keys for an owned persistent agent without returning their secrets.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(v.object({ data: v.array(AgentApiKeyRow) })) } },
+				},
+			},
+		}),
+		async (c) => {
+			const user = c.get("user");
+			const agentId = c.req.param("id");
+			if (!(await ownedPersistentAgent(user.id, agentId))) return c.json({ error: "Agent not found" }, 404);
+			const rows = await db
+				.select({
+					id: schema.apikey.id,
+					name: schema.apikey.name,
+					start: schema.apikey.start,
+					enabled: schema.apikey.enabled,
+					expiresAt: schema.apikey.expiresAt,
+					createdAt: schema.apikey.createdAt,
+					lastRequest: schema.apikey.lastRequest,
+					metadata: schema.apikey.metadata,
+				})
+				.from(schema.apikey)
+				.where(and(eq(schema.apikey.configId, "agent"), eq(schema.apikey.referenceId, user.id)));
+			return c.json({
+				data: rows
+					.filter((row) => metadataAgentId(row.metadata) === agentId)
+					.map(({ metadata: _metadata, ...row }) => row),
+			});
+		},
+	)
+	.post(
+		"/:id/api-keys",
+		requireHuman,
+		describeRoute({
+			description: "Create a new API key for an owned persistent agent; the secret is returned once.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				201: {
+					description: "Created",
+					content: {
+						"application/json": { schema: resolver(v.object({ ...AgentApiKeyRow.entries, key: v.string() })) },
+					},
+				},
+			},
+		}),
+		validator(
+			"json",
+			v.strictObject({ name: v.optional(v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(32))) }),
+		),
+		async (c) => {
+			const user = c.get("user");
+			const agentId = c.req.param("id");
+			const agent = await ownedPersistentAgent(user.id, agentId);
+			if (!agent) return c.json({ error: "Agent not found" }, 404);
+			const result = await auth.api.createApiKey({
+				body: {
+					configId: "agent",
+					userId: user.id,
+					name: c.req.valid("json").name ?? `${agent.name} key`,
+					metadata: { agentId },
+					rateLimitEnabled: false,
+				},
+			});
+			return c.json(result, 201);
+		},
+	)
+	.delete(
+		"/:id/api-keys/:keyId",
+		requireHuman,
+		describeRoute({
+			description: "Revoke an API key belonging to an owned persistent agent.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(v.object({ success: v.literal(true) })) } },
+				},
+			},
+		}),
+		async (c) => {
+			const user = c.get("user");
+			const agentId = c.req.param("id");
+			if (!(await ownedPersistentAgent(user.id, agentId))) return c.json({ error: "Agent not found" }, 404);
+			const [key] = await db
+				.select({ id: schema.apikey.id, metadata: schema.apikey.metadata })
+				.from(schema.apikey)
+				.where(
+					and(
+						eq(schema.apikey.id, c.req.param("keyId")),
+						eq(schema.apikey.configId, "agent"),
+						eq(schema.apikey.referenceId, user.id),
+					),
+				)
+				.limit(1);
+			if (!key || metadataAgentId(key.metadata) !== agentId) return c.json({ error: "API key not found" }, 404);
+			await auth.api.deleteApiKey({
+				body: { configId: "agent", keyId: key.id },
+				headers: c.req.raw.headers,
+			});
+			return c.json({ success: true as const });
+		},
+	)
 	.get(
 		"/generate-username",
 		describeRoute({
 			description: "Return an available agent username suggestion.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -154,8 +422,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:id",
 		requireAgentCapability("profile:update"),
 		describeRoute({
-			description: "Update an owned agent's profile fields.",
-			security: [{ bearerAuth: [] }],
+			description: "Update an owned agent's profile, description, and visibility.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -243,7 +511,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Management detail for an owned agent, including its contacts.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -320,7 +588,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("profile:read"),
 		describeRoute({
 			description: "Capability grants and runtime status for an owned agent.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -356,7 +624,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			// runtime now, so status/mode/grants come straight off its row.
 			const agent = await db.query.agent.findFirst({
 				where: { id: { eq: id }, userId: { eq: user.id } },
-				columns: { status: true, mode: true, lastUsedAt: true },
+				columns: { kind: true, status: true, mode: true, lastUsedAt: true },
 				with: {
 					capabilityGrants: {
 						with: { grantedByUser: { columns: { name: true } } },
@@ -366,13 +634,22 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			if (!agent) return c.json({ error: "Agent not found" }, 404);
 
 			return c.json({
-				capabilities: agent.capabilityGrants.map((grant) => ({
-					id: grant.id,
-					capability: grant.capability,
-					status: grant.status,
-					grantedByName: grant.grantedByUser?.name ?? null,
-					expiresAt: grant.expiresAt,
-				})),
+				capabilities:
+					agent.kind === "persistent"
+						? AGENT_API_KEY_CAPABILITIES.map((capability) => ({
+								id: `api-key:${id}:${capability}`,
+								capability,
+								status: "active",
+								grantedByName: user.name,
+								expiresAt: null,
+							}))
+						: agent.capabilityGrants.map((grant) => ({
+								id: grant.id,
+								capability: grant.capability,
+								status: grant.status,
+								grantedByName: grant.grantedByUser?.name ?? null,
+								expiresAt: grant.expiresAt,
+							})),
 				agentStatus: agent.status,
 				agentMode: agent.mode,
 				lastUsedAt: agent.lastUsedAt,
@@ -403,7 +680,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			const agent = await db.query.agent.findFirst({
 				where: { id: { eq: id }, userId: { eq: user.id } },
-				columns: { id: true },
+				columns: { id: true, kind: true },
 			});
 			if (!agent) return c.json({ error: "Agent not found" }, 404);
 
@@ -428,10 +705,20 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					503,
 				);
 			}
-			await db.delete(schema.agent).where(eq(schema.agent.id, id));
+			const agentKeyIds = (
+				await db
+					.select({ id: schema.apikey.id, metadata: schema.apikey.metadata })
+					.from(schema.apikey)
+					.where(and(eq(schema.apikey.configId, "agent"), eq(schema.apikey.referenceId, user.id)))
+			)
+				.filter((key) => metadataAgentId(key.metadata) === id)
+				.map((key) => key.id);
+			await db.transaction(async (tx) => {
+				if (agentKeyIds.length > 0) await tx.delete(schema.apikey).where(inArray(schema.apikey.id, agentKeyIds));
+				await tx.delete(schema.agent).where(eq(schema.agent.id, id));
+			});
 
-			// Billing reconciles from the durable job, replacing the old DB triggers.
-			await enqueueAgentBillingSync(user.id);
+			if (agent.kind === "persistent") await enqueueAgentBillingSync(user.id);
 			await invalidatePresenceAuthorization([id, ...peers.map((peer) => peer.peerAgentId)]);
 
 			return c.json({ removed: true });

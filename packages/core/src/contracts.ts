@@ -67,6 +67,7 @@ export type AgentOwner = {
 /** Row shape of GET /api/agents — the caller's own agents, always manageable. */
 export type Agent = {
 	agentId: string;
+	kind: "persistent" | "ephemeral";
 	name: string;
 	username: string;
 	description: string | null;
@@ -166,6 +167,7 @@ export type ContactRequestAgent = {
 	agentId: string;
 	name: string;
 	username: string;
+	description: string | null;
 	image: string | null;
 	handle: string | null;
 	owner: ContactRequestOwnerCard | null;

@@ -12,6 +12,7 @@ import {
 	UserIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AgentApiKeysCard } from "@/components/agents/agent-api-keys-card";
 import { AgentEditForm, AgentIdentityForm } from "@/components/agents/agent-edit-form";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import type { AgentCapabilitiesResponse, AgentCapabilityItem, AgentDetail } from "@/components/agents/types";
@@ -220,6 +221,7 @@ function AgentProfile({ agent, viewerId }: { agent: AgentDetail; viewerId: strin
 				{agent.canManage && (
 					<TabsContent value="settings" className="mt-4 space-y-6 pb-8">
 						<AgentEditForm agent={agent} />
+						{agent.kind === "persistent" && <AgentApiKeysCard agentId={agent.agentId} />}
 						<CapabilitiesSection caps={caps} />
 						<div className="mx-auto max-w-2xl space-y-6">
 							<ContactsCard contacts={agent.contacts} />

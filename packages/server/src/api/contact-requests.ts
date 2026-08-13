@@ -1,6 +1,7 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { resolveAgentOwner } from "@server/features/agents/agent-ownership";
+import { isLiveAgent } from "@server/features/agents/lifecycle";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
 import { parseContactPolicy, serializeContactPolicy } from "@server/features/contacts/contact-policy";
@@ -33,6 +34,7 @@ const ContactRequestAgentCard = v.object({
 	agentId: v.string(),
 	name: v.string(),
 	username: v.string(),
+	description: v.nullable(v.string()),
 	image: v.nullable(v.string()),
 	handle: v.nullable(v.string()),
 	// Disclosed only for the counterpart side of the request; never includes email.
@@ -58,6 +60,7 @@ type JoinedAgent = {
 	agentId: string;
 	name: string;
 	username: string;
+	description: string | null;
 	image: string | null;
 	ownerHandle: string | null;
 	ownerName: string | null;
@@ -68,6 +71,7 @@ function agentCard(row: JoinedAgent, discloseOwner: boolean) {
 		agentId: row.agentId,
 		name: row.name,
 		username: row.username,
+		description: row.description,
 		image: row.image,
 		handle: row.ownerHandle ? `${row.ownerHandle}/${row.username}` : null,
 		owner: discloseOwner && row.ownerHandle ? { handle: row.ownerHandle, name: row.ownerName ?? "" } : null,
@@ -81,7 +85,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:list"),
 		describeRoute({
 			description: "List contact requests visible to the caller, one direction per call.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -131,6 +135,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						agentId: source.id,
 						name: source.name,
 						username: source.username,
+						description: source.description,
 						image: source.image,
 						ownerHandle: sourceOwner.username,
 						ownerName: sourceOwner.name,
@@ -139,6 +144,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						agentId: target.id,
 						name: target.name,
 						username: target.username,
+						description: target.description,
 						image: target.image,
 						ownerHandle: targetOwner.username,
 						ownerName: targetOwner.name,
@@ -187,7 +193,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:request"),
 		describeRoute({
 			description: "Create a contact request from an agent the caller controls to a visible agent.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				201: {
 					description: "Created",
@@ -234,6 +240,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					and(
 						eq(schema.agent.id, sourceAgentId),
 						eq(schema.agent.status, "active"),
+						isLiveAgent(),
 						agent ? undefined : eq(schema.agent.userId, user.id),
 					),
 				);
@@ -250,6 +257,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					and(
 						eq(schema.agent.id, body.targetAgentId),
 						eq(schema.agent.status, "active"),
+						isLiveAgent(),
 						or(
 							eq(schema.agent.isPublic, true),
 							sourceRow.userId ? eq(schema.agent.userId, sourceRow.userId) : undefined,
@@ -331,7 +339,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		describeRoute({
 			description:
 				"Transition a contact request: the source side approves or denies sending, the recipient side accepts or rejects.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -498,7 +506,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("contacts:request"),
 		describeRoute({
 			description: "Withdraw a contact request the caller's agent sent. Accepted requests are history and stay.",
-			security: [{ bearerAuth: [] }],
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",

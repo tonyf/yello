@@ -1,5 +1,7 @@
 import { type AuthType, auth, setupAuth } from "@server/features/auth";
+import { openApiDocumentation } from "@server/openapi";
 import { Hono } from "hono";
+import { openAPIRouteHandler } from "hono-openapi";
 import agents from "./agents";
 import chats from "./chats";
 import contactRequests from "./contact-requests";
@@ -18,6 +20,8 @@ const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/chats", chats)
 	.route("/presence", presence)
 	.route("/chats", permissions);
+
+app.get("/openapi", openAPIRouteHandler(app, { documentation: openApiDocumentation }));
 
 export type ApiType = typeof app;
 export default app;

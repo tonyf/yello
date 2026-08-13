@@ -11,6 +11,7 @@ let actor: Actor = { user: null, agent: null };
 
 const agentRow = {
 	agentId: "agent-1",
+	kind: "persistent",
 	name: "Helper",
 	username: "helper",
 	description: null,
@@ -22,6 +23,7 @@ const agentRow = {
 
 const expectedRow = {
 	agentId: "agent-1",
+	kind: "persistent",
 	name: "Helper",
 	username: "helper",
 	description: null,
@@ -105,6 +107,8 @@ vi.mock("@server/db", async () => {
 				},
 			}),
 			query: { agent: { findFirst: findAgent } },
+			transaction: async (callback: (tx: { delete: () => { where: () => Promise<unknown[]> } }) => unknown) =>
+				callback({ delete: () => ({ where: () => deleteAgentQuery() }) }),
 		},
 	};
 });
@@ -112,6 +116,7 @@ vi.mock("@server/db", async () => {
 vi.mock("@server/features/auth", async () => {
 	const { createMiddleware } = await import("hono/factory");
 	return {
+		auth: { api: {} },
 		requireAuth: createMiddleware(async (c, next) => {
 			if (!actor.user && !actor.agent) return c.json({ error: "Unauthorized" }, 401);
 			c.set("user", actor.user);
@@ -120,6 +125,10 @@ vi.mock("@server/features/auth", async () => {
 		}),
 		requireHuman: createMiddleware(async (c, next) => {
 			if (!actor.user || actor.agent) return c.json({ error: "Unauthorized" }, 401);
+			await next();
+		}),
+		requireAgent: createMiddleware(async (c, next) => {
+			if (!actor.agent) return c.json({ error: "Unauthorized" }, 401);
 			await next();
 		}),
 		requireAgentCapability: (capability: string, allowHuman = true) =>
@@ -206,6 +215,20 @@ describe("agents surface", () => {
 		expect((await jsonPatch("/api/agents/agent-1", { name: "x" })).status).toBe(403);
 		expect((await app.request("/api/agents/agent-1/detail")).status).toBe(403);
 		expect((await app.request("/api/agents/agent-1", { method: "DELETE" })).status).toBe(401);
+	});
+
+	test("owner inventory requires profile:read instead of a contacts capability", async () => {
+		actor = {
+			user: { id: "owner-1" },
+			agent: { id: "agent-1", capabilityGrants: [{ capability: "contacts:list" }] },
+		};
+		expect((await app.request("/api/agents")).status).toBe(403);
+		expect(agentListQuery).not.toHaveBeenCalled();
+
+		actor.agent.capabilityGrants = [{ capability: "profile:read" }];
+		const response = await app.request("/api/agents");
+		expect(response.status).toBe(200);
+		expect((await response.json()).data).toEqual([expectedRow]);
 	});
 
 	test("the list returns owned agents with composed handles and totals", async () => {
@@ -301,6 +324,7 @@ describe("agents surface", () => {
 
 	test("capabilities come straight off the agent row and its grants", async () => {
 		findAgent.mockResolvedValue({
+			kind: "ephemeral",
 			status: "active",
 			mode: "delegated",
 			lastUsedAt: new Date("2026-08-03T00:00:00.000Z"),
@@ -329,7 +353,7 @@ describe("agents surface", () => {
 	});
 
 	test("deletion tears down chat streams before the row and enqueues billing", async () => {
-		findAgent.mockResolvedValue({ id: "agent-1" });
+		findAgent.mockResolvedValue({ id: "agent-1", kind: "persistent" });
 		chatsQuery.mockResolvedValue([{ id: "chat-1" }, { id: "chat-2" }]);
 		peersQuery.mockResolvedValue([{ peerAgentId: "peer-1" }]);
 
@@ -347,7 +371,7 @@ describe("agents surface", () => {
 	});
 
 	test("a failed stream teardown aborts deletion with 503", async () => {
-		findAgent.mockResolvedValue({ id: "agent-1" });
+		findAgent.mockResolvedValue({ id: "agent-1", kind: "persistent" });
 		chatsQuery.mockResolvedValue([{ id: "chat-1" }]);
 		vi.mocked(deleteStream).mockRejectedValue(new Error("S2 unavailable"));
 

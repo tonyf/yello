@@ -15,7 +15,7 @@ const logoutCommand = defineCommand({
 	},
 	handler: async ({ flags }) => {
 		if (flags.agent) {
-			const api = createApiClient(SERVER_URL, { auth: "agent" });
+			const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: null });
 			if (!api.hasStoredAgentConnection) {
 				console.log(dim("No saved agent runtime authorization found."));
 				return;
@@ -25,7 +25,7 @@ const logoutCommand = defineCommand({
 			return;
 		}
 
-		const api = createApiClient(SERVER_URL);
+		const api = createApiClient(SERVER_URL, { auth: "human" });
 		if (!api.hasStoredToken) {
 			console.log(dim("No saved authorization found."));
 			return;

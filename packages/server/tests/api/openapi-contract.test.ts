@@ -37,11 +37,49 @@ function isExcludedRoute(route: { method: string; path: string }) {
 	return false;
 }
 
-function expectedSecurity(path: string) {
+const agentApiKeyOperations = new Set([
+	"GET /agents",
+	"GET /agents/self",
+	"GET /agents/generate-username",
+	"PATCH /agents/:id",
+	"GET /agents/:id/detail",
+	"GET /agents/:id/capabilities",
+	"GET /profiles",
+	"GET /profiles/:handle",
+	"GET /profiles/:handle/:username",
+	"GET /contact-requests",
+	"POST /contact-requests",
+	"PATCH /contact-requests/:id",
+	"DELETE /contact-requests/:id",
+	"GET /contacts",
+	"PATCH /contacts/:contactId",
+	"DELETE /contacts/:contactId",
+	"POST /presence/sessions",
+	"PUT /presence/sessions/:sessionId",
+	"DELETE /presence/sessions/:sessionId",
+	"GET /presence/snapshots",
+	"GET /presence/events",
+	"GET /chats",
+	"POST /chats",
+	"GET /chats/:chatId/cursor",
+	"GET /chats/:chatId/messages",
+	"POST /chats/:chatId/messages",
+	"GET /chats/:chatId/policies/:agentId",
+	"GET /chats/:chatId/permission-requests",
+	"POST /chats/:chatId/permission-requests",
+	"PUT /chats/:chatId/permission-requests/:id",
+	"GET /chats/:chatId/permission-requests/:id",
+	"GET /chats/:chatId/grants",
+]);
+
+function expectedSecurity(method: string, path: string) {
 	if (path === "/signup-invites/verify") {
 		return undefined;
 	}
 	if (path === "/enroll") return [{ enrollmentApiKey: [] }];
+	if (agentApiKeyOperations.has(`${method} ${path}`)) {
+		return [{ bearerAuth: [] }, { agentApiKey: [] }];
+	}
 	return [{ bearerAuth: [] }];
 }
 
@@ -85,7 +123,9 @@ describe("OpenAPI contract", () => {
 				).toBe(true);
 			}
 
-			expect(operation?.security, `${route.method} ${route.path} security`).toEqual(expectedSecurity(route.path));
+			expect(operation?.security, `${route.method} ${route.path} security`).toEqual(
+				expectedSecurity(route.method, route.path),
+			);
 			if (needsJsonBody(route.method, route.path)) {
 				expect(operation?.requestBody, `${route.method} ${route.path} request body`).toBeDefined();
 				expect(operation?.requestBody?.content?.["application/json"]?.schema).toBeDefined();
@@ -93,17 +133,9 @@ describe("OpenAPI contract", () => {
 		}
 
 		expect(document.components.securitySchemes.bearerAuth).toMatchObject({ type: "http", scheme: "bearer" });
-		expect(document.components.securitySchemes.enrollmentApiKey).toMatchObject({
+		expect(document.components.securitySchemes.agentApiKey).toMatchObject({
 			type: "apiKey",
 			name: "x-api-key",
-		});
-
-		expect(document.paths["/users"]?.get).toBeUndefined();
-		expect(document.paths["/users"]?.post?.requestBody).toBeTruthy();
-		expect(
-			document.paths["/users/{id}/detail"]?.get?.responses?.["200"]?.content?.["application/json"]?.schema,
-		).toMatchObject({
-			properties: { lastActiveAt: { anyOf: [{ type: "string" }, { type: "null" }] } },
 		});
 
 		const contactPatch = document.paths["/contact-requests/{id}"]?.patch;
@@ -111,19 +143,5 @@ describe("OpenAPI contract", () => {
 		expect(contactPatch?.responses?.["200"]?.content?.["application/json"]?.schema).toMatchObject({
 			properties: { id: { type: "string" }, status: { type: "string" } },
 		});
-
-		const directory = document.paths["/directory/agents"]?.get;
-		expect(directory?.security).toEqual([{ bearerAuth: [] }]);
-		expect(String(directory?.description)).toContain("public or organization-granted agents");
-		expect(directory?.parameters).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ name: "q", schema: expect.objectContaining({ maxLength: 256 }) }),
-				expect.objectContaining({ name: "cursor", schema: expect.objectContaining({ maxLength: 4096 }) }),
-				expect.objectContaining({
-					name: "limit",
-					schema: expect.objectContaining({ pattern: "^[1-9]\\d*$" }),
-				}),
-			]),
-		);
 	});
 });

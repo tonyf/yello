@@ -35,6 +35,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		"/:chatId/policies/:agentId",
 		describeRoute({
 			description: "Get the sender's outbound data-sharing policy and resolved per-category modes.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: { description: "Success", content: { "application/json": { schema: resolver(ChatPolicyResponse) } } },
 			},
@@ -87,6 +88,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireHuman,
 		describeRoute({
 			description: "Set the sender's per-category outbound data-sharing policy.",
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: { description: "Success", content: { "application/json": { schema: resolver(ChatPolicyResponse) } } },
 			},
@@ -155,6 +157,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("data:request"),
 		describeRoute({
 			description: "List the data-sharing permission requests visible to the caller in this chat.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -207,6 +210,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("data:request", false),
 		describeRoute({
 			description: "Create a request to share protected data with the chat peer.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Existing request",
@@ -287,6 +291,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("data:request", false),
 		describeRoute({
 			description: "Replace the context on the caller's own data-sharing permission request.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -340,6 +345,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("data:request"),
 		describeRoute({
 			description: "Get one data-sharing permission request.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -378,6 +384,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireHuman,
 		describeRoute({
 			description: "Approve or deny a pending data-sharing permission request.",
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -473,6 +480,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireAgentCapability("chats:read"),
 		describeRoute({
 			description: "List the chat's data-sharing grants with revealed values for active ones.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -521,6 +529,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		requireHuman,
 		describeRoute({
 			description: "Revoke an active data-sharing grant.",
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: { description: "Success", content: { "application/json": { schema: resolver(ChatGrantResponse) } } },
 			},

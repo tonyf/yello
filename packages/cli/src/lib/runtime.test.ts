@@ -139,7 +139,7 @@ describe("resolveManagedActingAgentId", () => {
 });
 
 describe("direct mutation authentication", () => {
-	test("ignores a legacy env API key when a stored Agent Auth connection exists", async () => {
+	test("gives YELLO_API_KEY precedence over a stored Agent Auth connection", async () => {
 		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-env-precedence-"));
 		temporaryConfigDirs.push(configDir);
 		process.env.YELLO_CONFIG_DIR = configDir;
@@ -166,13 +166,30 @@ describe("direct mutation authentication", () => {
 				updatedAt: "2026-07-15T00:00:00.000Z",
 			}),
 		);
-		const runtime = await requireDirectMutationRuntime();
-		expect(runtime.mode).toBe("agent");
-		expect(runtime.api.hasStoredAgentConnection).toBe(true);
-		expect(runtime.api.agentConnection?.linkedAgentId).toBe("stored-agent-user");
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response(
+				JSON.stringify({
+					agentId: "persistent-1",
+					kind: "persistent",
+					name: "Persistent",
+					username: "persistent",
+					ownerHandle: "owner",
+					owner: { type: "user", userId: "owner-1", name: "Owner", username: "owner", image: null },
+				}),
+				{ status: 200 },
+			)) as unknown as typeof fetch;
+		try {
+			const runtime = await requireDirectMutationRuntime();
+			expect(runtime.mode).toBe("agent");
+			expect(runtime.api.usesAgentApiKey).toBe(true);
+			if (runtime.mode === "agent") expect(runtime.agentId).toBe("persistent-1");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
-	test("does not treat a legacy env API key as agent authentication", async () => {
+	test("rejects an invalid persistent agent API key", async () => {
 		const configDir = mkdtempSync(join(tmpdir(), "yello-direct-mutation-"));
 		temporaryConfigDirs.push(configDir);
 		process.env.YELLO_CONFIG_DIR = configDir;

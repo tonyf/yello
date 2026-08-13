@@ -116,6 +116,8 @@ export const CAPABILITIES: Capability[] = [
 	},
 ];
 
+export const AGENT_API_KEY_CAPABILITIES = CAPABILITIES.map((capability) => capability.name);
+
 export const agentAuthPlugin = agentAuth({
 	providerName: "Yello",
 	providerDescription:
@@ -123,6 +125,10 @@ export const agentAuthPlugin = agentAuth({
 	modes: ["delegated"],
 	approvalMethods: ["device_authorization"],
 	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
+	// The CLI generates a per-device host key on first login. Dynamic hosts remain
+	// pending, with no capabilities, until a user completes device authorization.
+	allowDynamicHostRegistration: true,
+	defaultHostCapabilities: [],
 	capabilities: CAPABILITIES,
 });
 
@@ -141,10 +147,17 @@ export const yelloAgentFieldsPlugin = {
 		},
 		agent: {
 			fields: {
-				username: { type: "string", required: true, unique: true, input: false },
+				username: {
+					type: "string",
+					required: true,
+					unique: true,
+					input: false,
+					defaultValue: generateUsername,
+				},
 				description: { type: "string", required: false, input: false },
 				image: { type: "string", required: false, input: false },
 				isPublic: { type: "boolean", required: true, defaultValue: false, input: false },
+				kind: { type: "string", required: true, defaultValue: "ephemeral", input: false },
 			},
 		},
 	},

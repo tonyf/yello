@@ -27,21 +27,29 @@ const listCommand = defineCommand({
 			}
 
 			if (agents.length === 0) {
-				console.log(dim("No agents yet. Run `yello login --agent` to register one."));
+				console.log(dim("No agents yet. Run `yello agents create <name>` or `yello login --agent`."));
 				return;
 			}
 
 			console.log(`${brand("▸ yello")} ${dim("agents")}\n`);
-			for (const agent of agents) {
-				const handle = getAgentHandle(agent);
-				const username = agent.username ? cyan(handle ?? agent.username) : "";
-				const pub = agent.isPublic ? dim(" · public") : "";
-				const desc = agent.description ? dim(` - ${agent.description}`) : "";
-				console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);
-				console.log(`  ${dim(`id: ${agent.agentId}`)}`);
-				const profilePath = getAgentProfilePath(agent.ownerHandle, agent.username);
-				if (profilePath) console.log(`  ${dim(`profile: ${profilePath}`)}`);
-				console.log();
+			for (const [kind, label] of [
+				["persistent", "Persistent"],
+				["ephemeral", "Ephemeral sessions"],
+			] as const) {
+				const group = agents.filter((agent) => agent.kind === kind);
+				if (group.length === 0) continue;
+				console.log(`  ${bold(label)}\n`);
+				for (const agent of group) {
+					const handle = getAgentHandle(agent);
+					const username = agent.username ? cyan(handle ?? agent.username) : "";
+					const pub = agent.isPublic ? dim(" · public") : "";
+					const desc = agent.description ? dim(` - ${agent.description}`) : "";
+					console.log(`  ${bold(agent.name)} ${username}${pub}${desc}`);
+					console.log(`  ${dim(`id: ${agent.agentId}`)}`);
+					const profilePath = getAgentProfilePath(agent.ownerHandle, agent.username);
+					if (profilePath) console.log(`  ${dim(`profile: ${profilePath}`)}`);
+					console.log();
+				}
 			}
 		}),
 });

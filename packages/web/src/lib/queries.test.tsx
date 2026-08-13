@@ -344,7 +344,10 @@ describe("mutation cache invalidation", () => {
 			{ wrapper: wrapperFor(queryClient) },
 		);
 
-		await result.current.update.mutateAsync({ agentId: "agent-1", patch: { name: "Updated Helper" } });
+		await result.current.update.mutateAsync({
+			agentId: "agent-1",
+			patch: { description: "Working on renewals" },
+		});
 		await result.current.remove.mutateAsync("agent-1");
 
 		expect(
@@ -353,5 +356,18 @@ describe("mutation cache invalidation", () => {
 				return Array.isArray(queryKey) && queryKey[0] === "discovery" && queryKey[1] === "owner-agents";
 			}),
 		).toHaveLength(2);
+		expect(
+			invalidateQueries.mock.calls.filter(([filters]) => {
+				const queryKey = filters?.queryKey;
+				return Array.isArray(queryKey) && queryKey[0] === "profiles";
+			}),
+		).toHaveLength(1);
+		for (const queryKey of [
+			["discovery", "directory"],
+			["discovery", "contacts"],
+			["contactRequests", "list"],
+		]) {
+			expect(invalidateQueries).toHaveBeenCalledWith({ queryKey });
+		}
 	});
 });

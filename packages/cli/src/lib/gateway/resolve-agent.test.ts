@@ -1,63 +1,40 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentAuthConnection } from "@yellobook/core";
-import { getMissingGatewayCapabilities, matchAgentConnections, selectAgentConnection } from "./resolve-agent";
+import type { Agent } from "@yellobook/core";
+import { selectPersistentAgent } from "./resolve-agent";
 
-function connection(overrides: Partial<AgentAuthConnection>): AgentAuthConnection {
+function agent(overrides: Partial<Agent> = {}): Agent {
 	return {
-		version: 1,
-		baseUrl: "http://localhost:3000",
-		issuer: "http://localhost:3000",
-		authAgentId: "auth-1",
-		authHostId: "host-1",
+		agentId: "agent-1",
+		kind: "persistent",
 		name: "Support Bot",
-		agentPrivateJwk: {},
-		agentPublicJwk: {},
-		agentKid: "agent-kid",
-		hostKid: "host-kid",
-		grantedCapabilities: ["chats:list", "data:request"],
-		linkedAgentId: "user-1",
-		createdAt: "2026-07-02T00:00:00.000Z",
-		updatedAt: "2026-07-02T00:00:00.000Z",
+		username: "support",
+		description: null,
+		image: null,
+		isPublic: true,
+		canManage: true,
+		createdAt: "2026-08-13T00:00:00.000Z",
+		handle: "tony/support",
+		ownerHandle: "tony",
+		owner: { type: "user", userId: "user-1", name: "Tony", username: "tony", image: null },
 		...overrides,
 	};
 }
 
-describe("agent connection matching", () => {
-	const connections = [
-		connection({ authAgentId: "auth-1", linkedAgentId: "user-1", name: "Support Bot" }),
-		connection({ authAgentId: "auth-2", linkedAgentId: "user-2", name: "Ops Bot" }),
-	];
-
-	test("matches by auth agent id, linked user id, and case-insensitive name", () => {
-		expect(matchAgentConnections(connections, "auth-2").map((match) => match.authAgentId)).toEqual(["auth-2"]);
-		expect(matchAgentConnections(connections, "user-1").map((match) => match.authAgentId)).toEqual(["auth-1"]);
-		expect(matchAgentConnections(connections, " support bot ").map((match) => match.authAgentId)).toEqual(["auth-1"]);
+describe("persistent gateway agent selection", () => {
+	test("matches id, handle, username, and name", () => {
+		const agents = [agent()];
+		for (const query of ["agent-1", "tony/support", "support", "Support Bot"]) {
+			expect(selectPersistentAgent(agents, query).agentId).toBe("agent-1");
+		}
 	});
 
-	test("selects one connection and reports ambiguous matches", () => {
-		expect(selectAgentConnection(connections, "Ops Bot")?.authAgentId).toBe("auth-2");
+	test("rejects ephemeral and ambiguous matches", () => {
+		expect(() => selectPersistentAgent([agent({ kind: "ephemeral" })], "support")).toThrow("Persistent agent");
 		expect(() =>
-			selectAgentConnection([...connections, connection({ authAgentId: "auth-3" })], "Support Bot"),
-		).toThrow("Multiple agent credentials");
-		expect(() => selectAgentConnection(connections, "missing")).toThrow("No agent credentials found");
-	});
-
-	test("detects missing gateway capabilities", () => {
-		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
-			"data:request",
-		]);
-	});
-
-	test("run mode requires data:request so reply redaction cannot silently fail open", () => {
-		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: ["chats:list"] }))).toEqual([
-			"data:request",
-		]);
-		expect(getMissingGatewayCapabilities(connection({}))).toEqual([]);
-	});
-
-	test("control mode accepts legacy grants so old gateways can still be stopped", () => {
-		const legacy = connection({ grantedCapabilities: ["chats:list"] });
-		expect(getMissingGatewayCapabilities(legacy, "control")).toEqual([]);
-		expect(getMissingGatewayCapabilities(connection({ grantedCapabilities: [] }), "control")).toEqual(["chats:list"]);
+			selectPersistentAgent(
+				[agent(), agent({ agentId: "agent-2", username: "ops", handle: "tony/ops" })],
+				"Support Bot",
+			),
+		).toThrow("ambiguous");
 	});
 });

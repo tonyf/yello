@@ -133,6 +133,7 @@ export const agent = pgTable(
 		description: text("description"),
 		image: text("image"),
 		isPublic: boolean("is_public").default(false).notNull(),
+		kind: text("kind").default("ephemeral").notNull(),
 	},
 	(table) => [
 		index("agent_userId_idx").on(table.userId),

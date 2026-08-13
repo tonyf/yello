@@ -9,6 +9,7 @@ vi.mock("@/lib/queries", () => ({
 
 const agent: Agent = {
 	agentId: "agent-1",
+	kind: "persistent",
 	name: "Scout",
 	createdAt: "2026-07-14T00:00:00.000Z",
 	description: null,

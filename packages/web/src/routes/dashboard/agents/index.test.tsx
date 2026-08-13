@@ -11,6 +11,7 @@ vi.mock("@tanstack/react-router", () => ({
 const agents: Agent[] = [
 	{
 		agentId: "agent-personal",
+		kind: "persistent",
 		name: "Scout",
 		createdAt: "2026-06-01T00:00:00.000Z",
 		description: "Personal scout",
@@ -31,6 +32,7 @@ const agents: Agent[] = [
 	},
 	{
 		agentId: "agent-two",
+		kind: "ephemeral",
 		name: "Ops Bot",
 		createdAt: "2026-06-02T00:00:00.000Z",
 		description: "Ops helper",

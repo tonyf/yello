@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { uniqueViolation } from "../helpers/pg-errors";
 
 type Actor = {
 	user: { id: string } | null;
@@ -278,7 +279,7 @@ describe("agents surface", () => {
 		expect((await jsonPatch("/api/agents/agent-1", { username: "!!" })).status).toBe(400);
 		expect(updateSet).not.toHaveBeenCalled();
 
-		updateQuery.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+		updateQuery.mockRejectedValueOnce(uniqueViolation());
 		expect((await jsonPatch("/api/agents/agent-1", { username: "taken" })).status).toBe(409);
 
 		const renamed = await jsonPatch("/api/agents/agent-1", { username: "Fresh-Name" });

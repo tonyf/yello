@@ -58,5 +58,5 @@ while (!stopping) {
 	}
 }
 
-await dbPool.end();
+await dbPool.close();
 console.info("[external-sync-worker] shutdown complete");

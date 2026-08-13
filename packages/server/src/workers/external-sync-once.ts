@@ -34,5 +34,5 @@ try {
 	}
 	process.exitCode = 1;
 } finally {
-	await dbPool.end();
+	await dbPool.close();
 }

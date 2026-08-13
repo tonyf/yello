@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { uniqueViolation } from "../helpers/pg-errors";
 
 type Actor = {
 	user: { id: string } | null;
@@ -361,7 +362,7 @@ describe("POST /contact-requests", () => {
 	test("existing contact and live duplicate request both 409", async () => {
 		existingContactQuery.mockResolvedValueOnce([{ id: "contact-1" }]);
 		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(409);
-		insertQuery.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+		insertQuery.mockRejectedValueOnce(uniqueViolation());
 		expect((await jsonRequest("/api/contact-requests", "POST", validBody)).status).toBe(409);
 	});
 

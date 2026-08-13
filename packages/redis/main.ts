@@ -4,8 +4,8 @@ const port = Number(process.env.PORT ?? 6379);
 const host = process.env.HOST ?? "127.0.0.1";
 
 const redisServer = new RedisMemoryServer({
-  instance: { ip: host, port },
-  autoStart: true,
+	instance: { ip: host, port },
+	autoStart: true,
 });
 const redisPort = await redisServer.getPort();
 const redisHost = await redisServer.getHost();

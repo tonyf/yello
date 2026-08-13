@@ -56,7 +56,7 @@ Lint/format with Biome (tabs, indent width 3, line width 120, double quotes): `b
 - `packages/cli` — `yello` CLI built with Bunli; commands in `src/commands/`.
 - `packages/tui` — terminal UI built with OpenTUI React.
 - `packages/core` (`@yellobook/core`) — shared client code used by cli/tui: the HTTP API client with credential storage under `~/.config/yello/` (human session, agent runtime auth), the agent capability list, and the S2 chat client.
-- `packages/postgres` / `packages/redis` — dev-only Portless entries that run `scripts/postgres.ts` (PGlite + pglite-server, data in `.db/`) and `scripts/redis.ts` (redis-memory-server).
+- `packages/postgres` / `packages/redis` — dev-only Portless entries whose `main.ts` runs PGlite behind `@electric-sql/pglite-socket` (data in `.db/` at the repo root) and `redis-memory-server`.
 
 ### Local dev model: Portless
 

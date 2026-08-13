@@ -13,7 +13,7 @@ vi.mock("@sentry/bun", () => ({
 	captureException: vi.fn(),
 	flush: vi.fn(async () => true),
 }));
-vi.mock("@server/db", () => ({ dbPool: { end: vi.fn(async () => {}) } }));
+vi.mock("@server/db", () => ({ dbPool: { close: vi.fn(async () => {}) } }));
 vi.mock("@server/infra/external-sync", () => ({ reconcileExternalSyncJobs: reconcileSpy }));
 
 afterEach(() => {

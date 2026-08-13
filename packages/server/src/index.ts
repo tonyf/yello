@@ -100,7 +100,7 @@ const app = new Hono<{ Variables: AuthType }>({
 		let ready = true;
 
 		try {
-			await withTimeout(dbPool.query("SELECT 1"), 5_000);
+			await withTimeout(dbPool`select 1`, 5_000);
 			checks.database = "ok";
 		} catch (error) {
 			checks.database = "unreachable";
@@ -182,7 +182,7 @@ if (import.meta.main) {
 
 		// stop(false) stops accepting new connections and waits for in-flight requests.
 		await server.stop(false);
-		await Promise.allSettled([dbPool.end()]);
+		await Promise.allSettled([dbPool.close({ timeout: 1 })]);
 		closeRedisClient();
 		clearTimeout(hardStop);
 		logger.info("shutdown complete");

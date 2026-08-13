@@ -1,4 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+// Route metadata only: never connects, and the real module imports "bun", which
+// vitest (Node) cannot resolve.
+vi.mock("@server/db", () => ({ db: {}, dbPool: {} }));
 
 type OpenApiSchema = {
 	type?: string;

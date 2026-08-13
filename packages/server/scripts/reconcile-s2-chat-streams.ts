@@ -16,12 +16,12 @@ async function enqueueMissingChatStreams(streamNames: string[], prefix: string) 
 	const chatIds = streamNames.map((stream) => stream.slice(prefix.length)).filter(Boolean);
 	if (chatIds.length === 0) return 0;
 
-	const existing = await dbPool.query<{ id: string }>(`SELECT id FROM chat WHERE id = ANY($1::text[])`, [chatIds]);
-	const existingIds = new Set(existing.rows.map((row) => row.id));
+	const existing = await dbPool.unsafe<{ id: string }[]>(`SELECT id FROM chat WHERE id = ANY($1::text[])`, [chatIds]);
+	const existingIds = new Set(existing.map((row) => row.id));
 	const orphanIds = chatIds.filter((id) => !existingIds.has(id));
 	if (orphanIds.length === 0) return 0;
 
-	await dbPool.query(
+	await dbPool.unsafe(
 		`INSERT INTO external_sync_job (id, kind, "subjectId")
 		SELECT gen_random_uuid()::text, 's2_chat_stream_delete', orphan.chat_id
 		FROM unnest($1::text[]) AS orphan(chat_id)
@@ -68,5 +68,5 @@ try {
 	});
 	process.exitCode = 1;
 } finally {
-	await dbPool.end();
+	await dbPool.close();
 }

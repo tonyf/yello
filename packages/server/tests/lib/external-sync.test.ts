@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const poolQuery = vi.hoisted(() => vi.fn());
-vi.mock("@server/db", () => ({ db: {}, dbPool: { query: poolQuery, connect: vi.fn() } }));
+vi.mock("@server/db", () => ({ db: {}, dbPool: { unsafe: poolQuery, begin: vi.fn() } }));
 vi.mock("@server/db/schema", () => ({ agentOwnership: {} }));
 vi.mock("@server/features/billing", () => ({
 	getAgentBillingUsage: vi.fn(),
@@ -39,16 +39,14 @@ describe("external sync worker", () => {
 	beforeEach(() => vi.clearAllMocks());
 
 	test("claims exclusively, recovers expired leases, and revisits alerted dead jobs", async () => {
-		const query = vi
-			.fn()
-			.mockResolvedValueOnce({})
-			.mockResolvedValueOnce({ rows: [job()] })
-			.mockResolvedValueOnce({});
-		const client = { query, release: vi.fn() };
-		const pool = { connect: vi.fn(async () => client), query: vi.fn() };
+		const unsafe = vi.fn(async () => [job()]);
+		const pool = {
+			unsafe: vi.fn(),
+			begin: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ unsafe })),
+		};
 
 		await expect(claimExternalSyncJobs({ limit: 1, leaseMs: 5000 }, pool as never)).resolves.toHaveLength(1);
-		const claimSql = String(query.mock.calls[1]?.[0]);
+		const claimSql = String(unsafe.mock.calls[0]?.[0]);
 		expect(claimSql).toContain("FOR UPDATE SKIP LOCKED");
 		expect(claimSql).toContain('"claimExpiresAt" <= now()');
 		expect(claimSql).toContain("status IN ('pending', 'dead')");
@@ -58,7 +56,7 @@ describe("external sync worker", () => {
 	test("keeps provider outages scheduled after raising the bounded-attempt alert", async () => {
 		const provider = adapters();
 		provider.billing.getObservedAgentCount.mockRejectedValue(new Error("outage"));
-		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+		const client = { unsafe: vi.fn(async () => [{ id: "job-1" }]) };
 
 		await expect(
 			processExternalSyncJob(job({ attemptCount: 2 }), {
@@ -76,13 +74,13 @@ describe("external sync worker", () => {
 				maxAttempts: 3,
 			}),
 		).resolves.toBe("dead");
-		expect(client.query.mock.calls[1]?.[1]).toContain("dead");
-		expect(String(client.query.mock.calls[1]?.[0])).toContain('"availableAt" = now()');
+		expect(client.unsafe.mock.calls[1]?.[1]).toContain("dead");
+		expect(String(client.unsafe.mock.calls[1]?.[0])).toContain('"availableAt" = now()');
 	});
 
 	test("dead-letters unknown kinds without executing any side effect", async () => {
 		const provider = adapters();
-		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+		const client = { unsafe: vi.fn(async () => [{ id: "job-1" }]) };
 
 		await expect(
 			processExternalSyncJob(job({ kind: "agent_search", subjectId: "agent-1" }), {
@@ -93,14 +91,14 @@ describe("external sync worker", () => {
 
 		expect(provider.billing.getObservedAgentCount).not.toHaveBeenCalled();
 		expect(provider.s2.deleteChatStream).not.toHaveBeenCalled();
-		const sql = String(client.query.mock.calls[0]?.[0]);
+		const sql = String(client.unsafe.mock.calls[0]?.[0]);
 		expect(sql).toContain("status = 'dead'");
-		expect(client.query.mock.calls[0]?.[1]).toContain("UnknownJobKind:agent_search");
+		expect(client.unsafe.mock.calls[0]?.[1]).toContain("UnknownJobKind:agent_search");
 	});
 
 	test("does not complete a superseded version", async () => {
 		const provider = adapters();
-		const client = { query: vi.fn(async () => ({ rowCount: 0 })) };
+		const client = { unsafe: vi.fn(async () => []) };
 		await expect(
 			processExternalSyncJob(job({ version: 5 }), {
 				client: client as never,
@@ -113,7 +111,7 @@ describe("external sync worker", () => {
 	test("converges absolute billing usage and supplies a stable idempotency header", async () => {
 		const provider = adapters();
 		const desiredState = { countOwnedAgents: vi.fn(async () => 5) };
-		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+		const client = { unsafe: vi.fn(async () => [{ id: "job-1" }]) };
 		const claimed = job();
 
 		await processExternalSyncJob(claimed, {
@@ -132,7 +130,7 @@ describe("external sync worker", () => {
 		const provider = adapters();
 		provider.billing.getObservedAgentCount.mockResolvedValue(3);
 		await processExternalSyncJob(job(), {
-			client: { query: vi.fn(async () => ({ rowCount: 1 })) } as never,
+			client: { unsafe: vi.fn(async () => [{ id: "job-1" }]) } as never,
 			adapters: provider,
 			desiredState: { countOwnedAgents: vi.fn(async () => 3) },
 		});
@@ -142,7 +140,7 @@ describe("external sync worker", () => {
 	test("retries S2 deletion after an outage and treats an already-missing stream as converged", async () => {
 		const provider = adapters();
 		provider.s2.deleteChatStream.mockRejectedValueOnce(new Error("S2 unavailable")).mockResolvedValue(undefined);
-		const client = { query: vi.fn(async () => ({ rowCount: 1 })) };
+		const client = { unsafe: vi.fn(async () => [{ id: "job-1" }]) };
 		const cleanupJob = job({
 			id: "s2_chat_stream_delete:chat-1",
 			kind: "s2_chat_stream_delete",

@@ -3,7 +3,7 @@ import "dotenv/config";
 import { dbPool } from "../src/db";
 
 try {
-	const result = await dbPool.query<{ enqueued: number }>(`
+	const rows = await dbPool.unsafe<{ enqueued: number }[]>(`
 		WITH enqueued AS (
 			INSERT INTO external_sync_job (id, kind, "subjectId")
 			SELECT gen_random_uuid()::text, 'agent_billing', u.id
@@ -20,12 +20,12 @@ try {
 		)
 		SELECT count(*)::int AS enqueued FROM enqueued
 	`);
-	console.info("[external-sync] reconciliation enqueued", { enqueued: result.rows[0]?.enqueued ?? 0 });
+	console.info("[external-sync] reconciliation enqueued", { enqueued: rows[0]?.enqueued ?? 0 });
 } catch (error) {
 	console.error("[external-sync] enqueue failed", {
 		errorCode: error instanceof Error ? error.name : "NonError",
 	});
 	process.exitCode = 1;
 } finally {
-	await dbPool.end();
+	await dbPool.close();
 }

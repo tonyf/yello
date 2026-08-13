@@ -3,8 +3,8 @@ import * as schema from "@server/db/schema";
 import { getAgentBillingUsage, trackAgentBillingDifference } from "@server/features/billing";
 import { logger } from "@server/infra/logger";
 import { chatStreamName, deleteStream } from "@server/infra/s2";
+import type { SQL } from "bun";
 import { and, count, eq } from "drizzle-orm";
-import type { Pool, PoolClient } from "pg";
 
 export type ExternalSyncJobKind = "agent_billing" | "s2_chat_stream_delete";
 
@@ -18,8 +18,8 @@ export type ClaimedExternalSyncJob = {
 	claimToken: string;
 };
 
-type Queryable = Pick<PoolClient, "query">;
-type Connectable = Pick<Pool, "connect" | "query">;
+type Queryable = Pick<SQL, "unsafe">;
+type Connectable = Pick<SQL, "unsafe" | "begin">;
 
 export type ExternalSyncAdapters = {
 	billing: {
@@ -69,17 +69,9 @@ export async function claimExternalSyncJobs(
 	options: { limit: number; leaseMs: number },
 	pool: Connectable = dbPool,
 ): Promise<ClaimedExternalSyncJob[]> {
-	const client = await pool.connect();
-	try {
-		await client.query("BEGIN");
-		const result = await client.query<{
-			id: string;
-			kind: string;
-			subjectId: string;
-			version: number;
-			attemptCount: number;
-			claimToken: string;
-		}>(
+	// Bun releases the connection and rolls back if the callback throws.
+	return await pool.begin(async (tx) =>
+		tx.unsafe<ClaimedExternalSyncJob[]>(
 			`WITH claimable AS (
 				SELECT id
 				FROM external_sync_job
@@ -101,15 +93,8 @@ export async function claimExternalSyncJobs(
 			RETURNING job.id, job.kind, job."subjectId", job.version,
 				job."attemptCount", job."claimToken"`,
 			[Math.max(1, Math.floor(options.limit)), Math.max(1, Math.floor(options.leaseMs))],
-		);
-		await client.query("COMMIT");
-		return result.rows;
-	} catch (error) {
-		await client.query("ROLLBACK");
-		throw error;
-	} finally {
-		client.release();
-	}
+		),
+	);
 }
 
 export async function processExternalSyncJob(
@@ -132,14 +117,15 @@ export async function processExternalSyncJob(
 	// handler would run the wrong side effect. The long availableAt keeps the
 	// dead-job revisit loop from spinning on it while staying visible in logs.
 	if (job.kind !== "agent_billing" && job.kind !== "s2_chat_stream_delete") {
-		const result = await client.query(
+		const updated = await client.unsafe<{ id: string }[]>(
 			`UPDATE external_sync_job
 			SET status = 'dead', "claimToken" = NULL, "claimedAt" = NULL, "claimExpiresAt" = NULL,
 				"availableAt" = now() + interval '7 days', "lastError" = $4, "updatedAt" = now()
-			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3
+			RETURNING id`,
 			[job.id, job.version, job.claimToken, `UnknownJobKind:${job.kind}`.slice(0, 120)],
 		);
-		if ((result.rowCount ?? 0) === 0) return "superseded";
+		if (updated.length === 0) return "superseded";
 		logger.warn("external sync job has an unknown kind; dead-lettered", jobMetadata(job));
 		return "dead";
 	}
@@ -158,28 +144,30 @@ export async function processExternalSyncJob(
 			await adapters.s2.deleteChatStream(job.subjectId);
 		}
 
-		const result = await client.query(
+		const updated = await client.unsafe<{ id: string }[]>(
 			`UPDATE external_sync_job
 			SET status = 'succeeded', "claimToken" = NULL, "claimedAt" = NULL,
 				"claimExpiresAt" = NULL, "lastError" = NULL, "completedAt" = now(), "updatedAt" = now()
-			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3
+			RETURNING id`,
 			[job.id, job.version, job.claimToken],
 		);
-		if ((result.rowCount ?? 0) === 0) return "superseded";
+		if (updated.length === 0) return "superseded";
 		logger.info("external sync job succeeded", jobMetadata(job));
 		return "succeeded";
 	} catch (error) {
 		const dead = job.attemptCount >= maxAttempts;
 		const retryMs = Math.min((options.baseRetryMs ?? 1_000) * 2 ** Math.max(0, job.attemptCount - 1), 60 * 60_000);
-		const result = await client.query(
+		const updated = await client.unsafe<{ id: string }[]>(
 			`UPDATE external_sync_job
 			SET status = $4, "claimToken" = NULL, "claimedAt" = NULL, "claimExpiresAt" = NULL,
 				"availableAt" = now() + ($5 * interval '1 millisecond'),
 				"lastError" = $6, "updatedAt" = now()
-			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3`,
+			WHERE id = $1 AND version = $2 AND status = 'processing' AND "claimToken" = $3
+			RETURNING id`,
 			[job.id, job.version, job.claimToken, dead ? "dead" : "pending", retryMs, errorCode(error)],
 		);
-		if ((result.rowCount ?? 0) === 0) return "superseded";
+		if (updated.length === 0) return "superseded";
 		logger.warn(dead ? "external sync job dead-lettered" : "external sync job scheduled for retry", {
 			...jobMetadata(job),
 			errorCode: errorCode(error),

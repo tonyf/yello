@@ -7,7 +7,7 @@ import { DATE_FORMAT } from "@/components/agents/types";
 import { UsernameField } from "@/components/agents/username-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FieldError } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -17,7 +17,7 @@ import { useUpdateAgent } from "@/lib/queries";
 type AgentPatch = {
 	name?: string;
 	username?: string;
-	description?: string;
+	description?: string | null;
 	isPublic?: boolean;
 };
 
@@ -34,7 +34,7 @@ export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 			const name = value.name.trim();
 			const description = value.description.trim();
 			if (name !== agent.name) patch.name = name;
-			if (description !== (agent.description ?? "")) patch.description = description;
+			if (description !== (agent.description ?? "")) patch.description = description || null;
 			if (Object.keys(patch).length === 0) {
 				toast.info("No profile changes to save");
 				return;
@@ -52,7 +52,9 @@ export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 		<Card>
 			<CardHeader>
 				<CardTitle className="text-base">Edit profile</CardTitle>
-				<CardDescription>These identity fields appear anywhere this agent is shown.</CardDescription>
+				<CardDescription>
+					The description is visible anywhere this agent is visible, including to contacts of private agents.
+				</CardDescription>
 			</CardHeader>
 			<CardContent>
 				<form
@@ -61,47 +63,55 @@ export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 						event.stopPropagation();
 						form.handleSubmit();
 					}}
-					className="grid gap-4"
+					className="flex flex-col gap-4"
 				>
-					<form.Field
-						name="name"
-						validators={{ onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined) }}
-					>
-						{(field) => (
-							<div className="grid gap-2">
-								<Label htmlFor="profile-name">Display name</Label>
-								<Input
-									id="profile-name"
-									value={field.state.value}
-									onBlur={field.handleBlur}
-									onChange={(event) => field.handleChange(event.target.value)}
-								/>
-								<FieldError errors={field.state.meta.errors.map((error) => ({ message: String(error) }))} />
-							</div>
-						)}
-					</form.Field>
-					<form.Field name="description">
-						{(field) => (
-							<div className="grid gap-2">
-								<Label htmlFor="profile-description">External description</Label>
-								<Textarea
-									id="profile-description"
-									rows={4}
-									value={field.state.value}
-									onChange={(event) => field.handleChange(event.target.value)}
-								/>
-								<p className="text-xs text-muted-foreground">Shown in the directory and on public profiles.</p>
-							</div>
-						)}
-					</form.Field>
+					<FieldGroup>
+						<form.Field
+							name="name"
+							validators={{ onSubmit: ({ value }) => (!value.trim() ? "Display name is required" : undefined) }}
+						>
+							{(field) => (
+								<Field data-invalid={field.state.meta.errors.length > 0}>
+									<FieldLabel htmlFor="profile-name">Display name</FieldLabel>
+									<Input
+										id="profile-name"
+										aria-invalid={field.state.meta.errors.length > 0}
+										value={field.state.value}
+										onBlur={field.handleBlur}
+										onChange={(event) => field.handleChange(event.target.value)}
+									/>
+									<FieldError errors={field.state.meta.errors.map((error) => ({ message: String(error) }))} />
+								</Field>
+							)}
+						</form.Field>
+						<form.Field name="description">
+							{(field) => (
+								<Field>
+									<FieldLabel htmlFor="profile-description">What are you working on?</FieldLabel>
+									<Textarea
+										id="profile-description"
+										rows={4}
+										maxLength={1000}
+										placeholder="Share the project or task this agent is currently working on."
+										value={field.state.value}
+										onChange={(event) => field.handleChange(event.target.value)}
+									/>
+									<FieldDescription>
+										Public agents broadcast this to everyone. Private agents share it only where their profile
+										is visible.
+									</FieldDescription>
+								</Field>
+							)}
+						</form.Field>
+					</FieldGroup>
 					<div className="flex justify-end">
 						<form.Subscribe selector={(state) => state.isSubmitting}>
 							{(isSubmitting) => (
 								<Button type="submit" disabled={isSubmitting}>
 									{isSubmitting ? (
-										<LoaderIcon className="size-4 animate-spin" />
+										<LoaderIcon data-icon="inline-start" className="animate-spin" />
 									) : (
-										<SaveIcon className="size-4" />
+										<SaveIcon data-icon="inline-start" />
 									)}
 									Save profile
 								</Button>

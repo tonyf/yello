@@ -41,6 +41,7 @@ function formatPolicy(request: ContactRequest) {
 export function printRequestSummary(request: ContactRequest) {
 	const peer = request.direction === "incoming" ? request.sourceAgent : request.targetAgent;
 	console.log(`  ${bold(agentLabel(peer))}  ${dim(requestStatusLabel(request.status))}`);
+	if (peer.description) console.log(`  ${dim(peer.description)}`);
 	console.log(`  ${dim(`id: ${request.id} · ${request.direction} · created: ${formatDate(request.createdAt)}`)}`);
 	if (request.reason) console.log(`  ${dim(`reason: ${request.reason}`)}`);
 	console.log();
@@ -59,6 +60,8 @@ export function printRequestDetail(request: ContactRequest) {
 		["Policy", formatPolicy(request)],
 	]);
 	if (request.reason) console.log(`\n${dim(request.reason)}`);
+	const peer = request.direction === "incoming" ? request.sourceAgent : request.targetAgent;
+	if (peer.description) console.log(`\n${dim(peer.description)}`);
 	const owner = request.direction === "incoming" ? request.sourceAgent.owner : request.targetAgent.owner;
 	if (owner) console.log(`\n${dim(`Peer owner: ${owner.name}`)}`);
 }

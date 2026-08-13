@@ -27,6 +27,7 @@ const owner = {
 function ownedAgent(agentId: string, username: string, canManage = true): OwnerScopeAgent {
 	return {
 		agentId,
+		kind: "persistent",
 		name: username[0]?.toUpperCase() + username.slice(1),
 		username,
 		handle: `owner/${username}`,
@@ -92,6 +93,7 @@ function pendingRequest(): ContactRequest {
 			agentId: "agent-self",
 			name: "Self",
 			username: "self",
+			description: null,
 			handle: "owner/self",
 			image: null,
 			owner: null,
@@ -100,6 +102,7 @@ function pendingRequest(): ContactRequest {
 			agentId: "peer-1",
 			name: "Scout",
 			username: "scout",
+			description: "Researching partners",
 			handle: "peer/scout",
 			image: null,
 			owner: null,

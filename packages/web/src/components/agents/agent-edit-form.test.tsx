@@ -7,6 +7,7 @@ import type { AgentDetail } from "@/components/agents/types";
 
 const baseAgent: AgentDetail = {
 	agentId: "agent-1",
+	kind: "persistent",
 	owner: {
 		type: "user",
 		userId: "owner-1",
@@ -117,9 +118,31 @@ describe("AgentEditForm", () => {
 		const user = userEvent.setup();
 		await user.clear(screen.getByLabelText("Display name"));
 		await user.type(screen.getByLabelText("Display name"), "Pathfinder");
+		const description = screen.getByLabelText("What are you working on?");
+		expect(description).toHaveAttribute("maxlength", "1000");
+		await user.clear(description);
+		await user.type(description, "Mapping the vendor renewal workflow");
 		await user.click(screen.getByRole("button", { name: /save profile/i }));
 		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-		expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ name: "Pathfinder" });
+		expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+			name: "Pathfinder",
+			description: "Mapping the vendor renewal workflow",
+		});
+	});
+
+	test("clears the work description as null", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ updated: true }));
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		render(
+			<QueryClientProvider client={queryClient}>
+				<AgentIdentityForm agent={baseAgent} />
+			</QueryClientProvider>,
+		);
+		const user = userEvent.setup();
+		await user.clear(screen.getByLabelText("What are you working on?"));
+		await user.click(screen.getByRole("button", { name: /save profile/i }));
+		await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+		expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ description: null });
 	});
 
 	test("shows the server error when the username is already taken", async () => {

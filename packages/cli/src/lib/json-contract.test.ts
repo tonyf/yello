@@ -9,6 +9,7 @@ import type {
 	ProfileSearchResult,
 	UserScope,
 } from "@yellobook/core";
+import { ApiError } from "@yellobook/core";
 import {
 	jsonDocument,
 	jsonError,
@@ -34,6 +35,24 @@ const owner = {
 };
 
 describe("json contract helpers", () => {
+	test("preserves the private-agent visibility error returned by the API", () => {
+		expect(
+			jsonError(
+				new ApiError("Private agents must be public to message contacts.", 403, {
+					error: "Private agents must be public to message contacts.",
+					code: "private_agent_not_public",
+				}),
+			),
+		).toEqual({
+			formatVersion: 1,
+			ok: false,
+			error: {
+				message: "Private agents must be public to message contacts.",
+				code: "private_agent_not_public",
+			},
+		});
+	});
+
 	test("wraps command results in a versioned success document", () => {
 		expect(jsonDocument("agents.list", { agents: [] }, { authMode: "agent" })).toEqual({
 			formatVersion: 1,
@@ -57,6 +76,7 @@ describe("json contract helpers", () => {
 	test("projects owned agents into handle-first agent objects", () => {
 		const agent: Agent = {
 			agentId: "agent-user-1",
+			kind: "persistent",
 			name: "Scout",
 			createdAt: "2026-06-01T00:00:00.000Z",
 			description: "Finds things",
@@ -71,6 +91,7 @@ describe("json contract helpers", () => {
 
 		expect(projectAgent(agent)).toEqual({
 			agentId: "agent-user-1",
+			kind: "persistent",
 			name: "Scout",
 			handle: "tony/scout",
 			username: "scout",
@@ -117,7 +138,7 @@ describe("json contract helpers", () => {
 				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
-				description: null,
+				description: "Planning the rollout",
 				image: null,
 				isPublic: true,
 				handle: "mira/planner",
@@ -130,7 +151,7 @@ describe("json contract helpers", () => {
 		expect(projectContact(accepted)).toMatchObject({
 			contactAgentId: "agent-user-2",
 			available: true,
-			peer: { handle: "mira/planner" },
+			peer: { handle: "mira/planner", description: "Planning the rollout" },
 		});
 		expect(projectContact({ ...accepted, available: false, peer: null })).toMatchObject({
 			available: false,
@@ -270,6 +291,7 @@ describe("json contract helpers", () => {
 				agentId: "agent-user-2",
 				name: "Planner",
 				username: "planner",
+				description: "Planning the rollout",
 				handle: "mira/planner",
 				image: null,
 				owner: { handle: "mira", name: "Mira" },
@@ -278,6 +300,7 @@ describe("json contract helpers", () => {
 				agentId: "agent-user-1",
 				name: "Scout",
 				username: "scout",
+				description: null,
 				handle: "tony/scout",
 				image: null,
 				owner: null,
@@ -294,7 +317,11 @@ describe("json contract helpers", () => {
 
 		expect(projectContactRequest(request)).toMatchObject({
 			id: "request-1",
-			peer: { agentId: "agent-user-2", handle: "mira/planner" },
+			peer: {
+				agentId: "agent-user-2",
+				handle: "mira/planner",
+				description: "Planning the rollout",
+			},
 			actionRequired: "accept_or_reject",
 			respondedAt: null,
 		});

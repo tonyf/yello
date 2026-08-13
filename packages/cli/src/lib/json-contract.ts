@@ -7,7 +7,6 @@ import type {
 	ContactRequestAgent,
 	OrganizationMember,
 	OrganizationTeam,
-	OwnerScopeAgent,
 	ProfileSearchResult,
 	UserScope,
 } from "@yellobook/core";
@@ -140,6 +139,7 @@ export function projectAgent(agent: Agent) {
 	const handle = formatAgentHandle(ownerHandle, agent.username);
 	return {
 		agentId: agent.agentId,
+		kind: agent.kind,
 		name: agent.name,
 		handle,
 		username: agent.username ?? null,
@@ -180,6 +180,7 @@ export function projectContact(contact: Contact) {
 					name: contact.peer.name,
 					handle: contact.peer.handle,
 					username: contact.peer.username,
+					description: contact.peer.description,
 					imageUrl: contact.peer.image,
 					owner: contact.peer.owner,
 				}
@@ -354,6 +355,7 @@ function projectContactRequestAgent(agent: ContactRequestAgent) {
 		name: agent.name,
 		handle: agent.handle,
 		username: agent.username,
+		description: agent.description,
 		imageUrl: agent.image ?? null,
 		owner: agent.owner,
 	};
@@ -378,6 +380,9 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 	if (explicitCode) return { message, code: explicitCode };
 	if (message === "permission_required") return { message, code: "permission_required" };
 	if (message === "permission_denied") return { message, code: "permission_denied" };
+	if (message === "Private agents must be public to message contacts.") {
+		return { message, code: "private_agent_not_public" };
+	}
 	if (message.includes("These agents are already contacts")) return { message, code: "already_contact" };
 	if (message.includes("contact request already exists")) return { message, code: "pending_contact_request" };
 	if (message.includes("Participants must share an owner scope or be active contacts")) {

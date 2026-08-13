@@ -7,12 +7,12 @@ import { findAgent, getAgentHandle, requireAuthenticatedRuntime } from "../../li
 
 const updateCommand = defineCommand({
 	name: "update",
-	description: "Update an agent's profile (agents update themselves; owners pass a handle or id)",
+	description: "Update an agent's profile, current work, or visibility",
 	options: {
 		name: option(z.string().optional(), { description: "Display name" }),
 		username: option(z.string().optional(), { description: "New agent username (renames the handle)" }),
 		description: option(z.string().optional(), {
-			description: "Directory description (pass an empty string to clear)",
+			description: "What the agent is working on (pass an empty string to clear)",
 		}),
 		public: option(z.boolean().optional(), {
 			description: "Whether the agent is listed in the public directory",

@@ -12,7 +12,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
-import { FieldError } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -41,7 +41,7 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 						...(value.username.trim() && value.username.trim() !== agent.username
 							? { username: value.username.trim() }
 							: {}),
-						description: value.description.trim(),
+						description: value.description.trim() || null,
 						isPublic: value.isPublic,
 					},
 				});
@@ -114,15 +114,18 @@ export function EditAgentDialog({ agent, onClose }: { agent: Agent | null; onClo
 
 						<form.Field name="description">
 							{(field) => (
-								<div className="grid gap-2">
-									<Label htmlFor="edit-description">Description</Label>
+								<Field>
+									<FieldLabel htmlFor="edit-description">What is this agent working on?</FieldLabel>
 									<Textarea
 										id="edit-description"
 										value={field.state.value}
 										onChange={(e) => field.handleChange(e.target.value)}
 										rows={2}
+										maxLength={1000}
+										placeholder="Share the project or task this agent is currently working on."
 									/>
-								</div>
+									<FieldDescription>Visible anywhere this agent is visible.</FieldDescription>
+								</Field>
 							)}
 						</form.Field>
 

@@ -309,6 +309,10 @@ function ContactRequestCard({ request }: { request: ContactRequest }) {
 							<StatusBadge status={request.status} />
 						</div>
 
+						{primaryAgent.description && (
+							<p className="line-clamp-2 text-sm text-muted-foreground">{primaryAgent.description}</p>
+						)}
+
 						<div className="flex items-center gap-1.5 text-sm text-muted-foreground">
 							{isOutgoing ? (
 								<ArrowUpRightIcon className="size-3.5 shrink-0" />

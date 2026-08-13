@@ -14,12 +14,13 @@ import {
 function agent(overrides: Partial<OwnerScopeAgent> = {}): OwnerScopeAgent {
 	return {
 		agentId: "agent-1",
+		kind: "persistent",
 		name: "Scout",
 		username: "scout",
+		description: null,
 		handle: "acme/scout",
 		image: null,
 		owner: { type: "user", userId: "owner-1", name: "Acme", username: "acme", image: null, handle: "acme" },
-		description: null,
 		isPublic: true,
 		canManage: true,
 		createdAt: "2026-01-01T00:00:00.000Z",
@@ -45,6 +46,7 @@ function request(overrides: Partial<ContactRequest> = {}): ContactRequest {
 		agentId: "agent-1",
 		name: "Scout",
 		username: "scout",
+		description: null,
 		handle: "acme/scout",
 		image: null,
 		owner: null,

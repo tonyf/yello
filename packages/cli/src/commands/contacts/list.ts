@@ -84,6 +84,7 @@ const listCommand = defineCommand({
 					console.log(`  ${bold("Unavailable contact")} ${dim(contact.contactAgentId)}`);
 				} else {
 					console.log(`  ${bold(contact.peer.name)} ${cyan(contact.peer.handle)}`);
+					if (contact.peer.description) console.log(`  ${dim(contact.peer.description)}`);
 					console.log(`  ${dim(`id: ${contact.peer.agentId}`)}`);
 				}
 				if (contact.tags.length > 0) console.log(`  ${dim(`tags: ${contact.tags.join(", ")}`)}`);

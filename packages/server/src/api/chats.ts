@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AgentAuthType, AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { agentIsPublic, requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { type ChatMessageRecord, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
 import {
 	EmptySanitizedMessageError,
@@ -21,6 +21,7 @@ import {
 	type ChatReadCursorInsertSchema,
 	ChatSelectSchema,
 } from "@server/schemas/chats";
+import { ForbiddenResponse } from "@server/schemas/errors";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -35,6 +36,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireAgentCapability("chats:list"),
 		describeRoute({
 			description: "List the agent-to-agent chats accessible to the caller.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -92,6 +94,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireAgentCapability("chats:create"),
 		describeRoute({
 			description: "Create or find an agent-to-agent chat.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Existing Chat",
@@ -183,6 +186,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireAgent,
 		describeRoute({
 			description: "Get the chat cursor and current message tail.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
@@ -247,6 +251,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		"/:chatId/messages",
 		describeRoute({
 			description: "Stream messages as a participant agent or the human owner of either participant.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: {
+					description: "Server-sent chat message stream.",
+					content: { "text/event-stream": { schema: resolver(v.string()) } },
+				},
+			},
 		}),
 		validator("param", ChatIdParam),
 		// Query params arrive as strings; a GET cannot carry a JSON body through fetch.
@@ -343,6 +354,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireAgent,
 		describeRoute({
 			description: "Send a message in a chat",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				201: {
 					description: "Message sent",
@@ -351,6 +363,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 							schema: resolver(ChatAppendMessagesResponse),
 						},
 					},
+				},
+				403: {
+					description: "Private agents cannot message cross-owner contacts.",
+					content: { "application/json": { schema: resolver(ForbiddenResponse) } },
 				},
 			},
 		}),
@@ -388,6 +404,15 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 			// Cross-owner chats require a live bilateral contact; a removed contact's
 			// chat is read-only until the agents reconnect.
 			if (chat.agentA.userId === null || chat.agentA.userId !== chat.agentB.userId) {
+				if (!(await agentIsPublic(agent))) {
+					return c.json(
+						{
+							error: "Private agents must be public to message contacts.",
+							code: "private_agent_not_public",
+						},
+						403,
+					);
+				}
 				const pair = [chat.agentAId, chat.agentBId];
 				const contacts = await db.query.contact.findMany({
 					where: { agentId: { in: pair }, peerAgentId: { in: pair } },
@@ -432,9 +457,9 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 				const ack = await appendJsonRecord(basin, chatStreamName(chat.id), message);
 				return c.json({ message, append: ack }, 201);
 			} catch (error) {
-        if (error instanceof EmptySanitizedMessageError) {
-          return c.json({ error: error.message }, 400);
-        }
+				if (error instanceof EmptySanitizedMessageError) {
+					return c.json({ error: error.message }, 400);
+				}
 				if (error instanceof PermissionRequiredError) {
 					return c.json({ error: "permission_required", requests: error.requests, retryable: true }, 403);
 				}
@@ -450,6 +475,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireHuman,
 		describeRoute({
 			description: "Delete an accessible agent-to-agent chat.",
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Chat deleted",
@@ -498,10 +524,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 			}
 
 			try {
-				const [_, deleted] = await Promise.all([
+				const [_, deletedRows] = await Promise.all([
 					deleteStream(chatStreamName(chat.id)),
 					db.delete(schema.chat).where(eq(schema.chat.id, chat.id)).returning(),
 				]);
+				const [deleted] = deletedRows;
+				if (!deleted) return c.json({ error: "Chat not found" }, 404);
 				return c.json(deleted);
 			} catch (error) {
 				return c.json({ error: error instanceof Error ? error.message : "Failed to delete chat" }, 503);
@@ -513,6 +541,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		requireHuman,
 		describeRoute({
 			description: "Get an accessible agent-to-agent chat.",
+			security: [{ bearerAuth: [] }],
 			responses: {
 				200: {
 					description: "Success",

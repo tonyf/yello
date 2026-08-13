@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-type Actor = { user: { id: string }; agent: { id: string } | null };
+type Actor = { user: { id: string }; agent: { id: string; isPublic: boolean } | null };
 
 let actor: Actor = { user: { id: "owner-1" }, agent: null };
 // Same-owner by default so sends skip the cross-owner contact fence; the fence
@@ -86,6 +86,7 @@ vi.mock("@server/features/auth", async () => {
 		await next();
 	});
 	return {
+		agentIsPublic: async (agent: { isPublic?: boolean }) => agent.isPublic === true,
 		requireAgent,
 		requireAgentCapability: () => createMiddleware(async (_c, next) => next()),
 		requireAuth,
@@ -142,6 +143,7 @@ describe("mounted simplified chat actor surface", () => {
 	beforeEach(() => {
 		actor = { user: { id: "owner-1" }, agent: null };
 		findChat.mockClear();
+		findContactPair.mockClear();
 		append.mockClear();
 		cursorValues.mockClear();
 		readSession.mockClear();
@@ -179,7 +181,7 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("a delegated participant agent can read, send, and fetch its cursor, but not use human detail", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		expect((await app.request("/api/chats/chat-1")).status).toBe(401);
 		expect((await app.request("/api/chats/chat-1/messages?startIdx=0")).status).toBe(200);
 		expect((await app.request("/api/chats/chat-1/cursor")).status).toBe(200);
@@ -208,8 +210,49 @@ describe("mounted simplified chat actor surface", () => {
 		expect(body.append.start.seqNum).toBe(1);
 	});
 
+	test("a private agent cannot message a cross-owner contact but may message a same-owner agent", async () => {
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: false } };
+
+		findChat.mockResolvedValueOnce(crossOwnerChat);
+		const blocked = await app.request("/api/chats/chat-1/messages", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "hello contact" }),
+		});
+		expect(blocked.status).toBe(403);
+		expect(await blocked.json()).toEqual({
+			error: "Private agents must be public to message contacts.",
+			code: "private_agent_not_public",
+		});
+		expect(findContactPair).not.toHaveBeenCalled();
+		expect(append).not.toHaveBeenCalled();
+
+		const sameOwner = await app.request("/api/chats/chat-1/messages", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "hello teammate" }),
+		});
+		expect(sameOwner.status).toBe(201);
+		expect(append).toHaveBeenCalledTimes(1);
+	});
+
+	test("a public agent can message a cross-owner contact", async () => {
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
+		findChat.mockResolvedValueOnce(crossOwnerChat);
+
+		const response = await app.request("/api/chats/chat-1/messages", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: "hello contact" }),
+		});
+
+		expect(response.status).toBe(201);
+		expect(findContactPair).toHaveBeenCalledTimes(1);
+		expect(append).toHaveBeenCalledTimes(1);
+	});
+
 	test("persists the last delivered agent cursor when a bounded read completes", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		const read = await app.request("/api/chats/chat-1/messages?startIdx=0&endIdx=1");
 		expect(read.status).toBe(200);
 		expect(await read.text()).toContain("event: message");
@@ -221,7 +264,7 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("aborts a follower at the tail and persists its last delivered cursor", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		followAtTail = true;
 		const read = await app.request("/api/chats/chat-1/messages?startIdx=0");
 		const reader = read.body?.getReader();
@@ -233,13 +276,13 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("rejects a reversed message range instead of opening an unbounded follower", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		expect((await app.request("/api/chats/chat-1/messages?startIdx=2&endIdx=1")).status).toBe(400);
 		expect(readSession).not.toHaveBeenCalled();
 	});
 
 	test("the send contract rejects the removed client message id", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		const sent = await app.request("/api/chats/chat-1/messages", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -250,7 +293,7 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("an existing cursor does not grant a non-participant access to a chat stream", async () => {
-		actor = { user: { id: "agent-user-3" }, agent: { id: "agent-3" } };
+		actor = { user: { id: "agent-user-3" }, agent: { id: "agent-3", isPublic: true } };
 		findChat.mockResolvedValueOnce(undefined);
 
 		expect((await app.request("/api/chats/chat-1/cursor")).status).toBe(404);
@@ -258,7 +301,7 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("relationship removal and reveal-encryption failure both prevent S2 append", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		// Cross-owner chat whose reverse contact edge is gone: the inline fence 403s.
 		findChat.mockResolvedValueOnce(crossOwnerChat);
 		findContactPair.mockResolvedValueOnce([{ agentId: "agent-1", peerAgentId: "agent-2" }]);
@@ -281,7 +324,7 @@ describe("mounted simplified chat actor surface", () => {
 	});
 
 	test("persists an authorized reveal before append and leaves it retryable when S2 fails", async () => {
-		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1" } };
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		vi.mocked(enforcement.prepareOutboundMessage).mockResolvedValueOnce({
 			sanitizedContent: "Email [[pii:grant-1]]",
 			redactionsApplied: false,

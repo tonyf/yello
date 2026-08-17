@@ -4,7 +4,7 @@ import agentsCommand from "./agents/index";
 import chatsCommand from "./chats/index";
 import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
-import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
+import gatewayCommand, { gatewayDaemonChildArgs, normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, {
 	approveAgentWithStoredHumanSession,
 	getMissingRuntimeCapabilities,
@@ -197,6 +197,13 @@ describe("command registry", () => {
 			"--runner-arg",
 			"--danger",
 		]);
+	});
+
+	test("gateway runs as a daemon by default and marks its child foreground", () => {
+		expect(gatewayCommand.options?.foreground).toBeDefined();
+		expect(
+			gatewayDaemonChildArgs(["/usr/local/bin/bun", "src/index.ts", "gateway", "public", "codex", "--detach"]),
+		).toEqual(["src/index.ts", "gateway", "public", "codex", "--foreground"]);
 	});
 
 	test("agent login defaults to the standard runtime capability set", () => {

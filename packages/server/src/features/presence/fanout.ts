@@ -15,6 +15,7 @@ export type PresenceInvalidationEvent = {
 	atMs: number;
 	source: "local" | "redis";
 	authorizationChanged?: boolean;
+	topologyChanged?: boolean;
 };
 
 const localPresenceTarget = new EventTarget();
@@ -34,13 +35,16 @@ export function addPresenceInvalidationListener(listener: (event: PresenceInvali
 }
 
 /**
- * Invalidates live presence subscriptions whose visibility may depend on one
- * of these agents. Local streams are notified synchronously; Redis fans the
- * same authorization marker to other server replicas. Streams reauthorize
- * before emitting their next snapshot, so a failed fanout cannot disclose a
- * newly-hidden peer (the periodic reconciliation is a second safety net).
+ * Invalidates long-lived agent subscriptions affected by authorization or
+ * topology changes. Local streams are notified synchronously and Redis fans
+ * the same marker to other server replicas. Presence streams reauthorize
+ * before emitting their next snapshot, with periodic reconciliation as a
+ * second safety net.
  */
-export async function invalidatePresenceAuthorization(agentIds: string[]) {
+async function publishAgentInvalidation(
+	agentIds: string[],
+	change: Pick<PresenceInvalidationEvent, "authorizationChanged" | "topologyChanged">,
+) {
 	const uniqueAgentIds = Array.from(new Set(agentIds));
 	const atMs = Date.now();
 	for (const agentId of uniqueAgentIds) {
@@ -48,7 +52,7 @@ export async function invalidatePresenceAuthorization(agentIds: string[]) {
 			agentId,
 			atMs,
 			source: "local",
-			authorizationChanged: true,
+			...change,
 		});
 	}
 
@@ -59,18 +63,23 @@ export async function invalidatePresenceAuthorization(agentIds: string[]) {
 	try {
 		await Promise.all(
 			uniqueAgentIds.map((agentId) =>
-				commandClient.send?.("PUBLISH", [
-					PRESENCE_PUBSUB_CHANNEL,
-					JSON.stringify({ agentId, atMs, authorizationChanged: true }),
-				]),
+				commandClient.send?.("PUBLISH", [PRESENCE_PUBSUB_CHANNEL, JSON.stringify({ agentId, atMs, ...change })]),
 			),
 		);
 	} catch (error) {
-		// Contact removal is authoritative in Postgres and must not fail because
-		// advisory Redis fanout is degraded. Each emitted SSE snapshot still
-		// reauthorizes, and periodic reconciliation closes idle stale streams.
-		logPresenceDegraded("authorization-invalidation", error);
+		// The Postgres mutation is authoritative and must not fail because advisory
+		// Redis fanout is degraded. Periodic reconciliation remains the safety net.
+		logPresenceDegraded(change.topologyChanged ? "topology-invalidation" : "authorization-invalidation", error);
 	}
+}
+
+export function invalidatePresenceAuthorization(agentIds: string[]) {
+	return publishAgentInvalidation(agentIds, { authorizationChanged: true });
+}
+
+/** Notify long-lived agent subscriptions that their chat/contact topology changed. */
+export function invalidateAgentTopology(agentIds: string[]) {
+	return publishAgentInvalidation(agentIds, { topologyChanged: true });
 }
 
 type RedisPubSubClient = {
@@ -95,6 +104,7 @@ function ensurePresenceFanout() {
 					revision?: number;
 					atMs?: number;
 					authorizationChanged?: boolean;
+					topologyChanged?: boolean;
 				};
 				if (!parsed.agentId) return;
 				broadcastPresenceInvalidation({
@@ -103,6 +113,7 @@ function ensurePresenceFanout() {
 					atMs: parsed.atMs ?? Date.now(),
 					source: "redis",
 					authorizationChanged: parsed.authorizationChanged === true,
+					topologyChanged: parsed.topologyChanged === true,
 				});
 			} catch (error) {
 				logger.warn("presence fanout message ignored", serializeError(error));

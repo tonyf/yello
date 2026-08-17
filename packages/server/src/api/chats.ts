@@ -10,6 +10,7 @@ import {
 	persistGrantReveals,
 	prepareOutboundMessage,
 } from "@server/features/data-sharing/enforcement";
+import { invalidateAgentTopology } from "@server/features/presence/fanout";
 import { appendJsonRecord, type ChatStore, chatStreamName, deleteStream, useChatStore } from "@server/infra/s2";
 import {
 	ChatAppendMessagesRequest,
@@ -167,6 +168,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 				.onConflictDoNothing({ target: [schema.chat.agentAId, schema.chat.agentBId] })
 				.returning();
 			if (createdChat) {
+				await invalidateAgentTopology([createdChat.agentAId, createdChat.agentBId]);
 				return c.json(createdChat, 201);
 			}
 

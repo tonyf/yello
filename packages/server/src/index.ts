@@ -158,6 +158,7 @@ app.onError((error, c) => {
 });
 
 import { dbPool } from "@server/db";
+import { configureStreamingRequestTimeout } from "@server/infra/http-server";
 
 // Leave headroom inside Railway's 10s drain window (railway.toml drainingSeconds).
 const SHUTDOWN_GRACE_MS = 8_000;
@@ -165,7 +166,10 @@ const SHUTDOWN_GRACE_MS = 8_000;
 if (import.meta.main) {
 	const server = Bun.serve({
 		port: Number(process.env.PORT ?? 3000),
-		fetch: app.fetch,
+		fetch(request, server) {
+			configureStreamingRequestTimeout(request, server);
+			return app.fetch(request);
+		},
 	});
 	logger.info(`server listening on :${server.port}`);
 

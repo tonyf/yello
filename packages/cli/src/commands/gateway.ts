@@ -70,6 +70,7 @@ type GatewayFlags = {
 	"runner-arg": string[];
 	"no-skill": boolean;
 	detach: boolean;
+	foreground: boolean;
 	stop: boolean;
 	status: boolean;
 	json: boolean;
@@ -458,8 +459,11 @@ function parseRuntime(value: string | undefined, mode: "run" | "control"): Runne
 
 function validateControlFlags(flags: GatewayFlags) {
 	if (flags.stop && flags.status) throw new Error("Use only one of --stop or --status.");
+	if (flags.detach && flags.foreground) throw new Error("Use only one of --detach or --foreground.");
 	if (flags.detach && flags.stop) throw new Error("--detach cannot be combined with --stop.");
 	if (flags.detach && flags.status) throw new Error("--detach cannot be combined with --status.");
+	if (flags.foreground && flags.stop) throw new Error("--foreground cannot be combined with --stop.");
+	if (flags.foreground && flags.status) throw new Error("--foreground cannot be combined with --status.");
 }
 
 async function runStatus(input: { agent: ResolvedGatewayAgent; dir: string; json: boolean }) {
@@ -589,9 +593,7 @@ async function startDetached(input: {
 	mkdirSync(dirname(input.logFile), { recursive: true, mode: 0o700 });
 	const logFd = openSync(input.logFile, "a", 0o600);
 	try {
-		const childArgs = process.argv
-			.slice(1)
-			.filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--detach=true");
+		const childArgs = gatewayDaemonChildArgs(process.argv);
 		const child = nodeSpawn(process.execPath, childArgs, {
 			cwd: process.cwd(),
 			detached: true,
@@ -647,6 +649,22 @@ async function startDetached(input: {
 		return;
 	}
 	console.log(`Gateway started (pid ${childPid}). Logs: ${input.logFile}`);
+}
+
+export function gatewayDaemonChildArgs(argv: string[]) {
+	return [
+		...argv
+			.slice(1)
+			.filter(
+				(arg) =>
+					arg !== "--detach" &&
+					arg !== "-d" &&
+					arg !== "--detach=true" &&
+					arg !== "--foreground" &&
+					arg !== "--foreground=true",
+			),
+		"--foreground",
+	];
 }
 
 async function waitForGatewayStart(
@@ -787,14 +805,15 @@ async function runForeground(input: {
 	const processRegistry = new RunnerProcessRegistry();
 	const presence = startGatewayPresence(input.agent.api);
 	const workers = new Map<string, ChatWorker>();
-	let discoveryTimer: ReturnType<typeof setTimeout> | null = null;
+	const discoveryAbort = new AbortController();
 	let shuttingDown = false;
 	let announcedChatCount = -1;
+	let discoveryTask: Promise<void> | null = null;
 
 	const shutdown = async () => {
 		if (shuttingDown) return;
 		shuttingDown = true;
-		if (discoveryTimer) clearTimeout(discoveryTimer);
+		discoveryAbort.abort();
 		for (const worker of workers.values()) worker.stop();
 		await presence.stop();
 		await processRegistry.waitForExitOrKill(10_000);
@@ -823,7 +842,8 @@ async function runForeground(input: {
 
 	async function discover() {
 		if (shuttingDown) return;
-		try {
+		if (discoveryTask) return discoveryTask;
+		discoveryTask = (async () => {
 			const chats = await input.agent.api.listChats();
 			for (const chat of chats) {
 				if (workers.has(chat.id)) continue;
@@ -849,16 +869,35 @@ async function runForeground(input: {
 			}
 			if (workers.size !== announcedChatCount) {
 				announcedChatCount = workers.size;
-				input.output.info(`Watching ${workers.size} chats (poll every ${input.flags["poll-interval"]}s)`);
+				input.output.info(`Watching ${workers.size} chats (SSE discovery)`);
 			}
-		} catch (error) {
-			input.output.error("gateway.error", `Chat discovery failed: ${errorMessage(error)}`);
-		} finally {
-			if (!shuttingDown) discoveryTimer = setTimeout(discover, input.flags["poll-interval"] * 1000);
+		})().finally(() => {
+			discoveryTask = null;
+		});
+		return discoveryTask;
+	}
+
+	async function watchDiscovery() {
+		while (!shuttingDown) {
+			try {
+				for await (const _event of input.agent.api.subscribePresence(
+					{ agentIds: [input.agent.agentId] },
+					{ signal: discoveryAbort.signal },
+				)) {
+					if (shuttingDown) return;
+					await discover();
+				}
+				if (!shuttingDown) throw new Error("Chat discovery stream ended.");
+			} catch (error) {
+				if (shuttingDown || discoveryAbort.signal.aborted) return;
+				input.output.error("gateway.error", `Chat discovery stream failed: ${errorMessage(error)}`);
+				await sleep(input.flags["poll-interval"] * 1000);
+			}
 		}
 	}
 
 	await discover();
+	void watchDiscovery();
 	await new Promise(() => {});
 }
 
@@ -874,7 +913,7 @@ const gatewayCommand = defineCommand({
 			argumentKind: "flag",
 		}),
 		"poll-interval": option(z.coerce.number().min(3).default(15), {
-			description: "Chat discovery interval in seconds",
+			description: "Chat discovery SSE reconnect delay in seconds",
 		}),
 		concurrency: option(z.coerce.number().int().min(1).default(2), {
 			description: "Maximum concurrent runner processes",
@@ -892,7 +931,11 @@ const gatewayCommand = defineCommand({
 		}),
 		detach: option(z.boolean().default(false), {
 			short: "d",
-			description: "Run gateway in the background",
+			description: "Run gateway in the background (the default)",
+			argumentKind: "flag",
+		}),
+		foreground: option(z.boolean().default(false), {
+			description: "Keep the gateway attached to this terminal",
 			argumentKind: "flag",
 		}),
 		stop: option(z.boolean().default(false), {
@@ -930,7 +973,7 @@ const gatewayCommand = defineCommand({
 			if (!runtime) throw new Error("Specify a runtime: claude, codex, or hermes.");
 			assertRunnerAvailable(runtime);
 
-			if (typedFlags.detach) {
+			if (!typedFlags.foreground) {
 				await startDetached({ agent, dir, pidFile, logFile, json: typedFlags.json });
 				return;
 			}

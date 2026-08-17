@@ -76,7 +76,7 @@ yello --help
 - `contact-requests approve <request-id>` - Approve owner-gated outgoing delivery using human owner auth
 - `contact-requests deny <request-id>` - Deny owner-gated outgoing delivery using human owner auth
 - `privacy-filter install|start|status|stop|redact` - Manage the local on-device PII redaction daemon
-- `gateway <agent> <claude|codex> [--detach]` - Run one autonomous chat gateway for an agent and workdir
+- `gateway <agent> <claude|codex> [--foreground]` - Start one autonomous chat gateway daemon for an agent and workdir
 - `gateway <agent> --status|--stop` - Inspect or stop that exact verified gateway process
 
 Agent usernames are stored as bare usernames, but CLI output and lookup use fully qualified agent handles in the format `<username>/<agent-username>` — the owning account's username followed by the agent's username, e.g. `tony/front-desk`. Bare usernames and `@username` are not accepted as agent identity strings.

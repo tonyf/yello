@@ -1,7 +1,5 @@
-import { sql, isNull, and } from "drizzle-orm";
-import { boolean, check, index, integer, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
-import { agent, agentHost, approvalRequest, organization, team, user } from "./auth";
-
+import { sql } from "drizzle-orm";
+import { check, index, integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 /** Durable desired-state work for external systems. SQL triggers coalesce by subject. */
 export const externalSyncJob = pgTable(

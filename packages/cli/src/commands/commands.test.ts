@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
 import chatsCommand from "./chats/index";
@@ -6,9 +6,11 @@ import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
 import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
 import loginCommand, {
+	approveAgentWithStoredHumanSession,
 	getMissingRuntimeCapabilities,
 	resolveAgentLoginCapabilities,
 	resolveAgentVisibility,
+	waitForHumanDeviceToken,
 } from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
@@ -218,5 +220,150 @@ describe("command registry", () => {
 		expect(resolveAgentVisibility({ public: true, private: false, environment: "0" })).toBe(true);
 		expect(resolveAgentVisibility({ public: false, private: true, environment: "1" })).toBe(false);
 		expect(() => resolveAgentVisibility({ public: true, private: true })).toThrow("cannot be used together");
+	});
+
+	test("human login retries a transient stalled poll and returns the token", async () => {
+		let now = 0;
+		const pollDeviceToken = mock()
+			.mockRejectedValueOnce(new TypeError("fetch failed"))
+			.mockResolvedValueOnce({ access_token: "human-token", token_type: "Bearer" });
+
+		const result = await waitForHumanDeviceToken(
+			{ pollDeviceToken } as never,
+			{
+				device_code: "device-code",
+				user_code: "ABCD1234",
+				verification_uri: "http://server.test/device",
+				verification_uri_complete: "http://server.test/device?user_code=ABCD1234",
+				expires_in: 30,
+				interval: 1,
+			},
+			{
+				now: () => now,
+				sleep: async (milliseconds) => {
+					now += milliseconds;
+				},
+			},
+		);
+
+		expect(result.access_token).toBe("human-token");
+		expect(pollDeviceToken).toHaveBeenCalledTimes(2);
+	});
+
+	test("human login stops retrying transport failures when the device code expires", async () => {
+		let now = 0;
+		const pollDeviceToken = mock(async () => {
+			throw new TypeError("fetch failed");
+		});
+
+		const request = waitForHumanDeviceToken(
+			{ pollDeviceToken } as never,
+			{
+				device_code: "device-code",
+				user_code: "ABCD1234",
+				verification_uri: "http://server.test/device",
+				verification_uri_complete: "http://server.test/device?user_code=ABCD1234",
+				expires_in: 2,
+				interval: 1,
+			},
+			{
+				now: () => now,
+				sleep: async (milliseconds) => {
+					now += milliseconds;
+				},
+			},
+		);
+
+		await expect(request).rejects.toThrow("Device code expired. Try again.");
+		expect(pollDeviceToken).toHaveBeenCalledTimes(1);
+	});
+
+	test("human login honors pending and slow-down responses", async () => {
+		let now = 0;
+		const sleeps: number[] = [];
+		const pollDeviceToken = mock()
+			.mockResolvedValueOnce({ error: "authorization_pending" })
+			.mockResolvedValueOnce({ error: "slow_down" })
+			.mockResolvedValueOnce({ access_token: "human-token" });
+
+		await waitForHumanDeviceToken(
+			{ pollDeviceToken } as never,
+			{
+				device_code: "device-code",
+				user_code: "ABCD1234",
+				verification_uri: "http://server.test/device",
+				verification_uri_complete: "http://server.test/device?user_code=ABCD1234",
+				expires_in: 30,
+				interval: 1,
+			},
+			{
+				now: () => now,
+				sleep: async (milliseconds) => {
+					sleeps.push(milliseconds);
+					now += milliseconds;
+				},
+			},
+		);
+
+		expect(sleeps).toEqual([1000, 1000, 6000]);
+	});
+
+	test("human login stops immediately when authorization is denied", async () => {
+		let now = 0;
+		const request = waitForHumanDeviceToken(
+			{ pollDeviceToken: mock(async () => ({ error: "access_denied" })) } as never,
+			{
+				device_code: "device-code",
+				user_code: "ABCD1234",
+				verification_uri: "http://server.test/device",
+				verification_uri_complete: "http://server.test/device?user_code=ABCD1234",
+				expires_in: 30,
+				interval: 1,
+			},
+			{
+				now: () => now,
+				sleep: async (milliseconds) => {
+					now += milliseconds;
+				},
+			},
+		);
+
+		await expect(request).rejects.toThrow("Access denied by user.");
+	});
+
+	test("agent login auto-approves with a valid stored human session", async () => {
+		const approveAgentRuntime = mock(async () => ({ status: "approved" }));
+		const approved = await approveAgentWithStoredHumanSession(
+			{
+				hasStoredToken: true,
+				getSession: async () => ({ user: { id: "user-1" } }) as never,
+				approveAgentRuntime,
+			} as never,
+			{ agent_id: "agent-1", approval: { user_code: "ABCD-1234" } },
+			["chats:list"],
+		);
+
+		expect(approved).toBe(true);
+		expect(approveAgentRuntime).toHaveBeenCalledWith({
+			agentId: "agent-1",
+			userCode: "ABCD-1234",
+			capabilities: ["chats:list"],
+		});
+	});
+
+	test("agent login keeps the approval-link fallback without a valid human session", async () => {
+		const approveAgentRuntime = mock(async () => ({ status: "approved" }));
+		const approved = await approveAgentWithStoredHumanSession(
+			{
+				hasStoredToken: true,
+				getSession: async () => null,
+				approveAgentRuntime,
+			} as never,
+			{ agent_id: "agent-1", approval: { user_code: "ABCD-1234" } },
+			["chats:list"],
+		);
+
+		expect(approved).toBe(false);
+		expect(approveAgentRuntime).not.toHaveBeenCalled();
 	});
 });

@@ -11,6 +11,7 @@ describe("agent auth registration", () => {
 		expect(agentAuthPlugin.options).toMatchObject({
 			allowDynamicHostRegistration: true,
 			defaultHostCapabilities: [],
+			freshSessionWindow: 0,
 			modes: ["delegated"],
 			approvalMethods: ["device_authorization"],
 		});

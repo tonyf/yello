@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
@@ -386,6 +386,18 @@ describe("createApiClient auth sources", () => {
 		expect(client.hasStoredToken).toBe(false);
 		expect(existsSync(file)).toBe(false);
 	});
+
+	test("persists a consumed device token even when user details are unavailable", () => {
+		const dir = useTempConfigDir();
+		const client = createApiClient("http://server.test", { auth: "human" });
+
+		client.saveHumanSession({ token: "device-token" });
+
+		expect(client.humanSession?.token).toBe("device-token");
+		expect(JSON.parse(readFileSync(join(dir, "session.json"), "utf-8"))).toMatchObject({
+			token: "device-token",
+		});
+	});
 });
 
 describe("request error propagation", () => {
@@ -429,6 +441,53 @@ describe("request error propagation", () => {
 
 		const client = createApiClient("http://server.test");
 		await expect(client.listOrganizations()).rejects.toThrow("HTTP 502");
+	});
+});
+
+describe("device token polling", () => {
+	test("returns Better Auth pending responses from non-2xx requests", async () => {
+		useTempConfigDir();
+		stubFetch(() =>
+			jsonResponse({ error: "authorization_pending", error_description: "Authorization is still pending" }, 400),
+		);
+
+		const result = await createApiClient("http://server.test", { auth: "human" }).pollDeviceToken(
+			"device-code",
+			"yello-tui",
+		);
+
+		expect(result.error).toBe("authorization_pending");
+	});
+
+	test("aborts a stalled device token request", async () => {
+		useTempConfigDir();
+		stubFetch(
+			(_url, init) =>
+				new Promise<Response>((_resolve, reject) => {
+					init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+				}),
+		);
+
+		const request = createApiClient("http://server.test", { auth: "human" }).pollDeviceToken(
+			"device-code",
+			"yello-tui",
+			{ timeoutMs: 1 },
+		);
+
+		await expect(request).rejects.toThrow();
+	});
+
+	test("rejects empty and malformed device token responses", async () => {
+		useTempConfigDir();
+		let call = 0;
+		stubFetch(() => {
+			call += 1;
+			return call === 1 ? new Response(null, { status: 200 }) : jsonResponse({ status: "approved" });
+		});
+		const client = createApiClient("http://server.test", { auth: "human" });
+
+		await expect(client.pollDeviceToken("device-code", "yello-tui")).rejects.toThrow("Empty device token response");
+		await expect(client.pollDeviceToken("device-code", "yello-tui")).rejects.toThrow("Invalid device token response");
 	});
 });
 
@@ -945,6 +1004,37 @@ describe("paginated collection helpers", () => {
 });
 
 describe("agent runtime auth", () => {
+	test("approves a newly registered runtime with the stored human bearer session", async () => {
+		const dir = useTempConfigDir();
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "human-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ status: "approved", agentId: "runtime-agent" }));
+		const client = createApiClient("http://server.test", { auth: "human" });
+
+		await client.approveAgentRuntime({
+			agentId: "runtime-agent",
+			userCode: "ABCD-1234",
+			capabilities: ["chats:list", "profile:read"],
+		});
+
+		const request = capturedRequest(captured, 0);
+		expect(request.url).toBe("http://server.test/api/auth/agent/approve-capability");
+		expect(authHeader(request)).toBe("Bearer human-token");
+		expect(JSON.parse(String(request.init.body))).toEqual({
+			agent_id: "runtime-agent",
+			user_code: "ABCD-1234",
+			action: "approve",
+			capabilities: ["chats:list", "profile:read"],
+		});
+	});
+
 	test("registers ephemeral agents as private unless explicitly public", async () => {
 		useTempConfigDir();
 		const captured = stubFetch(() =>

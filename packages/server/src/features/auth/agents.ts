@@ -129,6 +129,9 @@ export const agentAuthPlugin = agentAuth({
 	// pending, with no capabilities, until a user completes device authorization.
 	allowDynamicHostRegistration: true,
 	defaultHostCapabilities: [],
+	// A valid Yello human session can already create persistent agents and API
+	// keys, so ephemeral creation does not add a second recent-login ceremony.
+	freshSessionWindow: 0,
 	capabilities: CAPABILITIES,
 });
 

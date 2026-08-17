@@ -377,6 +377,8 @@ export type DeviceTokenResponse = {
 	error_description?: string;
 };
 
+export const DEVICE_TOKEN_POLL_TIMEOUT_MS = 15_000;
+
 export type AgentAuthHost = {
 	version: 1;
 	hostPrivateJwk: CryptoJsonWebKey;
@@ -436,6 +438,12 @@ export type AgentRuntimeRegisterResponse = {
 		expires_in?: number;
 		interval?: number;
 	};
+};
+
+export type AgentRuntimeApprovalResponse = {
+	status: string;
+	agentId?: string;
+	added?: string[];
 };
 
 export type CurrentAgentRuntimeResponse = {
@@ -1082,13 +1090,20 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			});
 		},
 
-		async pollDeviceToken(deviceCode: string, clientId: string): Promise<DeviceTokenResponse> {
+		async pollDeviceToken(
+			deviceCode: string,
+			clientId: string,
+			options: { signal?: AbortSignal; timeoutMs?: number } = {},
+		): Promise<DeviceTokenResponse> {
 			const url = `${baseUrl}/api/auth/device/token`;
+			const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? DEVICE_TOKEN_POLL_TIMEOUT_MS);
+			const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 			const res = await fetch(
 				url,
 				requestInit({
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
+					signal,
 					body: JSON.stringify({
 						grant_type: "urn:ietf:params:oauth:grant-type:device_code",
 						device_code: deviceCode,
@@ -1099,8 +1114,18 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 
 			const text = await res.text();
-			if (!text) return {};
-			return JSON.parse(text) as DeviceTokenResponse;
+			if (!text) throw new ApiError("Empty device token response", res.status || 502);
+
+			let result: DeviceTokenResponse;
+			try {
+				result = JSON.parse(text) as DeviceTokenResponse;
+			} catch {
+				throw new ApiError("Invalid device token response", res.status || 502);
+			}
+			if (typeof result.access_token !== "string" && typeof result.error !== "string") {
+				throw new ApiError("Invalid device token response", res.status || 502, result);
+			}
+			return result;
 		},
 
 		async registerAgentRuntime(input: {
@@ -1153,6 +1178,22 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				updatedAt: now,
 			};
 			return { response, connection };
+		},
+
+		async approveAgentRuntime(input: {
+			agentId: string;
+			userCode: string;
+			capabilities?: string[];
+		}): Promise<AgentRuntimeApprovalResponse> {
+			return request<AgentRuntimeApprovalResponse>("/api/auth/agent/approve-capability", {
+				method: "POST",
+				body: JSON.stringify({
+					agent_id: input.agentId,
+					user_code: input.userCode,
+					action: "approve",
+					...(input.capabilities?.length ? { capabilities: input.capabilities } : {}),
+				}),
+			});
 		},
 
 		async refreshCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {

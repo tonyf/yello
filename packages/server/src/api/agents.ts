@@ -9,40 +9,13 @@ import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import { chatStreamName, deleteStream } from "@server/infra/s2";
+import { AgentApiKeyRow, AgentRow } from "@server/schemas/agents";
 import { ContactPolicySchema } from "@server/schemas/contacts";
 import { PaginationQueryFields, TotalsPageInfo } from "@server/schemas/pagination";
-import { AgentProfileCard } from "@server/schemas/profiles";
 import { and, count, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
-
-const AgentRow = v.object({
-	...AgentProfileCard.entries,
-	kind: v.picklist(["persistent", "ephemeral"]),
-	canManage: v.boolean(),
-	createdAt: v.pipe(v.string(), v.isoTimestamp()),
-	handle: v.string(),
-	ownerHandle: v.string(),
-	owner: v.object({
-		type: v.literal("user"),
-		userId: v.string(),
-		name: v.string(),
-		username: v.nullable(v.string()),
-		image: v.nullable(v.string()),
-		handle: v.nullable(v.string()),
-	}),
-});
-
-const AgentApiKeyRow = v.object({
-	id: v.string(),
-	name: v.nullable(v.string()),
-	start: v.nullable(v.string()),
-	enabled: v.boolean(),
-	expiresAt: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
-	createdAt: v.pipe(v.string(), v.isoTimestamp()),
-	lastRequest: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
-});
 
 function toAgentRow(row: {
 	agentId: string;
@@ -98,6 +71,21 @@ const agentRowColumns = {
 };
 
 const PERSISTENT_HOST_ID = "yello-persistent-agents";
+
+function normalizeDeviceApprovalCode(code: string) {
+	const stripped = code.replaceAll(/[^A-Z0-9]/gi, "").toUpperCase();
+	if (stripped.length !== 8) return code.toUpperCase();
+	return `${stripped.slice(0, 4)}-${stripped.slice(4)}`;
+}
+
+async function hashDeviceApprovalCode(code: string) {
+	const normalized = normalizeDeviceApprovalCode(code);
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+	return btoa(String.fromCharCode(...new Uint8Array(digest)))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace(/=+$/, "");
+}
 
 function metadataAgentId(metadata: string | null): string | null {
 	if (!metadata) return null;
@@ -287,6 +275,62 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.limit(1);
 			if (!row) return c.json({ error: "Agent not found" }, 404);
 			return c.json(toAgentRow(row));
+		},
+	)
+	.get(
+		"/:id/pending-approval",
+		requireHuman,
+		describeRoute({
+			description: "Preview a pending Agent Auth device request after verifying its user code.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(
+								v.object({
+									name: v.string(),
+									status: v.string(),
+									mode: v.string(),
+									agent_capability_grants: v.array(v.object({ capability: v.string(), status: v.string() })),
+								}),
+							),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		validator("query", v.object({ code: v.pipe(v.string(), v.nonEmpty("code is required"), v.maxLength(32)) })),
+		async (c) => {
+			const { id } = c.req.valid("param");
+			const { code } = c.req.valid("query");
+			const approval = await db.query.approvalRequest.findFirst({
+				where: {
+					agentId: { eq: id },
+					method: { eq: "device_authorization" },
+					status: { eq: "pending" },
+					userCodeHash: { eq: await hashDeviceApprovalCode(code) },
+					expiresAt: { gt: new Date() },
+				},
+				columns: { id: true },
+			});
+			if (!approval) return c.json({ error: "Runtime request not found or expired" }, 404);
+
+			const agent = await db.query.agent.findFirst({
+				where: { id: { eq: id }, status: { eq: "pending" } },
+				columns: { name: true, status: true, mode: true },
+				with: { capabilityGrants: { columns: { capability: true, status: true } } },
+			});
+			if (!agent) return c.json({ error: "Runtime request not found or expired" }, 404);
+
+			return c.json({
+				name: agent.name,
+				status: agent.status,
+				mode: agent.mode,
+				agent_capability_grants: agent.capabilityGrants.filter((grant) => grant.status === "pending"),
+			});
 		},
 	)
 	.get(

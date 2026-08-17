@@ -55,6 +55,7 @@ const contactsQuery = vi.fn(
 const chatsQuery = vi.fn(async (): Promise<Array<{ id: string }>> => []);
 const peersQuery = vi.fn(async (): Promise<Array<{ peerAgentId: string }>> => []);
 const findAgent = vi.fn(async (): Promise<Record<string, unknown> | undefined> => undefined);
+const findApproval = vi.fn(async (): Promise<{ id: string } | undefined> => undefined);
 const updateSet = vi.fn();
 const updateQuery = vi.fn(async (): Promise<Array<{ id: string }>> => [{ id: "agent-1" }]);
 const deleteAgentQuery = vi.fn(async () => []);
@@ -107,7 +108,10 @@ vi.mock("@server/db", async () => {
 					return { onConflictDoUpdate: () => Promise.resolve([]) };
 				},
 			}),
-			query: { agent: { findFirst: findAgent } },
+			query: {
+				agent: { findFirst: findAgent },
+				approvalRequest: { findFirst: findApproval },
+			},
 			transaction: async (callback: (tx: { delete: () => { where: () => Promise<unknown[]> } }) => unknown) =>
 				callback({ delete: () => ({ where: () => deleteAgentQuery() }) }),
 		},
@@ -191,6 +195,8 @@ describe("agents surface", () => {
 		peersQuery.mockResolvedValue([]);
 		findAgent.mockClear();
 		findAgent.mockResolvedValue(undefined);
+		findApproval.mockClear();
+		findApproval.mockResolvedValue(undefined);
 		updateSet.mockClear();
 		updateQuery.mockClear();
 		updateQuery.mockResolvedValue([{ id: "agent-1" }]);
@@ -252,6 +258,38 @@ describe("agents surface", () => {
 	test("generate-username returns an available suggestion", async () => {
 		const response = await app.request("/api/agents/generate-username");
 		expect(await response.json()).toEqual({ username: "brisk-42" });
+	});
+
+	test("a human can preview a pending device request only with its valid user code", async () => {
+		findApproval.mockResolvedValue({ id: "approval-1" });
+		findAgent.mockResolvedValue({
+			name: "Local Runtime",
+			status: "pending",
+			mode: "delegated",
+			capabilityGrants: [
+				{ capability: "chats:list", status: "pending" },
+				{ capability: "contacts:list", status: "active" },
+			],
+		});
+
+		const response = await app.request("/api/agents/agent-1/pending-approval?code=abcd1234");
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			name: "Local Runtime",
+			status: "pending",
+			mode: "delegated",
+			agent_capability_grants: [{ capability: "chats:list", status: "pending" }],
+		});
+		expect(findApproval).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					userCodeHash: { eq: "Ac45pI5fXhTvSpB09d_OTuptJ9dmzlVPap-SzweOk2s" },
+				}),
+			}),
+		);
+
+		findApproval.mockResolvedValue(undefined);
+		expect((await app.request("/api/agents/agent-1/pending-approval?code=WRONG-CODE")).status).toBe(404);
 	});
 
 	test("an agent session with profile:update edits its own profile but not a sibling's", async () => {

@@ -1,10 +1,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { DeviceApprovePage } from "@/routes/device/approve";
+import { DeviceApprovePage } from "@/routes/device/-approve-page";
 
 const mocks = vi.hoisted(() => ({
 	resolve: vi.fn(),
+	pendingArgs: vi.fn(),
 	search: { agent_id: "agent-1", code: "ABCD-1234", user_code: undefined as string | undefined },
 	session: {
 		user: { id: "user-1", name: "Alice", email: "alice@example.com", username: "alice" },
@@ -28,12 +29,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (config: Record<string, unknown>) => ({
-		...config,
+	getRouteApi: () => ({
 		useSearch: () => mocks.search,
 		useRouteContext: () => ({ session: mocks.session }),
 	}),
-	redirect: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({ toast: mocks.toast }));
@@ -46,7 +45,10 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@/lib/queries")>();
 	return {
 		...actual,
-		usePendingAgentAuth: () => mocks.pending,
+		usePendingAgentAuth: (agentId: string, userCode: string) => {
+			mocks.pendingArgs(agentId, userCode);
+			return mocks.pending;
+		},
 		useResolveAgentAuthRequest: () => ({ mutateAsync: mocks.resolve, isPending: false }),
 	};
 });
@@ -54,6 +56,7 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 describe("DeviceApprovePage", () => {
 	beforeEach(() => {
 		mocks.resolve.mockReset();
+		mocks.pendingArgs.mockClear();
 		mocks.toast.success.mockReset();
 		mocks.toast.error.mockReset();
 		mocks.toast.info.mockReset();
@@ -67,6 +70,7 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByText("chats:list")).toBeInTheDocument();
 		expect(screen.getByText("contacts:list")).toBeInTheDocument();
 		expect(screen.getByText("Signed in as Alice (alice@example.com)")).toBeInTheDocument();
+		expect(mocks.pendingArgs).toHaveBeenCalledWith("agent-1", "ABCD-1234");
 	});
 
 	test("approves through the agent-auth plugin with the requested capabilities", async () => {
@@ -115,6 +119,7 @@ describe("DeviceApprovePage", () => {
 	test("shows the pending lookup error for a stale approval link", () => {
 		mocks.pending.error = new Error("Runtime request not found or expired");
 		render(<DeviceApprovePage />);
+		expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
 		expect(screen.getByText("Runtime request not found or expired")).toBeInTheDocument();
 	});
 });

@@ -1,5 +1,11 @@
 import { defineCommand, option } from "@bunli/core";
-import { createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
+import {
+	createApiClient,
+	DEFAULT_AGENT_CAPABILITIES,
+	DEVICE_TOKEN_POLL_TIMEOUT_MS,
+	type DeviceCodeResponse,
+	type DeviceTokenResponse,
+} from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
 import { CLIENT_ID, findProjectRoot, getProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
@@ -28,8 +34,76 @@ export function resolveAgentVisibility(input: { public: boolean; private: boolea
 	return input.environment === "1";
 }
 
+type HumanAgentApprover = Pick<
+	ReturnType<typeof createApiClient>,
+	"hasStoredToken" | "getSession" | "approveAgentRuntime"
+>;
+
+export async function approveAgentWithStoredHumanSession(
+	humanApi: HumanAgentApprover,
+	response: { agent_id: string; approval?: { user_code?: string } },
+	capabilities: string[],
+) {
+	const userCode = response.approval?.user_code;
+	if (!userCode || !humanApi.hasStoredToken) return false;
+	if (!(await humanApi.getSession())) return false;
+	await humanApi.approveAgentRuntime({ agentId: response.agent_id, userCode, capabilities });
+	return true;
+}
+
 function formatUserCode(value: string) {
 	return value.length === 8 && !value.includes("-") ? `${value.slice(0, 4)}-${value.slice(4)}` : value;
+}
+
+type HumanDevicePoller = Pick<ReturnType<typeof createApiClient>, "pollDeviceToken">;
+
+type HumanDevicePollingOptions = {
+	now?: () => number;
+	sleep?: (milliseconds: number) => Promise<void>;
+	requestTimeoutMs?: number;
+};
+
+function isTransientDevicePollError(error: unknown) {
+	if (error instanceof TypeError) return true;
+	return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
+export async function waitForHumanDeviceToken(
+	api: HumanDevicePoller,
+	data: DeviceCodeResponse,
+	options: HumanDevicePollingOptions = {},
+): Promise<DeviceTokenResponse & { access_token: string }> {
+	const now = options.now ?? Date.now;
+	const sleep = options.sleep ?? ((milliseconds) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+	const expiresAt = now() + data.expires_in * 1000;
+	let pollIntervalSeconds = data.interval || 5;
+
+	while (now() < expiresAt) {
+		await sleep(Math.min(pollIntervalSeconds * 1000, Math.max(0, expiresAt - now())));
+		if (now() >= expiresAt) break;
+
+		let result: DeviceTokenResponse;
+		try {
+			result = await api.pollDeviceToken(data.device_code, CLIENT_ID, {
+				timeoutMs: Math.min(options.requestTimeoutMs ?? DEVICE_TOKEN_POLL_TIMEOUT_MS, expiresAt - now()),
+			});
+		} catch (error) {
+			if (isTransientDevicePollError(error)) continue;
+			throw error;
+		}
+
+		if (result.access_token) return result as DeviceTokenResponse & { access_token: string };
+		if (result.error === "authorization_pending") continue;
+		if (result.error === "slow_down") {
+			pollIntervalSeconds += 5;
+			continue;
+		}
+		if (result.error === "access_denied") throw new Error("Access denied by user.");
+		if (result.error === "expired_token") throw new Error("Device code expired. Try again.");
+		throw new Error(result.error_description ?? result.error ?? "Invalid device token response");
+	}
+
+	throw new Error("Device code expired. Try again.");
 }
 
 async function runHumanLogin() {
@@ -59,40 +133,23 @@ async function runHumanLogin() {
 	openUrl(verifyUrl);
 	console.log(dim("  Waiting for authorization..."));
 
-	let pollInterval = data.interval || 5;
-	while (true) {
-		await new Promise((resolve) => setTimeout(resolve, pollInterval * 1000));
-		const result = await api.pollDeviceToken(data.device_code, CLIENT_ID);
-
-		if (result.access_token) {
-			api.setToken(result.access_token);
-			const session = await api.getSession();
-			if (session) {
-				api.saveHumanSession({
-					token: result.access_token,
-					user: session.user,
-				});
-				console.log(`\n${green("✓")} Authorized as ${bold(session.user.name)} (${session.user.email})`);
-			} else {
-				console.log(`\n${green("✓")} Authorized.`);
-			}
-			const profilePath = getProfilePath(session?.user.username);
-			if (profilePath) {
-				console.log(`  Profile: ${bold(profilePath)}`);
-			}
-			console.log(`  Saved session to ${dim("~/.config/yello/session.json")}`);
-			return;
-		}
-
-		if (!result.error || result.error === "authorization_pending") continue;
-		if (result.error === "slow_down") {
-			pollInterval += 5;
-			continue;
-		}
-		if (result.error === "access_denied") throw new Error("Access denied by user.");
-		if (result.error === "expired_token") throw new Error("Device code expired. Try again.");
-		throw new Error(result.error_description ?? result.error);
+	const result = await waitForHumanDeviceToken(api, data);
+	api.setToken(result.access_token);
+	const session = await api.getSession();
+	api.saveHumanSession({
+		token: result.access_token,
+		user: session?.user,
+	});
+	if (session) {
+		console.log(`\n${green("✓")} Authorized as ${bold(session.user.name)} (${session.user.email})`);
+	} else {
+		console.log(`\n${green("✓")} Authorized.`);
 	}
+	const profilePath = getProfilePath(session?.user.username);
+	if (profilePath) {
+		console.log(`  Profile: ${bold(profilePath)}`);
+	}
+	console.log(`  Saved session to ${dim("~/.config/yello/session.json")}`);
 }
 
 async function runAgentLogin(flags: {
@@ -138,6 +195,11 @@ async function runAgentLogin(flags: {
 		is_public: isPublic,
 	});
 	api.setAgentConnection(connection);
+	const approvedWithStoredLogin = await approveAgentWithStoredHumanSession(
+		createApiClient(SERVER_URL, { auth: "human" }),
+		response,
+		requestedCapabilities,
+	);
 
 	console.log(`${brand("▸ yello")} ${dim("agent runtime authorization")}\n`);
 	console.log(`  Runtime: ${bold(response.name)}`);
@@ -145,15 +207,20 @@ async function runAgentLogin(flags: {
 
 	const approval = response.approval;
 	const url = approval?.verification_uri_complete ?? approval?.verification_uri;
-	if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
-	if (url) {
+	if (approvedWithStoredLogin) {
+		console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
+		console.log(`  Approved with the saved human login.`);
+	} else {
+		if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
+	}
+	if (!approvedWithStoredLogin && url) {
 		console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
 		console.log("  Ask a user to approve this ephemeral agent:\n");
 		console.log(`    ${cyan(url)}\n`);
 		if (flags.open) openUrl(url);
 	}
 
-	console.log(dim("  Waiting for approval..."));
+	console.log(dim(approvedWithStoredLogin ? "  Finishing authorization..." : "  Waiting for approval..."));
 	const current = await api.waitForAgentRuntimeApproval({
 		timeoutMs: (approval?.expires_in ?? 600) * 1000,
 		intervalMs: (approval?.interval ?? 5) * 1000,

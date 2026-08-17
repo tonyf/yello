@@ -10,6 +10,7 @@ import {
 	useChats,
 	useMeScopes,
 	useOrganizationDetails,
+	usePendingAgentAuth,
 	useRejectContactRequest,
 	useRemoveAgent,
 	useUpdateAgent,
@@ -116,6 +117,29 @@ describe("authenticated list queries", () => {
 			}),
 		);
 		expect(apiMocks.listChats).toHaveBeenCalledTimes(1);
+	});
+
+	test("loads pending device approval details through the human-authenticated API", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				name: "Local Runtime",
+				status: "pending",
+				mode: "delegated",
+				agent_capability_grants: [{ capability: "chats:list", status: "pending" }],
+			}),
+		);
+		const { result } = renderHook(() => usePendingAgentAuth("agent-1", "ABCD-1234"), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.name).toBe("Local Runtime"));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents/agent-1/pending-approval?code=ABCD-1234",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "include",
+				body: undefined,
+				headers: expect.any(Headers),
+			}),
+		);
 	});
 
 	test("uses the shared client's complete chat collection", async () => {

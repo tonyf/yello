@@ -286,28 +286,28 @@ export function useAgentCapabilities(agentId: string | undefined, viewerId: stri
 
 /** Pending device-approval details straight from the agent-auth plugin. */
 type PendingAgentAuthRequest = {
-	agent_id: string;
 	name: string;
-	host_id: string;
 	status: string;
 	mode: string;
 	agent_capability_grants: Array<{ capability?: string; status?: string }>;
 };
 
-export function usePendingAgentAuth(agentId: string | undefined) {
+export function usePendingAgentAuth(agentId: string | undefined, userCode: string | undefined) {
 	return useQuery<PendingAgentAuthRequest>({
-		queryKey: queryKeys.agents.pendingRuntime(agentId ?? ""),
+		queryKey: [...queryKeys.agents.pendingRuntime(agentId ?? ""), userCode ?? ""],
 		queryFn: async () => {
-			if (!agentId) throw new Error("agentId is required");
-			const status = await authClient.$fetch<PendingAgentAuthRequest>("/agent/status", {
-				query: { agent_id: agentId },
+			if (!agentId || !userCode) throw new Error("Agent id and device code are required");
+			const response = await api.agents[":id"]["pending-approval"].$get({
+				param: { id: agentId },
+				query: { code: userCode },
 			});
-			if (status.error) {
-				throw new Error(status.error.message ?? "Runtime request not found or expired");
+			if (!response.ok) {
+				const error = await response.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Runtime request not found or expired");
 			}
-			return status.data as PendingAgentAuthRequest;
+			return (await response.json()) as PendingAgentAuthRequest;
 		},
-		enabled: !!agentId,
+		enabled: !!agentId && !!userCode,
 	});
 }
 

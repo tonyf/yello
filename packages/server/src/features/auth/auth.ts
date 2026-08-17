@@ -12,7 +12,7 @@ import { autumn } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { admin, openAPI, organization, username } from "better-auth/plugins";
+import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { eq } from "drizzle-orm";
 import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
@@ -35,6 +35,7 @@ export const auth = betterAuth({
 	// Plugins
 	plugins: [
 		admin(),
+		bearer(),
 		openAPI(),
 		username(),
 		agentAuthPlugin,

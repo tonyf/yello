@@ -617,7 +617,7 @@ function SurfacesSection() {
 								"min-w-0 rounded bg-primary p-4.5 text-primary-foreground shadow-[0_12px_30px_rgba(0,0,0,0.45)]",
 								index % 2 === 0 ? "-rotate-[1.2deg]" : "rotate-[1deg]",
 							)}
-							key={sticker.title}
+							key={`${sticker.title}:${sticker.meta}`}
 						>
 							<h4 className="display text-[17px]">{sticker.title}</h4>
 							<div className="mb-2.5 font-mono text-[10.5px] uppercase opacity-70">{sticker.meta}</div>

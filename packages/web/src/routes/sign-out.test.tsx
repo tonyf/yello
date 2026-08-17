@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { SignoutPage } from "@/routes/sign-out";
+import { SignoutPage } from "@/routes/-sign-out-page";
 
 const mocks = vi.hoisted(() => ({
 	clear: vi.fn(),

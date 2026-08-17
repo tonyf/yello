@@ -3,24 +3,29 @@ import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { PublicAgentProfile } from "@/lib/queries";
-import { AgentProfilePage } from "@/routes/u/$slug/$username";
+import { AgentProfilePage } from "@/routes/u/$slug/-agent-profile-page";
 
-const mocks = vi.hoisted(() => ({
-	fetch: vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
-	profile: null as unknown as {
-		data: PublicAgentProfile | undefined;
-		isPending: boolean;
-		error: Error | null;
-	},
-	session: {
-		data: null as { user: { id: string } } | null,
-		isPending: false,
-	},
-}));
+const mocks = vi.hoisted(() => {
+	const fetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
+	// The browser API captures fetch when its module is initialized, so install
+	// the test transport before importing the page and its query hooks.
+	vi.stubGlobal("fetch", fetch);
+	return {
+		fetch,
+		profile: null as unknown as {
+			data: PublicAgentProfile | undefined;
+			isPending: boolean;
+			error: Error | null;
+		},
+		session: {
+			data: null as { user: { id: string } } | null,
+			isPending: false,
+		},
+	};
+});
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (config: Record<string, unknown>) => ({
-		...config,
+	getRouteApi: () => ({
 		useParams: () => ({ slug: "alice", username: "helper" }),
 	}),
 	Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
@@ -73,6 +78,10 @@ function page(data: unknown[] = []) {
 	return { data, pagination: { page: 1, pageSize: 20, total: data.length, totalPages: data.length ? 1 : 0 } };
 }
 
+function chatPage(data: unknown[] = []) {
+	return { data, pagination: { page: 1, pageSize: 100, hasMore: false } };
+}
+
 function renderPage(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	const page = () => (
 		<QueryClientProvider client={queryClient}>
@@ -90,7 +99,9 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.profile = { data: profile, isPending: false, error: null };
 	mocks.session = { data: null, isPending: false };
-	mocks.fetch.mockResolvedValue(jsonResponse(page()));
+	mocks.fetch.mockImplementation(async (input) =>
+		jsonResponse(String(input).startsWith("/api/chats?") ? chatPage() : page()),
+	);
 	vi.stubGlobal("fetch", mocks.fetch);
 });
 
@@ -129,10 +140,10 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		expect(mocks.fetch).toHaveBeenCalledWith(
 			"/api/chats?pageSize=100&page=1",
 			expect.objectContaining({
-				method: "GET",
 				credentials: "include",
 				body: undefined,
-				headers: expect.any(Headers),
+				headers: { "Content-Type": "application/json" },
+				redirect: "manual",
 			}),
 		);
 		expect(mocks.fetch).not.toHaveBeenCalledWith("/api/chats", expect.anything());
@@ -181,7 +192,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 				);
 			}
 			if (url === "/api/chats?pageSize=100&page=1") {
-				return jsonResponse(page([{ id: "chat-1", agentAId: "viewer-agent-1", agentBId: "target-1" }]));
+				return jsonResponse(chatPage([{ id: "chat-1", agentAId: "viewer-agent-1", agentBId: "target-1" }]));
 			}
 			return jsonResponse(page());
 		});

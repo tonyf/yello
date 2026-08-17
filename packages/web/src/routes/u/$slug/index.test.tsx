@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { OwnerProfile } from "@/lib/queries";
-import { OwnerProfilePage } from "@/routes/u/$slug";
+import { OwnerProfilePage } from "@/routes/u/$slug/-owner-profile-page";
 
 const mocks = vi.hoisted(() => ({
 	fetch: vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
@@ -14,8 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (config: Record<string, unknown>) => ({
-		...config,
+	getRouteApi: () => ({
 		useParams: () => ({ slug: "alice" }),
 	}),
 	Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,

@@ -45,7 +45,7 @@ function runtime(mode: "human" | "agent", methods: Record<string, unknown> = {})
 	if (mode === "agent") {
 		return {
 			mode,
-			agent: { id: "agent-self", name: "Self", username: "self" },
+			agent: { id: "agent-self", name: "Self", username: "self", kind: "ephemeral", grantedCapabilities: [] },
 			agentOwner: { owner, ownerHandle: "owner" },
 			api: methods as AuthenticatedRuntime["api"],
 		};

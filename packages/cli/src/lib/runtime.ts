@@ -24,7 +24,13 @@ export type ApiClient = ReturnType<typeof createApiClient>;
 export type HumanRuntime = { api: ApiClient; user: Session["user"]; mode: "human" };
 export type AgentRuntime = {
 	api: ApiClient;
-	agent: { id: string; name: string; username: string | null };
+	agent: {
+		id: string;
+		name: string;
+		username: string | null;
+		kind: "persistent" | "ephemeral";
+		grantedCapabilities: string[];
+	};
 	mode: "agent";
 	agentOwner: { owner: AgentOwner; ownerHandle: string };
 };
@@ -141,7 +147,13 @@ async function resolveAgentRuntime(agentId?: string): Promise<(AuthenticatedRunt
 	}
 	return {
 		api: agentApi,
-		agent: { id: current.agentId, name: current.agentName, username: current.agentUsername },
+		agent: {
+			id: current.agentId,
+			name: current.agentName,
+			username: current.agentUsername,
+			kind: current.kind,
+			grantedCapabilities: current.grantedCapabilities,
+		},
 		mode: "agent",
 		agentOwner: { owner: current.owner, ownerHandle: current.ownerHandle },
 	};

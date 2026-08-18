@@ -5,7 +5,7 @@ import { z } from "zod";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAgentRuntime } from "../../lib/runtime.js";
+import { formatAgentHandle, requireAgentRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
 	const trimmed = value.trim().replace(/^@/, "");
@@ -110,8 +110,11 @@ const sendCommand = defineCommand({
 				return;
 			}
 
+			// Lead with the acting identity: multi-agent setups need to see which
+			// agent a message went out as, not just where it went.
+			const sender = formatAgentHandle(runtime.agentOwner.ownerHandle, runtime.agent.username) ?? runtime.agent.name;
 			const target = targetLabel ? ` to ${bold(targetLabel)}` : "";
-			console.log(`${green("✓")} Sent message${target}`);
+			console.log(`${green("✓")} Sent as ${bold(sender)}${target}`);
 			console.log(`  ${dim(`chat: ${chatId} · offset: ${offset}`)}`);
 			if (guarded.redacted) {
 				console.log(`  ${dim("PII was redacted on-device before send.")}`);

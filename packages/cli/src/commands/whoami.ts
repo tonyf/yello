@@ -25,7 +25,9 @@ const whoamiCommand = defineCommand({
 									? { type: "human", user: runtime.user }
 									: { type: "agent", agent: runtime.agent },
 							mode: runtime.mode,
-							scopes: scopes ?? [],
+							// Org scopes are a human concept; agent permissions are the
+							// capability list on the actor, not an empty scopes array.
+							...(runtime.mode === "human" ? { scopes: scopes ?? [] } : {}),
 							agentOwner:
 								runtime.mode === "agent"
 									? (runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null)))
@@ -62,12 +64,19 @@ const whoamiCommand = defineCommand({
 				printTable([
 					["Name", bold(runtime.agent.name)],
 					["Agent ID", runtime.agent.id],
+					["Kind", runtime.agent.kind],
 					["Mode", runtime.mode],
 				]);
 				const owner = runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null));
 				if (owner) {
 					console.log(`\n${bold("Agent")}`);
 					console.log(`  Owner: ${owner.ownerHandle}`);
+				}
+				console.log(`\n${bold("Capabilities")}`);
+				if (runtime.agent.grantedCapabilities.length === 0) {
+					console.log(dim("  none granted"));
+				} else {
+					for (const capability of runtime.agent.grantedCapabilities) console.log(`  ${capability}`);
 				}
 			}
 		}),

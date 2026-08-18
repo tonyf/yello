@@ -111,7 +111,7 @@ describe("resolveManagedActingAgentId", () => {
 	const humanRuntime = { mode: "human", user: { id: "human-1" } } as unknown as AuthenticatedRuntime;
 	const agentRuntime = {
 		mode: "agent",
-		agent: { id: "agent-self", name: "Self", username: "self" },
+		agent: { id: "agent-self", name: "Self", username: "self", kind: "ephemeral", grantedCapabilities: [] },
 	} as unknown as AuthenticatedRuntime;
 
 	test("never serializes the human account as the chat actor", () => {

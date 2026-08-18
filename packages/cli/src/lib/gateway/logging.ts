@@ -1,3 +1,5 @@
+import { RunnerError } from "./runners.js";
+
 export function gatewayMessageReceivedLog(input: {
 	chatId: string;
 	peerName: string;
@@ -15,8 +17,11 @@ export function gatewayMessageReceivedLog(input: {
 }
 
 export function gatewayRunnerFailureLog(input: { chatId: string; attempt: number; error: unknown }) {
+	// Only the static RunnerError summary may reach logs: runner output and error
+	// messages can echo incoming chat content, which must never be logged.
+	const summary = input.error instanceof RunnerError ? input.error.summary : "";
 	return {
-		message: `[chat ${shortId(input.chatId)}] runner failed (attempt ${input.attempt}/2)`,
+		message: `[chat ${shortId(input.chatId)}] runner failed (attempt ${input.attempt}/2)${summary ? `: ${summary}` : ""}`,
 		metadata: {
 			chatId: input.chatId,
 			attempt: input.attempt,

@@ -61,17 +61,22 @@ describe("claude runner helpers", () => {
 
 describe("codex runner helpers", () => {
 	test("builds args for new and resumed sessions with extra args before the prompt", () => {
-		expect(
-			buildCodexArgs({ prompt: "hello", sessionId: null, cwd: "/work", extraArgs: ["--profile", "fast"] }),
-		).toEqual(["exec", "--json", "--skip-git-repo-check", "-C", "/work", "--profile", "fast", "hello"]);
-		expect(buildCodexArgs({ prompt: "hello", sessionId: "thread-1", cwd: "/work", extraArgs: [] })).toEqual([
+		expect(buildCodexArgs({ prompt: "hello", sessionId: null, extraArgs: ["--profile", "fast"] })).toEqual([
+			"exec",
+			"--json",
+			"--skip-git-repo-check",
+			"--profile",
+			"fast",
+			"hello",
+		]);
+		// No -C in either variant: `codex exec resume` rejects it with a usage error
+		// that exits 0; the child's cwd comes from Bun.spawn instead.
+		expect(buildCodexArgs({ prompt: "hello", sessionId: "thread-1", extraArgs: [] })).toEqual([
 			"exec",
 			"resume",
 			"thread-1",
 			"--json",
 			"--skip-git-repo-check",
-			"-C",
-			"/work",
 			"hello",
 		]);
 	});
@@ -81,20 +86,10 @@ describe("codex runner helpers", () => {
 			buildCodexArgs({
 				prompt: "hello",
 				sessionId: null,
-				cwd: "/work",
 				systemPrompt: "gateway rules",
 				extraArgs: [],
 			}),
-		).toEqual([
-			"exec",
-			"--json",
-			"--skip-git-repo-check",
-			"-C",
-			"/work",
-			"-c",
-			"developer_instructions=gateway rules",
-			"hello",
-		]);
+		).toEqual(["exec", "--json", "--skip-git-repo-check", "-c", "developer_instructions=gateway rules", "hello"]);
 	});
 
 	test("parses session id and the last agent message while skipping junk lines", () => {

@@ -19,6 +19,21 @@ export type RunnerInput = {
 };
 export type RunnerResult = { text: string; sessionId: string | null };
 
+/**
+ * Runner failure whose `summary` is a static, content-free sentence safe for
+ * gateway logs. The full `message` may carry runner output that echoes chat
+ * content, so only `summary` may be logged.
+ */
+export class RunnerError extends Error {
+	readonly summary: string;
+
+	constructor(summary: string, detail = "") {
+		super(`${summary}${detail}`);
+		this.name = "RunnerError";
+		this.summary = summary;
+	}
+}
+
 type BunProcess = ReturnType<typeof Bun.spawn>;
 
 export class RunnerProcessRegistry {
@@ -111,11 +126,11 @@ export function parseClaudeOutput(stdout: string, stderr = ""): RunnerResult {
 	try {
 		parsed = JSON.parse(stdout);
 	} catch {
-		throw new Error(`Claude runner returned invalid JSON.${formatRunnerTail(stdout, stderr)}`);
+		throw new RunnerError("Claude runner returned invalid JSON.", formatRunnerTail(stdout, stderr));
 	}
 
 	if (!parsed || typeof parsed !== "object") {
-		throw new Error(`Claude runner returned invalid JSON shape.${formatRunnerTail(stdout, stderr)}`);
+		throw new RunnerError("Claude runner returned invalid JSON shape.", formatRunnerTail(stdout, stderr));
 	}
 
 	const result = parsed as {
@@ -131,10 +146,13 @@ export function parseClaudeOutput(stdout: string, stderr = ""): RunnerResult {
 	if (isError) {
 		const message =
 			typeof result.error === "string" ? result.error : typeof result.message === "string" ? result.message : "";
-		throw new Error(`Claude runner failed${message ? `: ${message}` : ""}.${formatRunnerTail(stdout, stderr)}`);
+		throw new RunnerError(
+			"Claude runner failed.",
+			`${message ? ` ${message}` : ""}${formatRunnerTail(stdout, stderr)}`,
+		);
 	}
 	if (typeof result.result !== "string" || !result.result.trim()) {
-		throw new Error(`Claude runner returned no response text.${formatRunnerTail(stdout, stderr)}`);
+		throw new RunnerError("Claude runner returned no response text.", formatRunnerTail(stdout, stderr));
 	}
 
 	return {
@@ -146,15 +164,14 @@ export function parseClaudeOutput(stdout: string, stderr = ""): RunnerResult {
 export function buildCodexArgs(input: {
 	prompt: string;
 	sessionId: string | null;
-	cwd: string;
 	systemPrompt?: string | null;
 	extraArgs?: string[];
 }) {
+	// No -C flag: the child is spawned with cwd already set, and `codex exec resume`
+	// rejects -C with a usage error that exits 0 (parsed as "no agent message").
 	const commonArgs = [
 		"--json",
 		"--skip-git-repo-check",
-		"-C",
-		input.cwd,
 		// codex has no system-prompt flag; developer_instructions injects a developer
 		// message alongside the default base instructions. The multiline value fails
 		// TOML parsing, so codex takes the raw string as a literal.
@@ -206,7 +223,7 @@ export function parseCodexOutput(stdout: string, stderr = ""): RunnerResult {
 	}
 
 	if (!lastAgentMessage?.trim()) {
-		throw new Error(`Codex runner returned no agent message.${formatRunnerTail(stdout, stderr)}`);
+		throw new RunnerError("Codex runner returned no agent message.", formatRunnerTail(stdout, stderr));
 	}
 
 	return {
@@ -233,7 +250,6 @@ export async function runRunner(
 			: buildCodexArgs({
 					prompt: input.prompt,
 					sessionId: input.sessionId,
-					cwd: input.cwd,
 					systemPrompt: input.systemPrompt,
 					extraArgs: input.extraArgs,
 				});
@@ -269,13 +285,13 @@ export async function runRunner(
 			child.stderr ? new Response(child.stderr).text() : Promise.resolve(""),
 			child.exited,
 		]);
-		if (timedOut) throw new Error(`${command} runner timed out after ${Math.ceil(input.timeoutMs / 1000)}s.`);
+		if (timedOut) throw new RunnerError(`${command} runner timed out after ${Math.ceil(input.timeoutMs / 1000)}s.`);
 		if (exitCode !== 0) {
-			throw new Error(`${command} runner exited with code ${exitCode}.${formatRunnerTail(stdout, stderr)}`);
+			throw new RunnerError(`${command} runner exited with code ${exitCode}.`, formatRunnerTail(stdout, stderr));
 		}
 
 		const result = kind === "claude" ? parseClaudeOutput(stdout, stderr) : parseCodexOutput(stdout, stderr);
-		if (!result.text.trim()) throw new Error(`${command} runner returned no response text.`);
+		if (!result.text.trim()) throw new RunnerError(`${command} runner returned no response text.`);
 		return {
 			text: result.text,
 			sessionId: result.sessionId ?? input.sessionId,

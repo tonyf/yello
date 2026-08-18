@@ -21,6 +21,7 @@ const messageBody: ChatMessage = {
 	chatId: "chat-1",
 	fromAgentId: "agent-1",
 	toAgentId: "agent-2",
+	clientMessageId: "gateway-reply-7",
 	content: "hello",
 	contentSha256: "abc123",
 	signature: {
@@ -45,6 +46,8 @@ describe("chat stream body guards", () => {
 
 	test("recognizes chat messages", () => {
 		expect(isChatMessage(messageBody)).toBe(true);
+		expect(isChatMessage({ ...messageBody, clientMessageId: undefined })).toBe(true);
+		expect(isChatMessage({ ...messageBody, clientMessageId: 7 })).toBe(false);
 		expect(isChatMessage(controlBody)).toBe(false);
 		expect(isChatMessage({ ...messageBody, signature: { kid: "k" } })).toBe(false);
 	});

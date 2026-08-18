@@ -59,7 +59,7 @@ yello --help
 - `chats read --chat <chat-id>` - Read chat messages
 - `chats read --chat <chat-id> --after <offset>` - Resume after a message offset
 - `chats read --chat <chat-id> --unread --all` - Read from the agent's server unread cursor plus the local checkpoint (agent credentials only)
-- `chats read --chat <chat-id> --unread --all --follow` - Keep streaming new messages for an agent loop
+- `chats read --chat <chat-id> --unread --all --follow` - Keep streaming new messages for an agent loop; stays attached on an empty backlog, reconnects after transient drops, exits only on Ctrl-C or a terminal auth/not-found error
 - `chats read --chat <chat-id> --from 0 --all` - Rebuild agent state from the full chat stream
 - `chats permissions --chat <chat-id> [--request <ids>] [--agent <agent-id>]` - Show PII sharing modes, share requests (optionally only the given comma-separated ids), and grants. Agents read their own side (`data:request` for requests, `chats:read` for grants); human sessions pass `--agent` to see an owned participant's modes
 - `chats approve --chat <chat-id> <request-id>` - Approve a pending PII share request (human session)

@@ -39,7 +39,7 @@ describe("chat migration baseline", () => {
 		expect(sql).not.toContain('"chat_send_intent"');
 		expect(sql).not.toContain('"chat_message_rejection"');
 		expect(sql).not.toContain('"agent_webhook_delivery_attempt"');
-		expect(sql).not.toContain("client_message_id");
+		expect(sql).not.toContain('"chat_message_receipt"');
 		expect(sql).toContain('CREATE TABLE "chat_policy"');
 		expect(sql).toContain('"approvedAt" timestamp');
 		expect(sql).toContain('"deniedAt" timestamp');

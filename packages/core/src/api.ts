@@ -34,7 +34,7 @@ import {
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./privacy-filter";
-import { type ChatMessage, type ChatStreamEvent, parseChatStreamBlock } from "./s2-chat";
+import { type ChatMessage, type ChatStreamEvent, parseChatRecord, parseChatStreamBlock } from "./s2-chat";
 
 export { ApiError } from "./client";
 export type {
@@ -332,6 +332,12 @@ export type ChatReadCursor = {
 
 export type ChatCursorResult = {
 	cursor: ChatReadCursor;
+	tail: ChatStreamPosition;
+};
+
+/** One page of existing chat records; the caller has caught up once the last seqNum + 1 reaches tail.seqNum. */
+export type ChatMessagePage = {
+	data: ChatStreamEvent[];
 	tail: ChatStreamPosition;
 };
 
@@ -1650,6 +1656,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			chatId: string,
 			body: {
 				content: string;
+				/** Stable message id retained in S2 for logical deduplication across retries. */
+				clientMessageId?: string;
 			},
 		): Promise<SendChatMessageResult> {
 			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
@@ -1669,18 +1677,39 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 
 		/**
-		 * Human owners and participant agents may stream records from `startIdx`; without `endIdx`
-		 * the stream follows the tail until aborted. The server persists cursor progress only for
-		 * agent callers.
+		 * Human owners and participant agents may read a page of existing records from `startIdx`.
+		 * A `startIdx` at or past the tail returns an empty page. The server persists cursor
+		 * progress only for agent callers.
+		 */
+		async listChatMessages(
+			chatId: string,
+			options: { startIdx?: number; limit?: number; signal?: AbortSignal } = {},
+		): Promise<ChatMessagePage> {
+			const params = new URLSearchParams();
+			if (options.startIdx !== undefined) params.set("startIdx", String(options.startIdx));
+			if (options.limit !== undefined) params.set("limit", String(options.limit));
+			const page = await request<{ data: { seqNum: number; body: string }[]; tail: ChatStreamPosition }>(
+				`/api/chats/${encodeURIComponent(chatId)}/messages?${params.toString()}`,
+				{ signal: options.signal },
+			);
+			return {
+				data: page.data.map((record) => parseChatRecord(record.seqNum, record.body)),
+				tail: page.tail,
+			};
+		},
+
+		/**
+		 * Human owners and participant agents may follow records live from `startIdx` until aborted;
+		 * a `startIdx` beyond the tail attaches at the tail. The server persists cursor progress
+		 * only for agent callers.
 		 */
 		async *readChatMessages(
 			chatId: string,
-			options: { startIdx: number; endIdx?: number; signal?: AbortSignal },
+			options: { startIdx: number; signal?: AbortSignal },
 		): AsyncGenerator<ChatStreamEvent> {
 			const params = new URLSearchParams({ startIdx: String(options.startIdx) });
-			if (options.endIdx !== undefined) params.set("endIdx", String(options.endIdx));
 			const res = await fetch(
-				`${baseUrl}/api/chats/${encodeURIComponent(chatId)}/messages?${params.toString()}`,
+				`${baseUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream?${params.toString()}`,
 				requestInit({
 					headers: await buildHeaders({ headers: { Accept: "text/event-stream" } }),
 					signal: options.signal ?? null,

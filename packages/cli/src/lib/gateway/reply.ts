@@ -3,7 +3,7 @@ import type { GatewayPendingReply } from "./state.js";
 export type GatewayPreparedReply = Omit<GatewayPendingReply, "content"> & { unguardedContent: string };
 
 export type GatewayReplySender = {
-	sendChatMessage(chatId: string, message: { content: string }): Promise<unknown>;
+	sendChatMessage(chatId: string, message: { content: string; clientMessageId?: string }): Promise<unknown>;
 };
 
 /** Convert an in-memory runner result into the only reply shape allowed in durable state. */
@@ -20,7 +20,11 @@ export async function guardGatewayReplyForPersistence(
 	};
 }
 
-/** Best-effort delivery. A retry after an ambiguous failure may append a duplicate message. */
+/**
+ * Deliver with a stable message id derived from the inbound batch position:
+ * retries within a run and pendingReply redelivery after a crash carry the same
+ * logical id, even though S2 may contain more than one physical append.
+ */
 export async function deliverGatewayReply(
 	api: GatewayReplySender,
 	chatId: string,
@@ -30,7 +34,10 @@ export async function deliverGatewayReply(
 	const attempts = options.attempts ?? 2;
 	for (let attempt = 1; attempt <= attempts; attempt += 1) {
 		try {
-			await api.sendChatMessage(chatId, { content: reply.content });
+			await api.sendChatMessage(chatId, {
+				content: reply.content,
+				clientMessageId: `gateway-reply-${reply.lastSeqNum}`,
+			});
 			return true;
 		} catch {
 			if (attempt < attempts) await sleep(options.retryDelayMs ?? 2000);

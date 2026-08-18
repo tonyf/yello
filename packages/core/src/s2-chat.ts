@@ -16,6 +16,8 @@ export type ChatMessage = {
 	chatId: string;
 	fromAgentId: string;
 	toAgentId: string;
+	/** Stable caller metadata for logical deduplication; physical delivery may be repeated. */
+	clientMessageId?: string;
 	content: string;
 	contentSha256: string;
 	signature: ChatMessageSignature;
@@ -71,6 +73,7 @@ export function isChatMessage(value: unknown): value is ChatMessage {
 		typeof message.chatId === "string" &&
 		typeof message.fromAgentId === "string" &&
 		typeof message.toAgentId === "string" &&
+		(message.clientMessageId === undefined || typeof message.clientMessageId === "string") &&
 		typeof message.content === "string" &&
 		typeof message.contentSha256 === "string" &&
 		!!message.signature &&
@@ -104,7 +107,14 @@ export function parseChatStreamBlock(block: string): ChatStreamEvent | null {
 	if (eventName !== "message" || dataLines.length === 0) return null;
 	const seqNum = Number.parseInt(id, 10);
 	if (!Number.isSafeInteger(seqNum) || seqNum < 0) return null;
-	const raw = dataLines.join("\n");
+	return parseChatRecord(seqNum, dataLines.join("\n"));
+}
+
+/**
+ * Classifies one raw chat stream record body. Malformed bodies surface as "invalid" so readers
+ * can report a skipped sequence number instead of silently dropping it.
+ */
+export function parseChatRecord(seqNum: number, raw: string): ChatStreamEvent {
 	let body: unknown;
 	try {
 		body = JSON.parse(raw);

@@ -246,8 +246,9 @@ export class GatewayStateStore {
 			runtime: this.runtime,
 			sessionId: null,
 			lastSeqNum: entry.lastSeqNum,
-			// The prepared reply is runtime-independent and must be delivered with
-			// its original idempotency key. Only the old runner session is discarded.
+			// The prepared reply is runtime-independent; its lastSeqNum becomes the
+			// stable message id on every delivery attempt. Only the old runner session
+			// is discarded.
 			pendingReply: entry.pendingReply ? { ...entry.pendingReply, sessionId: null } : null,
 			updatedAt: new Date().toISOString(),
 		};

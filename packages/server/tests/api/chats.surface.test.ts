@@ -61,11 +61,15 @@ const readSession = vi.fn(async (_input: unknown, options?: { signal?: AbortSign
 		}
 	},
 }));
+const streamRead = vi.fn(async () => ({
+	records: [{ seqNum: 0, timestamp: "now", body: JSON.stringify({ content: "hello" }) }],
+}));
 
 const basin = {
 	stream: vi.fn(() => ({
 		append,
 		checkTail: vi.fn(async () => ({ tail: { seqNum: 1, timestamp: "now" } })),
+		read: streamRead,
 		readSession,
 	})),
 };
@@ -111,6 +115,7 @@ vi.mock("@server/features/auth", async () => {
 });
 
 vi.mock("@server/features/chat/chat-message", () => ({
+	deriveClientMessageId: vi.fn(async (input: { clientMessageId: string }) => `derived:${input.clientMessageId}`),
 	hashChatMessage: vi.fn(async () => "content-hash"),
 	signChatMessage: vi.fn(async () => ({
 		kid: "kid-1",
@@ -166,6 +171,7 @@ describe("mounted simplified chat actor surface", () => {
 		append.mockClear();
 		cursorValues.mockClear();
 		readSession.mockClear();
+		streamRead.mockClear();
 		followAtTail = false;
 		basin.stream.mockClear();
 		findContactPair.mockResolvedValue([
@@ -183,7 +189,7 @@ describe("mounted simplified chat actor surface", () => {
 
 	test("a human owner can inspect and read, but cannot send or use the agent cursor", async () => {
 		expect((await app.request("/api/chats/chat-1")).status).toBe(200);
-		const read = await app.request("/api/chats/chat-1/messages?startIdx=0");
+		const read = await app.request("/api/chats/chat-1/messages/stream?startIdx=0");
 		expect(read.status).toBe(200);
 		expect(await read.text()).toContain("event: message");
 		expect(
@@ -202,7 +208,7 @@ describe("mounted simplified chat actor surface", () => {
 	test("a delegated participant agent can read, send, and fetch its cursor, but not use human detail", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		expect((await app.request("/api/chats/chat-1")).status).toBe(401);
-		expect((await app.request("/api/chats/chat-1/messages?startIdx=0")).status).toBe(200);
+		expect((await app.request("/api/chats/chat-1/messages/stream?startIdx=0")).status).toBe(200);
 		expect((await app.request("/api/chats/chat-1/cursor")).status).toBe(200);
 		const sent = await app.request("/api/chats/chat-1/messages", {
 			method: "POST",
@@ -302,11 +308,18 @@ describe("mounted simplified chat actor surface", () => {
 		expect(append).toHaveBeenCalledTimes(1);
 	});
 
-	test("persists the last delivered agent cursor when a bounded read completes", async () => {
+	test("returns a message page and persists the agent cursor at the last record", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
-		const read = await app.request("/api/chats/chat-1/messages?startIdx=0&endIdx=1");
+		const read = await app.request("/api/chats/chat-1/messages?startIdx=0&limit=1");
 		expect(read.status).toBe(200);
-		expect(await read.text()).toContain("event: message");
+		expect(await read.json()).toEqual({
+			data: [{ seqNum: 0, body: JSON.stringify({ content: "hello" }) }],
+			tail: { seqNum: 1, timestamp: "now" },
+		});
+		expect(streamRead).toHaveBeenCalledWith({
+			start: { from: { seqNum: 0 } },
+			stop: { limits: { count: 1 } },
+		});
 		expect(cursorValues).toHaveBeenCalledWith({
 			chatId: "chat-1",
 			agentId: "agent-1",
@@ -314,10 +327,25 @@ describe("mounted simplified chat actor surface", () => {
 		});
 	});
 
+	test("returns an empty page without reading when startIdx is at or past the tail", async () => {
+		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
+		const read = await app.request("/api/chats/chat-1/messages?startIdx=1");
+		expect(read.status).toBe(200);
+		expect(await read.json()).toEqual({ data: [], tail: { seqNum: 1, timestamp: "now" } });
+		expect(streamRead).not.toHaveBeenCalled();
+		expect(cursorValues).not.toHaveBeenCalled();
+	});
+
+	test("a human page read does not persist an agent cursor", async () => {
+		const read = await app.request("/api/chats/chat-1/messages?startIdx=0");
+		expect(read.status).toBe(200);
+		expect(cursorValues).not.toHaveBeenCalled();
+	});
+
 	test("aborts a follower at the tail and persists its last delivered cursor", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
 		followAtTail = true;
-		const read = await app.request("/api/chats/chat-1/messages?startIdx=0");
+		const read = await app.request("/api/chats/chat-1/messages/stream?startIdx=0");
 		const reader = read.body?.getReader();
 		if (!reader) throw new Error("Expected an SSE response body");
 		expect((await reader.read()).done).toBe(false);
@@ -326,19 +354,40 @@ describe("mounted simplified chat actor surface", () => {
 		expect(readSession.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 	});
 
-	test("rejects a reversed message range instead of opening an unbounded follower", async () => {
+	test("retains a stable clientMessageId on each at-least-once S2 append", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
-		expect((await app.request("/api/chats/chat-1/messages?startIdx=2&endIdx=1")).status).toBe(400);
-		expect(readSession).not.toHaveBeenCalled();
+
+		const request = () =>
+			app.request("/api/chats/chat-1/messages", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ content: "hello", clientMessageId: "gateway-reply-7" }),
+			});
+
+		const first = await request();
+		const retry = await request();
+
+		expect(first.status).toBe(201);
+		expect(retry.status).toBe(201);
+		expect(append).toHaveBeenCalledTimes(2);
+		// Both appends carry the same derived id (dedup holds), and the raw caller
+		// value never lands in the peer-visible record.
+		expect(append.mock.calls.map(([message]) => message)).toEqual([
+			expect.objectContaining({ content: "hello", clientMessageId: "derived:gateway-reply-7" }),
+			expect.objectContaining({ content: "hello", clientMessageId: "derived:gateway-reply-7" }),
+		]);
+		expect((await first.json()).message.clientMessageId).toBe("derived:gateway-reply-7");
 	});
 
-	test("the send contract rejects the removed client message id", async () => {
+	test("rejects malformed clientMessageId metadata before append", async () => {
 		actor = { user: { id: "agent-user-1" }, agent: { id: "agent-1", isPublic: true } };
+
 		const sent = await app.request("/api/chats/chat-1/messages", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ content: "hello", clientMessageId: "obsolete" }),
+			body: JSON.stringify({ content: "hello", clientMessageId: "" }),
 		});
+
 		expect(sent.status).toBe(400);
 		expect(append).not.toHaveBeenCalled();
 	});

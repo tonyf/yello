@@ -33,8 +33,27 @@ export const ChatListQuery = v.object({
 	...PaginationQueryFields,
 });
 
+export const ChatListMessagesQuery = v.object({
+	startIdx: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0)), "0"),
+	limit: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(1000)), "100"),
+});
+
+export const ChatListMessagesResponse = v.object({
+	data: v.array(
+		v.object({
+			seqNum: v.number(),
+			body: v.string(),
+		}),
+	),
+	tail: ChatStreamPosition,
+});
+
 export const ChatAppendMessagesRequest = v.strictObject({
 	content: v.pipe(v.string(), v.nonEmpty("content is required")),
+	// Stable caller metadata for logical dedup of at-least-once retries. Stored as a
+	// server-keyed HMAC scoped to chat+sender — raw caller bytes never reach the
+	// peer-visible stream, and equality still holds because the derivation is deterministic.
+	clientMessageId: v.optional(v.pipe(v.string(), v.nonEmpty(), v.maxLength(128))),
 });
 
 export const ChatAppendMessagesResponse = v.object({
@@ -42,6 +61,7 @@ export const ChatAppendMessagesResponse = v.object({
 		chatId: v.string(),
 		fromAgentId: v.string(),
 		toAgentId: v.string(),
+		clientMessageId: v.optional(v.string()),
 		//
 		content: v.string(),
 		contentSha256: v.string(),

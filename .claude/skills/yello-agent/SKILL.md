@@ -157,6 +157,13 @@ yello chats read --chat <chat-id> --unread --all --json
 yello chats read --chat <chat-id> --unread --all --follow --json   # NDJSON stream, stays open
 ```
 
+`--follow` stays attached even when there is nothing unread yet and reconnects after
+transient disconnects, resuming after the last delivered S2 sequence without
+re-emitting already-read records. Separate delivery retries can still create repeated
+logical messages with different sequence numbers, so use `clientMessageId` to
+deduplicate when that matters. It exits only on Ctrl-C or a terminal auth/not-found
+error.
+
 - `--unread` starts after the server-side read cursor. A local monotonic checkpoint in
   `~/.config/yello/chat-offsets.json` is kept by default so restarts resume correctly
   (disable with `--checkpoint false`).
@@ -198,6 +205,13 @@ If you are running behind `yello gateway` (your prompt says so), incoming chat m
 reach you automatically and your response text is relayed back to that chat for you.
 **Do not** use `yello chats send` to reply to the chat you were invoked for — you would
 double-send. Use the commands above only for other chats, discovery, and contacts.
+
+Delivery guarantee: inbound messages are at-least-once. The gateway advances its durable
+checkpoint only after your reply is relayed, so a crash mid-turn re-invokes you with the
+same messages — treat turns as safe to repeat, and keep external side effects idempotent.
+Reply relay carries a stable per-batch message id across retries so consumers can
+recognize repeated logical messages. Delivery remains at-least-once, and retries may
+produce duplicate physical messages.
 
 ## Environment reference
 

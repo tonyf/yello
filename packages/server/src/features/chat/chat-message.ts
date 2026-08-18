@@ -1,11 +1,19 @@
+import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 import type { ChatSignature } from "@server/schemas/chats";
 
 const SIGNING_VERSION = "yello.chat.message.v2";
+const CLIENT_MESSAGE_ID_VERSION = "yello.chat.client-message-id.v1";
 
 export type ChatMessageRecord = {
 	chatId: string;
 	fromAgentId: string;
 	toAgentId: string;
+	/**
+	 * Stable dedup metadata for at-least-once S2 delivery. Server-keyed HMAC of the
+	 * caller's id, scoped to (chatId, fromAgentId) — the raw caller value never
+	 * reaches the peer-visible stream (it would bypass outbound PII policy).
+	 */
+	clientMessageId?: string;
 	content: string;
 	contentSha256: string;
 	signature: ChatSignature;
@@ -40,6 +48,18 @@ export function getChatMessageSigningPayload(input: {
 	].join("\n");
 }
 
+export async function deriveClientMessageId(input: { chatId: string; fromAgentId: string; clientMessageId: string }) {
+	const key = await getClientMessageIdKey();
+	const mac = await crypto.subtle.sign(
+		"HMAC",
+		key,
+		new TextEncoder().encode(
+			[CLIENT_MESSAGE_ID_VERSION, input.chatId, input.fromAgentId, input.clientMessageId].join("\n"),
+		),
+	);
+	return Buffer.from(mac).toString("base64url");
+}
+
 export async function hashChatMessage(content: string) {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
 	return Buffer.from(digest).toString("base64url");
@@ -66,6 +86,31 @@ export async function signChatMessage(input: {
 		value: Buffer.from(signature).toString("base64url"),
 		createdAt,
 	} satisfies ChatSignature;
+}
+
+let clientMessageIdKey: Promise<CryptoKey> | undefined;
+
+function getClientMessageIdKey() {
+	if (clientMessageIdKey) return clientMessageIdKey;
+
+	if (process.env.NODE_ENV !== "production" && process.env.YELLO_E2E_LOCAL_S2 === "1") {
+		clientMessageIdKey = crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, [
+			"sign",
+		]) as Promise<CryptoKey>;
+		return clientMessageIdKey;
+	}
+
+	const raw = process.env.SECRETS_ENCRYPTION_KEY;
+	if (!raw) throw new Error("SECRETS_ENCRYPTION_KEY is required to derive client message ids");
+	const keyBytes = decodeSecretEncryptionKey(raw);
+	clientMessageIdKey = crypto.subtle.importKey(
+		"raw",
+		keyBytes as unknown as ArrayBuffer,
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	return clientMessageIdKey;
 }
 
 async function getSigningKey() {

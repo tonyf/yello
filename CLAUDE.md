@@ -114,8 +114,6 @@ The `chats.ts` rewrite is the reference for what route handlers should look like
 
 **Semantics that are never "slop" — removing any of these is a product decision, not a cleanup, so flag it explicitly:**
 
-- Rate limits on write endpoints.
-- Idempotency: client-supplied ids (`clientMessageId`) deduplicate retries; unique pairs are canonicalized (sorted) and inserted with `onConflict`, never find-then-insert (that's a race).
 - Ordering against external stores: on delete, tear down the external resource (e.g. the S2 stream) before the DB row, so a failed cleanup doesn't orphan the resource.
 - PII/policy enforcement hook points on outbound content.
 

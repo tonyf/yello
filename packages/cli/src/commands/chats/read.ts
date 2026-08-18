@@ -1,5 +1,5 @@
 import { defineCommand, option } from "@bunli/core";
-import type { Chat, ChatMessage, ChatStreamEvent, OwnerScopeAgent } from "@yellobook/core";
+import { ApiError, type Chat, type ChatMessage, type ChatStreamEvent, type OwnerScopeAgent } from "@yellobook/core";
 import { getChatOffset, updateChatOffset } from "@yellobook/core/chat-offsets";
 import { z } from "zod";
 import { bold, dim, red } from "../../lib/format.js";
@@ -14,11 +14,17 @@ const readCommand = defineCommand({
 		chat: option(z.string(), { description: "Chat ID" }),
 		from: option(z.coerce.number().int().min(0).optional(), { description: "First sequence number" }),
 		after: option(z.coerce.number().int().min(0).optional(), { description: "Resume after a sequence number" }),
-		unread: option(z.boolean().default(false), { description: "Start after the delegated agent cursor" }),
+		unread: option(z.boolean().default(false), {
+			description: "Start after the delegated agent cursor",
+			argumentKind: "flag",
+		}),
 		limit: option(z.coerce.number().int().min(1).max(500).default(40), { description: "Messages to print" }),
-		all: option(z.boolean().default(false), { description: "Print all available messages" }),
-		follow: option(z.boolean().default(false), { description: "Continue streaming" }),
-		checkpoint: option(z.boolean().default(true), { description: "Use the local delegated-agent checkpoint" }),
+		all: option(z.boolean().default(false), { description: "Print all available messages", argumentKind: "flag" }),
+		follow: option(z.boolean().default(false), { description: "Continue streaming", argumentKind: "flag" }),
+		checkpoint: option(z.boolean().default(true), {
+			description: "Use the local delegated-agent checkpoint (disable with `--checkpoint false`)",
+			argumentKind: "flag",
+		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags }) =>
@@ -44,31 +50,48 @@ const readCommand = defineCommand({
 					? flags.after + 1
 					: Math.max(checkpoint ?? -1, cursor?.cursor.lastReadSeqNum ?? -1) + 1);
 			const labels = await participantLabels(runtime, chat);
-			const abortController = new AbortController();
-			let idleTimer: ReturnType<typeof setTimeout> | null = null;
-			const events: ChatStreamEvent[] = [];
-			const resetIdle = () => {
-				if (flags.follow) return;
-				if (idleTimer) clearTimeout(idleTimer);
-				idleTimer = setTimeout(() => abortController.abort(), 750);
-			};
-			resetIdle();
 
-			try {
-				for await (const event of runtime.api.readChatMessages(chat.id, {
-					startIdx,
-					signal: abortController.signal,
-				})) {
-					resetIdle();
-					if (viewerAgentId && flags.checkpoint) updateChatOffset(chat.id, viewerAgentId, event.seqNum);
-					if (flags.follow) printEvent(event, labels, flags.json, runtimeMeta(runtime, { chatId: chat.id }));
-					else events.push(event);
+			// Follow mode is a long-lived attachment: reattach after every stream end
+			// and exit only on Ctrl-C or a terminal auth/not-found error. Transient
+			// failures back off exponentially; a close that delivered nothing gets a
+			// short pause so a misbehaving server cannot hot-loop the client.
+			if (flags.follow) {
+				let nextStartIdx = startIdx;
+				let failures = 0;
+				for (;;) {
+					let delivered = false;
+					try {
+						for await (const event of runtime.api.readChatMessages(chat.id, { startIdx: nextStartIdx })) {
+							delivered = true;
+							failures = 0;
+							// Emit before advancing: a failed print must re-deliver the event on
+							// reattach, never record it as consumed.
+							printEvent(event, labels, flags.json, runtimeMeta(runtime, { chatId: chat.id }));
+							nextStartIdx = event.seqNum + 1;
+							if (viewerAgentId && flags.checkpoint) updateChatOffset(chat.id, viewerAgentId, event.seqNum);
+						}
+					} catch (error) {
+						if (error instanceof ApiError && [401, 403, 404].includes(error.status)) throw error;
+						failures += 1;
+						await new Promise((resolve) => setTimeout(resolve, Math.min(30_000, 2 ** (failures - 1) * 1000)));
+						continue;
+					}
+					if (!delivered) await new Promise((resolve) => setTimeout(resolve, 1000));
 				}
-			} catch (error) {
-				if (!abortController.signal.aborted) throw error;
 			}
-			if (idleTimer) clearTimeout(idleTimer);
-			if (flags.follow) return;
+
+			const events: ChatStreamEvent[] = [];
+			let nextStartIdx = startIdx;
+			for (;;) {
+				const page = await runtime.api.listChatMessages(chat.id, { startIdx: nextStartIdx });
+				for (const event of page.data) {
+					if (viewerAgentId && flags.checkpoint) updateChatOffset(chat.id, viewerAgentId, event.seqNum);
+					events.push(event);
+				}
+				const last = page.data.at(-1);
+				if (!last || last.seqNum + 1 >= page.tail.seqNum) break;
+				nextStartIdx = last.seqNum + 1;
+			}
 
 			const selected = flags.all ? events : events.slice(-flags.limit);
 			if (flags.json) {

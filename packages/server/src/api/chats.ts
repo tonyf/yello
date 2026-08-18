@@ -2,7 +2,12 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AgentAuthType, AuthenticatedAuthType } from "@server/features/auth";
 import { agentIsPublic, requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { type ChatMessageRecord, hashChatMessage, signChatMessage } from "@server/features/chat/chat-message";
+import {
+	type ChatMessageRecord,
+	deriveClientMessageId,
+	hashChatMessage,
+	signChatMessage,
+} from "@server/features/chat/chat-message";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -18,6 +23,8 @@ import {
 	ChatGetCursorResponse,
 	ChatIdParam,
 	ChatInsertSchema,
+	ChatListMessagesQuery,
+	ChatListMessagesResponse,
 	ChatListQuery,
 	type ChatReadCursorInsertSchema,
 	ChatSelectSchema,
@@ -263,7 +270,88 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 	.get(
 		"/:chatId/messages",
 		describeRoute({
-			description: "Stream messages as a participant agent or the human owner of either participant.",
+			description:
+				"Read a page of existing messages as a participant agent or the human owner of either participant. " +
+				"A startIdx at or past the tail returns an empty page; the caller has caught up once the last " +
+				"seqNum + 1 reaches tail.seqNum.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: {
+					description: "Message page",
+					content: { "application/json": { schema: resolver(ChatListMessagesResponse) } },
+				},
+			},
+		}),
+		validator("param", ChatIdParam),
+		validator("query", ChatListMessagesQuery),
+		async (c) => {
+			const { chatId } = c.req.valid("param");
+			const { startIdx, limit } = c.req.valid("query");
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const basin = c.get("basin");
+			const participantFilters = agent
+				? [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }]
+				: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }];
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					AND: [
+						// Exists
+						{
+							id: {
+								eq: chatId,
+							},
+						},
+						// Is participant
+						{ OR: participantFilters },
+					],
+				},
+			});
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const chatStream = basin.stream(chatStreamName(chat.id));
+			const { tail } = await chatStream.checkTail();
+			if (startIdx >= tail.seqNum) {
+				return c.json({ data: [], tail });
+			}
+
+			// TODO: tail-relative reads ("last N" via S2 tail_offset) once a client needs them.
+			const batch = await chatStream.read({
+				start: { from: { seqNum: startIdx } },
+				stop: { limits: { count: limit } },
+			});
+			const data = batch.records.map((record) => ({ seqNum: record.seqNum, body: record.body }));
+
+			const last = data.at(-1);
+			if (agent && last) {
+				await db
+					.insert(schema.chatReadCursor)
+					.values({
+						chatId: chat.id,
+						agentId: agent.id,
+						lastReadSeqNum: last.seqNum,
+					} satisfies v.InferInput<typeof ChatReadCursorInsertSchema>)
+					.onConflictDoUpdate({
+						target: [schema.chatReadCursor.chatId, schema.chatReadCursor.agentId],
+						set: {
+							lastReadSeqNum: sql`GREATEST(${schema.chatReadCursor.lastReadSeqNum}, ${last.seqNum})`,
+							updatedAt: new Date(),
+						},
+					});
+			}
+
+			return c.json({ data, tail });
+		},
+	)
+	.get(
+		"/:chatId/messages/stream",
+		describeRoute({
+			description:
+				"Follow messages live as a participant agent or the human owner of either participant. " +
+				"A startIdx beyond the tail attaches at the tail.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
@@ -278,16 +366,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 			"query",
 			v.object({
 				startIdx: v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0)),
-				endIdx: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0))),
 			}),
 		),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { startIdx, endIdx } = c.req.valid("query");
-			if (endIdx !== undefined && endIdx < startIdx) {
-				return c.json({ error: "endIdx must be greater than or equal to startIdx" }, 400);
-			}
-
+			const { startIdx } = c.req.valid("query");
 			const user = c.get("user");
 			const agent = c.get("agent");
 			const basin = c.get("basin");
@@ -320,8 +403,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 
 				const session = await chatStream.readSession(
 					{
-						start: { from: { seqNum: startIdx } },
-						stop: endIdx !== undefined ? { limits: { count: endIdx - startIdx } } : undefined,
+						// Tail attachment: a follower whose startIdx is beyond the tail (e.g. after
+						// a stream reset) attaches at the tail instead of erroring — the SDK calls
+						// this `clamp`. Without it S2 416s after headers flush, closing the stream
+						// as a clean empty success indistinguishable from "no messages".
+						start: { from: { seqNum: startIdx }, clamp: true },
 					},
 					{ signal: readAbort.signal },
 				);
@@ -387,7 +473,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 		validator("json", ChatAppendMessagesRequest),
 		async (c) => {
 			const { chatId } = c.req.valid("param");
-			const { content } = c.req.valid("json");
+			const { content, clientMessageId } = c.req.valid("json");
 
 			const agent = c.get("agent") as AgentAuthType["agent"];
 			const basin = c.get("basin");
@@ -463,6 +549,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 					chatId: chat.id,
 					fromAgentId: agent.id,
 					toAgentId,
+					// Keyed HMAC, never the raw caller id: the record is peer-visible and the
+					// raw value would bypass the outbound PII policy applied to content.
+					...(clientMessageId
+						? {
+								clientMessageId: await deriveClientMessageId({
+									chatId: chat.id,
+									fromAgentId: agent.id,
+									clientMessageId,
+								}),
+							}
+						: {}),
 					content: prepared.storedContent,
 					contentSha256,
 					signature,

@@ -887,12 +887,53 @@ describe("browser API entrypoint", () => {
 		});
 
 		const events = [];
-		for await (const event of client.readChatMessages("chat/1", { startIdx: 7, endIdx: 8 })) events.push(event);
+		for await (const event of client.readChatMessages("chat/1", { startIdx: 7 })) events.push(event);
+
+		expect(capturedRequest(captured, 0).url).toBe("https://yello.test/api/chats/chat%2F1/messages/stream?startIdx=7");
+		expect(events).toEqual([{ type: "message", seqNum: 7, message }]);
+	});
+
+	test("reads a chat message page and parses records", async () => {
+		const message = {
+			chatId: "chat-1",
+			fromAgentId: "agent-1",
+			toAgentId: "agent-2",
+			content: "hello",
+			contentSha256: "hash",
+			signature: {
+				kid: "kid-1",
+				alg: "ES256",
+				value: "signature",
+				createdAt: "2026-08-03T00:00:00.000Z",
+			},
+		};
+		const captured: CapturedRequest[] = [];
+		const client = createBrowserApiClient({
+			baseUrl: "https://yello.test",
+			fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+				captured.push({ url: String(input), init: init ?? {} });
+				return jsonResponse({
+					data: [
+						{ seqNum: 7, body: JSON.stringify(message) },
+						{ seqNum: 8, body: "not json" },
+					],
+					tail: { seqNum: 9, timestamp: "2026-08-03T00:00:00.000Z" },
+				});
+			}) as typeof fetch,
+		});
+
+		const page = await client.listChatMessages("chat/1", { startIdx: 7, limit: 50 });
 
 		expect(capturedRequest(captured, 0).url).toBe(
-			"https://yello.test/api/chats/chat%2F1/messages?startIdx=7&endIdx=8",
+			"https://yello.test/api/chats/chat%2F1/messages?startIdx=7&limit=50",
 		);
-		expect(events).toEqual([{ type: "message", seqNum: 7, message }]);
+		expect(page).toEqual({
+			data: [
+				{ type: "message", seqNum: 7, message },
+				{ type: "invalid", seqNum: 8, raw: "not json" },
+			],
+			tail: { seqNum: 9, timestamp: "2026-08-03T00:00:00.000Z" },
+		});
 	});
 
 	test("walks the simplified chat list pagination contract", async () => {

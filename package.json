@@ -34,7 +34,7 @@
 		"@types/pg": "^8.20.0",
 		"dotenv": "^17.4.2",
 		"pg": "^8.22.0",
-		"portless": "^0.15.4",
+		"portless": "^0.15.5",
 		"typescript": "^5.9.3"
 	},
 	"dependencies": {

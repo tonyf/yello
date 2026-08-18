@@ -183,10 +183,12 @@ async function hasExited(process: Bun.Subprocess) {
 }
 
 async function runSurface(surface: Surface, serverUrl: string, args: string[]) {
+	// --silent keeps the inner script frame from echoing its command and printing
+	// its own "error: script exited" line on failure; the exit code still flows.
 	const command =
 		surface === "cli"
-			? ["bun", "run", "--cwd", "packages/cli", "dev", "--", ...args]
-			: ["bun", "run", "--cwd", "packages/tui", "dev"];
+			? ["bun", "run", "--silent", "--cwd", "packages/cli", "dev", "--", ...args]
+			: ["bun", "run", "--silent", "--cwd", "packages/tui", "dev"];
 	const env = {
 		...process.env,
 		YELLO_SERVER_URL: serverUrl,

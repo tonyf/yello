@@ -3,6 +3,7 @@
  * Uses Bearer token auth from the device authorization flow.
  */
 
+import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -81,9 +82,29 @@ function hostFile() {
 function agentsDir() {
 	return join(agentAuthDir(), "agents");
 }
+function agentSessionsDir() {
+	return join(agentAuthDir(), "sessions");
+}
 function persistentAgentKeysDir() {
 	return join(tokenDir(), "api-keys", "agents");
 }
+
+/**
+ * Key identifying the enclosing agent-harness session, so concurrent
+ * claude/codex agents in one directory each hold their own ephemeral identity.
+ * The innermost harness wins: a codex spawned inside claude sees both ids and
+ * must not adopt the outer claude session's agent.
+ */
+export function resolveRuntimeSessionKey(): string | null {
+	return process.env.YELLO_AGENT_SESSION || process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID || null;
+}
+
+function agentSessionPath(sessionKey: string) {
+	const digest = createHash("sha256").update(sessionKey).digest("hex").slice(0, 32);
+	return join(agentSessionsDir(), `${digest}.json`);
+}
+
+type AgentSessionMapping = { sessionKey: string; agentId: string; updatedAt: string };
 type ApiRequestInit = RequestInit & {
 	capability?: YelloAgentCapability;
 	capabilities?: readonly YelloAgentCapability[];
@@ -561,6 +582,15 @@ export function saveAgentAuthHost(host: AgentAuthHost) {
 
 export function loadAgentConnection(agentId?: string): AgentAuthConnection | null {
 	if (agentId) return readJsonFile<AgentAuthConnection>(agentPath(agentId));
+
+	// Inside a harness session, only that session's mapped agent counts — falling
+	// back to a shared connection would hand concurrent agents the same identity.
+	const sessionKey = resolveRuntimeSessionKey();
+	if (sessionKey) {
+		const mapping = readJsonFile<AgentSessionMapping>(agentSessionPath(sessionKey));
+		return mapping ? readJsonFile<AgentAuthConnection>(agentPath(mapping.agentId)) : null;
+	}
+
 	try {
 		if (!existsSync(agentsDir())) return null;
 		const [first] = readdirSync(agentsDir())
@@ -589,6 +619,17 @@ export function listAgentConnections(): AgentAuthConnection[] {
 
 export function saveAgentConnection(connection: AgentAuthConnection) {
 	writeJsonFile(agentPath(connection.authAgentId), connection);
+
+	// Claim the connection for the enclosing harness session so later CLI calls
+	// from the same session resolve this identity and other sessions never do.
+	const sessionKey = resolveRuntimeSessionKey();
+	if (sessionKey) {
+		writeJsonFile(agentSessionPath(sessionKey), {
+			sessionKey,
+			agentId: connection.authAgentId,
+			updatedAt: new Date().toISOString(),
+		} satisfies AgentSessionMapping);
+	}
 }
 
 export function clearAgentConnection(agentId?: string) {
@@ -596,6 +637,16 @@ export function clearAgentConnection(agentId?: string) {
 		if (agentId) {
 			const path = agentPath(agentId);
 			if (existsSync(path)) unlinkSync(path);
+
+			// Drop every session claim on the deleted connection, not just the
+			// current session's — a dangling mapping reads as "not authorized".
+			if (existsSync(agentSessionsDir())) {
+				for (const file of readdirSync(agentSessionsDir()).filter((name) => name.endsWith(".json"))) {
+					const mappingPath = join(agentSessionsDir(), file);
+					const mapping = readJsonFile<AgentSessionMapping>(mappingPath);
+					if (mapping?.agentId === agentId) unlinkSync(mappingPath);
+				}
+			}
 			return;
 		}
 		const connection = loadAgentConnection();

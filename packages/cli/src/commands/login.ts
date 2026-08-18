@@ -5,6 +5,7 @@ import {
 	DEVICE_TOKEN_POLL_TIMEOUT_MS,
 	type DeviceCodeResponse,
 	type DeviceTokenResponse,
+	resolveRuntimeSessionKey,
 } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
@@ -157,10 +158,28 @@ async function runAgentLogin(flags: {
 	capabilities?: string;
 	reason?: string;
 	host?: string;
+	session?: string;
 	open: boolean;
 	public: boolean;
 	private: boolean;
 }) {
+	// An explicit --session wins over harness detection by becoming the
+	// process-wide override the core credential ladder already honors.
+	if (flags.session) process.env.YELLO_AGENT_SESSION = flags.session;
+	const sessionKey = resolveRuntimeSessionKey();
+	const sessionSource = flags.session
+		? "explicit"
+		: process.env.YELLO_AGENT_SESSION
+			? "env override"
+			: process.env.CODEX_THREAD_ID
+				? "codex"
+				: process.env.CLAUDE_CODE_SESSION_ID
+					? "claude"
+					: null;
+	const sessionLine = sessionKey
+		? `${sessionKey.length > 20 ? `${sessionKey.slice(0, 20)}…` : sessionKey} (${sessionSource}; identity is unique to this session)`
+		: "none (shared credentials for this config dir)";
+
 	const isPublic = resolveAgentVisibility({
 		public: flags.public,
 		private: flags.private,
@@ -176,6 +195,7 @@ async function runAgentLogin(flags: {
 				await api.updateAgent(current.agentId, { isPublic });
 				console.log(`Already authorized as agent ${bold(current.agentId)}`);
 				console.log(`  Owner: ${bold(current.ownerHandle)}`);
+				console.log(`  Session: ${dim(sessionLine)}`);
 				console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
 				console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
 				return;
@@ -229,6 +249,7 @@ async function runAgentLogin(flags: {
 	console.log(`\n${green("✓")} Agent runtime authorized`);
 	console.log(`  Agent: ${bold(`${current.agentName} (${current.agentId})`)}`);
 	console.log(`  Owner: ${bold(current.ownerHandle)}`);
+	console.log(`  Session: ${dim(sessionLine)}`);
 	console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
 	if (current.grantedCapabilities.length > 0) {
 		console.log(`  Capabilities: ${current.grantedCapabilities.join(", ")}`);
@@ -255,6 +276,10 @@ const loginCommand = defineCommand({
 		}),
 		host: option(z.string().optional(), {
 			description: "Host name for this machine or supervisor",
+		}),
+		session: option(z.string().optional(), {
+			description:
+				"Bind the agent identity to this session key (overrides CODEX_THREAD_ID / CLAUDE_CODE_SESSION_ID detection)",
 		}),
 		open: option(z.boolean().default(false), {
 			description: "Open the approval URL in the browser",

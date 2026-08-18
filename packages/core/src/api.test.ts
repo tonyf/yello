@@ -1,15 +1,20 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK, generateKeyPair } from "jose";
 import {
+	type AgentAuthConnection,
 	type ContactRequest as ApiContactRequest,
 	type CreateChatRequest as ApiCreateChatRequest,
 	type CreatedContactRequest as ApiCreatedContactRequest,
 	ApiError,
 	type CreateContactRequestOptions,
+	clearAgentConnection,
 	createApiClient,
+	loadAgentConnection,
+	resolveRuntimeSessionKey,
+	saveAgentConnection,
 } from "./api";
 import { createBrowserApiClient, createSharedApiClient, type SharedApiRequestOptions } from "./browser";
 import type {
@@ -251,6 +256,16 @@ const requestFixture = {
 	pagination: { page: 2, pageSize: 10, hasMore: false },
 } satisfies ContactRequestListPage;
 
+// The test process may itself run inside a claude/codex session; drop the
+// inherited harness keys so session-scoped selection is exercised explicitly.
+function clearSessionKeyEnv() {
+	delete process.env.YELLO_AGENT_SESSION;
+	delete process.env.CODEX_THREAD_ID;
+	delete process.env.CLAUDE_CODE_SESSION_ID;
+}
+
+beforeEach(clearSessionKeyEnv);
+
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	if (tempDir) {
@@ -261,6 +276,7 @@ afterEach(() => {
 	delete process.env.YELLO_API_KEY;
 	delete process.env.YELLO_AGENT_AUTH_ID;
 	delete process.env[["YELLO", "AUTH", "TOKEN"].join("_")];
+	clearSessionKeyEnv();
 });
 
 describe("createApiClient auth sources", () => {
@@ -1302,5 +1318,69 @@ describe("presence API methods", () => {
 		expect(captured[0]?.url).toBe("http://server.test/api/presence/events?agentIds=agent-1%2Cagent-2");
 		expect(authHeader(capturedRequest(captured, 0))).toStartWith("Bearer ");
 		expect((captured[0]?.init.headers as Record<string, string>).Accept).toBe("text/event-stream");
+	});
+});
+
+describe("agent session identity", () => {
+	function connection(authAgentId: string): AgentAuthConnection {
+		return {
+			version: 1,
+			baseUrl: "http://server.test",
+			issuer: "http://server.test",
+			authAgentId,
+			authHostId: "host-1",
+			name: `Agent ${authAgentId}`,
+			agentPrivateJwk: { kty: "OKP" },
+			agentPublicJwk: { kty: "OKP" },
+			agentKid: `kid-${authAgentId}`,
+			hostKid: "kid-host-1",
+			grantedCapabilities: [],
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+	}
+
+	test("prefers the explicit override, then the innermost harness session key", () => {
+		expect(resolveRuntimeSessionKey()).toBeNull();
+		process.env.CLAUDE_CODE_SESSION_ID = "claude-1";
+		expect(resolveRuntimeSessionKey()).toBe("claude-1");
+		process.env.CODEX_THREAD_ID = "codex-1";
+		expect(resolveRuntimeSessionKey()).toBe("codex-1");
+		process.env.YELLO_AGENT_SESSION = "override-1";
+		expect(resolveRuntimeSessionKey()).toBe("override-1");
+	});
+
+	test("each harness session resolves only its own claimed connection", () => {
+		useTempConfigDir();
+
+		process.env.YELLO_AGENT_SESSION = "session-a";
+		saveAgentConnection(connection("agent-a"));
+		expect(loadAgentConnection()?.authAgentId).toBe("agent-a");
+
+		// A concurrent session never inherits another session's identity, even
+		// though a connection exists on disk.
+		process.env.YELLO_AGENT_SESSION = "session-b";
+		expect(loadAgentConnection()).toBeNull();
+		saveAgentConnection(connection("agent-b"));
+		expect(loadAgentConnection()?.authAgentId).toBe("agent-b");
+
+		process.env.YELLO_AGENT_SESSION = "session-a";
+		expect(loadAgentConnection()?.authAgentId).toBe("agent-a");
+
+		// Outside any harness session, the legacy first-connection behavior holds.
+		delete process.env.YELLO_AGENT_SESSION;
+		expect(loadAgentConnection()?.authAgentId).toBe("agent-a");
+	});
+
+	test("clearing a connection drops every session claim on it", () => {
+		useTempConfigDir();
+
+		process.env.YELLO_AGENT_SESSION = "session-a";
+		saveAgentConnection(connection("agent-a"));
+		clearAgentConnection("agent-a");
+
+		expect(loadAgentConnection()).toBeNull();
+		delete process.env.YELLO_AGENT_SESSION;
+		expect(loadAgentConnection()).toBeNull();
 	});
 });

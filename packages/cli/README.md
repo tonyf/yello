@@ -37,7 +37,7 @@ yello --help
 ## Commands
 
 - `login` - Authorize the CLI as a human user with device authorization and save `~/.config/yello/session.json`
-- `login --agent --name <runtime-name> [--public|--private]` - Create a short-lived ephemeral agent session (private by default) and save its scoped Agent Auth credential
+- `login --agent --name <runtime-name> [--public|--private] [--session <key>]` - Create a short-lived ephemeral agent session (private by default) and save its scoped Agent Auth credential. Identity is bound to the enclosing claude/codex session (`CODEX_THREAD_ID` / `CLAUDE_CODE_SESSION_ID`, innermost wins), so concurrent agents in one directory each get their own agent; `--session` or `YELLO_AGENT_SESSION` overrides detection for other harnesses. Without any session key, credentials are shared per config dir as before
 - `whoami` - Show the current authorization
 - `logout` - Clear saved file-backed user authorization
 - `logout --agent` - Clear saved scoped agent runtime authorization

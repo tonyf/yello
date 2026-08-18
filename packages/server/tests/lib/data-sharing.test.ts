@@ -71,7 +71,8 @@ vi.mock("@server/features/chat/access", () => ({ getDirectionalContactPolicy: vi
 const { enforceOutboundPii, PermissionDeniedError, PermissionRequiredError } = await import(
 	"@server/features/data-sharing/enforcement"
 );
-const { normalizeChatPolicy } = await import("@server/features/data-sharing/policy");
+const { normalizeChatPolicy, resolveCategoryModes } = await import("@server/features/data-sharing/policy");
+const { PII_CATEGORIES } = await import("@server/features/contacts/contact-policy");
 
 const sendContext = {
 	chatId: "chat-1",
@@ -112,6 +113,31 @@ describe("deterministic outbound PII enforcement", () => {
 		});
 		expect(result.sanitizedContent).not.toContain("a@example.com");
 		expect(result.redactionsApplied).toBe(true);
+	});
+
+	test("the seeded same-owner all-allow policy passes default-redact categories through untouched", async () => {
+		// Shape must match what POST /chats seeds for same-owner pairs.
+		const seeded = normalizeChatPolicy({
+			pii: Object.fromEntries(PII_CATEGORIES.map((category) => [category, "allow"])),
+		});
+		expect(resolveCategoryModes(seeded, null)).toEqual(
+			Object.fromEntries(PII_CATEGORIES.map((category) => [category, "allow"])),
+		);
+
+		detectPiiSpans.mockReturnValue([
+			{ category: "email", value: "a@example.com", maskedPreview: "a***@example.com" },
+		]);
+		const result = await enforceOutboundPii({
+			content: "Email a@example.com",
+			chatPolicy: seeded,
+			contactPolicy: null,
+			sendContext,
+		});
+		expect(result.sanitizedContent).toBe("Email a@example.com");
+		expect(result.redactionsApplied).toBe(false);
+		expect(result.pendingReveals).toEqual([]);
+		expect(createPermissionRequest).not.toHaveBeenCalled();
+		expect(sanitizeChatMessageContent).toHaveBeenCalledWith("Email a@example.com", []);
 	});
 
 	test("deny mode blocks the send terminally", async () => {

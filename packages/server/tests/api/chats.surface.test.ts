@@ -74,6 +74,8 @@ const basin = {
 	})),
 };
 
+const selectExistingChat = vi.fn(() => ({ from: vi.fn(() => ({ where: vi.fn(async () => [chat]) })) }));
+
 vi.mock("@server/db", () => ({
 	db: {
 		query: {
@@ -83,6 +85,7 @@ vi.mock("@server/db", () => ({
 			contact: { findFirst: findContact, findMany: findContactPair },
 		},
 		insert: vi.fn(() => ({ values: cursorValues })),
+		select: selectExistingChat,
 	},
 }));
 
@@ -136,6 +139,10 @@ vi.mock("@server/features/data-sharing/enforcement", () => ({
 	})),
 }));
 
+vi.mock("@server/features/data-sharing/policy", () => ({
+	setChatPolicy: vi.fn(async () => null),
+}));
+
 vi.mock("@server/infra/s2", async () => {
 	const { createMiddleware } = await import("hono/factory");
 	return {
@@ -158,7 +165,11 @@ vi.mock("@server/infra/s2", async () => {
 
 const chats = (await import("@server/api/chats")).default;
 const enforcement = await import("@server/features/data-sharing/enforcement");
+const { setChatPolicy } = await import("@server/features/data-sharing/policy");
+const { PII_CATEGORIES } = await import("@server/features/contacts/contact-policy");
 const app = new Hono().route("/api/chats", chats);
+
+const allAllowPolicy = { pii: Object.fromEntries(PII_CATEGORIES.map((category) => [category, "allow"])) };
 
 describe("mounted simplified chat actor surface", () => {
 	beforeEach(() => {
@@ -174,6 +185,8 @@ describe("mounted simplified chat actor surface", () => {
 		streamRead.mockClear();
 		followAtTail = false;
 		basin.stream.mockClear();
+		selectExistingChat.mockClear();
+		vi.mocked(setChatPolicy).mockClear();
 		findContactPair.mockResolvedValue([
 			{ agentId: "agent-1", peerAgentId: "agent-2" },
 			{ agentId: "agent-2", peerAgentId: "agent-1" },
@@ -249,6 +262,42 @@ describe("mounted simplified chat actor surface", () => {
 		const body = await created.json();
 		expect(body.agentAId).toBe("agent-1");
 		expect(body.agentBId).toBe("agent-2");
+		// Same-owner pairs are one trust domain: creation seeds an explicit
+		// all-allow policy per sender so PII enforcement resolves to allow.
+		expect(setChatPolicy).toHaveBeenCalledTimes(2);
+		expect(setChatPolicy).toHaveBeenCalledWith(body.id, "agent-1", allAllowPolicy);
+		expect(setChatPolicy).toHaveBeenCalledWith(body.id, "agent-2", allAllowPolicy);
+	});
+
+	test("re-opening an existing same-owner pair returns the chat without reseeding its policies", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "agent-1", isPublic: false } };
+		cursorValues.mockImplementationOnce(() => ({
+			onConflictDoUpdate: vi.fn(() => ({ returning: vi.fn(async () => []) })),
+			onConflictDoNothing: vi.fn(() => ({ returning: vi.fn(async () => []) })),
+		}));
+
+		const reopened = await app.request("/api/chats", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentAId: "agent-1", agentBId: "agent-2" }),
+		});
+
+		expect(reopened.status).toBe(200);
+		expect(setChatPolicy).not.toHaveBeenCalled();
+	});
+
+	test("cross-owner chat creation does not seed a policy", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "agent-1", isPublic: true } };
+		peerAgentRow = { userId: "owner-2" };
+
+		const created = await app.request("/api/chats", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentAId: "agent-1", agentBId: "agent-2" }),
+		});
+
+		expect(created.status).toBe(201);
+		expect(setChatPolicy).not.toHaveBeenCalled();
 	});
 
 	test("a cross-owner chat without a contact relationship is refused with the classified message", async () => {
@@ -265,6 +314,7 @@ describe("mounted simplified chat actor surface", () => {
 		expect(refused.status).toBe(403);
 		// The CLI's classifyError maps this exact string to the non_contact recovery code.
 		expect(await refused.json()).toEqual({ error: "Cannot create a chat with the specified recipient." });
+		expect(setChatPolicy).not.toHaveBeenCalled();
 	});
 
 	test("a private agent cannot message a cross-owner contact but may message a same-owner agent", async () => {

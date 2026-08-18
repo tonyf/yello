@@ -8,6 +8,7 @@ import {
 	hashChatMessage,
 	signChatMessage,
 } from "@server/features/chat/chat-message";
+import { PII_CATEGORIES } from "@server/features/contacts/contact-policy";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
@@ -15,6 +16,7 @@ import {
 	persistGrantReveals,
 	prepareOutboundMessage,
 } from "@server/features/data-sharing/enforcement";
+import { setChatPolicy } from "@server/features/data-sharing/policy";
 import { invalidateAgentTopology } from "@server/features/presence/fanout";
 import { appendJsonRecord, type ChatStore, chatStreamName, deleteStream, useChatStore } from "@server/infra/s2";
 import {
@@ -185,7 +187,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 				.values({ id: crypto.randomUUID(), agentAId, agentBId })
 				.onConflictDoNothing({ target: [schema.chat.agentAId, schema.chat.agentBId] })
 				.returning();
+
 			if (createdChat) {
+				// Same-owner agents are one trust domain: seed an explicit all-allow
+				// policy per sender so PII enforcement resolves to allow instead of
+				// the redact defaults. Editable later via PUT /:chatId/policies/:agentId.
+				if (sameOwner) {
+					const allAllow = { pii: Object.fromEntries(PII_CATEGORIES.map((category) => [category, "allow"])) };
+					await Promise.all([
+						setChatPolicy(createdChat.id, createdChat.agentAId, allAllow),
+						setChatPolicy(createdChat.id, createdChat.agentBId, allAllow),
+					]);
+				}
 				await invalidateAgentTopology([createdChat.agentAId, createdChat.agentBId]);
 				return c.json(createdChat, 201);
 			}

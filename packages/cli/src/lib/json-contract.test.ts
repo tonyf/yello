@@ -53,6 +53,23 @@ describe("json contract helpers", () => {
 		});
 	});
 
+	test("passes server-stated retryability and the request id through to the error body", () => {
+		const error = jsonError(
+			new ApiError(
+				"permission_required",
+				403,
+				{ error: "permission_required", requests: [], retryable: true },
+				"req-abc123",
+			),
+		) as { error: { retryable?: boolean; requestId?: string } };
+		expect(error.error.retryable).toBe(true);
+		expect(error.error.requestId).toBe("req-abc123");
+
+		const plain = jsonError(new Error("boom")) as { error: { retryable?: boolean; requestId?: string } };
+		expect(plain.error).not.toHaveProperty("retryable");
+		expect(plain.error).not.toHaveProperty("requestId");
+	});
+
 	test("classifies the chat-create contact refusal so agents can run the request workflow", () => {
 		expect(jsonError(new ApiError("Cannot create a chat with the specified recipient.", 403))).toEqual({
 			formatVersion: 1,

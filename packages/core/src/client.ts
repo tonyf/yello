@@ -283,12 +283,15 @@ export class ApiError extends Error {
 	readonly code?: string;
 	/** The parsed JSON error body, when the response carried one (e.g. permission_required includes `requests`). */
 	readonly details: unknown;
+	/** The server's X-Request-Id for this response, for support/log correlation. */
+	readonly requestId?: string;
 
-	constructor(message: string, status: number, details?: unknown) {
+	constructor(message: string, status: number, details?: unknown, requestId?: string) {
 		super(message);
 		this.name = "ApiError";
 		this.status = status;
 		this.details = details;
+		this.requestId = requestId;
 		this.code =
 			details && typeof details === "object" && typeof (details as { code?: unknown }).code === "string"
 				? (details as { code: string }).code
@@ -306,7 +309,7 @@ async function apiErrorFromResponse(response: Response) {
 	} catch {
 		// Preserve the status fallback for non-JSON errors.
 	}
-	return new ApiError(message, response.status, details);
+	return new ApiError(message, response.status, details, response.headers.get("x-request-id") ?? undefined);
 }
 
 async function* parseChatMessageResponse(response: Response, signal?: AbortSignal): AsyncGenerator<ChatStreamEvent> {

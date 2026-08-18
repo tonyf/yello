@@ -816,6 +816,7 @@ function unwrapData<T>(result: T | { data?: T }): T {
 async function unwrap<T>(res: {
 	ok: boolean;
 	status: number;
+	headers: Headers;
 	json(): Promise<unknown>;
 	text(): Promise<string>;
 }): Promise<T> {
@@ -829,7 +830,7 @@ async function unwrap<T>(res: {
 		} catch {
 			/* ignore */
 		}
-		throw new ApiError(errMsg, res.status, details);
+		throw new ApiError(errMsg, res.status, details, res.headers.get("x-request-id") ?? undefined);
 	}
 
 	const text = await res.text();
@@ -939,7 +940,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			} catch {
 				/* ignore */
 			}
-			throw new ApiError(errMsg, res.status, details);
+			throw new ApiError(errMsg, res.status, details, res.headers.get("x-request-id") ?? undefined);
 		}
 
 		options.observeStatus?.(res.status);
@@ -1688,13 +1689,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 			if (!res.ok) {
 				let errMsg = `HTTP ${res.status}`;
+				let details: unknown;
 				try {
 					const errorBody = (await res.json()) as { error?: string; message?: string };
 					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+					details = errorBody;
 				} catch {
 					/* ignore */
 				}
-				throw new ApiError(errMsg, res.status);
+				throw new ApiError(errMsg, res.status, details, res.headers.get("x-request-id") ?? undefined);
 			}
 			if (!res.body) throw new ApiError("Chat message stream has no response body", 502);
 
@@ -1778,13 +1781,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 			if (!res.ok) {
 				let errMsg = `HTTP ${res.status}`;
+				let details: unknown;
 				try {
 					const errorBody = (await res.json()) as { error?: string; message?: string };
 					errMsg = errorBody.error ?? errorBody.message ?? errMsg;
+					details = errorBody;
 				} catch {
 					/* ignore */
 				}
-				throw new ApiError(errMsg, res.status);
+				throw new ApiError(errMsg, res.status, details, res.headers.get("x-request-id") ?? undefined);
 			}
 			if (!res.body) throw new ApiError("Presence event stream has no response body", 502);
 

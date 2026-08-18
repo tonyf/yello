@@ -34,6 +34,10 @@ export type JsonErrorBody = {
 	message: string;
 	code?: string;
 	capability?: string;
+	/** Only present when the server stated it; absent means retryability is unknown. */
+	retryable?: boolean;
+	/** Server X-Request-Id for log correlation. */
+	requestId?: string;
 	/** Pending PII share requests from a permission_required rejection; poll them by id. */
 	requests?: Array<{ id: string; category: string | null; preview: string | null; status: string }>;
 	/** Refused PII categories from a permission_denied rejection. */
@@ -67,10 +71,22 @@ export function jsonError(error: unknown) {
 			? (error as { code: string }).code
 			: undefined;
 	const details = error && typeof error === "object" ? (error as { details?: unknown }).details : undefined;
+	const retryable =
+		details && typeof details === "object" && typeof (details as { retryable?: unknown }).retryable === "boolean"
+			? (details as { retryable: boolean }).retryable
+			: undefined;
+	const requestId =
+		error && typeof error === "object" && typeof (error as { requestId?: unknown }).requestId === "string"
+			? (error as { requestId: string }).requestId
+			: undefined;
 	return {
 		formatVersion: JSON_FORMAT_VERSION,
 		ok: false,
-		error: withRejectionDetails(classifyError(message, explicitCode), details),
+		error: {
+			...withRejectionDetails(classifyError(message, explicitCode), details),
+			...(retryable !== undefined ? { retryable } : {}),
+			...(requestId ? { requestId } : {}),
+		},
 	};
 }
 

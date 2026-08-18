@@ -100,6 +100,21 @@ describe("persistent agent API key authentication", () => {
 		expect((await app.request("/")).status).toBe(200);
 	});
 
+	test("leaves Better Auth routes to the Better Auth handler", async () => {
+		const app = new Hono()
+			.use("*", setupAuth)
+			.get("/api/auth/agent/session", (c) => c.json({ handledBy: "better-auth" }));
+
+		const response = await app.request("/api/auth/agent/session", {
+			headers: { Authorization: "Bearer single-use-agent-jwt" },
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ handledBy: "better-auth" });
+		expect(getSession).not.toHaveBeenCalled();
+		expect(getAgentSession).not.toHaveBeenCalled();
+	});
+
 	test("reads current visibility from the durable agent row instead of the narrowed auth session", async () => {
 		const principal = await resolveAgentApiKey("yle_secret");
 		if (!principal) throw new Error("Expected a persistent-agent principal");

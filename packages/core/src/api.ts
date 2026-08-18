@@ -446,6 +446,15 @@ export type AgentRuntimeApprovalResponse = {
 	added?: string[];
 };
 
+type AgentRuntimeStatusResponse = {
+	agent_id: string;
+	host_id: string;
+	name: string;
+	status: string;
+	mode: string;
+	agent_capability_grants: Array<{ capability: string; status: string }>;
+};
+
 export type CurrentAgentRuntimeResponse = {
 	agentId: string;
 	agentName: string;
@@ -932,7 +941,9 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		},
 	});
 
-	async function refreshAgentConnectionFromServer(): Promise<CurrentAgentRuntimeResponse | null> {
+	async function refreshAgentConnectionFromServer(
+		options: { throwOnRequestError?: boolean } = {},
+	): Promise<CurrentAgentRuntimeResponse | null> {
 		if (agentApiKey) {
 			try {
 				const agent = await request<Agent>("/api/agents/self");
@@ -953,7 +964,8 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		let session: AgentAuthSessionResponse | null = null;
 		try {
 			session = await request<AgentAuthSessionResponse>("/api/auth/agent/session");
-		} catch {
+		} catch (error) {
+			if (options.throwOnRequestError) throw error;
 			return null;
 		}
 		// Pending or unclaimed agents have no owner yet; the caller keeps polling.
@@ -1011,6 +1023,19 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 		};
 		saveAgentConnection(agentConnection);
 		return current;
+	}
+
+	async function getAgentRuntimeStatus(): Promise<AgentRuntimeStatusResponse> {
+		if (!agentConnection) throw new Error("No saved agent runtime registration.");
+		const host = loadAgentAuthHost();
+		if (!host || host.hostKid !== agentConnection.hostKid) {
+			throw new Error("The saved host credential for this agent runtime is unavailable.");
+		}
+		const hostJwt = await signHostJwt({ host, audience: baseUrl });
+		const query = new URLSearchParams({ agent_id: agentConnection.authAgentId });
+		return request<AgentRuntimeStatusResponse>(`/api/auth/agent/status?${query.toString()}`, {
+			headers: { Authorization: `Bearer ${hostJwt}` },
+		});
 	}
 
 	return {
@@ -1208,8 +1233,18 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			const startedAt = Date.now();
 
 			while (Date.now() - startedAt < timeoutMs) {
-				const current = await refreshAgentConnectionFromServer();
-				if (current) return current;
+				const status = await getAgentRuntimeStatus();
+				if (status.status === "active") {
+					const current = await refreshAgentConnectionFromServer({ throwOnRequestError: true });
+					if (current) return current;
+					throw new Error("Agent runtime authorization completed, but the issued credential has no owner.");
+				}
+				if (status.status === "rejected" || status.status === "denied") {
+					throw new Error("Agent runtime authorization was denied.");
+				}
+				if (status.status !== "pending") {
+					throw new Error(`Agent runtime authorization ended with status: ${status.status}.`);
+				}
 				await new Promise((resolve) => setTimeout(resolve, intervalMs));
 			}
 

@@ -1056,6 +1056,115 @@ describe("agent runtime auth", () => {
 		expect((capturedRequest(captured, 1).init.headers as Record<string, string>)["X-Yello-Agent-Public"]).toBe("1");
 	});
 
+	test("polls registration status with the host credential before resolving the agent session", async () => {
+		useTempConfigDir();
+		let statusCalls = 0;
+		const captured = stubFetch((url) => {
+			if (url.endsWith("/api/auth/agent/register")) {
+				return jsonResponse({
+					agent_id: "runtime-agent",
+					host_id: "runtime-host",
+					name: "Test Runtime",
+					status: "pending",
+					mode: "delegated",
+					agent_capability_grants: [{ capability: "profile:read", status: "pending" }],
+				});
+			}
+			if (url.includes("/api/auth/agent/status?")) {
+				statusCalls += 1;
+				return jsonResponse({
+					agent_id: "runtime-agent",
+					host_id: "runtime-host",
+					name: "Test Runtime",
+					status: statusCalls === 1 ? "pending" : "active",
+					mode: "delegated",
+					agent_capability_grants: [
+						{ capability: "profile:read", status: statusCalls === 1 ? "pending" : "active" },
+					],
+				});
+			}
+			if (url.endsWith("/api/auth/agent/session")) {
+				return jsonResponse({
+					agentId: "runtime-agent",
+					userId: "user-1",
+					agent: {
+						id: "runtime-agent",
+						name: "Test Runtime",
+						mode: "delegated",
+						capabilityGrants: [{ capability: "profile:read", status: "active" }],
+					},
+					user: { id: "user-1", name: "Acme", email: "owner@example.com", username: "acme" },
+				});
+			}
+			if (url.endsWith("/api/profiles/acme")) {
+				return jsonResponse({
+					profile: { name: "Acme", username: "acme", image: null },
+					agents: [
+						{
+							agentId: "runtime-agent",
+							name: "Test Runtime",
+							username: "test-runtime",
+							description: null,
+							image: null,
+							isPublic: false,
+						},
+					],
+				});
+			}
+			return jsonResponse({ error: `Unexpected request: ${url}` }, 500);
+		});
+		const client = createApiClient("http://server.test", { auth: "agent", apiKey: null });
+		const { connection } = await client.registerAgentRuntime({ name: "Test Runtime" });
+		client.setAgentConnection(connection);
+
+		const current = await client.waitForAgentRuntimeApproval({ timeoutMs: 1_000, intervalMs: 0 });
+
+		expect(current.agentId).toBe("runtime-agent");
+		expect(current.agentUsername).toBe("test-runtime");
+		expect(current.grantedCapabilities).toEqual(["profile:read"]);
+		expect(statusCalls).toBe(2);
+		const firstStatus = captured.find((request) => request.url.includes("/api/auth/agent/status?"));
+		expect(firstStatus?.url).toBe("http://server.test/api/auth/agent/status?agent_id=runtime-agent");
+		const statusHeader = firstStatus ? authHeader(firstStatus) : undefined;
+		expect(statusHeader).toStartWith("Bearer ");
+		if (!statusHeader) throw new Error("Expected host Authorization header");
+		const [headerPart] = statusHeader.slice("Bearer ".length).split(".");
+		if (!headerPart) throw new Error("Expected a signed host JWT");
+		expect(JSON.parse(Buffer.from(headerPart, "base64url").toString()).typ).toBe("host+jwt");
+	});
+
+	test("stops waiting when registration is rejected", async () => {
+		useTempConfigDir();
+		const captured = stubFetch((url) => {
+			if (url.endsWith("/api/auth/agent/register")) {
+				return jsonResponse({
+					agent_id: "runtime-agent",
+					host_id: "runtime-host",
+					name: "Rejected Runtime",
+					status: "pending",
+					mode: "delegated",
+					agent_capability_grants: [],
+				});
+			}
+			return jsonResponse({
+				agent_id: "runtime-agent",
+				host_id: "runtime-host",
+				name: "Rejected Runtime",
+				status: "rejected",
+				mode: "delegated",
+				agent_capability_grants: [],
+			});
+		});
+		const client = createApiClient("http://server.test", { auth: "agent", apiKey: null });
+		const { connection } = await client.registerAgentRuntime({ name: "Rejected Runtime" });
+		client.setAgentConnection(connection);
+
+		await expect(client.waitForAgentRuntimeApproval({ timeoutMs: 1_000, intervalMs: 0 })).rejects.toThrow(
+			"Agent runtime authorization was denied.",
+		);
+		expect(captured.some((request) => request.url.endsWith("/api/auth/agent/session"))).toBe(false);
+	});
+
 	test("signs a capability-scoped agent JWT from the stored connection", async () => {
 		const dir = useTempConfigDir();
 		const { privateKey, publicKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });

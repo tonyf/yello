@@ -114,6 +114,19 @@ export async function resolveAgentApiKey(key: string) {
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
+	// Better Auth authenticates its own endpoints. Resolving Agent Auth here would
+	// consume the JWT's single-use jti before auth.handler verifies it, causing
+	// every agent-authenticated /agent/* endpoint to fail as a replay.
+	if (
+		c.req.path === "/auth" ||
+		c.req.path.startsWith("/auth/") ||
+		c.req.path === "/api/auth" ||
+		c.req.path.startsWith("/api/auth/")
+	) {
+		await next();
+		return;
+	}
+
 	const agentApiKey = c.req.header("x-api-key");
 	if (agentApiKey) {
 		const principal = await resolveAgentApiKey(agentApiKey);

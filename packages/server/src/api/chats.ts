@@ -129,7 +129,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 
 			const [agentAId, agentBId] = [requestedAgentAId, requestedAgentBId].sort() as [string, string];
 
-			const [agentRow, contactRow] = await Promise.all([
+			const [agentRow, peerRow, contactRow] = await Promise.all([
 				db.query.agent.findFirst({
 					where: {
 						id: {
@@ -139,6 +139,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 							eq: user.id,
 						},
 					},
+				}),
+				db.query.agent.findFirst({
+					where: {
+						id: {
+							eq: requestedAgentBId,
+						},
+					},
+					columns: { userId: true },
 				}),
 				db.query.contact.findFirst({
 					where: {
@@ -152,13 +160,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType & ChatStore }>()
 				}),
 			]);
 
+			// The caller must own the sender side.
 			if (!agentRow) {
-				// Find the sender agent
 				return c.json({ error: "Cannot create a chat as this sender." }, 403);
 			}
 
-			if (!contactRow) {
-				// Ensure contact rows exist
+			// Same-owner chats are implicitly trusted (mirrors the send fence, which only
+			// checks contacts cross-owner); everyone else needs an accepted contact from
+			// sender to peer. Nonexistent peers fold into the same 403 — no existence leak.
+			const sameOwner = peerRow != null && peerRow.userId !== null && peerRow.userId === user.id;
+			if (!sameOwner && !contactRow) {
 				return c.json({ error: "Cannot create a chat with the specified recipient." }, 403);
 			}
 

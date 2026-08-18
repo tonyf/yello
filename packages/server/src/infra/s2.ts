@@ -31,6 +31,8 @@ export function appendJsonRecord(basin: S2Basin, stream: string, value: unknown)
 		AppendInput.create([
 			AppendRecord.string({
 				body: JSON.stringify(value),
+				// The basin requires client timestamps; appends without one are rejected 422.
+				timestamp: Date.now(),
 			}),
 		]),
 	);

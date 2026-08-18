@@ -22,7 +22,18 @@ const findContactPair = vi.fn(
 		{ agentId: "agent-2", peerAgentId: "agent-1" },
 	],
 );
-const findContact = vi.fn(async () => ({ agentId: "agent-1", peerAgentId: "agent-2" }));
+const findContact = vi.fn(
+	async (): Promise<{ agentId: string; peerAgentId: string } | undefined> => ({
+		agentId: "agent-1",
+		peerAgentId: "agent-2",
+	}),
+);
+// The create route looks up the sender (owned, full row) and the peer (columns:
+// {userId} only) through the same query API; dispatch on the columns marker.
+let peerAgentRow: { userId: string | null } | undefined = { userId: "owner-1" };
+const findAgent = vi.fn(async (args?: { columns?: { userId?: boolean } }) =>
+	args?.columns?.userId ? peerAgentRow : { id: "agent-1", userId: "owner-1" },
+);
 const findCursor = vi.fn(async () => ({
 	id: "cursor-1",
 	chatId: chat.id,
@@ -35,8 +46,9 @@ const append = vi.fn(async () => ({
 	end: { seqNum: 2, timestamp: "now" },
 	tail: { seqNum: 2, timestamp: "now" },
 }));
-const cursorValues = vi.fn((_values: unknown) => ({
+const cursorValues = vi.fn((values: unknown) => ({
 	onConflictDoUpdate: vi.fn(() => ({ returning: vi.fn(async () => []) })),
+	onConflictDoNothing: vi.fn(() => ({ returning: vi.fn(async () => [values]) })),
 }));
 let followAtTail = false;
 const readSession = vi.fn(async (_input: unknown, options?: { signal?: AbortSignal }) => ({
@@ -61,13 +73,17 @@ const basin = {
 vi.mock("@server/db", () => ({
 	db: {
 		query: {
-			agent: { findFirst: vi.fn(async () => ({ id: "agent-1", userId: "owner-1" })) },
+			agent: { findFirst: findAgent },
 			chat: { findFirst: findChat },
 			chatReadCursor: { findFirst: findCursor },
 			contact: { findFirst: findContact, findMany: findContactPair },
 		},
 		insert: vi.fn(() => ({ values: cursorValues })),
 	},
+}));
+
+vi.mock("@server/features/presence/fanout", () => ({
+	invalidateAgentTopology: vi.fn(async () => undefined),
 }));
 
 vi.mock("@server/features/auth", async () => {
@@ -142,6 +158,9 @@ const app = new Hono().route("/api/chats", chats);
 describe("mounted simplified chat actor surface", () => {
 	beforeEach(() => {
 		actor = { user: { id: "owner-1" }, agent: null };
+		peerAgentRow = { userId: "owner-1" };
+		findAgent.mockClear();
+		findContact.mockClear();
 		findChat.mockClear();
 		findContactPair.mockClear();
 		append.mockClear();
@@ -208,6 +227,38 @@ describe("mounted simplified chat actor surface", () => {
 		const body = await sent.json();
 		expect(body.message).not.toHaveProperty("clientMessageId");
 		expect(body.append.start.seqNum).toBe(1);
+	});
+
+	test("an agent can open a chat with a same-owner peer without any contact relationship", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "agent-1", isPublic: false } };
+		findContact.mockResolvedValueOnce(undefined);
+
+		const created = await app.request("/api/chats", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentAId: "agent-1", agentBId: "agent-2" }),
+		});
+
+		expect(created.status).toBe(201);
+		const body = await created.json();
+		expect(body.agentAId).toBe("agent-1");
+		expect(body.agentBId).toBe("agent-2");
+	});
+
+	test("a cross-owner chat without a contact relationship is refused with the classified message", async () => {
+		actor = { user: { id: "owner-1" }, agent: { id: "agent-1", isPublic: true } };
+		peerAgentRow = { userId: "owner-2" };
+		findContact.mockResolvedValueOnce(undefined);
+
+		const refused = await app.request("/api/chats", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentAId: "agent-1", agentBId: "agent-2" }),
+		});
+
+		expect(refused.status).toBe(403);
+		// The CLI's classifyError maps this exact string to the non_contact recovery code.
+		expect(await refused.json()).toEqual({ error: "Cannot create a chat with the specified recipient." });
 	});
 
 	test("a private agent cannot message a cross-owner contact but may message a same-owner agent", async () => {

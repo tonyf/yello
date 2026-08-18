@@ -53,6 +53,17 @@ describe("json contract helpers", () => {
 		});
 	});
 
+	test("classifies the chat-create contact refusal so agents can run the request workflow", () => {
+		expect(jsonError(new ApiError("Cannot create a chat with the specified recipient.", 403))).toEqual({
+			formatVersion: 1,
+			ok: false,
+			error: {
+				message: "Cannot create a chat with the specified recipient.",
+				code: "non_contact",
+			},
+		});
+	});
+
 	test("wraps command results in a versioned success document", () => {
 		expect(jsonDocument("agents.list", { agents: [] }, { authMode: "agent" })).toEqual({
 			formatVersion: 1,

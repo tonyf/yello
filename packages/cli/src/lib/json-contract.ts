@@ -385,14 +385,8 @@ function classifyError(message: string, explicitCode?: string): JsonErrorBody {
 	}
 	if (message.includes("These agents are already contacts")) return { message, code: "already_contact" };
 	if (message.includes("contact request already exists")) return { message, code: "pending_contact_request" };
-	if (message.includes("Participants must share an owner scope or be active contacts")) {
+	if (message.includes("Cannot create a chat with the specified recipient")) {
 		return { message, code: "non_contact" };
-	}
-	if (
-		message.includes("listing is not visible to the recipient") ||
-		message.includes("listing is no longer visible")
-	) {
-		return { message, code: "source_agent_not_visible" };
 	}
 	if (message.includes("Contact request not found")) return { message, code: "request_not_found" };
 	if (

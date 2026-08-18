@@ -45,7 +45,7 @@ describe("json output helpers", () => {
 	});
 
 	test("maps direct API relationship failures to stable workflow codes", () => {
-		expect(formatJsonError(new Error("Participants must share an owner scope or be active contacts"))).toContain(
+		expect(formatJsonError(new Error("Cannot create a chat with the specified recipient."))).toContain(
 			'"code":"non_contact"',
 		);
 		expect(formatJsonError(new Error("Contact request not found"))).toContain('"code":"request_not_found"');

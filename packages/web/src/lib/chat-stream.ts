@@ -1,0 +1,281 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "@yellobook/core/browser";
+import type { ChatControlRecordV1, ChatStreamEvent } from "@yellobook/core/s2-chat";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { browserApi } from "@/lib/api-client";
+import { queryKeys } from "@/lib/queries";
+
+export type ChatStreamStatus = "backfilling" | "live" | "reconnecting" | "error";
+
+export type ChatStreamState = {
+	events: ChatStreamEvent[];
+	/** Highest record sequence number known to exist in the stream (messages and controls). */
+	latestSeqNum: number | null;
+	status: ChatStreamStatus;
+	error: Error | null;
+	/** True when records exist before the earliest loaded window position. */
+	hasEarlier: boolean;
+	isLoadingEarlier: boolean;
+	/** Fetch and prepend the previous history page. Stable identity; no-op while loading, exhausted, or torn down. */
+	loadEarlier: () => void;
+};
+
+type ChatStreamData = Omit<ChatStreamState, "loadEarlier">;
+
+const BACKFILL_PAGE_SIZE = 500;
+const INITIAL_WINDOW = 200;
+const EARLIER_PAGE = 200;
+
+const initialData: ChatStreamData = {
+	events: [],
+	latestSeqNum: null,
+	status: "backfilling",
+	error: null,
+	hasEarlier: false,
+	isLoadingEarlier: false,
+};
+
+/** Exponential reconnect backoff matching the CLI follow loop: 1s, 2s, 4s, ... capped at 30s. */
+export function reconnectDelayMs(failures: number) {
+	return Math.min(30_000, 2 ** (Math.max(failures, 1) - 1) * 1000);
+}
+
+/** First record index of the initial window: the probed tail minus the window, floored at the stream start. */
+export function initialWindowStart(tailSeqNum: number) {
+	return Math.max(0, tailSeqNum - INITIAL_WINDOW);
+}
+
+/** One request per history page: everything between the previous page boundary and the loaded window. */
+export function earlierPageRange(earliest: number) {
+	const startIdx = Math.max(0, earliest - EARLIER_PAGE);
+	return { startIdx, limit: earliest - startIdx };
+}
+
+/**
+ * Control records carry ids only and act purely as invalidation signals: refetch the
+ * sender-scoped REST state they point at. A missed event degrades to the 60s safety-net
+ * polls on the permission hooks, never to wrong data.
+ */
+export function chatControlInvalidationKeys(control: ChatControlRecordV1): readonly (readonly string[])[] {
+	switch (control.event) {
+		case "permission.request.created":
+			return [queryKeys.chats.permissionRequests(control.chatId)];
+		case "permission.request.decided":
+			return [queryKeys.chats.permissionRequests(control.chatId), queryKeys.chats.grants(control.chatId)];
+		case "permission.grant.revoked":
+			return [queryKeys.chats.grants(control.chatId)];
+		case "policy.updated":
+			return [queryKeys.chats.policy(control.chatId, control.senderAgentId)];
+	}
+}
+
+function isTerminalApiError(error: unknown): error is ApiError {
+	return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
+
+function abortableSleep(ms: number, signal: AbortSignal) {
+	return new Promise<void>((resolve) => {
+		const finish = () => {
+			signal.removeEventListener("abort", finish);
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		signal.addEventListener("abort", finish);
+	});
+}
+
+function insertBySeqNum(events: ChatStreamEvent[], event: ChatStreamEvent) {
+	const last = events.at(-1);
+	if (!last || event.seqNum > last.seqNum) return [...events, event];
+	const index = events.findIndex((candidate) => candidate.seqNum >= event.seqNum);
+	return [...events.slice(0, index), event, ...events.slice(index)];
+}
+
+/**
+ * Read a chat's recent history and follow it live: a tail probe anchors an initial window on
+ * the last records, bulk pages backfill it, then a long-lived SSE attachment reattaches after
+ * every stream end with exponential backoff. Earlier history pages in on demand through
+ * `loadEarlier`. Only auth/not-found errors are terminal. Message and invalid records
+ * accumulate in order; control records never surface as thread items — live ones are consumed
+ * as query invalidations, historical ones are skipped.
+ */
+export function useChatMessages(chatId: string | undefined, enabled = true): ChatStreamState {
+	const queryClient = useQueryClient();
+	const [state, setState] = useState<ChatStreamData>(initialData);
+	const loadEarlierRef = useRef<(() => void) | null>(null);
+	const loadEarlier = useCallback(() => {
+		loadEarlierRef.current?.();
+	}, []);
+
+	useEffect(() => {
+		setState(initialData);
+		if (!chatId || !enabled) return;
+		const abortController = new AbortController();
+		const { signal } = abortController;
+		const seen = new Set<number>();
+		let nextStartIdx = 0;
+		let earliest: number | null = null;
+		let loadingEarlier = false;
+
+		const patch = (partial: Partial<ChatStreamData>) => {
+			if (!signal.aborted) setState((current) => ({ ...current, ...partial }));
+		};
+		const noteLatest = (seqNum: number) => {
+			setState((current) =>
+				signal.aborted ? current : { ...current, latestSeqNum: Math.max(current.latestSeqNum ?? -1, seqNum) },
+			);
+		};
+		const deliver = (event: ChatStreamEvent, mode: "backfill" | "follow" | "earlier") => {
+			// Prepended history must never move the follow position; only forward delivery advances it.
+			if (mode !== "earlier") nextStartIdx = Math.max(nextStartIdx, event.seqNum + 1);
+			noteLatest(event.seqNum);
+			if (event.type === "control") {
+				// Historical controls are stale signals — the 60s safety-net polls on the
+				// permission hooks already cover them. Only live controls trigger refetches.
+				if (mode !== "follow") return;
+				for (const queryKey of chatControlInvalidationKeys(event.control)) {
+					void queryClient.invalidateQueries({ queryKey });
+				}
+				return;
+			}
+			if (seen.has(event.seqNum)) return;
+			seen.add(event.seqNum);
+			setState((current) =>
+				signal.aborted ? current : { ...current, events: insertBySeqNum(current.events, event) },
+			);
+		};
+
+		loadEarlierRef.current = () => {
+			if (signal.aborted || loadingEarlier || earliest === null || earliest <= 0) return;
+			loadingEarlier = true;
+			patch({ isLoadingEarlier: true });
+			const { startIdx, limit } = earlierPageRange(earliest);
+			void (async () => {
+				try {
+					const page = await browserApi.listChatMessages(chatId, { startIdx, limit, signal });
+					if (page.tail.seqNum > 0) noteLatest(page.tail.seqNum - 1);
+					for (const event of page.data) deliver(event, "earlier");
+					earliest = startIdx;
+					patch({ hasEarlier: startIdx > 0, isLoadingEarlier: false });
+				} catch (cause) {
+					if (signal.aborted) return;
+					if (isTerminalApiError(cause)) {
+						patch({ status: "error", error: cause, isLoadingEarlier: false });
+						return;
+					}
+					// Transient failure: clear the spinner but keep hasEarlier so the reader can retry.
+					patch({ isLoadingEarlier: false });
+				} finally {
+					loadingEarlier = false;
+				}
+			})();
+		};
+
+		void (async () => {
+			// The window is anchored on a tail probe; without it neither backfill nor follow has a
+			// start position, so transient probe failures retry here with the follow loop's backoff.
+			let tailSeqNum: number | null = null;
+			let probeFailures = 0;
+			while (tailSeqNum === null) {
+				try {
+					const probe = await browserApi.listChatMessages(chatId, {
+						startIdx: Number.MAX_SAFE_INTEGER,
+						limit: 1,
+						signal,
+					});
+					tailSeqNum = probe.tail.seqNum;
+				} catch (cause) {
+					if (signal.aborted) return;
+					if (isTerminalApiError(cause)) {
+						patch({ status: "error", error: cause });
+						return;
+					}
+					probeFailures += 1;
+					await abortableSleep(reconnectDelayMs(probeFailures), signal);
+					if (signal.aborted) return;
+				}
+			}
+			if (tailSeqNum > 0) noteLatest(tailSeqNum - 1);
+			const windowStart = initialWindowStart(tailSeqNum);
+			earliest = windowStart;
+			nextStartIdx = windowStart;
+			patch({ hasEarlier: windowStart > 0 });
+
+			// Backfill the window in bulk pages; transient failures fall through to the follow
+			// loop, which replays the remainder over SSE with its own backoff. The follow position
+			// advances only through delivered records, never a partial page's tail.
+			try {
+				while (tailSeqNum > 0) {
+					const page = await browserApi.listChatMessages(chatId, {
+						startIdx: nextStartIdx,
+						limit: BACKFILL_PAGE_SIZE,
+						signal,
+					});
+					if (page.tail.seqNum > 0) noteLatest(page.tail.seqNum - 1);
+					for (const event of page.data) deliver(event, "backfill");
+					const last = page.data.at(-1);
+					if (!last || last.seqNum + 1 >= page.tail.seqNum) break;
+				}
+			} catch (cause) {
+				if (signal.aborted) return;
+				if (isTerminalApiError(cause)) {
+					patch({ status: "error", error: cause });
+					return;
+				}
+			}
+			patch({ status: "live" });
+
+			// Follow mode is a long-lived attachment: reattach after every stream end and stop
+			// only on abort or a terminal auth/not-found error. A close that delivered nothing
+			// gets a short pause so a misbehaving server cannot hot-loop the client.
+			let failures = 0;
+			while (!signal.aborted) {
+				let delivered = false;
+				try {
+					for await (const event of browserApi.readChatMessages(chatId, { startIdx: nextStartIdx, signal })) {
+						delivered = true;
+						failures = 0;
+						patch({ status: "live" });
+						deliver(event, "follow");
+					}
+				} catch (cause) {
+					if (signal.aborted) return;
+					if (isTerminalApiError(cause)) {
+						patch({ status: "error", error: cause });
+						return;
+					}
+					failures += 1;
+					patch({ status: "reconnecting" });
+					await abortableSleep(reconnectDelayMs(failures), signal);
+					continue;
+				}
+				if (!delivered) await abortableSleep(1000, signal);
+			}
+		})();
+
+		return () => {
+			loadEarlierRef.current = null;
+			abortController.abort();
+		};
+	}, [chatId, enabled, queryClient]);
+
+	return { ...state, loadEarlier };
+}
+
+/**
+ * Latest known stream position per chat, for unread indicators on chats that are not open.
+ * One cheap tail probe per chat: a startIdx at or past the tail returns an empty page plus
+ * the tail position.
+ */
+export function chatTailQueryOptions(chatId: string) {
+	return {
+		queryKey: ["chats", "tail", chatId] as const,
+		queryFn: async () => {
+			const page = await browserApi.listChatMessages(chatId, { startIdx: Number.MAX_SAFE_INTEGER, limit: 1 });
+			return page.tail;
+		},
+		staleTime: 60_000,
+		refetchInterval: 60_000,
+	};
+}

@@ -2,8 +2,7 @@
  * On-device PII redaction for CLI/TUI outbound chat messages (YELLO-56).
  *
  * Talks to the `privacy-filter-serve` daemon (github.com/tonyf/privacy-filter),
- * an ML NER model served as HTTP over a Unix domain socket. Mirrors the web
- * app's rampart guard (packages/web/src/lib/pii-guard.ts): only `redact`-mode
+ * an ML NER model served as HTTP over a Unix domain socket. Only `redact`-mode
  * categories are redacted on-device — `allow`/`ask`/`deny` values must reach
  * the server raw or the YELLO-58 grant flow (value hashes) breaks. Local
  * redaction runs in two stages: model spans first, then deterministic regexes

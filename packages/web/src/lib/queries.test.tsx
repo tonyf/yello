@@ -6,7 +6,6 @@ import {
 	useAcceptContactRequest,
 	useAgentProfile,
 	useAgents,
-	useChatDetail,
 	useChats,
 	useMeScopes,
 	useOrganizationDetails,
@@ -170,36 +169,6 @@ describe("authenticated list queries", () => {
 		expect(queryClient.getQueryState(["profiles", "agent", "alice", "helper", "viewer", "viewer-1"])).toBeDefined();
 		expect(queryClient.getQueryState(["agents", "list", "viewer", "viewer-1"])).toBeDefined();
 		expect(queryClient.getQueryState(["chats", "list", "target-1", "viewer", "viewer-1"])).toBeDefined();
-	});
-
-	test("does not reuse chat metadata when the viewer changes", async () => {
-		let detailCalls = 0;
-		fetchMock.mockImplementation(async (input) => {
-			const url = String(input);
-			if (url === "/api/chats/chat-1") {
-				detailCalls += 1;
-				return jsonResponse({ id: "chat-1", marker: detailCalls === 1 ? "viewer-a" : "viewer-b" });
-			}
-			throw new Error(`Unexpected request: ${url}`);
-		});
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
-		});
-		const scopedWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-		);
-		const { result, rerender } = renderHook(
-			({ viewerId }: { viewerId: string }) =>
-				useChatDetail("chat-1", viewerId).data as ({ marker: string } & Record<string, unknown>) | undefined,
-			{ wrapper: scopedWrapper, initialProps: { viewerId: "viewer-a" } },
-		);
-
-		await waitFor(() => expect(result.current?.marker).toBe("viewer-a"));
-
-		rerender({ viewerId: "viewer-b" });
-		expect(result.current).toBeUndefined();
-
-		await waitFor(() => expect(result.current?.marker).toBe("viewer-b"));
 	});
 
 	test("does not expose scopes or organization details across A to pending to anonymous to B", async () => {

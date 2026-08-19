@@ -1,7 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CreateContactRequest, PaginatedResponse } from "@yellobook/core/contracts";
-import type { ChatStreamEvent } from "@yellobook/core/s2-chat";
-import { useEffect, useState } from "react";
 import type {
 	Agent,
 	AgentCapabilitiesResponse,
@@ -525,18 +523,6 @@ export function useChats(
 	});
 }
 
-export function useChatDetail(chatId: string | undefined, viewerId: string | null) {
-	return useQuery<Chat>({
-		queryKey: queryKeys.chats.detail(chatId ?? "", viewerId ?? "signed-out"),
-		queryFn: async () => {
-			const res = await api.chats[":chatId"].$get({ param: { chatId: chatId ?? "" } });
-			if (!res.ok) throw new Error("Failed to load chat");
-			return res.json() as Promise<Chat>;
-		},
-		enabled: !!chatId && !!viewerId,
-	});
-}
-
 export function useDeleteChat() {
 	const qc = useQueryClient();
 	return useMutation({
@@ -553,48 +539,6 @@ export function useDeleteChat() {
 			qc.removeQueries({ queryKey: queryKeys.chats.detail(chatId) });
 		},
 	});
-}
-
-export function useChatMessages(chatId: string | undefined, enabled = true) {
-	const [events, setEvents] = useState<ChatStreamEvent[]>([]);
-	const [error, setError] = useState<Error | null>(null);
-	const [isLoading, setIsLoading] = useState(false);
-
-	useEffect(() => {
-		setEvents([]);
-		setError(null);
-		if (!chatId || !enabled) return;
-		const abortController = new AbortController();
-		let nextSeqNum = 0;
-		setIsLoading(true);
-
-		void (async () => {
-			while (!abortController.signal.aborted) {
-				try {
-					for await (const event of browserApi.readChatMessages(chatId, {
-						startIdx: nextSeqNum,
-						signal: abortController.signal,
-					})) {
-						nextSeqNum = Math.max(nextSeqNum, event.seqNum + 1);
-						setEvents((current) =>
-							current.some((candidate) => candidate.seqNum === event.seqNum) ? current : [...current, event],
-						);
-						setIsLoading(false);
-					}
-					if (!abortController.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 500));
-				} catch (cause) {
-					if (abortController.signal.aborted) return;
-					setError(cause instanceof Error ? cause : new Error("Failed to read chat messages"));
-					setIsLoading(false);
-					return;
-				}
-			}
-		})();
-
-		return () => abortController.abort();
-	}, [chatId, enabled]);
-
-	return { events, error, isLoading };
 }
 
 // ---------------------------------------------------------------------------

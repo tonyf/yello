@@ -450,11 +450,10 @@ class ChatWorker {
 function parseRuntime(value: string | undefined, mode: "run" | "control"): RunnerKind | null {
 	if (!value) {
 		if (mode === "control") return null;
-		throw new Error("Specify a runtime: claude, codex, or hermes.");
+		throw new Error("Specify a runtime: claude or codex.");
 	}
-	if (value === "hermes") throw new Error("The hermes runner is not implemented yet.");
 	if (value === "claude" || value === "codex") return value;
-	throw new Error(`Unknown gateway runtime "${value}". Expected claude, codex, or hermes.`);
+	throw new Error(`Unknown gateway runtime "${value}". Expected claude or codex.`);
 }
 
 function validateControlFlags(flags: GatewayFlags) {
@@ -970,7 +969,7 @@ const gatewayCommand = defineCommand({
 				await runStop({ agent, dir, json: typedFlags.json });
 				return;
 			}
-			if (!runtime) throw new Error("Specify a runtime: claude, codex, or hermes.");
+			if (!runtime) throw new Error("Specify a runtime: claude or codex.");
 			assertRunnerAvailable(runtime);
 
 			if (!typedFlags.foreground) {

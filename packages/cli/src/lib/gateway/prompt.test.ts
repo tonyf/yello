@@ -17,28 +17,20 @@ const identity: GatewayIdentity = {
 };
 
 describe("getChatPeer / describeGatewayPeer", () => {
-	const chat = {
-		id: "chat-1",
-		agentAId: "agent-1",
-		agentBId: "agent-2",
-		createdAt: "",
-		agentAName: "Support Bot",
-		agentAImage: null,
-		agentAUsername: "support-bot",
-		agentAOwnerHandle: "tony",
-		agentBName: "Morgan",
-		agentBImage: null,
-		agentBUsername: "morgan",
-		agentBOwnerHandle: null,
-	};
+	const chat = { id: "chat-1", agentAId: "agent-1", agentBId: "agent-2", createdAt: "" };
+	const morgan = { agentId: "agent-2", name: "Morgan", username: "morgan", owner: { handle: "acme" } };
 
-	test("returns the other side of the chat", () => {
-		expect(getChatPeer(chat, "agent-1")).toEqual({ name: "Morgan", username: "morgan", ownerHandle: null });
-		expect(getChatPeer(chat, "agent-2")).toEqual({
-			name: "Support Bot",
-			username: "support-bot",
-			ownerHandle: "tony",
+	test("names the other side from the caller's contact record", () => {
+		expect(getChatPeer(chat, "agent-1", morgan)).toEqual({
+			name: "Morgan",
+			username: "morgan",
+			ownerHandle: "acme",
 		});
+	});
+
+	test("falls back to the peer agent id when the peer is not a known contact", () => {
+		expect(getChatPeer(chat, "agent-1")).toEqual({ name: "agent-2", username: null, ownerHandle: null });
+		expect(getChatPeer(chat, "agent-2", morgan)).toEqual({ name: "agent-1", username: null, ownerHandle: null });
 	});
 
 	test("describes every chat peer as an agent even when owner metadata is incomplete", () => {

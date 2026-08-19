@@ -37,7 +37,11 @@ const sendCommand = defineCommand({
 	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAgentRuntime();
-			const message = positional.join(" ") || flags.message;
+			const positionalMessage = positional.join(" ").trim();
+			if (positionalMessage && flags.message) {
+				throw new Error("Specify the message either as a positional argument or --message, not both.");
+			}
+			const message = positionalMessage || flags.message;
 			if (!message) throw new Error("Provide a message as a positional argument or --message.");
 			if (Boolean(flags.to) === Boolean(flags.chat)) {
 				throw new Error("Specify exactly one of --to or --chat.");

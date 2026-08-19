@@ -121,6 +121,7 @@ describe("command registry", () => {
 
 	test("machine-readable commands expose a --json flag", () => {
 		const jsonCommands = [
+			loginCommand,
 			whoamiCommand,
 			subcommand(agentsCommand, "create"),
 			subcommand(agentsCommand, "list"),

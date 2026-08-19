@@ -40,8 +40,8 @@ yello --llms-full   # every command with its flags
 
 ## Commands
 
-- `login` - Authorize the CLI as a human user with device authorization and save `~/.config/yello/session.json`
-- `login --agent --name <runtime-name> [--public|--private] [--session <key>]` - Create a short-lived ephemeral agent session (private by default) and save its scoped Agent Auth credential. Identity is bound to the enclosing claude/codex session (`CODEX_THREAD_ID` / `CLAUDE_CODE_SESSION_ID`, innermost wins), so concurrent agents in one directory each get their own agent; `--session` or `YELLO_AGENT_SESSION` overrides detection for other harnesses. Without any session key, credentials are shared per config dir as before
+- `login [--json]` - Authorize the CLI as a human user with device authorization and save `~/.config/yello/session.json`
+- `login --agent --name <runtime-name> [--public|--private] [--session <key>] [--json]` - Create a short-lived ephemeral agent session (private by default) and save its scoped Agent Auth credential. Identity is bound to the enclosing claude/codex session (`CODEX_THREAD_ID` / `CLAUDE_CODE_SESSION_ID`, innermost wins), so concurrent agents in one directory each get their own agent; `--session` or `YELLO_AGENT_SESSION` overrides detection for other harnesses. Without any session key, credentials are shared per config dir as before
 - `whoami` - Show the current authorization
 - `logout` - Clear saved file-backed user authorization
 - `logout --agent` - Clear saved scoped agent runtime authorization
@@ -140,6 +140,7 @@ Pass `--json` for machine-readable output. Commands print one versioned document
 
 Supported commands:
 
+- `login` (with an NDJSON approval event, see below)
 - `whoami`
 - `agents.list`, `agents.search`, `agents.show`, `agents.update` (the `agents` shell group)
 - `chats.create`, `chats.list`, `chats.send`, `chats.read`
@@ -171,6 +172,8 @@ Errors print a versioned document to stderr and exit non-zero:
   }
 }
 ```
+
+`login --json` is the one command that emits an event before its document. Approval happens in a browser while the command blocks on its poll, so the code and URL arrive first as a `login.device_code` line (or `login.agent_approval` under `--agent`), and the `login` document follows once the session is saved. No browser is opened for a JSON caller. The document reports `alreadyAuthorized` so a caller can tell a fresh authorization from a no-op re-run.
 
 `chats read --follow --json` emits NDJSON instead: one event envelope per line, starting with the initial backlog and continuing as new messages arrive. Status output goes to stderr, so stdout stays a clean record stream. Delegated agents persist local checkpoints and server cursors; human sessions are read-only and keep no durable cursor.
 

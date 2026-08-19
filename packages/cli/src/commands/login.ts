@@ -9,6 +9,8 @@ import {
 } from "@yellobook/core";
 import { z } from "zod";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
+import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
+import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
 import { CLIENT_ID, findProjectRoot, getProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
 
 function parseCapabilities(value: string | undefined) {
@@ -107,12 +109,29 @@ export async function waitForHumanDeviceToken(
 	throw new Error("Device code expired. Try again.");
 }
 
-async function runHumanLogin() {
+async function runHumanLogin(json: boolean) {
 	const api = createApiClient(SERVER_URL, { auth: "human" });
+	const meta = { serverUrl: SERVER_URL, authMode: "human" };
 
 	if (api.hasStoredToken) {
 		const session = await api.getSession();
 		if (session) {
+			if (json) {
+				printJson(
+					jsonDocument(
+						"login",
+						{
+							mode: "human",
+							authorized: true,
+							alreadyAuthorized: true,
+							user: session.user,
+							profilePath: getProfilePath(session.user.username),
+						},
+						meta,
+					),
+				);
+				return;
+			}
 			console.log(`Already authorized as ${bold(session.user.name)} (${session.user.email})`);
 			console.log(dim("Use `yello logout` to clear the saved session."));
 			return;
@@ -120,19 +139,40 @@ async function runHumanLogin() {
 		api.clearSession();
 	}
 
-	console.log(`${brand("▸ yello")} ${dim("device authorization")}\n`);
-	console.log(`  Project root: ${dim(findProjectRoot(process.cwd()))}\n`);
+	if (!json) {
+		console.log(`${brand("▸ yello")} ${dim("device authorization")}\n`);
+		console.log(`  Project root: ${dim(findProjectRoot(process.cwd()))}\n`);
+	}
 
 	const data = await api.requestDeviceCode(CLIENT_ID);
 	const userCode = formatUserCode(data.user_code);
 	const verifyUrl = data.verification_uri_complete || data.verification_uri;
 
-	console.log("  Open this URL in your browser:\n");
-	console.log(`    ${cyan(verifyUrl)}\n`);
-	console.log(`  And enter code: ${brand(userCode)}\n`);
+	if (json) {
+		// The verification URL is only actionable while the poll is still running, so it
+		// ships as an NDJSON event now rather than a field on the final document. A JSON
+		// caller drives its own approval surface, so no browser is opened for it either.
+		printJsonLine(
+			jsonEvent(
+				"login.device_code",
+				{
+					userCode,
+					verificationUri: data.verification_uri,
+					verificationUriComplete: data.verification_uri_complete,
+					expiresIn: data.expires_in,
+					interval: data.interval,
+				},
+				meta,
+			),
+		);
+	} else {
+		console.log("  Open this URL in your browser:\n");
+		console.log(`    ${cyan(verifyUrl)}\n`);
+		console.log(`  And enter code: ${brand(userCode)}\n`);
 
-	openUrl(verifyUrl);
-	console.log(dim("  Waiting for authorization..."));
+		openUrl(verifyUrl);
+		console.log(dim("  Waiting for authorization..."));
+	}
 
 	const result = await waitForHumanDeviceToken(api, data);
 	api.setToken(result.access_token);
@@ -141,6 +181,24 @@ async function runHumanLogin() {
 		token: result.access_token,
 		user: session?.user,
 	});
+
+	if (json) {
+		printJson(
+			jsonDocument(
+				"login",
+				{
+					mode: "human",
+					authorized: true,
+					alreadyAuthorized: false,
+					user: session?.user ?? null,
+					profilePath: getProfilePath(session?.user.username),
+				},
+				meta,
+			),
+		);
+		return;
+	}
+
 	if (session) {
 		console.log(`\n${green("✓")} Authorized as ${bold(session.user.name)} (${session.user.email})`);
 	} else {
@@ -162,7 +220,10 @@ async function runAgentLogin(flags: {
 	open: boolean;
 	public: boolean;
 	private: boolean;
+	json: boolean;
 }) {
+	const json = flags.json;
+	const meta = { serverUrl: SERVER_URL, authMode: "agent" };
 	// An explicit --session wins over harness detection by becoming the
 	// process-wide override the core credential ladder already honors.
 	if (flags.session) process.env.YELLO_AGENT_SESSION = flags.session;
@@ -179,6 +240,7 @@ async function runAgentLogin(flags: {
 	const sessionLine = sessionKey
 		? `${sessionKey.length > 20 ? `${sessionKey.slice(0, 20)}…` : sessionKey} (${sessionSource}; identity is unique to this session)`
 		: "none (shared credentials for this config dir)";
+	const session = { key: sessionKey, source: sessionSource };
 
 	const isPublic = resolveAgentVisibility({
 		public: flags.public,
@@ -193,6 +255,31 @@ async function runAgentLogin(flags: {
 			const missingCapabilities = getMissingRuntimeCapabilities(current.grantedCapabilities, requestedCapabilities);
 			if (missingCapabilities.length === 0) {
 				await api.updateAgent(current.agentId, { isPublic });
+				if (json) {
+					printJson(
+						jsonDocument(
+							"login",
+							{
+								mode: "agent",
+								authorized: true,
+								alreadyAuthorized: true,
+								agent: {
+									agentId: current.agentId,
+									name: current.agentName,
+									username: current.agentUsername,
+									kind: current.kind,
+									ownerHandle: current.ownerHandle,
+									owner: current.owner,
+									isPublic,
+									grantedCapabilities: current.grantedCapabilities,
+								},
+								session,
+							},
+							meta,
+						),
+					);
+					return;
+				}
 				console.log(`Already authorized as agent ${bold(current.agentId)}`);
 				console.log(`  Owner: ${bold(current.ownerHandle)}`);
 				console.log(`  Session: ${dim(sessionLine)}`);
@@ -200,8 +287,10 @@ async function runAgentLogin(flags: {
 				console.log(dim("  Use `yello logout --agent` to clear this saved runtime authorization."));
 				return;
 			}
-			console.log(dim(`Saved ephemeral agent is missing: ${missingCapabilities.join(", ")}`));
-			console.log(dim("Creating a fresh ephemeral agent session."));
+			if (!json) {
+				console.log(dim(`Saved ephemeral agent is missing: ${missingCapabilities.join(", ")}`));
+				console.log(dim("Creating a fresh ephemeral agent session."));
+			}
 		}
 		api.clearAgentSession();
 	}
@@ -221,30 +310,81 @@ async function runAgentLogin(flags: {
 		requestedCapabilities,
 	);
 
-	console.log(`${brand("▸ yello")} ${dim("agent runtime authorization")}\n`);
-	console.log(`  Runtime: ${bold(response.name)}`);
-	console.log(`  Server: ${dim(SERVER_URL)}\n`);
-
 	const approval = response.approval;
 	const url = approval?.verification_uri_complete ?? approval?.verification_uri;
-	if (approvedWithStoredLogin) {
-		console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
-		console.log(`  Approved with the saved human login.`);
+
+	if (json) {
+		// Approval is a human action taken while this command still blocks, so the code
+		// and URL go out as an NDJSON event before the wait rather than after it.
+		printJsonLine(
+			jsonEvent(
+				"login.agent_approval",
+				{
+					agentId: response.agent_id,
+					name: response.name,
+					isPublic,
+					approvedWithStoredLogin,
+					userCode: approval?.user_code ? formatUserCode(approval.user_code) : null,
+					verificationUri: approval?.verification_uri ?? null,
+					verificationUriComplete: approval?.verification_uri_complete ?? null,
+					expiresIn: approval?.expires_in ?? null,
+					interval: approval?.interval ?? null,
+				},
+				meta,
+			),
+		);
 	} else {
-		if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
-	}
-	if (!approvedWithStoredLogin && url) {
-		console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
-		console.log("  Ask a user to approve this ephemeral agent:\n");
-		console.log(`    ${cyan(url)}\n`);
-		if (flags.open) openUrl(url);
+		console.log(`${brand("▸ yello")} ${dim("agent runtime authorization")}\n`);
+		console.log(`  Runtime: ${bold(response.name)}`);
+		console.log(`  Server: ${dim(SERVER_URL)}\n`);
+
+		if (approvedWithStoredLogin) {
+			console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
+			console.log(`  Approved with the saved human login.`);
+		} else {
+			if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
+		}
+		if (!approvedWithStoredLogin && url) {
+			console.log(`  Visibility: ${isPublic ? "public" : "private"}`);
+			console.log("  Ask a user to approve this ephemeral agent:\n");
+			console.log(`    ${cyan(url)}\n`);
+			if (flags.open) openUrl(url);
+		}
+
+		console.log(dim(approvedWithStoredLogin ? "  Finishing authorization..." : "  Waiting for approval..."));
 	}
 
-	console.log(dim(approvedWithStoredLogin ? "  Finishing authorization..." : "  Waiting for approval..."));
 	const current = await api.waitForAgentRuntimeApproval({
 		timeoutMs: (approval?.expires_in ?? 600) * 1000,
 		intervalMs: (approval?.interval ?? 5) * 1000,
 	});
+
+	if (json) {
+		printJson(
+			jsonDocument(
+				"login",
+				{
+					mode: "agent",
+					authorized: true,
+					alreadyAuthorized: false,
+					agent: {
+						agentId: current.agentId,
+						name: current.agentName,
+						username: current.agentUsername,
+						kind: current.kind,
+						ownerHandle: current.ownerHandle,
+						owner: current.owner,
+						isPublic,
+						grantedCapabilities: current.grantedCapabilities,
+					},
+					session,
+					approvedWithStoredLogin,
+				},
+				meta,
+			),
+		);
+		return;
+	}
 
 	console.log(`\n${green("✓")} Agent runtime authorized`);
 	console.log(`  Agent: ${bold(`${current.agentName} (${current.agentId})`)}`);
@@ -293,14 +433,16 @@ const loginCommand = defineCommand({
 			description: "Keep the ephemeral agent out of the public directory",
 			argumentKind: "flag",
 		}),
+		json: jsonFlag,
 	},
-	handler: async ({ flags }) => {
-		if (flags.agent) {
-			await runAgentLogin(flags);
-			return;
-		}
-		await runHumanLogin();
-	},
+	handler: async ({ flags }) =>
+		withJsonErrors(flags.json, async () => {
+			if (flags.agent) {
+				await runAgentLogin(flags);
+				return;
+			}
+			await runHumanLogin(flags.json);
+		}),
 });
 
 export default loginCommand;

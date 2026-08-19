@@ -13,7 +13,9 @@ const whoamiCommand = defineCommand({
 	handler: async ({ flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const scopes = runtime.mode === "human" ? await runtime.api.listUserScopes().catch(() => []) : null;
+			// A failed scope fetch is not an empty scope list: swallowing it printed "none"
+			// for a human who actually owns organizations.
+			const scopes = runtime.mode === "human" ? await runtime.api.listUserScopes() : null;
 
 			if (flags.json) {
 				printJson(
@@ -27,7 +29,7 @@ const whoamiCommand = defineCommand({
 							mode: runtime.mode,
 							// Org scopes are a human concept; agent permissions are the
 							// capability list on the actor, not an empty scopes array.
-							...(runtime.mode === "human" ? { scopes: scopes ?? [] } : {}),
+							...(runtime.mode === "human" ? { scopes } : {}),
 							agentOwner:
 								runtime.mode === "agent"
 									? (runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null)))
@@ -48,11 +50,10 @@ const whoamiCommand = defineCommand({
 					["Mode", runtime.mode],
 				]);
 				console.log(`\n${bold("Scopes")}`);
-				const rows = scopes ?? [];
-				if (rows.length === 0) {
+				if (!scopes || scopes.length === 0) {
 					console.log(dim("  none"));
 				} else {
-					for (const scope of rows) {
+					for (const scope of scopes) {
 						if (scope.type === "personal") {
 							console.log("  personal");
 						} else {

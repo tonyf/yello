@@ -137,6 +137,16 @@ export type Chat = {
 	createdAt: string;
 };
 
+export type ListChatsOptions = {
+	page?: number;
+	pageSize?: number;
+};
+
+export type ChatListPage = {
+	data: Chat[];
+	pagination: { page: number; pageSize: number; hasMore: boolean };
+};
+
 /** Chats take canonical agent ids; resolve handles before calling. Agent callers must be agentA. */
 export type CreateChatRequest = {
 	agentAId: string;

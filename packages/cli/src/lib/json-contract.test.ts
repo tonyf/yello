@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type {
 	Agent,
-	Chat,
 	Contact,
 	ContactRequest,
 	OrganizationMember,
@@ -15,7 +14,6 @@ import {
 	jsonError,
 	jsonEvent,
 	projectAgent,
-	projectChat,
 	projectContact,
 	projectContactRequest,
 	projectOrganizationMember,
@@ -253,27 +251,6 @@ describe("json contract helpers", () => {
 				email: "tony@example.com",
 				imageUrl: null,
 			},
-		});
-	});
-
-	test("projects chats with participants, peer, and cursor", () => {
-		const chat: Chat = {
-			id: "chat-1",
-			agentAId: "agent-user-1",
-			agentBId: "agent-user-2",
-			createdAt: "2026-06-02T00:00:00.000Z",
-		};
-
-		expect(projectChat(chat, "agent-user-1")).toMatchObject({
-			id: "chat-1",
-			peer: {
-				agentId: "agent-user-2",
-				name: "agent-user-2",
-				handle: null,
-				ownerHandle: null,
-				isSelf: false,
-			},
-			cursor: null,
 		});
 	});
 

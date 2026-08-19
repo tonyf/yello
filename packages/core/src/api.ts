@@ -21,8 +21,10 @@ import { hc } from "hono/client";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
 import { ApiError, createSharedApiClient } from "./client";
 import {
+	type ChatListPage,
 	type CreateContactRequest,
 	DEFAULT_AGENT_CAPABILITIES,
+	type ListChatsOptions,
 	type ContactPolicy as SharedContactPolicy,
 	type ContactRequest as SharedContactRequest,
 	type ContactRequestAgent as SharedContactRequestAgent,
@@ -40,6 +42,7 @@ export { ApiError } from "./client";
 export type {
 	AcceptContactRequestResult,
 	ApproveContactRequestSendResult,
+	ChatListPage,
 	Contact,
 	ContactListPage,
 	ContactPeer,
@@ -51,6 +54,7 @@ export type {
 	CreateContactRequest,
 	DenyContactRequestSendResult,
 	DirectoryRelationshipState,
+	ListChatsOptions,
 	ListContactsOptions,
 	PaginatedResponse,
 	ProfileSearchPage,
@@ -1540,27 +1544,26 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			);
 		},
 
+		async listChatsPage(options: ListChatsOptions = {}): Promise<ChatListPage> {
+			const response = await unwrap<ChatListPage>(
+				await rpc.chats.$get(
+					{ query: { pageSize: String(options.pageSize ?? 100), page: String(options.page ?? 1) } },
+					{ headers: await buildHeaders({ capability: "chats:list" }) },
+				),
+			);
+			if (!Array.isArray(response.data) || typeof response.pagination?.hasMore !== "boolean") {
+				throw new Error("Invalid paginated response from /api/chats");
+			}
+			return response;
+		},
+
+		/** Every chat the caller can see; callers that page for a human use listChatsPage. */
 		async listChats(): Promise<Chat[]> {
 			const chats: Chat[] = [];
 			for (let page = 1; ; page += 1) {
-				const response = await unwrap<{
-					data: Chat[];
-					pagination: { page: number; pageSize: number; hasMore: boolean };
-				}>(
-					await rpc.chats.$get(
-						{ query: { pageSize: "100", page: String(page) } },
-						{ headers: await buildHeaders({ capability: "chats:list" }) },
-					),
-				);
-				if (
-					!Array.isArray(response.data) ||
-					!response.pagination ||
-					typeof response.pagination.hasMore !== "boolean"
-				) {
-					throw new Error("Invalid paginated response from /api/chats");
-				}
-				chats.push(...response.data);
-				if (!response.pagination.hasMore) return chats;
+				const { data, pagination } = await this.listChatsPage({ page, pageSize: 100 });
+				chats.push(...data);
+				if (!pagination.hasMore) return chats;
 			}
 		},
 

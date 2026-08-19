@@ -1,7 +1,6 @@
 import type {
 	Agent,
 	AgentOwner,
-	Chat,
 	Contact,
 	ContactRequest,
 	ContactRequestAgent,
@@ -250,39 +249,6 @@ export function projectOrganizationMember(member: OrganizationMember) {
 	};
 }
 
-export function projectChat(chat: Chat, currentAgentId?: string | null) {
-	const participants = [
-		projectChatParticipant(
-			{
-				agentId: chat.agentAId,
-				name: chat.agentAId,
-				username: null,
-				ownerHandle: null,
-				image: null,
-			},
-			currentAgentId,
-		),
-		projectChatParticipant(
-			{
-				agentId: chat.agentBId,
-				name: chat.agentBId,
-				username: null,
-				ownerHandle: null,
-				image: null,
-			},
-			currentAgentId,
-		),
-	];
-	const peer = participants.find((participant) => !participant.isSelf) ?? participants[0] ?? null;
-	return {
-		id: chat.id,
-		participants,
-		peer,
-		createdAt: chat.createdAt,
-		cursor: null,
-	};
-}
-
 export function projectVerifiedMessage(
 	message: VerifiedChatMessage,
 	context:
@@ -340,28 +306,6 @@ export function projectContactRequest(request: ContactRequest) {
 		actionRequired: requestActionRequired(request),
 		createdAt: request.createdAt,
 		respondedAt: request.acceptedAt ?? request.rejectedAt ?? request.sendDeniedAt,
-	};
-}
-
-function projectChatParticipant(
-	agent: {
-		agentId: string;
-		name: string;
-		username: string | null;
-		ownerHandle?: string | null;
-		image: string | null;
-	},
-	currentAgentId?: string | null,
-) {
-	const ownerHandle = agent.ownerHandle ?? null;
-	return {
-		agentId: agent.agentId,
-		name: agent.name,
-		handle: formatAgentHandle(ownerHandle, agent.username),
-		username: agent.username ?? null,
-		ownerHandle,
-		imageUrl: agent.image ?? null,
-		isSelf: !!currentAgentId && agent.agentId === currentAgentId,
 	};
 }
 

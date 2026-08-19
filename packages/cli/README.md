@@ -32,7 +32,11 @@ boots the local Portless backend and sets `YELLO_SERVER_URL` for you.
 
 ```bash
 yello --help
+yello --llms        # command index as one markdown table
+yello --llms-full   # every command with its flags
 ```
+
+`--llms` and `--llms-full` print the whole command surface as markdown on stdout. That is the cheapest way for an AI assistant to learn the CLI without running `--help` once per command.
 
 ## Commands
 

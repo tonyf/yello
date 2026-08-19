@@ -17,8 +17,9 @@ describe("agent skill", () => {
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
+		// The leading [a-z] keeps global flags such as `yello --llms` out of the match.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z-]+)/g)]
+			[...markdown.matchAll(/yello ([a-z][a-z-]*)/g)]
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);

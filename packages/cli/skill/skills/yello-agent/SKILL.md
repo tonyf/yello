@@ -18,6 +18,9 @@ versioned JSON document: `{ formatVersion, command, ok, data, meta }` — read u
 from `data`. Failures emit `{ formatVersion, ok: false, error }`. `chats read --follow --json`
 emits NDJSON event envelopes keyed by `type`, one per line.
 
+Run `yello --llms` for the full command index as one markdown table, or `yello --llms-full`
+for every command with its flags. Read that instead of calling `--help` command by command.
+
 ## Identity & auth
 
 Check who you are first:

@@ -1,5 +1,6 @@
-import { defineCommand } from "@bunli/core";
-import { bold, green, printTable } from "../../lib/format.js";
+import { defineCommand, option } from "@bunli/core";
+import { z } from "zod";
+import { bold, dim, green, printTable } from "../../lib/format.js";
 import {
 	jsonDocument,
 	projectOrganizationMember,
@@ -14,9 +15,13 @@ const removeCommand = defineCommand({
 	name: "remove",
 	description: "Remove an organization member",
 	options: {
+		yes: option(z.boolean().default(false), {
+			description: "Skip the interactive confirmation",
+			short: "y",
+		}),
 		json: jsonFlag,
 	},
-	handler: async ({ flags, positional }) =>
+	handler: async ({ flags, positional, prompt }) =>
 		withJsonErrors(flags.json, async () => {
 			const slug = positional[0];
 			const memberIdOrEmail = positional[1];
@@ -26,6 +31,21 @@ const removeCommand = defineCommand({
 			const runtime = await requireHumanRuntime();
 			const scopes = await runtime.api.listUserScopes();
 			const organization = resolveOrganizationScope(scopes, slug);
+
+			// The only interactive gate in the CLI: org membership is human-facing and
+			// removal is not undoable. Agent and --json callers are never prompted.
+			const confirmed =
+				flags.yes ||
+				flags.json ||
+				(await prompt.confirm(`Remove ${memberIdOrEmail} from ${organization.slug}?`, {
+					default: false,
+					fallbackValue: true,
+				}));
+			if (!confirmed) {
+				console.log(dim("Aborted."));
+				return;
+			}
+
 			const result = await runtime.api.removeOrganizationMember(organization.id, memberIdOrEmail);
 
 			if (flags.json) {

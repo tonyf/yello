@@ -1,4 +1,5 @@
-import { defineCommand } from "@bunli/core";
+import { defineCommand, option } from "@bunli/core";
+import { z } from "zod";
 import { withPlanLimitHint } from "../../lib/billing.js";
 import { bold, brand, dim, green, printTable } from "../../lib/format.js";
 import {
@@ -15,9 +16,13 @@ const teamsCommand = defineCommand({
 	name: "teams",
 	description: "List, create, or delete organization teams",
 	options: {
+		yes: option(z.boolean().default(false), {
+			description: "Skip the interactive confirmation on delete",
+			short: "y",
+		}),
 		json: jsonFlag,
 	},
-	handler: async ({ flags, positional }) =>
+	handler: async ({ flags, positional, prompt }) =>
 		withJsonErrors(flags.json, async () => {
 			const action =
 				positional[0] === "create" || positional[0] === "delete" || positional[0] === "list"
@@ -63,6 +68,20 @@ const teamsCommand = defineCommand({
 				const teamQuery = positional.slice(2).join(" ").trim();
 				if (!teamQuery) throw new Error("Specify a team ID or name to delete.");
 				const team = resolveOrganizationTeam(teams, teamQuery);
+
+				// Human-facing and not undoable; agent and --json callers are never prompted.
+				const confirmed =
+					flags.yes ||
+					flags.json ||
+					(await prompt.confirm(`Delete team ${team.name} from ${organization.slug}?`, {
+						default: false,
+						fallbackValue: true,
+					}));
+				if (!confirmed) {
+					console.log(dim("Aborted."));
+					return;
+				}
+
 				const result = await runtime.api.deleteTeam(team.id, organization.id);
 
 				if (flags.json) {

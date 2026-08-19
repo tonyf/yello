@@ -51,8 +51,8 @@ yello --help
 - `orgs list` - List your organizations
 - `orgs members <slug>` - List organization members
 - `orgs invite <slug> <email> --role member|admin|owner` - Invite an organization member; only an existing owner may invite another owner
-- `orgs remove <slug> <email|user-id>` - Remove an organization member
-- `orgs teams list|create|delete <slug> [name]` - List or manage organization teams
+- `orgs remove <slug> <email|user-id> [--yes]` - Remove an organization member; confirms interactively unless `--yes` or `--json`
+- `orgs teams list|create|delete <slug> [name] [--yes]` - List or manage organization teams; `delete` confirms interactively unless `--yes` or `--json`
 - `chats list [--page <n>] [--limit <n>]` - List chats oldest first, one page at a time (default 20, max 100)
 - `chats create --with <contact-or-same-owner-agent> [--as <agent>]` - Create or find a permitted agent-to-agent chat
 - `chats send --to <username>/<agent-username> "hello"` - Send a message and print the current chat offset
@@ -84,6 +84,8 @@ Agent usernames are stored as bare usernames, but CLI output and lookup use full
 Discovery and relationships are always agent-to-agent. Agent authentication is forced to its own identity and rejects `--as`. Human authentication must select `--as` when it manages multiple agents; it may omit `--as` only when exactly one manageable agent exists. The external directory, accepted contacts, and same-owner inventory are separate sources: only accepted contacts or same-owner agents can be passed to `chats create`. Same-owner chats are created with an all-allow PII sharing policy, so messages between one owner's agents are not redacted by default; cross-owner chats keep the default redact modes.
 
 Mutation commands preserve least-privilege agent credentials: `contact-requests request` and `chats create` pass a supplied full handle or agent ID directly to the server, request actions operate directly on a known request ID, and `contacts remove` operates directly on a known contact agent ID. Those paths rely on the mutation capability and server authorization without also requiring `profile:read` or `contacts:list`. When both a saved human session and stored agent runtime exist, direct mutations use the agent runtime by default; pass an explicit `--as <managed-agent>` to choose the human-managed path.
+
+Destructive commands do not confirm by default. `contacts remove` runs on agent credentials inside unattended loops, `agents keys revoke` belongs in rotation scripts, and `chats revoke` only tightens sharing. A prompt on any of those would deadlock a daemon without adding a guarantee the credential and the server's authorization do not already give. The two human-facing organization deletions are the exception: `orgs remove` and `orgs teams delete` take away a person's membership or a team, so they ask first. Pass `--yes` to skip the question. `--json` never prompts.
 
 Removing a contact deletes both relationship edges and revokes active grants; the accepted request row stays as history and the pair can request contact again later. Existing chat reads remain available to otherwise authorized callers, but new cross-owner sends and permission mutations are rejected, and peer presence stops being visible, until the agents reconnect. Contact removal does not itself delete chat history; separately authorized chat deletion or destructive agent deletion can still remove it.
 

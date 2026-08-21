@@ -1,3 +1,4 @@
+import { sentry } from "@sentry/hono/bun";
 import api from "@server/api/index";
 import { apiBodyLimit, apiRequestLog, apiTimeout, appErrorHandler, securityHeaders } from "@server/http/middleware";
 import { systemRoutes } from "@server/http/system";
@@ -6,8 +7,19 @@ import { webRoutes } from "@server/http/web";
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
 
-const app = new Hono<AppEnv>({ strict: false })
-	.use("*", securityHeaders)
+const app = new Hono<AppEnv>({ strict: false });
+
+if (process.env.SENTRY_DSN) {
+	app.use(
+		sentry(app, {
+			dsn: process.env.SENTRY_DSN,
+			environment: process.env.NODE_ENV ?? "development",
+			tracesSampleRate: 0,
+		}),
+	);
+}
+
+app.use("*", securityHeaders)
 	.use("/api/*", requestId({ headerName: "X-Request-Id" }))
 	.use("/api/*", apiRequestLog)
 	.use("/api/*", apiTimeout)

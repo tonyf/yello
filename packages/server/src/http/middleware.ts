@@ -1,4 +1,3 @@
-import * as Sentry from "@sentry/bun";
 import { logger, serializeError } from "@server/infra/logger";
 import type { ErrorHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -89,10 +88,5 @@ export const appErrorHandler: ErrorHandler<AppEnv> = (error, c) => {
 		requestId: c.get("requestId"),
 		...serializeError(error),
 	});
-	if (process.env.SENTRY_DSN) {
-		Sentry.captureException(error, {
-			extra: { method: c.req.method, path: c.req.path },
-		});
-	}
 	return c.json({ error: "Internal server error" }, 500);
 };

@@ -1,5 +1,4 @@
 import "dotenv/config";
-import * as Sentry from "@sentry/bun";
 import { app } from "@server/app";
 import { dbPool } from "@server/db";
 import { validateEnv } from "@server/infra/env";
@@ -8,14 +7,6 @@ import { logger } from "@server/infra/logger";
 import { closeRedisClient } from "@server/infra/redis";
 
 validateEnv();
-
-if (process.env.SENTRY_DSN) {
-	Sentry.init({
-		dsn: process.env.SENTRY_DSN,
-		environment: process.env.NODE_ENV ?? "development",
-		tracesSampleRate: 0,
-	});
-}
 
 // Leave headroom inside Railway's 10s drain window (railway.toml drainingSeconds).
 const SHUTDOWN_GRACE_MS = 8_000;

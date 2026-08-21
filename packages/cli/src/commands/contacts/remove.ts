@@ -1,23 +1,28 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { resolveActingAgent, resolveContact, resolveDirectContact, WorkflowError } from "../../lib/relationships.js";
 import { directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
-const removeCommand = defineCommand({
+const removeCommand = define({
 	name: "remove",
 	description: "Remove an accepted contact by full handle or user ID",
-	options: {
-		as: option(z.string().optional(), {
+	args: {
+		contact: {
+			type: "positional",
+			required: false,
+			description: "Contact handle or user ID",
+		},
+		as: {
+			type: "string",
 			description: "Act as a managed agent (required when your human account manages more than one)",
-		}),
-		json: jsonFlag,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const target = positional[0];
+			const target = flags.contact;
 			if (!target) throw new Error("Specify a contact handle or user ID.");
 			const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
 			if (directRuntime.mode === "agent" && flags.as) {

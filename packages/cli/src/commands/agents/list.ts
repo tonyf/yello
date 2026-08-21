@@ -1,16 +1,16 @@
-import { defineCommand } from "@bunli/core";
+import { define } from "gunshi";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectAgent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { getAgentHandle, getAgentProfilePath, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
-const listCommand = defineCommand({
+const listCommand = define({
 	name: "list",
 	description: "List your agents",
-	options: {
-		json: jsonFlag,
+	args: {
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const agents = await runtime.api.listOwnerScopeAgents();

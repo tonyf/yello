@@ -1,4 +1,4 @@
-import type { OrganizationInvitationRole, OrganizationTeam, UserScope } from "@yellobook/core";
+import type { OrganizationInvitationRole, UserScope } from "@yellobook/core";
 
 export type OrganizationScope = Extract<UserScope, { type: "organization" }>;
 
@@ -28,23 +28,6 @@ export function assertCanInviteOrganizationRole(scope: OrganizationScope, role: 
 	if (role === "owner" && !organizationScopeHasOwnerRole(scope)) {
 		throw new Error("Only organization owners can invite another owner.");
 	}
-}
-
-export function resolveOrganizationTeam(teams: OrganizationTeam[], query: string): OrganizationTeam {
-	const trimmedQuery = query.trim();
-	const normalizedQuery = trimmedQuery.toLowerCase();
-	const byId = teams.find((team) => team.id === trimmedQuery);
-	if (byId) return byId;
-
-	const byName = teams.filter((team) => team.name.toLowerCase() === normalizedQuery);
-	if (byName.length === 1) {
-		const team = byName[0];
-		if (team) return team;
-	}
-	if (byName.length > 1) {
-		throw new Error(`Team name "${query}" is ambiguous. Use a team ID instead.`);
-	}
-	throw new Error(`Team "${query}" not found in this organization.`);
 }
 
 export function organizationTeamsCount(scope: OrganizationScope): number {

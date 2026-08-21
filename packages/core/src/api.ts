@@ -35,7 +35,7 @@ import {
 	YELLO_AGENT_CAPABILITIES,
 	type YelloAgentCapability,
 } from "./contracts";
-import type { PiiModes } from "./privacy-filter";
+import type { PiiModes } from "./pii-patterns";
 import { type ChatMessage, type ChatStreamEvent, parseChatRecord, parseChatStreamBlock } from "./s2-chat";
 
 export { ApiError } from "./client";
@@ -134,6 +134,7 @@ export type Session = {
 	session: {
 		id: string;
 		token: string;
+		activeOrganizationId?: string | null;
 	};
 };
 
@@ -1384,6 +1385,17 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			accessToken = null;
 		},
 
+		async setActiveOrganization(organizationId: string | null): Promise<Organization | null> {
+			const result = await request<Organization | { data: Organization | null } | null>(
+				"/api/auth/organization/set-active",
+				{
+					method: "POST",
+					body: JSON.stringify({ organizationId }),
+				},
+			);
+			return result ? unwrapData(result) : null;
+		},
+
 		async listOrganizations(): Promise<Organization[]> {
 			const result = await request<Organization[] | { data: Organization[] }>("/api/auth/organization/list");
 			const organizations = unwrapData(result);
@@ -1441,37 +1453,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				{
 					method: "POST",
 					body: JSON.stringify({ organizationId: orgId, memberIdOrEmail }),
-				},
-			);
-			return unwrapData(result);
-		},
-
-		async listTeams(orgId: string): Promise<OrganizationTeam[]> {
-			const params = new URLSearchParams({ organizationId: orgId });
-			const result = await request<OrganizationTeam[] | { data: OrganizationTeam[] }>(
-				`/api/auth/organization/list-teams?${params.toString()}`,
-			);
-			const teams = unwrapData(result);
-			return Array.isArray(teams) ? teams : [];
-		},
-
-		async createTeam(orgId: string, name: string): Promise<OrganizationTeam> {
-			const result = await request<OrganizationTeam | { data: OrganizationTeam }>(
-				"/api/auth/organization/create-team",
-				{
-					method: "POST",
-					body: JSON.stringify({ organizationId: orgId, name }),
-				},
-			);
-			return unwrapData(result);
-		},
-
-		async deleteTeam(teamId: string, orgId?: string): Promise<{ message: string }> {
-			const result = await request<{ message: string } | { data: { message: string } }>(
-				"/api/auth/organization/remove-team",
-				{
-					method: "POST",
-					body: JSON.stringify({ teamId, ...(orgId ? { organizationId: orgId } : {}) }),
 				},
 			);
 			return unwrapData(result);

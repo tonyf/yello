@@ -1,9 +1,9 @@
-import { defineCommand, defineGroup, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { findAgent, requireHumanRuntime } from "../../lib/runtime.js";
+import { defineGroup } from "../group.js";
 
 async function resolvePersistentAgent(query: string) {
 	const runtime = await requireHumanRuntime();
@@ -12,13 +12,20 @@ async function resolvePersistentAgent(query: string) {
 	return { runtime, agent };
 }
 
-const listCommand = defineCommand({
+const listCommand = define({
 	name: "list",
 	description: "List a persistent agent's API keys",
-	options: { json: jsonFlag },
-	handler: async ({ flags, positional }) =>
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Agent handle, name, or id",
+		},
+		json: jsonArg,
+	},
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const query = positional[0];
+			const query = flags.agent;
 			if (!query) throw new Error("Specify an agent handle, name, or id.");
 			const { runtime, agent } = await resolvePersistentAgent(query);
 			const keys = await runtime.api.listAgentApiKeys(agent.agentId);
@@ -31,16 +38,24 @@ const listCommand = defineCommand({
 		}),
 });
 
-const createCommand = defineCommand({
+const createCommand = define({
 	name: "create",
 	description: "Create a persistent agent API key",
-	options: {
-		name: option(z.string().optional(), { description: "Credential name" }),
-		json: jsonFlag,
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Agent handle, name, or id",
+		},
+		name: {
+			type: "string",
+			description: "Credential name",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const query = positional[0];
+			const query = flags.agent;
 			if (!query) throw new Error("Specify an agent handle, name, or id.");
 			const { runtime, agent } = await resolvePersistentAgent(query);
 			const key = await runtime.api.createAgentApiKey(agent.agentId, flags.name);
@@ -54,13 +69,26 @@ const createCommand = defineCommand({
 		}),
 });
 
-const revokeCommand = defineCommand({
+const revokeCommand = define({
 	name: "revoke",
 	description: "Revoke a persistent agent API key",
-	options: { json: jsonFlag },
-	handler: async ({ flags, positional }) =>
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Agent handle, name, or id",
+		},
+		key: {
+			type: "positional",
+			required: false,
+			description: "API key id",
+		},
+		json: jsonArg,
+	},
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const [query, keyId] = positional;
+			const query = flags.agent;
+			const keyId = flags.key;
 			if (!query || !keyId) throw new Error("Specify an agent and key id.");
 			const { runtime, agent } = await resolvePersistentAgent(query);
 			await runtime.api.revokeAgentApiKey(agent.agentId, keyId);

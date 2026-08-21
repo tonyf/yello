@@ -11,7 +11,6 @@
 		"./s2-chat": "./src/s2-chat.ts",
 		"./chat-offsets": "./src/chat-offsets.ts",
 		"./pii-redaction": "./src/pii-redaction.ts",
-		"./privacy-filter": "./src/privacy-filter.ts",
 		"./pii-patterns": "./src/pii-patterns.ts"
 	},
 	"scripts": {

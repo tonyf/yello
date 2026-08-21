@@ -1,24 +1,31 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 
 const ORG_PLAN_NOTE = "Activate the Org plan in the web dashboard before invites, teams, or org agents will work.";
 
-const createCommand = defineCommand({
+const createCommand = define({
 	name: "create",
 	description: "Create a real organization",
-	options: {
-		slug: option(z.string(), {
+	args: {
+		name: {
+			type: "positional",
+			required: false,
+			multiple: true,
+			description: "Organization display name",
+		},
+		slug: {
+			type: "string",
 			description: "Organization slug",
-		}),
-		json: jsonFlag,
+			required: true,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const name = positional.join(" ").trim();
+			const name = (flags.name ?? []).join(" ").trim();
 			if (!name) throw new Error("Specify an organization name.");
 
 			const runtime = await requireHumanRuntime();

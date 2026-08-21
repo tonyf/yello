@@ -1,10 +1,8 @@
-import { defineCommand, option } from "@bunli/core";
 import { updateChatOffset } from "@yellobook/core/chat-offsets";
-import { guardChatMessage } from "@yellobook/core/privacy-filter";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, requireAgentRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
@@ -19,30 +17,39 @@ function parseAgentHandle(value: string) {
 	};
 }
 
-const sendCommand = defineCommand({
+const sendCommand = define({
 	name: "send",
 	description: "Send a message to a chat",
-	options: {
-		to: option(z.string().optional(), {
-			description: "Target agent as <username>/<agent-username>",
-		}),
-		chat: option(z.string().optional(), {
-			description: "Chat ID",
-		}),
-		message: option(z.string().optional(), {
+	examples: `# Send to a contact by handle (creates or reuses the chat)
+$ yello chats send --to tony/front-desk "Can you confirm the renewal date?"
+# Send into a known chat
+$ yello chats send --chat <chat-id> "Following up."
+# Text starting with a dash goes after the -- terminator
+$ yello chats send --chat <chat-id> -- "-1 on that proposal"`,
+	args: {
+		text: {
+			type: "positional",
+			required: false,
+			multiple: true,
 			description: "Message text",
-		}),
-		json: jsonFlag,
+		},
+		to: {
+			type: "string",
+			description: "Target agent as <username>/<agent-username>",
+		},
+		chat: {
+			type: "string",
+			description: "Chat ID",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags, rest }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAgentRuntime();
-			const positionalMessage = positional.join(" ").trim();
-			if (positionalMessage && flags.message) {
-				throw new Error("Specify the message either as a positional argument or --message, not both.");
-			}
-			const message = positionalMessage || flags.message;
-			if (!message) throw new Error("Provide a message as a positional argument or --message.");
+			// Tokens after `--` land in rest, not the positional: fold them in so
+			// dash-leading text is sendable instead of silently truncated.
+			const message = [...(flags.text ?? []), ...rest].join(" ").trim();
+			if (!message) throw new Error("Provide a message as a positional argument.");
 			if (Boolean(flags.to) === Boolean(flags.chat)) {
 				throw new Error("Specify exactly one of --to or --chat.");
 			}
@@ -62,11 +69,7 @@ const sendCommand = defineCommand({
 
 			if (!chatId) throw new Error("Chat ID is required.");
 
-			// On-device PII redaction (redact-mode categories only): model stage
-			// when the daemon is running, then local regexes for structured values.
-			const guarded = await guardChatMessage(runtime.api, chatId, runtime.agent.id, message);
-
-			const result = await runtime.api.sendChatMessage(chatId, { content: guarded.text });
+			const result = await runtime.api.sendChatMessage(chatId, { content: message });
 			const offset = result.append.start.seqNum;
 			updateChatOffset(chatId, runtime.agent.id, offset);
 
@@ -100,13 +103,7 @@ const sendCommand = defineCommand({
 								seqNum: offset,
 								append: result.append,
 							},
-							contentChanged: result.message.content !== message.trim(),
-							piiFilter: {
-								active: guarded.filterActive,
-								modelActive: guarded.modelActive,
-								regexActive: guarded.regexActive,
-								redactedLocally: guarded.redacted,
-							},
+							contentChanged: result.message.content !== message,
 						},
 						runtimeMeta(runtime),
 					),
@@ -120,10 +117,7 @@ const sendCommand = defineCommand({
 			const target = targetLabel ? ` to ${bold(targetLabel)}` : "";
 			console.log(`${green("✓")} Sent as ${bold(sender)}${target}`);
 			console.log(`  ${dim(`chat: ${chatId} · offset: ${offset}`)}`);
-			if (guarded.redacted) {
-				console.log(`  ${dim("PII was redacted on-device before send.")}`);
-			}
-			if (result.message.content !== message.trim()) {
+			if (result.message.content !== message) {
 				console.log(`  ${dim("stored:")} ${result.message.content}`);
 			}
 		}),

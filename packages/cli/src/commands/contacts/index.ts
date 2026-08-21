@@ -1,4 +1,4 @@
-import { defineGroup } from "@bunli/core";
+import { defineGroup } from "../group.js";
 import listCommand from "./list.js";
 import removeCommand from "./remove.js";
 import tagCommand from "./tag.js";

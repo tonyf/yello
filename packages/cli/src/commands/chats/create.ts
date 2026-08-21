@@ -1,8 +1,7 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime, resolveManagedActingAgentId } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
@@ -11,15 +10,22 @@ function parseAgentHandle(value: string) {
 	return { ownerHandle, username: username.replace(/^@/, "") };
 }
 
-const createCommand = defineCommand({
+const createCommand = define({
 	name: "create",
 	description: "Create or find a chat",
-	options: {
-		with: option(z.string(), { description: "Peer agent as <owner>/<agent>" }),
-		as: option(z.string().optional(), { description: "Managed agent handle, name, or id" }),
-		json: jsonFlag,
+	args: {
+		with: {
+			type: "string",
+			description: "Peer agent as <owner>/<agent>",
+			required: true,
+		},
+		as: {
+			type: "string",
+			description: "Managed agent handle, name, or id",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const target = parseAgentHandle(flags.with);

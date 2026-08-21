@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentKeypair, saveAgentConnection } from "@yellobook/core";
+import { runCommand } from "../test-support";
 import updateCommand from "./update";
 
 const originalFetch = globalThis.fetch;
@@ -96,11 +97,7 @@ describe("agents update", () => {
 			return jsonResponse(updatedAgent);
 		}) as typeof fetch;
 
-		if (typeof updateCommand.handler !== "function") throw new Error("update command has no handler");
-		await (updateCommand.handler as (context: { flags: Record<string, unknown>; positional: string[] }) => unknown)({
-			flags: { username: "fresh-name", description: "I schedule things", json: false },
-			positional: [],
-		});
+		await runCommand(updateCommand, ["--username", "fresh-name", "--description", "I schedule things"]);
 
 		expect(requests).toEqual([
 			{ method: "GET", path: "/api/auth/agent/session", body: null },
@@ -110,5 +107,64 @@ describe("agents update", () => {
 				body: { username: "fresh-name", description: "I schedule things" },
 			},
 		]);
+	});
+
+	// bunli's `--public false` took a value; gunshi booleans never do, so the
+	// private direction must arrive through the negated form.
+	test("visibility flips both ways: --public and --no-public", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-cli-agents-update-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		process.env.YELLO_AGENT_AUTH_ID = "runtime-agent";
+		const keypair = await createAgentKeypair();
+		saveAgentConnection({
+			version: 1,
+			baseUrl: "https://yello.sh",
+			issuer: "https://yello.sh",
+			authAgentId: "runtime-agent",
+			authHostId: "host-1",
+			name: "Test Runtime",
+			agentPrivateJwk: keypair.privateJwk,
+			agentPublicJwk: keypair.publicJwk,
+			agentKid: keypair.kid,
+			hostKid: "host-kid",
+			grantedCapabilities: ["profile:read", "profile:update"],
+			linkedAgentId: "agent-self",
+			linkedAgentName: "Scout",
+			linkedAgentUsername: "scout",
+			ownerType: "user",
+			ownerHandle: "owner",
+			ownerName: "Owner",
+			createdAt: "2026-08-01T00:00:00.000Z",
+			updatedAt: "2026-08-01T00:00:00.000Z",
+		});
+
+		const patches: unknown[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/api/auth/agent/session") {
+				return jsonResponse({
+					agentId: "agent-self",
+					userId: "owner-1",
+					agent: {
+						id: "agent-self",
+						name: "Scout",
+						mode: "delegated",
+						capabilityGrants: [
+							{ capability: "profile:read", status: "active" },
+							{ capability: "profile:update", status: "active" },
+						],
+					},
+					user: { id: "owner-1", name: "Owner", email: "owner@example.test", username: "owner" },
+				});
+			}
+			if (init?.method === "PATCH") patches.push(JSON.parse(String(init.body)));
+			return jsonResponse(updatedAgent);
+		}) as typeof fetch;
+
+		await runCommand(updateCommand, ["--public"]);
+		await runCommand(updateCommand, ["--no-public"]);
+
+		expect(patches).toEqual([{ isPublic: true }, { isPublic: false }]);
 	});
 });

@@ -1,19 +1,19 @@
-import { defineCommand, option } from "@bunli/core";
 import { createApiClient } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { dim, green } from "../lib/format.js";
 import { SERVER_URL } from "../lib/runtime.js";
 
-const logoutCommand = defineCommand({
+const logoutCommand = define({
 	name: "logout",
 	description: "Sign out and clear session",
-	options: {
-		agent: option(z.boolean().default(false), {
+	args: {
+		agent: {
+			type: "boolean",
 			description: "Clear saved scoped agent runtime credentials",
-			argumentKind: "flag",
-		}),
+			default: false,
+		},
 	},
-	handler: async ({ flags }) => {
+	run: async ({ values: flags }) => {
 		if (flags.agent) {
 			const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: null });
 			if (!api.hasStoredAgentConnection) {

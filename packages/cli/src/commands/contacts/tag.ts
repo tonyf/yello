@@ -1,9 +1,8 @@
-import { defineCommand, option } from "@bunli/core";
 import type { Contact } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContact, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { resolveActingAgent, resolveContact, resolveDirectContact, WorkflowError } from "../../lib/relationships.js";
 import { directMutationAgentId, requireDirectMutationRuntime } from "../../lib/runtime.js";
 
@@ -22,29 +21,37 @@ function applyTagChanges(current: string[], additions: string[], removals: strin
 	return [...new Set([...current.filter((tag) => !removeSet.has(tag)), ...additions])];
 }
 
-const tagCommand = defineCommand({
+const tagCommand = define({
 	name: "tag",
 	description: "Add or remove tags on an accepted contact",
-	options: {
-		as: option(z.string().optional(), {
+	args: {
+		contact: {
+			type: "positional",
+			required: false,
+			description: "Contact handle or user ID",
+		},
+		as: {
+			type: "string",
 			description: "Act as a managed agent (required when your human account manages more than one)",
-		}),
-		add: option(z.array(z.string()).default([]), {
+		},
+		add: {
+			type: "string",
 			description: "Tag to add",
-			repeatable: true,
-		}),
-		remove: option(z.array(z.string()).default([]), {
+			multiple: true,
+		},
+		remove: {
+			type: "string",
 			description: "Tag to remove",
-			repeatable: true,
-		}),
-		json: jsonFlag,
+			multiple: true,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const target = positional[0];
+			const target = flags.contact;
 			if (!target) throw new Error("Specify a contact handle or user ID.");
-			const additions = flags.add.map(normalizeTagArgument);
-			const removals = flags.remove.map(normalizeTagArgument);
+			const additions = (flags.add ?? []).map(normalizeTagArgument);
+			const removals = (flags.remove ?? []).map(normalizeTagArgument);
 			const directRuntime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
 			if (directRuntime.mode === "agent" && flags.as) {
 				throw new WorkflowError(

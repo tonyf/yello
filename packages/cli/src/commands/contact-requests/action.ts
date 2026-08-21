@@ -1,9 +1,8 @@
-import { defineCommand, option } from "@bunli/core";
 import type { ContactRequest } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import {
 	assertContactRequestAction,
 	contactRequestPeer,
@@ -54,18 +53,24 @@ async function performAction(action: ContactRequestAction, runtime: { api: ApiCl
 }
 
 export function defineContactRequestAction(action: ContactRequestAction) {
-	return defineCommand({
+	return define({
 		name: action,
 		description: descriptions[action],
-		options: {
-			as: option(z.string().optional(), {
+		args: {
+			request: {
+				type: "positional",
+				required: false,
+				description: "Contact request ID",
+			},
+			as: {
+				type: "string",
 				description: "Scope the action to a managed agent (agent authentication is always self-scoped)",
-			}),
-			json: jsonFlag,
+			},
+			json: jsonArg,
 		},
-		handler: async ({ flags, positional }) =>
+		run: async ({ values: flags }) =>
 			withJsonErrors(flags.json, async () => {
-				const requestId = positional[0];
+				const requestId = flags.request;
 				if (!requestId) throw new Error("Specify a contact request ID.");
 				const directRuntime = await requireDirectMutationRuntime({
 					preferHuman: contactRequestActionPrefersHuman(action, !!flags.as),

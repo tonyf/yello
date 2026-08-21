@@ -1,4 +1,4 @@
-import { defineGroup } from "@bunli/core";
+import { defineGroup } from "../group.js";
 import acceptCommand from "./accept.js";
 import approveCommand from "./approve.js";
 import denyCommand from "./deny.js";

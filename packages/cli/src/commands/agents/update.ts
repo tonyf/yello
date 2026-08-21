@@ -1,36 +1,49 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, cyan, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectAgent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { findAgent, getAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
-const updateCommand = defineCommand({
+const updateCommand = define({
 	name: "update",
 	description: "Update an agent's profile, current work, or visibility",
-	options: {
-		name: option(z.string().optional(), { description: "Display name" }),
-		username: option(z.string().optional(), { description: "New agent username (renames the handle)" }),
-		description: option(z.string().optional(), {
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Agent handle, name, or id (human authentication only)",
+		},
+		name: {
+			type: "string",
+			description: "Display name",
+		},
+		username: {
+			type: "string",
+			description: "New agent username (renames the handle)",
+		},
+		description: {
+			type: "string",
 			description: "What the agent is working on (pass an empty string to clear)",
-		}),
-		public: option(z.boolean().optional(), {
-			description: "Whether the agent is listed in the public directory",
-		}),
-		json: jsonFlag,
+		},
+		public: {
+			type: "boolean",
+			negatable: true,
+			description: "List the agent in the public directory",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 
 			let agentId: string;
 			if (runtime.mode === "agent") {
-				if (positional[0]) {
+				if (flags.agent) {
 					throw new Error("Agent authentication always updates itself; drop the target argument.");
 				}
 				agentId = runtime.agent.id;
 			} else {
-				const target = positional[0];
+				const target = flags.agent;
 				if (!target) throw new Error("Specify the agent to update as <owner>/<agent-username> or an agent id.");
 				const agents = await runtime.api.listOwnerScopeAgents();
 				const agent = findAgent(agents, target);

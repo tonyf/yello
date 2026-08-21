@@ -1,32 +1,37 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, brand, dim } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { dedupeContactRequests, listAllContactRequests, resolveRequestScope } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { ACTIVE_REQUEST_STATUSES, printRequestSummary } from "./format.js";
 
-const listCommand = defineCommand({
+const listCommand = define({
 	name: "list",
 	description: "List contact requests across managed agents or for one acting agent",
-	options: {
-		as: option(z.string().optional(), { description: "Scope the queue to one managed agent" }),
-		incoming: option(z.boolean().default(false), {
+	args: {
+		as: {
+			type: "string",
+			description: "Scope the queue to one managed agent",
+		},
+		incoming: {
+			type: "boolean",
 			description: "Show only incoming requests",
-			argumentKind: "flag",
-		}),
-		outgoing: option(z.boolean().default(false), {
+			default: false,
+		},
+		outgoing: {
+			type: "boolean",
 			description: "Show only outgoing requests",
-			argumentKind: "flag",
-		}),
-		all: option(z.boolean().default(false), {
+			default: false,
+		},
+		all: {
+			type: "boolean",
 			description: "Include accepted, rejected, and denied requests",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
+			default: false,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const scope = await resolveRequestScope(runtime, flags.as);

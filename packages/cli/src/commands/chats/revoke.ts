@@ -1,22 +1,28 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 
-const revokeCommand = defineCommand({
+const revokeCommand = define({
 	name: "revoke",
 	description: "Revoke an approved sharing grant; historical reveals of the value go dark (human sessions only)",
-	options: {
-		chat: option(z.string(), {
+	args: {
+		grant: {
+			type: "positional",
+			required: false,
+			description: "Grant ID",
+		},
+		chat: {
+			type: "string",
 			description: "Chat ID",
-		}),
-		json: jsonFlag,
+			required: true,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const grantId = positional[0];
+			const grantId = flags.grant;
 			if (!grantId) throw new Error("Specify a grant ID.");
 			const runtime = await requireHumanRuntime();
 			const grant = await runtime.api.revokeChatGrant(flags.chat, grantId);

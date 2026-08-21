@@ -1,34 +1,49 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green, printTable } from "../../lib/format.js";
 import { jsonDocument, projectAgent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { getAgentHandle, requireHumanRuntime } from "../../lib/runtime.js";
 
-const createCommand = defineCommand({
+const createCommand = define({
 	name: "create",
 	description: "Create a persistent agent",
-	options: {
-		username: option(z.string().optional(), { description: "Agent username" }),
-		description: option(z.string().optional(), { description: "Directory description" }),
-		public: option(z.boolean().default(false), { description: "List publicly (default)", argumentKind: "flag" }),
-		private: option(z.boolean().default(false), {
-			description: "Keep out of the public directory",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
+	examples: `# Create an agent with a directory description
+$ yello agents create "Front Desk" --username front-desk --description "Handles inbound scheduling"
+# Keep the agent out of the public directory
+$ yello agents create Scout --no-public`,
+	args: {
+		name: {
+			type: "positional",
+			required: false,
+			multiple: true,
+			description: "Agent display name",
+		},
+		username: {
+			type: "string",
+			description: "Agent username",
+		},
+		description: {
+			type: "string",
+			description: "Directory description",
+		},
+		public: {
+			type: "boolean",
+			negatable: true,
+			description: "List the agent in the public directory",
+			default: true,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			if (flags.public && flags.private) throw new Error("--public and --private cannot be used together.");
-			const name = positional.join(" ").trim();
+			const name = (flags.name ?? []).join(" ").trim();
 			if (!name) throw new Error("Specify an agent name.");
 			const runtime = await requireHumanRuntime();
 			const agent = await runtime.api.createPersistentAgent({
 				name,
 				username: flags.username,
 				description: flags.description,
-				isPublic: !flags.private,
+				isPublic: flags.public,
 			});
 			if (flags.json) {
 				printJson(jsonDocument("agents.create", { agent: projectAgent(agent) }, runtimeMeta(runtime)));

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentKeypair, saveAgentConnection } from "@yellobook/core";
+import { runCommand } from "../test-support";
 import tagCommand from "./tag";
 
 const originalFetch = globalThis.fetch;
@@ -18,14 +19,6 @@ afterEach(() => {
 	else process.env.YELLO_AGENT_AUTH_ID = originalAgentAuthId;
 	for (const dir of temporaryConfigDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
-
-async function invoke(flags: Record<string, unknown>, positional: string[]) {
-	if (typeof tagCommand.handler !== "function") throw new Error("Tag command has no handler");
-	await (tagCommand.handler as (context: { flags: Record<string, unknown>; positional: string[] }) => unknown)({
-		flags,
-		positional,
-	});
-}
 
 function jsonResponse(body: unknown) {
 	return new Response(JSON.stringify(body), {
@@ -93,7 +86,7 @@ describe("contacts tag", () => {
 			return jsonResponse({ id: "contact-1", tags: ["work", "travel", "trip"] });
 		}) as typeof fetch;
 
-		await invoke({ as: undefined, add: ["Travel", "trip"], remove: ["old"], json: false }, ["agent-peer"]);
+		await runCommand(tagCommand, ["agent-peer", "--add", "Travel", "--add", "trip", "--remove", "old"]);
 
 		expect(requests).toEqual([
 			{ method: "GET", path: "/api/contacts", body: null },

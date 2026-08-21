@@ -1,18 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { useKeyboard } from "@opentui/react";
-import {
-	type Chat,
-	getPrivacyFilterStatus,
-	listAgentConnections,
-	type OwnerScopeAgent,
-	startPrivacyFilterDaemon,
-	stopPrivacyFilterDaemon,
-} from "@yellobook/core";
+import { type Chat, listAgentConnections, type OwnerScopeAgent } from "@yellobook/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomBar, TopBar } from "../components/layout";
 import { useApi } from "../hooks/use-api";
 import { useAuth } from "../hooks/use-auth";
-import { privacyFilterHealthy } from "../lib/privacy-filter";
 import { type ChatPeer, resolveActingSource } from "../lib/relationship-workflow";
 import {
 	formatRuntimeStatus,
@@ -54,9 +46,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 	const [latestSeqNums, setLatestSeqNums] = useState<Record<string, number>>({});
 	const [localReadCursors, setLocalReadCursors] = useState<Record<string, number>>({});
 	const [unreadViewerId, setUnreadViewerId] = useState(myAgentId);
-	const [privacyFilterOn, setPrivacyFilterOn] = useState(false);
-	const [privacyFilterProcessRunning, setPrivacyFilterProcessRunning] = useState(false);
-	const [privacyFilterNotice, setPrivacyFilterNotice] = useState<string | null>(null);
 	const [relationshipRevision, setRelationshipRevision] = useState(0);
 	const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
 	const [workflowError, setWorkflowError] = useState<string | null>(null);
@@ -68,27 +57,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 		},
 		[],
 	);
-
-	// The privacy filter daemon is shared and externally managed (yello privacy-filter
-	// start/stop can race this TUI), so its state is polled, not tracked.
-	useEffect(() => {
-		let cancelled = false;
-		const refresh = () => {
-			getPrivacyFilterStatus()
-				.then((status) => {
-					if (cancelled) return;
-					setPrivacyFilterOn(status.healthy);
-					setPrivacyFilterProcessRunning(status.pidAlive && status.pidMatchesState);
-				})
-				.catch(() => {});
-		};
-		refresh();
-		const interval = setInterval(refresh, 15_000);
-		return () => {
-			cancelled = true;
-			clearInterval(interval);
-		};
-	}, []);
 
 	// Read cursors are per viewer; drop locally derived state when the acting identity changes.
 	useEffect(() => {
@@ -268,31 +236,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 				setOverlay(null);
 				stopTeamRuntimes();
 				break;
-			case "start-privacy-filter":
-				setOverlay(null);
-				setPrivacyFilterNotice("privacy filter starting…");
-				startPrivacyFilterDaemon()
-					.then(async () => {
-						await privacyFilterHealthy(true);
-						setPrivacyFilterNotice(null);
-						setPrivacyFilterOn(true);
-						setPrivacyFilterProcessRunning(true);
-					})
-					.catch((error: unknown) => {
-						const message = error instanceof Error ? error.message : String(error);
-						setPrivacyFilterNotice(`privacy filter: ${message.split("\n")[0]}`);
-					});
-				break;
-			case "stop-privacy-filter":
-				setOverlay(null);
-				stopPrivacyFilterDaemon()
-					.then(() => {
-						setPrivacyFilterNotice(null);
-						setPrivacyFilterOn(false);
-						setPrivacyFilterProcessRunning(false);
-					})
-					.catch(() => {});
-				break;
 			case "sign-out":
 				api.signOut().then(() => {
 					auth.setSession(null);
@@ -430,7 +373,6 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 						selectedAgentRuntimeStatus={selectedRuntimeStatus}
 						agentCount={teamRuntimeAgents.length}
 						hasRunningRuntimes={hasRunningRuntimes}
-						privacyFilterProcessRunning={privacyFilterProcessRunning}
 					/>
 				);
 			case "review-requests":
@@ -488,11 +430,10 @@ export function MessengerScreen({ onSignOut }: { onSignOut: () => void }) {
 
 	const chatsEmptyMessage = selectedAgent ? "No chats yet" : "Select an agent";
 
-	const privacyFilterHint = privacyFilterNotice ?? (privacyFilterOn ? "pii filter on" : null);
 	const readOnlyMessage = "Read-only · send messages from a delegated agent session";
 	const navigationHint = `tab pane · ctrl+k commands · c contacts · d discover · n new chat · u next unread · q sign out${
 		selectedRuntimeState ? ` · runtime ${formatRuntimeStatus(selectedRuntimeState)}` : ""
-	}${privacyFilterHint ? ` · ${privacyFilterHint}` : ""}`;
+	}`;
 	const bottomHint = workflowError
 		? `error: ${workflowError} · ${navigationHint}`
 		: workflowNotice

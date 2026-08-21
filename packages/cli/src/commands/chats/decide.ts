@@ -1,27 +1,33 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 
 function decisionCommand(action: "approve" | "deny") {
 	const status = action === "approve" ? ("approved" as const) : ("denied" as const);
-	return defineCommand({
+	return define({
 		name: action,
 		description:
 			action === "approve"
 				? "Approve a pending PII share request (human sessions only)"
 				: "Deny a pending PII share request (human sessions only)",
-		options: {
-			chat: option(z.string(), {
+		args: {
+			request: {
+				type: "positional",
+				required: false,
+				description: "Share request ID",
+			},
+			chat: {
+				type: "string",
 				description: "Chat ID",
-			}),
-			json: jsonFlag,
+				required: true,
+			},
+			json: jsonArg,
 		},
-		handler: async ({ flags, positional }) =>
+		run: async ({ values: flags }) =>
 			withJsonErrors(flags.json, async () => {
-				const requestId = positional[0];
+				const requestId = flags.request;
 				if (!requestId) throw new Error("Specify a share request ID.");
 				const runtime = await requireHumanRuntime();
 				const { grantId, ...request } = await runtime.api.decideChatPermissionRequest(

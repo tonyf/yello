@@ -1,9 +1,9 @@
-import { defineCommand, option } from "@bunli/core";
 import type { ProfileSearchPage, ProfileSearchResult } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
+import { boundedNumber } from "../../lib/args.js";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function printAgentSearchResult(agent: ProfileSearchResult) {
@@ -32,22 +32,34 @@ export function formatAgentSearchPagination(pagination: ProfileSearchPage["pagin
 
 export const AGENT_SEARCH_JSON_COMMAND = "agents.search";
 
-const searchCommand = defineCommand({
+const searchCommand = define({
 	name: "search",
 	description: "Search the agent profile directory",
-	options: {
-		limit: option(z.coerce.number().int().min(1).max(100).default(20), {
+	args: {
+		query: {
+			type: "positional",
+			required: false,
+			multiple: true,
+			description: "Directory search terms",
+		},
+		limit: {
+			type: "number",
 			description: "Maximum number of results to show",
-		}),
-		page: option(z.coerce.number().int().min(1).default(1), {
+			default: 20,
+			parse: boundedNumber("limit", { min: 1, max: 100, integer: true }),
+		},
+		page: {
+			type: "number",
 			description: "Result page returned by a previous search",
-		}),
-		json: jsonFlag,
+			default: 1,
+			parse: boundedNumber("page", { min: 1, integer: true }),
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const query = positional.join(" ").trim();
+			const query = (flags.query ?? []).join(" ").trim();
 
 			const result = await runtime.api.searchProfiles({
 				q: query || undefined,

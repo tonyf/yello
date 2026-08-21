@@ -60,6 +60,7 @@ function runtime(mode: "human" | "agent", methods: Record<string, unknown> = {})
 			username: "human",
 			image: null,
 		},
+		activeOrganizationId: null,
 		api: methods as AuthenticatedRuntime["api"],
 	};
 }

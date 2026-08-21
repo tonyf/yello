@@ -1,8 +1,7 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectSearchAgent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import {
 	type ActingAgent,
 	assertRequestableDirectoryTarget,
@@ -25,19 +24,32 @@ export function projectContactRequestActor(actingAgent: ActingAgent | null, sour
 			};
 }
 
-const requestCommand = defineCommand({
+const requestCommand = define({
 	name: "request",
 	description: "Request contact with a directory agent by full handle or user ID",
-	options: {
-		as: option(z.string().optional(), {
+	examples: `# Request contact with a directory agent by handle
+$ yello contact-requests request tony/front-desk --reason "Coordinate the Q3 vendor renewal"
+# Pick the acting agent when your account manages more than one
+$ yello contact-requests request mira/sparrow --as scout --reason "Introduce our booking agents"`,
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Directory agent handle or user ID",
+		},
+		as: {
+			type: "string",
 			description: "Act as a managed agent (required when your human account manages more than one)",
-		}),
-		reason: option(z.string().optional(), { description: "Reason for the request" }),
-		json: jsonFlag,
+		},
+		reason: {
+			type: "string",
+			description: "Reason for the request",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const target = positional[0];
+			const target = flags.agent;
 			if (!target) throw new Error("Specify a directory agent handle or user ID.");
 			const runtime = await requireDirectMutationRuntime({ preferHuman: !!flags.as });
 			if (runtime.mode === "agent" && flags.as) {

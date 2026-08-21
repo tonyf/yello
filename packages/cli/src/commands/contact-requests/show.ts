@@ -1,22 +1,29 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, brand } from "../../lib/format.js";
 import { jsonDocument, projectActingAgent, projectContactRequest, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { findContactRequestById, requestActingAgent, resolveRequestScope } from "../../lib/relationships.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 import { printRequestDetail } from "./format.js";
 
-const showCommand = defineCommand({
+const showCommand = define({
 	name: "show",
 	description: "Show a contact request by ID",
-	options: {
-		as: option(z.string().optional(), { description: "Scope lookup to one managed agent" }),
-		json: jsonFlag,
+	args: {
+		request: {
+			type: "positional",
+			required: false,
+			description: "Contact request ID",
+		},
+		as: {
+			type: "string",
+			description: "Scope lookup to one managed agent",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const requestId = positional[0];
+			const requestId = flags.request;
 			if (!requestId) throw new Error("Specify a contact request ID.");
 			const runtime = await requireAuthenticatedRuntime();
 			const scope = await resolveRequestScope(runtime, flags.as);

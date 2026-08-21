@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { OrganizationTeam, UserScope } from "@yellobook/core";
-import {
-	assertCanInviteOrganizationRole,
-	organizationScopeHasOwnerRole,
-	resolveOrganizationScope,
-	resolveOrganizationTeam,
-} from "./helpers";
+import { assertCanInviteOrganizationRole, organizationScopeHasOwnerRole, resolveOrganizationScope } from "./helpers";
 
 const teams: OrganizationTeam[] = [
 	{ id: "team-1", name: "Platform", organizationId: "org-1" },
@@ -59,20 +54,5 @@ describe("organization command helpers", () => {
 		);
 		expect(() => assertCanInviteOrganizationRole(organization, "member")).not.toThrow();
 		expect(() => assertCanInviteOrganizationRole(organization, "admin")).not.toThrow();
-	});
-
-	test("resolves teams by id or case-insensitive name", () => {
-		expect(resolveOrganizationTeam(teams, "team-2")?.name).toBe("Research");
-		expect(resolveOrganizationTeam(teams, "platform")?.id).toBe("team-1");
-	});
-
-	test("requires a team id for ambiguous team names", () => {
-		expect(() =>
-			resolveOrganizationTeam([...teams, { id: "team-3", name: "Research", organizationId: "org-1" }], "research"),
-		).toThrow('Team name "research" is ambiguous. Use a team ID instead.');
-	});
-
-	test("errors cleanly for missing teams", () => {
-		expect(() => resolveOrganizationTeam(teams, "missing")).toThrow('Team "missing" not found in this organization.');
 	});
 });

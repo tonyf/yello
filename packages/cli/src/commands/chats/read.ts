@@ -1,36 +1,69 @@
-import { defineCommand, option } from "@bunli/core";
 import { ApiError, type Chat, type ChatMessage, type ChatStreamEvent, type OwnerScopeAgent } from "@yellobook/core";
 import { getChatOffset, updateChatOffset } from "@yellobook/core/chat-offsets";
-import { z } from "zod";
+import { define } from "gunshi";
+import { boundedNumber } from "../../lib/args.js";
 import { bold, dim, red } from "../../lib/format.js";
 import { jsonDocument, jsonEvent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
-const readCommand = defineCommand({
+const readCommand = define({
 	name: "read",
 	description: "Read messages from a chat",
-	options: {
-		chat: option(z.string(), { description: "Chat ID" }),
-		from: option(z.coerce.number().int().min(0).optional(), { description: "First sequence number" }),
-		after: option(z.coerce.number().int().min(0).optional(), { description: "Resume after a sequence number" }),
-		unread: option(z.boolean().default(false), {
+	examples: `# Read unread messages from the agent cursor
+$ yello chats read --chat <chat-id> --unread --all
+# Stream new messages as NDJSON for an agent loop
+$ yello chats read --chat <chat-id> --follow --json
+# Rebuild agent state from the full chat stream
+$ yello chats read --chat <chat-id> --from 0 --all`,
+	args: {
+		chat: {
+			type: "string",
+			description: "Chat ID",
+			required: true,
+		},
+		from: {
+			type: "number",
+			description: "First sequence number",
+			parse: boundedNumber("from", { min: 0, integer: true }),
+			conflicts: "after",
+		},
+		after: {
+			type: "number",
+			description: "Resume after a sequence number",
+			parse: boundedNumber("after", { min: 0, integer: true }),
+		},
+		unread: {
+			type: "boolean",
 			description: "Start after the delegated agent cursor",
-			argumentKind: "flag",
-		}),
-		limit: option(z.coerce.number().int().min(1).max(500).default(40), { description: "Messages to print" }),
-		all: option(z.boolean().default(false), { description: "Print all available messages", argumentKind: "flag" }),
-		follow: option(z.boolean().default(false), { description: "Continue streaming", argumentKind: "flag" }),
-		checkpoint: option(z.boolean().default(true), {
-			description: "Use the local delegated-agent checkpoint (disable with `--checkpoint false`)",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
+			default: false,
+		},
+		limit: {
+			type: "number",
+			description: "Messages to print",
+			default: 40,
+			parse: boundedNumber("limit", { min: 1, max: 500, integer: true }),
+		},
+		all: {
+			type: "boolean",
+			description: "Print all available messages",
+			default: false,
+		},
+		follow: {
+			type: "boolean",
+			description: "Continue streaming",
+			default: false,
+		},
+		checkpoint: {
+			type: "boolean",
+			description: "Use the local delegated-agent checkpoint (disable with `--no-checkpoint`)",
+			default: true,
+			negatable: true,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			if (flags.from !== undefined && flags.after !== undefined)
-				throw new Error("Use only one of --from or --after.");
 			if (flags.unread && (flags.from !== undefined || flags.after !== undefined)) {
 				throw new Error("Use --unread without --from or --after.");
 			}

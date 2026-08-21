@@ -1,5 +1,4 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green, printTable } from "../lib/format.js";
 import {
 	bundledSkillDir,
@@ -9,20 +8,27 @@ import {
 	type SkillInstallTarget,
 } from "../lib/skill.js";
 
-const skillCommand = defineCommand({
+const skillCommand = define({
 	name: "skill",
-	description: "Agent skill for AI assistants: `skill show`, `skill install [--project|--dir <path>]`, `skill path`",
-	options: {
-		project: option(z.boolean().default(false), {
+	description: "Show, install, or locate the agent skill for AI assistants",
+	args: {
+		action: {
+			type: "positional",
+			required: false,
+			description: "show, install, or path (default: show)",
+		},
+		project: {
+			type: "boolean",
 			description: "Install into ./.claude/skills of the current project instead of ~/.claude/skills",
-			argumentKind: "flag",
-		}),
-		dir: option(z.string().optional(), {
+			default: false,
+		},
+		dir: {
+			type: "string",
 			description: "Install into a custom skills directory (for non-Claude agent harnesses)",
-		}),
+		},
 	},
-	handler: async ({ flags, positional }) => {
-		const action = positional[0] ?? "show";
+	run: async ({ values: flags }) => {
+		const action = flags.action ?? "show";
 
 		if (action === "show") {
 			// Raw markdown on stdout so any agent harness can ingest it directly.

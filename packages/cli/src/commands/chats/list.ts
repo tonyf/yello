@@ -1,9 +1,9 @@
-import { defineCommand, option } from "@bunli/core";
 import { formatAgentHandle } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
+import { boundedNumber } from "../../lib/args.js";
 import { bold, brand, cyan, dim } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 type ChatParticipant = {
@@ -16,19 +16,25 @@ type ChatParticipant = {
 	isSelf: boolean;
 };
 
-const listCommand = defineCommand({
+const listCommand = define({
 	name: "list",
 	description: "List chats",
-	options: {
-		page: option(z.coerce.number().int().min(1).default(1), {
+	args: {
+		page: {
+			type: "number",
 			description: "Result page returned by a previous chats list",
-		}),
-		limit: option(z.coerce.number().int().min(1).max(100).default(20), {
+			default: 1,
+			parse: boundedNumber("page", { min: 1, integer: true }),
+		},
+		limit: {
+			type: "number",
 			description: "Chats per page (max 100)",
-		}),
-		json: jsonFlag,
+			default: 20,
+			parse: boundedNumber("limit", { min: 1, max: 100, integer: true }),
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			const result = await runtime.api.listChatsPage({ page: flags.page, pageSize: flags.limit });

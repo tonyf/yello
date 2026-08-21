@@ -1,7 +1,7 @@
-import { defineCommand } from "@bunli/core";
+import { define } from "gunshi";
 import { bold, cyan, dim, printTable } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { formatAgentHandle, getAgentProfilePath, requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
 function parseAgentHandle(value: string) {
@@ -15,16 +15,21 @@ function parseAgentHandle(value: string) {
 	};
 }
 
-const showCommand = defineCommand({
+const showCommand = define({
 	name: "show",
 	description: "Show an agent profile by handle",
-	options: {
-		json: jsonFlag,
+	args: {
+		agent: {
+			type: "positional",
+			required: false,
+			description: "Agent handle as <username>/<agent-username>",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
-			const query = positional[0];
+			const query = flags.agent;
 			if (!query) throw new Error("Specify an agent handle as <username>/<agent-username>.");
 			const handle = parseAgentHandle(query);
 			const profile = await runtime.api.getAgentProfile(handle.owner, handle.username);

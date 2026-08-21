@@ -1,16 +1,16 @@
-import { defineCommand } from "@bunli/core";
-import { bold, brand, dim, printTable } from "../lib/format.js";
+import { define } from "gunshi";
+import { bold, brand, dim, green, printTable } from "../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../lib/runtime.js";
 
-const whoamiCommand = defineCommand({
+const whoamiCommand = define({
 	name: "whoami",
 	description: "Show current session info",
-	options: {
-		json: jsonFlag,
+	args: {
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 			// A failed scope fetch is not an empty scope list: swallowing it printed "none"
@@ -29,7 +29,9 @@ const whoamiCommand = defineCommand({
 							mode: runtime.mode,
 							// Org scopes are a human concept; agent permissions are the
 							// capability list on the actor, not an empty scopes array.
-							...(runtime.mode === "human" ? { scopes } : {}),
+							...(runtime.mode === "human"
+								? { scopes, activeOrganizationId: runtime.activeOrganizationId }
+								: {}),
 							agentOwner:
 								runtime.mode === "agent"
 									? (runtime.agentOwner ?? (await runtime.api.getMyAgentOwner().catch(() => null)))
@@ -55,9 +57,11 @@ const whoamiCommand = defineCommand({
 				} else {
 					for (const scope of scopes) {
 						if (scope.type === "personal") {
-							console.log("  personal");
+							const active = runtime.activeOrganizationId === null ? ` ${green("active")}` : "";
+							console.log(`  personal${active}`);
 						} else {
-							console.log(`  ${scope.slug} (${scope.role})`);
+							const active = scope.id === runtime.activeOrganizationId ? ` ${green("active")}` : "";
+							console.log(`  ${scope.slug} (${scope.role})${active}`);
 						}
 					}
 				}

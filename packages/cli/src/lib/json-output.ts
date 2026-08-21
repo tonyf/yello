@@ -1,12 +1,12 @@
-import { option } from "@bunli/core";
-import { z } from "zod";
+import type { ArgSchema } from "gunshi";
 import { jsonError } from "./json-contract.js";
 
 /** Shared `--json` flag for commands that support machine-readable output. */
-export const jsonFlag = option(z.boolean().default(false), {
+export const jsonArg = {
+	type: "boolean",
 	description: "Output machine-readable JSON (no ANSI formatting)",
-	argumentKind: "flag",
-});
+	default: false,
+} as const satisfies ArgSchema;
 
 /** Pretty-printed JSON document (stable two-space indentation, no ANSI codes). */
 export function formatJson(data: unknown): string {

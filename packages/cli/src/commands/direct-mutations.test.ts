@@ -8,6 +8,7 @@ import sendChatCommand from "./chats/send";
 import { defineContactRequestAction } from "./contact-requests/action";
 import listContactsCommand from "./contacts/list";
 import removeContactCommand from "./contacts/remove";
+import { runCommand } from "./test-support";
 
 const originalFetch = globalThis.fetch;
 const originalConfigDir = process.env.YELLO_CONFIG_DIR;
@@ -52,18 +53,6 @@ async function useDirectAgentEnv() {
 	});
 }
 
-async function invoke(
-	command: { name: string; handler?: unknown },
-	flags: Record<string, unknown>,
-	positional: string[] = [],
-) {
-	if (typeof command.handler !== "function") throw new Error(`Command ${command.name} has no handler`);
-	await (command.handler as (context: { flags: Record<string, unknown>; positional: string[] }) => unknown)({
-		flags,
-		positional,
-	});
-}
-
 function jsonResponse(body: unknown, status = 200) {
 	return new Response(JSON.stringify(body), {
 		status,
@@ -83,7 +72,7 @@ describe("least-privilege direct mutation commands", () => {
 				return jsonResponse({ id: "request-1", status: action === "accept" ? "accepted" : "rejected" });
 			}) as typeof fetch;
 
-			await invoke(defineContactRequestAction(action), { as: undefined, json: false }, ["request-1"]);
+			await runCommand(defineContactRequestAction(action), ["request-1"]);
 
 			expect(paths).toEqual(["PATCH /api/contact-requests/request-1"]);
 		});
@@ -127,7 +116,7 @@ describe("least-privilege direct mutation commands", () => {
 				return jsonResponse({ removed: true, revokedGrantCount: 0 });
 			}) as typeof fetch;
 
-			await invoke(removeContactCommand, { as: undefined, json: false }, [target]);
+			await runCommand(removeContactCommand, [target]);
 
 			expect(paths).toEqual(["GET /api/contacts", "DELETE /api/contacts/contact-1"]);
 		});
@@ -143,7 +132,7 @@ describe("least-privilege direct mutation commands", () => {
 			return jsonResponse({ data: [], page: { cursor: null, hasMore: false } });
 		}) as typeof fetch;
 
-		await invoke(listContactsCommand, { as: undefined, cursor: undefined, json: false });
+		await runCommand(listContactsCommand, []);
 
 		expect(paths).toEqual(["GET /api/contacts"]);
 	});
@@ -179,7 +168,7 @@ describe("least-privilege direct mutation commands", () => {
 		}) as typeof fetch;
 
 		try {
-			await invoke(sendChatCommand, { chat: "chat-1", to: undefined, message: "hello", json: false });
+			await runCommand(sendChatCommand, ["--chat", "chat-1", "hello"]);
 			expect.unreachable("Expected message send to fail");
 		} catch (error) {
 			expect(error).toBeInstanceOf(Error);
@@ -187,6 +176,39 @@ describe("least-privilege direct mutation commands", () => {
 			expect((error as Error & { code?: string }).code).toBe("private_agent_not_public");
 		}
 		expect(paths).toContain("POST /api/chats/chat-1/messages");
+	});
+
+	// Tokens after `--` arrive in ctx.rest, not the positional; the handler folds
+	// them into the message so dash-leading text is sendable.
+	test("send folds post-terminator tokens into the message", async () => {
+		await useDirectAgentEnv();
+		const bodies: unknown[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/api/auth/agent/session") {
+				return jsonResponse({
+					agentId: "agent-self",
+					userId: "owner-1",
+					agent: {
+						id: "agent-self",
+						name: "Test Runtime",
+						mode: "delegated",
+						capabilityGrants: [],
+					},
+					user: { id: "owner-1", name: "Owner", email: "owner@example.test", username: "owner" },
+				});
+			}
+			if ((init?.method ?? "GET") === "GET") return jsonResponse({ error: "Policy unavailable" }, 404);
+			bodies.push(JSON.parse(String(init?.body)));
+			return jsonResponse({ error: "stop here" }, 403);
+		}) as typeof fetch;
+
+		try {
+			await runCommand(sendChatCommand, ["--chat", "chat-1", "hello", "--", "-dash", "tail"]);
+		} catch {
+			// The mocked send fails after the body is captured; only the body matters.
+		}
+		expect(bodies).toEqual([{ content: "hello -dash tail" }]);
 	});
 
 	test("create resolves the peer handle through its profile and posts canonical ids", async () => {
@@ -236,7 +258,7 @@ describe("least-privilege direct mutation commands", () => {
 			});
 		}) as typeof fetch;
 
-		await invoke(createChatCommand, { with: "other/peer", as: undefined, json: false });
+		await runCommand(createChatCommand, ["--with", "other/peer"]);
 
 		expect(requests).toEqual([
 			{ path: "GET /api/auth/agent/session", body: null },

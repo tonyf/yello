@@ -1,11 +1,10 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { defineCommand, option } from "@bunli/core";
-import { type Chat, type ChatMessage, type ChatStreamEvent, ensurePrivacyFilterDaemon } from "@yellobook/core";
-import { z } from "zod";
+import type { Chat, ChatMessage, ChatStreamEvent } from "@yellobook/core";
+import { type Args, type ArgValues, define } from "gunshi";
+import { boundedNumber } from "../lib/args.js";
 import { cyan, dim, green, red } from "../lib/format.js";
-import { guardGatewayReply } from "../lib/gateway/guard.js";
 import { gatewayMessageReceivedLog, gatewayRunnerFailureLog } from "../lib/gateway/logging.js";
 import {
 	composeGatewayMonitorAgent,
@@ -16,11 +15,7 @@ import {
 	type GatewayPeer,
 	getChatPeer,
 } from "../lib/gateway/prompt.js";
-import {
-	deliverGatewayReply,
-	type GatewayPreparedReply,
-	guardGatewayReplyForPersistence,
-} from "../lib/gateway/reply.js";
+import { deliverGatewayReply } from "../lib/gateway/reply.js";
 import { type ResolvedGatewayAgent, resolveGatewayAgent } from "../lib/gateway/resolve-agent.js";
 import {
 	assertRunnerAvailable,
@@ -50,7 +45,7 @@ import {
 	writeGatewayProcessIdentity,
 } from "../lib/gateway/state.js";
 import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
-import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
+import { jsonArg, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
 import { type CliPresenceLease, startGatewayPresence } from "../lib/presence.js";
 import { SERVER_URL } from "../lib/runtime.js";
 import { installSkill, SKILL_NAME } from "../lib/skill.js";
@@ -61,20 +56,83 @@ type GatewayMessage = ChatMessage & {
 	createdAt: string;
 };
 
-type GatewayFlags = {
-	dir?: string;
-	"from-start": boolean;
-	"poll-interval": number;
-	concurrency: number;
-	"run-timeout": number;
-	"runner-arg": string[];
-	"no-skill": boolean;
-	detach: boolean;
-	foreground: boolean;
-	stop: boolean;
-	status: boolean;
-	json: boolean;
-};
+const gatewayArgs = {
+	agent: {
+		type: "positional",
+		required: false,
+		description: "Agent handle, name, or id to serve",
+	},
+	runner: {
+		type: "positional",
+		required: false,
+		description: "Runner to drive: claude or codex",
+	},
+	dir: {
+		type: "string",
+		description: "Working directory for runner sessions and gateway state",
+	},
+	"from-start": {
+		type: "boolean",
+		description: "Replay full history when no checkpoint exists",
+		default: false,
+	},
+	"poll-interval": {
+		type: "number",
+		description: "Chat discovery SSE reconnect delay in seconds",
+		default: 15,
+		parse: boundedNumber("poll-interval", { min: 3 }),
+	},
+	concurrency: {
+		type: "number",
+		description: "Maximum concurrent runner processes",
+		default: 2,
+		parse: boundedNumber("concurrency", { min: 1, integer: true }),
+	},
+	"run-timeout": {
+		type: "number",
+		description: "Runner invocation timeout in seconds",
+		default: 300,
+		parse: boundedNumber("run-timeout", { min: 1 }),
+	},
+	"runner-arg": {
+		type: "string",
+		description: "Extra argument appended to every runner invocation",
+		multiple: true,
+	},
+	// A real negatable pair, not a literal "no-skill" flag: gunshi's usage
+	// renderer treats every `no-*` key as a negation alias and crashes
+	// annotating a base arg that doesn't exist.
+	skill: {
+		type: "boolean",
+		negatable: true,
+		description: "Install the yello-agent skill into the working directory",
+		default: true,
+	},
+	detach: {
+		type: "boolean",
+		short: "d",
+		description: "Run gateway in the background (the default)",
+		default: false,
+	},
+	foreground: {
+		type: "boolean",
+		description: "Keep the gateway attached to this terminal",
+		default: false,
+	},
+	stop: {
+		type: "boolean",
+		description: "Stop a running gateway for this agent and directory",
+		default: false,
+	},
+	status: {
+		type: "boolean",
+		description: "Show gateway status for this agent and directory",
+		default: false,
+	},
+	json: jsonArg,
+} as const satisfies Args;
+
+type GatewayFlags = ArgValues<typeof gatewayArgs>;
 
 class Semaphore {
 	#available: number;
@@ -155,7 +213,7 @@ class ChatWorker {
 	#chat: Chat | null = null;
 	#peer: GatewayPeer = { name: "Peer", username: null, ownerHandle: null };
 	#pending: GatewayMessage[] = [];
-	#preparedReply: GatewayPreparedReply | null = null;
+	#preparedReply: GatewayPendingReply | null = null;
 	#processing: Promise<void> | null = null;
 	#done: Promise<void> | null = null;
 	#stopped = false;
@@ -339,7 +397,7 @@ class ChatWorker {
 		}
 		if (this.#preparedReply) {
 			const prepared = this.#preparedReply;
-			if (!(await this.guardAndPersistPreparedReply(prepared))) return false;
+			if (!(await this.persistAndDeliverReply(prepared))) return false;
 			const remaining = batch.filter((message) => message.seqNum > prepared.lastSeqNum);
 			return remaining.length === 0 ? true : this.processActiveBatch(remaining);
 		}
@@ -384,38 +442,16 @@ class ChatWorker {
 		}
 
 		if (!result) return false;
-		const preparedReply: GatewayPreparedReply = {
-			unguardedContent: result.text,
+		const preparedReply: GatewayPendingReply = {
+			content: result.text,
 			lastSeqNum,
 			sessionId: result.sessionId,
 		};
 		this.#preparedReply = preparedReply;
-		return this.guardAndPersistPreparedReply(preparedReply);
+		return this.persistAndDeliverReply(preparedReply);
 	}
 
-	private async guardReply(content: string) {
-		// Autonomous sends fail closed: a reply whose PII modes cannot be read
-		// is withheld, not sent raw — nobody is at the terminal to catch an
-		// unguarded message.
-		const guarded = await guardGatewayReply(this.agent.api, this.chatId, this.agent.agentId, content);
-		if (!guarded.ok) {
-			this.output.error(
-				"gateway.reply.blocked",
-				`[chat ${shortId(this.chatId)}] reply withheld: chat PII modes are unreadable`,
-				{ chatId: this.chatId },
-			);
-			return null;
-		}
-		if (guarded.redacted) {
-			this.output.info(`[chat ${shortId(this.chatId)}] PII redacted on-device before send`);
-			this.output.event("gateway.reply.redacted", { chatId: this.chatId, modelActive: guarded.modelActive });
-		}
-		return guarded.text;
-	}
-
-	private async guardAndPersistPreparedReply(prepared: GatewayPreparedReply) {
-		const pending = await guardGatewayReplyForPersistence(prepared, (content) => this.guardReply(content));
-		if (!pending) return false;
+	private async persistAndDeliverReply(pending: GatewayPendingReply) {
 		this.state.updateChat(this.chatId, { pendingReply: pending });
 		this.#preparedReply = null;
 		return this.deliverPendingReply(pending);
@@ -652,16 +688,7 @@ async function startDetached(input: {
 
 export function gatewayDaemonChildArgs(argv: string[]) {
 	return [
-		...argv
-			.slice(1)
-			.filter(
-				(arg) =>
-					arg !== "--detach" &&
-					arg !== "-d" &&
-					arg !== "--detach=true" &&
-					arg !== "--foreground" &&
-					arg !== "--foreground=true",
-			),
+		...argv.slice(1).filter((arg) => arg !== "--detach" && arg !== "-d" && arg !== "--foreground"),
 		"--foreground",
 	];
 }
@@ -755,42 +782,15 @@ async function runForeground(input: {
 		releaseStartLock();
 	}
 
-	// The on-device PII filter is one shared per-user daemon: every gateway and
-	// chat session talks to the same socket, so this reuses a healthy daemon and
-	// only cold-starts one when nothing is listening. Unavailable is fine —
-	// replies degrade to regex-only redaction with the server as the backstop —
-	// and shutdown leaves the daemon running for the other sessions using it.
-	const privacyFilter = await ensurePrivacyFilterDaemon();
-	if (privacyFilter.running) {
-		input.output.info(
-			dim(
-				privacyFilter.started
-					? `Privacy filter started (pid ${privacyFilter.pid ?? "?"})`
-					: `Privacy filter already running (pid ${privacyFilter.pid ?? "?"})`,
-			),
-		);
-	} else {
-		input.output.info(
-			dim(`Privacy filter unavailable, replies fall back to regex-only redaction: ${privacyFilter.reason}`),
-		);
-	}
-	input.output.event("gateway.privacy-filter", {
-		running: privacyFilter.running,
-		started: privacyFilter.started,
-		pid: privacyFilter.pid,
-		socketPath: privacyFilter.socketPath,
-		reason: privacyFilter.reason,
-	});
-
 	const identity: GatewayIdentity = {
 		agentName: input.agent.agentName,
 		agentHandle: input.agent.agentHandle,
 		ownerName: input.agent.owner.name,
 		ownerHandle: input.agent.ownerHandle,
 	};
-	const skillDir = input.flags["no-skill"]
-		? null
-		: installGatewaySkill({ dir: input.dir, runtime: input.runtime, output: input.output });
+	const skillDir = input.flags.skill
+		? installGatewaySkill({ dir: input.dir, runtime: input.runtime, output: input.output })
+		: null;
 	const systemPrompt = composeGatewaySystemPrompt({ identity, runtime: input.runtime, skillDir });
 	const claudeAgents =
 		input.runtime === "claude" ? { [GATEWAY_MONITOR_AGENT_NAME]: composeGatewayMonitorAgent() } : null;
@@ -855,7 +855,7 @@ async function runForeground(input: {
 					runtime: input.runtime,
 					cwd: input.dir,
 					fromStart: input.flags["from-start"],
-					extraArgs: input.flags["runner-arg"],
+					extraArgs: input.flags["runner-arg"] ?? [],
 					timeoutMs: input.flags["run-timeout"] * 1000,
 					semaphore,
 					processRegistry,
@@ -900,62 +900,19 @@ async function runForeground(input: {
 	await new Promise(() => {});
 }
 
-const gatewayCommand = defineCommand({
+const gatewayCommand = define({
 	name: "gateway",
-	description: "Run a local gateway for an agent: yello gateway <agent> <claude|codex>",
-	options: {
-		dir: option(z.string().optional(), {
-			description: "Working directory for runner sessions and gateway state",
-		}),
-		"from-start": option(z.boolean().default(false), {
-			description: "Replay full history when no checkpoint exists",
-			argumentKind: "flag",
-		}),
-		"poll-interval": option(z.coerce.number().min(3).default(15), {
-			description: "Chat discovery SSE reconnect delay in seconds",
-		}),
-		concurrency: option(z.coerce.number().int().min(1).default(2), {
-			description: "Maximum concurrent runner processes",
-		}),
-		"run-timeout": option(z.coerce.number().min(1).default(300), {
-			description: "Runner invocation timeout in seconds",
-		}),
-		"runner-arg": option(z.array(z.string()).default([]), {
-			description: "Extra argument appended to every runner invocation",
-			repeatable: true,
-		}),
-		"no-skill": option(z.boolean().default(false), {
-			description: "Skip installing the yello-agent skill into the working directory",
-			argumentKind: "flag",
-		}),
-		detach: option(z.boolean().default(false), {
-			short: "d",
-			description: "Run gateway in the background (the default)",
-			argumentKind: "flag",
-		}),
-		foreground: option(z.boolean().default(false), {
-			description: "Keep the gateway attached to this terminal",
-			argumentKind: "flag",
-		}),
-		stop: option(z.boolean().default(false), {
-			description: "Stop a running gateway for this agent and directory",
-			argumentKind: "flag",
-		}),
-		status: option(z.boolean().default(false), {
-			description: "Show gateway status for this agent and directory",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
-	},
-	handler: async ({ flags, positional }) =>
+	description: "Run a local gateway that lets an agent runner answer chats",
+	args: gatewayArgs,
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const typedFlags = flags as GatewayFlags;
+			const typedFlags: GatewayFlags = flags;
 			validateControlFlags(typedFlags);
 
-			const agentQuery = positional[0];
+			const agentQuery = typedFlags.agent;
 			if (!agentQuery) throw new Error("Specify an agent to serve.");
 			const controlMode = typedFlags.stop || typedFlags.status;
-			const runtime = parseRuntime(positional[1], controlMode ? "control" : "run");
+			const runtime = parseRuntime(typedFlags.runner, controlMode ? "control" : "run");
 			const dir = resolve(typedFlags.dir ?? process.cwd());
 			const agent = await resolveGatewayAgent(agentQuery, controlMode ? "control" : "run");
 			const pidFile = gatewayPidPath(dir, agent.agentId);

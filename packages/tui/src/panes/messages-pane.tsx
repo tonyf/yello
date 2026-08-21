@@ -4,7 +4,6 @@ import { PaneHeader } from "../components/layout";
 import { RedactedText } from "../components/redacted-text";
 import { useApi } from "../hooks/use-api";
 import { useChatReveals } from "../hooks/use-chat-reveals";
-import { guardTuiMessage } from "../lib/privacy-filter";
 import { C } from "../theme";
 
 export function MessagesPane({
@@ -89,8 +88,7 @@ export function MessagesPane({
 		sendingRef.current = true;
 		setSendError(null);
 		try {
-			const guarded = await guardTuiMessage(api, selectedChat.id, myAgentId, content);
-			await api.sendChatMessage(selectedChat.id, { content: guarded.text });
+			await api.sendChatMessage(selectedChat.id, { content });
 			setComposerText("");
 			reveals.refresh();
 		} catch (error) {

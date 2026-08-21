@@ -1,4 +1,3 @@
-import { defineCommand, option } from "@bunli/core";
 import {
 	createApiClient,
 	DEFAULT_AGENT_CAPABILITIES,
@@ -7,10 +6,10 @@ import {
 	type DeviceTokenResponse,
 	resolveRuntimeSessionKey,
 } from "@yellobook/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, brand, cyan, dim, green } from "../lib/format.js";
 import { jsonDocument, jsonEvent } from "../lib/json-contract.js";
-import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
+import { jsonArg, printJson, printJsonLine, withJsonErrors } from "../lib/json-output.js";
 import { CLIENT_ID, findProjectRoot, getProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
 
 function parseCapabilities(value: string | undefined) {
@@ -30,10 +29,9 @@ export function getMissingRuntimeCapabilities(grantedCapabilities: string[], req
 	return requestedCapabilities.filter((capability) => !granted.has(capability));
 }
 
-export function resolveAgentVisibility(input: { public: boolean; private: boolean; environment?: string }) {
-	if (input.public && input.private) throw new Error("--public and --private cannot be used together.");
-	if (input.public) return true;
-	if (input.private) return false;
+export function resolveAgentVisibility(input: { public?: boolean; environment?: string }) {
+	// An explicit --public / --no-public always beats the environment default.
+	if (input.public !== undefined) return input.public;
 	return input.environment === "1";
 }
 
@@ -218,8 +216,7 @@ async function runAgentLogin(flags: {
 	host?: string;
 	session?: string;
 	open: boolean;
-	public: boolean;
-	private: boolean;
+	public?: boolean;
 	json: boolean;
 }) {
 	const json = flags.json;
@@ -244,7 +241,6 @@ async function runAgentLogin(flags: {
 
 	const isPublic = resolveAgentVisibility({
 		public: flags.public,
-		private: flags.private,
 		environment: process.env.YELLO_AGENT_PUBLIC,
 	});
 	const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: null });
@@ -397,45 +393,54 @@ async function runAgentLogin(flags: {
 	console.log(`  Saved scoped runtime credentials to ${dim("~/.config/yello/agent-auth")}`);
 }
 
-const loginCommand = defineCommand({
+const loginCommand = define({
 	name: "login",
 	description: "Sign in via device authorization",
-	options: {
-		agent: option(z.boolean().default(false), {
+	examples: `# Sign in as a human with device authorization
+$ yello login
+# Authorize a scoped ephemeral agent runtime
+$ yello login --agent --name "Scout runtime"`,
+	args: {
+		agent: {
+			type: "boolean",
 			description: "Request scoped agent runtime authorization instead of human login",
-			argumentKind: "flag",
-		}),
-		name: option(z.string().optional(), {
+			default: false,
+		},
+		name: {
+			type: "string",
 			description: "Agent runtime name shown during approval",
-		}),
-		capabilities: option(z.string().optional(), {
+		},
+		capabilities: {
+			type: "string",
 			description: "Comma or space separated agent capability list",
-		}),
-		reason: option(z.string().optional(), {
+		},
+		reason: {
+			type: "string",
 			description: "Reason shown during agent approval",
-		}),
-		host: option(z.string().optional(), {
+		},
+		host: {
+			type: "string",
 			description: "Host name for this machine or supervisor",
-		}),
-		session: option(z.string().optional(), {
+		},
+		session: {
+			type: "string",
 			description:
 				"Bind the agent identity to this session key (overrides CODEX_THREAD_ID / CLAUDE_CODE_SESSION_ID detection)",
-		}),
-		open: option(z.boolean().default(false), {
+		},
+		open: {
+			type: "boolean",
 			description: "Open the approval URL in the browser",
-			argumentKind: "flag",
-		}),
-		public: option(z.boolean().default(false), {
-			description: "Make the ephemeral agent publicly discoverable",
-			argumentKind: "flag",
-		}),
-		private: option(z.boolean().default(false), {
-			description: "Keep the ephemeral agent out of the public directory",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
+			default: false,
+		},
+		public: {
+			type: "boolean",
+			negatable: true,
+			description:
+				"Make the ephemeral agent publicly discoverable (force private with `--no-public`; unset, YELLO_AGENT_PUBLIC decides)",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			if (flags.agent) {
 				await runAgentLogin(flags);

@@ -1,27 +1,39 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { withPlanLimitHint } from "../../lib/billing.js";
 import { bold, green, printTable } from "../../lib/format.js";
 import { jsonDocument, projectOrganizationScope, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 import { assertCanInviteOrganizationRole, resolveOrganizationScope } from "./helpers.js";
 
-export const organizationInvitationRoleSchema = z.enum(["member", "admin", "owner"]).default("member");
+export const organizationInvitationRoles = ["member", "admin", "owner"] as const;
 
-const inviteCommand = defineCommand({
+const inviteCommand = define({
 	name: "invite",
 	description: "Invite a member to an organization",
-	options: {
-		role: option(organizationInvitationRoleSchema, {
+	args: {
+		organization: {
+			type: "positional",
+			required: false,
+			description: "Organization slug",
+		},
+		email: {
+			type: "positional",
+			required: false,
+			description: "Email address to invite",
+		},
+		role: {
+			type: "enum",
+			choices: organizationInvitationRoles,
 			description: "Role to grant (member, admin, or owner)",
-		}),
-		json: jsonFlag,
+			default: "member",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const slug = positional[0];
-			const email = positional[1];
+			const slug = flags.organization;
+			const email = flags.email;
 			if (!slug) throw new Error("Specify an organization slug.");
 			if (!email) throw new Error("Specify an email address to invite.");
 

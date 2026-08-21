@@ -1,0 +1,96 @@
+import { describe, expect, test } from "bun:test";
+import type { HelpContext } from "./usage";
+import { renderHelp } from "./usage";
+
+const commonArgs = {
+	help: { type: "boolean", short: "h", description: "Display this help message" },
+	version: { type: "boolean", short: "v", description: "Display this version" },
+} as const;
+
+const subCommands = new Map<string, object>([
+	["yello", { name: "yello", description: "Yello command-line interface", examples: "$ yello login" }],
+	["login", { name: "login", description: "Sign in via device authorization" }],
+	["whoami", { name: "whoami", description: "Show current session info" }],
+	[
+		"orgs",
+		{
+			name: "orgs",
+			description: "Manage organizations",
+			subCommands: {
+				list: { name: "list", description: "List organizations in your scopes" },
+				use: {
+					name: "use",
+					description: "Set this session's active organization",
+					examples: "$ yello orgs use acme",
+					args: {
+						organization: { type: "positional", description: "Organization slug" },
+					},
+				},
+			},
+		},
+	],
+]);
+
+function context(overrides: Partial<HelpContext>): HelpContext {
+	return {
+		commandPath: [],
+		args: { ...commonArgs },
+		env: { name: "yello", version: "9.9.9", subCommands: subCommands as HelpContext["env"]["subCommands"] },
+		...overrides,
+	};
+}
+
+describe("renderHelp", () => {
+	test("root help hides the injected entry, shows examples and the llms footer", () => {
+		const help = renderHelp(context({}));
+
+		expect(help).toContain("yello");
+		expect(help).toContain("v9.9.9");
+		expect(help).toContain("login");
+		expect(help).not.toContain("Yello command-line interface");
+		expect(help).toContain("$ yello login");
+		expect(help).toContain("yello --llms");
+		expect(help).toContain("-h, --help");
+	});
+
+	test("group help lists subcommands with positional hints and no llms footer", () => {
+		const help = renderHelp(context({ name: "orgs", description: "Manage organizations", commandPath: ["orgs"] }));
+
+		expect(help).toContain("Manage organizations");
+		expect(help).toContain("yello orgs <command> [args] [flags]");
+		expect(help).toContain("use <organization>");
+		expect(help).toContain("List organizations in your scopes");
+		expect(help).not.toContain("--llms");
+	});
+
+	test("leaf help renders arguments, flag labels, and the node's examples", () => {
+		const help = renderHelp(
+			context({
+				name: "use",
+				description: "Set this session's active organization",
+				commandPath: ["orgs", "use"],
+				args: {
+					organization: { type: "positional", description: "Organization slug" },
+					personal: { type: "boolean", description: "Switch back to the personal scope" },
+					mode: { type: "enum", choices: ["a", "b"], description: "Pick one" },
+					count: { type: "number", short: "c", default: 2, description: "How many" },
+					quiet: { type: "boolean", default: false, description: "Say less" },
+					enabled: { type: "boolean", negatable: true, default: true, description: "Toggle" },
+					...commonArgs,
+				},
+			}),
+		);
+
+		expect(help).toContain("yello orgs use <organization> [flags]");
+		expect(help).toContain("organization  Organization slug");
+		expect(help).toContain("--mode <a|b>");
+		expect(help).toContain("-c, --count <n>");
+		expect(help).toContain("How many (default: 2)");
+		// A false boolean default is the flag's plain meaning, not a note.
+		expect(help).toContain("Say less");
+		expect(help).not.toContain("Say less (default: false)");
+		expect(help).toContain("--[no-]enabled");
+		expect(help).toContain("Toggle (default: true)");
+		expect(help).toContain("$ yello orgs use acme");
+	});
+});

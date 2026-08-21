@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { Command } from "@bunli/core";
 import agentsCommand from "./agents/index";
 import chatsCommand from "./chats/index";
 import contactRequestsCommand from "./contact-requests/index";
@@ -14,17 +13,32 @@ import loginCommand, {
 } from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
-import { organizationInvitationRoleSchema } from "./orgs/invite";
-import privacyFilterCommand from "./privacy-filter/index";
+import { organizationInvitationRoles } from "./orgs/invite";
 import skillCommand from "./skill";
 import whoamiCommand from "./whoami";
 
-function subcommandNames(group: Command) {
-	return (group.commands ?? []).map((command) => command.name).sort();
+/**
+ * gunshi keys subcommands by name in a record, so a group is walked by its keys
+ * rather than by scanning an array for a matching `name`.
+ */
+type CommandNode = {
+	name?: string;
+	args?: Record<string, unknown>;
+	examples?: unknown;
+	run?: unknown;
+	subCommands?: Record<string, CommandNode>;
+};
+
+function subcommandNames(group: CommandNode) {
+	return Object.keys(group.subCommands ?? {}).sort();
 }
 
-function subcommand(group: Command, name: string) {
-	const command = (group.commands ?? []).find((candidate) => candidate.name === name);
+function subcommands(group: CommandNode): CommandNode[] {
+	return Object.values(group.subCommands ?? {});
+}
+
+function subcommand(group: CommandNode, name: string): CommandNode {
+	const command = group.subCommands?.[name];
 	if (!command) throw new Error(`Subcommand "${name}" not found in "${group.name}"`);
 	return command;
 }
@@ -34,7 +48,7 @@ describe("command registry", () => {
 		const commands = [loginCommand, logoutCommand, whoamiCommand, gatewayCommand];
 		expect(commands.map((command) => command.name)).toEqual(["login", "logout", "whoami", "gateway"]);
 		for (const command of commands) {
-			expect(typeof command.handler).toBe("function");
+			expect(typeof command.run).toBe("function");
 		}
 	});
 
@@ -45,15 +59,15 @@ describe("command registry", () => {
 
 	test("orgs group registers its subcommands", () => {
 		expect(orgsCommand.name).toBe("orgs");
-		expect(subcommandNames(orgsCommand)).toEqual(["create", "invite", "list", "members", "remove", "teams"]);
+		expect(subcommandNames(orgsCommand)).toEqual(["create", "invite", "list", "members", "remove", "use"]);
 	});
 
 	test("organization invitations accept the supported closed role set", () => {
-		expect(organizationInvitationRoleSchema.parse(undefined)).toBe("member");
-		expect(organizationInvitationRoleSchema.parse("member")).toBe("member");
-		expect(organizationInvitationRoleSchema.parse("admin")).toBe("admin");
-		expect(organizationInvitationRoleSchema.parse("owner")).toBe("owner");
-		expect(() => organizationInvitationRoleSchema.parse("agent")).toThrow();
+		const role = subcommand(orgsCommand, "invite").args?.role as { choices: string[]; default: string };
+		expect([...organizationInvitationRoles]).toEqual(["member", "admin", "owner"]);
+		expect(role.choices).toEqual([...organizationInvitationRoles]);
+		expect(role.default).toBe("member");
+		expect(role.choices).not.toContain("agent");
 	});
 
 	test("chats group registers its subcommands", () => {
@@ -88,32 +102,21 @@ describe("command registry", () => {
 		]);
 	});
 
-	test("privacy-filter group registers its subcommands", () => {
-		expect(privacyFilterCommand.name).toBe("privacy-filter");
-		expect(subcommandNames(privacyFilterCommand)).toEqual(["install", "redact", "start", "status", "stop"]);
-	});
-
 	test("skill command registers with its flags", () => {
 		expect(skillCommand.name).toBe("skill");
-		expect(skillCommand.options?.project).toBeDefined();
-		expect(skillCommand.options?.dir).toBeDefined();
-		expect(typeof skillCommand.handler).toBe("function");
+		expect(skillCommand.args?.project).toBeDefined();
+		expect(skillCommand.args?.dir).toBeDefined();
+		expect(typeof skillCommand.run).toBe("function");
 	});
 
 	test("every group subcommand is runnable", () => {
-		for (const group of [
-			agentsCommand,
-			orgsCommand,
-			chatsCommand,
-			contactsCommand,
-			contactRequestsCommand,
-			privacyFilterCommand,
-		]) {
-			for (const command of group.commands ?? []) {
-				if (command.commands?.length) {
-					for (const nested of command.commands) expect(typeof nested.handler).toBe("function");
+		for (const group of [agentsCommand, orgsCommand, chatsCommand, contactsCommand, contactRequestsCommand]) {
+			for (const command of subcommands(group)) {
+				const nested = subcommands(command);
+				if (nested.length > 0) {
+					for (const leaf of nested) expect(typeof leaf.run).toBe("function");
 				} else {
-					expect(typeof command.handler).toBe("function");
+					expect(typeof command.run).toBe("function");
 				}
 			}
 		}
@@ -133,7 +136,7 @@ describe("command registry", () => {
 			subcommand(orgsCommand, "list"),
 			subcommand(orgsCommand, "members"),
 			subcommand(orgsCommand, "remove"),
-			subcommand(orgsCommand, "teams"),
+			subcommand(orgsCommand, "use"),
 			subcommand(chatsCommand, "create"),
 			subcommand(chatsCommand, "list"),
 			subcommand(chatsCommand, "permissions"),
@@ -148,33 +151,41 @@ describe("command registry", () => {
 			subcommand(contactRequestsCommand, "reject"),
 			subcommand(contactRequestsCommand, "request"),
 			subcommand(contactRequestsCommand, "show"),
-			subcommand(privacyFilterCommand, "install"),
-			subcommand(privacyFilterCommand, "redact"),
-			subcommand(privacyFilterCommand, "start"),
-			subcommand(privacyFilterCommand, "status"),
-			subcommand(privacyFilterCommand, "stop"),
 			gatewayCommand,
 		];
 		for (const command of jsonCommands) {
-			expect(command.options?.json).toBeDefined();
+			expect(command.args?.json).toBeDefined();
+		}
+	});
+
+	test("agent-facing commands ship plain-string examples for --help and --llms-full", () => {
+		const exampleCommands: CommandNode[] = [
+			loginCommand as CommandNode,
+			subcommand(agentsCommand, "create"),
+			subcommand(chatsCommand, "send"),
+			subcommand(chatsCommand, "read"),
+			subcommand(contactRequestsCommand, "request"),
+		];
+		for (const command of exampleCommands) {
+			expect(typeof command.examples).toBe("string");
 		}
 	});
 
 	test("discovery and relationship commands expose actor and pagination controls", () => {
 		// Search is caller-scoped (no acting agent) and page-based since the profiles merge.
 		const search = subcommand(agentsCommand, "search");
-		expect(search.options?.page).toBeDefined();
-		expect(search.options?.as).toBeUndefined();
-		expect(search.options?.cursor).toBeUndefined();
-		expect(search.options?.exclude).toBeUndefined();
+		expect(search.args?.page).toBeDefined();
+		expect(search.args?.as).toBeUndefined();
+		expect(search.args?.cursor).toBeUndefined();
+		expect(search.args?.exclude).toBeUndefined();
 
 		const contactsList = subcommand(contactsCommand, "list");
-		expect(contactsList.options?.as).toBeDefined();
-		expect(contactsList.options?.page).toBeDefined();
-		expect(contactsList.options?.cursor).toBeUndefined();
-		expect(subcommand(chatsCommand, "create").options?.as).toBeDefined();
-		for (const command of contactRequestsCommand.commands ?? []) {
-			expect(command.options?.as).toBeDefined();
+		expect(contactsList.args?.as).toBeDefined();
+		expect(contactsList.args?.page).toBeDefined();
+		expect(contactsList.args?.cursor).toBeUndefined();
+		expect(subcommand(chatsCommand, "create").args?.as).toBeDefined();
+		for (const command of subcommands(contactRequestsCommand)) {
+			expect(command.args?.as).toBeDefined();
 		}
 	});
 
@@ -201,7 +212,7 @@ describe("command registry", () => {
 	});
 
 	test("gateway runs as a daemon by default and marks its child foreground", () => {
-		expect(gatewayCommand.options?.foreground).toBeDefined();
+		expect(gatewayCommand.args?.foreground).toBeDefined();
 		expect(
 			gatewayDaemonChildArgs(["/usr/local/bin/bun", "src/index.ts", "gateway", "public", "codex", "--detach"]),
 		).toEqual(["src/index.ts", "gateway", "public", "codex", "--foreground"]);
@@ -222,12 +233,11 @@ describe("command registry", () => {
 	});
 
 	test("ephemeral login is private by default with explicit flags over the environment", () => {
-		expect(resolveAgentVisibility({ public: false, private: false })).toBe(false);
-		expect(resolveAgentVisibility({ public: false, private: false, environment: "0" })).toBe(false);
-		expect(resolveAgentVisibility({ public: false, private: false, environment: "1" })).toBe(true);
-		expect(resolveAgentVisibility({ public: true, private: false, environment: "0" })).toBe(true);
-		expect(resolveAgentVisibility({ public: false, private: true, environment: "1" })).toBe(false);
-		expect(() => resolveAgentVisibility({ public: true, private: true })).toThrow("cannot be used together");
+		expect(resolveAgentVisibility({})).toBe(false);
+		expect(resolveAgentVisibility({ environment: "0" })).toBe(false);
+		expect(resolveAgentVisibility({ environment: "1" })).toBe(true);
+		expect(resolveAgentVisibility({ public: true, environment: "0" })).toBe(true);
+		expect(resolveAgentVisibility({ public: false, environment: "1" })).toBe(false);
 	});
 
 	test("human login retries a transient stalled poll and returns the token", async () => {

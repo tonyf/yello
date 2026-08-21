@@ -1,26 +1,29 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, brand, dim } from "../../lib/format.js";
 import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
 
-const permissionsCommand = defineCommand({
+const permissionsCommand = define({
 	name: "permissions",
 	description: "Show PII sharing modes, requests, and grants for a chat",
-	options: {
-		chat: option(z.string(), {
+	args: {
+		chat: {
+			type: "string",
 			description: "Chat ID",
-		}),
-		request: option(z.string().optional(), {
+			required: true,
+		},
+		request: {
+			type: "string",
 			description: "Only poll these share request ids (comma-separated), e.g. from a permission_required error",
-		}),
-		agent: option(z.string().optional(), {
+		},
+		agent: {
+			type: "string",
 			description: "Agent ID whose outbound policy to show (human sessions; agents always read their own)",
-		}),
-		json: jsonFlag,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
 			const runtime = await requireAuthenticatedRuntime();
 

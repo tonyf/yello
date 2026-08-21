@@ -21,7 +21,12 @@ export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEF
 export const CLIENT_ID = "yello-tui";
 
 export type ApiClient = ReturnType<typeof createApiClient>;
-export type HumanRuntime = { api: ApiClient; user: Session["user"]; mode: "human" };
+export type HumanRuntime = {
+	api: ApiClient;
+	user: Session["user"];
+	activeOrganizationId: string | null;
+	mode: "human";
+};
 export type AgentRuntime = {
 	api: ApiClient;
 	agent: {
@@ -65,7 +70,12 @@ export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntim
 	if (api.hasStoredToken) {
 		const session = await api.getSession();
 		if (session) {
-			return { api, user: session.user, mode: "human" };
+			return {
+				api,
+				user: session.user,
+				activeOrganizationId: session.session.activeOrganizationId ?? null,
+				mode: "human",
+			};
 		}
 		api.clearSession();
 	}
@@ -113,7 +123,12 @@ async function hydrateDirectHumanRuntime(api: ApiClient): Promise<AuthenticatedR
 		api.clearSession();
 		throw new Error("Authorization expired. Run `yello login` again.");
 	}
-	return { api, user: session.user, mode: "human" };
+	return {
+		api,
+		user: session.user,
+		activeOrganizationId: session.session.activeOrganizationId ?? null,
+		mode: "human",
+	};
 }
 
 /**

@@ -13,7 +13,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import type { RunnerKind } from "./runners.js";
 
-/** Durable reply state. Content has already passed the on-device privacy guard. */
+/** Durable reply state; outbound content is policy-filtered server-side on send. */
 export type GatewayPendingReply = {
 	content: string;
 	lastSeqNum: number;

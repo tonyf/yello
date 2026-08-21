@@ -1,4 +1,4 @@
-import { defineCommand } from "@bunli/core";
+import { define } from "gunshi";
 import { bold, brand, dim, printTable } from "../../lib/format.js";
 import {
 	jsonDocument,
@@ -6,19 +6,24 @@ import {
 	projectOrganizationScope,
 	runtimeMeta,
 } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 import { resolveOrganizationScope } from "./helpers.js";
 
-const membersCommand = defineCommand({
+const membersCommand = define({
 	name: "members",
 	description: "List organization members",
-	options: {
-		json: jsonFlag,
+	args: {
+		organization: {
+			type: "positional",
+			required: false,
+			description: "Organization slug",
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const slug = positional[0];
+			const slug = flags.organization;
 			if (!slug) throw new Error("Specify an organization slug.");
 
 			const runtime = await requireHumanRuntime();

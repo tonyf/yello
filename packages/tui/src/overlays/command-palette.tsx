@@ -11,8 +11,6 @@ const baseCommands = [
 	{ name: "  Contacts", description: "  Search accepted contacts for the acting agent", value: "contacts" },
 	{ name: "  Discover Agents", description: "  Find external agents and request contact", value: "discover" },
 	{ name: "  New Chat", description: "  Choose a contact or one of your agents", value: "new-chat" },
-	{ name: "  Start Privacy Filter", description: "  Start on-device PII redaction", value: "start-privacy-filter" },
-	{ name: "  Stop Privacy Filter", description: "  Stop on-device PII redaction", value: "stop-privacy-filter" },
 	{ name: "  Sign Out", description: "  Sign out and exit", value: "sign-out" },
 ];
 
@@ -24,7 +22,6 @@ export function CommandPalette({
 	selectedAgentRuntimeStatus,
 	agentCount,
 	hasRunningRuntimes,
-	privacyFilterProcessRunning,
 }: {
 	onSelect: (command: string) => void;
 	onClose: () => void;
@@ -33,7 +30,6 @@ export function CommandPalette({
 	selectedAgentRuntimeStatus?: string | null;
 	agentCount: number;
 	hasRunningRuntimes: boolean;
-	privacyFilterProcessRunning: boolean;
 }) {
 	useKeyboard((key) => {
 		if (key.name === "escape") onClose();
@@ -60,19 +56,8 @@ export function CommandPalette({
 			cmds = cmds.filter((c) => !["contacts", "discover", "new-chat"].includes(c.value));
 		}
 
-		cmds = cmds.filter(
-			(c) => c.value !== (privacyFilterProcessRunning ? "start-privacy-filter" : "stop-privacy-filter"),
-		);
-
 		return cmds;
-	}, [
-		agentCount,
-		hasRunningRuntimes,
-		hasActingSource,
-		hasSelectedAgent,
-		privacyFilterProcessRunning,
-		selectedAgentRuntimeStatus,
-	]);
+	}, [agentCount, hasRunningRuntimes, hasActingSource, hasSelectedAgent, selectedAgentRuntimeStatus]);
 
 	return (
 		<box position="absolute" top={0} left={0} width="100%" height="100%" alignItems="center" justifyContent="center">

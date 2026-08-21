@@ -1,5 +1,4 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
+import { define } from "gunshi";
 import { bold, dim, green, printTable } from "../../lib/format.js";
 import {
 	jsonDocument,
@@ -7,24 +6,37 @@ import {
 	projectOrganizationScope,
 	runtimeMeta,
 } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
+import { confirm } from "../../lib/prompt.js";
 import { requireHumanRuntime } from "../../lib/runtime.js";
 import { resolveOrganizationScope } from "./helpers.js";
 
-const removeCommand = defineCommand({
+const removeCommand = define({
 	name: "remove",
 	description: "Remove an organization member",
-	options: {
-		yes: option(z.boolean().default(false), {
-			description: "Skip the interactive confirmation",
+	args: {
+		organization: {
+			type: "positional",
+			required: false,
+			description: "Organization slug",
+		},
+		member: {
+			type: "positional",
+			required: false,
+			description: "Member ID or email address",
+		},
+		yes: {
+			type: "boolean",
 			short: "y",
-		}),
-		json: jsonFlag,
+			description: "Skip the interactive confirmation",
+			default: false,
+		},
+		json: jsonArg,
 	},
-	handler: async ({ flags, positional, prompt }) =>
+	run: async ({ values: flags }) =>
 		withJsonErrors(flags.json, async () => {
-			const slug = positional[0];
-			const memberIdOrEmail = positional[1];
+			const slug = flags.organization;
+			const memberIdOrEmail = flags.member;
 			if (!slug) throw new Error("Specify an organization slug.");
 			if (!memberIdOrEmail) throw new Error("Specify a member ID or email address to remove.");
 
@@ -37,9 +49,9 @@ const removeCommand = defineCommand({
 			const confirmed =
 				flags.yes ||
 				flags.json ||
-				(await prompt.confirm(`Remove ${memberIdOrEmail} from ${organization.slug}?`, {
+				(await confirm(`Remove ${memberIdOrEmail} from ${organization.slug}?`, {
 					default: false,
-					fallbackValue: true,
+					fallback: true,
 				}));
 			if (!confirmed) {
 				console.log(dim("Aborted."));

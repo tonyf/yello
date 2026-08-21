@@ -327,6 +327,7 @@ describe("agents surface", () => {
 
 	test("an empty patch and an unowned row both fail cleanly", async () => {
 		expect((await jsonPatch("/api/agents/agent-1", {})).status).toBe(400);
+		expect((await jsonPatch("/api/agents/agent-1", { image: "https://example.test/avatar.png" })).status).toBe(400);
 		updateQuery.mockResolvedValue([]);
 		const response = await jsonPatch("/api/agents/agent-9", { name: "x" });
 		expect(response.status).toBe(404);

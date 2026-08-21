@@ -23,6 +23,11 @@ if (process.env.SENTRY_DSN) {
 }
 
 const API_BODY_LIMIT_BYTES = 256 * 1024;
+const AVATAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
+
+function isAvatarUpload(method: string, path: string) {
+	return method === "PUT" && (path === "/api/users/me/avatar" || /^\/api\/agents\/[^/]+\/avatar$/.test(path));
+}
 
 // The web app talks to its own origin and reads chat streams from S2 directly.
 function cspConnectSources() {
@@ -60,7 +65,7 @@ const app = new Hono<{ Variables: AuthType }>({
 				scriptSrc: ["'self'"],
 				// Radix/shadcn components set inline style attributes.
 				styleSrc: ["'self'", "'unsafe-inline'"],
-				imgSrc: ["'self'", "data:", "https:"],
+				imgSrc: ["'self'", "blob:", "data:", "https:"],
 				fontSrc: ["'self'", "data:"],
 				connectSrc: cspConnectSources(),
 				frameAncestors: ["'self'"],
@@ -85,12 +90,11 @@ const app = new Hono<{ Variables: AuthType }>({
 		if (c.req.path.startsWith("/api/presence/events")) return next();
 		return timeout(30_000)(c, next);
 	})
-	.use(
-		"/api/*",
+	.use("/api/*", (c, next) =>
 		bodyLimit({
-			maxSize: API_BODY_LIMIT_BYTES,
-			onError: (c) => c.json({ error: "Request body too large" }, 413),
-		}),
+			maxSize: isAvatarUpload(c.req.method, c.req.path) ? AVATAR_BODY_LIMIT_BYTES : API_BODY_LIMIT_BYTES,
+			onError: (context) => context.json({ error: "Request body too large" }, 413),
+		})(c, next),
 	)
 	// Liveness: process is up.
 	.get("/api/health", (c) => c.json({ ok: true }))

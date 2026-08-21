@@ -4,7 +4,7 @@ process.env.DATABASE_URL ??= "postgresql://yello:yello@127.0.0.1:1/yello";
 
 vi.mock("@server/db", () => ({ db: {} }));
 
-const { auth } = await import("../../src/features/auth/auth");
+const { auth, rejectDirectProfileImageMutation } = await import("../../src/features/auth/auth");
 const { stampDeviceSessionClientId } = await import("../../src/features/auth/device-sessions");
 
 describe("human device authorization", () => {
@@ -24,5 +24,11 @@ describe("human device authorization", () => {
 	test("wires device session stamping and the endpoint guard", () => {
 		expect(auth.options.databaseHooks?.session?.create?.before).toBe(stampDeviceSessionClientId);
 		expect(auth.options.hooks?.before).toBeDefined();
+	});
+
+	test.each(["/update-user", "/sign-up/email"])("rejects arbitrary image URLs on %s", (path) => {
+		expect(() => rejectDirectProfileImageMutation(path, { image: "https://example.test/avatar.png" })).toThrow(
+			"Use the Yello avatar upload API",
+		);
 	});
 });

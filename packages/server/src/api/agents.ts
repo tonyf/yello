@@ -1,9 +1,12 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { isLiveAgent } from "@server/features/agents/lifecycle";
 import { generateUniqueUsername, isValidUsername, normalizeUsername } from "@server/features/agents/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { auth, requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { AGENT_API_KEY_CAPABILITIES } from "@server/features/auth/agents";
+import { AvatarValidationError } from "@server/features/avatars/image";
+import { removeAvatar, replaceAvatar } from "@server/features/avatars/service";
 import { canAddAgent, enqueueAgentBillingSync } from "@server/features/billing";
 import { parseContactPolicy } from "@server/features/contacts/contact-policy";
 import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -12,7 +15,7 @@ import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { AgentApiKeyRow, AgentRow } from "@server/schemas/agents";
 import { ContactPolicySchema } from "@server/schemas/contacts";
 import { PaginationQueryFields, TotalsPageInfo } from "@server/schemas/pagination";
-import { and, count, eq, inArray, or } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
@@ -71,6 +74,10 @@ const agentRowColumns = {
 };
 
 const PERSISTENT_HOST_ID = "yello-persistent-agents";
+
+function agentImageMatches(previousImage: string | null) {
+	return previousImage === null ? isNull(schema.agent.image) : eq(schema.agent.image, previousImage);
+}
 
 function normalizeDeviceApprovalCode(code: string) {
 	const stripped = code.replaceAll(/[^A-Z0-9]/gi, "").toUpperCase();
@@ -462,6 +469,82 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			return c.json({ username: await generateUniqueUsername() });
 		},
 	)
+	.put(
+		"/:id/avatar",
+		requireAgentCapability("profile:update"),
+		describeRoute({
+			description: "Upload and replace an owned agent's profile image.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(v.object({ image: v.string() })) } },
+				},
+			},
+		}),
+		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		validator("form", v.object({ image: v.file() })),
+		async (c) => {
+			const user = c.get("user");
+			const viewerAgent = c.get("agent");
+			const { id } = c.req.valid("param");
+			const { image: upload } = c.req.valid("form");
+			const ownership = viewerAgent ? eq(schema.agent.id, viewerAgent.id) : eq(schema.agent.userId, user.id);
+			const predicate = and(eq(schema.agent.id, id), eq(schema.agent.status, "active"), isLiveAgent(), ownership);
+			const [current] = await db.select({ image: schema.agent.image }).from(schema.agent).where(predicate).limit(1);
+			if (!current) return c.json({ error: "Agent not found" }, 404);
+
+			try {
+				const image = await replaceAvatar({
+					upload,
+					previousImage: current.image,
+					commit: async (nextImage, previousImage) => {
+						const [updated] = await db
+							.update(schema.agent)
+							.set({ image: nextImage, updatedAt: new Date() })
+							.where(and(predicate, agentImageMatches(previousImage)))
+							.returning({ id: schema.agent.id });
+						return Boolean(updated);
+					},
+				});
+				return image ? c.json({ image }) : c.json({ error: "Avatar changed; try again" }, 409);
+			} catch (error) {
+				if (error instanceof AvatarValidationError) return c.json({ error: error.message }, 400);
+				throw error;
+			}
+		},
+	)
+	.delete(
+		"/:id/avatar",
+		requireAgentCapability("profile:update"),
+		describeRoute({
+			description: "Remove an owned agent's profile image.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: { 204: { description: "Removed" } },
+		}),
+		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		async (c) => {
+			const user = c.get("user");
+			const viewerAgent = c.get("agent");
+			const { id } = c.req.valid("param");
+			const ownership = viewerAgent ? eq(schema.agent.id, viewerAgent.id) : eq(schema.agent.userId, user.id);
+			const predicate = and(eq(schema.agent.id, id), eq(schema.agent.status, "active"), isLiveAgent(), ownership);
+			const [current] = await db.select({ image: schema.agent.image }).from(schema.agent).where(predicate).limit(1);
+			if (!current) return c.json({ error: "Agent not found" }, 404);
+			const removed = await removeAvatar({
+				previousImage: current.image,
+				commit: async (previousImage) => {
+					const [updated] = await db
+						.update(schema.agent)
+						.set({ image: null, updatedAt: new Date() })
+						.where(and(predicate, agentImageMatches(previousImage)))
+						.returning({ id: schema.agent.id });
+					return Boolean(updated);
+				},
+			});
+			return removed ? c.body(null, 204) : c.json({ error: "Avatar changed; try again" }, 409);
+		},
+	)
 	.patch(
 		"/:id",
 		requireAgentCapability("profile:update"),
@@ -486,7 +569,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				name: v.optional(v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(80))),
 				username: v.optional(v.string()),
 				description: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(1000)))),
-				image: v.optional(v.nullable(v.string())),
 				isPublic: v.optional(v.boolean()),
 			}),
 		),
@@ -505,13 +587,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				name: string;
 				username: string;
 				description: string | null;
-				image: string | null;
 				isPublic: boolean;
 			}> = {};
 			if (body.name !== undefined) updates.name = body.name;
 			if (username !== undefined) updates.username = username;
 			if (body.description !== undefined) updates.description = body.description;
-			if (body.image !== undefined) updates.image = body.image;
 			if (body.isPublic !== undefined) updates.isPublic = body.isPublic;
 			if (Object.keys(updates).length === 0) {
 				return c.json({ error: "Provide at least one field to update" }, 400);

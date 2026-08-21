@@ -9,6 +9,11 @@ const REQUIRED_ENV = {
 	S2_ACCESS_TOKEN: "test-token",
 	CHAT_MESSAGE_SIGNING_PRIVATE_JWK: '{"kty":"OKP"}',
 	SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"),
+	AVATAR_S3_BUCKET: "avatars",
+	AVATAR_S3_ACCESS_KEY_ID: "access-key",
+	AVATAR_S3_SECRET_ACCESS_KEY: "secret-key",
+	AVATAR_S3_ENDPOINT: "https://storage.example.test",
+	AVATAR_S3_REGION: "sjc",
 } as const;
 
 function stubRequiredEnv() {

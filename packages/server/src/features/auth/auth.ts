@@ -1,6 +1,7 @@
 import { apiKey } from "@better-auth/api-key";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { deleteManagedAvatar } from "@server/features/avatars/service";
 import {
 	sendCollaboratorInviteEmail,
 	sendEmail,
@@ -21,6 +22,24 @@ import {
 	stampDeviceSessionClientId,
 	yelloSessionFieldsPlugin,
 } from "./device-sessions";
+
+const deletedUserAvatars = new Map<string, Array<string | null>>();
+
+export function rejectDirectProfileImageMutation(path: string, body: unknown) {
+	if (
+		(path === "/update-user" || path === "/sign-up/email") &&
+		body &&
+		typeof body === "object" &&
+		Object.hasOwn(body, "image")
+	) {
+		throw new APIError("BAD_REQUEST", { message: "Use the Yello avatar upload API" });
+	}
+}
+
+async function yelloAuthBeforeHook(ctx: Parameters<typeof denyDeviceSessionOutsideAllowlist>[0]) {
+	rejectDirectProfileImageMutation(ctx.path, ctx.body);
+	return denyDeviceSessionOutsideAllowlist(ctx);
+}
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -82,6 +101,22 @@ export const auth = betterAuth({
 		autumn({ customerScope: "user_and_organization" }),
 	],
 	databaseHooks: {
+		user: {
+			delete: {
+				before: async (user) => {
+					const agents = await db
+						.select({ image: schema.agent.image })
+						.from(schema.agent)
+						.where(eq(schema.agent.userId, user.id));
+					deletedUserAvatars.set(user.id, [user.image ?? null, ...agents.map((agent) => agent.image)]);
+				},
+				after: async (user) => {
+					const images = deletedUserAvatars.get(user.id) ?? [];
+					deletedUserAvatars.delete(user.id);
+					await Promise.all(images.map(deleteManagedAvatar));
+				},
+			},
+		},
 		session: {
 			create: { before: stampDeviceSessionClientId },
 		},
@@ -90,7 +125,7 @@ export const auth = betterAuth({
 		// Device-authorized (CLI/TUI) sessions may only call an allowlist of
 		// auth endpoints; a leaked bearer token cannot reach account mutation,
 		// admin, or device approval.
-		before: createAuthMiddleware(denyDeviceSessionOutsideAllowlist),
+		before: createAuthMiddleware(yelloAuthBeforeHook),
 		// Agent Auth registration is the ephemeral creation boundary. Keep the
 		// native protocol and annotate only Yello's lifecycle and visibility.
 		after: createAuthMiddleware(async (ctx) => {

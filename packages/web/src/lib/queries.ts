@@ -399,7 +399,6 @@ export function useUpdateAgent() {
 				name?: string;
 				username?: string;
 				description?: string | null;
-				image?: string | null;
 				isPublic?: boolean;
 			};
 		}) => {
@@ -418,6 +417,75 @@ export function useUpdateAgent() {
 			qc.invalidateQueries({ queryKey: ["discovery", "directory"] });
 			qc.invalidateQueries({ queryKey: ["discovery", "contacts"] });
 			qc.invalidateQueries({ queryKey: ["contactRequests", "list"] });
+		},
+	});
+}
+
+function avatarUploadFile(blob: Blob) {
+	return new File([blob], "avatar.png", { type: "image/png" });
+}
+
+export function useUploadUserAvatar() {
+	return useMutation({
+		mutationFn: async (blob: Blob) => {
+			const response = await api.users.me.avatar.$put({ form: { image: avatarUploadFile(blob) } });
+			if (!response.ok) {
+				const error = await response.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to update profile image");
+			}
+			return response.json();
+		},
+	});
+}
+
+export function useRemoveUserAvatar() {
+	return useMutation({
+		mutationFn: async () => {
+			const response = await api.users.me.avatar.$delete();
+			if (!response.ok) {
+				const error = await response.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to remove profile image");
+			}
+		},
+	});
+}
+
+export function useUploadAgentAvatar() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async ({ agentId, blob }: { agentId: string; blob: Blob }) => {
+			const response = await api.agents[":id"].avatar.$put({
+				param: { id: agentId },
+				form: { image: avatarUploadFile(blob) },
+			});
+			if (!response.ok) {
+				const error = await response.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to update profile image");
+			}
+			return response.json();
+		},
+		onSuccess: (_data, variables) => {
+			invalidateOwnedAgentInventories(qc);
+			void qc.invalidateQueries({ queryKey: queryKeys.agents.detail(variables.agentId) });
+			void qc.invalidateQueries({ queryKey: ["profiles"] });
+		},
+	});
+}
+
+export function useRemoveAgentAvatar() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (agentId: string) => {
+			const response = await api.agents[":id"].avatar.$delete({ param: { id: agentId } });
+			if (!response.ok) {
+				const error = await response.json().catch(() => ({}));
+				throw new Error((error as { error?: string }).error ?? "Failed to remove profile image");
+			}
+		},
+		onSuccess: (_data, agentId) => {
+			invalidateOwnedAgentInventories(qc);
+			void qc.invalidateQueries({ queryKey: queryKeys.agents.detail(agentId) });
+			void qc.invalidateQueries({ queryKey: ["profiles"] });
 		},
 	});
 }

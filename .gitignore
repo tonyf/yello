@@ -7,6 +7,7 @@
 .pnp.js
 
 .db
+/.data/
 packages/cli/.yello/gateway
 packages/cli/.agents
 

@@ -1474,7 +1474,6 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				name?: string;
 				username?: string;
 				description?: string | null;
-				image?: string | null;
 				isPublic?: boolean;
 			},
 		): Promise<Agent> {

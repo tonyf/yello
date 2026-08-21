@@ -4,6 +4,7 @@ import { CheckCircleIcon, LoaderIcon, MonitorIcon, MoonIcon, PlusIcon, SunIcon, 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Scope } from "@/components/agents/types";
+import { ProfileImageEditor } from "@/components/profile-image-editor";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -15,7 +16,6 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,20 +33,11 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { useTheme } from "@/components/ui/theme-provider";
 import { authClient, invalidateSessionQuery } from "@/lib/auth-client";
-import { queryKeys, useMeScopes } from "@/lib/queries";
+import { queryKeys, useMeScopes, useRemoveUserAvatar, useUploadUserAvatar } from "@/lib/queries";
 
 export const Route = createFileRoute("/dashboard/account")({
 	component: AccountPage,
 });
-
-function initials(name: string) {
-	return name
-		.split(" ")
-		.map((n) => n[0])
-		.join("")
-		.toUpperCase()
-		.slice(0, 2);
-}
 
 export function normalizeOrganizationSlug(value: string) {
 	return value
@@ -65,6 +56,8 @@ function AccountPage() {
 	const { session } = Route.useRouteContext();
 	const router = useRouter();
 	const user = session.user;
+	const uploadAvatar = useUploadUserAvatar();
+	const removeAvatar = useRemoveUserAvatar();
 
 	const [name, setName] = useState(user.name);
 	const [saving, setSaving] = useState(false);
@@ -102,6 +95,11 @@ function AccountPage() {
 		}
 	}
 
+	async function refreshProfile() {
+		await invalidateSessionQuery();
+		await router.invalidate();
+	}
+
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 			<div>
@@ -116,16 +114,20 @@ function AccountPage() {
 						<CardDescription>Your personal information associated with this account</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-6">
-						<div className="flex items-center gap-4">
-							<Avatar className="size-16 rounded-md after:rounded-md">
-								{user.image && <AvatarImage src={user.image} alt={user.name} className="rounded-md" />}
-								<AvatarFallback className="rounded-md text-lg">{initials(user.name)}</AvatarFallback>
-							</Avatar>
-							<div className="min-w-0">
-								<p className="font-medium">{user.name}</p>
-								<p className="text-sm text-muted-foreground">{user.email}</p>
-							</div>
-						</div>
+						<ProfileImageEditor
+							name={user.name}
+							image={user.image}
+							onUpload={async (blob) => {
+								await uploadAvatar.mutateAsync(blob);
+								await refreshProfile();
+								toast.success("Profile image updated");
+							}}
+							onRemove={async () => {
+								await removeAvatar.mutateAsync();
+								await refreshProfile();
+								toast.success("Profile image removed");
+							}}
+						/>
 
 						<Separator />
 

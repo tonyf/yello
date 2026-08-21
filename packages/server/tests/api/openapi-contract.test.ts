@@ -45,6 +45,8 @@ const agentApiKeyOperations = new Set([
 	"GET /agents",
 	"GET /agents/self",
 	"GET /agents/generate-username",
+	"PUT /agents/:id/avatar",
+	"DELETE /agents/:id/avatar",
 	"PATCH /agents/:id",
 	"GET /agents/:id/detail",
 	"GET /agents/:id/capabilities",
@@ -77,6 +79,7 @@ const agentApiKeyOperations = new Set([
 ]);
 
 function expectedSecurity(method: string, path: string) {
+	if (path === "/media/avatars/:filename") return undefined;
 	if (path === "/signup-invites/verify") {
 		return undefined;
 	}
@@ -89,6 +92,7 @@ function expectedSecurity(method: string, path: string) {
 
 function needsJsonBody(method: string, path: string) {
 	if (!["POST", "PUT", "PATCH"].includes(method)) return false;
+	if (method === "PUT" && ["/users/me/avatar", "/agents/:id/avatar"].includes(path)) return false;
 	if (method === "POST" && ["/signup-invites/:id/revoke"].includes(path)) {
 		return false;
 	}
@@ -133,6 +137,9 @@ describe("OpenAPI contract", () => {
 			if (needsJsonBody(route.method, route.path)) {
 				expect(operation?.requestBody, `${route.method} ${route.path} request body`).toBeDefined();
 				expect(operation?.requestBody?.content?.["application/json"]?.schema).toBeDefined();
+			}
+			if (route.method === "PUT" && ["/users/me/avatar", "/agents/:id/avatar"].includes(route.path)) {
+				expect(operation?.requestBody?.content?.["multipart/form-data"]?.schema).toBeDefined();
 			}
 		}
 

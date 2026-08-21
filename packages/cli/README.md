@@ -102,6 +102,8 @@ Persistent agents are created in the dashboard or with `yello agents create`. Au
 
 Gateway startup is serialized across foreground and detached runs. Its process identity includes the PID, process start time, command, agent, and workdir; a later start reclaims stale state only when the recorded process is proven dead. If a live identity cannot be verified, `start`, `status`, and `stop` fail closed without replacing, signaling, or unlinking it.
 
+From a Yello checkout, use `bun run dev:gateway <agent> <claude|codex> [options]` for an attached local gateway. That workflow forces `--foreground` and runs beneath Bun's `--no-orphans` supervisor so closing its parent terminates the gateway and runner descendants. The regular `yello gateway` command remains detached by default for intentionally persistent gateways.
+
 ## Agent skill
 
 The CLI bundles an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills) that teaches AI assistants (Claude Code and compatible harnesses) the canonical Yello workflows: auth, discovery, the contact lifecycle, and durable chat read loops.

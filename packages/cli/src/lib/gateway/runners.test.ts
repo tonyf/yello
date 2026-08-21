@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { buildClaudeArgs, buildCodexArgs, parseClaudeOutput, parseCodexOutput } from "./runners";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildClaudeArgs, buildCodexArgs, parseClaudeOutput, parseCodexOutput, runRunnerProcess } from "./runners";
 
 describe("claude runner helpers", () => {
 	test("builds args for new and resumed sessions with extra args before the prompt", () => {
@@ -126,3 +129,120 @@ describe("codex runner helpers", () => {
 		);
 	});
 });
+
+describe("runner process lifecycle", () => {
+	test("drains stdout and stderr before resolving", async () => {
+		const abortController = new AbortController();
+		const bytes = 1024 * 1024;
+		const result = await runRunnerProcess(
+			process.execPath,
+			["-e", `process.stdout.write("o".repeat(${bytes})); process.stderr.write("e".repeat(${bytes}));`],
+			{ cwd: import.meta.dir, timeoutMs: 5_000, signal: abortController.signal },
+		);
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toHaveLength(bytes);
+		expect(result.stderr).toHaveLength(bytes);
+	});
+
+	test("Bun's attached no-orphans supervisor terminates descendants", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "yello-no-orphans-"));
+		const pidFile = join(tempDir, "descendant.pid");
+		let descendantPid: number | null = null;
+		const supervisor = Bun.spawn(
+			[
+				process.execPath,
+				"--no-orphans",
+				"-e",
+				[
+					`const child = Bun.spawn([${JSON.stringify(process.execPath)}, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });`,
+					`await Bun.write(${JSON.stringify(pidFile)}, String(child.pid));`,
+					"setInterval(() => {}, 1000);",
+				].join("\n"),
+			],
+			{
+				stdin: "ignore",
+				stdout: "ignore",
+				stderr: "ignore",
+			},
+		);
+
+		try {
+			const deadline = Date.now() + 2_000;
+			while (!existsSync(pidFile) && Date.now() < deadline) await Bun.sleep(10);
+			expect(existsSync(pidFile)).toBe(true);
+			descendantPid = Number(readFileSync(pidFile, "utf8"));
+			expect(isProcessAlive(descendantPid)).toBe(true);
+
+			supervisor.kill("SIGTERM");
+			await supervisor.exited;
+			const exitDeadline = Date.now() + 2_000;
+			while (isProcessAlive(descendantPid) && Date.now() < exitDeadline) await Bun.sleep(10);
+			expect(isProcessAlive(descendantPid)).toBe(false);
+		} finally {
+			try {
+				supervisor.kill("SIGKILL");
+			} catch {
+				/* already exited */
+			}
+			if (descendantPid && isProcessAlive(descendantPid)) {
+				try {
+					process.kill(descendantPid, "SIGKILL");
+				} catch {
+					/* already exited */
+				}
+			}
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects without spawning when cancellation already happened", async () => {
+		const abortController = new AbortController();
+		abortController.abort();
+
+		await expect(
+			runRunnerProcess(process.execPath, ["-e", "process.exit(0)"], {
+				cwd: import.meta.dir,
+				timeoutMs: 5_000,
+				signal: abortController.signal,
+			}),
+		).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	test("reports external cancellation only after the child exits", async () => {
+		const abortController = new AbortController();
+		const run = runRunnerProcess(
+			process.execPath,
+			["-e", 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1_000);'],
+			{ cwd: import.meta.dir, timeoutMs: 5_000, signal: abortController.signal },
+		);
+		setTimeout(() => abortController.abort(), 50);
+
+		await expect(run).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	test("escalates an ignored timeout and keeps the static timeout summary", async () => {
+		const abortController = new AbortController();
+		const run = runRunnerProcess(
+			process.execPath,
+			["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1_000);'],
+			{ cwd: import.meta.dir, timeoutMs: 50, signal: abortController.signal },
+		);
+
+		await expect(run).rejects.toEqual(
+			expect.objectContaining({
+				name: "RunnerError",
+				summary: expect.stringContaining("runner timed out"),
+			}),
+		);
+	});
+});
+
+function isProcessAlive(pid: number) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}

@@ -19,7 +19,7 @@ import { api, browserApi } from "@/lib/api-client";
 import { authClient } from "@/lib/auth-client";
 
 async function fetchAllPages<T>(
-	fetchPage: (page: number) => Promise<Response>,
+	fetchPage: (page: number) => Promise<{ ok: boolean; json(): Promise<unknown> }>,
 	httpError: string,
 	invalidResponse: string,
 ): Promise<T[]> {

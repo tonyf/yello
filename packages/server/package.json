@@ -12,7 +12,7 @@
 		"dev:web": "bun run --hot src/index.ts",
 		"dev:backend": "bun run --hot src/index.ts",
 		"start": "bun run src/index.ts",
-		"cron:maintenance": "bun run scripts/run-maintenance-cron.ts",
+		"cron:maintenance": "bun --no-orphans run scripts/run-maintenance-cron.ts",
 		"cron:external-sync": "bun run src/workers/external-sync-once.ts",
 		"worker:external-sync": "bun run src/workers/external-sync.ts",
 		"external-sync:backfill": "bun run scripts/reconcile-external-sync.ts",
@@ -56,7 +56,7 @@
 	},
 	"devDependencies": {
 		"@electric-sql/pglite": "^0.4.6",
-		"@types/bun": "^1.3.13",
+		"@types/bun": "^1.4.0",
 		"@types/pg": "^8.20.0",
 		"@types/react": "^19.2.14",
 		"atmn": "^1.1.10",

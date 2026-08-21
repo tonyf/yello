@@ -12,6 +12,7 @@
 		"dev:tui:docker": "YELLO_SERVER_URL=http://localhost:3000 bun run scripts/dev-surface.ts tui",
 		"dev:cli": "bun run scripts/dev-surface.ts cli --",
 		"dev:cli:docker": "YELLO_SERVER_URL=http://localhost:3000 bun run scripts/dev-surface.ts cli --",
+		"dev:gateway": "bun --no-orphans run scripts/dev-surface.ts cli -- gateway --foreground",
 		"dev:pg": "bun run --cwd packages/postgres dev",
 		"dev:redis": "bun run --cwd packages/redis dev",
 		"dev:prune": "portless prune",
@@ -30,7 +31,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.4.10",
 		"@playwright/test": "^1.61.1",
-		"@types/bun": "^1.3.14",
+		"@types/bun": "^1.4.0",
 		"@types/pg": "^8.20.0",
 		"dotenv": "^17.4.2",
 		"pg": "^8.22.0",

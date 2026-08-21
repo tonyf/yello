@@ -1,5 +1,6 @@
 [install]
 # portless 0.15.1 (2026-06-30) is inside the window; its tarball was diffed
 # against 0.15.0 before excluding (2026-07-02) — multi-TLD support only.
-minimumReleaseAgeExcludes = ["portless"]
+# @types/bun tracks the runtime pin and must be installable with a same-day Bun upgrade.
+minimumReleaseAgeExcludes = ["@types/bun", "portless"]
 minimumReleaseAge = 86400

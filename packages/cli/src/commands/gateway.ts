@@ -371,6 +371,7 @@ class ChatWorker {
 			const batch = this.#pending.splice(0).sort((a, b) => a.seqNum - b.seqNum);
 			const processed = await this.processBatch(batch);
 			if (!processed) {
+				if (this.#stopped) return;
 				this.#pending.unshift(...batch);
 				await sleep(2000);
 			}
@@ -411,9 +412,11 @@ class ChatWorker {
 
 		let result: RunnerResult | null = null;
 		for (const attempt of [1, 2]) {
+			if (this.#stopped) return false;
 			try {
 				const release = await this.semaphore.acquire();
 				try {
+					if (this.#stopped) return false;
 					result = await runRunner(
 						this.runtime,
 						{
@@ -424,6 +427,7 @@ class ChatWorker {
 							cwd: this.cwd,
 							extraArgs: this.extraArgs,
 							timeoutMs: this.timeoutMs,
+							signal: this.abortController.signal,
 						},
 						this.processRegistry,
 					);
@@ -433,6 +437,7 @@ class ChatWorker {
 				if (!result.text.trim()) throw new Error("Runner returned empty output.");
 				break;
 			} catch (error) {
+				if (this.#stopped || this.abortController.signal.aborted) return false;
 				const failureLog = gatewayRunnerFailureLog({ chatId: this.chatId, attempt, error });
 				this.output.error("gateway.run.failed", failureLog.message, failureLog.metadata);
 				if (attempt === 2) {
@@ -815,7 +820,7 @@ async function runForeground(input: {
 		discoveryAbort.abort();
 		for (const worker of workers.values()) worker.stop();
 		await presence.stop();
-		await processRegistry.waitForExitOrKill(10_000);
+		await processRegistry.waitForExitOrKill(1_000);
 		await Promise.race([Promise.all([...workers.values()].map((worker) => worker.wait())), sleep(1000)]);
 		state.flush();
 		try {

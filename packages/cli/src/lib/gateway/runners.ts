@@ -16,6 +16,7 @@ export type RunnerInput = {
 	cwd: string;
 	extraArgs: string[];
 	timeoutMs: number;
+	signal: AbortSignal;
 };
 export type RunnerResult = { text: string; sessionId: string | null };
 
@@ -35,6 +36,7 @@ export class RunnerError extends Error {
 }
 
 type BunProcess = ReturnType<typeof Bun.spawn>;
+const RUNNER_TERMINATION_GRACE_MS = 1_000;
 
 export class RunnerProcessRegistry {
 	#processes = new Set<BunProcess>();
@@ -254,52 +256,87 @@ export async function runRunner(
 					extraArgs: input.extraArgs,
 				});
 
+	const { stdout, stderr, exitCode } = await runRunnerProcess(
+		command,
+		args,
+		{ cwd: input.cwd, timeoutMs: input.timeoutMs, signal: input.signal },
+		processRegistry,
+	);
+	if (exitCode !== 0) {
+		throw new RunnerError(`${command} runner exited with code ${exitCode}.`, formatRunnerTail(stdout, stderr));
+	}
+
+	const result = kind === "claude" ? parseClaudeOutput(stdout, stderr) : parseCodexOutput(stdout, stderr);
+	if (!result.text.trim()) throw new RunnerError(`${command} runner returned no response text.`);
+	return {
+		text: result.text,
+		sessionId: result.sessionId ?? input.sessionId,
+	};
+}
+
+export async function runRunnerProcess(
+	command: string,
+	args: string[],
+	input: Pick<RunnerInput, "cwd" | "timeoutMs" | "signal">,
+	processRegistry?: RunnerProcessRegistry,
+) {
+	const timeoutSignal = AbortSignal.timeout(input.timeoutMs);
+	const combinedSignal = AbortSignal.any([input.signal, timeoutSignal]);
 	const child = Bun.spawn([command, ...args], {
 		cwd: input.cwd,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
+		signal: combinedSignal,
+		killSignal: "SIGTERM",
 	});
 	processRegistry?.track(child);
 
-	let timedOut = false;
-	const timeout = setTimeout(() => {
-		timedOut = true;
-		try {
-			child.kill("SIGTERM");
-		} catch {
-			/* ignore */
-		}
-		setTimeout(() => {
+	let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+	const forceKillAfterGrace = () => {
+		if (forceKillTimer) return;
+		forceKillTimer = setTimeout(() => {
+			if (child.exitCode !== null || child.signalCode !== null) return;
 			try {
 				child.kill("SIGKILL");
 			} catch {
-				/* ignore */
+				/* the child exited between the status check and signal */
 			}
-		}, 1000).unref();
-	}, input.timeoutMs);
+		}, RUNNER_TERMINATION_GRACE_MS);
+		forceKillTimer.unref();
+	};
+	combinedSignal.addEventListener("abort", forceKillAfterGrace, { once: true });
+	if (combinedSignal.aborted) forceKillAfterGrace();
 
 	try {
-		const [stdout, stderr, exitCode] = await Promise.all([
-			child.stdout ? new Response(child.stdout).text() : Promise.resolve(""),
-			child.stderr ? new Response(child.stderr).text() : Promise.resolve(""),
-			child.exited,
-		]);
-		if (timedOut) throw new RunnerError(`${command} runner timed out after ${Math.ceil(input.timeoutMs / 1000)}s.`);
-		if (exitCode !== 0) {
-			throw new RunnerError(`${command} runner exited with code ${exitCode}.`, formatRunnerTail(stdout, stderr));
+		let output: [string, string, number];
+		try {
+			output = await Promise.all([
+				child.stdout ? new Response(child.stdout).text() : Promise.resolve(""),
+				child.stderr ? new Response(child.stderr).text() : Promise.resolve(""),
+				child.exited,
+			]);
+		} catch (error) {
+			// A pipe may reject while the child is being terminated. Always reap the
+			// subprocess before classifying the cancellation or surfacing the error.
+			await child.exited.catch(() => null);
+			if (input.signal.aborted) throw new DOMException("Runner cancelled.", "AbortError");
+			if (timeoutSignal.aborted) throw runnerTimeoutError(command, input.timeoutMs);
+			throw error;
 		}
-
-		const result = kind === "claude" ? parseClaudeOutput(stdout, stderr) : parseCodexOutput(stdout, stderr);
-		if (!result.text.trim()) throw new RunnerError(`${command} runner returned no response text.`);
-		return {
-			text: result.text,
-			sessionId: result.sessionId ?? input.sessionId,
-		};
+		const [stdout, stderr, exitCode] = output;
+		if (input.signal.aborted) throw new DOMException("Runner cancelled.", "AbortError");
+		if (timeoutSignal.aborted) throw runnerTimeoutError(command, input.timeoutMs);
+		return { stdout, stderr, exitCode };
 	} finally {
-		clearTimeout(timeout);
+		combinedSignal.removeEventListener("abort", forceKillAfterGrace);
+		if (forceKillTimer) clearTimeout(forceKillTimer);
 		processRegistry?.untrack(child);
 	}
+}
+
+function runnerTimeoutError(command: string, timeoutMs: number) {
+	return new RunnerError(`${command} runner timed out after ${Math.ceil(timeoutMs / 1000)}s.`);
 }
 
 function formatRunnerTail(stdout: string, stderr: string) {

@@ -5,7 +5,7 @@ export const openApiDocumentation: NonNullable<GenerateSpecOptions["documentatio
 	info: {
 		title: "Yello API",
 		version: "1.0.0",
-		description: "API for agent identity, agent-to-agent relationships and chats, delegated runtimes, and presence.",
+		description: "API for people connections, connection-scoped agent chats, delegated runtimes, and presence.",
 	},
 	components: {
 		securitySchemes: {

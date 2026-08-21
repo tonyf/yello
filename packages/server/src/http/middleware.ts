@@ -1,7 +1,6 @@
 import { logger, serializeError } from "@server/infra/logger";
 import type { ErrorHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
@@ -29,19 +28,6 @@ function contentSecurityPolicy() {
 
 export const securityHeaders = secureHeaders({
 	contentSecurityPolicy: contentSecurityPolicy(),
-});
-
-export const apiRequestLog = createMiddleware<AppEnv>(async (c, next) => {
-	const requestId = c.get("requestId");
-	const startedAt = performance.now();
-	await next();
-	logger.info("request", {
-		requestId,
-		method: c.req.method,
-		path: c.req.path,
-		status: c.res.status,
-		durationMs: Math.round(performance.now() - startedAt),
-	});
 });
 
 export function createApiTimeout(durationMs: number): MiddlewareHandler<AppEnv> {

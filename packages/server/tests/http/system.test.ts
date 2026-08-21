@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@server/api/index", () => ({ getOpenApiMarkdown: vi.fn(async () => "# production") }));
 vi.mock("@server/db", () => ({ dbPool: vi.fn(async () => []) }));
 vi.mock("@server/features/auth", () => ({
 	auth: { api: { getAgentConfiguration: vi.fn(async () => ({})) } },
@@ -15,7 +14,6 @@ describe("system routes", () => {
 		dependencies = {
 			checkDatabase: vi.fn(async () => undefined),
 			getAgentConfiguration: vi.fn(async () => ({ issuer: "https://yello.test" })),
-			getLlmsMarkdown: vi.fn(async () => "# Yello API"),
 		};
 	});
 
@@ -36,16 +34,11 @@ describe("system routes", () => {
 		expect(await response.json()).toEqual({ ready: false, checks: { database: "unreachable" } });
 	});
 
-	test("serves agent discovery and the memoized OpenAPI markdown dependency", async () => {
+	test("serves agent discovery", async () => {
 		const app = createSystemRoutes(dependencies);
 
 		const configuration = await app.request("/.well-known/agent-configuration");
 		expect(await configuration.json()).toEqual({ issuer: "https://yello.test" });
 		expect(dependencies.getAgentConfiguration).toHaveBeenCalledOnce();
-
-		const llms = await app.request("/llms.txt");
-		expect(llms.headers.get("Content-Type")).toContain("text/plain");
-		expect(await llms.text()).toBe("# Yello API");
-		expect(dependencies.getLlmsMarkdown).toHaveBeenCalledOnce();
 	});
 });

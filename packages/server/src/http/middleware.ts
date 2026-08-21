@@ -3,23 +3,21 @@ import type { ErrorHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
-import { NONCE, secureHeaders } from "hono/secure-headers";
+import { secureHeaders } from "hono/secure-headers";
 import { timeout } from "hono/timeout";
 import type { AppEnv } from "./types";
 
 export const API_BODY_LIMIT_BYTES = 256 * 1024;
 export const AVATAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
-const SCALAR_CDN_ORIGIN = "https://cdn.jsdelivr.net";
-
 function isAvatarUpload(method: string, path: string) {
 	return method === "PUT" && (path === "/api/users/me/avatar" || /^\/api\/agents\/[^/]+\/avatar$/.test(path));
 }
 
-function contentSecurityPolicy(scriptSrc: (string | typeof NONCE)[]) {
+function contentSecurityPolicy() {
 	return {
 		defaultSrc: ["'self'"],
-		scriptSrc,
+		scriptSrc: ["'self'"],
 		// Radix/shadcn components set inline style attributes.
 		styleSrc: ["'self'", "'unsafe-inline'"],
 		imgSrc: ["'self'", "blob:", "data:", "https:"],
@@ -29,16 +27,9 @@ function contentSecurityPolicy(scriptSrc: (string | typeof NONCE)[]) {
 	};
 }
 
-const defaultSecureHeaders = secureHeaders({
-	contentSecurityPolicy: contentSecurityPolicy(["'self'"]),
+export const securityHeaders = secureHeaders({
+	contentSecurityPolicy: contentSecurityPolicy(),
 });
-
-const docsSecureHeaders = secureHeaders({
-	contentSecurityPolicy: contentSecurityPolicy(["'self'", SCALAR_CDN_ORIGIN, NONCE]),
-});
-
-export const securityHeaders: MiddlewareHandler<AppEnv> = (c, next) =>
-	(c.req.path === "/docs" || c.req.path === "/docs/" ? docsSecureHeaders : defaultSecureHeaders)(c, next);
 
 export const apiRequestLog = createMiddleware<AppEnv>(async (c, next) => {
 	const requestId = c.get("requestId");

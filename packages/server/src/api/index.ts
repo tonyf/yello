@@ -1,4 +1,3 @@
-import { createMarkdownFromOpenApi } from "@scalar/openapi-to-markdown";
 import { type AuthType, auth, setupAuth } from "@server/features/auth";
 import { openApiDocumentation } from "@server/openapi";
 import { normalizeOpenApi31Tuples } from "@server/openapi-document";
@@ -28,18 +27,12 @@ const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/chats", permissions);
 
 let openApiDocumentPromise: ReturnType<typeof generateSpecs> | undefined;
-let openApiMarkdownPromise: Promise<string> | undefined;
 
 export function getOpenApiDocument() {
 	openApiDocumentPromise ??= generateSpecs(app, { documentation: openApiDocumentation }).then(
 		normalizeOpenApi31Tuples,
 	);
 	return openApiDocumentPromise;
-}
-
-export function getOpenApiMarkdown() {
-	openApiMarkdownPromise ??= getOpenApiDocument().then((document) => createMarkdownFromOpenApi(document));
-	return openApiMarkdownPromise;
 }
 
 app.get("/openapi", async (c) => c.json(await getOpenApiDocument()));

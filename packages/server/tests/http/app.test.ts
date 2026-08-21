@@ -44,18 +44,4 @@ describe("top-level app routing", () => {
 		expect(oldDocs.status).toBe(404);
 		expect(await oldDocs.json()).toEqual({ error: "Not found" });
 	});
-
-	test("serves Scalar only at the canonical docs route with its CSP nonce", async () => {
-		const { app } = await import("../../src/app");
-		const response = await app.request("/docs");
-		const csp = response.headers.get("Content-Security-Policy") ?? "";
-		const html = await response.text();
-		const nonce = csp.match(/'nonce-([^']+)'/)?.[1];
-
-		expect(response.status).toBe(200);
-		expect(csp).toContain("https://cdn.jsdelivr.net");
-		expect(nonce).toBeTruthy();
-		expect(html).toContain(`nonce="${nonce}"`);
-		expect(html).toContain("/api/openapi");
-	});
 });

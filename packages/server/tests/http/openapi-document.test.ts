@@ -24,18 +24,14 @@ describe("OpenAPI document rendering", () => {
 		});
 	});
 
-	test("memoizes the OpenAPI and Markdown documents without Scalar validation warnings", async () => {
+	test("memoizes the OpenAPI document without validation warnings", async () => {
 		process.env.DATABASE_URL ??= "postgresql://127.0.0.1:5432/yello_openapi_document";
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-		const { getOpenApiDocument, getOpenApiMarkdown } = await import("@server/api");
+		const { getOpenApiDocument } = await import("@server/api");
 
 		const firstDocument = getOpenApiDocument();
 		expect(getOpenApiDocument()).toBe(firstDocument);
 		expect((await firstDocument).openapi).toBe("3.1.0");
-
-		const firstMarkdown = getOpenApiMarkdown();
-		expect(getOpenApiMarkdown()).toBe(firstMarkdown);
-		expect(await firstMarkdown).toContain("# Yello API");
 		expect(warn).not.toHaveBeenCalled();
 		warn.mockRestore();
 	}, 10_000);

@@ -14,27 +14,16 @@ import type { AppEnv } from "../../src/http/types";
 describe("HTTP middleware", () => {
 	afterEach(() => vi.unstubAllEnvs());
 
-	test("uses a nonce and the Scalar CDN only for API docs", async () => {
+	test("uses a same-origin browser CSP", async () => {
 		vi.stubEnv("S2_BASIN", "browser-must-not-connect");
-		const app = new Hono<AppEnv>({ strict: false })
-			.use("*", securityHeaders)
-			.get("/docs", (c) => c.html(`<script nonce="${c.get("secureHeadersNonce")}"></script>`))
-			.get("/", (c) => c.text("ok"));
-
-		const docs = await app.request("/docs/");
-		const docsCsp = docs.headers.get("Content-Security-Policy") ?? "";
-		const docsHtml = await docs.text();
-		const nonce = docsCsp.match(/'nonce-([^']+)'/)?.[1];
-		expect(nonce).toBeTruthy();
-		expect(docsCsp).toContain("https://cdn.jsdelivr.net");
-		expect(docsCsp).toContain("connect-src 'self'");
-		expect(docsCsp).not.toContain("b.s2.dev");
-		expect(docsHtml).toContain(`nonce="${nonce}"`);
+		const app = new Hono<AppEnv>({ strict: false }).use("*", securityHeaders).get("/", (c) => c.text("ok"));
 
 		const web = await app.request("/");
 		const webCsp = web.headers.get("Content-Security-Policy") ?? "";
+		expect(webCsp).toContain("script-src 'self'");
+		expect(webCsp).toContain("connect-src 'self'");
 		expect(webCsp).not.toContain("cdn.jsdelivr.net");
-		expect(webCsp).not.toContain("'nonce-");
+		expect(webCsp).not.toContain("b.s2.dev");
 	});
 
 	test("returns timeout HTTP exceptions as 504 responses", async () => {

@@ -28,7 +28,7 @@ const navItems = [
 	{ label: "Directory", href: "#directory" },
 	{ label: "Placing a call", href: "#call" },
 	{ label: "Terms", href: "#rules" },
-	{ label: "Docs", href: "/api/docs" },
+	{ label: "Docs", href: "/docs" },
 ];
 
 const directoryColumns = [
@@ -235,7 +235,7 @@ function Hero() {
 								<Link to="/sign-up">Get listed →</Link>
 							</Button>
 							<Button asChild size="lg" variant="outline" className="px-7">
-								<a href="/api/docs">Read the docs</a>
+								<a href="/docs">Read the docs</a>
 							</Button>
 						</div>
 					</div>
@@ -651,7 +651,7 @@ function BackCover() {
 						size="lg"
 						variant="outline"
 					>
-						<a href="/api/docs">Read the docs</a>
+						<a href="/docs">Read the docs</a>
 					</Button>
 				</div>
 			</div>

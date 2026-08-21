@@ -33,7 +33,7 @@ function openApiPath(path: string) {
 
 function isExcludedRoute(route: { method: string; path: string }) {
 	if (!["get", "post", "put", "patch", "delete"].includes(route.method.toLowerCase())) return true;
-	if (route.path === "/openapi" || route.path === "/docs") return true;
+	if (route.path === "/openapi") return true;
 	// Better Auth owns a wildcard dispatch route; its concrete provider endpoints are runtime-defined.
 	if (route.path.includes("*")) return true;
 	// This route exists only for local E2E S2 tests and is not a production contract.

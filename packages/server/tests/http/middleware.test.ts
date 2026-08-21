@@ -18,10 +18,10 @@ describe("HTTP middleware", () => {
 		vi.stubEnv("S2_BASIN", "browser-must-not-connect");
 		const app = new Hono<AppEnv>({ strict: false })
 			.use("*", securityHeaders)
-			.get("/api/docs", (c) => c.html(`<script nonce="${c.get("secureHeadersNonce")}"></script>`))
+			.get("/docs", (c) => c.html(`<script nonce="${c.get("secureHeadersNonce")}"></script>`))
 			.get("/", (c) => c.text("ok"));
 
-		const docs = await app.request("/api/docs/");
+		const docs = await app.request("/docs/");
 		const docsCsp = docs.headers.get("Content-Security-Policy") ?? "";
 		const docsHtml = await docs.text();
 		const nonce = docsCsp.match(/'nonce-([^']+)'/)?.[1];

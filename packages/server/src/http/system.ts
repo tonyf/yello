@@ -1,3 +1,4 @@
+import { Scalar } from "@scalar/hono-api-reference";
 import { getOpenApiMarkdown } from "@server/api/index";
 import { dbPool } from "@server/db";
 import { auth } from "@server/features/auth";
@@ -35,6 +36,13 @@ const productionDependencies: SystemRouteDependencies = {
 
 export function createSystemRoutes(dependencies: SystemRouteDependencies = productionDependencies) {
 	return new Hono<AppEnv>({ strict: false })
+		.get(
+			"/docs",
+			Scalar((c) => ({
+				url: "/api/openapi",
+				nonce: c.get("secureHeadersNonce"),
+			})),
+		)
 		.get("/api/ready", async (c) => {
 			try {
 				await dependencies.checkDatabase();

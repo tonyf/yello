@@ -40,14 +40,14 @@ describe("top-level app routing", () => {
 		expect(removedHealth.status).toBe(404);
 		expect(await removedHealth.json()).toEqual({ error: "Not found" });
 
-		const rootDocs = await app.request("/docs");
-		expect(rootDocs.status).toBe(200);
-		expect(await rootDocs.text()).toBe("spa");
+		const oldDocs = await app.request("/api/docs");
+		expect(oldDocs.status).toBe(404);
+		expect(await oldDocs.json()).toEqual({ error: "Not found" });
 	});
 
-	test("serves Scalar only at the canonical API route with its CSP nonce", async () => {
+	test("serves Scalar only at the canonical docs route with its CSP nonce", async () => {
 		const { app } = await import("../../src/app");
-		const response = await app.request("/api/docs");
+		const response = await app.request("/docs");
 		const csp = response.headers.get("Content-Security-Policy") ?? "";
 		const html = await response.text();
 		const nonce = csp.match(/'nonce-([^']+)'/)?.[1];

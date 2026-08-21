@@ -38,7 +38,7 @@ const docsSecureHeaders = secureHeaders({
 });
 
 export const securityHeaders: MiddlewareHandler<AppEnv> = (c, next) =>
-	(c.req.path === "/api/docs" || c.req.path === "/api/docs/" ? docsSecureHeaders : defaultSecureHeaders)(c, next);
+	(c.req.path === "/docs" || c.req.path === "/docs/" ? docsSecureHeaders : defaultSecureHeaders)(c, next);
 
 export const apiRequestLog = createMiddleware<AppEnv>(async (c, next) => {
 	const requestId = c.get("requestId");

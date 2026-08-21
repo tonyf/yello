@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	API_BODY_LIMIT_BYTES,
 	AVATAR_BODY_LIMIT_BYTES,
@@ -12,7 +12,10 @@ import {
 import type { AppEnv } from "../../src/http/types";
 
 describe("HTTP middleware", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
 	test("uses a nonce and the Scalar CDN only for API docs", async () => {
+		vi.stubEnv("S2_BASIN", "browser-must-not-connect");
 		const app = new Hono<AppEnv>({ strict: false })
 			.use("*", securityHeaders)
 			.get("/api/docs", (c) => c.html(`<script nonce="${c.get("secureHeadersNonce")}"></script>`))
@@ -24,6 +27,8 @@ describe("HTTP middleware", () => {
 		const nonce = docsCsp.match(/'nonce-([^']+)'/)?.[1];
 		expect(nonce).toBeTruthy();
 		expect(docsCsp).toContain("https://cdn.jsdelivr.net");
+		expect(docsCsp).toContain("connect-src 'self'");
+		expect(docsCsp).not.toContain("b.s2.dev");
 		expect(docsHtml).toContain(`nonce="${nonce}"`);
 
 		const web = await app.request("/");

@@ -17,21 +17,6 @@ function isAvatarUpload(method: string, path: string) {
 	return method === "PUT" && (path === "/api/users/me/avatar" || /^\/api\/agents\/[^/]+\/avatar$/.test(path));
 }
 
-// The web app talks to its own origin and reads chat streams from S2 directly.
-export function cspConnectSources() {
-	const sources = ["'self'"];
-	const basinEndpoint =
-		process.env.S2_BASIN_ENDPOINT ?? (process.env.S2_BASIN ? `https://${process.env.S2_BASIN}.b.s2.dev` : null);
-	if (basinEndpoint) {
-		try {
-			sources.push(new URL(basinEndpoint).origin);
-		} catch {
-			// Ignore malformed optional configuration.
-		}
-	}
-	return sources;
-}
-
 function contentSecurityPolicy(scriptSrc: (string | typeof NONCE)[]) {
 	return {
 		defaultSrc: ["'self'"],
@@ -40,7 +25,7 @@ function contentSecurityPolicy(scriptSrc: (string | typeof NONCE)[]) {
 		styleSrc: ["'self'", "'unsafe-inline'"],
 		imgSrc: ["'self'", "blob:", "data:", "https:"],
 		fontSrc: ["'self'", "data:"],
-		connectSrc: cspConnectSources(),
+		connectSrc: ["'self'"],
 		frameAncestors: ["'self'"],
 	};
 }

@@ -12,18 +12,21 @@ export type AuthType = {
 	user: User | AgentSessionUser | null;
 	agent: AgentSession["agent"] | null;
 	activeOrganizationId: string | null;
+	sessionClientId: string | null;
 };
 
 export type HumanAuthType = {
 	user: User;
 	agent: null;
 	activeOrganizationId: string | null;
+	sessionClientId: string | null;
 };
 
 export type AgentAuthType = {
 	user: AgentSessionUser;
 	agent: AgentSession["agent"];
 	activeOrganizationId: null;
+	sessionClientId: null;
 };
 
 export type AuthenticatedAuthType = HumanAuthType | AgentAuthType;
@@ -133,6 +136,7 @@ export const setupAuth = createMiddleware<{
 		c.set("user", principal?.user ?? null);
 		c.set("agent", principal?.agent ?? null);
 		c.set("activeOrganizationId", null);
+		c.set("sessionClientId", null);
 		await next();
 		return;
 	}
@@ -148,10 +152,13 @@ export const setupAuth = createMiddleware<{
 		c.set("user", unavailable ? null : agentSession.user);
 		c.set("agent", unavailable ? null : agentSession.agent);
 		c.set("activeOrganizationId", null);
+		c.set("sessionClientId", null);
 	} else {
 		c.set("user", humanSession?.user || null);
 		c.set("agent", null);
 		c.set("activeOrganizationId", humanSession?.session.activeOrganizationId || null);
+		// clientId is a plugin schema field; $Infer does not surface it on the session type.
+		c.set("sessionClientId", (humanSession?.session as { clientId?: string | null } | undefined)?.clientId ?? null);
 	}
 
 	await next();

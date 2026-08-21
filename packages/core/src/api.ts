@@ -135,6 +135,7 @@ export type Session = {
 		id: string;
 		token: string;
 		activeOrganizationId?: string | null;
+		clientId?: string | null;
 	};
 };
 

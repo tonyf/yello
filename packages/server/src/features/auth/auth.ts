@@ -16,6 +16,11 @@ import { admin, bearer, openAPI, organization, username } from "better-auth/plug
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { eq } from "drizzle-orm";
 import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
+import {
+	denyDeviceSessionOutsideAllowlist,
+	stampDeviceSessionClientId,
+	yelloSessionFieldsPlugin,
+} from "./device-sessions";
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -40,6 +45,7 @@ export const auth = betterAuth({
 		username(),
 		agentAuthPlugin,
 		yelloAgentFieldsPlugin,
+		yelloSessionFieldsPlugin,
 		deviceAuthorization({
 			verificationUri: `${getWebUrl()}/device/authorize`,
 			validateClient: (clientId) => clientId === "yello-tui",
@@ -75,7 +81,16 @@ export const auth = betterAuth({
 		}),
 		autumn({ customerScope: "user_and_organization" }),
 	],
+	databaseHooks: {
+		session: {
+			create: { before: stampDeviceSessionClientId },
+		},
+	},
 	hooks: {
+		// Device-authorized (CLI/TUI) sessions may only call an allowlist of
+		// auth endpoints; a leaked bearer token cannot reach account mutation,
+		// admin, or device approval.
+		before: createAuthMiddleware(denyDeviceSessionOutsideAllowlist),
 		// Agent Auth registration is the ephemeral creation boundary. Keep the
 		// native protocol and annotate only Yello's lifecycle and visibility.
 		after: createAuthMiddleware(async (ctx) => {

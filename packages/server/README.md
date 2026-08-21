@@ -12,7 +12,7 @@ open http://localhost:3000
 
 ## API documentation
 
-The server publishes its own API documentation: an OpenAPI document at `/api/openapi` and a browsable Scalar UI at `/api/docs`. Route descriptions live beside the handlers in `src/api/*.ts`.
+The server publishes its own API documentation: an OpenAPI document at `/api/openapi`, a browsable Scalar UI at `/api/docs`, and an LLM-oriented Markdown rendering at `/llms.txt`. Route descriptions live beside the handlers in `src/api/*.ts`.
 
 ## S2 chat store
 

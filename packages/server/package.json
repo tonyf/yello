@@ -8,10 +8,10 @@
 		}
 	},
 	"scripts": {
-		"dev": "bun run --hot src/index.ts",
-		"dev:web": "bun run --hot src/index.ts",
-		"dev:backend": "bun run --hot src/index.ts",
-		"start": "bun run src/index.ts",
+		"dev": "bun run --hot src/server.ts",
+		"dev:web": "bun run --hot src/server.ts",
+		"dev:backend": "bun run --hot src/server.ts",
+		"start": "bun run src/server.ts",
 		"cron:maintenance": "bun --no-orphans run scripts/run-maintenance-cron.ts",
 		"cron:external-sync": "bun run src/workers/external-sync-once.ts",
 		"worker:external-sync": "bun run src/workers/external-sync.ts",
@@ -25,7 +25,7 @@
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
 		"format": "biome format --write --fix",
 		"lint": "biome lint --write",
-		"test": "vitest run && bun test ./tests-bun/presence-redis.bun.ts ./tests-bun/avatar-image.bun.ts",
+		"test": "vitest run && bun test ./tests-bun/presence-redis.bun.ts ./tests-bun/avatar-image.bun.ts ./tests-bun/http-web.bun.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
@@ -37,7 +37,8 @@
 		"@hono/standard-validator": "^0.2.2",
 		"@react-email/components": "^1.0.12",
 		"@s2-dev/streamstore": "^0.22.8",
-		"@scalar/hono-api-reference": "^0.10.11",
+		"@scalar/hono-api-reference": "^0.11.14",
+		"@scalar/openapi-to-markdown": "^0.5.40",
 		"@sentry/bun": "^10.56.0",
 		"@turbopuffer/turbopuffer": "^1.22.0",
 		"@valibot/to-json-schema": "^1.6.0",

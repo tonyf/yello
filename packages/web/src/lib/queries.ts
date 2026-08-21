@@ -435,6 +435,7 @@ export function useUploadUserAvatar() {
 			}
 			return response.json();
 		},
+		onSuccess: () => authClient.$store.notify("$sessionSignal"),
 	});
 }
 
@@ -447,6 +448,7 @@ export function useRemoveUserAvatar() {
 				throw new Error((error as { error?: string }).error ?? "Failed to remove profile image");
 			}
 		},
+		onSuccess: () => authClient.$store.notify("$sessionSignal"),
 	});
 }
 

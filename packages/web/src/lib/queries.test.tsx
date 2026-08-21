@@ -12,7 +12,9 @@ import {
 	usePendingAgentAuth,
 	useRejectContactRequest,
 	useRemoveAgent,
+	useRemoveUserAvatar,
 	useUpdateAgent,
+	useUploadUserAvatar,
 } from "@/lib/queries";
 
 const authMocks = vi.hoisted(() => ({
@@ -20,6 +22,7 @@ const authMocks = vi.hoisted(() => ({
 	list: vi.fn(),
 	listMembers: vi.fn(),
 	listTeams: vi.fn(),
+	notify: vi.fn(),
 }));
 
 const apiMocks = vi.hoisted(() => ({
@@ -41,6 +44,7 @@ vi.mock("@/lib/auth-client", () => ({
 			listMembers: authMocks.listMembers,
 			listTeams: authMocks.listTeams,
 		},
+		$store: { notify: authMocks.notify },
 	},
 }));
 
@@ -75,6 +79,7 @@ afterEach(() => {
 	authMocks.list.mockReset();
 	authMocks.listMembers.mockReset();
 	authMocks.listTeams.mockReset();
+	authMocks.notify.mockReset();
 	apiMocks.acceptContactRequest.mockReset();
 	apiMocks.listChats.mockReset();
 	apiMocks.rejectContactRequest.mockReset();
@@ -299,6 +304,31 @@ describe("authenticated list queries", () => {
 });
 
 describe("mutation cache invalidation", () => {
+	test("person avatar changes refresh the reactive session only after success", async () => {
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ image: "https://example.test/new-avatar.webp" }))
+			.mockResolvedValueOnce(new Response(null, { status: 204 }))
+			.mockResolvedValueOnce(jsonResponse({ error: "Upload rejected" }, 400));
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const { result } = renderHook(
+			() => ({
+				upload: useUploadUserAvatar(),
+				remove: useRemoveUserAvatar(),
+			}),
+			{ wrapper: wrapperFor(queryClient) },
+		);
+
+		await result.current.upload.mutateAsync(new Blob(["avatar"], { type: "image/png" }));
+		await result.current.remove.mutateAsync();
+
+		expect(authMocks.notify).toHaveBeenCalledTimes(2);
+		expect(authMocks.notify).toHaveBeenNthCalledWith(1, "$sessionSignal");
+		expect(authMocks.notify).toHaveBeenNthCalledWith(2, "$sessionSignal");
+
+		await expect(result.current.upload.mutateAsync(new Blob(["invalid"]))).rejects.toThrow("Upload rejected");
+		expect(authMocks.notify).toHaveBeenCalledTimes(2);
+	});
+
 	test("contact relationship decisions invalidate every cached chat detail", async () => {
 		apiMocks.acceptContactRequest.mockResolvedValue({ id: "request-1", status: "accepted" });
 		apiMocks.rejectContactRequest.mockResolvedValue({ id: "request-2", status: "rejected" });

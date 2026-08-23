@@ -19,55 +19,54 @@ import { dirname, join } from "node:path";
 import type { ApiType } from "@yellobook/server";
 import { hc } from "hono/client";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT } from "jose";
-import { ApiError, createSharedApiClient } from "./client";
+import { ApiError, createSharedApiClient, sendChatMessageWithRetry } from "./client";
 import {
 	type ChatListPage,
-	type CreateContactRequest,
+	type CreateConnectionRequest,
 	DEFAULT_AGENT_CAPABILITIES,
 	type ListChatsOptions,
-	type ContactPolicy as SharedContactPolicy,
-	type ContactRequest as SharedContactRequest,
-	type ContactRequestAgent as SharedContactRequestAgent,
-	type ContactRequestDirection as SharedContactRequestDirection,
-	type ContactRequestStatus as SharedContactRequestStatus,
-	type CreatedContactRequest as SharedCreatedContactRequest,
-	type ListContactRequestsOptions as SharedListContactRequestsOptions,
+	type Chat as SharedChat,
+	type ConnectionPolicy as SharedConnectionPolicy,
+	type ConnectionRequest as SharedConnectionRequest,
+	type ConnectionRequestAgent as SharedConnectionRequestAgent,
+	type ConnectionRequestDirection as SharedConnectionRequestDirection,
+	type ConnectionRequestStatus as SharedConnectionRequestStatus,
+	type CreatedConnectionRequest as SharedCreatedConnectionRequest,
+	type ListConnectionRequestsOptions as SharedListConnectionRequestsOptions,
 	YELLO_AGENT_CAPABILITIES,
 	type YelloAgentCapability,
 } from "./contracts";
 import type { PiiModes } from "./pii-patterns";
 import { type ChatMessage, type ChatStreamEvent, parseChatRecord, parseChatStreamBlock } from "./s2-chat";
 
-export { ApiError } from "./client";
+export { ApiError, isStaleSendEpochError, STALE_SEND_EPOCH_CODE } from "./client";
 export type {
-	AcceptContactRequestResult,
-	ApproveContactRequestSendResult,
+	AcceptConnectionRequestResult,
+	ApproveConnectionRequestSendResult,
 	ChatListPage,
-	Contact,
-	ContactListPage,
-	ContactPeer,
-	ContactPolicyInput,
-	ContactPolicyRules,
-	ContactRequestListPage,
-	ContactRequestPolicyUpdate,
+	ChatParticipant,
+	Connection,
+	ConnectionAgent,
+	ConnectionListPage,
+	ConnectionPolicyInput,
+	ConnectionPolicyRules,
+	ConnectionRequestListPage,
+	ConnectionRequestPolicyUpdate,
 	CreateChatRequest,
-	CreateContactRequest,
-	DenyContactRequestSendResult,
-	DirectoryRelationshipState,
+	CreateConnectionRequest,
+	DenyConnectionRequestSendResult,
 	ListChatsOptions,
-	ListContactsOptions,
+	ListConnectionsOptions,
 	PaginatedResponse,
-	ProfileSearchPage,
-	ProfileSearchResult,
-	RejectContactRequestResult,
-	RemoveContactOptions,
-	RemoveContactResult,
-	SearchProfilesOptions,
-	UpdateContactTagsOptions,
-	UpdateContactTagsResult,
+	PersonCard,
+	RejectConnectionRequestResult,
+	RemoveConnectionOptions,
+	RemoveConnectionResult,
+	UpdateConnectionPreferenceOptions,
+	UpdateConnectionPreferenceResult,
 	YelloAgentCapability,
 } from "./contracts";
-export { DEFAULT_AGENT_CAPABILITIES, deriveDirectoryRelationship, YELLO_AGENT_CAPABILITIES } from "./contracts";
+export { DEFAULT_AGENT_CAPABILITIES, YELLO_AGENT_CAPABILITIES } from "./contracts";
 
 // Lazy so YELLO_CONFIG_DIR (tests, isolated agent runtimes) is honored at call time,
 // matching chat-offsets.ts.
@@ -222,18 +221,18 @@ export type StoredHumanSession = {
 	updatedAt: string;
 };
 
-export type ContactPolicy = SharedContactPolicy;
+export type ConnectionPolicy = SharedConnectionPolicy;
 
-export type ContactRequestStatus = SharedContactRequestStatus;
-export type ContactRequestDirection = SharedContactRequestDirection;
-export type ContactRequestAgent = SharedContactRequestAgent;
-export type ContactRequest = SharedContactRequest;
+export type ConnectionRequestStatus = SharedConnectionRequestStatus;
+export type ConnectionRequestDirection = SharedConnectionRequestDirection;
+export type ConnectionRequestAgent = SharedConnectionRequestAgent;
+export type ConnectionRequest = SharedConnectionRequest;
 
-export type CreateContactRequestOptions = CreateContactRequest;
+export type CreateConnectionRequestOptions = CreateConnectionRequest;
 
-export type ListContactRequestsOptions = SharedListContactRequestsOptions;
+export type ListConnectionRequestsOptions = SharedListConnectionRequestsOptions;
 
-export type CreatedContactRequest = SharedCreatedContactRequest;
+export type CreatedConnectionRequest = SharedCreatedConnectionRequest;
 
 export type AgentProfile = {
 	agentId: string;
@@ -245,7 +244,7 @@ export type AgentProfile = {
 };
 
 export type UserProfileResponse = {
-	profile: { name: string; username: string; image: string | null };
+	profile: { userId: string; name: string; username: string; image: string | null };
 	agents: AgentProfile[];
 };
 
@@ -254,12 +253,11 @@ export type AgentProfileResponse = {
 	owner: { handle: string; name: string };
 	stats: {
 		activity: "active_now" | "active_recently" | "inactive";
-		contactCount: number;
 		memberSince: string;
 	};
 	viewer: {
 		canManage: boolean;
-		sharedWithViewerOrg: boolean;
+		connectionSource: "direct" | "organization" | "both" | null;
 	};
 };
 
@@ -275,13 +273,7 @@ export type AgentApiKey = {
 
 export type CreatedAgentApiKey = AgentApiKey & { key: string };
 
-/** Chat row as stored; the server returns no joined participant metadata — clients compose. */
-export type Chat = {
-	id: string;
-	agentAId: string;
-	agentBId: string;
-	createdAt: string;
-};
+export type Chat = SharedChat;
 
 export type ChatPolicy = {
 	chatId: string;
@@ -1463,7 +1455,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrap<UserProfileResponse>(
 				await rpc.profiles[":handle"].$get(
 					{ param: { handle } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
+					{ headers: await buildHeaders({ capabilities: ["profile:read", "connections:list"] }) },
 				),
 			);
 		},
@@ -1520,7 +1512,10 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return unwrap<AgentProfileResponse>(
 				await rpc.profiles[":handle"][":username"].$get(
 					{ param: { handle, username } },
-					{ headers: await buildHeaders({ capability: "profile:read" }) },
+					// Cross-owner profiles are visible only through an effective people
+					// connection. Agent Auth narrows the session to the JWT capability
+					// claim, so both route requirements must be signed together.
+					{ headers: await buildHeaders({ capabilities: ["profile:read", "connections:list"] }) },
 				),
 			);
 		},
@@ -1553,12 +1548,15 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return request<Chat>(`/api/chats/${encodeURIComponent(chatId)}`);
 		},
 
-		/** The sender's outbound data-sharing policy and resolved modes. Agents read their own; humans pass an owned agent id. */
+		/** Human sessions only: read an owned sender's outbound data-sharing policy and resolved modes. */
 		async getChatPolicy(
 			chatId: string,
 			agentId: string,
 			options: { signal?: AbortSignal } = {},
 		): Promise<ChatPolicy> {
+			if (clientOptions.auth === "agent" || agentApiKey || agentConnection) {
+				throw new Error("Chat policy metadata is available only to a human session.");
+			}
 			return unwrap<ChatPolicy>(
 				await rpc.chats[":chatId"].policies[":agentId"].$get(
 					{ param: { chatId, agentId } },
@@ -1640,14 +1638,19 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			chatId: string,
 			body: {
 				content: string;
-				/** Stable message id retained in S2 for logical deduplication across retries. */
+				/** Internal retry key. Maintained surfaces generate this automatically. */
 				clientMessageId?: string;
 			},
 		): Promise<SendChatMessageResult> {
-			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
-				method: "POST",
-				body: JSON.stringify(body),
-			});
+			return sendChatMessageWithRetry(
+				(sendBody) =>
+					request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+						method: "POST",
+						body: JSON.stringify(sendBody),
+						capability: "chats:send",
+					}),
+				body,
+			);
 		},
 
 		/** Agent credentials only. Null when the agent has no cursor in this chat yet. */

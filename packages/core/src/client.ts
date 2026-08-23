@@ -1,28 +1,26 @@
 import type { ApiType } from "@yellobook/server";
 import type { hc, InferResponseType } from "hono/client";
 import type {
-	AcceptContactRequestResult,
-	ApproveContactRequestSendResult,
+	AcceptConnectionRequestResult,
+	ApproveConnectionRequestSendResult,
 	Chat,
-	ContactListPage,
-	ContactRequestDirection,
-	ContactRequestListPage,
-	ContactRequestPolicyUpdate,
+	ConnectionListPage,
+	ConnectionRequestDirection,
+	ConnectionRequestListPage,
+	ConnectionRequestPolicyUpdate,
 	CreateChatRequest,
-	CreateContactRequest,
-	CreatedContactRequest,
-	DenyContactRequestSendResult,
-	ListContactRequestsOptions,
-	ListContactsOptions,
+	CreateConnectionRequest,
+	CreatedConnectionRequest,
+	DenyConnectionRequestSendResult,
+	ListConnectionRequestsOptions,
+	ListConnectionsOptions,
 	OwnerScopeAgent,
-	ProfileSearchPage,
-	RejectContactRequestResult,
-	RemoveContactOptions,
-	RemoveContactResult,
-	SearchProfilesOptions,
-	UpdateContactTagsOptions,
-	UpdateContactTagsResult,
-	WithdrawContactRequestResult,
+	RejectConnectionRequestResult,
+	RemoveConnectionOptions,
+	RemoveConnectionResult,
+	UpdateConnectionPreferenceOptions,
+	UpdateConnectionPreferenceResult,
+	WithdrawConnectionRequestResult,
 	YelloAgentCapability,
 } from "./contracts";
 import { type ChatMessage, type ChatStreamEvent, parseChatRecord, parseChatStreamBlock } from "./s2-chat";
@@ -45,6 +43,37 @@ export type SendChatMessageResult = {
 	message: ChatMessage;
 	append: { start: ChatStreamPosition; end: ChatStreamPosition; tail: ChatStreamPosition };
 };
+
+export const STALE_SEND_EPOCH_CODE = "stale_send_epoch";
+
+export function isStaleSendEpochError(error: unknown): error is ApiError {
+	return error instanceof ApiError && error.status === 409 && error.code === STALE_SEND_EPOCH_CODE;
+}
+
+export async function sendChatMessageWithRetry(
+	send: (body: { content: string; clientMessageId: string }) => Promise<SendChatMessageResult>,
+	body: { content: string; clientMessageId?: string },
+) {
+	const ownsMessageId = body.clientMessageId === undefined;
+	let clientMessageId = body.clientMessageId ?? crypto.randomUUID();
+	let sameKeyRetryAvailable = true;
+	let epochRotationAvailable = ownsMessageId;
+	for (;;) {
+		try {
+			return await send({ content: body.content, clientMessageId });
+		} catch (error) {
+			if (epochRotationAvailable && isStaleSendEpochError(error)) {
+				clientMessageId = crypto.randomUUID();
+				epochRotationAvailable = false;
+				sameKeyRetryAvailable = true;
+				continue;
+			}
+			const transient = !(error instanceof ApiError) || error.status >= 500;
+			if (!sameKeyRetryAvailable || !transient) throw error;
+			sameKeyRetryAvailable = false;
+		}
+	}
+}
 export type ChatCursorResult = {
 	cursor: { id: string; chatId: string; agentId: string; lastReadSeqNum: number; updatedAt: string };
 	tail: ChatStreamPosition;
@@ -62,17 +91,20 @@ export type SharedApiClientOptions = {
 
 type TypedApiClient = ReturnType<typeof hc<ApiType>>;
 type AgentsResponse = { data: OwnerScopeAgent[]; pagination: { totalPages: number } };
-type ContactRequestListResponseFromApi = InferResponseType<TypedApiClient["contact-requests"]["$get"], 200>;
-type CreatedContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"]["$post"], 201>;
+type ConnectionRequestListResponseFromApi = InferResponseType<TypedApiClient["connections"]["requests"]["$get"], 200>;
+type CreatedConnectionRequestFromApi = InferResponseType<TypedApiClient["connections"]["requests"]["$post"], 201>;
 type CreatedChatFromApi = InferResponseType<TypedApiClient["chats"]["$post"], 201>;
-type WithdrawContactRequestFromApi = InferResponseType<TypedApiClient["contact-requests"][":id"]["$delete"], 200>;
+type WithdrawConnectionRequestFromApi = InferResponseType<
+	TypedApiClient["connections"]["requests"][":id"]["$delete"],
+	200
+>;
 
 function addOptionalQuery(params: URLSearchParams, key: string, value: string | number | undefined) {
 	if (value !== undefined && value !== "") params.set(key, String(value));
 }
 
 /**
- * Build the shared discovery/contact/chat API over an injected JSON transport.
+ * Build the shared discovery/connection/chat API over an injected JSON transport.
  * This module is dependency-free and safe for browser, CLI, TUI, and server-side consumers.
  */
 export function createSharedApiClient(client: SharedApiClientOptions) {
@@ -81,23 +113,21 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		if (!client.rawRequest) throw new Error("This client does not support streaming responses");
 		return client.rawRequest;
 	};
-	async function withdrawContactRequest(requestId: string): Promise<WithdrawContactRequestResult> {
-		return request<WithdrawContactRequestFromApi>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+	async function withdrawConnectionRequest(requestId: string): Promise<WithdrawConnectionRequestResult> {
+		return request<WithdrawConnectionRequestFromApi>(`/api/connections/requests/${encodeURIComponent(requestId)}`, {
 			method: "DELETE",
-			capability: "contacts:request",
 		});
 	}
 
-	async function requestContactRequestPage(
-		options: ListContactRequestsOptions & { direction: ContactRequestDirection },
-	): Promise<ContactRequestListPage> {
+	async function requestConnectionRequestPage(
+		options: ListConnectionRequestsOptions & { direction: ConnectionRequestDirection },
+	): Promise<ConnectionRequestListPage> {
 		const params = new URLSearchParams({ direction: options.direction });
-		addOptionalQuery(params, "agentId", options.agentId);
 		addOptionalQuery(params, "page", options.page ?? 1);
 		addOptionalQuery(params, "pageSize", options.pageSize ?? 100);
-		return (await request<ContactRequestListResponseFromApi>(`/api/contact-requests?${params.toString()}`, {
-			capability: "contacts:list",
-		})) as ContactRequestListPage;
+		return (await request<ConnectionRequestListResponseFromApi>(
+			`/api/connections/requests?${params.toString()}`,
+		)) as ConnectionRequestListPage;
 	}
 
 	return {
@@ -122,20 +152,27 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 		},
 
 		/** Agent credentials only; the authenticated agent is always the sender. */
-		sendChatMessage(
+		async sendChatMessage(
 			chatId: string,
 			body: { content: string; clientMessageId?: string },
 		): Promise<SendChatMessageResult> {
-			return request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
-				method: "POST",
-				body: JSON.stringify(body),
-			});
+			return sendChatMessageWithRetry(
+				(sendBody) =>
+					request<SendChatMessageResult>(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
+						method: "POST",
+						body: JSON.stringify(sendBody),
+						capability: "chats:send",
+					}),
+				body,
+			);
 		},
 
 		/** Agent credentials only. A missing cursor is represented as null. */
 		async getChatCursor(chatId: string): Promise<ChatCursorResult | null> {
 			try {
-				return await request<ChatCursorResult>(`/api/chats/${encodeURIComponent(chatId)}/cursor`);
+				return await request<ChatCursorResult>(`/api/chats/${encodeURIComponent(chatId)}/cursor`, {
+					capability: "chats:read",
+				});
 			} catch (error) {
 				if (error instanceof ApiError && error.status === 404) return null;
 				throw error;
@@ -155,7 +192,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			addOptionalQuery(params, "limit", options.limit);
 			const page = await request<{ data: { seqNum: number; body: string }[]; tail: ChatStreamPosition }>(
 				`/api/chats/${encodeURIComponent(chatId)}/messages?${params.toString()}`,
-				{ signal: options.signal },
+				{ capability: "chats:read", signal: options.signal },
 			);
 			return {
 				data: page.data.map((record) => parseChatRecord(record.seqNum, record.body)),
@@ -174,7 +211,7 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			const params = new URLSearchParams({ startIdx: String(options.startIdx) });
 			const response = await requireRawRequest()(
 				`/api/chats/${encodeURIComponent(chatId)}/messages/stream?${params.toString()}`,
-				{ signal: options.signal },
+				{ capability: "chats:read", signal: options.signal },
 			);
 			if (!response.ok) throw await apiErrorFromResponse(response);
 			if (!response.body) throw new ApiError("Chat message stream has no response body", 502);
@@ -200,99 +237,88 @@ export function createSharedApiClient(client: SharedApiClientOptions) {
 			}
 		},
 
-		async searchProfiles(options: SearchProfilesOptions = {}): Promise<ProfileSearchPage> {
+		async listConnections(options: ListConnectionsOptions = {}): Promise<ConnectionListPage> {
 			const params = new URLSearchParams();
 			addOptionalQuery(params, "q", options.q?.trim());
 			addOptionalQuery(params, "page", options.page);
 			addOptionalQuery(params, "pageSize", options.pageSize);
 			const query = params.toString();
-			return request<ProfileSearchPage>(`/api/profiles${query ? `?${query}` : ""}`, {
-				capability: "profile:read",
+			return request<ConnectionListPage>(`/api/connections${query ? `?${query}` : ""}`, {
+				capability: "connections:list",
 			});
 		},
 
-		async listContacts(options: ListContactsOptions = {}): Promise<ContactListPage> {
-			const params = new URLSearchParams();
-			addOptionalQuery(params, "agentId", options.agentId);
-			addOptionalQuery(params, "q", options.q?.trim());
-			addOptionalQuery(params, "tag", options.tag?.trim());
-			addOptionalQuery(params, "page", options.page);
-			addOptionalQuery(params, "pageSize", options.pageSize);
-			const query = params.toString();
-			return request<ContactListPage>(`/api/contacts${query ? `?${query}` : ""}`, {
-				capability: "contacts:list",
-			});
+		async updateConnectionPreference(
+			options: UpdateConnectionPreferenceOptions,
+		): Promise<UpdateConnectionPreferenceResult> {
+			return request<UpdateConnectionPreferenceResult>(
+				`/api/connections/${encodeURIComponent(options.peerUserId)}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ tags: options.tags, policy: options.policy }),
+				},
+			);
 		},
 
-		async updateContactTags(options: UpdateContactTagsOptions): Promise<UpdateContactTagsResult> {
-			return request<UpdateContactTagsResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
-				method: "PATCH",
-				body: JSON.stringify({ tags: options.tags }),
-				capability: "contacts:list",
-			});
-		},
-
-		async removeContact(options: RemoveContactOptions): Promise<RemoveContactResult> {
-			return request<RemoveContactResult>(`/api/contacts/${encodeURIComponent(options.contactId)}`, {
+		async removeConnection(options: RemoveConnectionOptions): Promise<RemoveConnectionResult> {
+			return request<RemoveConnectionResult>(`/api/connections/${encodeURIComponent(options.peerUserId)}`, {
 				method: "DELETE",
-				capability: "contacts:remove",
 			});
 		},
 
-		async listContactRequestPage(
-			options: ListContactRequestsOptions & { direction: ContactRequestDirection },
-		): Promise<ContactRequestListPage> {
-			return requestContactRequestPage(options);
+		async listConnectionRequestPage(
+			options: ListConnectionRequestsOptions & { direction: ConnectionRequestDirection },
+		): Promise<ConnectionRequestListPage> {
+			return requestConnectionRequestPage(options);
 		},
 
-		async createContactRequest(body: CreateContactRequest): Promise<CreatedContactRequest> {
-			const response = await request<CreatedContactRequestFromApi>("/api/contact-requests", {
+		async createConnectionRequest(body: CreateConnectionRequest): Promise<CreatedConnectionRequest> {
+			const response = await request<CreatedConnectionRequestFromApi>("/api/connections/requests", {
 				method: "POST",
 				body: JSON.stringify(body),
-				capability: "contacts:request",
+				capability: "connections:request",
 			});
-			return response as CreatedContactRequest;
+			return response as CreatedConnectionRequest;
 		},
 
-		async acceptContactRequest(
+		async acceptConnectionRequest(
 			requestId: string,
-			body: ContactRequestPolicyUpdate = {},
-		): Promise<AcceptContactRequestResult> {
-			return request<AcceptContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+			body: ConnectionRequestPolicyUpdate = {},
+		): Promise<AcceptConnectionRequestResult> {
+			return request<AcceptConnectionRequestResult>(`/api/connections/requests/${encodeURIComponent(requestId)}`, {
 				method: "PATCH",
 				body: JSON.stringify({ ...body, status: "accepted" }),
-				capability: "contacts:approve",
 			});
 		},
 
-		async rejectContactRequest(requestId: string): Promise<RejectContactRequestResult> {
-			return request<RejectContactRequestResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+		async rejectConnectionRequest(requestId: string): Promise<RejectConnectionRequestResult> {
+			return request<RejectConnectionRequestResult>(`/api/connections/requests/${encodeURIComponent(requestId)}`, {
 				method: "PATCH",
 				body: JSON.stringify({ status: "rejected" }),
-				capability: "contacts:approve",
 			});
 		},
 
-		async approveContactRequestSend(
+		async approveConnectionRequestSend(
 			requestId: string,
-			body: ContactRequestPolicyUpdate = {},
-		): Promise<ApproveContactRequestSendResult> {
-			return request<ApproveContactRequestSendResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
+			body: ConnectionRequestPolicyUpdate = {},
+		): Promise<ApproveConnectionRequestSendResult> {
+			return request<ApproveConnectionRequestSendResult>(
+				`/api/connections/requests/${encodeURIComponent(requestId)}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify({ ...body, status: "send_approved" }),
+				},
+			);
+		},
+
+		async denyConnectionRequestSend(requestId: string): Promise<DenyConnectionRequestSendResult> {
+			return request<DenyConnectionRequestSendResult>(`/api/connections/requests/${encodeURIComponent(requestId)}`, {
 				method: "PATCH",
-				body: JSON.stringify({ ...body, status: "approved" }),
-				capability: "contacts:approve",
+				body: JSON.stringify({ status: "send_denied" }),
 			});
 		},
 
-		async denyContactRequestSend(requestId: string): Promise<DenyContactRequestSendResult> {
-			return request<DenyContactRequestSendResult>(`/api/contact-requests/${encodeURIComponent(requestId)}`, {
-				method: "PATCH",
-				body: JSON.stringify({ status: "denied" }),
-				capability: "contacts:approve",
-			});
-		},
-
-		withdrawContactRequest,
+		withdrawConnectionRequest,
 
 		async createChat(body: CreateChatRequest): Promise<Chat & { created: boolean }> {
 			let status = 0;

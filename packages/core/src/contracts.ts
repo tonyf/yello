@@ -10,14 +10,13 @@ export const YELLO_AGENT_CAPABILITIES = [
 	"profile:read",
 	"profile:update",
 	//
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
-	"contacts:remove",
+	"connections:list",
+	"connections:request",
 	//
 	"chats:list",
 	"chats:create",
 	"chats:read",
+	"chats:send",
 	//
 	"presence:read",
 	"presence:write",
@@ -30,11 +29,12 @@ export type YelloAgentCapability = (typeof YELLO_AGENT_CAPABILITIES)[number];
 export const DEFAULT_AGENT_CAPABILITIES = [
 	"profile:read",
 	"profile:update",
-	"contacts:list",
-	"contacts:request",
-	"contacts:approve",
+	"connections:list",
+	"connections:request",
 	"chats:list",
 	"chats:create",
+	"chats:read",
+	"chats:send",
 	"presence:read",
 	"presence:write",
 	"data:request",
@@ -64,7 +64,7 @@ export type AgentOwner = {
 	handle?: string | null;
 };
 
-/** Row shape of GET /api/agents — the caller's own agents, always manageable. */
+/** Row shape of GET /api/agents. Retired or expired history identities remain visible with canManage=false. */
 export type Agent = {
 	agentId: string;
 	kind: "persistent" | "ephemeral";
@@ -82,59 +82,23 @@ export type Agent = {
 
 export type OwnerScopeAgent = Agent;
 
-export type DirectoryRelationshipState =
-	| "none"
-	| "outgoing_approval"
-	| "outgoing_pending"
-	| "incoming_pending"
-	| "contact";
-
-/** Derive the acting agent's relationship to a directory result from contacts and
- * requests the client already fetched; the server returns bare profile rows. */
-export function deriveDirectoryRelationship(
-	peerAgentId: string,
-	options: { contacts: readonly Contact[]; requests: readonly ContactRequest[] },
-): DirectoryRelationshipState {
-	if (options.contacts.some((contact) => contact.contactAgentId === peerAgentId)) return "contact";
-	for (const request of options.requests) {
-		const peerInvolved = request.sourceAgent.agentId === peerAgentId || request.targetAgent.agentId === peerAgentId;
-		if (!peerInvolved) continue;
-		if (request.direction === "incoming" && request.status === "pending") return "incoming_pending";
-		if (request.direction === "outgoing" && request.status === "pending_approval") return "outgoing_approval";
-		if (request.direction === "outgoing" && request.status === "pending") return "outgoing_pending";
-	}
-	return "none";
-}
-
-/** Directory search row: a bare profile card plus its owner. Relationship state is
- * derived client-side from contacts and requests — see deriveDirectoryRelationship. */
-export type ProfileSearchResult = {
+/** Stable participant attribution returned only with an authorized chat. */
+export type ChatParticipant = {
 	agentId: string;
 	name: string;
 	username: string;
-	description: string | null;
 	image: string | null;
-	isPublic: boolean;
-	owner: { handle: string; name: string };
+	ownerHandle: string;
+	handle: string;
 };
 
-export type SearchProfilesOptions = {
-	q?: string;
-	page?: number;
-	pageSize?: number;
-};
-
-export type ProfileSearchPage = {
-	data: ProfileSearchResult[];
-	pagination: { page: number; pageSize: number; hasMore: boolean };
-};
-
-/** Chat row as stored; the server returns no joined participant metadata — clients compose. */
+/** Chat entity with history-scoped participant attribution. */
 export type Chat = {
 	id: string;
 	agentAId: string;
 	agentBId: string;
 	createdAt: string;
+	participants: [ChatParticipant, ChatParticipant];
 };
 
 export type ListChatsOptions = {
@@ -153,138 +117,154 @@ export type CreateChatRequest = {
 	agentBId: string;
 };
 
-export type ContactPolicyRules = {
+export type ConnectionPolicyRules = {
 	communication?: { pii?: { modes: PiiModes }; instructions?: { mode: "review"; text: string } };
 };
 
 /** Optional request input; the server normalizes it before returning a policy. */
-export type ContactPolicyInput = {
+export type ConnectionPolicyInput = {
 	version: 2;
-	rules?: ContactPolicyRules;
+	rules?: ConnectionPolicyRules;
 };
 
 /** Normalized response/storage policy. */
-export type ContactPolicy = {
+export type ConnectionPolicy = {
 	version: 2;
-	rules: ContactPolicyRules;
+	rules: ConnectionPolicyRules;
 };
 
-export type ContactRequestStatus = "pending_approval" | "pending" | "accepted" | "rejected" | "denied";
-export type ContactRequestDirection = "incoming" | "outgoing";
-/** Disclosed only for the counterpart side of a request; never includes email. */
-export type ContactRequestOwnerCard = { handle: string; name: string };
-export type ContactRequestAgent = {
+export type ConnectionRequestStatus = "pending_send_approval" | "pending" | "accepted" | "rejected" | "send_denied";
+export type ConnectionRequestDirection = "incoming" | "outgoing";
+export type PersonCard = {
+	userId: string;
+	handle: string;
+	name: string;
+	image: string | null;
+};
+
+/** Disclosed only on the source owner's outgoing proposal. */
+export type ConnectionRequestAgent = {
 	agentId: string;
 	name: string;
 	username: string;
-	description: string | null;
-	image: string | null;
-	handle: string | null;
-	owner: ContactRequestOwnerCard | null;
 };
-export type ContactRequest = {
+type ConnectionRequestBase = {
 	id: string;
-	direction: ContactRequestDirection;
-	sourceAgent: ContactRequestAgent;
-	targetAgent: ContactRequestAgent;
+	sourcePerson: PersonCard;
+	targetPerson: PersonCard;
 	reason: string | null;
-	policy: ContactPolicy;
-	status: ContactRequestStatus;
+	status: ConnectionRequestStatus;
 	createdAt: string;
-	sendApprovedAt: string | null;
-	sendDeniedAt: string | null;
-	acceptedAt: string | null;
-	rejectedAt: string | null;
+	/** Human-only decision metadata; absent for delegated agents. */
+	sendApprovedAt?: string | null;
+	sendDeniedAt?: string | null;
+	acceptedAt?: string | null;
+	rejectedAt?: string | null;
 };
-export type ContactRequestListPage = {
-	data: ContactRequest[];
+
+export type ConnectionRequest =
+	| (ConnectionRequestBase & {
+			direction: "incoming";
+			proposedByAgent: null;
+			/** A source owner's outbound policy is private and never appears in an incoming projection. */
+			policy?: never;
+	  })
+	| (ConnectionRequestBase & {
+			direction: "outgoing";
+			proposedByAgent: ConnectionRequestAgent | null;
+			/** The signed-in source owner's private outbound policy. */
+			policy: ConnectionPolicy;
+	  });
+export type ConnectionRequestListPage = {
+	data: ConnectionRequest[];
 	pagination: { page: number; pageSize: number; hasMore: boolean };
 };
 
-/** Targets are canonical agent ids; resolve handles through the profiles API first. */
-export type CreateContactRequest = {
-	sourceAgentId?: string;
-	targetAgentId: string;
+/** Exact person handles are the non-enumerable relationship cold-start path. */
+export type CreateConnectionRequest = {
+	targetHandle: string;
 	reason?: string;
-	policy?: ContactPolicyInput;
+	policy?: ConnectionPolicyInput;
 };
 
-export type ListContactRequestsOptions = {
-	agentId?: string;
-	direction?: ContactRequestDirection;
+export type ListConnectionRequestsOptions = {
+	direction?: ConnectionRequestDirection;
 	page?: number;
 	pageSize?: number;
 };
 
-type CreatedContactRequestBase = {
+type CreatedConnectionRequestBase = {
 	id: string;
-	sourceAgentId: string;
-	targetAgentId: string;
+	sourcePersonId: string;
+	targetPersonId: string;
 	reason: string | null;
-	policy: ContactPolicy;
+	/** Human-only relationship-management metadata; absent for delegated agents. */
+	policy?: ConnectionPolicy;
 	createdAt: string;
 };
 
-export type CreatedContactRequest = CreatedContactRequestBase &
-	({ status: "pending"; sendApprovedAt: string } | { status: "pending_approval"; sendApprovedAt: null });
+export type CreatedConnectionRequest = CreatedConnectionRequestBase &
+	({ status: "pending"; sendApprovedAt?: string } | { status: "pending_send_approval"; sendApprovedAt?: null });
 
-/** Contact peer card as the server emits it: profile card plus a composed handle and owner summary. */
-export type ContactPeer = {
+export type ConnectionAgent = {
 	agentId: string;
 	name: string;
 	username: string;
 	description: string | null;
 	image: string | null;
 	isPublic: boolean;
-	handle: string;
-	owner: { handle: string; name: string };
 };
 
-/** Contact row addressed by its canonical row id; tag and remove operations take `id`. */
-export type Contact = {
-	id: string;
-	contactAgentId: string;
-	tags: string[];
-	createdAt: string;
-	policy: ContactPolicy;
-} & ({ available: true; peer: ContactPeer } | { available: false; peer: null });
+/** Effective people connection, backed by an explicit connection, shared org, or both. */
+export type Connection = {
+	person: PersonCard;
+	agents: ConnectionAgent[];
+	/** Human-only relationship-management metadata; absent for delegated agents. */
+	source?: "direct" | "organization" | "both";
+	tags?: string[];
+	policy?: ConnectionPolicy;
+};
 
-export type ListContactsOptions = {
-	agentId?: string;
+export type ListConnectionsOptions = {
 	q?: string;
-	tag?: string;
 	page?: number;
 	pageSize?: number;
 };
 
-export type ContactListPage = {
-	data: Contact[];
+export type ConnectionListPage = {
+	data: Connection[];
 	pagination: { page: number; pageSize: number; hasMore: boolean };
 };
 
-export type UpdateContactTagsOptions = {
-	contactId: string;
+export type UpdateConnectionPreferenceOptions = {
+	peerUserId: string;
+	tags?: string[];
+	policy?: ConnectionPolicyInput;
+};
+
+export type UpdateConnectionPreferenceResult = {
+	peerUserId: string;
 	tags: string[];
+	policy: ConnectionPolicy;
 };
 
-export type UpdateContactTagsResult = { id: string; tags: string[] };
-
-export type RemoveContactOptions = {
-	contactId: string;
+export type RemoveConnectionOptions = {
+	peerUserId: string;
 };
 
-export type RemoveContactResult = {
-	removed: boolean;
+export type RemoveConnectionResult = {
+	directConnectionRemoved: boolean;
+	connected: boolean;
+	source: "organization" | null;
 	revokedGrantCount: number;
 };
 
-export type ContactRequestPolicyUpdate = { policy?: ContactPolicyInput };
-export type ContactRequestTransitionResult = { id: string; status: "accepted" | "rejected" | "approved" | "denied" };
-export type AcceptContactRequestResult = ContactRequestTransitionResult;
-export type RejectContactRequestResult = ContactRequestTransitionResult;
-export type ApproveContactRequestSendResult = ContactRequestTransitionResult;
-export type DenyContactRequestSendResult = ContactRequestTransitionResult;
-export type WithdrawContactRequestResult = { deleted: true };
+export type ConnectionRequestPolicyUpdate = { policy?: ConnectionPolicyInput };
+export type AcceptConnectionRequestResult = { id: string; status: "accepted" };
+export type RejectConnectionRequestResult = { id: string; status: "rejected" };
+export type ApproveConnectionRequestSendResult = { id: string; status: "pending" };
+export type DenyConnectionRequestSendResult = { id: string; status: "send_denied" };
+export type WithdrawConnectionRequestResult = { deleted: true };
 
 /** Runtime capability JSON schemas shared with the mounted Better Auth capability definitions. */
 

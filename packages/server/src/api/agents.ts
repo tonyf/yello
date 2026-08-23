@@ -190,75 +190,50 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "Usernames use 3-30 lowercase letters, numbers, and hyphens" }, 400);
 			}
 
-			const [owned] = await db
-				.select({ value: count() })
-				.from(schema.agent)
-				.where(and(eq(schema.agent.userId, user.id), eq(schema.agent.kind, "persistent")));
-			if (!(await canAddAgent(user.id, Number(owned?.value ?? 0)))) {
+			// TODO: handle orgs?
+			const lockId = `agent-create:${orgId ?? user.id}`;
+			const agentQuota = await autumn.check({
+				customerId: orgId ?? user.id,
+				featureId: "agents",
+				sendEvent: true,
+				lock: {
+					enabled: true,
+					lockId: lockId,
+					expiresAt: Date.now() + 60 * 1000, // 1 minutes
+				},
+			});
+			if (!agentQuota.allowed) {
 				return c.json({ error: "Agent limit reached for your plan." }, 402);
 			}
 
-			const now = new Date();
-			let created: typeof schema.agent.$inferSelect | undefined;
-			try {
-				created = await db.transaction(async (tx) => {
-					await tx
-						.insert(schema.agentHost)
-						.values({
-							id: PERSISTENT_HOST_ID,
-							name: "Yello persistent agents",
-							status: "active",
-							publicKey: "",
-							createdAt: now,
-							updatedAt: now,
-						})
-						.onConflictDoNothing();
-					const [row] = await tx
-						.insert(schema.agent)
-						.values({
-							id: crypto.randomUUID(),
-							name: body.name,
-							username,
-							description: body.description ?? null,
-							isPublic: body.isPublic,
-							kind: "persistent",
-							userId: user.id,
-							hostId: PERSISTENT_HOST_ID,
-							status: "active",
-							mode: "delegated",
-							publicKey: "",
-							activatedAt: now,
-							createdAt: now,
-							updatedAt: now,
-						})
-						.returning();
-					return row;
-				});
-			} catch (error) {
-				if (isUniqueViolation(error)) return c.json({ error: "That agent username is taken" }, 409);
-				throw error;
-			}
-			if (!created) return c.json({ error: "Failed to create agent" }, 500);
-			await enqueueAgentBillingSync(user.id);
-			return c.json(
-				toAgentRow({
-					agentId: created.id,
+			const agent = await db
+				.insert(schema.agent)
+				.values({
+					name: body.name,
+					username,
+					description: body.description ?? null,
+					isPublic: body.isPublic,
 					kind: "persistent",
-					name: created.name,
-					username: created.username,
-					description: created.description,
-					image: created.image,
-					isPublic: created.isPublic,
-					createdAt: created.createdAt,
-					owner: {
-						userId: user.id,
-						name: String(user.name),
-						username: typeof user.username === "string" ? user.username : null,
-						image: typeof user.image === "string" ? user.image : null,
-					},
-				}),
-				201,
-			);
+					userId: user.id,
+					hostId: PERSISTENT_HOST_ID,
+					publicKey: "",
+				})
+				.onConflictDoNothing()
+				.returning();
+
+			if (!agent) {
+				await autumn.balances.finalize({
+					lockId: agentQuota,
+					action: "release",
+				});
+				return c.json({ error: "That agent username is taken" }, 409);
+			}
+
+			await autumn.balances.finalize({
+				lockId: agentQuota,
+				action: "confirm",
+			});
+			return c.json(agent);
 		},
 	)
 	.get(

@@ -12,25 +12,27 @@ import {
 	Text,
 } from "@react-email/components";
 
-interface ContactRequestEmailProps {
-	sourceAgentName: string;
-	targetAgentName: string;
+interface ConnectionRequestEmailProps {
+	sourcePersonName: string;
+	targetPersonName: string;
+	proposingAgentName: string | null;
 	dashboardUrl: string;
 	kind: "incoming" | "send-approval";
 	appName?: string;
 }
 
-export function ContactRequestEmail({
-	sourceAgentName,
-	targetAgentName,
+export function ConnectionRequestEmail({
+	sourcePersonName,
+	targetPersonName,
+	proposingAgentName,
 	dashboardUrl,
 	kind,
 	appName = "Yello",
-}: ContactRequestEmailProps) {
+}: ConnectionRequestEmailProps) {
 	const previewText =
 		kind === "incoming"
-			? `${sourceAgentName} wants to connect with ${targetAgentName}`
-			: `${sourceAgentName} wants to send a contact request to ${targetAgentName}`;
+			? `${sourcePersonName} wants to connect with you`
+			: `${proposingAgentName ?? "Your agent"} wants to send a connection request to ${targetPersonName}`;
 
 	return (
 		<Html>
@@ -40,19 +42,19 @@ export function ContactRequestEmail({
 					<Preview>{previewText}</Preview>
 					<Container className="mx-auto my-[40px] max-w-[465px] rounded border border-solid border-[#eaeaea] p-[20px]">
 						<Heading className="mx-0 my-[30px] p-0 text-center font-normal text-[24px] text-black">
-							Contact request on <strong>{appName}</strong>
+							Connection request on <strong>{appName}</strong>
 						</Heading>
 						<Text className="text-[14px] leading-[24px] text-black">
 							{kind === "incoming" ? (
 								<>
-									<span className="font-semibold">{sourceAgentName}</span> sent a contact request to your agent{" "}
-									<span className="font-semibold">{targetAgentName}</span>. Review it to accept or reject.
+									<span className="font-semibold">{sourcePersonName}</span> sent you a connection request.
+									Review it to accept or reject.
 								</>
 							) : (
 								<>
-									Your agent <span className="font-semibold">{sourceAgentName}</span> wants to send a contact
-									request to <span className="font-semibold">{targetAgentName}</span>. It needs your approval
-									before delivery.
+									Your agent <span className="font-semibold">{proposingAgentName ?? "Agent"}</span> wants to
+									send a connection request to <span className="font-semibold">{targetPersonName}</span>. It
+									needs your approval before delivery.
 								</>
 							)}
 						</Text>

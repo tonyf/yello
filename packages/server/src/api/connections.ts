@@ -1,0 +1,341 @@
+import { db } from "@server/db";
+import * as schema from "@server/db/schema";
+import type { AuthenticatedAuthType } from "@server/features/auth";
+import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import {
+	ConnectionListQuery,
+	ConnectionListResponse,
+	ConnectionPeerParams,
+	ConnectionPreferenceBody,
+	ConnectionPreferenceResponse,
+	ConnectionRemoveResponse,
+} from "@server/schemas/connections";
+import { and, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { alias, union } from "drizzle-orm/pg-core";
+import { Hono } from "hono";
+import { describeRoute, resolver, validator } from "hono-openapi";
+import connectionRequests from "./connection-requests";
+
+const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+	.use("*", requireAuth)
+
+	/**
+	 * List connected people.
+	 *
+	 * A peer may be connected through:
+	 * - an explicit connection
+	 * - the active organization
+	 * - both
+	 *
+	 * Each peer is returned at most once.
+	 */
+	.get(
+		"/",
+		requireAgentCapability("connections:list"),
+		describeRoute({
+			description:
+				"List people connected to the caller through an explicit connection or shared active organization.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionListResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("query", ConnectionListQuery),
+		async (c) => {
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const activeOrganizationId = c.get("activeOrganizationId");
+
+			const { q, page, pageSize } = c.req.valid("query");
+
+			const userId = agent?.userId ?? user.id;
+
+			/*
+			 * Explicit connections for this user.
+			 */
+			const directConnections = db
+				.select({
+					peerUserId: sql<string>`
+						CASE
+							WHEN ${schema.connection.userAId} = ${userId}
+								THEN ${schema.connection.userBId}
+							ELSE ${schema.connection.userAId}
+						END
+					`.as("peer_user_id"),
+
+					connectionId: schema.connection.id,
+					createdAt: schema.connection.createdAt,
+				})
+				.from(schema.connection)
+				.where(or(eq(schema.connection.userAId, userId), eq(schema.connection.userBId, userId)))
+				.as("direct_connections");
+
+			/*
+			 * Organization connections.
+			 *
+			 * When there is no active organization, this subquery deliberately
+			 * returns zero rows. Keeping the subquery present makes the final
+			 * query shape identical in either case.
+			 */
+			const organizationConnections = db
+				.select({
+					peerUserId: schema.member.userId,
+					organizationId: schema.member.organizationId,
+					createdAt: schema.member.createdAt,
+				})
+				.from(schema.member)
+				.where(
+					activeOrganizationId !== null
+						? and(eq(schema.member.organizationId, activeOrganizationId), ne(schema.member.userId, userId))
+						: sql`false`,
+				)
+				.as("organization_connections");
+
+			/*
+			 * UNION rather than UNION ALL is intentional:
+			 * someone who is both a direct connection and an organization
+			 * member should only appear once.
+			 */
+			const connectedPeers = union(
+				db
+					.select({
+						peerUserId: directConnections.peerUserId,
+					})
+					.from(directConnections),
+
+				db
+					.select({
+						peerUserId: organizationConnections.peerUserId,
+					})
+					.from(organizationConnections),
+			).as("connected_peers");
+
+			const peer = alias(schema.user, "peer");
+
+			/*
+			 * Fetch pageSize + 1 so hasMore can be determined without a
+			 * separate COUNT query.
+			 */
+			const results = await db
+				.select({
+					connectionId: directConnections.connectionId,
+					organizationId: organizationConnections.organizationId,
+
+					/*
+					 * If both relationship types exist, use the most recent
+					 * relationship timestamp for ordering.
+					 *
+					 * PostgreSQL GREATEST ignores a NULL argument when the
+					 * other argument is non-NULL.
+					 */
+					createdAt: sql<Date>`
+						GREATEST(
+							${directConnections.createdAt},
+							${organizationConnections.createdAt}
+						)
+					`.as("created_at"),
+
+					peer: {
+						id: peer.id,
+						name: peer.name,
+						image: peer.image,
+						username: peer.username,
+						displayUsername: peer.displayUsername,
+						public: peer.public,
+					},
+				})
+				.from(connectedPeers)
+				.innerJoin(peer, eq(peer.id, connectedPeers.peerUserId))
+				.leftJoin(directConnections, eq(directConnections.peerUserId, connectedPeers.peerUserId))
+				.leftJoin(organizationConnections, eq(organizationConnections.peerUserId, connectedPeers.peerUserId))
+				.where(q ? ilike(peer.username, `%${q}%`) : undefined)
+				.orderBy(desc(sql`created_at`))
+				.offset((page - 1) * pageSize)
+				.limit(pageSize + 1);
+
+			const hasMore = results.length > pageSize;
+			const connections = results.slice(0, pageSize);
+
+			return c.json({
+				data: connections,
+				pagination: {
+					page,
+					pageSize,
+					hasMore,
+				},
+			});
+		},
+	)
+
+	/**
+	 * Replace per-peer preferences.
+	 */
+	.patch(
+		"/:peerUserId",
+		requireHuman,
+		describeRoute({
+			description: "Replace this user's private tags or outbound PII default for a connected person.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionPreferenceResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ConnectionPeerParams),
+		validator("json", ConnectionPreferenceBody),
+		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+
+			const { peerUserId } = c.req.valid("param");
+			const { tags, policy } = c.req.valid("json");
+
+			if (peerUserId === user.id) {
+				return c.json({ error: "Cannot update preferences for yourself" }, 400);
+			}
+
+			/*
+			 * connection rows are stored canonically as:
+			 *
+			 * userAId < userBId
+			 */
+			const [userAId, userBId] = user.id < peerUserId ? [user.id, peerUserId] : [peerUserId, user.id];
+
+			const [directConnection] = await db
+				.select({
+					id: schema.connection.id,
+				})
+				.from(schema.connection)
+				.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
+				.limit(1);
+
+			/*
+			 * If there is no explicit connection, an active-organization
+			 * relationship is sufficient.
+			 *
+			 * This assumes activeOrganizationId has already been authorized
+			 * for the current user by your auth/context middleware.
+			 */
+			let organizationConnection = false;
+
+			if (!directConnection && activeOrganizationId !== null) {
+				const [peerMembership] = await db
+					.select({
+						id: schema.member.id,
+					})
+					.from(schema.member)
+					.where(and(eq(schema.member.organizationId, activeOrganizationId), eq(schema.member.userId, peerUserId)))
+					.limit(1);
+
+				organizationConnection = peerMembership !== undefined;
+			}
+
+			if (!directConnection && !organizationConnection) {
+				return c.json({ error: "User is not connected" }, 404);
+			}
+
+			const values: typeof schema.connectionPreference.$inferInsert = {
+				userId: user.id,
+				peerUserId,
+				policy,
+				tags,
+			};
+
+			const [preference] = await db
+				.insert(schema.connectionPreference)
+				.values(values)
+				.onConflictDoUpdate({
+					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
+					set: {
+						policy,
+						tags,
+					},
+				})
+				.returning({
+					peerUserId: schema.connectionPreference.peerUserId,
+					tags: schema.connectionPreference.tags,
+					policy: schema.connectionPreference.policy,
+				});
+
+			return c.json(
+				{
+					peerUserId: preference.peerUserId,
+					tags: preference.tags ?? [],
+					policy: preference.policy,
+				},
+				200,
+			);
+		},
+	)
+
+	/**
+	 * Remove only the explicit connection.
+	 *
+	 * An organization relationship, if present, is unaffected.
+	 */
+	.delete(
+		"/:peerUserId",
+		requireHuman,
+		describeRoute({
+			description:
+				"Remove the explicit connection edge with a peer. Shared organization membership may keep them connected.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ConnectionRemoveResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ConnectionPeerParams),
+		async (c) => {
+			const user = c.get("user");
+			const { peerUserId } = c.req.valid("param");
+
+			if (peerUserId === user.id) {
+				return c.json({ error: "Cannot remove a connection to yourself" }, 400);
+			}
+
+			const [userAId, userBId] = user.id < peerUserId ? [user.id, peerUserId] : [peerUserId, user.id];
+
+			const [deletedConnection] = await db
+				.delete(schema.connection)
+				.where(and(eq(schema.connection.userAId, userAId), eq(schema.connection.userBId, userBId)))
+				.returning({
+					id: schema.connection.id,
+				});
+
+			if (!deletedConnection) {
+				return c.json({ error: "Connection not found" }, 404);
+			}
+
+			return c.json(
+				{
+					connectionId: deletedConnection.id,
+					peerUserId,
+				},
+				200,
+			);
+		},
+	)
+
+	.route("/requests", connectionRequests);
+
+export default app;

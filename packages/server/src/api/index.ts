@@ -1,41 +1,31 @@
 import { type AuthType, auth, setupAuth } from "@server/features/auth";
 import { openApiDocumentation } from "@server/openapi";
-import { normalizeOpenApi31Tuples } from "@server/openapi-document";
 import { Hono } from "hono";
-import { generateSpecs } from "hono-openapi";
-import agents from "./agents";
+import { openAPIRouteHandler } from "hono-openapi";
+
 import chats from "./chats";
-import contactRequests from "./contact-requests";
-import contacts from "./contacts";
+import connections from "./connections";
 import media from "./media";
 import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
-import users from "./users";
 
 const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.use("*", setupAuth)
-	.on(["POST", "GET"], "/auth/*", (c) => auth.handler(c.req.raw))
+	.all("/auth/*", (c) => auth.handler(c.req.raw))
 	.route("/media", media)
-	.route("/users", users)
-	.route("/agents", agents)
+	// .route("/agents", agents)
 	.route("/profiles", profiles)
-	.route("/contact-requests", contactRequests)
-	.route("/contacts", contacts)
+	.route("/connections", connections)
 	.route("/chats", chats)
 	.route("/presence", presence)
-	.route("/chats", permissions);
-
-let openApiDocumentPromise: ReturnType<typeof generateSpecs> | undefined;
-
-export function getOpenApiDocument() {
-	openApiDocumentPromise ??= generateSpecs(app, { documentation: openApiDocumentation }).then(
-		normalizeOpenApi31Tuples,
+	.route("/chats", permissions)
+	.get(
+		"/openapi",
+		openAPIRouteHandler({
+			documentation: openApiDocumentation,
+		}),
 	);
-	return openApiDocumentPromise;
-}
-
-app.get("/openapi", async (c) => c.json(await getOpenApiDocument()));
 
 export type ApiType = typeof app;
 export default app;

@@ -1,5 +1,20 @@
-export * from "./auth";
+export {
+	account,
+	agent,
+	agentCapabilityGrant,
+	agentHost,
+	apikey,
+	approvalRequest,
+	deviceCode,
+	invitation,
+	member,
+	organization,
+	session,
+	team,
+	teamMember,
+	user,
+	verification,
+} from "./auth";
 export * from "./chat";
-export * from "./contact";
-export * from "./sync_job";
+export * from "./connection";
 export * from "./username";

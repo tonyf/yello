@@ -33,7 +33,7 @@ import {
 	ChatResponseSchema,
 	ChatSelectSchema,
 } from "@server/schemas/chats";
-import { ForbiddenResponse } from "@server/schemas/errors";
+import { ForbiddenResponse } from "@server/schemas/common";
 import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";

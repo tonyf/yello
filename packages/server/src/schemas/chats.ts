@@ -1,5 +1,5 @@
 import { chat, chatReadCursor } from "@server/db/schema";
-import { PageInfo, PaginationQueryFields } from "@server/schemas/pagination";
+import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
 import { createSelectSchema } from "drizzle-orm/valibot";
 import * as v from "valibot";
 

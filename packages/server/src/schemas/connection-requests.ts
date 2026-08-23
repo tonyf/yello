@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { PageInfo, PaginationQueryFields } from "./pagination";
+import { PageInfo, PaginationQueryFields } from "./common";
 import { PiiModes } from "./permissions";
 
 const ConnectionInstructionsSchema = v.object({

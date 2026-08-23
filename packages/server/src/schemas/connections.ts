@@ -1,6 +1,6 @@
 import * as v from "valibot";
+import { PageInfo, PaginationQueryFields } from "./common";
 import { ConnectionPolicySchema } from "./connection-requests";
-import { PageInfo, PaginationQueryFields } from "./pagination";
 
 const MAX_CONNECTION_TAGS = 10;
 const MAX_CONNECTION_TAG_LENGTH = 32;

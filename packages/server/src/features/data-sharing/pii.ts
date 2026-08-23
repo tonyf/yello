@@ -1,3 +1,5 @@
+import type { ConnectionPolicy } from "@server/schemas/connection-requests";
+import type { ChatPolicy } from "@server/schemas/permissions";
 import {
 	CATEGORY_PATTERNS,
 	DEFAULT_PII_MODES,
@@ -5,6 +7,7 @@ import {
 	isLikelyCreditCard,
 	PII_CATEGORIES,
 	type PiiCategory,
+	type PiiMode,
 	REDACTION_LABELS,
 } from "@yellobook/core/pii-patterns";
 
@@ -129,4 +132,18 @@ function maskTail(value: string, visible: number) {
 
 function maskAll(value: string) {
 	return "*".repeat(Math.max(value.length, 1));
+}
+
+export function resolveCategoryModes(
+	chatPolicy: ChatPolicy | null,
+	connectionPolicy: ConnectionPolicy | null,
+): Record<PiiCategory, PiiMode> {
+	return Object.fromEntries(
+		PII_CATEGORIES.map((category) => [
+			category,
+			chatPolicy?.pii?.[category] ??
+				connectionPolicy?.rules?.communication?.pii?.modes?.[category] ??
+				DEFAULT_PII_MODES[category],
+		]),
+	) as Record<PiiCategory, PiiMode>;
 }

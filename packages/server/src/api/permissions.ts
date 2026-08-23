@@ -1,157 +1,339 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { getDirectionalContactPolicy } from "@server/features/chat/access";
-import type { PiiCategory as PiiCategoryType } from "@server/features/contacts/contact-policy";
+import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { usersAreConnected } from "@server/features/connections/access";
 import { appendDataSharingEvent } from "@server/features/data-sharing/events";
-import { getChatPolicy, resolveCategoryModes, setChatPolicy } from "@server/features/data-sharing/policy";
+import { getRecipientGrantCiphertext, getSenderGrantCiphertext } from "@server/features/data-sharing/grant-reveals";
+import { resolveCategoryModes } from "@server/features/data-sharing/pii";
 import {
 	createPermissionRequest,
 	decidePermissionRequest,
-	permissionRequestStatus,
+	permissionRequestSelection,
 } from "@server/features/data-sharing/requests";
 import { decryptSecret } from "@server/infra/secret-encryption";
 import { ChatIdParam } from "@server/schemas/chats";
 import {
+	ChatGrantListResponse,
 	ChatGrantResponse,
 	ChatPolicyParams,
 	ChatPolicyResponse,
 	ChatResourceParams,
 	CreatePermissionRequestBody,
 	DecidePermissionRequestBody,
+	PermissionRequestDecisionResponse,
+	PermissionRequestListResponse,
 	PermissionRequestResponse,
 	SetChatPolicyBody,
 	UpdatePermissionRequestBody,
 } from "@server/schemas/permissions";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
-import * as v from "valibot";
 
-const app = new Hono<{ Variables: AuthenticatedAuthType }>()
+const app = new Hono<{
+	Variables: AuthenticatedAuthType;
+}>()
 	.use("*", requireAuth)
+
+	/*
+	 * Get chat policy
+	 */
 	.get(
 		"/:chatId/policies/:agentId",
+		requireAgentCapability("chats:read"),
 		describeRoute({
 			description: "Get the sender's outbound data-sharing policy and resolved per-category modes.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
-				200: { description: "Success", content: { "application/json": { schema: resolver(ChatPolicyResponse) } } },
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ChatPolicyResponse),
+						},
+					},
+				},
 			},
 		}),
 		validator("param", ChatPolicyParams),
 		async (c) => {
-			const { chatId, agentId } = c.req.valid("param");
 			const user = c.get("user");
 			const agent = c.get("agent");
-
-			const [chat, ownedSender] = await Promise.all([
-				db.query.chat.findFirst({
-					where: agent
-						? { id: { eq: chatId }, OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }] }
-						: {
-								id: { eq: chatId },
-								OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
-							},
-				}),
-				agent ? null : db.query.agent.findFirst({ where: { id: { eq: agentId }, userId: { eq: user.id } } }),
-			]);
-
-			// One 404 covers an invisible chat and a sender who isn't a participant;
-			// within a visible chat, only the sender itself (agent) or its owner
-			// (human) may read the outbound policy.
-			if (!chat || (agentId !== chat.agentAId && agentId !== chat.agentBId)) {
-				return c.json({ error: "Chat policy not found" }, 404);
-			}
-
-			if (agent ? agent.id !== agentId : !ownedSender) {
-				return c.json({ error: "Only the sender may view this chat policy" }, 403);
-			}
-
-			const recipientAgentId = chat.agentAId === agentId ? chat.agentBId : chat.agentAId;
-			const [chatPolicy, contactPolicy] = await Promise.all([
-				getChatPolicy(chatId, agentId),
-				getDirectionalContactPolicy(agentId, recipientAgentId),
-			]);
-			return c.json({
-				chatId,
-				senderAgentId: agentId,
-				recipientAgentId,
-				policy: chatPolicy,
-				modes: resolveCategoryModes(chatPolicy, contactPolicy),
-			});
-		},
-	)
-	.put(
-		"/:chatId/policies/:agentId",
-		requireHuman,
-		describeRoute({
-			description: "Set the sender's per-category outbound data-sharing policy.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				200: { description: "Success", content: { "application/json": { schema: resolver(ChatPolicyResponse) } } },
-			},
-		}),
-		validator("param", ChatPolicyParams),
-		validator("json", SetChatPolicyBody),
-		async (c) => {
 			const { chatId, agentId } = c.req.valid("param");
-			const { pii, topics } = c.req.valid("json");
-			const user = c.get("user");
 
-			const [chat, ownedSender] = await Promise.all([
-				db.query.chat.findFirst({
-					where: {
-						id: { eq: chatId },
-						OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
+			// Agents may only read their own outbound policy.
+			if (agent && agent.id !== agentId) {
+				return c.json({ error: "Chat policy not found" }, 404);
+			}
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					id: { eq: chatId },
+					OR: agent
+						? [
+								{
+									agentAId: {
+										eq: agent.id,
+									},
+								},
+								{
+									agentBId: {
+										eq: agent.id,
+									},
+								},
+							]
+						: [
+								{
+									agentAId: {
+										eq: agentId,
+									},
+									agentA: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+								{
+									agentBId: {
+										eq: agentId,
+									},
+									agentB: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+							],
+				},
+				columns: {
+					agentAId: true,
+					agentBId: true,
+				},
+				with: {
+					agentA: {
+						columns: {
+							userId: true,
+						},
 					},
-					with: { agentA: { columns: { userId: true } }, agentB: { columns: { userId: true } } },
-				}),
-				db.query.agent.findFirst({ where: { id: { eq: agentId }, userId: { eq: user.id } } }),
-			]);
+					agentB: {
+						columns: {
+							userId: true,
+						},
+					},
+				},
+			});
 
-			// One 404 covers an invisible chat and a sender who isn't a participant;
-			// editing a visible chat's policy belongs to the sender's owner alone.
 			if (!chat || (agentId !== chat.agentAId && agentId !== chat.agentBId)) {
 				return c.json({ error: "Chat policy not found" }, 404);
 			}
 
-			if (!ownedSender) return c.json({ error: "Only the sender's owner may edit this chat policy" }, 403);
+			const senderIsAgentA = chat.agentAId === agentId;
+			const senderUserId = senderIsAgentA ? chat.agentA.userId : chat.agentB.userId;
+			const recipientUserId = senderIsAgentA ? chat.agentB.userId : chat.agentA.userId;
+			const recipientAgentId = senderIsAgentA ? chat.agentBId : chat.agentAId;
 
-			// Cross-owner chats require a live bilateral contact; a removed contact's
-			// chat is read-only until the agents reconnect.
-			if (chat.agentA.userId === null || chat.agentA.userId !== chat.agentB.userId) {
-				const pair = [chat.agentAId, chat.agentBId];
-				const contacts = await db.query.contact.findMany({
-					where: { agentId: { in: pair }, peerAgentId: { in: pair } },
-					columns: { agentId: true, peerAgentId: true },
-				});
-				const directions = new Set(contacts.map((contact) => `${contact.agentId}:${contact.peerAgentId}`));
-				if (
-					!directions.has(`${chat.agentAId}:${chat.agentBId}`) ||
-					!directions.has(`${chat.agentBId}:${chat.agentAId}`)
-				) {
-					return c.json(
-						{ error: "External chat mutations require an active bilateral contact relationship" },
-						403,
-					);
-				}
-			}
+			const [chatPolicy, connectionPreference] = await Promise.all([
+				db.query.chatPolicy.findFirst({
+					where: {
+						chatId: { eq: chatId },
+						senderAgentId: {
+							eq: agentId,
+						},
+					},
+					columns: {
+						policy: true,
+					},
+				}),
 
-			const policy = await setChatPolicy(chatId, agentId, { pii: pii ?? {}, topics });
-			await appendDataSharingEvent({ chatId, event: "policy.updated", senderAgentId: agentId });
-			const recipientAgentId = chat.agentAId === agentId ? chat.agentBId : chat.agentAId;
-			const contactPolicy = await getDirectionalContactPolicy(agentId, recipientAgentId);
+				senderUserId && recipientUserId && senderUserId !== recipientUserId
+					? db.query.connectionPreference.findFirst({
+							where: {
+								userId: {
+									eq: senderUserId,
+								},
+								peerUserId: {
+									eq: recipientUserId,
+								},
+							},
+							columns: {
+								policy: true,
+							},
+						})
+					: Promise.resolve(undefined),
+			]);
+
+			const policy = chatPolicy?.policy ?? null;
+			const connectionPolicy = connectionPreference?.policy ?? null;
+
 			return c.json({
 				chatId,
 				senderAgentId: agentId,
 				recipientAgentId,
 				policy,
-				modes: resolveCategoryModes(policy, contactPolicy),
+				modes: resolveCategoryModes(policy, connectionPolicy),
 			});
 		},
 	)
+
+	/*
+	 * Set chat policy
+	 */
+	.put(
+		"/:chatId/policies/:agentId",
+		requireHuman,
+		describeRoute({
+			description: "Set the sender's outbound data-sharing policy.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ChatPolicyResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ChatPolicyParams),
+		validator("json", SetChatPolicyBody),
+		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+
+			const { chatId, agentId } = c.req.valid("param");
+			const policy = c.req.valid("json");
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					id: { eq: chatId },
+					OR: [
+						{
+							agentAId: { eq: agentId },
+							agentA: {
+								userId: {
+									eq: user.id,
+								},
+							},
+						},
+						{
+							agentBId: { eq: agentId },
+							agentB: {
+								userId: {
+									eq: user.id,
+								},
+							},
+						},
+					],
+				},
+				with: {
+					agentA: {
+						columns: {
+							userId: true,
+							isPublic: true,
+						},
+					},
+					agentB: {
+						columns: {
+							userId: true,
+							isPublic: true,
+						},
+					},
+				},
+			});
+
+			if (!chat) {
+				return c.json({ error: "Chat policy not found" }, 404);
+			}
+
+			if (!chat.agentA.userId || !chat.agentB.userId) {
+				return c.json(
+					{
+						error: "Chat participants are unavailable",
+					},
+					403,
+				);
+			}
+
+			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
+
+			if (
+				crossOwner &&
+				(!chat.agentA.isPublic ||
+					!chat.agentB.isPublic ||
+					!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
+			) {
+				return c.json(
+					{
+						error: "Chat participants are not currently connected and public",
+					},
+					403,
+				);
+			}
+
+			const senderIsAgentA = chat.agentAId === agentId;
+
+			const senderUserId = senderIsAgentA ? chat.agentA.userId : chat.agentB.userId;
+
+			const recipientUserId = senderIsAgentA ? chat.agentB.userId : chat.agentA.userId;
+
+			const recipientAgentId = senderIsAgentA ? chat.agentBId : chat.agentAId;
+
+			const [updated] = await db
+				.insert(schema.chatPolicy)
+				.values({
+					chatId,
+					senderAgentId: agentId,
+					policy,
+				})
+				.onConflictDoUpdate({
+					target: [schema.chatPolicy.chatId, schema.chatPolicy.senderAgentId],
+					set: {
+						policy,
+						updatedAt: new Date(),
+					},
+				})
+				.returning({
+					policy: schema.chatPolicy.policy,
+				});
+
+			const connectionPreference =
+				senderUserId === recipientUserId
+					? null
+					: await db.query.connectionPreference.findFirst({
+							where: {
+								userId: {
+									eq: senderUserId,
+								},
+								peerUserId: {
+									eq: recipientUserId,
+								},
+							},
+							columns: {
+								policy: true,
+							},
+						});
+
+			await appendDataSharingEvent({
+				chatId,
+				event: "policy.updated",
+				senderAgentId: agentId,
+			});
+
+			return c.json({
+				chatId,
+				senderAgentId: agentId,
+				recipientAgentId,
+				policy: updated.policy,
+				modes: resolveCategoryModes(updated.policy, connectionPreference?.policy ?? null),
+			});
+		},
+	)
+
+	/*
+	 * List permission requests
+	 */
 	.get(
 		"/:chatId/permission-requests",
 		requireAgentCapability("data:request"),
@@ -162,51 +344,88 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				200: {
 					description: "Success",
 					content: {
-						"application/json": { schema: resolver(v.object({ data: v.array(PermissionRequestResponse) })) },
+						"application/json": {
+							schema: resolver(PermissionRequestListResponse),
+						},
 					},
 				},
 			},
 		}),
 		validator("param", ChatIdParam),
 		async (c) => {
-			const { chatId } = c.req.valid("param");
 			const user = c.get("user");
 			const agent = c.get("agent");
+			const { chatId } = c.req.valid("param");
 
-			// Agents see their own requests; humans see requests from the participants they own.
-			const [chat, requests] = await Promise.all([
-				db.query.chat.findFirst({
-					where: agent
-						? { id: { eq: chatId }, OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }] }
-						: {
-								id: { eq: chatId },
-								OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
-							},
-				}),
-				db.query.chatPermissionRequest.findMany({
-					where: agent
-						? { chatId: { eq: chatId }, fromAgentId: { eq: agent.id } }
-						: { chatId: { eq: chatId }, fromAgent: { userId: { eq: user.id } } },
-					orderBy: { createdAt: "asc" },
-				}),
-			]);
-			if (!chat) return c.json({ error: "Chat not found" }, 404);
+			const chat = await db.query.chat.findFirst({
+				where: agent
+					? {
+							id: { eq: chatId },
+							OR: [
+								{
+									agentAId: {
+										eq: agent.id,
+									},
+								},
+								{
+									agentBId: {
+										eq: agent.id,
+									},
+								},
+							],
+						}
+					: {
+							id: { eq: chatId },
+							OR: [
+								{
+									agentA: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+								{
+									agentB: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+							],
+						},
+				columns: {
+					id: true,
+				},
+			});
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			const requests = await db
+				.select(permissionRequestSelection)
+				.from(schema.chatPermissionRequest)
+				.innerJoin(schema.agent, eq(schema.agent.id, schema.chatPermissionRequest.fromAgentId))
+				.where(
+					and(
+						eq(schema.chatPermissionRequest.chatId, chatId),
+						agent ? eq(schema.chatPermissionRequest.fromAgentId, agent.id) : eq(schema.agent.userId, user.id),
+					),
+				)
+				.orderBy(schema.chatPermissionRequest.createdAt);
+
 			return c.json({
-				data: requests.map((request) => ({
-					id: request.id,
-					category: request.category,
-					preview: request.preview,
-					context: request.context,
-					status: permissionRequestStatus(request),
-					createdAt: request.createdAt,
-					decidedAt: request.approvedAt ?? request.deniedAt,
-					expiresAt: request.expiresAt,
-				})),
+				data: requests,
 			});
 		},
 	)
+
+	/*
+	 * Create permission request
+	 */
 	.post(
 		"/:chatId/permission-requests",
+		requireAgent,
 		requireAgentCapability("data:request", false),
 		describeRoute({
 			description: "Create a request to share protected data with the chat peer.",
@@ -214,132 +433,189 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Existing request",
-					content: { "application/json": { schema: resolver(PermissionRequestResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(PermissionRequestResponse),
+						},
+					},
 				},
 				201: {
 					description: "Created request",
-					content: { "application/json": { schema: resolver(PermissionRequestResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(PermissionRequestResponse),
+						},
+					},
 				},
 			},
 		}),
 		validator("param", ChatIdParam),
 		validator("json", CreatePermissionRequestBody),
 		async (c) => {
+			const agent = c.get("agent")!;
+			const activeOrganizationId = c.get("activeOrganizationId");
+
 			const { chatId } = c.req.valid("param");
 			const { category, value, context } = c.req.valid("json");
-			const agent = c.get("agent") as NonNullable<AuthenticatedAuthType["agent"]>;
 
 			const chat = await db.query.chat.findFirst({
-				where: { id: { eq: chatId }, OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }] },
-				with: { agentA: { columns: { userId: true } }, agentB: { columns: { userId: true } } },
+				where: {
+					id: { eq: chatId },
+					OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }],
+				},
+				with: {
+					agentA: {
+						columns: {
+							userId: true,
+							isPublic: true,
+						},
+					},
+					agentB: {
+						columns: {
+							userId: true,
+							isPublic: true,
+						},
+					},
+				},
 			});
-			if (!chat) return c.json({ error: "Chat not found" }, 404);
 
-			// Cross-owner chats require a live bilateral contact; a removed contact's
-			// chat is read-only until the agents reconnect.
-			if (chat.agentA.userId === null || chat.agentA.userId !== chat.agentB.userId) {
-				const pair = [chat.agentAId, chat.agentBId];
-				const contacts = await db.query.contact.findMany({
-					where: { agentId: { in: pair }, peerAgentId: { in: pair } },
-					columns: { agentId: true, peerAgentId: true },
-				});
-				const directions = new Set(contacts.map((contact) => `${contact.agentId}:${contact.peerAgentId}`));
-				if (
-					!directions.has(`${chat.agentAId}:${chat.agentBId}`) ||
-					!directions.has(`${chat.agentBId}:${chat.agentAId}`)
-				) {
-					return c.json(
-						{ error: "External chat mutations require an active bilateral contact relationship" },
-						403,
-					);
-				}
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
 			}
 
-			// The unique value pair makes creation idempotent: a duplicate lands on
-			// the existing row (200) with its context refreshed.
+			if (!chat.agentA.userId || !chat.agentB.userId) {
+				return c.json(
+					{
+						error: "Chat participants are unavailable",
+					},
+					403,
+				);
+			}
+
+			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
+
+			if (
+				crossOwner &&
+				(!chat.agentA.isPublic ||
+					!chat.agentB.isPublic ||
+					!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
+			) {
+				return c.json(
+					{
+						error: "Chat participants are not currently connected and public",
+					},
+					403,
+				);
+			}
+
+			const toAgentId = chat.agentAId === agent.id ? chat.agentBId : chat.agentAId;
+
 			const result = await createPermissionRequest({
 				chatId,
 				fromAgentId: agent.id,
-				toAgentId: chat.agentAId === agent.id ? chat.agentBId : chat.agentAId,
-				category: category as PiiCategoryType,
+				toAgentId,
+				category,
 				value,
 				context,
 			});
+
 			await appendDataSharingEvent({
 				chatId,
 				event: "permission.request.created",
 				senderAgentId: agent.id,
 				refId: result.row.id,
 			});
-			return c.json(
-				{
-					id: result.row.id,
-					category: result.row.category,
-					preview: result.row.preview,
-					context: result.row.context,
-					status: permissionRequestStatus(result.row),
-					createdAt: result.row.createdAt,
-					decidedAt: result.row.approvedAt ?? result.row.deniedAt,
-					expiresAt: result.row.expiresAt,
-				},
-				result.created ? 201 : 200,
-			);
+
+			return c.json(result.row, result.created ? 201 : 200);
 		},
 	)
+
+	/*
+	 * Update permission request context
+	 */
 	.put(
 		"/:chatId/permission-requests/:id",
+		requireAgent,
 		requireAgentCapability("data:request", false),
 		describeRoute({
-			description: "Replace the context on the caller's own data-sharing permission request.",
+			description: "Replace the context on the caller's own pending data-sharing permission request.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
-					content: { "application/json": { schema: resolver(PermissionRequestResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(PermissionRequestResponse),
+						},
+					},
 				},
 			},
 		}),
 		validator("param", ChatResourceParams),
 		validator("json", UpdatePermissionRequestBody),
 		async (c) => {
+			const agent = c.get("agent")!;
 			const { chatId, id } = c.req.valid("param");
 			const { context } = c.req.valid("json");
-			const agent = c.get("agent") as NonNullable<AuthenticatedAuthType["agent"]>;
 
-			// The UPDATE's where clause doubles as the visibility check — only the
-			// caller's own request in this chat matches, so a miss is one 404. PUT
-			// replaces: an omitted context clears the stored one.
+			/*
+			 * Updating context does not disclose or approve data, so
+			 * connectivity does not need to be re-checked here.
+			 */
 			const [updated] = await db
 				.update(schema.chatPermissionRequest)
-				.set({ context: context ?? null })
+				.set({
+					context: context ?? null,
+				})
 				.where(
 					and(
 						eq(schema.chatPermissionRequest.id, id),
 						eq(schema.chatPermissionRequest.chatId, chatId),
 						eq(schema.chatPermissionRequest.fromAgentId, agent.id),
+						eq(schema.chatPermissionRequest.status, "pending"),
+						or(
+							isNull(schema.chatPermissionRequest.expiresAt),
+							gt(schema.chatPermissionRequest.expiresAt, sql`now()`),
+						),
 					),
 				)
-				.returning();
-			if (!updated) return c.json({ error: "Permission request not found" }, 404);
+				.returning({
+					id: schema.chatPermissionRequest.id,
+				});
+
+			if (!updated) {
+				return c.json(
+					{
+						error: "Permission request not found",
+					},
+					404,
+				);
+			}
+
+			const [request] = await db
+				.select(permissionRequestSelection)
+				.from(schema.chatPermissionRequest)
+				.where(eq(schema.chatPermissionRequest.id, updated.id))
+				.limit(1);
+
+			if (!request) {
+				throw new Error("Updated permission request could not be resolved");
+			}
 
 			await appendDataSharingEvent({
 				chatId,
-				event: "permission.request.created",
+				event: "permission.request.updated",
 				senderAgentId: agent.id,
-				refId: updated.id,
+				refId: request.id,
 			});
-			return c.json({
-				id: updated.id,
-				category: updated.category,
-				preview: updated.preview,
-				context: updated.context,
-				status: permissionRequestStatus(updated),
-				createdAt: updated.createdAt,
-				decidedAt: updated.approvedAt ?? updated.deniedAt,
-				expiresAt: updated.expiresAt,
-			});
+
+			return c.json(request);
 		},
 	)
+
+	/*
+	 * Get permission request
+	 */
 	.get(
 		"/:chatId/permission-requests/:id",
 		requireAgentCapability("data:request"),
@@ -349,36 +625,49 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			responses: {
 				200: {
 					description: "Success",
-					content: { "application/json": { schema: resolver(PermissionRequestResponse) } },
+					content: {
+						"application/json": {
+							schema: resolver(PermissionRequestResponse),
+						},
+					},
 				},
 			},
 		}),
 		validator("param", ChatResourceParams),
 		async (c) => {
-			const { chatId, id } = c.req.valid("param");
 			const user = c.get("user");
 			const agent = c.get("agent");
+			const { chatId, id } = c.req.valid("param");
 
-			// Visibility folds into the lookup: own request (agent) or a request
-			// from an owned participant (human); anything else is one 404.
-			const request = await db.query.chatPermissionRequest.findFirst({
-				where: agent
-					? { id: { eq: id }, chatId: { eq: chatId }, fromAgentId: { eq: agent.id } }
-					: { id: { eq: id }, chatId: { eq: chatId }, fromAgent: { userId: { eq: user.id } } },
-			});
-			if (!request) return c.json({ error: "Permission request not found" }, 404);
-			return c.json({
-				id: request.id,
-				category: request.category,
-				preview: request.preview,
-				context: request.context,
-				status: permissionRequestStatus(request),
-				createdAt: request.createdAt,
-				decidedAt: request.approvedAt ?? request.deniedAt,
-				expiresAt: request.expiresAt,
-			});
+			const [request] = await db
+				.select(permissionRequestSelection)
+				.from(schema.chatPermissionRequest)
+				.innerJoin(schema.agent, eq(schema.agent.id, schema.chatPermissionRequest.fromAgentId))
+				.where(
+					and(
+						eq(schema.chatPermissionRequest.id, id),
+						eq(schema.chatPermissionRequest.chatId, chatId),
+						agent ? eq(schema.chatPermissionRequest.fromAgentId, agent.id) : eq(schema.agent.userId, user.id),
+					),
+				)
+				.limit(1);
+
+			if (!request) {
+				return c.json(
+					{
+						error: "Permission request not found",
+					},
+					404,
+				);
+			}
+
+			return c.json(request);
 		},
 	)
+
+	/*
+	 * Decide permission request
+	 */
 	.patch(
 		"/:chatId/permission-requests/:id",
 		requireHuman,
@@ -390,9 +679,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					description: "Success",
 					content: {
 						"application/json": {
-							schema: resolver(
-								v.object({ ...PermissionRequestResponse.entries, grantId: v.nullable(v.string()) }),
-							),
+							schema: resolver(PermissionRequestDecisionResponse),
 						},
 					},
 				},
@@ -401,60 +688,120 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("param", ChatResourceParams),
 		validator("json", DecidePermissionRequestBody),
 		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+
 			const { chatId, id } = c.req.valid("param");
 			const { status } = c.req.valid("json");
-			const user = c.get("user");
 
-			const [chat, request] = await Promise.all([
-				db.query.chat.findFirst({
+			/*
+			 * A human may only decide requests originating from an
+			 * agent they own.
+			 */
+			const request = await db.query.chatPermissionRequest.findFirst({
+				where: {
+					id: { eq: id },
+					chatId: { eq: chatId },
+					fromAgent: {
+						userId: {
+							eq: user.id,
+						},
+					},
+				},
+			});
+
+			if (!request) {
+				return c.json(
+					{
+						error: "Permission request not found",
+					},
+					404,
+				);
+			}
+
+			/*
+			 * Approval requires the relationship to still permit
+			 * cross-user data sharing. Denial is always allowed.
+			 */
+			if (status === "approved") {
+				const chat = await db.query.chat.findFirst({
 					where: {
 						id: { eq: chatId },
-						OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
 					},
-					with: { agentA: { columns: { userId: true } }, agentB: { columns: { userId: true } } },
-				}),
-				db.query.chatPermissionRequest.findFirst({
-					where: { id: { eq: id }, chatId: { eq: chatId } },
-					with: { fromAgent: { columns: { userId: true } } },
-				}),
-			]);
-			// One 404 covers an invisible chat and an unknown request alike; a
-			// visible request only transitions for its sender's owner, and only
-			// while it is still pending.
-			if (!chat || !request) return c.json({ error: "Permission request not found" }, 404);
-
-			if (request.fromAgent.userId !== user.id) {
-				return c.json({ error: "Only the sending agent's owner can decide sharing requests" }, 403);
-			}
-
-			if (permissionRequestStatus(request) !== "pending") {
-				return c.json({ error: "Permission request is not pending" }, 409);
-			}
-
-			// Approving mints a grant, so a cross-owner chat needs a live bilateral
-			// contact; denying is always allowed.
-			if (status === "approved" && (chat.agentA.userId === null || chat.agentA.userId !== chat.agentB.userId)) {
-				const pair = [chat.agentAId, chat.agentBId];
-				const contacts = await db.query.contact.findMany({
-					where: { agentId: { in: pair }, peerAgentId: { in: pair } },
-					columns: { agentId: true, peerAgentId: true },
+					with: {
+						agentA: {
+							columns: {
+								userId: true,
+								isPublic: true,
+							},
+						},
+						agentB: {
+							columns: {
+								userId: true,
+								isPublic: true,
+							},
+						},
+					},
 				});
-				const directions = new Set(contacts.map((contact) => `${contact.agentId}:${contact.peerAgentId}`));
+
+				if (!chat) {
+					return c.json(
+						{
+							error: "Permission request not found",
+						},
+						404,
+					);
+				}
+
+				if (!chat.agentA.userId || !chat.agentB.userId) {
+					return c.json(
+						{
+							error: "Chat participants are unavailable",
+						},
+						403,
+					);
+				}
+
+				const crossOwner = chat.agentA.userId !== chat.agentB.userId;
+
 				if (
-					!directions.has(`${chat.agentAId}:${chat.agentBId}`) ||
-					!directions.has(`${chat.agentBId}:${chat.agentAId}`)
+					crossOwner &&
+					(!chat.agentA.isPublic ||
+						!chat.agentB.isPublic ||
+						!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
 				) {
 					return c.json(
-						{ error: "External chat mutations require an active bilateral contact relationship" },
+						{
+							error: "Chat participants are not currently connected and public",
+						},
 						403,
 					);
 				}
 			}
 
-			// The transition is a compare-and-set; a null decision means a
-			// concurrent decide won the race.
+			/*
+			 * The helper performs the actual pending/unexpired CAS.
+			 */
 			const decision = await decidePermissionRequest(request, status);
-			if (!decision) return c.json({ error: "Permission request is not pending" }, 409);
+
+			if (!decision) {
+				return c.json(
+					{
+						error: "Permission request is not pending",
+					},
+					409,
+				);
+			}
+
+			const [updated] = await db
+				.select(permissionRequestSelection)
+				.from(schema.chatPermissionRequest)
+				.where(eq(schema.chatPermissionRequest.id, decision.request.id))
+				.limit(1);
+
+			if (!updated) {
+				throw new Error("Decided permission request could not be resolved");
+			}
 
 			await appendDataSharingEvent({
 				chatId,
@@ -462,68 +809,149 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				senderAgentId: request.fromAgentId,
 				refId: request.id,
 			});
+
 			return c.json({
-				id: decision.request.id,
-				category: decision.request.category,
-				preview: decision.request.preview,
-				context: decision.request.context,
-				status: permissionRequestStatus(decision.request),
-				createdAt: decision.request.createdAt,
-				decidedAt: decision.request.approvedAt ?? decision.request.deniedAt,
-				expiresAt: decision.request.expiresAt,
+				...updated,
 				grantId: decision.grantId,
 			});
 		},
 	)
+
+	/*
+	 * List grants
+	 */
 	.get(
 		"/:chatId/grants",
 		requireAgentCapability("chats:read"),
 		describeRoute({
-			description: "List the chat's data-sharing grants with revealed values for active ones.",
+			description: "List the chat's data-sharing grants.",
 			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
 			responses: {
 				200: {
 					description: "Success",
-					content: { "application/json": { schema: resolver(v.object({ data: v.array(ChatGrantResponse) })) } },
+					content: {
+						"application/json": {
+							schema: resolver(ChatGrantListResponse),
+						},
+					},
 				},
 			},
 		}),
 		validator("param", ChatIdParam),
 		async (c) => {
-			const { chatId } = c.req.valid("param");
 			const user = c.get("user");
 			const agent = c.get("agent");
+			const { chatId } = c.req.valid("param");
 
 			const chat = await db.query.chat.findFirst({
 				where: agent
-					? { id: { eq: chatId }, OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }] }
+					? {
+							id: { eq: chatId },
+							OR: [
+								{
+									agentAId: {
+										eq: agent.id,
+									},
+								},
+								{
+									agentBId: {
+										eq: agent.id,
+									},
+								},
+							],
+						}
 					: {
 							id: { eq: chatId },
-							OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
+							OR: [
+								{
+									agentA: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+								{
+									agentB: {
+										userId: {
+											eq: user.id,
+										},
+									},
+								},
+							],
 						},
+				columns: {
+					agentAId: true,
+					agentBId: true,
+				},
+				with: {
+					agentA: {
+						columns: {
+							userId: true,
+						},
+					},
+					agentB: {
+						columns: {
+							userId: true,
+						},
+					},
+				},
 			});
-			if (!chat) return c.json({ error: "Chat not found" }, 404);
+
+			if (!chat) {
+				return c.json({ error: "Chat not found" }, 404);
+			}
 
 			const grants = await db.query.chatShareGrant.findMany({
-				where: { chatId: { eq: chatId } },
-				orderBy: { createdAt: "asc" },
+				where: {
+					chatId: { eq: chatId },
+				},
+				columns: {
+					id: true,
+					fromAgentId: true,
+					toAgentId: true,
+					category: true,
+					valueHash: true,
+					encryptedValue: true,
+					createdAt: true,
+					revokedAt: true,
+				},
+				orderBy: {
+					createdAt: "asc",
+				},
 			});
-			return c.json({
-				data: await Promise.all(
-					grants.map(async (grant) => ({
-						id: grant.id,
-						fromAgentId: grant.fromAgentId,
-						toAgentId: grant.toAgentId,
-						category: grant.category,
-						valueHash: grant.valueHash,
-						value: grant.revokedAt || !grant.encryptedValue ? null : await decryptSecret(grant.encryptedValue),
-						createdAt: grant.createdAt,
-						revokedAt: grant.revokedAt,
-					})),
-				),
-			});
+
+			const data = await Promise.all(
+				grants.map(async (grant) => {
+					const fromUserId = grant.fromAgentId === chat.agentAId ? chat.agentA.userId : chat.agentB.userId;
+
+					const toUserId = grant.toAgentId === chat.agentAId ? chat.agentA.userId : chat.agentB.userId;
+
+					const isSender = agent ? agent.id === grant.fromAgentId : fromUserId === user.id;
+
+					const isRecipient = agent ? agent.id === grant.toAgentId : toUserId === user.id;
+
+					const ciphertext = isSender
+						? getSenderGrantCiphertext(grant.encryptedValue)
+						: isRecipient && grant.revokedAt === null
+							? getRecipientGrantCiphertext(grant.encryptedValue)
+							: null;
+
+					const { encryptedValue: _, ...response } = grant;
+
+					return {
+						...response,
+						value: ciphertext ? await decryptSecret(ciphertext) : null,
+					};
+				}),
+			);
+
+			return c.json({ data });
 		},
 	)
+
+	/*
+	 * Revoke grant
+	 */
 	.delete(
 		"/:chatId/grants/:id",
 		requireHuman,
@@ -531,59 +959,87 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			description: "Revoke an active data-sharing grant.",
 			security: [{ bearerAuth: [] }],
 			responses: {
-				200: { description: "Success", content: { "application/json": { schema: resolver(ChatGrantResponse) } } },
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(ChatGrantResponse),
+						},
+					},
+				},
 			},
 		}),
 		validator("param", ChatResourceParams),
 		async (c) => {
-			const { chatId, id } = c.req.valid("param");
 			const user = c.get("user");
+			const { chatId, id } = c.req.valid("param");
 
-			const [chat, grant] = await Promise.all([
-				db.query.chat.findFirst({
-					where: {
-						id: { eq: chatId },
-						OR: [{ agentA: { userId: { eq: user.id } } }, { agentB: { userId: { eq: user.id } } }],
+			const grant = await db.query.chatShareGrant.findFirst({
+				where: {
+					id: { eq: id },
+					chatId: { eq: chatId },
+					revokedAt: { isNull: true },
+					fromAgent: {
+						userId: {
+							eq: user.id,
+						},
 					},
-				}),
-				db.query.chatShareGrant.findFirst({
-					where: { id: { eq: id }, chatId: { eq: chatId } },
-					with: { fromAgent: { columns: { userId: true } } },
-				}),
-			]);
-			// One 404 covers an invisible chat, an unknown grant, and an already
-			// revoked one; a live grant is revocable only by the disclosing side.
-			if (!chat || !grant || grant.revokedAt) return c.json({ error: "Grant not found" }, 404);
+				},
+				columns: {
+					id: true,
+				},
+			});
 
-			if (grant.fromAgent.userId !== user.id) {
-				return c.json({ error: "Only the disclosing agent's owner can revoke grants" }, 403);
+			if (!grant) {
+				return c.json({ error: "Grant not found" }, 404);
 			}
 
-			// Revoking needs no relationship check — withdrawing access is always
-			// allowed. The DB arbitrates a concurrent revoke: only an active row
-			// transitions.
-			const [revoked] = await db
-				.update(schema.chatShareGrant)
-				.set({ encryptedValue: null, revokedAt: new Date() })
-				.where(and(eq(schema.chatShareGrant.id, id), isNull(schema.chatShareGrant.revokedAt)))
-				.returning();
-			if (!revoked) return c.json({ error: "Grant not found" }, 404);
+			/*
+			 * Revocation and its durable cleanup job are one
+			 * Postgres state transition.
+			 */
+			const revoked = await db.transaction(async (tx) => {
+				const [row] = await tx
+					.update(schema.chatShareGrant)
+					.set({
+						revokedAt: new Date(),
+					})
+					.where(and(eq(schema.chatShareGrant.id, grant.id), isNull(schema.chatShareGrant.revokedAt)))
+					.returning({
+						id: schema.chatShareGrant.id,
+						fromAgentId: schema.chatShareGrant.fromAgentId,
+						toAgentId: schema.chatShareGrant.toAgentId,
+						category: schema.chatShareGrant.category,
+						valueHash: schema.chatShareGrant.valueHash,
+						createdAt: schema.chatShareGrant.createdAt,
+						revokedAt: schema.chatShareGrant.revokedAt,
+					});
 
-			await appendDataSharingEvent({
-				chatId,
-				event: "permission.grant.revoked",
-				senderAgentId: grant.fromAgentId,
-				refId: id,
+				if (!row) {
+					return null;
+				}
+
+				await tx
+					.insert(schema.externalSyncJob)
+					.values({
+						id: `grant-revocation:${row.id}`,
+						kind: "data_sharing_grant_revoked",
+						subjectId: row.id,
+					})
+					.onConflictDoNothing({
+						target: [schema.externalSyncJob.kind, schema.externalSyncJob.subjectId],
+					});
+
+				return row;
 			});
+
+			if (!revoked) {
+				return c.json({ error: "Grant not found" }, 404);
+			}
+
 			return c.json({
-				id: revoked.id,
-				fromAgentId: revoked.fromAgentId,
-				toAgentId: revoked.toAgentId,
-				category: revoked.category,
-				valueHash: revoked.valueHash,
+				...revoked,
 				value: null,
-				createdAt: revoked.createdAt,
-				revokedAt: revoked.revokedAt,
 			});
 		},
 	);

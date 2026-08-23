@@ -9,10 +9,6 @@ export function grantRevealIsPending(encryptedValue: string | null) {
 	return encryptedValue?.startsWith(PENDING_REVEAL_PREFIX) === true;
 }
 
-export function deliveredGrantCiphertext(encryptedValue: string | null) {
-	return encryptedValue && !grantRevealIsPending(encryptedValue) ? encryptedValue : null;
-}
-
 export async function persistGrantReveals(
 	reveals: Array<{
 		grantId: string;
@@ -138,4 +134,33 @@ export async function markGrantRevealsDelivered(grantIds: string[]) {
 	if (updated.length !== pendingIds.length) {
 		throw new Error("Approved PII grant is no longer active");
 	}
+}
+
+/**
+ * Returns ciphertext the sender is allowed to decrypt.
+ *
+ * The sender retains access regardless of delivery or revocation state.
+ */
+export function getSenderGrantCiphertext(encryptedValue: string | null): string | null {
+	if (!encryptedValue) {
+		return null;
+	}
+
+	return encryptedValue.startsWith(PENDING_REVEAL_PREFIX)
+		? encryptedValue.slice(PENDING_REVEAL_PREFIX.length)
+		: encryptedValue;
+}
+
+/**
+ * Returns ciphertext the recipient is currently allowed to decrypt.
+ *
+ * Pending reveals are not recipient-visible until the containing
+ * message has been successfully appended to S2.
+ */
+export function getRecipientGrantCiphertext(encryptedValue: string | null): string | null {
+	if (!encryptedValue || encryptedValue.startsWith(PENDING_REVEAL_PREFIX)) {
+		return null;
+	}
+
+	return encryptedValue;
 }

@@ -1,19 +1,6 @@
-import { isModelOnlyPiiCategory, PII_CATEGORIES, PII_MODES, type PiiCategory } from "@yellobook/core/pii-patterns";
 import * as v from "valibot";
 import { PageInfo, PaginationQueryFields } from "./pagination";
-
-const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
-
-function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
-	return Object.entries(modes).every(
-		([category, mode]) => !isModelOnlyPiiCategory(category as PiiCategory) || mode === "allow" || mode === "redact",
-	);
-}
-
-const PiiModes = v.pipe(
-	v.record(v.picklist(PII_CATEGORIES), v.picklist(PII_MODES)),
-	v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE),
-);
+import { PiiModes } from "./permissions";
 
 const ConnectionInstructionsSchema = v.object({
 	mode: v.literal("review"),

@@ -8,7 +8,7 @@ import {
 	hashChatMessage,
 	signChatMessage,
 } from "@server/features/chat/chat-message";
-import { updateChatReadCursor } from "@server/features/chat/read";
+import { updateChatReadCursor } from "@server/features/chat/cursor";
 import { usersAreConnected } from "@server/features/connections/access";
 import {
 	EmptySanitizedMessageError,

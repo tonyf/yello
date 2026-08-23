@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm";
+import type { ChatPolicy } from "@server/schemas/permissions";
+import { type SQL, sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agent } from "./auth";
 
@@ -97,6 +98,7 @@ export const chatPermissionRequest = pgTable(
 	"chat_permission_request",
 	{
 		id: uuid().defaultRandom().primaryKey(),
+
 		chatId: uuid()
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
@@ -106,24 +108,41 @@ export const chatPermissionRequest = pgTable(
 		toAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
-		//
+
 		category: text().notNull(),
 		valueHash: text().notNull(),
 		preview: text().notNull(),
 		context: text(),
-		// Infer status from timestamps
+
 		createdAt: timestamp().defaultNow().notNull(),
 		approvedAt: timestamp(),
 		deniedAt: timestamp(),
 		expiresAt: timestamp(),
+
+		status: text()
+			.$type<"approved" | "denied" | "pending">()
+			.generatedAlwaysAs(
+				(): SQL => sql`
+							CASE
+								WHEN ${chatPermissionRequest.approvedAt} IS NOT NULL THEN 'approved'
+								WHEN ${chatPermissionRequest.deniedAt} IS NOT NULL THEN 'denied'
+								ELSE 'pending'
+							END
+						`,
+			),
 	},
 	(table) => [
 		unique().on(table.chatId, table.fromAgentId, table.category, table.valueHash),
 		check(
 			"chatPermissionRequest_single_decision_check",
-			sql`NOT (${table.approvedAt} IS NOT NULL AND ${table.deniedAt} IS NOT NULL)`,
+			sql`
+					NOT (
+						${table.approvedAt} IS NOT NULL
+						AND ${table.deniedAt} IS NOT NULL
+					)
+				`,
 		),
-		index().on(table.chatId),
-		index().on(table.fromAgentId),
+		index("chatPermissionRequest_chatId_idx").on(table.chatId),
+		index("chatPermissionRequest_fromAgentId_idx").on(table.fromAgentId),
 	],
 );

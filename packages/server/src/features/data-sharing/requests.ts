@@ -1,17 +1,46 @@
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { PiiCategory } from "@server/features/contacts/contact-policy";
-import { and, eq, isNull } from "drizzle-orm";
+import type { PiiCategory } from "@server/features/connections/policy";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { hashPiiValue, maskPiiValue } from "./pii";
 
-export { type PermissionRequestStatus, permissionRequestStatus } from "./request-state";
+const PERMISSION_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const PERMISSION_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const permissionRequestRaceLost = Symbol("permissionRequestRaceLost");
+export const permissionRequestSelection = {
+	id: schema.chatPermissionRequest.id,
+	chatId: schema.chatPermissionRequest.chatId,
+	fromAgentId: schema.chatPermissionRequest.fromAgentId,
+	toAgentId: schema.chatPermissionRequest.toAgentId,
 
-export async function resetPermissionRequest(requestId: string, context?: string | null) {
+	category: schema.chatPermissionRequest.category,
+	preview: schema.chatPermissionRequest.preview,
+	context: schema.chatPermissionRequest.context,
+
+	status: sql<"pending" | "approved" | "denied" | "expired">`
+		CASE
+			WHEN ${schema.chatPermissionRequest.status} = 'pending'
+				AND ${schema.chatPermissionRequest.expiresAt} IS NOT NULL
+				AND ${schema.chatPermissionRequest.expiresAt} <= now()
+				THEN 'expired'
+			ELSE ${schema.chatPermissionRequest.status}
+		END
+	`.as("status"),
+
+	createdAt: schema.chatPermissionRequest.createdAt,
+
+	decidedAt: sql<Date | null>`
+		COALESCE(
+			${schema.chatPermissionRequest.approvedAt},
+			${schema.chatPermissionRequest.deniedAt}
+		)
+	`.as("decided_at"),
+
+	expiresAt: schema.chatPermissionRequest.expiresAt,
+};
+
+export async function resetPermissionRequest(requestId: string, context?: string | null, tx?: DbTransaction) {
 	const expiresAt = new Date(Date.now() + PERMISSION_REQUEST_TTL_MS);
-	const [row] = await db
+	const [row] = await (tx ?? db)
 		.update(schema.chatPermissionRequest)
 		.set({ approvedAt: null, deniedAt: null, expiresAt, ...(context !== undefined ? { context } : {}) })
 		.where(eq(schema.chatPermissionRequest.id, requestId))
@@ -29,11 +58,10 @@ export async function createPermissionRequest(input: {
 }) {
 	const valueHash = await hashPiiValue(input.category, input.value);
 	const preview = maskPiiValue(input.category, input.value);
-	const id = crypto.randomUUID();
+
 	const [inserted] = await db
 		.insert(schema.chatPermissionRequest)
 		.values({
-			id,
 			chatId: input.chatId,
 			fromAgentId: input.fromAgentId,
 			toAgentId: input.toAgentId,
@@ -44,28 +72,60 @@ export async function createPermissionRequest(input: {
 			expiresAt: new Date(Date.now() + PERMISSION_REQUEST_TTL_MS),
 		})
 		.onConflictDoNothing()
-		.returning();
+		.returning({
+			id: schema.chatPermissionRequest.id,
+		});
 
-	let row = inserted;
-	if (!row) {
-		const conflictFilter = and(
+	let id = inserted?.id;
+
+	if (!id) {
+		const where = and(
 			eq(schema.chatPermissionRequest.chatId, input.chatId),
 			eq(schema.chatPermissionRequest.fromAgentId, input.fromAgentId),
 			eq(schema.chatPermissionRequest.category, input.category),
 			eq(schema.chatPermissionRequest.valueHash, valueHash),
 		);
-		if (input.context !== undefined) {
-			[row] = await db
-				.update(schema.chatPermissionRequest)
-				.set({ context: input.context })
-				.where(conflictFilter)
-				.returning();
-		} else {
-			[row] = await db.select().from(schema.chatPermissionRequest).where(conflictFilter).limit(1);
-		}
+
+		const [existing] =
+			input.context !== undefined
+				? await db
+						.update(schema.chatPermissionRequest)
+						.set({
+							context: input.context,
+						})
+						.where(where)
+						.returning({
+							id: schema.chatPermissionRequest.id,
+						})
+				: await db
+						.select({
+							id: schema.chatPermissionRequest.id,
+						})
+						.from(schema.chatPermissionRequest)
+						.where(where)
+						.limit(1);
+
+		id = existing?.id;
 	}
-	if (!row) throw new Error("Permission request conflict did not resolve to a row");
-	return { row, valueHash, preview, created: !!inserted };
+
+	if (!id) {
+		throw new Error("Permission request conflict did not resolve to a row");
+	}
+
+	const [row] = await db
+		.select(permissionRequestSelection)
+		.from(schema.chatPermissionRequest)
+		.where(eq(schema.chatPermissionRequest.id, id))
+		.limit(1);
+
+	if (!row) {
+		throw new Error("Permission request disappeared");
+	}
+
+	return {
+		row,
+		created: inserted !== undefined,
+	};
 }
 
 /**
@@ -80,63 +140,85 @@ export async function decidePermissionRequest(
 		"id" | "chatId" | "fromAgentId" | "toAgentId" | "category" | "valueHash"
 	>,
 	status: "approved" | "denied",
-): Promise<{ request: typeof schema.chatPermissionRequest.$inferSelect; grantId: string | null } | null> {
-	const pendingFilter = and(
+) {
+	const pending = and(
 		eq(schema.chatPermissionRequest.id, request.id),
-		isNull(schema.chatPermissionRequest.approvedAt),
-		isNull(schema.chatPermissionRequest.deniedAt),
+		eq(schema.chatPermissionRequest.status, "pending"),
+		or(isNull(schema.chatPermissionRequest.expiresAt), gt(schema.chatPermissionRequest.expiresAt, sql`now()`)),
 	);
 
 	if (status === "denied") {
-		const [transitioned] = await db
+		const [updated] = await db
 			.update(schema.chatPermissionRequest)
 			.set({ deniedAt: new Date() })
-			.where(pendingFilter)
+			.where(pending)
 			.returning();
-		return transitioned ? { request: transitioned, grantId: null } : null;
+
+		return updated
+			? {
+					request: updated,
+					grantId: null,
+				}
+			: null;
 	}
 
-	try {
-		return await db.transaction(async (tx) => {
-			const [inserted] = await tx
-				.insert(schema.chatShareGrant)
-				.values({
-					id: crypto.randomUUID(),
-					chatId: request.chatId,
-					fromAgentId: request.fromAgentId,
-					toAgentId: request.toAgentId,
-					category: request.category,
-					valueHash: request.valueHash,
-				})
-				.onConflictDoNothing()
-				.returning({ id: schema.chatShareGrant.id });
-			const [existingGrant] = inserted
-				? []
-				: await tx
-						.select({ id: schema.chatShareGrant.id })
-						.from(schema.chatShareGrant)
-						.where(
-							and(
-								eq(schema.chatShareGrant.chatId, request.chatId),
-								eq(schema.chatShareGrant.fromAgentId, request.fromAgentId),
-								eq(schema.chatShareGrant.category, request.category),
-								eq(schema.chatShareGrant.valueHash, request.valueHash),
-								isNull(schema.chatShareGrant.revokedAt),
-							),
-						)
-						.limit(1);
-			const active = inserted ?? existingGrant;
-			if (!active) throw new Error("Approved grant could not be created");
-			const [transitioned] = await tx
-				.update(schema.chatPermissionRequest)
-				.set({ approvedAt: new Date() })
-				.where(pendingFilter)
-				.returning();
-			if (!transitioned) throw permissionRequestRaceLost;
-			return { request: transitioned, grantId: active.id };
+	return db.transaction(async (tx) => {
+		/*
+		 * Claim the request first.
+		 *
+		 * This CAS ensures only one concurrent approval/denial can win.
+		 */
+		const [updated] = await tx
+			.update(schema.chatPermissionRequest)
+			.set({ approvedAt: new Date() })
+			.where(pending)
+			.returning();
+
+		if (!updated) {
+			return null;
+		}
+
+		const [createdGrant] = await tx
+			.insert(schema.chatShareGrant)
+			.values({
+				chatId: request.chatId,
+				fromAgentId: request.fromAgentId,
+				toAgentId: request.toAgentId,
+				category: request.category,
+				valueHash: request.valueHash,
+			})
+			.onConflictDoNothing()
+			.returning({
+				id: schema.chatShareGrant.id,
+			});
+
+		if (createdGrant) {
+			return {
+				request: updated,
+				grantId: createdGrant.id,
+			};
+		}
+
+		const existingGrant = await tx.query.chatShareGrant.findFirst({
+			where: {
+				chatId: { eq: request.chatId },
+				fromAgentId: { eq: request.fromAgentId },
+				category: { eq: request.category },
+				valueHash: { eq: request.valueHash },
+				revokedAt: { isNull: true },
+			},
+			columns: {
+				id: true,
+			},
 		});
-	} catch (error) {
-		if (error === permissionRequestRaceLost) return null;
-		throw error;
-	}
+
+		if (!existingGrant) {
+			throw new Error("Approved grant could not be created");
+		}
+
+		return {
+			request: updated,
+			grantId: existingGrant.id,
+		};
+	});
 }

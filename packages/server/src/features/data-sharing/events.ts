@@ -1,15 +1,31 @@
 import { appendJsonRecord, chatStreamName, createS2Basin } from "@server/infra/s2";
 
-export const DATA_SHARING_EVENTS = [
-	"permission.request.created",
-	"permission.request.decided",
-	"permission.grant.revoked",
-	"policy.updated",
-] as const;
+type DataSharingEvent =
+	| "permission.request.created"
+	| "permission.request.decided"
+	| "permission.grant.revoked"
+	| "permission.request.updated"
+	| "policy.updated";
 
-export type DataSharingEvent = (typeof DATA_SHARING_EVENTS)[number];
+export async function deliverDataSharingEvent(input: {
+	chatId: string;
+	event: DataSharingEvent;
+	senderAgentId: string;
+	refId?: string | null;
+	createdAt?: string;
+}) {
+	await appendJsonRecord(createS2Basin(), chatStreamName(input.chatId), {
+		v: 1,
+		type: "chat.control",
+		chatId: input.chatId,
+		event: input.event,
+		senderAgentId: input.senderAgentId,
+		refId: input.refId ?? null,
+		createdAt: input.createdAt ?? new Date().toISOString(),
+	});
+}
 
-/** Advisory invalidation only: delivery failure never rolls back authoritative database state. */
+/** Advisory events use best-effort delivery unless their caller owns a durable outbox. */
 export async function appendDataSharingEvent(input: {
 	chatId: string;
 	event: DataSharingEvent;
@@ -17,13 +33,7 @@ export async function appendDataSharingEvent(input: {
 	refId?: string | null;
 }) {
 	try {
-		await appendJsonRecord(createS2Basin(), chatStreamName(input.chatId), {
-			v: 1,
-			type: "chat.control",
-			...input,
-			refId: input.refId ?? null,
-			createdAt: new Date().toISOString(),
-		});
+		await deliverDataSharingEvent(input);
 	} catch (error) {
 		console.error("[data-sharing] Failed to append advisory event", {
 			chatId: input.chatId,

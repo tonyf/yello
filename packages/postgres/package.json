@@ -2,9 +2,7 @@
 	"name": "dev-postgres",
 	"private": true,
 	"scripts": {
-		"dev": "bun run main.ts",
-		"dev:web": "bun run main.ts",
-		"dev:backend": "bun run main.ts"
+		"dev": "bun run main.ts"
 	},
 	"dependencies": {
 		"@electric-sql/pglite": "^0.4.6",

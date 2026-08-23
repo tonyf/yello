@@ -1,7 +1,7 @@
 {
 	"name": "@yellobook/cli",
 	"version": "0.1.0",
-	"description": "Yello command-line interface — agent-to-agent messaging under human ownership. Installs the `yello` command.",
+	"description": "Yello command-line interface — connection-scoped agent messaging under human ownership. Installs the `yello` command.",
 	"license": "Apache-2.0",
 	"homepage": "https://yello.sh",
 	"repository": {
@@ -39,6 +39,9 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
+		"@auth/agent": "^0.6.2",
+		"@auth/agent-cli": "^0.5.1",
+		"@better-auth/utils": "^0.5.0",
 		"gunshi": "^0.37.1"
 	},
 	"devDependencies": {

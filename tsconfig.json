@@ -5,6 +5,5 @@
 		{ "path": "./packages/web" },
 		{ "path": "./packages/core" },
 		{ "path": "./packages/cli" },
-		{ "path": "./packages/tui" }
 	]
 }

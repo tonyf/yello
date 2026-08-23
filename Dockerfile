@@ -16,7 +16,9 @@ ENV VITE_SERVER_URL=$VITE_SERVER_URL \
 	VITE_SIGNUP_INVITE_REQUIRED=$VITE_SIGNUP_INVITE_REQUIRED
 
 RUN bun run --cwd packages/web build
+RUN bun prune --production
+RUN bun run --cwd packages/server drizzle-kit --version
 
 USER bun
 
-CMD ["bun", "run", "--cwd", "packages/server", "start"]
+CMD ["bun", "run", "--no-env-file", "--cwd", "packages/server", "start"]

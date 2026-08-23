@@ -1,16 +1,37 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getDirectionalContactPolicy } from "@server/features/chat/access";
-import type { ContactPolicy, PiiCategory } from "@server/features/contacts/contact-policy";
-import { PII_CATEGORIES } from "@server/features/contacts/contact-policy";
-import { encryptSecret } from "@server/infra/secret-encryption";
+import { getDirectionalConnectionPolicy } from "@server/features/chat/access";
+import type { ConnectionPolicy, PiiCategory } from "@server/features/connections/policy";
+import { PII_CATEGORIES } from "@server/features/connections/policy";
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { grantRevealIsPending } from "./grant-reveals";
 import { detectPiiSpans, hashPiiValue, REDACTION_LABELS, sanitizeChatMessageContent } from "./pii";
 import { type ChatPolicy, getChatPolicy, resolveCategoryModes } from "./policy";
 import { createPermissionRequest, permissionRequestStatus, resetPermissionRequest } from "./requests";
 
 const PII_TOKEN_PATTERN = /\[\[pii:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/g;
+
 const PII_CATEGORY_SET = new Set<string>(PII_CATEGORIES);
+
+type SendContext = {
+	chatId: string;
+	fromAgentId: string;
+	toAgentId: string;
+};
+
+type HashedSpan = ReturnType<typeof detectPiiSpans>[number] & {
+	valueHash: string;
+};
+
+type ShareGrant = typeof schema.chatShareGrant.$inferSelect;
+type PermissionRequest = typeof schema.chatPermissionRequest.$inferSelect;
+
+type GrantedSpan = {
+	grantId: string;
+	value: string;
+	encryptedValueMissing: boolean;
+	revealPending: boolean;
+};
 
 export type PermissionRequestSummary = {
 	id: string;
@@ -41,141 +62,176 @@ export class EmptySanitizedMessageError extends Error {
 	}
 }
 
-type SendContext = {
-	chatId: string;
-	fromAgentId: string;
-	toAgentId: string;
-};
-
-type GrantedSpan = { grantId: string; value: string; encryptedValueMissing: boolean };
-type TokenAction = { grantId: string; replacement: string };
-
-function key(category: string, valueHash: string) {
+function valueKey(category: string, valueHash: string) {
 	return `${category}:${valueHash}`;
 }
 
-function tokenIds(content: string) {
-	return Array.from(new Set(Array.from(content.matchAll(PII_TOKEN_PATTERN), (match) => match[1]).filter(Boolean)));
+function extractTokenGrantIds(content: string) {
+	return [...new Set(Array.from(content.matchAll(PII_TOKEN_PATTERN), (match) => match[1]).filter(Boolean))];
 }
 
-export async function enforceOutboundPii(input: {
-	content: string;
-	chatPolicy: ChatPolicy | null;
-	contactPolicy: ContactPolicy | null;
-	sendContext: SendContext;
-}) {
-	const modes = resolveCategoryModes(input.chatPolicy, input.contactPolicy);
-	const spans = detectPiiSpans(input.content);
-	const hashes = await Promise.all(
-		spans.map(async (span) => ({ ...span, valueHash: await hashPiiValue(span.category, span.value) })),
+async function hashDetectedSpans(content: string): Promise<HashedSpan[]> {
+	return Promise.all(
+		detectPiiSpans(content).map(async (span) => ({
+			...span,
+			valueHash: await hashPiiValue(span.category, span.value),
+		})),
 	);
-	const ids = tokenIds(input.content);
-	const relevantHashes = Array.from(new Set(hashes.map((span) => span.valueHash)));
+}
 
-	const [grants, requests, inboundGrants] = await Promise.all([
-		relevantHashes.length
+async function loadState(content: string, context: SendContext) {
+	const spans = await hashDetectedSpans(content);
+	const tokenGrantIds = extractTokenGrantIds(content);
+
+	const valueHashes = [...new Set(spans.map((span) => span.valueHash))];
+
+	const [grants, requests, tokenGrants] = await Promise.all([
+		valueHashes.length
 			? db
 					.select()
 					.from(schema.chatShareGrant)
 					.where(
 						and(
-							eq(schema.chatShareGrant.chatId, input.sendContext.chatId),
-							eq(schema.chatShareGrant.fromAgentId, input.sendContext.fromAgentId),
-							eq(schema.chatShareGrant.toAgentId, input.sendContext.toAgentId),
-							inArray(schema.chatShareGrant.valueHash, relevantHashes),
+							eq(schema.chatShareGrant.chatId, context.chatId),
+							eq(schema.chatShareGrant.fromAgentId, context.fromAgentId),
+							eq(schema.chatShareGrant.toAgentId, context.toAgentId),
+							inArray(schema.chatShareGrant.valueHash, valueHashes),
 							isNull(schema.chatShareGrant.revokedAt),
 						),
 					)
 			: [],
-		relevantHashes.length
+
+		valueHashes.length
 			? db
 					.select()
 					.from(schema.chatPermissionRequest)
 					.where(
 						and(
-							eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
-							eq(schema.chatPermissionRequest.fromAgentId, input.sendContext.fromAgentId),
-							inArray(schema.chatPermissionRequest.valueHash, relevantHashes),
+							eq(schema.chatPermissionRequest.chatId, context.chatId),
+							eq(schema.chatPermissionRequest.fromAgentId, context.fromAgentId),
+							inArray(schema.chatPermissionRequest.valueHash, valueHashes),
 						),
 					)
 			: [],
-		ids.length
+
+		tokenGrantIds.length
 			? db
 					.select()
 					.from(schema.chatShareGrant)
 					.where(
 						and(
-							eq(schema.chatShareGrant.chatId, input.sendContext.chatId),
-							inArray(schema.chatShareGrant.id, ids),
+							eq(schema.chatShareGrant.chatId, context.chatId),
+							inArray(schema.chatShareGrant.id, tokenGrantIds),
 						),
 					)
 			: [],
 	]);
 
-	const tokenHashes = Array.from(new Set(inboundGrants.map((grant) => grant.valueHash))).filter(
-		(valueHash) => !relevantHashes.includes(valueHash),
+	/*
+	 * A token may refer to a value not present literally in this
+	 * message, so load permission state for those hashes too.
+	 */
+	const tokenHashes = [...new Set(tokenGrants.map((grant) => grant.valueHash))].filter(
+		(hash) => !valueHashes.includes(hash),
 	);
+
 	const tokenRequests = tokenHashes.length
 		? await db
 				.select()
 				.from(schema.chatPermissionRequest)
 				.where(
 					and(
-						eq(schema.chatPermissionRequest.chatId, input.sendContext.chatId),
-						eq(schema.chatPermissionRequest.fromAgentId, input.sendContext.fromAgentId),
+						eq(schema.chatPermissionRequest.chatId, context.chatId),
+						eq(schema.chatPermissionRequest.fromAgentId, context.fromAgentId),
 						inArray(schema.chatPermissionRequest.valueHash, tokenHashes),
 					),
 				)
 		: [];
-	const grantByValue = new Map(grants.map((grant) => [key(grant.category, grant.valueHash), grant]));
-	const requestByValue = new Map(
-		[...requests, ...tokenRequests].map((request) => [key(request.category, request.valueHash), request]),
-	);
-	const inboundById = new Map(inboundGrants.map((grant) => [grant.id, grant]));
+
+	return {
+		spans,
+		tokenGrantIds,
+
+		grants: new Map(grants.map((grant) => [valueKey(grant.category, grant.valueHash), grant])),
+
+		requests: new Map(
+			[...requests, ...tokenRequests].map((request) => [valueKey(request.category, request.valueHash), request]),
+		),
+
+		tokenGrants: new Map(tokenGrants.map((grant) => [grant.id, grant])),
+	};
+}
+
+async function evaluateSpans(
+	context: SendContext,
+	spans: HashedSpan[],
+	grants: Map<string, ShareGrant>,
+	requests: Map<string, PermissionRequest>,
+	modes: ReturnType<typeof resolveCategoryModes>,
+) {
 	const denied = new Set<PiiCategory>();
 	const pending: PermissionRequestSummary[] = [];
 	const granted: GrantedSpan[] = [];
-	const redactCategories = new Set<PiiCategory>();
 
-	for (const category of PII_CATEGORIES) {
-		if (modes[category] === "redact") redactCategories.add(category);
-	}
-
-	for (const span of hashes) {
+	for (const span of spans) {
+		const key = valueKey(span.category, span.valueHash);
 		const mode = modes[span.category];
-		const request = requestByValue.get(key(span.category, span.valueHash));
+
+		const request = requests.get(key);
 		const status = request ? permissionRequestStatus(request) : null;
+
 		if (mode === "deny" || status === "denied") {
 			denied.add(span.category);
 			continue;
 		}
-		if (mode !== "ask") continue;
-		const grant = grantByValue.get(key(span.category, span.valueHash));
-		if (grant) {
-			granted.push({ grantId: grant.id, value: span.value, encryptedValueMissing: !grant.encryptedValue });
+
+		if (mode !== "ask") {
 			continue;
 		}
 
-		let effective = request;
-		if (effective && status !== "pending") effective = await resetPermissionRequest(effective.id);
-		if (!effective) {
+		const grant = grants.get(key);
+
+		if (grant) {
+			granted.push({
+				grantId: grant.id,
+				value: span.value,
+				encryptedValueMissing: !grant.encryptedValue,
+				revealPending: !grant.encryptedValue || grantRevealIsPending(grant.encryptedValue),
+			});
+			continue;
+		}
+
+		let effectiveRequest = request;
+
+		if (effectiveRequest && permissionRequestStatus(effectiveRequest) !== "pending") {
+			effectiveRequest = await resetPermissionRequest(effectiveRequest.id);
+		}
+
+		if (!effectiveRequest) {
 			const created = await createPermissionRequest({
-				chatId: input.sendContext.chatId,
-				fromAgentId: input.sendContext.fromAgentId,
-				toAgentId: input.sendContext.toAgentId,
+				chatId: context.chatId,
+				fromAgentId: context.fromAgentId,
+				toAgentId: context.toAgentId,
 				category: span.category,
 				value: span.value,
 			});
-			effective = created.row;
-			const effectiveStatus = permissionRequestStatus(effective);
-			if (effectiveStatus === "denied") {
+
+			effectiveRequest = created.row;
+
+			const createdStatus = permissionRequestStatus(effectiveRequest);
+
+			if (createdStatus === "denied") {
 				denied.add(span.category);
 				continue;
 			}
-			if (effectiveStatus !== "pending") effective = await resetPermissionRequest(effective.id);
+
+			if (createdStatus !== "pending") {
+				effectiveRequest = await resetPermissionRequest(effectiveRequest.id);
+			}
 		}
+
 		pending.push({
-			id: effective.id,
+			id: effectiveRequest.id,
 			kind: "pii",
 			category: span.category,
 			preview: span.maskedPreview,
@@ -183,36 +239,77 @@ export async function enforceOutboundPii(input: {
 		});
 	}
 
-	const tokenActions: TokenAction[] = [];
-	for (const grantId of ids) {
-		const grant = inboundById.get(grantId);
+	return {
+		denied,
+		pending,
+		granted,
+	};
+}
+
+function evaluateTokens(
+	context: SendContext,
+	tokenGrantIds: string[],
+	tokenGrants: Map<string, ShareGrant>,
+	requests: Map<string, PermissionRequest>,
+	modes: ReturnType<typeof resolveCategoryModes>,
+	denied: Set<PiiCategory>,
+) {
+	const replacements = new Map<string, string>();
+	const pendingDeliveries: string[] = [];
+
+	for (const grantId of tokenGrantIds) {
+		const grant = tokenGrants.get(grantId);
+
 		if (
 			!grant ||
-			grant.fromAgentId !== input.sendContext.fromAgentId ||
-			grant.toAgentId !== input.sendContext.toAgentId ||
+			grant.fromAgentId !== context.fromAgentId ||
+			grant.toAgentId !== context.toAgentId ||
 			grant.revokedAt ||
 			!grant.encryptedValue ||
 			!PII_CATEGORY_SET.has(grant.category)
 		) {
-			tokenActions.push({ grantId, replacement: `[pii:${grantId}]` });
+			replacements.set(grantId, `[pii:${grantId}]`);
 			continue;
 		}
+
 		const category = grant.category as PiiCategory;
 		const mode = modes[category];
-		const request = requestByValue.get(key(category, grant.valueHash));
-		if (mode === "deny" || (request && permissionRequestStatus(request) === "denied")) denied.add(category);
-		else if (mode === "redact") tokenActions.push({ grantId, replacement: REDACTION_LABELS[category] });
+
+		const request = requests.get(valueKey(category, grant.valueHash));
+
+		if (mode === "deny" || (request && permissionRequestStatus(request) === "denied")) {
+			denied.add(category);
+		} else if (mode === "redact") {
+			replacements.set(grantId, REDACTION_LABELS[category]);
+		} else if (grantRevealIsPending(grant.encryptedValue)) {
+			pendingDeliveries.push(grant.id);
+		}
 	}
 
-	if (denied.size) throw new PermissionDeniedError([...denied]);
-	if (pending.length) throw new PermissionRequiredError(pending);
+	return {
+		replacements,
+		pendingDeliveries,
+	};
+}
 
-	let { sanitizedContent, redactionsApplied } = sanitizeChatMessageContent(input.content, [...redactCategories]);
-	for (const action of tokenActions) {
-		const token = `[[pii:${action.grantId}]]`;
-		sanitizedContent = sanitizedContent.split(token).join(action.replacement);
-		redactionsApplied ||= action.replacement.startsWith("[") && !action.replacement.startsWith("[pii:");
+function renderContent(
+	content: string,
+	redactCategories: PiiCategory[],
+	granted: GrantedSpan[],
+	tokenReplacements: Map<string, string>,
+) {
+	let { sanitizedContent, redactionsApplied } = sanitizeChatMessageContent(content, redactCategories);
+
+	for (const [grantId, replacement] of tokenReplacements) {
+		sanitizedContent = sanitizedContent.split(`[[pii:${grantId}]]`).join(replacement);
+
+		redactionsApplied ||= replacement.startsWith("[") && !replacement.startsWith("[pii:");
 	}
+
+	/*
+	 * Longer values first so overlapping values don't cause
+	 * shorter strings to consume longer ones.
+	 */
 	for (const span of [...granted].sort((a, b) => b.value.length - a.value.length)) {
 		sanitizedContent = sanitizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
 	}
@@ -220,38 +317,67 @@ export async function enforceOutboundPii(input: {
 	return {
 		sanitizedContent,
 		redactionsApplied,
-		pendingReveals: Array.from(
-			new Map(
-				granted
-					.filter((span) => span.encryptedValueMissing)
-					.map((span) => [span.grantId, { grantId: span.grantId, value: span.value }]),
-			).values(),
-		),
 	};
 }
 
-export async function persistGrantReveals(reveals: Array<{ grantId: string; value: string }>) {
-	for (const reveal of reveals) {
-		const encryptedValue = await encryptSecret(reveal.value);
-		const [updated] = await db
-			.update(schema.chatShareGrant)
-			.set({ encryptedValue })
-			.where(
-				and(
-					eq(schema.chatShareGrant.id, reveal.grantId),
-					isNull(schema.chatShareGrant.revokedAt),
-					isNull(schema.chatShareGrant.encryptedValue),
-				),
-			)
-			.returning({ id: schema.chatShareGrant.id });
-		if (updated) continue;
-		const [active] = await db
-			.select({ encryptedValue: schema.chatShareGrant.encryptedValue })
-			.from(schema.chatShareGrant)
-			.where(and(eq(schema.chatShareGrant.id, reveal.grantId), isNull(schema.chatShareGrant.revokedAt)))
-			.limit(1);
-		if (!active?.encryptedValue) throw new Error("Approved PII grant is no longer active");
+export async function enforceOutboundPii(input: {
+	content: string;
+	chatPolicy: ChatPolicy | null;
+	connectionPolicy: ConnectionPolicy | null;
+	context: SendContext;
+}) {
+	const modes = resolveCategoryModes(input.chatPolicy, input.connectionPolicy);
+
+	const state = await loadState(input.content, input.context);
+
+	const spans = await evaluateSpans(input.context, state.spans, state.grants, state.requests, modes);
+
+	const tokens = evaluateTokens(
+		input.context,
+		state.tokenGrantIds,
+		state.tokenGrants,
+		state.requests,
+		modes,
+		spans.denied,
+	);
+
+	if (spans.denied.size) {
+		throw new PermissionDeniedError([...spans.denied]);
 	}
+
+	if (spans.pending.length) {
+		throw new PermissionRequiredError(spans.pending);
+	}
+
+	const redactCategories = PII_CATEGORIES.filter((category) => modes[category] === "redact");
+
+	const rendered = renderContent(input.content, redactCategories, spans.granted, tokens.replacements);
+
+	return {
+		...rendered,
+
+		pendingReveals: [
+			...new Map(
+				spans.granted
+					.filter((span) => span.encryptedValueMissing)
+					.map((span) => [
+						span.grantId,
+						{
+							grantId: span.grantId,
+							value: span.value,
+						},
+					]),
+			).values(),
+		],
+
+		pendingRevealDeliveries: [
+			...new Set([
+				...spans.granted.filter((span) => span.revealPending).map((span) => span.grantId),
+
+				...tokens.pendingDeliveries,
+			]),
+		],
+	};
 }
 
 export async function prepareOutboundMessage(input: {
@@ -260,12 +386,30 @@ export async function prepareOutboundMessage(input: {
 	toAgentId: string;
 	content: string;
 }) {
-	const [chatPolicy, contactPolicy] = await Promise.all([
+	const [chatPolicy, connectionPolicy] = await Promise.all([
 		getChatPolicy(input.chatId, input.fromAgentId),
-		getDirectionalContactPolicy(input.fromAgentId, input.toAgentId),
+		getDirectionalConnectionPolicy(input.fromAgentId, input.toAgentId),
 	]);
-	const result = await enforceOutboundPii({ content: input.content, chatPolicy, contactPolicy, sendContext: input });
+
+	const result = await enforceOutboundPii({
+		content: input.content,
+		chatPolicy,
+		connectionPolicy,
+		context: {
+			chatId: input.chatId,
+			fromAgentId: input.fromAgentId,
+			toAgentId: input.toAgentId,
+		},
+	});
+
 	const storedContent = result.sanitizedContent.trim();
-	if (!storedContent) throw new EmptySanitizedMessageError();
-	return { ...result, storedContent };
+
+	if (!storedContent) {
+		throw new EmptySanitizedMessageError();
+	}
+
+	return {
+		...result,
+		storedContent,
+	};
 }

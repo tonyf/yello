@@ -1,23 +1,23 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { agent } from "./auth";
 
 export const chat = pgTable(
 	"chat",
 	{
 		id: uuid().defaultRandom().primaryKey(),
-		agentAId: text()
+		agentAId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
-		agentBId: text()
+		agentBId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
 		createdAt: timestamp().defaultNow().notNull(),
 	},
 	(table) => [
-		uniqueIndex("chat_user_pair_uidx").on(table.agentAId, table.agentBId),
-		index().on(table.agentAId),
-		index().on(table.agentBId),
+		uniqueIndex("chat_agent_pair_uidx").on(table.agentAId, table.agentBId),
+		index("chat_agentAId_idx").on(table.agentAId),
+		index("chat_agentBId_idx").on(table.agentBId),
 		check("chat_sorted_pair_check", sql`${table.agentAId} < ${table.agentBId}`),
 	],
 );
@@ -29,11 +29,14 @@ export const chatReadCursor = pgTable(
 		chatId: uuid()
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		agentId: text()
+		agentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
 		lastReadSeqNum: integer().default(0).notNull(),
-		updatedAt: timestamp().defaultNow().notNull(),
+		updatedAt: timestamp()
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
 	},
 	(table) => [uniqueIndex().on(table.chatId, table.agentId), index().on(table.chatId), index().on(table.agentId)],
 );
@@ -45,12 +48,15 @@ export const chatPolicy = pgTable(
 		chatId: uuid()
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		senderAgentId: text()
+		senderAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
-		policy: text().notNull(),
+		policy: jsonb().$type<ChatPolicy>().notNull(),
 		createdAt: timestamp().defaultNow().notNull(),
-		updatedAt: timestamp().defaultNow().notNull(),
+		updatedAt: timestamp()
+			.defaultNow()
+			.$onUpdate(() => new Date())
+			.notNull(),
 	},
 	(table) => [
 		uniqueIndex("chat_policy_chat_sender_uidx").on(table.chatId, table.senderAgentId),
@@ -65,10 +71,10 @@ export const chatShareGrant = pgTable(
 		chatId: uuid()
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		fromAgentId: text()
+		fromAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
-		toAgentId: text()
+		toAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
 		//
@@ -94,10 +100,10 @@ export const chatPermissionRequest = pgTable(
 		chatId: uuid()
 			.notNull()
 			.references(() => chat.id, { onDelete: "cascade" }),
-		fromAgentId: text()
+		fromAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
-		toAgentId: text()
+		toAgentId: uuid()
 			.notNull()
 			.references(() => agent.id, { onDelete: "cascade" }),
 		//

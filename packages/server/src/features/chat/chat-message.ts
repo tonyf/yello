@@ -1,19 +1,15 @@
 import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 import type { ChatSignature } from "@server/schemas/chats";
 
-const SIGNING_VERSION = "yello.chat.message.v2";
+const SIGNING_VERSION = "yello.chat.message.v1";
 const CLIENT_MESSAGE_ID_VERSION = "yello.chat.client-message-id.v1";
+const SEND_REQUEST_FINGERPRINT_VERSION = "yello.chat.send-request-fingerprint.v1";
 
 export type ChatMessageRecord = {
 	chatId: string;
 	fromAgentId: string;
 	toAgentId: string;
-	/**
-	 * Stable dedup metadata for at-least-once S2 delivery. Server-keyed HMAC of the
-	 * caller's id, scoped to (chatId, fromAgentId) — the raw caller value never
-	 * reaches the peer-visible stream (it would bypass outbound PII policy).
-	 */
-	clientMessageId?: string;
+	clientMessageId: string;
 	content: string;
 	contentSha256: string;
 	signature: ChatSignature;
@@ -49,14 +45,23 @@ export function getChatMessageSigningPayload(input: {
 }
 
 export async function deriveClientMessageId(input: { chatId: string; fromAgentId: string; clientMessageId: string }) {
-	const key = await getClientMessageIdKey();
-	const mac = await crypto.subtle.sign(
-		"HMAC",
-		key,
-		new TextEncoder().encode(
-			[CLIENT_MESSAGE_ID_VERSION, input.chatId, input.fromAgentId, input.clientMessageId].join("\n"),
-		),
+	return keyedDigest([CLIENT_MESSAGE_ID_VERSION, input.chatId, input.fromAgentId, input.clientMessageId].join("\n"));
+}
+
+export async function deriveSendRequestFingerprint(input: {
+	chatId: string;
+	fromAgentId: string;
+	toAgentId: string;
+	content: string;
+}) {
+	return keyedDigest(
+		[SEND_REQUEST_FINGERPRINT_VERSION, input.chatId, input.fromAgentId, input.toAgentId, input.content].join("\n"),
 	);
+}
+
+async function keyedDigest(value: string) {
+	const key = await getClientMessageIdKey();
+	const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
 	return Buffer.from(mac).toString("base64url");
 }
 

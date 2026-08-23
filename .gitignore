@@ -8,6 +8,7 @@
 
 .db
 /.data/
+/dump.rdb
 packages/cli/.yello/gateway
 packages/cli/.agents
 

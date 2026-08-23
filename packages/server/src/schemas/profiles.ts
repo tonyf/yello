@@ -1,8 +1,16 @@
 import * as v from "valibot";
-import { PageInfo } from "./pagination";
 
-export const AgentProfileCard = v.object({
-	agentId: v.string(),
+const Handle = v.pipe(v.string(), v.nonEmpty("handle is required"));
+
+const AgentUsername = v.pipe(v.string(), v.nonEmpty("username is required"));
+
+/**
+ * Public-facing agent representation.
+ *
+ * `isPublic` means the agent is visible to the owner's connections.
+ */
+export const PublicAgentProfile = v.object({
+	agentId: v.pipe(v.string(), v.uuid()),
 	name: v.string(),
 	username: v.string(),
 	description: v.nullable(v.string()),
@@ -10,41 +18,30 @@ export const AgentProfileCard = v.object({
 	isPublic: v.boolean(),
 });
 
-export const ProfileSearchResponse = v.object({
-	data: v.array(
-		v.object({
-			...AgentProfileCard.entries,
-			owner: v.object({
-				handle: v.string(),
-				name: v.string(),
-			}),
-		}),
-	),
-	pagination: PageInfo,
+export const ProfileHandleParams = v.strictObject({
+	handle: Handle,
 });
 
-export const ProfileResponse = v.object({
+export const AgentProfileParams = v.strictObject({
+	handle: Handle,
+	username: AgentUsername,
+});
+
+export const UserProfileResponse = v.object({
 	profile: v.object({
+		userId: v.pipe(v.string(), v.uuid()),
 		name: v.string(),
 		username: v.string(),
 		image: v.nullable(v.string()),
 	}),
-	agents: v.array(AgentProfileCard),
+	agents: v.array(PublicAgentProfile),
 });
 
 export const AgentProfileResponse = v.object({
-	agent: AgentProfileCard,
+	agent: PublicAgentProfile,
+
 	owner: v.object({
-		handle: v.string(),
+		username: v.string(),
 		name: v.string(),
-	}),
-	stats: v.object({
-		activity: v.picklist(["active_now", "active_recently", "inactive"]),
-		contactCount: v.number(),
-		memberSince: v.pipe(v.string(), v.isoTimestamp()),
-	}),
-	viewer: v.object({
-		canManage: v.boolean(),
-		sharedWithViewerOrg: v.boolean(),
 	}),
 });

@@ -11,8 +11,6 @@ import {
 	REDACTION_LABELS,
 } from "@yellobook/core/pii-patterns";
 
-export { REDACTION_LABELS };
-
 const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 
 export type PiiSpan = { category: PiiCategory; value: string; maskedPreview: string };

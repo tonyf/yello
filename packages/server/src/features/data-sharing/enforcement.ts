@@ -1,13 +1,12 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { getDirectionalConnectionPolicy } from "@server/features/chat/access";
-import type { ConnectionPolicy, PiiCategory } from "@server/features/connections/policy";
-import { PII_CATEGORIES } from "@server/features/connections/policy";
+import type { ConnectionPolicy } from "@server/schemas/connection-requests";
+import type { ChatPolicy } from "@server/schemas/permissions";
+import { PII_CATEGORIES, type PiiCategory, REDACTION_LABELS } from "@yellobook/core/pii-patterns";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { grantRevealIsPending } from "./grant-reveals";
-import { detectPiiSpans, hashPiiValue, REDACTION_LABELS, sanitizeChatMessageContent } from "./pii";
-import { type ChatPolicy, getChatPolicy, resolveCategoryModes } from "./policy";
-import { createPermissionRequest, permissionRequestStatus, resetPermissionRequest } from "./requests";
+import { detectPiiSpans, hashPiiValue, resolveCategoryModes, sanitizeChatMessageContent } from "./pii";
+import { createPermissionRequest, resetPermissionRequest } from "./requests";
 
 const PII_TOKEN_PATTERN = /\[\[pii:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/g;
 
@@ -24,6 +23,7 @@ type HashedSpan = ReturnType<typeof detectPiiSpans>[number] & {
 };
 
 type ShareGrant = typeof schema.chatShareGrant.$inferSelect;
+
 type PermissionRequest = typeof schema.chatPermissionRequest.$inferSelect;
 
 type GrantedSpan = {
@@ -64,6 +64,10 @@ export class EmptySanitizedMessageError extends Error {
 
 function valueKey(category: string, valueHash: string) {
 	return `${category}:${valueHash}`;
+}
+
+function requestIsPending(request: PermissionRequest) {
+	return request.status === "pending" && (request.expiresAt === null || request.expiresAt > new Date());
 }
 
 function extractTokenGrantIds(content: string) {
@@ -128,8 +132,8 @@ async function loadState(content: string, context: SendContext) {
 	]);
 
 	/*
-	 * A token may refer to a value not present literally in this
-	 * message, so load permission state for those hashes too.
+	 * Tokens may reference values that do not appear literally in
+	 * the message, so load their permission-request state too.
 	 */
 	const tokenHashes = [...new Set(tokenGrants.map((grant) => grant.valueHash))].filter(
 		(hash) => !valueHashes.includes(hash),
@@ -175,12 +179,11 @@ async function evaluateSpans(
 
 	for (const span of spans) {
 		const key = valueKey(span.category, span.valueHash);
+
 		const mode = modes[span.category];
-
 		const request = requests.get(key);
-		const status = request ? permissionRequestStatus(request) : null;
 
-		if (mode === "deny" || status === "denied") {
+		if (mode === "deny" || request?.status === "denied") {
 			denied.add(span.category);
 			continue;
 		}
@@ -198,17 +201,22 @@ async function evaluateSpans(
 				encryptedValueMissing: !grant.encryptedValue,
 				revealPending: !grant.encryptedValue || grantRevealIsPending(grant.encryptedValue),
 			});
+
 			continue;
 		}
 
-		let effectiveRequest = request;
+		let requestRow = request;
 
-		if (effectiveRequest && permissionRequestStatus(effectiveRequest) !== "pending") {
-			effectiveRequest = await resetPermissionRequest(effectiveRequest.id);
+		/*
+		 * Approved, denied, or expired requests can be reused for
+		 * a new ask cycle.
+		 */
+		if (requestRow && !requestIsPending(requestRow)) {
+			requestRow = await resetPermissionRequest(requestRow.id);
 		}
 
-		if (!effectiveRequest) {
-			const created = await createPermissionRequest({
+		if (!requestRow) {
+			const result = await createPermissionRequest({
 				chatId: context.chatId,
 				fromAgentId: context.fromAgentId,
 				toAgentId: context.toAgentId,
@@ -216,22 +224,24 @@ async function evaluateSpans(
 				value: span.value,
 			});
 
-			effectiveRequest = created.row;
-
-			const createdStatus = permissionRequestStatus(effectiveRequest);
-
-			if (createdStatus === "denied") {
+			/*
+			 * createPermissionRequest may recover an existing row
+			 * because the value tuple is unique.
+			 */
+			if (result.row.status === "denied") {
 				denied.add(span.category);
 				continue;
 			}
 
-			if (createdStatus !== "pending") {
-				effectiveRequest = await resetPermissionRequest(effectiveRequest.id);
+			requestRow = result.row;
+
+			if (requestRow.status !== "pending" || (requestRow.expiresAt !== null && requestRow.expiresAt <= new Date())) {
+				requestRow = await resetPermissionRequest(requestRow.id);
 			}
 		}
 
 		pending.push({
-			id: effectiveRequest.id,
+			id: requestRow.id,
 			kind: "pii",
 			category: span.category,
 			preview: span.maskedPreview,
@@ -273,13 +283,12 @@ function evaluateTokens(
 		}
 
 		const category = grant.category as PiiCategory;
-		const mode = modes[category];
 
 		const request = requests.get(valueKey(category, grant.valueHash));
 
-		if (mode === "deny" || (request && permissionRequestStatus(request) === "denied")) {
+		if (modes[category] === "deny" || request?.status === "denied") {
 			denied.add(category);
-		} else if (mode === "redact") {
+		} else if (modes[category] === "redact") {
 			replacements.set(grantId, REDACTION_LABELS[category]);
 		} else if (grantRevealIsPending(grant.encryptedValue)) {
 			pendingDeliveries.push(grant.id);
@@ -307,8 +316,8 @@ function renderContent(
 	}
 
 	/*
-	 * Longer values first so overlapping values don't cause
-	 * shorter strings to consume longer ones.
+	 * Replace longer values first so overlapping strings do not
+	 * cause a shorter value to consume part of a longer one.
 	 */
 	for (const span of [...granted].sort((a, b) => b.value.length - a.value.length)) {
 		sanitizedContent = sanitizedContent.split(span.value).join(`[[pii:${span.grantId}]]`);
@@ -349,9 +358,12 @@ export async function enforceOutboundPii(input: {
 		throw new PermissionRequiredError(spans.pending);
 	}
 
-	const redactCategories = PII_CATEGORIES.filter((category) => modes[category] === "redact");
-
-	const rendered = renderContent(input.content, redactCategories, spans.granted, tokens.replacements);
+	const rendered = renderContent(
+		input.content,
+		PII_CATEGORIES.filter((category) => modes[category] === "redact"),
+		spans.granted,
+		tokens.replacements,
+	);
 
 	return {
 		...rendered,
@@ -373,7 +385,6 @@ export async function enforceOutboundPii(input: {
 		pendingRevealDeliveries: [
 			...new Set([
 				...spans.granted.filter((span) => span.revealPending).map((span) => span.grantId),
-
 				...tokens.pendingDeliveries,
 			]),
 		],
@@ -386,15 +397,61 @@ export async function prepareOutboundMessage(input: {
 	toAgentId: string;
 	content: string;
 }) {
-	const [chatPolicy, connectionPolicy] = await Promise.all([
-		getChatPolicy(input.chatId, input.fromAgentId),
-		getDirectionalConnectionPolicy(input.fromAgentId, input.toAgentId),
+	/*
+	 * Resolve the chat-specific override.
+	 */
+	const [chatPolicy, agents] = await Promise.all([
+		db.query.chatPolicy.findFirst({
+			where: {
+				chatId: {
+					eq: input.chatId,
+				},
+				senderAgentId: {
+					eq: input.fromAgentId,
+				},
+			},
+			columns: {
+				policy: true,
+			},
+		}),
+
+		db
+			.select({
+				id: schema.agent.id,
+				userId: schema.agent.userId,
+			})
+			.from(schema.agent)
+			.where(inArray(schema.agent.id, [input.fromAgentId, input.toAgentId])),
 	]);
+
+	const fromUserId = agents.find((agent) => agent.id === input.fromAgentId)?.userId;
+
+	const toUserId = agents.find((agent) => agent.id === input.toAgentId)?.userId;
+
+	/*
+	 * Same-owner agents have no connection-level policy.
+	 */
+	const connectionPreference =
+		fromUserId && toUserId && fromUserId !== toUserId
+			? await db.query.connectionPreference.findFirst({
+					where: {
+						userId: {
+							eq: fromUserId,
+						},
+						peerUserId: {
+							eq: toUserId,
+						},
+					},
+					columns: {
+						policy: true,
+					},
+				})
+			: null;
 
 	const result = await enforceOutboundPii({
 		content: input.content,
-		chatPolicy,
-		connectionPolicy,
+		chatPolicy: chatPolicy?.policy ?? null,
+		connectionPolicy: connectionPreference?.policy ?? null,
 		context: {
 			chatId: input.chatId,
 			fromAgentId: input.fromAgentId,

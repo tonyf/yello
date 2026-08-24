@@ -422,34 +422,7 @@ export function useUpdateAgent() {
 }
 
 function avatarUploadFile(blob: Blob) {
-	return new File([blob], "avatar.png", { type: "image/png" });
-}
-
-export function useUploadUserAvatar() {
-	return useMutation({
-		mutationFn: async (blob: Blob) => {
-			const response = await api.users.me.avatar.$put({ form: { image: avatarUploadFile(blob) } });
-			if (!response.ok) {
-				const error = await response.json().catch(() => ({}));
-				throw new Error((error as { error?: string }).error ?? "Failed to update profile image");
-			}
-			return response.json();
-		},
-		onSuccess: () => authClient.$store.notify("$sessionSignal"),
-	});
-}
-
-export function useRemoveUserAvatar() {
-	return useMutation({
-		mutationFn: async () => {
-			const response = await api.users.me.avatar.$delete();
-			if (!response.ok) {
-				const error = await response.json().catch(() => ({}));
-				throw new Error((error as { error?: string }).error ?? "Failed to remove profile image");
-			}
-		},
-		onSuccess: () => authClient.$store.notify("$sessionSignal"),
-	});
+	return new File([blob], "avatar.webp", { type: "image/webp" });
 }
 
 export function useUploadAgentAvatar() {

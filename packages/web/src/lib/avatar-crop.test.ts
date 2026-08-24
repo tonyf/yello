@@ -6,8 +6,8 @@ import { AVATAR_OUTPUT_SIZE, cropImageToAvatar } from "./avatar-crop";
 afterEach(() => vi.restoreAllMocks());
 
 describe("cropImageToAvatar", () => {
-	test("draws the selected source region into a smoothed 512px PNG", async () => {
-		const blob = new Blob(["png"], { type: "image/png" });
+	test("draws the selected source region into a smoothed 512px WebP", async () => {
+		const blob = new Blob(["webp"], { type: "image/webp" });
 		const drawImage = vi.fn();
 		const context = { imageSmoothingEnabled: false, imageSmoothingQuality: "low", drawImage };
 		const canvas = {
@@ -23,5 +23,6 @@ describe("cropImageToAvatar", () => {
 		expect(canvas).toMatchObject({ width: AVATAR_OUTPUT_SIZE, height: AVATAR_OUTPUT_SIZE });
 		expect(context).toMatchObject({ imageSmoothingEnabled: true, imageSmoothingQuality: "high" });
 		expect(drawImage).toHaveBeenCalledWith(image, 100, 40, 400, 400, 0, 0, AVATAR_OUTPUT_SIZE, AVATAR_OUTPUT_SIZE);
+		expect(canvas.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/webp", 0.85);
 	});
 });

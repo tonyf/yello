@@ -1,13 +1,11 @@
 import { logger } from "@server/infra/logger";
 import { normalizeAvatar } from "./image";
-import { avatarKeyFromUrl, avatarUrlForKey, createAvatarKey, getAvatarStore } from "./storage";
+import { avatarKeyFromUrl, avatarUrlForKey, createAvatarKey, deleteAvatar, storeAvatar } from "./storage";
 
 export async function deleteManagedAvatar(image: string | null | undefined) {
 	const key = avatarKeyFromUrl(image);
 	if (!key) return;
-	await getAvatarStore()
-		.delete(key)
-		.catch((error) => logger.warn("avatar cleanup failed", { key, error: String(error) }));
+	await deleteAvatar(key).catch((error) => logger.warn("avatar cleanup failed", { key, error: String(error) }));
 }
 
 export async function replaceAvatar(input: {
@@ -17,12 +15,11 @@ export async function replaceAvatar(input: {
 }) {
 	const blob = await normalizeAvatar(input.upload);
 	const key = createAvatarKey();
-	const store = getAvatarStore();
-	await store.put(key, blob);
+	await storeAvatar(key, blob);
 	const image = avatarUrlForKey(key);
 
 	if (!(await input.commit(image, input.previousImage))) {
-		await store.delete(key).catch(() => undefined);
+		await deleteAvatar(key).catch(() => undefined);
 		return null;
 	}
 

@@ -31,10 +31,8 @@
 	"dependencies": {
 		"@better-auth/agent-auth": "^0.6.2",
 		"@better-auth/api-key": "^1.7.1",
-		"@better-auth/core": "^1.7.1",
 		"@better-auth/drizzle-adapter": "^1.7.1",
 		"@better-auth/infra": "^0.4.1",
-		"@better-auth/utils": "^0.5.0",
 		"@hono/standard-validator": "^0.4.0",
 		"@react-email/components": "^1.0.12",
 		"@s2-dev/streamstore": "^0.22.10",
@@ -54,7 +52,8 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"resend": "^6.21.0",
-		"valibot": "^1.4.2"
+		"valibot": "^1.4.2",
+		"zod": "^4.4.3"
 	},
 	"devDependencies": {
 		"@electric-sql/pglite": "^0.4.6",

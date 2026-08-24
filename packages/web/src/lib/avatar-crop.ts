@@ -28,8 +28,8 @@ export function cropImageToAvatar(image: HTMLImageElement, crop: PixelCrop): Pro
 	return new Promise((resolve, reject) => {
 		canvas.toBlob(
 			(blob) => (blob ? resolve(blob) : reject(new Error("Could not create the cropped image"))),
-			"image/png",
-			1,
+			"image/webp",
+			0.85,
 		);
 	});
 }

@@ -1,13 +1,19 @@
+import { usernamePlugin } from "@better-auth-ui/core/plugins/username";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { createRootRoute, HeadContent, Outlet } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { AutumnProvider } from "autumn-js/react";
+import type { ReactNode } from "react";
 import { Toaster } from "#/components/ui/sonner";
 import { SERVER } from "@/components/agents/types";
-import { ThemeProvider } from "@/components/ui/theme-provider";
+import { AuthProvider } from "@/components/auth/auth-provider";
+import { ThemeProvider, useTheme } from "@/components/ui/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { deleteUserPlugin } from "@/lib/auth/delete-user-plugin";
+import { themePlugin } from "@/lib/auth/theme-plugin";
+import { authClient } from "@/lib/auth-client";
 import { queryClient } from "@/lib/query-client";
 
 export const Route = createRootRoute({
@@ -23,9 +29,11 @@ function RootComponent() {
 				    where Vite proxies /api, so it falls back to the current origin. */}
 			<AutumnProvider useBetterAuth backendUrl={SERVER}>
 				<ThemeProvider>
-					<TooltipProvider>
-						<Outlet />
-					</TooltipProvider>
+					<YelloAuthProvider>
+						<TooltipProvider>
+							<Outlet />
+						</TooltipProvider>
+					</YelloAuthProvider>
 					<Toaster />
 				</ThemeProvider>
 			</AutumnProvider>
@@ -43,5 +51,29 @@ function RootComponent() {
 			/>
 			<ReactQueryDevtools initialIsOpen={false} />
 		</QueryClientProvider>
+	);
+}
+
+function YelloAuthProvider({ children }: { children: ReactNode }) {
+	const navigate = useNavigate();
+	const { theme, setTheme } = useTheme();
+
+	return (
+		<AuthProvider
+			authClient={authClient}
+			queryClient={queryClient}
+			basePaths={{ auth: "/", settings: "/dashboard/settings", organization: "/dashboard/organizations" }}
+			redirectTo="/dashboard"
+			emailAndPassword={{ enabled: true, forgotPassword: true, name: true }}
+			plugins={[
+				usernamePlugin(),
+				themePlugin({ theme, setTheme: (nextTheme) => setTheme(nextTheme as typeof theme) }),
+				deleteUserPlugin(),
+			]}
+			navigate={({ to, replace }) => void navigate({ to, replace })}
+			Link={({ href, ...props }) => <Link to={href} {...props} />}
+		>
+			{children}
+		</AuthProvider>
 	);
 }

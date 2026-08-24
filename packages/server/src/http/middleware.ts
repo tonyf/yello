@@ -10,7 +10,10 @@ export const API_BODY_LIMIT_BYTES = 256 * 1024;
 export const AVATAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 
 function isAvatarUpload(method: string, path: string) {
-	return method === "PUT" && (path === "/api/users/me/avatar" || /^\/api\/agents\/[^/]+\/avatar$/.test(path));
+	return (
+		(method === "POST" && path === "/api/auth/avatar/upload") ||
+		(method === "PUT" && /^\/api\/agents\/[^/]+\/avatar$/.test(path))
+	);
 }
 
 function contentSecurityPolicy() {

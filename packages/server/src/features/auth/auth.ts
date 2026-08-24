@@ -17,6 +17,7 @@ import { admin, bearer, openAPI, organization, username } from "better-auth/plug
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { eq } from "drizzle-orm";
 import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
+import { avatarPlugin } from "./avatar";
 import {
 	denyDeviceSessionOutsideAllowlist,
 	stampDeviceSessionClientId,
@@ -25,19 +26,7 @@ import {
 
 const deletedUserAvatars = new Map<string, Array<string | null>>();
 
-export function rejectDirectProfileImageMutation(path: string, body: unknown) {
-	if (
-		(path === "/update-user" || path === "/sign-up/email") &&
-		body &&
-		typeof body === "object" &&
-		Object.hasOwn(body, "image")
-	) {
-		throw new APIError("BAD_REQUEST", { message: "Use the Yello avatar upload API" });
-	}
-}
-
 async function yelloAuthBeforeHook(ctx: Parameters<typeof denyDeviceSessionOutsideAllowlist>[0]) {
-	rejectDirectProfileImageMutation(ctx.path, ctx.body);
 	return denyDeviceSessionOutsideAllowlist(ctx);
 }
 
@@ -63,6 +52,7 @@ export const auth = betterAuth({
 		openAPI(),
 		username(),
 		agentAuthPlugin,
+		avatarPlugin(),
 		yelloAgentFieldsPlugin,
 		yelloSessionFieldsPlugin,
 		deviceAuthorization({
@@ -100,6 +90,10 @@ export const auth = betterAuth({
 		}),
 		autumn({ customerScope: "user_and_organization" }),
 	],
+	user: {
+		changeEmail: { enabled: true },
+		deleteUser: { enabled: true },
+	},
 	databaseHooks: {
 		user: {
 			delete: {

@@ -118,7 +118,7 @@ function OrgSettingsPage() {
 					</CardHeader>
 					<CardFooter>
 						<Button asChild variant="outline">
-							<Link to="/dashboard/account">Back to account</Link>
+							<Link to="/dashboard/organizations">Back to organizations</Link>
 						</Button>
 					</CardFooter>
 				</Card>
@@ -782,7 +782,7 @@ export function OrgDangerZone({ organization, isOwner }: { organization: OrgDeta
 		}
 		toast.success("Organization deleted");
 		await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
-		router.navigate({ to: "/dashboard/account" });
+		router.navigate({ to: "/dashboard/organizations" });
 	}
 
 	return (

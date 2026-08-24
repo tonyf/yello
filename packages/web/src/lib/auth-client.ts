@@ -1,22 +1,16 @@
 import { agentAuthClient } from "@better-auth/agent-auth/client";
 import { sentinelClient } from "@better-auth/infra/client";
 import { queryOptions } from "@tanstack/react-query";
-import { deviceAuthorizationClient, inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
+import { deviceAuthorizationClient, organizationClient, usernameClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { useEffect, useState } from "react";
+import { avatarClient } from "@/lib/auth/avatar-client";
 import { queryClient } from "@/lib/query-client";
 
 export const authClient = createAuthClient({
 	plugins: [
-		inferAdditionalFields({
-			user: {
-				username: {
-					type: "string",
-					required: true,
-					input: true,
-				},
-			},
-		}),
+		avatarClient(),
+		usernameClient(),
 		agentAuthClient(),
 		deviceAuthorizationClient(),
 		organizationClient({ teams: { enabled: true } }),

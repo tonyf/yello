@@ -31,9 +31,12 @@ import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
 import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
 import { Route as USlugIndexRouteImport } from './routes/u/$slug/index'
 import { Route as OrganizationsSlugIndexRouteImport } from './routes/organizations/$slug/index'
+import { Route as DashboardSettingsIndexRouteImport } from './routes/dashboard/settings/index'
+import { Route as DashboardOrganizationsIndexRouteImport } from './routes/dashboard/organizations/index'
 import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
 import { Route as USlugUsernameRouteImport } from './routes/u/$slug/$username'
 import { Route as OrganizationsSlugUsernameRouteImport } from './routes/organizations/$slug/$username'
+import { Route as DashboardSettingsViewRouteImport } from './routes/dashboard/settings/$view'
 import { Route as DashboardOrganizationsSlugRouteImport } from './routes/dashboard/organizations/$slug'
 import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
 
@@ -148,6 +151,17 @@ const OrganizationsSlugIndexRoute = OrganizationsSlugIndexRouteImport.update({
   path: '/organizations/$slug/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardSettingsIndexRoute = DashboardSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardOrganizationsIndexRoute =
+  DashboardOrganizationsIndexRouteImport.update({
+    id: '/organizations/',
+    path: '/organizations/',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 const DashboardAgentsIndexRoute = DashboardAgentsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -164,6 +178,11 @@ const OrganizationsSlugUsernameRoute =
     path: '/organizations/$slug/$username',
     getParentRoute: () => rootRouteImport,
   } as any)
+const DashboardSettingsViewRoute = DashboardSettingsViewRouteImport.update({
+  id: '/settings/$view',
+  path: '/settings/$view',
+  getParentRoute: () => DashboardRoute,
+} as any)
 const DashboardOrganizationsSlugRoute =
   DashboardOrganizationsSlugRouteImport.update({
     id: '/organizations/$slug',
@@ -199,9 +218,12 @@ export interface FileRoutesByFullPath {
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -226,9 +248,12 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings': typeof DashboardSettingsIndexRoute
   '/organizations/$slug': typeof OrganizationsSlugIndexRoute
   '/u/$slug': typeof USlugIndexRoute
 }
@@ -256,9 +281,12 @@ export interface FileRoutesById {
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -287,9 +315,12 @@ export interface FileRouteTypes {
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
+    | '/dashboard/organizations/'
+    | '/dashboard/settings/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesByTo: FileRoutesByTo
@@ -314,9 +345,12 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents'
+    | '/dashboard/organizations'
+    | '/dashboard/settings'
     | '/organizations/$slug'
     | '/u/$slug'
   id:
@@ -343,9 +377,12 @@ export interface FileRouteTypes {
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
+    | '/dashboard/organizations/'
+    | '/dashboard/settings/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesById: FileRoutesById
@@ -525,6 +562,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrganizationsSlugIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dashboard/settings/': {
+      id: '/dashboard/settings/'
+      path: '/settings'
+      fullPath: '/dashboard/settings/'
+      preLoaderRoute: typeof DashboardSettingsIndexRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/organizations/': {
+      id: '/dashboard/organizations/'
+      path: '/organizations'
+      fullPath: '/dashboard/organizations/'
+      preLoaderRoute: typeof DashboardOrganizationsIndexRouteImport
+      parentRoute: typeof DashboardRoute
+    }
     '/dashboard/agents/': {
       id: '/dashboard/agents/'
       path: '/'
@@ -545,6 +596,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/organizations/$slug/$username'
       preLoaderRoute: typeof OrganizationsSlugUsernameRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/dashboard/settings/$view': {
+      id: '/dashboard/settings/$view'
+      path: '/settings/$view'
+      fullPath: '/dashboard/settings/$view'
+      preLoaderRoute: typeof DashboardSettingsViewRouteImport
+      parentRoute: typeof DashboardRoute
     }
     '/dashboard/organizations/$slug': {
       id: '/dashboard/organizations/$slug'
@@ -587,6 +645,9 @@ interface DashboardRouteChildren {
   DashboardDiscoverRoute: typeof DashboardDiscoverRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardOrganizationsSlugRoute: typeof DashboardOrganizationsSlugRoute
+  DashboardSettingsViewRoute: typeof DashboardSettingsViewRoute
+  DashboardOrganizationsIndexRoute: typeof DashboardOrganizationsIndexRoute
+  DashboardSettingsIndexRoute: typeof DashboardSettingsIndexRoute
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
@@ -599,6 +660,9 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardDiscoverRoute: DashboardDiscoverRoute,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardOrganizationsSlugRoute: DashboardOrganizationsSlugRoute,
+  DashboardSettingsViewRoute: DashboardSettingsViewRoute,
+  DashboardOrganizationsIndexRoute: DashboardOrganizationsIndexRoute,
+  DashboardSettingsIndexRoute: DashboardSettingsIndexRoute,
 }
 
 const DashboardRouteWithChildren = DashboardRoute._addFileChildren(

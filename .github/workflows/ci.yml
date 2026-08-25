@@ -20,6 +20,9 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      - name: Install Redis
+        run: sudo apt-get update && sudo apt-get install --yes redis-server
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 

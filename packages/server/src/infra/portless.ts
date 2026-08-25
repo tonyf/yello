@@ -120,21 +120,3 @@ export function getWebUrl() {
 		"http://localhost:5173"
 	);
 }
-
-/**
- * Dev-only trusted browser origins for the Portless proxy (web + api public URLs, whatever
- * port the proxy runs on). Empty outside local dev or when Portless is unavailable.
- */
-export function getPortlessTrustedOrigins() {
-	const origins = new Set<string>();
-	for (const name of ["web.yello.dev", "api.yello.dev"]) {
-		const url = getPortlessPublicUrl(name);
-		if (!url) continue;
-		try {
-			origins.add(new URL(url).origin);
-		} catch {
-			/* skip malformed */
-		}
-	}
-	return Array.from(origins);
-}

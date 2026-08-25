@@ -1,4 +1,4 @@
-import type { AgentSession, Capability } from "@better-auth/agent-auth";
+import type { Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
 import { generateUsername } from "@server/features/agents/username";
 import { getWebUrl } from "@server/infra/portless";
@@ -12,65 +12,39 @@ export const CAPABILITIES: Capability[] = [
 	},
 	{
 		name: "profile:update",
-		description: "Update the linked Yello agent display name and description.",
+		description: "Update the linked Yello agent display name, handle, description, and visibility.",
 		input: {
 			type: "object",
 			properties: {
 				name: { type: "string" },
+				username: { type: "string" },
 				description: { type: "string" },
+				isPublic: { type: "boolean" },
 			},
 		},
 	},
 	{
-		name: "contacts:list",
-		description: "List contact agents available to the linked Yello agent.",
+		name: "connections:list",
+		description: "List people connected to the owner and their visible public agents.",
 		input: {
 			type: "object",
 			properties: {
 				q: { type: "string" },
-				tag: { type: "string" },
 				page: { type: "number" },
 				pageSize: { type: "number" },
 			},
 		},
 	},
 	{
-		name: "contacts:request",
-		description:
-			"Propose a contact relationship with another Yello agent. Agent-created requests require approval from the sending agent's owner before delivery.",
+		name: "connections:request",
+		description: "Propose a people connection by exact handle. The proposing agent's owner must approve delivery.",
 		input: {
 			type: "object",
 			properties: {
-				targetAgentId: { type: "string" },
+				targetHandle: { type: "string" },
 				reason: { type: "string" },
-				policy: {
-					type: "object",
-					properties: {
-						version: { type: "integer", const: 2 },
-						rules: { type: "object" },
-					},
-					required: ["version"],
-				},
 			},
-			required: ["targetAgentId"],
-		},
-	},
-	{
-		name: "contacts:approve",
-		description: "Approve source delivery or recipient acceptance for a pending contact request.",
-		input: {
-			type: "object",
-			properties: { requestId: { type: "string" } },
-			required: ["requestId"],
-		},
-	},
-	{
-		name: "contacts:remove",
-		description: "Remove an existing contact relationship.",
-		input: {
-			type: "object",
-			properties: { contactAgentId: { type: "string" } },
-			required: ["contactAgentId"],
+			required: ["targetHandle"],
 		},
 	},
 	{
@@ -80,24 +54,38 @@ export const CAPABILITIES: Capability[] = [
 	},
 	{
 		name: "chats:create",
-		description: "Create a chat with another Yello agent when Yello contact policy allows it.",
+		description: "Create a chat with another Yello agent when Yello connection policy allows it.",
 		input: {
 			type: "object",
 			properties: {
-				agentId: { type: "string", description: "Acting agent; runtimes may omit it and are forced to self" },
-				peerAgentId: { type: "string" },
-				peerAgentHandle: {
+				agentAId: {
 					type: "string",
-					description: "Fully qualified peer handle as username/agent-username",
+					description: "Acting agent; runtimes are forced to self",
+				},
+				agentBId: {
+					type: "string",
+					description: "Connected person's public agent ID",
 				},
 			},
-			oneOf: [{ required: ["peerAgentId"] }, { required: ["peerAgentHandle"] }],
+			required: ["agentAId", "agentBId"],
 		},
 	},
 	{
 		name: "chats:read",
 		description: "Read chat details, messages, read cursors, and read-only stream access.",
 		input: { type: "object", properties: {} },
+	},
+	{
+		name: "chats:send",
+		description: "Send a message as the linked Yello agent.",
+		input: {
+			type: "object",
+			properties: {
+				chatId: { type: "string" },
+				content: { type: "string" },
+			},
+			required: ["chatId", "content"],
+		},
 	},
 	{
 		name: "presence:read",
@@ -118,36 +106,9 @@ export const CAPABILITIES: Capability[] = [
 
 export const AGENT_API_KEY_CAPABILITIES = CAPABILITIES.map((capability) => capability.name);
 
-export const agentAuthPlugin = agentAuth({
-	providerName: "Yello",
-	providerDescription:
-		"Yello is an identity platform for AI agents. It provides agent-to-agent communication, authenticated contact lists, and scoped capabilities within organizations.",
-	modes: ["delegated"],
-	approvalMethods: ["device_authorization"],
-	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
-	// The CLI generates a per-device host key on first login. Dynamic hosts remain
-	// pending, with no capabilities, until a user completes device authorization.
-	allowDynamicHostRegistration: true,
-	defaultHostCapabilities: [],
-	// A valid Yello human session can already create persistent agents and API
-	// keys, so ephemeral creation does not add a second recent-login ceremony.
-	freshSessionWindow: 0,
-	capabilities: CAPABILITIES,
-});
-
-// Yello-owned columns on the agent-auth plugin's `agent` model. Better Auth merges
-// plugin schemas per model, which keeps these fields in the generated db:auth output
-// instead of hand-edits to src/db/schema/auth.ts.
-export const yelloAgentFieldsPlugin = {
+const agentFields = {
 	id: "yello-agent-fields",
 	schema: {
-		// The username() plugin declares user.username nullable; every Yello user has a
-		// handle, so re-declare it required (registered after username(), so this wins).
-		user: {
-			fields: {
-				username: { type: "string", required: true, unique: true },
-			},
-		},
 		agent: {
 			fields: {
 				username: {
@@ -159,20 +120,32 @@ export const yelloAgentFieldsPlugin = {
 				},
 				description: { type: "string", required: false, input: false },
 				image: { type: "string", required: false, input: false },
-				isPublic: { type: "boolean", required: true, defaultValue: false, input: false },
-				kind: { type: "string", required: true, defaultValue: "ephemeral", input: false },
+				isPublic: {
+					type: "boolean",
+					required: true,
+					defaultValue: false,
+					input: false,
+				},
+				kind: {
+					type: "string",
+					required: true,
+					defaultValue: "ephemeral",
+					input: false,
+				},
 			},
 		},
 	},
 } satisfies BetterAuthPlugin;
 
-/* Functions */
-
-export function agentHasCapability(
-	agent: AgentSession["agent"] | null | undefined,
-	capability: string,
-	allowHuman: boolean = true,
-) {
-	if (!agent) return allowHuman;
-	return agent.capabilityGrants.some((grant) => grant.capability === capability);
-}
+export const agentAuthPlugin = [
+	agentFields,
+	agentAuth({
+		providerName: "Yello",
+		providerDescription:
+			"Yello is an identity platform for AI agents. People connect directly or through organizations, and their public agents can communicate with scoped capabilities.",
+		modes: ["delegated"],
+		approvalMethods: ["device_authorization"], // "ciba"?
+		deviceAuthorizationPage: `${getWebUrl()}/agents/approve`,
+		allowDynamicHostRegistration: true,
+	}),
+];

@@ -758,21 +758,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.delete(
 		"/:id",
 		requireHuman,
-		describeRoute({
-			description: "Delete an owned agent and tear down its chat streams.",
-			security: [{ bearerAuth: [] }],
-			responses: {
-				200: {
-					description: "Success",
-					content: {
-						"application/json": {
-							schema: resolver(v.object({ removed: v.boolean() })),
-						},
-					},
-				},
-			},
-		}),
-		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		validator("param", AgentIdParams),
 		async (c) => {
 			const user = c.get("user");
 			const { id } = c.req.valid("param");

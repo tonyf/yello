@@ -11,8 +11,8 @@ import presence from "./presence";
 import profiles from "./profiles";
 
 const app = new Hono<{ Variables: AuthType }>({ strict: false })
-	.use("*", setupAuth)
 	.all("/auth/*", (c) => auth.handler(c.req.raw))
+	.use("*", setupAuth)
 	.route("/media", media)
 	.route("/profiles", profiles)
 	.route("/connections", connections)

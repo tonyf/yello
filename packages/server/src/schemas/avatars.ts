@@ -1,9 +1,9 @@
-import * as v from "valibot";
+import { z } from "zod";
 
-export const AvatarUploadBody = v.object({
-	file: v.file(),
+export const AvatarUploadBody = z.object({
+	file: z.file(),
 });
 
-export const AvatarResponse = v.object({
-	image: v.string(),
+export const AvatarResponse = z.object({
+	image: z.string(),
 });

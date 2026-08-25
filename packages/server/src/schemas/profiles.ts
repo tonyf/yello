@@ -1,47 +1,47 @@
-import * as v from "valibot";
+import { z } from "zod";
 
-const Handle = v.pipe(v.string(), v.nonEmpty("handle is required"));
+const Handle = z.string().min(1, "handle is required");
 
-const AgentUsername = v.pipe(v.string(), v.nonEmpty("username is required"));
+const AgentUsername = z.string().min(1, "username is required");
 
 /**
  * Public-facing agent representation.
  *
  * `isPublic` means the agent is visible to the owner's connections.
  */
-export const PublicAgentProfile = v.object({
-	agentId: v.pipe(v.string(), v.uuid()),
-	name: v.string(),
-	username: v.string(),
-	description: v.nullable(v.string()),
-	image: v.nullable(v.string()),
-	isPublic: v.boolean(),
+export const PublicAgentProfile = z.object({
+	agentId: z.uuid(),
+	name: z.string(),
+	username: z.string(),
+	description: z.string().nullable(),
+	image: z.string().nullable(),
+	isPublic: z.boolean(),
 });
 
-export const ProfileHandleParams = v.strictObject({
+export const ProfileHandleParams = z.strictObject({
 	handle: Handle,
 });
 
-export const AgentProfileParams = v.strictObject({
+export const AgentProfileParams = z.strictObject({
 	handle: Handle,
 	username: AgentUsername,
 });
 
-export const UserProfileResponse = v.object({
-	profile: v.object({
-		userId: v.pipe(v.string(), v.uuid()),
-		name: v.string(),
-		username: v.string(),
-		image: v.nullable(v.string()),
+export const UserProfileResponse = z.object({
+	profile: z.object({
+		userId: z.uuid(),
+		name: z.string(),
+		username: z.string(),
+		image: z.string().nullable(),
 	}),
-	agents: v.array(PublicAgentProfile),
+	agents: z.array(PublicAgentProfile),
 });
 
-export const AgentProfileResponse = v.object({
+export const AgentProfileResponse = z.object({
 	agent: PublicAgentProfile,
 
-	owner: v.object({
-		username: v.string(),
-		name: v.string(),
+	owner: z.object({
+		username: z.string(),
+		name: z.string(),
 	}),
 });

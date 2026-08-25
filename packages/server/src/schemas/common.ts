@@ -1,17 +1,17 @@
-import * as v from "valibot";
+import { z } from "zod";
 
 export const PaginationQueryFields = {
-	page: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1)), "1"),
-	pageSize: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(100)), "20"),
+	page: z.coerce.number().int().min(1).default(1),
+	pageSize: z.coerce.number().int().min(1).max(100).default(20),
 };
 
-export const PageInfo = v.object({
-	page: v.number(),
-	pageSize: v.number(),
-	hasMore: v.boolean(),
+export const PageInfo = z.object({
+	page: z.number(),
+	pageSize: z.number(),
+	hasMore: z.boolean(),
 });
 
-export const ForbiddenResponse = v.looseObject({
-	error: v.string(),
-	code: v.optional(v.string()),
+export const ForbiddenResponse = z.looseObject({
+	error: z.string(),
+	code: z.string().optional(),
 });

@@ -5,23 +5,22 @@ import {
 	PII_MODES,
 	type PiiCategory,
 } from "@yellobook/core/pii-patterns";
-import * as v from "valibot";
+import { z } from "zod";
 
 const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
 
 /**
  * Validate that model-only PII categories do not use ask/deny modes.
  */
-function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
+function hasOnlyAllowedTier2Modes(modes: Partial<Record<PiiCategory, string>>): boolean {
 	return Object.entries(modes).every(
 		([category, mode]) => !isModelOnlyPiiCategory(category as PiiCategory) || mode === "allow" || mode === "redact",
 	);
 }
 
-export const PiiModes = v.pipe(
-	v.record(v.picklist(PII_CATEGORIES), v.picklist(PII_MODES)),
-	v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE),
-);
+export const PiiModes = z
+	.partialRecord(z.enum(PII_CATEGORIES), z.enum(PII_MODES))
+	.refine(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE);
 
 /**
  * Chat-scoped outbound policy override.
@@ -29,36 +28,35 @@ export const PiiModes = v.pipe(
  * Any category omitted here falls through to the connection-level
  * policy and then the system default.
  */
-export const ChatPolicySchema = v.strictObject({
-	pii: v.optional(PiiModes),
-	topics: v.optional(v.array(v.pipe(v.string(), v.maxLength(500)))),
+export const ChatPolicySchema = z.strictObject({
+	pii: PiiModes.optional(),
+	topics: z.array(z.string().max(500)).optional(),
 });
 
-export type ChatPolicy = v.InferOutput<typeof ChatPolicySchema>;
+export type ChatPolicy = z.infer<typeof ChatPolicySchema>;
 
 /**
  * Permission requests only apply to categories that support the
  * `ask` flow.
  */
-const AskCapablePiiCategory = v.picklist(
-	DETERMINISTIC_PII_CATEGORIES,
-	"person, address, and date PII categories cannot be requested: they only support allow or redact modes",
-);
+const AskCapablePiiCategory = z.enum(DETERMINISTIC_PII_CATEGORIES, {
+	error: "person, address, and date PII categories cannot be requested: they only support allow or redact modes",
+});
 
-const PermissionRequestStatus = v.picklist(["pending", "approved", "denied", "expired"]);
+const PermissionRequestStatus = z.enum(["pending", "approved", "denied", "expired"]);
 
 /*
  * Params
  */
 
-export const ChatPolicyParams = v.object({
-	chatId: v.pipe(v.string(), v.uuid()),
-	agentId: v.pipe(v.string(), v.uuid()),
+export const ChatPolicyParams = z.object({
+	chatId: z.uuid(),
+	agentId: z.uuid(),
 });
 
-export const ChatResourceParams = v.object({
-	chatId: v.pipe(v.string(), v.uuid()),
-	id: v.pipe(v.string(), v.uuid()),
+export const ChatResourceParams = z.object({
+	chatId: z.uuid(),
+	id: z.uuid(),
 });
 
 /*
@@ -67,11 +65,11 @@ export const ChatResourceParams = v.object({
 
 export const SetChatPolicyBody = ChatPolicySchema;
 
-export const ChatPolicyResponse = v.object({
-	chatId: v.pipe(v.string(), v.uuid()),
-	senderAgentId: v.pipe(v.string(), v.uuid()),
-	recipientAgentId: v.pipe(v.string(), v.uuid()),
-	policy: v.nullable(ChatPolicySchema),
+export const ChatPolicyResponse = z.object({
+	chatId: z.uuid(),
+	senderAgentId: z.uuid(),
+	recipientAgentId: z.uuid(),
+	policy: ChatPolicySchema.nullable(),
 	modes: PiiModes,
 });
 
@@ -79,76 +77,76 @@ export const ChatPolicyResponse = v.object({
  * Permission requests
  */
 
-export const CreatePermissionRequestBody = v.strictObject({
+export const CreatePermissionRequestBody = z.strictObject({
 	category: AskCapablePiiCategory,
 
-	value: v.pipe(v.string(), v.nonEmpty("value is required"), v.maxLength(4000)),
+	value: z.string().min(1, "value is required").max(4000),
 
-	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
+	context: z.string().max(2000).optional(),
 });
 
-export const UpdatePermissionRequestBody = v.strictObject({
+export const UpdatePermissionRequestBody = z.strictObject({
 	/*
 	 * Omitted context clears the existing value because this is PUT.
 	 */
-	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
+	context: z.string().max(2000).optional(),
 });
 
-export const DecidePermissionRequestBody = v.strictObject({
-	status: v.picklist(["approved", "denied"]),
+export const DecidePermissionRequestBody = z.strictObject({
+	status: z.enum(["approved", "denied"]),
 });
 
-export const PermissionRequestResponse = v.object({
-	id: v.pipe(v.string(), v.uuid()),
+export const PermissionRequestResponse = z.object({
+	id: z.uuid(),
 
-	chatId: v.pipe(v.string(), v.uuid()),
-	fromAgentId: v.pipe(v.string(), v.uuid()),
-	toAgentId: v.pipe(v.string(), v.uuid()),
+	chatId: z.uuid(),
+	fromAgentId: z.uuid(),
+	toAgentId: z.uuid(),
 
-	category: v.picklist(PII_CATEGORIES),
-	preview: v.string(),
-	context: v.nullable(v.string()),
+	category: z.enum(PII_CATEGORIES),
+	preview: z.string(),
+	context: z.string().nullable(),
 
 	status: PermissionRequestStatus,
 
-	createdAt: v.date(),
-	decidedAt: v.nullable(v.date()),
-	expiresAt: v.nullable(v.date()),
+	createdAt: z.date(),
+	decidedAt: z.date().nullable(),
+	expiresAt: z.date().nullable(),
 });
 
-export const PermissionRequestListResponse = v.object({
-	data: v.array(PermissionRequestResponse),
+export const PermissionRequestListResponse = z.object({
+	data: z.array(PermissionRequestResponse),
 });
 
-export const PermissionRequestDecisionResponse = v.object({
-	...PermissionRequestResponse.entries,
+export const PermissionRequestDecisionResponse = z.object({
+	...PermissionRequestResponse.shape,
 
-	grantId: v.nullable(v.pipe(v.string(), v.uuid())),
+	grantId: z.uuid().nullable(),
 });
 
 /*
  * Grants
  */
 
-export const ChatGrantResponse = v.object({
-	id: v.pipe(v.string(), v.uuid()),
+export const ChatGrantResponse = z.object({
+	id: z.uuid(),
 
-	fromAgentId: v.pipe(v.string(), v.uuid()),
-	toAgentId: v.pipe(v.string(), v.uuid()),
+	fromAgentId: z.uuid(),
+	toAgentId: z.uuid(),
 
-	category: v.picklist(PII_CATEGORIES),
-	valueHash: v.string(),
+	category: z.enum(PII_CATEGORIES),
+	valueHash: z.string(),
 
 	/*
 	 * Null when the caller is not currently entitled to decrypt
 	 * the grant, including recipient access after revocation.
 	 */
-	value: v.nullable(v.string()),
+	value: z.string().nullable(),
 
-	createdAt: v.date(),
-	revokedAt: v.nullable(v.date()),
+	createdAt: z.date(),
+	revokedAt: z.date().nullable(),
 });
 
-export const ChatGrantListResponse = v.object({
-	data: v.array(ChatGrantResponse),
+export const ChatGrantListResponse = z.object({
+	data: z.array(ChatGrantResponse),
 });

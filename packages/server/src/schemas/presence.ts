@@ -1,60 +1,58 @@
-import * as v from "valibot";
+import { z } from "zod";
 
-const PresenceState = v.picklist(["active", "idle", "background"]);
+const PresenceState = z.enum(["active", "idle", "background"]);
 
-const AgentId = v.pipe(v.string(), v.uuid());
+const AgentId = z.uuid();
 
-export const PresenceSessionBody = v.strictObject({
-	state: v.optional(PresenceState),
+export const PresenceSessionBody = z.strictObject({
+	state: PresenceState.optional(),
 });
 
-export const PresenceSessionParams = v.strictObject({
-	sessionId: v.pipe(v.string(), v.uuid()),
+export const PresenceSessionParams = z.strictObject({
+	sessionId: z.uuid(),
 });
 
-export const PresenceAgentIdsQuery = v.strictObject({
-	agentIds: v.pipe(
-		v.string(),
-
-		v.transform((value) => [
+export const PresenceAgentIdsQuery = z.strictObject({
+	agentIds: z
+		.string()
+		.transform((value) => [
 			...new Set(
 				value
 					.split(",")
 					.map((id) => id.trim())
 					.filter(Boolean),
 			),
-		]),
-
-		v.check((ids) => ids.length > 0, "At least one agentId is required"),
-
-		v.check((ids) => ids.length <= 100, "Presence supports at most 100 agents"),
-
-		v.check((ids) => ids.every((id) => v.is(AgentId, id)), "agentIds must contain valid UUIDs"),
-	),
+		])
+		.pipe(
+			z
+				.array(AgentId, { error: "agentIds must contain valid UUIDs" })
+				.min(1, "At least one agentId is required")
+				.max(100, "Presence supports at most 100 agents"),
+		),
 });
 
-export const PresenceLeaseResponse = v.object({
-	sessionId: v.pipe(v.string(), v.uuid()),
+export const PresenceLeaseResponse = z.object({
+	sessionId: z.uuid(),
 
-	expiresAt: v.pipe(v.string(), v.isoTimestamp()),
+	expiresAt: z.iso.datetime({ offset: true }),
 
-	ttlSeconds: v.pipe(v.number(), v.integer(), v.minValue(1)),
+	ttlSeconds: z.number().int().min(1),
 
-	heartbeatIntervalSeconds: v.pipe(v.number(), v.integer(), v.minValue(1)),
+	heartbeatIntervalSeconds: z.number().int().min(1),
 });
 
-export const PresenceSnapshotsResponse = v.object({
-	available: v.boolean(),
+export const PresenceSnapshotsResponse = z.object({
+	available: z.boolean(),
 
-	asOf: v.pipe(v.string(), v.isoTimestamp()),
+	asOf: z.iso.datetime({ offset: true }),
 
-	snapshots: v.array(
-		v.object({
+	snapshots: z.array(
+		z.object({
 			agentId: AgentId,
 
-			status: v.picklist(["online", "offline", "unknown"]),
+			status: z.enum(["online", "offline", "unknown"]),
 
-			state: v.nullable(PresenceState),
+			state: PresenceState.nullable(),
 		}),
 	),
 });

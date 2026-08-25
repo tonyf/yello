@@ -1,102 +1,102 @@
 import { chat, chatReadCursor } from "@server/db/schema";
 import { PageInfo, PaginationQueryFields } from "@server/schemas/common";
-import { createSelectSchema } from "drizzle-orm/valibot";
-import * as v from "valibot";
+import { createSelectSchema } from "drizzle-orm/zod";
+import { z } from "zod";
 
 export const ChatSelectSchema = createSelectSchema(chat);
 
-const ChatAgentSchema = v.object({
-	id: v.pipe(v.string(), v.uuid()),
-	name: v.string(),
-	username: v.string(),
-	image: v.nullable(v.string()),
+const ChatAgentSchema = z.object({
+	id: z.uuid(),
+	name: z.string(),
+	username: z.string(),
+	image: z.string().nullable(),
 });
 
-export const ChatResponseSchema = v.object({
-	...ChatSelectSchema.entries,
+export const ChatResponseSchema = z.object({
+	...ChatSelectSchema.shape,
 	agentA: ChatAgentSchema,
 	agentB: ChatAgentSchema,
 });
 
-export const ChatCreateBody = v.strictObject({
-	fromAgentId: v.pipe(v.string(), v.uuid()),
-	toAgentId: v.pipe(v.string(), v.uuid()),
+export const ChatCreateBody = z.strictObject({
+	fromAgentId: z.uuid(),
+	toAgentId: z.uuid(),
 });
 
 const ChatReadCursorSelectSchema = createSelectSchema(chatReadCursor);
 
-const ChatSignatureSchema = v.object({
-	kid: v.string(),
-	alg: v.string(),
-	value: v.string(),
-	createdAt: v.pipe(v.string(), v.isoTimestamp()),
+const ChatSignatureSchema = z.object({
+	kid: z.string(),
+	alg: z.string(),
+	value: z.string(),
+	createdAt: z.iso.datetime({ offset: true }),
 });
 
-export type ChatSignature = v.InferOutput<typeof ChatSignatureSchema>;
+export type ChatSignature = z.infer<typeof ChatSignatureSchema>;
 
-const ChatStreamPosition = v.object({
-	seqNum: v.number(),
-	timestamp: v.pipe(v.string(), v.isoTimestamp()),
+const ChatStreamPosition = z.object({
+	seqNum: z.number(),
+	timestamp: z.iso.datetime({ offset: true }),
 });
 
-export const ChatIdParam = v.object({
-	chatId: v.pipe(v.string(), v.uuid()),
+export const ChatIdParam = z.object({
+	chatId: z.uuid(),
 });
 
-export const ChatListQuery = v.object({
-	query: v.optional(v.string()),
+export const ChatListQuery = z.object({
+	query: z.string().optional(),
 	...PaginationQueryFields,
 });
 
-export const ChatListResponse = v.object({
-	data: v.array(ChatResponseSchema),
+export const ChatListResponse = z.object({
+	data: z.array(ChatResponseSchema),
 	pagination: PageInfo,
 });
 
-export const ChatListMessagesQuery = v.object({
-	startIdx: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0)), "0"),
-	limit: v.optional(v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(1), v.maxValue(1000)), "100"),
+export const ChatListMessagesQuery = z.object({
+	startIdx: z.coerce.number().int().min(0).default(0),
+	limit: z.coerce.number().int().min(1).max(1000).default(100),
 });
 
-export const ChatMessageStreamQuery = v.object({
-	startIdx: v.pipe(v.string(), v.transform(Number), v.safeInteger(), v.minValue(0)),
+export const ChatMessageStreamQuery = z.object({
+	startIdx: z.coerce.number().int().min(0),
 });
 
-export const ChatEventStreamResponse = v.string();
+export const ChatEventStreamResponse = z.string();
 
-export const ChatListMessagesResponse = v.object({
-	data: v.array(
-		v.object({
-			seqNum: v.number(),
-			body: v.string(),
+export const ChatListMessagesResponse = z.object({
+	data: z.array(
+		z.object({
+			seqNum: z.number(),
+			body: z.string(),
 		}),
 	),
 	tail: ChatStreamPosition,
 });
 
-export const ChatAppendMessagesRequest = v.strictObject({
-	content: v.pipe(v.string(), v.trim(), v.nonEmpty("content is required")),
-	clientMessageId: v.pipe(v.string(), v.nonEmpty(), v.maxLength(128)),
+export const ChatAppendMessagesRequest = z.strictObject({
+	content: z.string().trim().min(1, "content is required"),
+	clientMessageId: z.string().min(1).max(128),
 });
 
-export const ChatAppendMessagesResponse = v.object({
-	message: v.object({
-		chatId: v.pipe(v.string(), v.uuid()),
-		fromAgentId: v.pipe(v.string(), v.uuid()),
-		toAgentId: v.pipe(v.string(), v.uuid()),
-		clientMessageId: v.string(),
-		content: v.string(),
-		contentSha256: v.string(),
+export const ChatAppendMessagesResponse = z.object({
+	message: z.object({
+		chatId: z.uuid(),
+		fromAgentId: z.uuid(),
+		toAgentId: z.uuid(),
+		clientMessageId: z.string(),
+		content: z.string(),
+		contentSha256: z.string(),
 		signature: ChatSignatureSchema,
 	}),
-	append: v.object({
+	append: z.object({
 		start: ChatStreamPosition,
 		end: ChatStreamPosition,
 		tail: ChatStreamPosition,
 	}),
 });
 
-export const ChatGetCursorResponse = v.object({
-	cursor: v.nullable(ChatReadCursorSelectSchema),
+export const ChatGetCursorResponse = z.object({
+	cursor: ChatReadCursorSelectSchema.nullable(),
 	tail: ChatStreamPosition,
 });

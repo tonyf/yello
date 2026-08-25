@@ -7,30 +7,23 @@ import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
 
 const SERVER_REQUIRED_IN_PRODUCTION = [
 	"DATABASE_URL",
+	"REDIS_URL",
 	"BETTER_AUTH_SECRET",
 	"BETTER_AUTH_URL",
 	"S2_BASIN",
 	"S2_ACCESS_TOKEN",
 	"CHAT_MESSAGE_SIGNING_PRIVATE_JWK",
 	"SECRETS_ENCRYPTION_KEY",
-	"AVATAR_S3_BUCKET",
-	"AVATAR_S3_ACCESS_KEY_ID",
-	"AVATAR_S3_SECRET_ACCESS_KEY",
-	"AVATAR_S3_ENDPOINT",
-	"AVATAR_S3_REGION",
+	"AWS_BUCKET",
+	"AWS_ACCESS_KEY_ID",
+	"AWS_SECRET_ACCESS_KEY",
+	"AWS_ENDPOINT",
+	"AWS_REGION",
+	"AUTUMN_SECRET_KEY",
+	"RESEND_API_KEY",
 ] as const;
 
-const SERVER_RECOMMENDED = [
-	"REDIS_URL",
-	"TURBOPUFFER_API_KEY",
-	"OPENAI_API_KEY",
-	"RESEND_API_KEY",
-	"WEB_URL",
-	// Billing (Autumn over Stripe). Without it, plan gates fail open (everything
-	// allowed) so dev/self-host runs unbilled. Promote to REQUIRED_IN_PRODUCTION
-	// once billing is live.
-	"AUTUMN_SECRET_KEY",
-] as const;
+const SERVER_RECOMMENDED = ["TURBOPUFFER_API_KEY", "OPENAI_API_KEY", "WEB_URL"] as const;
 
 const EXTERNAL_SYNC_WORKER_REQUIRED_IN_PRODUCTION = ["DATABASE_URL", "S2_BASIN", "S2_ACCESS_TOKEN"] as const;
 

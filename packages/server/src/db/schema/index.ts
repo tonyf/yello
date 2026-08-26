@@ -1,9 +1,9 @@
 export {
 	account,
-	agent,
+	agentAuth,
 	agentCapabilityGrant,
 	agentHost,
-	apikey,
+	agentProfile,
 	approvalRequest,
 	deviceCode,
 	invitation,

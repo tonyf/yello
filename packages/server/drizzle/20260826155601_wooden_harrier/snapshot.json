@@ -1,9 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "88f21608-4dce-4af4-975d-ff53cbdb1373",
+  "id": "fd4ab624-2f0f-440f-8862-17a8cc15ecd5",
   "prevIds": [
-    "c56327a9-ced2-4dc6-9d4c-60d21a1011b7"
+    "00000000-0000-0000-0000-000000000000"
   ],
   "ddl": [
     {
@@ -14,7 +14,7 @@
     },
     {
       "isRlsEnabled": false,
-      "name": "agent",
+      "name": "agent_auth",
       "entityType": "tables",
       "schema": "public"
     },
@@ -32,7 +32,7 @@
     },
     {
       "isRlsEnabled": false,
-      "name": "apikey",
+      "name": "agent_profile",
       "entityType": "tables",
       "schema": "public"
     },
@@ -128,19 +128,19 @@
     },
     {
       "isRlsEnabled": false,
-      "name": "contact",
+      "name": "connection",
       "entityType": "tables",
       "schema": "public"
     },
     {
       "isRlsEnabled": false,
-      "name": "contact_request",
+      "name": "connection_preference",
       "entityType": "tables",
       "schema": "public"
     },
     {
       "isRlsEnabled": false,
-      "name": "external_sync_job",
+      "name": "connection_request",
       "entityType": "tables",
       "schema": "public"
     },
@@ -151,6 +151,19 @@
       "schema": "public"
     },
     {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "pg_catalog.gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "account"
+    },
+    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -158,7 +171,7 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "id",
+      "name": "issuer",
       "entityType": "columns",
       "schema": "public",
       "table": "account"
@@ -190,7 +203,7 @@
       "table": "account"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -298,7 +311,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "created_at",
@@ -320,17 +333,17 @@
       "table": "account"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -343,10 +356,10 @@
       "name": "name",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -356,10 +369,10 @@
       "name": "user_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -369,7 +382,7 @@
       "name": "host_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -382,7 +395,7 @@
       "name": "status",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -395,7 +408,7 @@
       "name": "mode",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -408,7 +421,7 @@
       "name": "public_key",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -421,7 +434,7 @@
       "name": "kid",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -434,7 +447,7 @@
       "name": "jwks_url",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "timestamp",
@@ -447,7 +460,7 @@
       "name": "last_used_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "timestamp",
@@ -460,7 +473,7 @@
       "name": "activated_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "timestamp",
@@ -473,7 +486,7 @@
       "name": "expires_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "text",
@@ -486,7 +499,7 @@
       "name": "metadata",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "timestamp",
@@ -499,7 +512,7 @@
       "name": "created_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "type": "timestamp",
@@ -512,79 +525,14 @@
       "name": "updated_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "username",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "description",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "image",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent"
-    },
-    {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "false",
-      "generated": null,
-      "identity": null,
-      "name": "is_public",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "'ephemeral'",
-      "generated": null,
-      "identity": null,
-      "name": "kind",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "agent"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -593,7 +541,7 @@
       "table": "agent_capability_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -619,7 +567,7 @@
       "table": "agent_capability_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -632,7 +580,7 @@
       "table": "agent_capability_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -723,11 +671,11 @@
       "table": "agent_capability_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -749,7 +697,7 @@
       "table": "agent_host"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -918,35 +866,22 @@
       "table": "agent_host"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
-      "dimensions": 0,
-      "default": "'default'",
-      "generated": null,
-      "identity": null,
-      "name": "config_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -954,20 +889,7 @@
       "name": "name",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "start",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "type": "text",
@@ -977,10 +899,10 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "reference_id",
+      "name": "username",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "type": "text",
@@ -990,166 +912,88 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "prefix",
+      "name": "description",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "image",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_profile"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "is_public",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_profile"
     },
     {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "'ephemeral'",
       "generated": null,
       "identity": null,
-      "name": "key",
+      "name": "kind",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
-      "type": "integer",
+      "type": "uuid",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "refill_interval",
+      "name": "user_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "refill_amount",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "timestamp",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "last_refill_at",
+      "name": "organization_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": "true",
-      "generated": null,
-      "identity": null,
-      "name": "enabled",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": "true",
-      "generated": null,
-      "identity": null,
-      "name": "rate_limit_enabled",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": "86400000",
-      "generated": null,
-      "identity": null,
-      "name": "rate_limit_time_window",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": "10",
-      "generated": null,
-      "identity": null,
-      "name": "rate_limit_max",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": "0",
-      "generated": null,
-      "identity": null,
-      "name": "request_count",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "integer",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "remaining",
+      "name": "agent_auth_id",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "last_request",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "type": "timestamp",
@@ -1162,7 +1006,7 @@
       "name": "created_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "type": "timestamp",
@@ -1175,40 +1019,14 @@
       "name": "updated_at",
       "entityType": "columns",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "permissions",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "metadata",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1230,7 +1048,7 @@
       "table": "approval_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -1243,7 +1061,7 @@
       "table": "approval_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -1256,7 +1074,7 @@
       "table": "approval_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -1438,11 +1256,11 @@
       "table": "approval_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1568,11 +1386,11 @@
       "table": "device_code"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1581,7 +1399,7 @@
       "table": "invitation"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1663,7 +1481,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "created_at",
@@ -1672,7 +1490,7 @@
       "table": "invitation"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1685,11 +1503,11 @@
       "table": "invitation"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1698,7 +1516,7 @@
       "table": "member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1711,7 +1529,7 @@
       "table": "member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1750,11 +1568,11 @@
       "table": "member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1828,11 +1646,11 @@
       "table": "organization"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -1871,7 +1689,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "created_at",
@@ -1919,7 +1737,7 @@
       "table": "session"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -1971,24 +1789,11 @@
       "table": "session"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "client_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
-    },
-    {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -2010,7 +1815,20 @@
       "table": "team"
     },
     {
-      "type": "text",
+      "type": "integer",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "member_count",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "team"
+    },
+    {
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2049,11 +1867,11 @@
       "table": "team"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -2062,7 +1880,7 @@
       "table": "team_member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2075,7 +1893,7 @@
       "table": "team_member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2083,6 +1901,19 @@
       "generated": null,
       "identity": null,
       "name": "user_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "team_member"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "membership_key",
       "entityType": "columns",
       "schema": "public",
       "table": "team_member"
@@ -2101,11 +1932,11 @@
       "table": "team_member"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -2170,7 +2001,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "created_at",
@@ -2183,10 +2014,23 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "updated_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "user"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "public",
       "entityType": "columns",
       "schema": "public",
       "table": "user"
@@ -2246,7 +2090,7 @@
     {
       "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -2270,11 +2114,11 @@
       "table": "user"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "pg_catalog.gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
@@ -2326,7 +2170,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "created_at",
@@ -2339,7 +2183,7 @@
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
       "name": "updated_at",
@@ -2361,7 +2205,7 @@
       "table": "chat"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2374,7 +2218,7 @@
       "table": "chat"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2426,7 +2270,7 @@
       "table": "chat_permission_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2439,7 +2283,7 @@
       "table": "chat_permission_request"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2556,6 +2400,22 @@
       "table": "chat_permission_request"
     },
     {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": {
+        "as": "\n\t\t\t\t\t\t\tCASE\n\t\t\t\t\t\t\t\tWHEN \"chat_permission_request\".\"approvedAt\" IS NOT NULL THEN 'approved'\n\t\t\t\t\t\t\t\tWHEN \"chat_permission_request\".\"deniedAt\" IS NOT NULL THEN 'denied'\n\t\t\t\t\t\t\t\tELSE 'pending'\n\t\t\t\t\t\t\tEND\n\t\t\t\t\t\t",
+        "type": "stored"
+      },
+      "identity": null,
+      "name": "status",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chat_permission_request"
+    },
+    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2582,7 +2442,7 @@
       "table": "chat_policy"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2595,7 +2455,7 @@
       "table": "chat_policy"
     },
     {
-      "type": "text",
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2660,7 +2520,7 @@
       "table": "chat_read_cursor"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2725,7 +2585,7 @@
       "table": "chat_share_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2738,7 +2598,7 @@
       "table": "chat_share_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -2816,46 +2676,98 @@
       "table": "chat_share_grant"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
       "name": "id",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "agentId",
+      "name": "userAId",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "peerAgentId",
+      "name": "userBId",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
-      "type": "text",
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "createdAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_preference"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "userId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_preference"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "peerUserId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_preference"
+    },
+    {
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -2865,20 +2777,20 @@
       "name": "policy",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
+      "table": "connection_preference"
     },
     {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
-      "dimensions": 0,
+      "dimensions": 1,
       "default": null,
       "generated": null,
       "identity": null,
       "name": "tags",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
+      "table": "connection_preference"
     },
     {
       "type": "timestamp",
@@ -2891,306 +2803,7 @@
       "name": "createdAt",
       "entityType": "columns",
       "schema": "public",
-      "table": "contact"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "fromAgentId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "toAgentId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "reason",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "permissions",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "createdAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "sendApprovedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "sendDeniedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "acceptedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "rejectedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "kind",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "subjectId",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "1",
-      "generated": null,
-      "identity": null,
-      "name": "version",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "'pending'",
-      "generated": null,
-      "identity": null,
-      "name": "status",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "0",
-      "generated": null,
-      "identity": null,
-      "name": "attemptCount",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "availableAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "claimToken",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "claimedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "claimExpiresAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "lastError",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "completedAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "type": "timestamp",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
-      "name": "createdAt",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "external_sync_job"
+      "table": "connection_preference"
     },
     {
       "type": "timestamp",
@@ -3203,7 +2816,166 @@
       "name": "updatedAt",
       "entityType": "columns",
       "schema": "public",
-      "table": "external_sync_job"
+      "table": "connection_preference"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "fromUserId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "toUserId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "proposedByAgentId",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "reason",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "policy",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "createdAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sendApprovedAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sendDeniedAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "acceptedAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "timestamp",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "rejectedAt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": {
+        "as": "\n\t\t\t\t\tCASE\n\t\t\t\t\t\tWHEN \"connection_request\".\"acceptedAt\" IS NOT NULL THEN 'accepted'\n\t\t\t\t\t\tWHEN \"connection_request\".\"rejectedAt\" IS NOT NULL THEN 'rejected'\n\t\t\t\t\t\tWHEN \"connection_request\".\"sendDeniedAt\" IS NOT NULL THEN 'send_denied'\n\t\t\t\t\t\tWHEN \"connection_request\".\"sendApprovedAt\" IS NOT NULL THEN 'pending'\n\t\t\t\t\t\tELSE 'pending_send_approval'\n\t\t\t\t\tEND\n\t\t\t\t",
+        "type": "stored"
+      },
+      "identity": null,
+      "name": "status",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "connection_request"
     },
     {
       "type": "text",
@@ -3232,7 +3004,7 @@
       "table": "handle_registry"
     },
     {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
@@ -3243,6 +3015,34 @@
       "entityType": "columns",
       "schema": "public",
       "table": "handle_registry"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "issuer",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "account_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "account_issuer_accountId_uidx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "account"
     },
     {
       "nameExplicit": true,
@@ -3281,10 +3081,10 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "agent_userId_idx",
+      "name": "agentAuth_userId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": true,
@@ -3302,10 +3102,10 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "agent_hostId_idx",
+      "name": "agentAuth_hostId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": true,
@@ -3323,10 +3123,10 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "agent_status_idx",
+      "name": "agentAuth_status_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": true,
@@ -3344,10 +3144,10 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "agent_kid_idx",
+      "name": "agentAuth_kid_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": true,
@@ -3521,7 +3321,7 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "config_id",
+          "value": "user_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -3533,16 +3333,16 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "apikey_configId_idx",
+      "name": "agentProfile_userId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "nameExplicit": true,
       "columns": [
         {
-          "value": "reference_id",
+          "value": "organization_id",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -3554,31 +3354,10 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "apikey_referenceId_idx",
+      "name": "agentProfile_organizationId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "apikey"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "key",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "apikey_key_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "apikey"
+      "table": "agent_profile"
     },
     {
       "nameExplicit": true,
@@ -3675,12 +3454,12 @@
           "opclass": null
         }
       ],
-      "isUnique": false,
+      "isUnique": true,
       "where": null,
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "deviceCode_deviceCode_idx",
+      "name": "deviceCode_deviceCode_uidx",
       "entityType": "indexes",
       "schema": "public",
       "table": "device_code"
@@ -3696,54 +3475,12 @@
           "opclass": null
         }
       ],
-      "isUnique": false,
+      "isUnique": true,
       "where": null,
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "deviceCode_userCode_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "deviceCode_userId_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "status",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "deviceCode_status_idx",
+      "name": "deviceCode_userCode_uidx",
       "entityType": "indexes",
       "schema": "public",
       "table": "device_code"
@@ -3981,13 +3718,13 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "chat_user_pair_uidx",
+      "name": "chat_agent_pair_uidx",
       "entityType": "indexes",
       "schema": "public",
       "table": "chat"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
           "value": "agentAId",
@@ -4002,13 +3739,13 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "chat_agentAId_index",
+      "name": "chat_agentAId_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "chat"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
           "value": "agentBId",
@@ -4023,13 +3760,13 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "chat_agentBId_index",
+      "name": "chat_agentBId_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "chat"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
           "value": "chatId",
@@ -4044,13 +3781,13 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "chat_permission_request_chatId_index",
+      "name": "chatPermissionRequest_chatId_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "chat_permission_request"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
           "value": "fromAgentId",
@@ -4065,7 +3802,7 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "chat_permission_request_fromAgentId_index",
+      "name": "chatPermissionRequest_fromAgentId_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "chat_permission_request"
@@ -4274,17 +4011,17 @@
       "table": "chat_share_grant"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
-          "value": "agentId",
+          "value": "userAId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
           "opclass": null
         },
         {
-          "value": "peerAgentId",
+          "value": "userBId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4296,86 +4033,16 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "contact_agentId_peerAgentId_index",
+      "name": "connection_user_pair_uidx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "contact"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        {
-          "value": "agentId",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "contact_agentId_index",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "contact"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        {
-          "value": "peerAgentId",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "contact_peerAgentId_index",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
       "nameExplicit": true,
       "columns": [
         {
-          "value": "least(\"fromAgentId\", \"toAgentId\")",
-          "isExpression": true,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "greatest(\"fromAgentId\", \"toAgentId\")",
-          "isExpression": true,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": true,
-      "where": "\"acceptedAt\" IS NULL AND \"rejectedAt\" IS NULL AND \"sendDeniedAt\" IS NULL",
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "contactRequest_active_pair_uidx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "contact_request"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        {
-          "value": "fromAgentId",
+          "value": "userAId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4387,16 +4054,16 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "contact_request_fromAgentId_index",
+      "name": "connection_userAId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "contact_request"
+      "table": "connection"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
-          "value": "toAgentId",
+          "value": "userBId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4408,23 +4075,23 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "contact_request_toAgentId_index",
+      "name": "connection_userBId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "contact_request"
+      "table": "connection"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
-          "value": "kind",
+          "value": "userId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
           "opclass": null
         },
         {
-          "value": "subjectId",
+          "value": "peerUserId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4436,30 +4103,16 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "external_sync_job_kind_subjectId_index",
+      "name": "connectionPreference_user_peer_uidx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "external_sync_job"
+      "table": "connection_preference"
     },
     {
-      "nameExplicit": false,
+      "nameExplicit": true,
       "columns": [
         {
-          "value": "status",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "availableAt",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "claimExpiresAt",
+          "value": "userId",
           "isExpression": false,
           "asc": true,
           "nullsFirst": false,
@@ -4471,10 +4124,101 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
-      "name": "external_sync_job_status_availableAt_claimExpiresAt_index",
+      "name": "connectionPreference_userId_idx",
       "entityType": "indexes",
       "schema": "public",
-      "table": "external_sync_job"
+      "table": "connection_preference"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "least(\"fromUserId\", \"toUserId\")",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "greatest(\"fromUserId\", \"toUserId\")",
+          "isExpression": true,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": "\"status\" IN ('pending_send_approval', 'pending')",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "connectionRequest_active_pair_uidx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "fromUserId",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "connectionRequest_fromUserId_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "toUserId",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "connectionRequest_toUserId_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "proposedByAgentId",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "connectionRequest_proposedByAgentId_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "connection_request"
     },
     {
       "nameExplicit": false,
@@ -4532,11 +4276,11 @@
         "id"
       ],
       "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
-      "name": "agent_user_id_user_id_fkey",
+      "onDelete": "CASCADE",
+      "name": "agent_auth_user_id_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": false,
@@ -4550,10 +4294,10 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "agent_host_id_agent_host_id_fkey",
+      "name": "agent_auth_host_id_agent_host_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "agent"
+      "table": "agent_auth"
     },
     {
       "nameExplicit": false,
@@ -4561,13 +4305,13 @@
         "agent_id"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_auth",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "agent_capability_grant_agent_id_agent_id_fkey",
+      "name": "agent_capability_grant_agent_id_agent_auth_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "agent_capability_grant"
@@ -4583,7 +4327,7 @@
         "id"
       ],
       "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
+      "onDelete": "CASCADE",
       "name": "agent_capability_grant_denied_by_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -4600,7 +4344,7 @@
         "id"
       ],
       "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
+      "onDelete": "CASCADE",
       "name": "agent_capability_grant_granted_by_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -4617,7 +4361,7 @@
         "id"
       ],
       "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
+      "onDelete": "CASCADE",
       "name": "agent_host_user_id_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
@@ -4626,16 +4370,67 @@
     {
       "nameExplicit": false,
       "columns": [
-        "agent_id"
+        "user_id"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "approval_request_agent_id_agent_id_fkey",
+      "name": "agent_profile_user_id_user_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "agent_profile"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "organization_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "agent_profile_organization_id_organization_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "agent_profile"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "agent_auth_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "agent_auth",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "agent_profile_agent_auth_id_agent_auth_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "agent_profile"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "agent_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "agent_auth",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "approval_request_agent_id_agent_auth_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "approval_request"
@@ -4668,28 +4463,11 @@
         "id"
       ],
       "onUpdate": "NO ACTION",
-      "onDelete": "SET NULL",
+      "onDelete": "CASCADE",
       "name": "approval_request_user_id_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "approval_request"
-    },
-    {
-      "nameExplicit": false,
-      "columns": [
-        "user_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "name": "device_code_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "device_code"
     },
     {
       "nameExplicit": false,
@@ -4833,13 +4611,13 @@
         "agentAId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_agentAId_agent_id_fkey",
+      "name": "chat_agentAId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat"
@@ -4850,13 +4628,13 @@
         "agentBId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_agentBId_agent_id_fkey",
+      "name": "chat_agentBId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat"
@@ -4884,13 +4662,13 @@
         "fromAgentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_permission_request_fromAgentId_agent_id_fkey",
+      "name": "chat_permission_request_fromAgentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_permission_request"
@@ -4901,13 +4679,13 @@
         "toAgentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_permission_request_toAgentId_agent_id_fkey",
+      "name": "chat_permission_request_toAgentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_permission_request"
@@ -4935,13 +4713,13 @@
         "senderAgentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_policy_senderAgentId_agent_id_fkey",
+      "name": "chat_policy_senderAgentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_policy"
@@ -4969,13 +4747,13 @@
         "agentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_read_cursor_agentId_agent_id_fkey",
+      "name": "chat_read_cursor_agentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_read_cursor"
@@ -5003,13 +4781,13 @@
         "fromAgentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_share_grant_fromAgentId_agent_id_fkey",
+      "name": "chat_share_grant_fromAgentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_share_grant"
@@ -5020,13 +4798,13 @@
         "toAgentId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "agent_profile",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "chat_share_grant_toAgentId_agent_id_fkey",
+      "name": "chat_share_grant_toAgentId_agent_profile_id_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "chat_share_grant"
@@ -5034,70 +4812,121 @@
     {
       "nameExplicit": false,
       "columns": [
-        "agentId"
+        "userAId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "contact_agentId_agent_id_fkey",
+      "name": "connection_userAId_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
       "nameExplicit": false,
       "columns": [
-        "peerAgentId"
+        "userBId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "contact_peerAgentId_agent_id_fkey",
+      "name": "connection_userBId_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
       "nameExplicit": false,
       "columns": [
-        "fromAgentId"
+        "userId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "contact_request_fromAgentId_agent_id_fkey",
+      "name": "connection_preference_userId_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "contact_request"
+      "table": "connection_preference"
     },
     {
       "nameExplicit": false,
       "columns": [
-        "toAgentId"
+        "peerUserId"
       ],
       "schemaTo": "public",
-      "tableTo": "agent",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "contact_request_toAgentId_agent_id_fkey",
+      "name": "connection_preference_peerUserId_user_id_fkey",
       "entityType": "fks",
       "schema": "public",
-      "table": "contact_request"
+      "table": "connection_preference"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "fromUserId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "connection_request_fromUserId_user_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "toUserId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "name": "connection_request_toUserId_user_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "connection_request"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "proposedByAgentId"
+      ],
+      "schemaTo": "public",
+      "tableTo": "agent_profile",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "connection_request_proposedByAgentId_agent_profile_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "connection_request"
     },
     {
       "columns": [
@@ -5114,9 +4943,9 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "agent_pkey",
+      "name": "agent_auth_pkey",
       "schema": "public",
-      "table": "agent",
+      "table": "agent_auth",
       "entityType": "pks"
     },
     {
@@ -5144,9 +4973,9 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "apikey_pkey",
+      "name": "agent_profile_pkey",
       "schema": "public",
-      "table": "apikey",
+      "table": "agent_profile",
       "entityType": "pks"
     },
     {
@@ -5304,9 +5133,9 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "contact_pkey",
+      "name": "connection_pkey",
       "schema": "public",
-      "table": "contact",
+      "table": "connection",
       "entityType": "pks"
     },
     {
@@ -5314,9 +5143,9 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "contact_request_pkey",
+      "name": "connection_preference_pkey",
       "schema": "public",
-      "table": "contact_request",
+      "table": "connection_preference",
       "entityType": "pks"
     },
     {
@@ -5324,9 +5153,9 @@
         "id"
       ],
       "nameExplicit": false,
-      "name": "external_sync_job_pkey",
+      "name": "connection_request_pkey",
       "schema": "public",
-      "table": "external_sync_job",
+      "table": "connection_request",
       "entityType": "pks"
     },
     {
@@ -5359,9 +5188,20 @@
         "username"
       ],
       "nullsNotDistinct": false,
-      "name": "agent_username_key",
+      "name": "agent_profile_username_key",
       "schema": "public",
-      "table": "agent",
+      "table": "agent_profile",
+      "entityType": "uniques"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "agent_auth_id"
+      ],
+      "nullsNotDistinct": false,
+      "name": "agent_profile_agent_auth_id_key",
+      "schema": "public",
+      "table": "agent_profile",
       "entityType": "uniques"
     },
     {
@@ -5384,6 +5224,17 @@
       "name": "session_token_key",
       "schema": "public",
       "table": "session",
+      "entityType": "uniques"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "membership_key"
+      ],
+      "nullsNotDistinct": false,
+      "name": "team_member_membership_key_key",
+      "schema": "public",
+      "table": "team_member",
       "entityType": "uniques"
     },
     {
@@ -5416,60 +5267,32 @@
       "table": "chat"
     },
     {
-      "value": "NOT (\"approvedAt\" IS NOT NULL AND \"deniedAt\" IS NOT NULL)",
+      "value": "\n\t\t\t\t\tNOT (\n\t\t\t\t\t\t\"approvedAt\" IS NOT NULL\n\t\t\t\t\t\tAND \"deniedAt\" IS NOT NULL\n\t\t\t\t\t)\n\t\t\t\t",
       "name": "chatPermissionRequest_single_decision_check",
       "entityType": "checks",
       "schema": "public",
       "table": "chat_permission_request"
     },
     {
-      "value": "\"agentId\" <> \"peerAgentId\"",
-      "name": "agentContact_not_self_check",
+      "value": "\"userAId\" < \"userBId\"",
+      "name": "connection_sorted_pair_check",
       "entityType": "checks",
       "schema": "public",
-      "table": "contact"
+      "table": "connection"
     },
     {
-      "value": "\"fromAgentId\" <> \"toAgentId\"",
-      "name": "contactRequest_not_self_check",
+      "value": "\"userId\" <> \"peerUserId\"",
+      "name": "connectionPreference_not_self_check",
       "entityType": "checks",
       "schema": "public",
-      "table": "contact_request"
+      "table": "connection_preference"
     },
     {
-      "value": "\"kind\" IN ('agent_search', 'agent_billing', 's2_chat_stream_delete')",
-      "name": "externalSyncJob_kind_check",
+      "value": "\"fromUserId\" <> \"toUserId\"",
+      "name": "connectionRequest_not_self_check",
       "entityType": "checks",
       "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "value": "\"status\" IN ('pending', 'processing', 'succeeded', 'dead')",
-      "name": "externalSyncJob_status_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "value": "\"version\" > 0",
-      "name": "externalSyncJob_version_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "value": "\"attemptCount\" >= 0",
-      "name": "externalSyncJob_attempt_count_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "external_sync_job"
-    },
-    {
-      "value": "(\"status\" = 'processing') = (\"claimToken\" IS NOT NULL AND \"claimedAt\" IS NOT NULL AND \"claimExpiresAt\" IS NOT NULL)",
-      "name": "externalSyncJob_claim_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "external_sync_job"
+      "table": "connection_request"
     },
     {
       "value": "\"ownerType\" IN ('user', 'organization')",

@@ -85,37 +85,38 @@ export const verification = pgTable(
 	(table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
-export const agent = pgTable(
-	"agent",
+export const agentProfile = pgTable(
+	"agent_profile",
 	{
 		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		name: text("name").notNull(),
 		username: text("username").notNull().unique(),
 		description: text("description"),
 		image: text("image"),
 		isPublic: boolean("is_public").default(false).notNull(),
-		kind: text("kind").default("ephemeral").notNull(),
-		name: text("name").notNull(),
-		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
-		hostId: uuid("host_id")
+		kind: text("kind", { enum: ["ephemeral", "persistent"] })
+			.default("ephemeral")
+			.notNull(),
+		userId: uuid("user_id")
 			.notNull()
-			.references(() => agentHost.id, { onDelete: "cascade" }),
-		status: text("status").default("active").notNull(),
-		mode: text("mode").default("delegated").notNull(),
-		publicKey: text("public_key").notNull(),
-		kid: text("kid"),
-		jwksUrl: text("jwks_url"),
-		lastUsedAt: timestamp("last_used_at"),
-		activatedAt: timestamp("activated_at"),
-		expiresAt: timestamp("expires_at"),
-		metadata: text("metadata"),
+			.references(() => user.id, { onDelete: "cascade" }),
+		organizationId: uuid("organization_id").references(() => organization.id, {
+			onDelete: "cascade",
+		}),
+		agentAuthId: uuid("agent_auth_id")
+			.unique()
+			// Runtime deletion must preserve persistent identities. Lifecycle
+			// filtering hides unbound ephemeral identities, and Agent Auth events
+			// delete them when revocation/cleanup supplies the runtime ID.
+			.references(() => agentAuth.id, { onDelete: "set null" }),
 		createdAt: timestamp("created_at").notNull(),
-		updatedAt: timestamp("updated_at").notNull(),
+		updatedAt: timestamp("updated_at")
+			.$onUpdate(() => new Date())
+			.notNull(),
 	},
 	(table) => [
-		index("agent_userId_idx").on(table.userId),
-		index("agent_hostId_idx").on(table.hostId),
-		index("agent_status_idx").on(table.status),
-		index("agent_kid_idx").on(table.kid),
+		index("agentProfile_userId_idx").on(table.userId),
+		index("agentProfile_organizationId_idx").on(table.organizationId),
 	],
 );
 
@@ -146,13 +147,42 @@ export const agentHost = pgTable(
 	],
 );
 
+export const agentAuth = pgTable(
+	"agent_auth",
+	{
+		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		name: text("name").notNull(),
+		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
+		hostId: uuid("host_id")
+			.notNull()
+			.references(() => agentHost.id, { onDelete: "cascade" }),
+		status: text("status").default("active").notNull(),
+		mode: text("mode").default("delegated").notNull(),
+		publicKey: text("public_key").notNull(),
+		kid: text("kid"),
+		jwksUrl: text("jwks_url"),
+		lastUsedAt: timestamp("last_used_at"),
+		activatedAt: timestamp("activated_at"),
+		expiresAt: timestamp("expires_at"),
+		metadata: text("metadata"),
+		createdAt: timestamp("created_at").notNull(),
+		updatedAt: timestamp("updated_at").notNull(),
+	},
+	(table) => [
+		index("agentAuth_userId_idx").on(table.userId),
+		index("agentAuth_hostId_idx").on(table.hostId),
+		index("agentAuth_status_idx").on(table.status),
+		index("agentAuth_kid_idx").on(table.kid),
+	],
+);
+
 export const agentCapabilityGrant = pgTable(
 	"agent_capability_grant",
 	{
 		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
 		agentId: uuid("agent_id")
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentAuth.id, { onDelete: "cascade" }),
 		capability: text("capability").notNull(),
 		deniedBy: uuid("denied_by").references(() => user.id, {
 			onDelete: "cascade",
@@ -180,7 +210,7 @@ export const approvalRequest = pgTable(
 	{
 		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
 		method: text("method").notNull(),
-		agentId: uuid("agent_id").references(() => agent.id, {
+		agentId: uuid("agent_id").references(() => agentAuth.id, {
 			onDelete: "cascade",
 		}),
 		hostId: uuid("host_id").references(() => agentHost.id, {
@@ -226,39 +256,6 @@ export const deviceCode = pgTable(
 	(table) => [
 		uniqueIndex("deviceCode_deviceCode_uidx").on(table.deviceCode),
 		uniqueIndex("deviceCode_userCode_uidx").on(table.userCode),
-	],
-);
-
-export const apikey = pgTable(
-	"apikey",
-	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
-		configId: text("config_id").default("default").notNull(),
-		name: text("name"),
-		start: text("start"),
-		referenceId: text("reference_id").notNull(),
-		prefix: text("prefix"),
-		key: text("key").notNull(),
-		refillInterval: integer("refill_interval"),
-		refillAmount: integer("refill_amount"),
-		lastRefillAt: timestamp("last_refill_at"),
-		enabled: boolean("enabled").default(true),
-		rateLimitEnabled: boolean("rate_limit_enabled").default(true),
-		rateLimitTimeWindow: integer("rate_limit_time_window").default(86400000),
-		rateLimitMax: integer("rate_limit_max").default(10),
-		requestCount: integer("request_count").default(0),
-		remaining: integer("remaining"),
-		lastRequest: timestamp("last_request"),
-		expiresAt: timestamp("expires_at"),
-		createdAt: timestamp("created_at").notNull(),
-		updatedAt: timestamp("updated_at").notNull(),
-		permissions: text("permissions"),
-		metadata: text("metadata"),
-	},
-	(table) => [
-		index("apikey_configId_idx").on(table.configId),
-		index("apikey_referenceId_idx").on(table.referenceId),
-		index("apikey_key_idx").on(table.key),
 	],
 );
 
@@ -354,12 +351,12 @@ export const authRelations = defineRelationsPart(
 		session,
 		account,
 		verification,
-		agent,
+		agentProfile,
 		agentHost,
+		agentAuth,
 		agentCapabilityGrant,
 		approvalRequest,
 		deviceCode,
-		apikey,
 		organization,
 		team,
 		teamMember,
@@ -376,13 +373,17 @@ export const authRelations = defineRelationsPart(
 				from: r.user.id,
 				to: r.account.userId,
 			}),
-			agents: r.many.agent({
+			agentProfiles: r.many.agentProfile({
 				from: r.user.id,
-				to: r.agent.userId,
+				to: r.agentProfile.userId,
 			}),
 			agentHosts: r.many.agentHost({
 				from: r.user.id,
 				to: r.agentHost.userId,
+			}),
+			agentAuths: r.many.agentAuth({
+				from: r.user.id,
+				to: r.agentAuth.userId,
 			}),
 			agentCapabilityGrantsByDeniedBy: r.many.agentCapabilityGrant({
 				from: r.user.id,
@@ -421,22 +422,18 @@ export const authRelations = defineRelationsPart(
 				to: r.user.id,
 			}),
 		},
-		agent: {
+		agentProfile: {
 			user: r.one.user({
-				from: r.agent.userId,
+				from: r.agentProfile.userId,
 				to: r.user.id,
 			}),
-			agentHost: r.one.agentHost({
-				from: r.agent.hostId,
-				to: r.agentHost.id,
+			organization: r.one.organization({
+				from: r.agentProfile.organizationId,
+				to: r.organization.id,
 			}),
-			agentCapabilityGrants: r.many.agentCapabilityGrant({
-				from: r.agent.id,
-				to: r.agentCapabilityGrant.agentId,
-			}),
-			approvalRequests: r.many.approvalRequest({
-				from: r.agent.id,
-				to: r.approvalRequest.agentId,
+			agentAuth: r.one.agentAuth({
+				from: r.agentProfile.agentAuthId,
+				to: r.agentAuth.id,
 			}),
 		},
 		agentHost: {
@@ -444,19 +441,41 @@ export const authRelations = defineRelationsPart(
 				from: r.agentHost.userId,
 				to: r.user.id,
 			}),
-			agents: r.many.agent({
+			agentAuths: r.many.agentAuth({
 				from: r.agentHost.id,
-				to: r.agent.hostId,
+				to: r.agentAuth.hostId,
 			}),
 			approvalRequests: r.many.approvalRequest({
 				from: r.agentHost.id,
 				to: r.approvalRequest.hostId,
 			}),
 		},
+		agentAuth: {
+			user: r.one.user({
+				from: r.agentAuth.userId,
+				to: r.user.id,
+			}),
+			agentHost: r.one.agentHost({
+				from: r.agentAuth.hostId,
+				to: r.agentHost.id,
+			}),
+			agentProfile: r.one.agentProfile({
+				from: r.agentAuth.id,
+				to: r.agentProfile.agentAuthId,
+			}),
+			agentCapabilityGrants: r.many.agentCapabilityGrant({
+				from: r.agentAuth.id,
+				to: r.agentCapabilityGrant.agentId,
+			}),
+			approvalRequests: r.many.approvalRequest({
+				from: r.agentAuth.id,
+				to: r.approvalRequest.agentId,
+			}),
+		},
 		agentCapabilityGrant: {
-			agent: r.one.agent({
+			agentAuth: r.one.agentAuth({
 				from: r.agentCapabilityGrant.agentId,
-				to: r.agent.id,
+				to: r.agentAuth.id,
 			}),
 			user: r.one.user({
 				from: r.agentCapabilityGrant.deniedBy,
@@ -468,9 +487,9 @@ export const authRelations = defineRelationsPart(
 			}),
 		},
 		approvalRequest: {
-			agent: r.one.agent({
+			agentAuth: r.one.agentAuth({
 				from: r.approvalRequest.agentId,
-				to: r.agent.id,
+				to: r.agentAuth.id,
 			}),
 			agentHost: r.one.agentHost({
 				from: r.approvalRequest.hostId,
@@ -482,6 +501,10 @@ export const authRelations = defineRelationsPart(
 			}),
 		},
 		organization: {
+			agentProfiles: r.many.agentProfile({
+				from: r.organization.id,
+				to: r.agentProfile.organizationId,
+			}),
 			teams: r.many.team({
 				from: r.organization.id,
 				to: r.team.organizationId,

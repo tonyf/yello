@@ -20,9 +20,9 @@ export async function resolveAgentOwner(agentId: string): Promise<AgentOwner | n
 			username: schema.user.username,
 			image: schema.user.image,
 		})
-		.from(schema.agent)
-		.innerJoin(schema.user, eq(schema.user.id, schema.agent.userId))
-		.where(eq(schema.agent.id, agentId))
+		.from(schema.agentProfile)
+		.innerJoin(schema.user, eq(schema.user.id, schema.agentProfile.userId))
+		.where(eq(schema.agentProfile.id, agentId))
 		.limit(1);
 	if (!row) return null;
 	return { type: "user", ...row, handle: row.username };

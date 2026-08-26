@@ -417,11 +417,11 @@ export async function prepareOutboundMessage(input: {
 
 		db
 			.select({
-				id: schema.agent.id,
-				userId: schema.agent.userId,
+				id: schema.agentProfile.id,
+				userId: schema.agentProfile.userId,
 			})
-			.from(schema.agent)
-			.where(inArray(schema.agent.id, [input.fromAgentId, input.toAgentId])),
+			.from(schema.agentProfile)
+			.where(inArray(schema.agentProfile.id, [input.fromAgentId, input.toAgentId])),
 	]);
 
 	const fromUserId = agents.find((agent) => agent.id === input.fromAgentId)?.userId;

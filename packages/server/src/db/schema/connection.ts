@@ -1,7 +1,7 @@
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import { type SQL, sql } from "drizzle-orm";
 import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { agent, user } from "./auth";
+import { agentProfile, user } from "./auth";
 
 export const connection = pgTable(
 	"connection",
@@ -64,7 +64,7 @@ export const connectionRequest = pgTable(
 		toUserId: uuid()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		proposedByAgentId: uuid().references(() => agent.id, { onDelete: "set null" }),
+		proposedByAgentId: uuid().references(() => agentProfile.id, { onDelete: "set null" }),
 
 		reason: text(),
 		policy: jsonb().$type<ConnectionPolicy>(),

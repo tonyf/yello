@@ -405,11 +405,13 @@ const app = new Hono<{
 			const requests = await db
 				.select(permissionRequestSelection)
 				.from(schema.chatPermissionRequest)
-				.innerJoin(schema.agent, eq(schema.agent.id, schema.chatPermissionRequest.fromAgentId))
+				.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.chatPermissionRequest.fromAgentId))
 				.where(
 					and(
 						eq(schema.chatPermissionRequest.chatId, chatId),
-						agent ? eq(schema.chatPermissionRequest.fromAgentId, agent.id) : eq(schema.agent.userId, user.id),
+						agent
+							? eq(schema.chatPermissionRequest.fromAgentId, agent.id)
+							: eq(schema.agentProfile.userId, user.id),
 					),
 				)
 				.orderBy(schema.chatPermissionRequest.createdAt);
@@ -642,12 +644,14 @@ const app = new Hono<{
 			const [request] = await db
 				.select(permissionRequestSelection)
 				.from(schema.chatPermissionRequest)
-				.innerJoin(schema.agent, eq(schema.agent.id, schema.chatPermissionRequest.fromAgentId))
+				.innerJoin(schema.agentProfile, eq(schema.agentProfile.id, schema.chatPermissionRequest.fromAgentId))
 				.where(
 					and(
 						eq(schema.chatPermissionRequest.id, id),
 						eq(schema.chatPermissionRequest.chatId, chatId),
-						agent ? eq(schema.chatPermissionRequest.fromAgentId, agent.id) : eq(schema.agent.userId, user.id),
+						agent
+							? eq(schema.chatPermissionRequest.fromAgentId, agent.id)
+							: eq(schema.agentProfile.userId, user.id),
 					),
 				)
 				.limit(1);

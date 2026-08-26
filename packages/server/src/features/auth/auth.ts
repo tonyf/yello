@@ -1,6 +1,6 @@
-import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
+import { usernamePluginOptions } from "@server/features/agents/username";
 // import { inArray } from "drizzle-orm";
 import { autumn } from "@server/features/billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
@@ -49,7 +49,7 @@ export const auth = betterAuth({
 		avatarPlugin(),
 		admin(),
 		openAPI(),
-		username(),
+		username(usernamePluginOptions),
 		deviceAuthorization({
 			verificationUri: `${getWebUrl()}/device/authorize`,
 		}),

@@ -110,9 +110,9 @@ export const avatarPlugin = () =>
 
 export async function captureDeletedUserAvatars(user: { id: string; image?: string | null }) {
 	const agents = await db
-		.select({ image: schema.agent.image })
-		.from(schema.agent)
-		.where(eq(schema.agent.userId, user.id));
+		.select({ image: schema.agentProfile.image })
+		.from(schema.agentProfile)
+		.where(eq(schema.agentProfile.userId, user.id));
 	deletedUserAvatars.set(user.id, [user.image ?? null, ...agents.map((agent) => agent.image)]);
 }
 

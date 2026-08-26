@@ -29,7 +29,7 @@ export async function canReadPresence(
 
 	// Humans may only read agents they own.
 	if (!agentId) {
-		const ownedAgents = await db.query.agent.findMany({
+		const ownedAgents = await db.query.agentProfile.findMany({
 			where: {
 				id: { in: requestedIds },
 				userId: { eq: userId },
@@ -49,7 +49,7 @@ export async function canReadPresence(
 		return true;
 	}
 
-	const targets = await db.query.agent.findMany({
+	const targets = await db.query.agentProfile.findMany({
 		where: {
 			id: { in: otherIds },
 		},

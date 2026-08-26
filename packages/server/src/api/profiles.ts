@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { isLiveAgent } from "@server/features/agents/lifecycle";
+import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { normalizeUsername } from "@server/features/agents/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
@@ -17,12 +17,12 @@ import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
 const publicAgentSelection = {
-	agentId: schema.agent.id,
-	name: schema.agent.name,
-	username: schema.agent.username,
-	description: schema.agent.description,
-	image: schema.agent.image,
-	isPublic: schema.agent.isPublic,
+	agentId: schema.agentProfile.id,
+	name: schema.agentProfile.name,
+	username: schema.agentProfile.username,
+	description: schema.agentProfile.description,
+	image: schema.agentProfile.image,
+	isPublic: schema.agentProfile.isPublic,
 };
 
 /**
@@ -116,14 +116,15 @@ const app = new Hono<{
 			const visibility = isHumanOwner
 				? undefined
 				: sameOwner && viewerAgent
-					? or(eq(schema.agent.isPublic, true), eq(schema.agent.id, viewerAgent.id))
-					: eq(schema.agent.isPublic, true);
+					? or(eq(schema.agentProfile.isPublic, true), eq(schema.agentProfile.id, viewerAgent.id))
+					: eq(schema.agentProfile.isPublic, true);
 
 			const agents = await db
 				.select(publicAgentSelection)
-				.from(schema.agent)
-				.where(and(eq(schema.agent.userId, owner.id), eq(schema.agent.status, "active"), isLiveAgent(), visibility))
-				.orderBy(schema.agent.createdAt);
+				.from(schema.agentProfile)
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
+				.where(and(eq(schema.agentProfile.userId, owner.id), visibility, liveAgentProfileCondition()))
+				.orderBy(schema.agentProfile.createdAt);
 
 			return c.json({
 				profile: {
@@ -188,13 +189,13 @@ const app = new Hono<{
 				.select({
 					...publicAgentSelection,
 				})
-				.from(schema.agent)
+				.from(schema.agentProfile)
+				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
 				.where(
 					and(
-						eq(schema.agent.userId, owner.id),
-						eq(schema.agent.username, normalizeUsername(username)),
-						eq(schema.agent.status, "active"),
-						isLiveAgent(),
+						eq(schema.agentProfile.userId, owner.id),
+						eq(schema.agentProfile.username, normalizeUsername(username)),
+						liveAgentProfileCondition(),
 					),
 				)
 				.limit(1);

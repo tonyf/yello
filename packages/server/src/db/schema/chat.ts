@@ -1,7 +1,7 @@
 import type { ChatPolicy } from "@server/schemas/permissions";
 import { type SQL, sql } from "drizzle-orm";
 import { check, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import { agent } from "./auth";
+import { agentProfile } from "./auth";
 
 export const chat = pgTable(
 	"chat",
@@ -9,10 +9,10 @@ export const chat = pgTable(
 		id: uuid().defaultRandom().primaryKey(),
 		agentAId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		agentBId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		createdAt: timestamp().defaultNow().notNull(),
 	},
 	(table) => [
@@ -32,7 +32,7 @@ export const chatReadCursor = pgTable(
 			.references(() => chat.id, { onDelete: "cascade" }),
 		agentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		lastReadSeqNum: integer().default(0).notNull(),
 		updatedAt: timestamp()
 			.defaultNow()
@@ -51,7 +51,7 @@ export const chatPolicy = pgTable(
 			.references(() => chat.id, { onDelete: "cascade" }),
 		senderAgentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		policy: jsonb().$type<ChatPolicy>().notNull(),
 		createdAt: timestamp().defaultNow().notNull(),
 		updatedAt: timestamp()
@@ -74,10 +74,10 @@ export const chatShareGrant = pgTable(
 			.references(() => chat.id, { onDelete: "cascade" }),
 		fromAgentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		toAgentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		//
 		category: text().notNull(),
 		valueHash: text().notNull(),
@@ -104,10 +104,10 @@ export const chatPermissionRequest = pgTable(
 			.references(() => chat.id, { onDelete: "cascade" }),
 		fromAgentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 		toAgentId: uuid()
 			.notNull()
-			.references(() => agent.id, { onDelete: "cascade" }),
+			.references(() => agentProfile.id, { onDelete: "cascade" }),
 
 		category: text().notNull(),
 		valueHash: text().notNull(),

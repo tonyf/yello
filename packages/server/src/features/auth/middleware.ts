@@ -1,117 +1,114 @@
 import type { AgentSession, AgentSessionUser } from "@better-auth/agent-auth";
+import { db } from "@server/db";
+import type { AgentProfile } from "@server/schemas/agents";
 import { createMiddleware } from "hono/factory";
+import { type AgentCapability, agentHasCapability } from "./agents";
 import { auth } from "./auth";
 
 type User = typeof auth.$Infer.Session.user;
-
 export type AuthType = {
 	user: User | AgentSessionUser | null;
-	agent: AgentSession["agent"] | null;
+	agent: AgentProfile | null;
+	agentSession: AgentSession | null;
 	activeOrganizationId: string | null;
 };
 
 export type HumanAuthType = {
 	user: User;
 	agent: null;
+	agentSession: null;
 	activeOrganizationId: string | null;
 };
 
 export type AgentAuthType = {
 	user: AgentSessionUser;
-	agent: AgentSession["agent"];
+	agent: AgentProfile;
+	agentSession: AgentSession;
 	activeOrganizationId: null;
 };
 
 export type AuthenticatedAuthType = HumanAuthType | AgentAuthType;
-
-/**
- * Setup the authentication middleware.
- * @param {Context} c - The Hono context.
- * @param {Next} next - The next middleware function.
- * @returns {Promise<void>} - A promise that resolves when the middleware is complete.
- */
 
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
 	const humanSession = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
 	const agentSession = await auth.api.getAgentSession({ headers: c.req.raw.headers }).catch(() => null);
+	const activeOrganizationId = (humanSession?.session as { activeOrganizationId?: string | null } | undefined)
+		?.activeOrganizationId;
 
-	c.set("user", agentSession?.user || humanSession?.user);
-	c.set("agent", agentSession?.agent);
-	c.set("activeOrganizationId", humanSession?.session.activeOrganizationId);
-
-	// TODO: resolve org for agent sessions
+	c.set("user", agentSession?.user ?? humanSession?.user ?? null);
+	c.set("agent", null);
+	c.set("agentSession", agentSession);
+	c.set("activeOrganizationId", activeOrganizationId ?? null);
 
 	await next();
 });
-
-/**
- * Require the user to be authenticated.
- * @param {Context} c - The Hono context.
- * @param {Next} next - The next middleware function.
- * @returns {Promise<void>} - A promise that resolves when the middleware is complete.
- */
 
 export const requireAuth = createMiddleware<{
 	Variables: AuthenticatedAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-	const activeOrganizationId = c.get("activeOrganizationId");
+	const agentSession = c.get("agentSession");
 
-	if (!user && !agent) {
+	if (agentSession) {
+		if (!agentSession.userId) return c.json({ error: "Unauthorized" }, 401);
+
+		const agent = await db.query.agentProfile.findFirst({
+			where: {
+				agentAuthId: { eq: agentSession.agent.id },
+				userId: { eq: agentSession.userId },
+			},
+		});
+		if (!agent) return c.json({ error: "Unauthorized" }, 401);
+
+		c.set("user", agentSession.user);
+		c.set("agent", agent);
+		c.set("agentSession", agentSession);
+		c.set("activeOrganizationId", null);
+		await next();
+		return;
+	}
+
+	const user = c.get("user");
+	if (!user) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
 
-	c.set("user", user);
-	c.set("agent", agent);
-	c.set("activeOrganizationId", activeOrganizationId);
 	await next();
 });
 
 export const requireHuman = createMiddleware<{
-	Variables: AuthenticatedAuthType;
+	Variables: HumanAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-
-	if (!user || agent !== null) {
+	if (!c.get("user") || c.get("agent") !== null) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
-
-	c.set("user", user as User);
-	c.set("agent", agent);
 	await next();
 });
 
 export const requireAgent = createMiddleware<{
-	Variables: AuthenticatedAuthType;
+	Variables: AgentAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-
-	if (!agent) {
+	if (!c.get("agentSession") || !c.get("agent")) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
-
-	c.set("user", (user as AgentSessionUser) || null);
-	c.set("agent", agent);
 	await next();
 });
 
-export const requireAgentCapability = (capability: string, allowHuman: boolean = true) => {
+export const requireAgentCapability = (capability: AgentCapability, allowHuman: boolean = true) => {
 	return createMiddleware<{
 		Variables: AuthenticatedAuthType;
 	}>(async (c, next) => {
-		const agent = c.get("agent");
-		if (!agent) {
+		const agentSession = c.get("agentSession");
+		if (!agentSession) {
 			if (!allowHuman) return c.json({ error: `Requires capability ${capability}` }, 403);
 			await next();
 			return;
 		}
 
-		// TODO: check capability
+		if (!agentHasCapability(agentSession.agent, capability)) {
+			return c.json({ error: `Requires capability ${capability}` }, 403);
+		}
 
 		await next();
 	});

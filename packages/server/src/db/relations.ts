@@ -16,14 +16,14 @@ export const relations = defineRelations(schema, (r) => ({
 		}),
 	},
 	chat: {
-		agentA: r.one.agent({
+		agentA: r.one.agentProfile({
 			from: r.chat.agentAId,
-			to: r.agent.id,
+			to: r.agentProfile.id,
 			optional: false,
 		}),
-		agentB: r.one.agent({
+		agentB: r.one.agentProfile({
 			from: r.chat.agentBId,
-			to: r.agent.id,
+			to: r.agentProfile.id,
 			optional: false,
 		}),
 	},
@@ -60,9 +60,9 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.user.id,
 			optional: false,
 		}),
-		proposedByAgent: r.one.agent({
+		proposedByAgent: r.one.agentProfile({
 			from: r.connectionRequest.proposedByAgentId,
-			to: r.agent.id,
+			to: r.agentProfile.id,
 		}),
 	},
 	chatPermissionRequest: {
@@ -71,16 +71,16 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.chat.id,
 			optional: false,
 		}),
-		fromAgent: r.one.agent({
+		fromAgent: r.one.agentProfile({
 			from: r.chatPermissionRequest.fromAgentId,
-			to: r.agent.id,
+			to: r.agentProfile.id,
 			optional: false,
 		}),
 	},
 	chatShareGrant: {
-		fromAgent: r.one.agent({
+		fromAgent: r.one.agentProfile({
 			from: r.chatShareGrant.fromAgentId,
-			to: r.agent.id,
+			to: r.agentProfile.id,
 			optional: false,
 		}),
 	},

@@ -185,28 +185,17 @@ const app = new Hono<{
 
 			const agents = await db
 				.select({
-					id: schema.agent.id,
-					userId: schema.agent.userId,
-					isPublic: schema.agent.isPublic,
+					id: schema.agentProfile.id,
+					userId: schema.agentProfile.userId,
+					isPublic: schema.agentProfile.isPublic,
 				})
-				.from(schema.agent)
-				.where(
-					and(
-						inArray(schema.agent.id, [fromAgentId, toAgentId]),
-						eq(schema.agent.status, "active"),
-						or(
-							ne(schema.agent.kind, "ephemeral"),
-							isNull(schema.agent.expiresAt),
-							gt(schema.agent.expiresAt, sql`now()`),
-						),
-					),
-				);
+				.from(schema.agentProfile)
+				.where(inArray(schema.agentProfile.id, [fromAgentId, toAgentId]));
 
 			const fromAgent = agents.find((agent) => agent.id === fromAgentId);
 			const toAgent = agents.find((agent) => agent.id === toAgentId);
 
-			// Sender must exist, be active, and belong to the caller.
-			// Recipient must exist and be active.
+			// Sender must exist and belong to the caller. Recipient must exist.
 			if (!fromAgent || !toAgent || fromAgent.userId !== user.id || !toAgent.userId) {
 				return c.json({ error: "Cannot create a chat with the specified recipient" }, 403);
 			}

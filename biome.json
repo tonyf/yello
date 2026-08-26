@@ -8,7 +8,15 @@
 			"correctness": {
 				"noUnresolvedImports": "off",
 				"noUndeclaredDependencies": "off"
-			}
+			},
+			"complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "on",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        }
+      }
 		}
 	},
 	"formatter": {

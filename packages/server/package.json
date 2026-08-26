@@ -10,13 +10,8 @@
 	"scripts": {
 		"dev": "bun run --hot src/server.ts --port $PORT",
 		"start": "bun run src/server.ts --port $PORT",
-		"cron:maintenance": "bun --no-orphans run scripts/run-maintenance-cron.ts",
 		"cron:agent-lifecycle": "bun run scripts/expire-overdue-agents.ts",
 		"cron:agent-billing": "bun run scripts/reconcile-agent-billing.ts",
-		"cron:external-sync": "bun run src/workers/external-sync-once.ts",
-		"worker:external-sync": "bun run src/workers/external-sync.ts",
-		"external-sync:backfill": "bun run scripts/reconcile-external-sync.ts",
-		"s2:reconcile-orphans": "bun run scripts/reconcile-s2-chat-streams.ts",
 		"db:auth": "bun --bun x auth generate --config src/features/auth/auth.ts --output src/db/schema/auth.ts",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
@@ -25,11 +20,12 @@
 		"format": "biome format --write --fix",
 		"lint": "bunx --bun @biomejs/biome lint --write",
 		"test": "vitest run && bun test ./tests-bun/presence-redis.bun.ts ./tests-bun/avatar-image.bun.ts ./tests-bun/http-web.bun.ts",
+		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run src/features/agents/agent-runtime-binding.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
 	"dependencies": {
-		"@better-auth/agent-auth": "^0.6.2",
+		"@better-auth/agent-auth": "0.6.2",
 		"@better-auth/api-key": "^1.7.1",
 		"@better-auth/drizzle-adapter": "^1.7.1",
 		"@better-auth/infra": "^0.4.1",

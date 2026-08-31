@@ -8,7 +8,6 @@ watchPatterns = [
 	"Dockerfile",
 	"bun.lock",
 	"package.json",
-	"packages/core/**",
 	"packages/server/**",
 	"packages/web/**",
 	"railway.toml",

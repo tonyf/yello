@@ -1,14 +1,13 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { extractPiiRevealTokenIds, PII_CATEGORIES, type PiiCategory } from "@server/protocol/pii";
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import type { ChatPolicy } from "@server/schemas/permissions";
-import { PII_CATEGORIES, type PiiCategory, REDACTION_LABELS } from "@yellobook/core/pii-patterns";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { grantRevealIsPending } from "./grant-reveals";
 import { detectPiiSpans, hashPiiValue, resolveCategoryModes, sanitizeChatMessageContent } from "./pii";
+import { REDACTION_LABELS } from "./pii-detection";
 import { createPermissionRequest, resetPermissionRequest } from "./requests";
-
-const PII_TOKEN_PATTERN = /\[\[pii:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]/g;
 
 const PII_CATEGORY_SET = new Set<string>(PII_CATEGORIES);
 
@@ -24,7 +23,11 @@ type HashedSpan = ReturnType<typeof detectPiiSpans>[number] & {
 
 type ShareGrant = typeof schema.chatShareGrant.$inferSelect;
 
-type PermissionRequest = typeof schema.chatPermissionRequest.$inferSelect;
+type PermissionRequest = {
+	id: string;
+	status: "pending" | "approved" | "denied" | "expired" | null;
+	expiresAt: Date | null;
+};
 
 type GrantedSpan = {
 	grantId: string;
@@ -71,7 +74,7 @@ function requestIsPending(request: PermissionRequest) {
 }
 
 function extractTokenGrantIds(content: string) {
-	return [...new Set(Array.from(content.matchAll(PII_TOKEN_PATTERN), (match) => match[1]).filter(Boolean))];
+	return extractPiiRevealTokenIds(content);
 }
 
 async function hashDetectedSpans(content: string): Promise<HashedSpan[]> {

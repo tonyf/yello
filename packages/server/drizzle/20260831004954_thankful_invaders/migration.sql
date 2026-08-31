@@ -1,0 +1,1 @@
+CREATE INDEX "chat_message_delivery_from_agent_idx" ON "chat_message_delivery" ("fromAgentId");

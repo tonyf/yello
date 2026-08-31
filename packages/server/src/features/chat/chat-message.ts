@@ -1,20 +1,26 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { decodeSecretEncryptionKey } from "@server/infra/secret-encryption";
-import type { ChatSignature } from "@server/schemas/chats";
+import type { ChatMessage, ChatMessageSignature } from "@server/protocol/chat";
 
 const SIGNING_VERSION = "yello.chat.message.v1";
 const CLIENT_MESSAGE_ID_VERSION = "yello.chat.client-message-id.v1";
 
 const encoder = new TextEncoder();
 
-export type ChatMessageRecord = {
-	chatId: string;
-	fromAgentId: string;
-	toAgentId: string;
-	clientMessageId: string;
-	content: string;
-	contentSha256: string;
-	signature: ChatSignature;
+export type ChatMessageRecord = ChatMessage;
+
+export type ChatStreamPosition = {
+	seqNum: number;
+	timestamp: string;
+};
+
+export type ChatAppendResult = {
+	message: ChatMessageRecord;
+	append: {
+		start: ChatStreamPosition;
+		end: ChatStreamPosition;
+		tail: ChatStreamPosition;
+	};
 };
 
 type SigningJwk = {
@@ -92,7 +98,7 @@ export async function signChatMessage(input: {
 		alg: "ES256",
 		value: Buffer.from(signature).toString("base64url"),
 		createdAt,
-	} satisfies ChatSignature;
+	} satisfies ChatMessageSignature;
 }
 
 function getClientMessageIdKey() {

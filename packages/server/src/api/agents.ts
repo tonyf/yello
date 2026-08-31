@@ -3,6 +3,8 @@ import * as schema from "@server/db/schema";
 import {
 	activateEphemeralAgentRuntime,
 	bindPersistentAgentRuntime,
+	denyEphemeralAgentRuntime,
+	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAuth, requireHuman } from "@server/features/auth";
@@ -10,6 +12,11 @@ import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
 	EphemeralAgentCreateBody,
+	EphemeralAgentDenyBody,
+	EphemeralAgentDenyResponse,
+	PendingAgentApprovalParams,
+	PendingAgentApprovalQuery,
+	PendingAgentApprovalResponse,
 	PersistentAgentBindBody,
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
@@ -89,9 +96,8 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const body = c.req.valid("json");
 			const result = await activateEphemeralAgentRuntime({
 				headers: c.req.raw.headers,
-				deviceCode: body.deviceCode,
+				agentId: body.agentId,
 				userCode: body.userCode,
-				capabilities: body.capabilities,
 				userId: user.id,
 				organizationId: c.get("activeOrganizationId"),
 				username: body.username,
@@ -100,6 +106,59 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			if (!result.ok) return result.response;
 			return c.json(result.profile, result.created ? 201 : 200);
+		},
+	)
+
+	.post(
+		"/ephemeral/deny",
+		requireHuman,
+		describeRoute({
+			description: "Deny a code-verified Agent Auth device registration.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Denied",
+					content: { "application/json": { schema: resolver(EphemeralAgentDenyResponse) } },
+				},
+			},
+		}),
+		validator("json", EphemeralAgentDenyBody),
+		async (c) => {
+			const body = c.req.valid("json");
+			const result = await denyEphemeralAgentRuntime({
+				headers: c.req.raw.headers,
+				agentId: body.agentId,
+				userCode: body.userCode,
+			});
+
+			if (!result.ok) return result.response;
+			return c.json({ agentId: result.agentId, status: "denied" as const }, 200);
+		},
+	)
+
+	.get(
+		"/:agentId/pending-approval",
+		requireHuman,
+		describeRoute({
+			description: "Preview a pending Agent Auth device request after verifying its user code.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Pending runtime approval",
+					content: { "application/json": { schema: resolver(PendingAgentApprovalResponse) } },
+				},
+			},
+		}),
+		validator("param", PendingAgentApprovalParams),
+		validator("query", PendingAgentApprovalQuery),
+		async (c) => {
+			const { agentId } = c.req.valid("param");
+			const { code } = c.req.valid("query");
+			const approval = await getPendingAgentApproval({ agentId, userCode: code });
+			if (!approval) {
+				return c.json({ error: "approval_not_found", message: "Runtime request not found or expired" }, 404);
+			}
+			return c.json(approval, 200);
 		},
 	)
 
@@ -140,7 +199,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const body = c.req.valid("json");
 			const result = await bindPersistentAgentRuntime({
 				targetAgentId: agentId,
-				deviceCode: body.deviceCode,
+				approvalId: body.deviceCode,
 				userCode: body.userCode,
 				capabilities: body.capabilities,
 				userId: user.id,

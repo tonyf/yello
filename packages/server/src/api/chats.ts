@@ -2,22 +2,15 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import {
-	type ChatMessageRecord,
-	deriveClientMessageId,
-	hashChatMessage,
-	signChatMessage,
-} from "@server/features/chat/chat-message";
 import { updateChatReadCursor } from "@server/features/chat/cursor";
+import { ClientMessageIdConflictError, sendChatMessageIdempotently } from "@server/features/chat/message-idempotency";
 import { usersAreConnected } from "@server/features/connections/access";
 import {
 	EmptySanitizedMessageError,
 	PermissionDeniedError,
 	PermissionRequiredError,
-	prepareOutboundMessage,
 } from "@server/features/data-sharing/enforcement";
-import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
-import { appendJsonRecord, type ChatStore, chatStreamName, checkTailOrEmpty, useChatStore } from "@server/infra/s2";
+import { type ChatStore, chatStreamName, checkTailOrEmpty, deleteChatStreams, useChatStore } from "@server/infra/s2";
 import {
 	ChatAppendMessagesRequest,
 	ChatAppendMessagesResponse,
@@ -29,12 +22,14 @@ import {
 	ChatListMessagesResponse,
 	ChatListQuery,
 	ChatListResponse,
+	ChatMessageIdConflictResponse,
 	ChatMessageStreamQuery,
 	ChatResponseSchema,
 	ChatSelectSchema,
+	ChatUpdateCursorBody,
 } from "@server/schemas/chats";
 import { ForbiddenResponse } from "@server/schemas/common";
-import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -138,6 +133,56 @@ const app = new Hono<{
 					hasMore: rows.length > pageSize,
 				},
 			});
+		},
+	)
+	.patch(
+		"/:chatId/cursor",
+		requireAgent,
+		requireAgentCapability("chats:read", false),
+		describeRoute({
+			description: "Acknowledge the highest chat record durably processed by the agent.",
+			security: [{ bearerAuth: [] }, { agentApiKey: [] }],
+			responses: {
+				200: {
+					description: "Updated cursor",
+					content: {
+						"application/json": {
+							schema: resolver(ChatGetCursorResponse),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", ChatIdParam),
+		validator("json", ChatUpdateCursorBody),
+		async (c) => {
+			const agent = c.get("agent")!;
+			const basin = c.get("basin");
+			const { chatId } = c.req.valid("param");
+			const { lastReadSeqNum } = c.req.valid("json");
+
+			const chat = await db.query.chat.findFirst({
+				where: {
+					id: { eq: chatId },
+					OR: [{ agentAId: { eq: agent.id } }, { agentBId: { eq: agent.id } }],
+				},
+				columns: { id: true },
+			});
+			if (!chat) return c.json({ error: "Chat not found" }, 404);
+
+			const { tail } = await checkTailOrEmpty(basin, chatStreamName(chatId));
+			if (lastReadSeqNum >= tail.seqNum) {
+				return c.json(
+					{
+						error: "cursor_beyond_tail",
+						message: "lastReadSeqNum must identify an existing chat record",
+					},
+					400,
+				);
+			}
+
+			const cursor = await updateChatReadCursor(chat.id, agent.id, lastReadSeqNum);
+			return c.json({ cursor, tail }, 200);
 		},
 	)
 
@@ -433,11 +478,6 @@ const app = new Hono<{
 				body: record.body,
 			}));
 
-			const last = data.at(-1);
-			if (agent && last) {
-				await updateChatReadCursor(chat.id, agent.id, last.seqNum);
-			}
-
 			return c.json({ data, tail });
 		},
 	)
@@ -519,34 +559,23 @@ const app = new Hono<{
 
 			return streamSSE(c, async (stream) => {
 				const chatStream = basin.stream(chatStreamName(chat.id));
-				let lastReadSeqNum: number | null = null;
-
-				try {
-					const session = await chatStream.readSession(
-						{
-							start: {
-								from: { seqNum: startIdx },
-								clamp: true,
-							},
+				const session = await chatStream.readSession(
+					{
+						start: {
+							from: { seqNum: startIdx },
+							clamp: true,
 						},
-						{
-							signal: c.req.raw.signal,
-						},
-					);
-
-					for await (const record of session) {
-						await stream.writeSSE({
-							id: String(record.seqNum),
-							event: "message",
-							data: record.body,
-						});
-
-						lastReadSeqNum = record.seqNum;
-					}
-				} finally {
-					if (agent && lastReadSeqNum !== null) {
-						await updateChatReadCursor(chat.id, agent.id, lastReadSeqNum);
-					}
+					},
+					{
+						signal: c.req.raw.signal,
+					},
+				);
+				for await (const record of session) {
+					await stream.writeSSE({
+						id: String(record.seqNum),
+						event: "message",
+						data: record.body,
+					});
 				}
 			});
 		},
@@ -576,6 +605,14 @@ const app = new Hono<{
 					content: {
 						"application/json": {
 							schema: resolver(ForbiddenResponse),
+						},
+					},
+				},
+				409: {
+					description: "The client message id was already used with different content.",
+					content: {
+						"application/json": {
+							schema: resolver(ChatMessageIdConflictResponse),
 						},
 					},
 				},
@@ -620,7 +657,6 @@ const app = new Hono<{
 			}
 
 			const toAgentId = chat.agentAId === agent.id ? chat.agentBId : chat.agentAId;
-
 			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
 
 			if (
@@ -633,56 +669,27 @@ const app = new Hono<{
 			}
 
 			try {
-				const prepared = await prepareOutboundMessage({
+				const result = await sendChatMessageIdempotently({
+					basin,
 					chatId,
 					fromAgentId: agent.id,
 					toAgentId,
 					content,
-				});
-
-				/*
-				 * The reveal must exist before a message containing its
-				 * [[pii:grantId]] token becomes visible in S2.
-				 */
-				await persistGrantReveals(prepared.pendingReveals);
-
-				const derivedClientMessageId = await deriveClientMessageId({
-					chatId,
-					fromAgentId: agent.id,
 					clientMessageId,
 				});
 
-				const contentSha256 = await hashChatMessage(prepared.storedContent);
-
-				const message = {
-					chatId,
-					fromAgentId: agent.id,
-					toAgentId,
-					clientMessageId: derivedClientMessageId,
-					content: prepared.storedContent,
-					contentSha256,
-					signature: await signChatMessage({
-						chatId,
-						fromAgentId: agent.id,
-						toAgentId,
-						contentSha256,
-					}),
-				} satisfies ChatMessageRecord;
-				const append = await appendJsonRecord(basin, chatStreamName(chatId), message);
-
-				/*
-				 * Only publish reveals after S2 confirms the message append.
-				 */
-				await markGrantRevealsDelivered(prepared.pendingRevealDeliveries);
-
-				return c.json(
-					{
-						message,
-						append,
-					},
-					201,
-				);
+				return c.json(result, 201);
 			} catch (error) {
+				if (error instanceof ClientMessageIdConflictError) {
+					return c.json(
+						{
+							error: error.code,
+							message: error.message,
+						},
+						409,
+					);
+				}
+
 				if (error instanceof EmptySanitizedMessageError) {
 					return c.json({ error: error.message }, 400);
 				}
@@ -788,40 +795,18 @@ const app = new Hono<{
 				);
 			}
 
-			const deleted = await db.transaction(async (tx) => {
-				const [row] = await tx.delete(schema.chat).where(eq(schema.chat.id, chat.id)).returning();
-
-				if (!row) {
-					return null;
-				}
-
-				await tx
-					.insert(schema.externalSyncJob)
-					.values({
-						id: crypto.randomUUID(),
-						kind: "s2_chat_stream_delete",
-						subjectId: chat.id,
-					})
-					.onConflictDoUpdate({
-						target: [schema.externalSyncJob.kind, schema.externalSyncJob.subjectId],
-						set: {
-							version: sql`
-											${schema.externalSyncJob.version} + 1
-										`,
-							status: "pending",
-							availableAt: new Date(),
-							updatedAt: new Date(),
-							claimToken: null,
-							claimedAt: null,
-							claimExpiresAt: null,
-						},
-					});
-
-				return row;
-			});
-
+			const [deleted] = await db.delete(schema.chat).where(eq(schema.chat.id, chat.id)).returning();
 			if (!deleted) {
 				return c.json({ error: "Chat not found" }, 404);
+			}
+
+			try {
+				await deleteChatStreams(chatId);
+			} catch (error) {
+				console.error("[chats] Failed to delete chat stream", {
+					chatId,
+					error: error instanceof Error ? error.message : String(error),
+				});
 			}
 
 			return c.json(deleted);

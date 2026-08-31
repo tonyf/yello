@@ -142,7 +142,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 	function bind(deviceCode: string) {
 		return bindPersistentAgentRuntime({
 			targetAgentId: profileId,
-			deviceCode,
+			approvalId: deviceCode,
 			userCode: "ABCD-1234",
 			userId,
 			headers: new Headers(),

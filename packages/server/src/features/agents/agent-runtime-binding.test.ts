@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	agentAuthFindFirst: vi.fn(),
+	agentCapabilityGrantFindMany: vi.fn(),
 	agentProfileFindFirst: vi.fn(),
 	approvalRequestFindFirst: vi.fn(),
 	approveCapability: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("@server/db", () => ({
 	db: {
 		query: {
 			agentAuth: { findFirst: mocks.agentAuthFindFirst },
+			agentCapabilityGrant: { findMany: mocks.agentCapabilityGrantFindMany },
 			agentProfile: { findFirst: mocks.agentProfileFindFirst },
 			approvalRequest: { findFirst: mocks.approvalRequestFindFirst },
 		},
@@ -35,6 +37,8 @@ import {
 	activateEphemeralAgentRuntime,
 	approveDeviceRuntime,
 	bindPersistentAgentRuntime,
+	denyEphemeralAgentRuntime,
+	getPendingAgentApproval,
 } from "./agent-runtime-binding";
 
 const userId = "00000000-0000-4000-8000-000000000001";
@@ -58,13 +62,18 @@ const profile = {
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
 
-const approval = { agentId: newAgentAuthId, status: "pending" };
+const approval = {
+	id: deviceCode,
+	agentId: newAgentAuthId,
+	status: "pending",
+	expiresAt: new Date(Date.now() + 60_000),
+};
 const runtime = { id: newAgentAuthId, name: "Runtime agent", status: "active", userId };
 
 function approvalInput() {
 	return {
 		headers: new Headers(),
-		deviceCode,
+		approvalId: deviceCode,
 		userCode: "ABCD-1234",
 		capabilities: ["profile:read"],
 		userId,
@@ -73,7 +82,10 @@ function approvalInput() {
 
 function ephemeralInput() {
 	return {
-		...approvalInput(),
+		headers: new Headers(),
+		agentId: newAgentAuthId,
+		userCode: "ABCD-1234",
+		userId,
 		organizationId: null,
 		username: "session-agent",
 		isPublic: false,
@@ -115,6 +127,7 @@ describe("agent runtime lifecycle", () => {
 		vi.resetAllMocks();
 		mocks.approvalRequestFindFirst.mockResolvedValue(approval);
 		mocks.agentAuthFindFirst.mockResolvedValue(runtime);
+		mocks.agentCapabilityGrantFindMany.mockResolvedValue([{ capability: "profile:read" }]);
 		mocks.approveCapability.mockResolvedValue(Response.json({ status: "approved", agentId: newAgentAuthId }));
 		mocks.revokeAgent.mockResolvedValue(Response.json({ status: "revoked" }));
 	});
@@ -172,6 +185,83 @@ describe("agent runtime lifecycle", () => {
 		}
 	});
 
+	it("previews only a code-verified unexpired pending runtime", async () => {
+		mocks.agentAuthFindFirst.mockResolvedValue({
+			id: newAgentAuthId,
+			name: "Runtime agent",
+			status: "pending",
+			mode: "delegated",
+		});
+
+		await expect(getPendingAgentApproval({ agentId: newAgentAuthId, userCode: "abcd1234" })).resolves.toEqual({
+			agentId: newAgentAuthId,
+			name: "Runtime agent",
+			status: "pending",
+			mode: "delegated",
+			capabilities: ["profile:read"],
+			expiresAt: approval.expiresAt.toISOString(),
+		});
+		expect(mocks.approvalRequestFindFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					agentId: { eq: newAgentAuthId },
+					method: { eq: "device_authorization" },
+					userCodeHash: { eq: expect.any(String) },
+				}),
+			}),
+		);
+	});
+
+	it("does not preview an expired or unknown approval", async () => {
+		mocks.approvalRequestFindFirst
+			.mockResolvedValueOnce({ ...approval, expiresAt: new Date(Date.now() - 1) })
+			.mockResolvedValueOnce(undefined);
+
+		await expect(getPendingAgentApproval({ agentId: newAgentAuthId, userCode: "ABCD-1234" })).resolves.toBeNull();
+		await expect(getPendingAgentApproval({ agentId: newAgentAuthId, userCode: "WRONG-CODE" })).resolves.toBeNull();
+	});
+
+	it("verifies the device code before delegating an exact denial", async () => {
+		await expect(
+			denyEphemeralAgentRuntime({
+				headers: new Headers(),
+				agentId: newAgentAuthId,
+				userCode: "ABCD-1234",
+			}),
+		).resolves.toEqual({ ok: true, agentId: newAgentAuthId });
+		expect(mocks.approvalRequestFindFirst).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					agentId: { eq: newAgentAuthId },
+					userCodeHash: { eq: expect.any(String) },
+				}),
+			}),
+		);
+		expect(mocks.approveCapability).toHaveBeenCalledWith(
+			expect.objectContaining({
+				body: {
+					approval_id: deviceCode,
+					user_code: "ABCD-1234",
+					action: "deny",
+				},
+			}),
+		);
+	});
+
+	it("does not delegate denial for an unknown or expired code", async () => {
+		mocks.approvalRequestFindFirst.mockResolvedValue({ ...approval, expiresAt: new Date(Date.now() - 1) });
+
+		const result = await denyEphemeralAgentRuntime({
+			headers: new Headers(),
+			agentId: newAgentAuthId,
+			userCode: "WRONG-CODE",
+		});
+
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.response.status).toBe(404);
+		expect(mocks.approveCapability).not.toHaveBeenCalled();
+	});
+
 	it("creates an ephemeral profile from the approved runtime", async () => {
 		const ephemeral = { ...profile, kind: "ephemeral" as const, agentAuthId: newAgentAuthId };
 		mockInsert([ephemeral]);
@@ -181,6 +271,16 @@ describe("agent runtime lifecycle", () => {
 			created: true,
 			profile: ephemeral,
 		});
+		expect(mocks.approveCapability).toHaveBeenCalledWith(
+			expect.objectContaining({
+				body: {
+					approval_id: deviceCode,
+					user_code: "ABCD-1234",
+					action: "approve",
+					capabilities: ["profile:read"],
+				},
+			}),
+		);
 	});
 
 	it("returns an existing ephemeral profile after an insert conflict", async () => {
@@ -203,6 +303,22 @@ describe("agent runtime lifecycle", () => {
 
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(await result.response.json()).toMatchObject({ error: "username_taken" });
+	});
+
+	it("retries profile creation after Agent Auth approval won but the username conflicted", async () => {
+		mockInsert([]);
+		mocks.agentProfileFindFirst.mockResolvedValue(undefined);
+		const first = await activateEphemeralAgentRuntime(ephemeralInput());
+		expect(first.ok).toBe(false);
+
+		mocks.approvalRequestFindFirst.mockResolvedValue({ ...approval, status: "approved" });
+		const ephemeral = { ...profile, kind: "ephemeral" as const, agentAuthId: newAgentAuthId };
+		mockInsert([ephemeral]);
+
+		await expect(activateEphemeralAgentRuntime({ ...ephemeralInput(), username: "available-name" })).resolves.toEqual(
+			{ ok: true, created: true, profile: ephemeral },
+		);
+		expect(mocks.approveCapability).toHaveBeenCalledTimes(1);
 	});
 
 	it("preserves unexpected profile creation failures", async () => {

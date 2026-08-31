@@ -1,6 +1,6 @@
 import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
-import type { PiiCategory } from "@server/features/connections/policy";
+import type { PiiCategory } from "@server/protocol/pii";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { hashPiiValue, maskPiiValue } from "./pii";
 
@@ -45,6 +45,7 @@ export async function resetPermissionRequest(requestId: string, context?: string
 		.set({ approvedAt: null, deniedAt: null, expiresAt, ...(context !== undefined ? { context } : {}) })
 		.where(eq(schema.chatPermissionRequest.id, requestId))
 		.returning();
+	if (!row) throw new Error("Permission request disappeared before it could be reset");
 	return row;
 }
 

@@ -37,16 +37,29 @@ export function chatStreamName(chatId: string) {
 	return `chats/${chatId}`;
 }
 
-export function appendJsonRecord(basin: S2Basin, stream: string, value: unknown) {
+export function appendJsonRecord(
+	basin: S2Basin,
+	stream: string,
+	value: unknown,
+	options?: {
+		matchSeqNum?: number;
+		timestamp?: Date | number;
+	},
+) {
 	return basin.stream(stream).append(
-		AppendInput.create([
-			AppendRecord.string({
-				body: JSON.stringify(value),
+		AppendInput.create(
+			[
+				AppendRecord.string({
+					body: JSON.stringify(value),
 
-				// The basin requires client timestamps.
-				timestamp: Date.now(),
-			}),
-		]),
+					// The basin requires client timestamps.
+					timestamp: options?.timestamp ?? Date.now(),
+				}),
+			],
+			{
+				matchSeqNum: options?.matchSeqNum,
+			},
+		),
 	);
 }
 

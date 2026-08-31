@@ -96,7 +96,16 @@ export const ChatAppendMessagesResponse = z.object({
 	}),
 });
 
+export const ChatMessageIdConflictResponse = z.object({
+	error: z.literal("client_message_id_conflict"),
+	message: z.string(),
+});
+
 export const ChatGetCursorResponse = z.object({
 	cursor: ChatReadCursorSelectSchema.nullable(),
 	tail: ChatStreamPosition,
+});
+
+export const ChatUpdateCursorBody = z.strictObject({
+	lastReadSeqNum: z.number().int().min(0),
 });

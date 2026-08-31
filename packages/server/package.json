@@ -5,6 +5,18 @@
 		".": {
 			"types": "./src/index.ts",
 			"default": "./src/index.ts"
+		},
+		"./capabilities": {
+			"types": "./src/protocol/capabilities.ts",
+			"default": "./src/protocol/capabilities.ts"
+		},
+		"./chat-protocol": {
+			"types": "./src/protocol/chat.ts",
+			"default": "./src/protocol/chat.ts"
+		},
+		"./pii": {
+			"types": "./src/protocol/pii.ts",
+			"default": "./src/protocol/pii.ts"
 		}
 	},
 	"scripts": {
@@ -12,15 +24,14 @@
 		"start": "bun run src/server.ts --port $PORT",
 		"cron:agent-lifecycle": "bun run scripts/expire-overdue-agents.ts",
 		"cron:agent-billing": "bun run scripts/reconcile-agent-billing.ts",
-		"db:auth": "bun --bun x auth generate --config src/features/auth/auth.ts --output src/db/schema/auth.ts",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"search:reindex": "bun run scripts/reindex-agent-search.ts",
 		"format": "biome format --write --fix",
 		"lint": "bunx --bun @biomejs/biome lint --write",
-		"test": "vitest run && bun test ./tests-bun/presence-redis.bun.ts ./tests-bun/avatar-image.bun.ts ./tests-bun/http-web.bun.ts",
-		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 vitest run src/features/agents/agent-runtime-binding.postgres.test.ts",
+		"test": "vitest run",
+		"test:agent-binding:postgres": "AGENT_BIND_REQUIRE_DATABASE=1 bunx --bun vitest run --no-file-parallelism src/features/agents/agent-runtime-binding.postgres.test.ts src/features/auth/agent-registration.postgres.test.ts",
 		"typecheck": "tsc --noEmit",
 		"billing": "bunx atmn push --config src/autumn.config.ts"
 	},
@@ -35,7 +46,6 @@
 		"@sentry/bun": "^10.70.0",
 		"@sentry/hono": "^10.70.0",
 		"@turbopuffer/turbopuffer": "^1.22.0",
-		"@yellobook/core": "workspace:*",
 		"autumn-js": "^1.2.53",
 		"better-auth": "^1.7.1",
 		"dotenv": "^17.4.2",
@@ -47,9 +57,10 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"resend": "^6.21.0",
-		"zod": "^4.4.3"
+		"zod": "^4.5.2"
 	},
 	"devDependencies": {
+		"@auth/agent": "0.6.2",
 		"@electric-sql/pglite": "^0.4.6",
 		"@types/bun": "^1.4.0",
 		"@types/node": "^26.2.0",

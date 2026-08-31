@@ -1,15 +1,7 @@
+import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiCategory, type PiiMode } from "@server/protocol/pii";
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
 import type { ChatPolicy } from "@server/schemas/permissions";
-import {
-	CATEGORY_PATTERNS,
-	DEFAULT_PII_MODES,
-	globalPiiPattern,
-	isLikelyCreditCard,
-	PII_CATEGORIES,
-	type PiiCategory,
-	type PiiMode,
-	REDACTION_LABELS,
-} from "@yellobook/core/pii-patterns";
+import { CATEGORY_PATTERNS, globalPiiPattern, isLikelyCreditCard, REDACTION_LABELS } from "./pii-detection";
 
 const DEFAULT_REDACTION_CATEGORIES = PII_CATEGORIES.filter((category) => DEFAULT_PII_MODES[category] === "redact");
 

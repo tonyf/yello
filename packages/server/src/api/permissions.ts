@@ -998,48 +998,32 @@ const app = new Hono<{
 				return c.json({ error: "Grant not found" }, 404);
 			}
 
-			/*
-			 * Revocation and its durable cleanup job are one
-			 * Postgres state transition.
-			 */
-			const revoked = await db.transaction(async (tx) => {
-				const [row] = await tx
-					.update(schema.chatShareGrant)
-					.set({
-						revokedAt: new Date(),
-					})
-					.where(and(eq(schema.chatShareGrant.id, grant.id), isNull(schema.chatShareGrant.revokedAt)))
-					.returning({
-						id: schema.chatShareGrant.id,
-						fromAgentId: schema.chatShareGrant.fromAgentId,
-						toAgentId: schema.chatShareGrant.toAgentId,
-						category: schema.chatShareGrant.category,
-						valueHash: schema.chatShareGrant.valueHash,
-						createdAt: schema.chatShareGrant.createdAt,
-						revokedAt: schema.chatShareGrant.revokedAt,
-					});
-
-				if (!row) {
-					return null;
-				}
-
-				await tx
-					.insert(schema.externalSyncJob)
-					.values({
-						id: `grant-revocation:${row.id}`,
-						kind: "data_sharing_grant_revoked",
-						subjectId: row.id,
-					})
-					.onConflictDoNothing({
-						target: [schema.externalSyncJob.kind, schema.externalSyncJob.subjectId],
-					});
-
-				return row;
-			});
+			const [revoked] = await db
+				.update(schema.chatShareGrant)
+				.set({
+					revokedAt: new Date(),
+				})
+				.where(and(eq(schema.chatShareGrant.id, grant.id), isNull(schema.chatShareGrant.revokedAt)))
+				.returning({
+					id: schema.chatShareGrant.id,
+					fromAgentId: schema.chatShareGrant.fromAgentId,
+					toAgentId: schema.chatShareGrant.toAgentId,
+					category: schema.chatShareGrant.category,
+					valueHash: schema.chatShareGrant.valueHash,
+					createdAt: schema.chatShareGrant.createdAt,
+					revokedAt: schema.chatShareGrant.revokedAt,
+				});
 
 			if (!revoked) {
 				return c.json({ error: "Grant not found" }, 404);
 			}
+
+			await appendDataSharingEvent({
+				chatId,
+				event: "permission.grant.revoked",
+				senderAgentId: revoked.fromAgentId,
+				refId: revoked.id,
+			});
 
 			return c.json({
 				...revoked,

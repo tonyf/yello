@@ -8,10 +8,15 @@ import { and, eq, isNull } from "drizzle-orm";
 
 type ApproveDeviceRuntimeInput = {
 	headers: Headers;
-	deviceCode: string;
+	approvalId: string;
 	userCode: string;
 	capabilities?: string[];
 	userId: string;
+};
+
+type DeviceApprovalLookup = {
+	agentId: string;
+	userCode: string;
 };
 
 type LifecycleFailure = { ok: false; response: Response };
@@ -33,6 +38,90 @@ async function responseErrorCode(response: Response): Promise<string | null> {
 	return typeof code === "string" ? code : null;
 }
 
+function normalizeDeviceApprovalCode(code: string) {
+	const stripped = code.replaceAll(/[^A-Z0-9]/gi, "").toUpperCase();
+	if (stripped.length !== 8) return code.toUpperCase();
+	return `${stripped.slice(0, 4)}-${stripped.slice(4)}`;
+}
+
+async function hashDeviceApprovalCode(code: string) {
+	const normalized = normalizeDeviceApprovalCode(code);
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+	return Buffer.from(digest).toString("base64url");
+}
+
+async function findDeviceApproval(input: DeviceApprovalLookup) {
+	return db.query.approvalRequest.findFirst({
+		where: {
+			agentId: { eq: input.agentId },
+			method: { eq: "device_authorization" },
+			userCodeHash: { eq: await hashDeviceApprovalCode(input.userCode) },
+		},
+		columns: { id: true, agentId: true, status: true, expiresAt: true },
+	});
+}
+
+async function findPendingCapabilities(agentId: string) {
+	const grants = await db.query.agentCapabilityGrant.findMany({
+		where: { agentId: { eq: agentId }, status: { eq: "pending" } },
+		columns: { capability: true },
+	});
+	return [...new Set(grants.map((grant) => grant.capability))];
+}
+
+/** Return only code-verified, unexpired details needed by the approval page. */
+export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
+	const approval = await findDeviceApproval(input);
+	if (!approval?.agentId || approval.status !== "pending" || approval.expiresAt.getTime() <= Date.now()) {
+		return null;
+	}
+
+	const [runtime, capabilities] = await Promise.all([
+		db.query.agentAuth.findFirst({
+			where: { id: { eq: approval.agentId }, status: { eq: "pending" } },
+			columns: { id: true, name: true, status: true, mode: true },
+		}),
+		findPendingCapabilities(approval.agentId),
+	]);
+	if (!runtime) return null;
+
+	return {
+		agentId: runtime.id,
+		name: runtime.name,
+		status: runtime.status,
+		mode: runtime.mode,
+		capabilities,
+		expiresAt: approval.expiresAt.toISOString(),
+	};
+}
+
+/**
+ * Deny only the exact pending device request proven by its user code.
+ * Agent Auth 0.6 does not validate user_code for denial itself, so this
+ * application boundary must verify the code before delegating the action.
+ */
+export async function denyEphemeralAgentRuntime(
+	input: DeviceApprovalLookup & { headers: Headers },
+): Promise<LifecycleResult<{ agentId: string }>> {
+	const approval = await findDeviceApproval(input);
+	if (!approval?.agentId || approval.status !== "pending" || approval.expiresAt.getTime() <= Date.now()) {
+		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
+	}
+
+	const response = await auth.api.approveCapability({
+		headers: input.headers,
+		body: {
+			approval_id: approval.id,
+			user_code: input.userCode,
+			action: "deny",
+		},
+		asResponse: true,
+	});
+	if (!response.ok) return { ok: false, response };
+
+	return { ok: true, agentId: approval.agentId };
+}
+
 /**
  * Agent Auth owns device approval, runtime activation, and host transfer. Yello
  * only verifies the condition its profile binding needs: the exact runtime is
@@ -43,7 +132,7 @@ export async function approveDeviceRuntime(
 ): Promise<LifecycleResult<{ runtime: { id: string; name: string } }>> {
 	const approval = await db.query.approvalRequest.findFirst({
 		where: {
-			id: { eq: input.deviceCode },
+			id: { eq: input.approvalId },
 			method: { eq: "device_authorization" },
 		},
 		columns: { agentId: true, status: true },
@@ -56,7 +145,7 @@ export async function approveDeviceRuntime(
 		const response = await auth.api.approveCapability({
 			headers: input.headers,
 			body: {
-				approval_id: input.deviceCode,
+				approval_id: input.approvalId,
 				user_code: input.userCode,
 				action: "approve",
 				...(input.capabilities?.length ? { capabilities: input.capabilities } : {}),
@@ -83,13 +172,31 @@ export async function approveDeviceRuntime(
 }
 
 export async function activateEphemeralAgentRuntime(
-	input: ApproveDeviceRuntimeInput & {
+	input: DeviceApprovalLookup & {
+		headers: Headers;
+		userId: string;
 		organizationId: string | null;
 		username: string;
 		isPublic: boolean;
 	},
 ): Promise<LifecycleResult<{ created: boolean; profile: AgentProfile }>> {
-	const approved = await approveDeviceRuntime(input);
+	const approval = await findDeviceApproval(input);
+	if (
+		!approval?.agentId ||
+		(approval.status !== "pending" && approval.status !== "approved") ||
+		(approval.status === "pending" && approval.expiresAt.getTime() <= Date.now())
+	) {
+		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
+	}
+
+	const capabilities = approval.status === "pending" ? await findPendingCapabilities(approval.agentId) : undefined;
+	const approved = await approveDeviceRuntime({
+		headers: input.headers,
+		approvalId: approval.id,
+		userCode: input.userCode,
+		capabilities,
+		userId: input.userId,
+	});
 	if (!approved.ok) return approved;
 
 	const now = new Date();

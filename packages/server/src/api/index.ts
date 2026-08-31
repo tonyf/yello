@@ -10,7 +10,7 @@ import permissions from "./permissions";
 import presence from "./presence";
 import profiles from "./profiles";
 
-const app = new Hono<{ Variables: AuthType }>({ strict: false })
+const routes = new Hono<{ Variables: AuthType }>({ strict: false })
 	.all("/auth/*", (c) => auth.handler(c.req.raw))
 	.use("*", setupAuth)
 	.route("/media", media)
@@ -19,13 +19,14 @@ const app = new Hono<{ Variables: AuthType }>({ strict: false })
 	.route("/connections", connections)
 	.route("/chats", chats)
 	.route("/presence", presence)
-	.route("/chats", permissions)
-	.get(
-		"/openapi",
-		openAPIRouteHandler({
-			documentation: openApiDocumentation,
-		}),
-	);
+	.route("/chats", permissions);
+
+const app = routes.get(
+	"/openapi",
+	openAPIRouteHandler(routes, {
+		documentation: openApiDocumentation,
+	}),
+);
 
 export type ApiType = typeof app;
 export default app;

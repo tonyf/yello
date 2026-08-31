@@ -9,7 +9,7 @@ import { sql } from "drizzle-orm";
  * number when concurrent or out-of-order updates occur.
  */
 export async function updateChatReadCursor(chatId: string, agentId: string, lastReadSeqNum: number) {
-	await db
+	const [cursor] = await db
 		.insert(schema.chatReadCursor)
 		.values({
 			chatId,
@@ -27,5 +27,8 @@ export async function updateChatReadCursor(chatId: string, agentId: string, last
 				`,
 				updatedAt: new Date(),
 			},
-		});
+		})
+		.returning();
+	if (!cursor) throw new Error("Unable to update chat read cursor");
+	return cursor;
 }

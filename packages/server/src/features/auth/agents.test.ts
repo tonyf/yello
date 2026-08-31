@@ -6,7 +6,7 @@ vi.mock("@server/features/agents/agent-profile-lifecycle", () => ({
 	applyAgentProfileLifecycle,
 }));
 
-import { agentAuthPlugin } from "./agents";
+import { agentAuthPlugin, CAPABILITIES } from "./agents";
 
 describe("agent auth registration", () => {
 	it("forces every registration through approval", async () => {
@@ -38,5 +38,23 @@ describe("agent auth registration", () => {
 		};
 		expect(plugin.options?.deviceAuthorizationPage).toMatch(/\/device\/approve$/);
 		expect(plugin.options?.onEvent).toBe(applyAgentProfileLifecycle);
+	});
+
+	it("describes the current connection and chat request wire fields", () => {
+		const byName = new Map(CAPABILITIES.map((capability) => [capability.name, capability]));
+		expect(byName.get("connections:request")?.input).toMatchObject({
+			required: ["username"],
+			properties: { username: { type: "string" } },
+		});
+		expect(byName.get("chats:list")?.input).toMatchObject({
+			properties: { query: { type: "string" }, page: { type: "number" }, pageSize: { type: "number" } },
+		});
+		expect(byName.get("chats:create")?.input).toMatchObject({
+			required: ["fromAgentId", "toAgentId"],
+			properties: { fromAgentId: { type: "string" }, toAgentId: { type: "string" } },
+		});
+		expect(byName.get("chats:send")?.input).toMatchObject({
+			required: ["chatId", "content", "clientMessageId"],
+		});
 	});
 });

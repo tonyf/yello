@@ -1,5 +1,6 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
+import * as schema from "@server/db/schema";
 import { usernamePluginOptions } from "@server/features/agents/username";
 // import { inArray } from "drizzle-orm";
 import { autumn } from "@server/features/billing";
@@ -22,10 +23,15 @@ export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
-	database: drizzleAdapter(db, { provider: "pg" }),
+	database: drizzleAdapter(db, { provider: "pg", schema }),
 	advanced: {
 		database: {
-			generateId: "uuid",
+			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.
+			// Agent Auth rotates host primary keys to JWK thumbprint strings. The Better
+			// Auth generator cannot infer this callback's UUID output and emits text for
+			// every ID, so Yello's Drizzle schema is authoritative; do not apply that
+			// generated schema blindly.
+			generateId: () => crypto.randomUUID(),
 			joins: true,
 		},
 	},

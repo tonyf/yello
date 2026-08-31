@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	activateEphemeralAgentRuntime: vi.fn(),
 	bindPersistentAgentRuntime: vi.fn(),
+	denyEphemeralAgentRuntime: vi.fn(),
+	getPendingAgentApproval: vi.fn(),
 	insert: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 }));
@@ -14,6 +16,8 @@ vi.mock("@server/db", () => ({
 vi.mock("@server/features/agents/agent-runtime-binding", () => ({
 	activateEphemeralAgentRuntime: mocks.activateEphemeralAgentRuntime,
 	bindPersistentAgentRuntime: mocks.bindPersistentAgentRuntime,
+	denyEphemeralAgentRuntime: mocks.denyEphemeralAgentRuntime,
+	getPendingAgentApproval: mocks.getPendingAgentApproval,
 }));
 
 vi.mock("@server/features/auth", () => ({
@@ -71,7 +75,7 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.bindPersistentAgentRuntime).toHaveBeenCalledWith(
 			expect.objectContaining({
 				targetAgentId: profileId,
-				deviceCode,
+				approvalId: deviceCode,
 				userCode: "ABCD-1234",
 				capabilities: ["profile:read"],
 				userId: mocks.userId,
@@ -124,13 +128,13 @@ describe("agent lifecycle routes", () => {
 		const response = await app.request("/ephemeral", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", username: "Session-Agent" }),
+			body: JSON.stringify({ agentId: newAgentAuthId, userCode: "ABCD-1234", username: "Session-Agent" }),
 		});
 
 		expect(response.status).toBe(201);
 		expect(mocks.activateEphemeralAgentRuntime).toHaveBeenCalledWith(
 			expect.objectContaining({
-				deviceCode,
+				agentId: newAgentAuthId,
 				userCode: "ABCD-1234",
 				username: "session-agent",
 				isPublic: false,
@@ -140,6 +144,58 @@ describe("agent lifecycle routes", () => {
 			...ephemeral,
 			createdAt: ephemeral.createdAt.toISOString(),
 			updatedAt: ephemeral.updatedAt.toISOString(),
+		});
+	});
+
+	it("denies an ephemeral request only through the code-verified lifecycle boundary", async () => {
+		mocks.denyEphemeralAgentRuntime.mockResolvedValue({ ok: true, agentId: newAgentAuthId });
+
+		const response = await app.request("/ephemeral/deny", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId, userCode: "ABCD-1234" }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(mocks.denyEphemeralAgentRuntime).toHaveBeenCalledWith(
+			expect.objectContaining({
+				agentId: newAgentAuthId,
+				userCode: "ABCD-1234",
+			}),
+		);
+		expect(await response.json()).toEqual({ agentId: newAgentAuthId, status: "denied" });
+	});
+
+	it("previews a code-verified pending runtime", async () => {
+		mocks.getPendingAgentApproval.mockResolvedValue({
+			agentId: newAgentAuthId,
+			name: "Runtime agent",
+			status: "pending",
+			mode: "delegated",
+			capabilities: ["chats:read"],
+			expiresAt: "2026-01-01T00:05:00.000Z",
+		});
+
+		const response = await app.request(`/${newAgentAuthId}/pending-approval?code=ABCD-1234`);
+
+		expect(response.status).toBe(200);
+		expect(mocks.getPendingAgentApproval).toHaveBeenCalledWith({
+			agentId: newAgentAuthId,
+			userCode: "ABCD-1234",
+		});
+		expect(await response.json()).toMatchObject({
+			agentId: newAgentAuthId,
+			capabilities: ["chats:read"],
+		});
+	});
+
+	it("does not disclose a missing or expired runtime approval", async () => {
+		mocks.getPendingAgentApproval.mockResolvedValue(null);
+		const response = await app.request(`/${newAgentAuthId}/pending-approval?code=WRONG-CODE`);
+		expect(response.status).toBe(404);
+		expect(await response.json()).toEqual({
+			error: "approval_not_found",
+			message: "Runtime request not found or expired",
 		});
 	});
 

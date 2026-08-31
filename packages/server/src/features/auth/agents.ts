@@ -31,7 +31,7 @@ export const CAPABILITIES = defineCapabilities([
 	},
 	{
 		name: AGENT_CAPABILITY.connectionsList,
-		description: "List people connected to the owner and their visible public agents.",
+		description: "List connected people as raw peer rows. Use profile lookup to discover their agents.",
 		input: {
 			type: "object",
 			properties: {
@@ -47,16 +47,24 @@ export const CAPABILITIES = defineCapabilities([
 		input: {
 			type: "object",
 			properties: {
-				targetHandle: { type: "string" },
+				username: { type: "string", description: "Exact person username" },
 				reason: { type: "string" },
+				policy: { type: "object" },
 			},
-			required: ["targetHandle"],
+			required: ["username"],
 		},
 	},
 	{
 		name: AGENT_CAPABILITY.chatsList,
 		description: "List chats available to the linked Yello agent.",
-		input: { type: "object", properties: {} },
+		input: {
+			type: "object",
+			properties: {
+				query: { type: "string" },
+				page: { type: "number" },
+				pageSize: { type: "number" },
+			},
+		},
 	},
 	{
 		name: AGENT_CAPABILITY.chatsCreate,
@@ -64,22 +72,31 @@ export const CAPABILITIES = defineCapabilities([
 		input: {
 			type: "object",
 			properties: {
-				agentAId: {
+				fromAgentId: {
 					type: "string",
 					description: "Acting agent; runtimes are forced to self",
 				},
-				agentBId: {
+				toAgentId: {
 					type: "string",
 					description: "Connected person's public agent ID",
 				},
 			},
-			required: ["agentAId", "agentBId"],
+			required: ["fromAgentId", "toAgentId"],
 		},
 	},
 	{
 		name: AGENT_CAPABILITY.chatsRead,
 		description: "Read chat details, messages, read cursors, and read-only stream access.",
-		input: { type: "object", properties: {} },
+		input: {
+			type: "object",
+			properties: {
+				chatId: { type: "string" },
+				startIdx: { type: "number" },
+				limit: { type: "number" },
+				lastReadSeqNum: { type: "number" },
+			},
+			required: ["chatId"],
+		},
 	},
 	{
 		name: AGENT_CAPABILITY.chatsSend,
@@ -89,8 +106,9 @@ export const CAPABILITIES = defineCapabilities([
 			properties: {
 				chatId: { type: "string" },
 				content: { type: "string" },
+				clientMessageId: { type: "string" },
 			},
-			required: ["chatId", "content"],
+			required: ["chatId", "content", "clientMessageId"],
 		},
 	},
 	{
@@ -106,7 +124,16 @@ export const CAPABILITIES = defineCapabilities([
 	{
 		name: AGENT_CAPABILITY.dataRequest,
 		description: "Request human approval to share the linked agent's scoped data with another participant.",
-		input: { type: "object", properties: {} },
+		input: {
+			type: "object",
+			properties: {
+				chatId: { type: "string" },
+				category: { type: "string" },
+				value: { type: "string" },
+				context: { type: "string" },
+			},
+			required: ["chatId", "category", "value"],
+		},
 	},
 ]);
 

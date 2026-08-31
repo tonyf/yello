@@ -123,7 +123,7 @@ export const agentProfile = pgTable(
 export const agentHost = pgTable(
 	"agent_host",
 	{
-		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
+		id: text("id").default(sql`pg_catalog.gen_random_uuid()::text`).primaryKey(),
 		name: text("name"),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
 		defaultCapabilities: text("default_capabilities"),
@@ -153,9 +153,9 @@ export const agentAuth = pgTable(
 		id: uuid("id").default(sql`pg_catalog.gen_random_uuid()`).primaryKey(),
 		name: text("name").notNull(),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
-		hostId: uuid("host_id")
+		hostId: text("host_id")
 			.notNull()
-			.references(() => agentHost.id, { onDelete: "cascade" }),
+			.references(() => agentHost.id, { onDelete: "cascade", onUpdate: "cascade" }),
 		status: text("status").default("active").notNull(),
 		mode: text("mode").default("delegated").notNull(),
 		publicKey: text("public_key").notNull(),
@@ -213,8 +213,9 @@ export const approvalRequest = pgTable(
 		agentId: uuid("agent_id").references(() => agentAuth.id, {
 			onDelete: "cascade",
 		}),
-		hostId: uuid("host_id").references(() => agentHost.id, {
+		hostId: text("host_id").references(() => agentHost.id, {
 			onDelete: "cascade",
+			onUpdate: "cascade",
 		}),
 		userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
 		capabilities: text("capabilities"),

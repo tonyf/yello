@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
 	AgentLifecycleResponse,
 	EphemeralAgentCreateBody,
+	PendingAgentApprovalParams,
+	PendingAgentApprovalQuery,
 	PersistentAgentBindBody,
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
@@ -73,19 +75,26 @@ describe("persistent agent schemas", () => {
 	});
 
 	test("normalizes ephemeral creation and defaults visibility", () => {
-		const deviceCode = crypto.randomUUID();
+		const agentId = crypto.randomUUID();
 		expect(
 			EphemeralAgentCreateBody.parse({
-				deviceCode,
+				agentId,
 				userCode: "  ABCD-1234  ",
 				username: "  Session-Agent  ",
 			}),
 		).toEqual({
-			deviceCode,
+			agentId,
 			userCode: "ABCD-1234",
 			username: "session-agent",
 			isPublic: false,
 		});
+	});
+
+	test("validates the pending approval lookup", () => {
+		const agentId = crypto.randomUUID();
+		expect(PendingAgentApprovalParams.parse({ agentId })).toEqual({ agentId });
+		expect(PendingAgentApprovalQuery.parse({ code: "  ABCD-1234  " })).toEqual({ code: "ABCD-1234" });
+		expect(() => PendingAgentApprovalParams.parse({ agentId: "not-a-uuid" })).toThrow();
 	});
 
 	test("validates persistent agent parameters", () => {

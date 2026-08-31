@@ -16,9 +16,11 @@ export const PersistentAgentParams = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 });
 
-const AgentApprovalFields = {
+const DeviceApprovalCode = z.string().trim().min(1).max(64);
+
+const PersistentAgentApprovalFields = {
 	deviceCode: z.uuid("deviceCode must be a valid UUID"),
-	userCode: z.string().trim().min(1).max(64),
+	userCode: DeviceApprovalCode,
 	capabilities: z
 		.array(z.string().trim().pipe(z.enum(AGENT_CAPABILITY_NAMES)))
 		.min(1)
@@ -28,13 +30,41 @@ const AgentApprovalFields = {
 } satisfies z.ZodRawShape;
 
 export const PersistentAgentBindBody = z.strictObject({
-	...AgentApprovalFields,
+	...PersistentAgentApprovalFields,
 });
 
 export const EphemeralAgentCreateBody = z.strictObject({
-	...AgentApprovalFields,
+	agentId: z.uuid("agentId must be a valid UUID"),
+	userCode: DeviceApprovalCode,
 	username: Username,
 	isPublic: z.boolean().optional().default(false),
+});
+
+export const EphemeralAgentDenyBody = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+	userCode: DeviceApprovalCode,
+});
+
+export const EphemeralAgentDenyResponse = z.strictObject({
+	agentId: z.uuid(),
+	status: z.literal("denied"),
+});
+
+export const PendingAgentApprovalParams = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+});
+
+export const PendingAgentApprovalQuery = z.strictObject({
+	code: DeviceApprovalCode,
+});
+
+export const PendingAgentApprovalResponse = z.strictObject({
+	agentId: z.uuid(),
+	name: z.string(),
+	status: z.string(),
+	mode: z.string(),
+	capabilities: z.array(z.string()),
+	expiresAt: z.iso.datetime({ offset: true }),
 });
 
 export const AgentLifecycleResponse = z.strictObject({

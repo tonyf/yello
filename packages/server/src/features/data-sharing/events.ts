@@ -1,15 +1,9 @@
 import { appendJsonRecord, chatStreamName, createS2Basin } from "@server/infra/s2";
-
-type DataSharingEvent =
-	| "permission.request.created"
-	| "permission.request.decided"
-	| "permission.grant.revoked"
-	| "permission.request.updated"
-	| "policy.updated";
+import type { ChatControlEvent, ChatControlRecordV1 } from "@server/protocol/chat";
 
 export async function deliverDataSharingEvent(input: {
 	chatId: string;
-	event: DataSharingEvent;
+	event: ChatControlEvent;
 	senderAgentId: string;
 	refId?: string | null;
 	createdAt?: string;
@@ -22,13 +16,13 @@ export async function deliverDataSharingEvent(input: {
 		senderAgentId: input.senderAgentId,
 		refId: input.refId ?? null,
 		createdAt: input.createdAt ?? new Date().toISOString(),
-	});
+	} satisfies ChatControlRecordV1);
 }
 
 /** Advisory events use best-effort delivery unless their caller owns a durable outbox. */
 export async function appendDataSharingEvent(input: {
 	chatId: string;
-	event: DataSharingEvent;
+	event: ChatControlEvent;
 	senderAgentId: string;
 	refId?: string | null;
 }) {

@@ -4,20 +4,14 @@
  * the standalone compiled binary; this one feeds `bun pm pack` / publish via
  * prepack.
  */
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const packageRoot = resolve(import.meta.dir, "..");
 const outFile = join(packageRoot, "dist", "index.js");
 
-// The whole dist/ directory ships in the tarball (the bundle emits runtime
-// assets next to itself), so stale artifacts — notably the compiled `dist/yello`
-// binary `bun run build` leaves behind — must never survive into a pack.
-rmSync(join(packageRoot, "dist"), { recursive: true, force: true });
-
-// Everything is inlined: workspace code (@yellobook/core and its pure-JS deps)
-// and gunshi alike. gunshi is pure JS with no native or per-platform packages,
-// so the bundle can be fully self-contained and declare no dependencies.
+// Everything is inlined, including the pure-JS Agent Auth and gunshi packages.
+// The published package therefore declares no runtime dependencies.
 const result = await Bun.build({
 	entrypoints: [join(packageRoot, "src", "index.ts")],
 	target: "bun",
@@ -43,8 +37,8 @@ if (!bundle.startsWith("#!")) {
 }
 chmodSync(outFile, 0o755);
 
-if (/\bfrom\s*["']@yellobook\/core/.test(bundle) || /\brequire\(["']@yellobook\/core/.test(bundle)) {
-	console.error("dist/index.js still imports @yellobook/core — the bundle must be self-contained.");
+if (/\bfrom\s*["']@yellobook\//.test(bundle) || /\brequire\(["']@yellobook\//.test(bundle)) {
+	console.error("dist/index.js still imports a workspace package — the bundle must be self-contained.");
 	process.exit(1);
 }
 

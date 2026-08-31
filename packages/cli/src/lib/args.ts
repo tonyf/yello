@@ -1,5 +1,71 @@
-import { parseArgs } from "gunshi";
-import type { ManifestCommand } from "./manifest.js";
+import { type ArgSchema, parseArgs } from "gunshi";
+import { CliError } from "./json-output.js";
+
+type CliCommandShape = {
+	name?: string;
+	args?: Record<string, ArgSchema>;
+	subCommands?: Map<string, CliCommandShape> | Record<string, CliCommandShape>;
+};
+
+type ParsedToken = ReturnType<typeof parseArgs>[number];
+
+export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
+	const end = argv.indexOf("--");
+	return argv.slice(0, end < 0 ? argv.length : end).includes(`--${flag}`);
+}
+
+function findCommand(tokens: ParsedToken[], root: CliCommandShape): CliCommandShape {
+	let command = root;
+	for (const token of tokens) {
+		if (token.kind !== "positional") return command;
+		const name = token.value ?? "";
+		const next = command.subCommands instanceof Map ? command.subCommands.get(name) : command.subCommands?.[name];
+		if (!next) return command;
+		command = next;
+	}
+	return command;
+}
+
+function commandArgs(command: CliCommandShape): Record<string, ArgSchema> {
+	return {
+		help: { type: "boolean", short: "h" },
+		version: { type: "boolean", short: "v" },
+		...(command.args ?? {}),
+	};
+}
+
+function hasInlineValue(tokens: ParsedToken[], position: number): boolean {
+	const token = tokens[position];
+	if (token?.inlineValue === true) return true;
+	const follower = tokens[position + 1];
+	return (
+		follower?.kind === "option" && !follower.name && follower.index === token?.index && follower.inlineValue === true
+	);
+}
+
+function findArgKey(name: string, args: Record<string, ArgSchema>): string | undefined {
+	if (args[name]) return name;
+	const positiveName = name.startsWith("no-") ? name.slice(3) : undefined;
+	if (positiveName && args[positiveName]?.negatable) return positiveName;
+	return Object.keys(args).find((key) => args[key]?.short === name);
+}
+
+function inlineBooleanError(
+	tokens: ParsedToken[],
+	position: number,
+	args: Record<string, ArgSchema>,
+): CliError | undefined {
+	const token = tokens[position];
+	if (token?.kind !== "option" || !token.name || !hasInlineValue(tokens, position)) return undefined;
+	const key = findArgKey(token.name, args);
+	const schema = key ? args[key] : undefined;
+	if (!key || schema?.type !== "boolean") return undefined;
+	const forms = schema.negatable ? `--${key} or --no-${key}` : `--${key} or omit it`;
+	return new CliError(
+		`Optional argument '${token.rawName}' is a flag and does not take a value. Pass ${forms}.`,
+		"invalid_arguments",
+	);
+}
 
 /**
  * gunshi resolves a boolean from the flag name alone and discards any inline
@@ -9,47 +75,14 @@ import type { ManifestCommand } from "./manifest.js";
  * own resolution) and fails open when it cannot identify the target arg —
  * gunshi's strict mode still owns unknown flags.
  */
-export function assertNoBooleanInlineValues(argv: string[], root: ManifestCommand): void {
+export function assertNoBooleanInlineValues(argv: string[], root: CliCommandShape): void {
 	const tokens = parseArgs(argv);
-
-	let command = root;
-	for (const token of tokens) {
-		if (token.kind !== "positional") break;
-		const next =
-			command.subCommands instanceof Map
-				? command.subCommands.get(token.value ?? "")
-				: command.subCommands?.[token.value ?? ""];
-		if (!next) break;
-		command = next;
-	}
-	const args = command.args ?? {};
+	const args = commandArgs(findCommand(tokens, root));
 
 	for (const [position, token] of tokens.entries()) {
-		if (token.kind === "option-terminator") break;
-		if (token.kind !== "option" || !token.name) continue;
-
-		// Short options split into a name token plus an anonymous inline-value
-		// token at the same index; long options carry the value themselves.
-		const follower = tokens[position + 1];
-		const hasInlineValue =
-			token.inlineValue === true ||
-			(follower?.kind === "option" &&
-				!follower.name &&
-				follower.index === token.index &&
-				follower.inlineValue === true);
-		if (!hasInlineValue) continue;
-
-		const key = args[token.name]
-			? token.name
-			: token.name.startsWith("no-") && args[token.name.slice(3)]?.negatable
-				? token.name.slice(3)
-				: Object.keys(args).find((name) => args[name]?.short === token.name);
-		if (!key) continue;
-		const schema = args[key];
-		if (schema?.type !== "boolean") continue;
-
-		const forms = schema.negatable ? `--${key} or --no-${key}` : `--${key} or omit it`;
-		throw new Error(`Optional argument '${token.rawName}' is a flag and does not take a value. Pass ${forms}.`);
+		if (token.kind === "option-terminator") return;
+		const error = inlineBooleanError(tokens, position, args);
+		if (error) throw error;
 	}
 }
 

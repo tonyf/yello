@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type AgentConnection, generateKeypair, type ProviderConfig } from "@auth/agent";
+import { acquireLoginLease, FileAgentStorage, sessionBindingKey } from "./agent-storage";
+
+async function fixtureConnection(agentId: string): Promise<AgentConnection> {
+	return {
+		agentId,
+		hostId: "host-1",
+		providerName: "Yello",
+		issuer: "https://example.test/api/auth",
+		mode: "delegated",
+		agentKeypair: await generateKeypair(),
+		capabilityGrants: [{ capability: "profile:read", status: "active" }],
+		createdAt: Date.now(),
+	};
+}
+
+const provider: ProviderConfig = {
+	version: "1",
+	provider_name: "Yello",
+	description: "test",
+	issuer: "https://example.test/api/auth",
+	algorithms: ["EdDSA"],
+	modes: ["delegated"],
+	approval_methods: ["device_authorization"],
+	endpoints: {},
+};
+
+describe("agent credential storage", () => {
+	test("atomically stores exact per-session bindings with owner-only modes", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-agent-state-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			const connection = await fixtureConnection("agent-a");
+			await storage.setAgentConnection(connection.agentId, connection);
+			await storage.setProviderConfig(provider.issuer, provider);
+			const approvalExpiresAt = new Date(Date.now() + 60_000).toISOString();
+			storage.setSession("codex:one", connection.agentId, "https://example.test", { approvalExpiresAt });
+
+			expect(storage.lastSetAgentId).toBe("agent-a");
+			expect(storage.getSession("codex:one", "https://example.test")).toMatchObject({
+				agentId: "agent-a",
+				approvalExpiresAt,
+			});
+			expect(storage.getSession("codex:one", "https://other.test")).toBeNull();
+			storage.setSession("codex:one", connection.agentId, "https://example.test");
+			expect(storage.getSession("codex:one", "https://example.test")?.approvalExpiresAt).toBeUndefined();
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+			expect(JSON.parse(readFileSync(file, "utf8")).version).toBe(2);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps the same harness session independently bound across servers", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-server-sessions-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			storage.setSession("default", "agent-a", "https://a.example");
+			storage.setSession("default", "agent-b", "https://b.example");
+
+			expect(storage.getSession("default", "https://a.example")?.agentId).toBe("agent-a");
+			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
+			const sessions = JSON.parse(readFileSync(file, "utf8")).sessions as Record<string, unknown>;
+			expect(Object.keys(sessions).sort()).toEqual(
+				[
+					sessionBindingKey("default", "https://a.example"),
+					sessionBindingKey("default", "https://b.example"),
+				].sort(),
+			);
+
+			storage.deleteSession("default", "https://a.example");
+			expect(storage.getSession("default", "https://a.example")).toBeNull();
+			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("migrates an early v2 harness-only binding without overwriting another server", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-session-migration-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			storage.setSession("default", "agent-a", "https://a.example");
+			const state = JSON.parse(readFileSync(file, "utf8"));
+			state.sessions = {
+				default: state.sessions[sessionBindingKey("default", "https://a.example")],
+			};
+			writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
+
+			storage.setSession("default", "agent-b", "https://b.example");
+			expect(storage.getSession("default", "https://b.example")?.agentId).toBe("agent-b");
+			expect(storage.getSession("default", "https://a.example")?.agentId).toBe("agent-a");
+			const migrated = JSON.parse(readFileSync(file, "utf8")).sessions as Record<string, unknown>;
+			expect(migrated.default).toBeUndefined();
+			expect(migrated[sessionBindingKey("default", "https://a.example")]).toBeDefined();
+			expect(migrated[sessionBindingKey("default", "https://b.example")]).toBeDefined();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("serializes registrations for one session without blocking a different session", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-login-lease-"));
+		const previous = process.env.YELLO_CONFIG_DIR;
+		process.env.YELLO_CONFIG_DIR = root;
+		try {
+			const release = acquireLoginLease("session-one", "https://example.test");
+			expect(() => acquireLoginLease("session-one", "https://example.test")).toThrow("already in progress");
+			const releaseOther = acquireLoginLease("session-two", "https://example.test");
+			releaseOther();
+			release();
+			const releaseAgain = acquireLoginLease("session-one", "https://example.test");
+			releaseAgain();
+		} finally {
+			if (previous === undefined) delete process.env.YELLO_CONFIG_DIR;
+			else process.env.YELLO_CONFIG_DIR = previous;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("atomically keeps one shared host identity across storage adapters", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-host-identity-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const first = new FileAgentStorage(file);
+			const second = new FileAgentStorage(file);
+			const [one, two] = await Promise.all([first.ensureHostIdentity(), second.ensureHostIdentity()]);
+			expect(one.keypair.publicKey.kid).toBe(two.keypair.publicKey.kid);
+			expect((await first.getHostIdentity())?.keypair.publicKey.kid).toBe(one.keypair.publicKey.kid);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});

@@ -4,11 +4,11 @@ import { describeCliError, suggestName } from "./cli-errors.js";
 
 describe("suggestName", () => {
 	test("offers the closest candidate within the distance cap", () => {
-		expect(suggestName("chast", ["chats", "contacts", "orgs"])).toBe("chats");
+		expect(suggestName("chast", ["chats", "connections", "orgs"])).toBe("chats");
 	});
 
 	test("offers nothing when every candidate is far away", () => {
-		expect(suggestName("zzz", ["chats", "contacts", "orgs"])).toBeUndefined();
+		expect(suggestName("zzz", ["chats", "connections", "orgs"])).toBeUndefined();
 	});
 
 	test("offers nothing with no candidates", () => {
@@ -24,7 +24,7 @@ describe("describeCliError", () => {
 	test("suggests a command for a close CommandNotFoundError typo", () => {
 		const error = new CommandNotFoundError("Command not found: chast", {
 			commandName: "chast",
-			candidates: ["agents", "chats", "contacts", "orgs"],
+			candidates: ["agents", "chats", "connections", "orgs"],
 		});
 		expect(describeCliError(error)).toEqual(["Command not found: chast. Did you mean chats?"]);
 	});
@@ -32,7 +32,7 @@ describe("describeCliError", () => {
 	test("leaves a distant command name unsuggested", () => {
 		const error = new CommandNotFoundError("Command not found: frobnicate", {
 			commandName: "frobnicate",
-			candidates: ["agents", "chats", "contacts", "orgs"],
+			candidates: ["agents", "chats", "connections", "orgs"],
 		});
 		expect(describeCliError(error)).toEqual(["Command not found: frobnicate"]);
 	});

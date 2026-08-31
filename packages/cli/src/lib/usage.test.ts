@@ -41,7 +41,7 @@ function context(overrides: Partial<HelpContext>): HelpContext {
 }
 
 describe("renderHelp", () => {
-	test("root help hides the injected entry, shows examples and the llms footer", () => {
+	test("root help hides the injected entry and shows examples", () => {
 		const help = renderHelp(context({}));
 
 		expect(help).toContain("yello");
@@ -49,7 +49,7 @@ describe("renderHelp", () => {
 		expect(help).toContain("login");
 		expect(help).not.toContain("Yello command-line interface");
 		expect(help).toContain("$ yello login");
-		expect(help).toContain("yello --llms");
+		expect(help).not.toContain("--llms");
 		expect(help).toContain("-h, --help");
 	});
 

@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const packageRoot = join(import.meta.dir, "..", "..");
+const humanPath = (process.env.PATH ?? "")
+	.split(delimiter)
+	.filter((entry) => !entry.includes("/.pi/agent"))
+	.join(delimiter);
 
 /**
  * Detection is computed when gunshi/agent is imported, so it cannot be toggled
@@ -11,9 +15,9 @@ const packageRoot = join(import.meta.dir, "..", "..");
  * inline-value guard throws before any runtime is resolved.
  */
 async function runStyledError(agentEnv: Record<string, string>) {
-	const proc = Bun.spawn(["bun", "src/index.ts", "chats", "read", "--chat", "x", "--checkpoint=false"], {
+	const proc = Bun.spawn(["bun", "src/index.ts", "chats", "read", "x", "--checkpoint=false", "--pretty"], {
 		cwd: packageRoot,
-		env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...agentEnv },
+		env: { PATH: humanPath, HOME: process.env.HOME ?? "", ...agentEnv },
 		stdout: "pipe",
 		stderr: "pipe",
 	});

@@ -1,46 +1,27 @@
 import { define } from "gunshi";
-import { bold, dim, green } from "../../lib/format.js";
-import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonArg, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime, resolveManagedActingAgentId } from "../../lib/runtime.js";
-
-function parseAgentHandle(value: string) {
-	const [ownerHandle, username, ...rest] = value.trim().replace(/^@/, "").split("/");
-	if (!ownerHandle || !username || rest.length > 0) throw new Error("Specify --with as <owner>/<agent>.");
-	return { ownerHandle, username: username.replace(/^@/, "") };
-}
+import { bold, green } from "../../lib/format.js";
+import { CliError, prettyArg, printSuccess } from "../../lib/json-output.js";
+import { requireAgentHandle, runtimeMeta, withAgentRuntime } from "../../lib/runtime.js";
 
 const createCommand = define({
 	name: "create",
-	description: "Create or find a chat",
+	description: "Create or find a chat with an exact agent handle",
+	examples: `$ yello chats create tony/front-desk`,
 	args: {
-		with: {
-			type: "string",
-			description: "Peer agent as <owner>/<agent>",
-			required: true,
-		},
-		as: {
-			type: "string",
-			description: "Managed agent handle, name, or id",
-		},
-		json: jsonArg,
+		agent: { type: "positional", required: true, description: "Target as owner/agent" },
+		pretty: prettyArg,
 	},
-	run: async ({ values: flags }) =>
-		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
-			const target = parseAgentHandle(flags.with);
-			const peer = await runtime.api.getAgentProfile(target.ownerHandle, target.username);
-			const managedAgents = runtime.mode === "human" ? await runtime.api.listOwnerScopeAgents() : [];
-			const agentAId = resolveManagedActingAgentId(runtime, managedAgents, flags.as, peer.agent.agentId);
-			const result = await runtime.api.createChat({ agentAId, agentBId: peer.agent.agentId });
-
-			if (flags.json) {
-				printJson(jsonDocument("chats.create", result, runtimeMeta(runtime, { chatId: result.id })));
-				return;
-			}
-			console.log(`${green("✓")} ${result.created ? "Created" : "Found"} chat with ${bold(flags.with)}`);
-			console.log(`  ${dim(`id: ${result.id}`)}`);
-		}),
+	run: async ({ values: flags }) => {
+		const target = requireAgentHandle(flags.agent);
+		return withAgentRuntime(async (runtime) => {
+			const profile = await runtime.api.profile(`${target.owner}/${target.username}`);
+			if (!("agent" in profile)) throw new CliError("Agent profile not found.", "agent_not_found");
+			const chat = await runtime.api.createChat(runtime.agent.id, profile.agent.agentId);
+			if (!flags.pretty) return printSuccess("chats.create", chat, runtimeMeta(runtime));
+			console.log(`${green("✓")} Chat ready with ${bold(`${target.owner}/${target.username}`)}.`);
+			console.log(`Chat ID: ${chat.id}`);
+		});
+	},
 });
 
 export default createCommand;

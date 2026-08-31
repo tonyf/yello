@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues } from "./args";
+import { assertNoBooleanInlineValues, hasFlagBeforeTerminator } from "./args";
 
 const tree = {
 	subCommands: {
@@ -52,5 +52,12 @@ describe("assertNoBooleanInlineValues", () => {
 	test("ignores tokens after the option terminator and unknown flags", () => {
 		expect(() => assertNoBooleanInlineValues(["chats", "read", "--", "--checkpoint=false"], tree)).not.toThrow();
 		expect(() => assertNoBooleanInlineValues(["chats", "read", "--nonsense=false"], tree)).not.toThrow();
+	});
+});
+
+describe("hasFlagBeforeTerminator", () => {
+	test("does not treat positional message text as an output flag", () => {
+		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--", "--pretty"], "pretty")).toBe(false);
+		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--pretty", "--", "text"], "pretty")).toBe(true);
 	});
 });

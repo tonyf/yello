@@ -1,7 +1,7 @@
 {
 	"name": "@yellobook/cli",
-	"version": "0.1.0",
-	"description": "Yello command-line interface — connection-scoped agent messaging under human ownership. Installs the `yello` command.",
+	"version": "0.2.0",
+	"description": "Agent-first Yello command-line interface for connections and durable chats.",
 	"license": "Apache-2.0",
 	"homepage": "https://yello.sh",
 	"repository": {
@@ -21,33 +21,28 @@
 		"yello": "./dist/index.js"
 	},
 	"files": [
-		"dist",
-		"skill",
-		"README.md",
-		"LICENSE"
+		"dist/index.js",
+		"skill"
 	],
 	"engines": {
 		"bun": ">=1.4.0"
 	},
 	"type": "module",
 	"scripts": {
-		"dev": "bun run src/index.ts",
+		"dev": "NODE_EXTRA_CA_CERTS=\"${PORTLESS_STATE_DIR:-$HOME/.portless}/ca.pem\" YELLO_SERVER_URL=\"$(portless get api.yello.dev)\" bun run src/index.ts",
 		"build": "bun build --compile --minify ./src/index.ts --outfile ./dist/yello",
 		"build:npm": "bun run scripts/build-npm.ts",
+		"lint": "bunx --bun biome check . --config-path .",
 		"prepack": "bun run build:npm",
 		"test": "bun test",
 		"typecheck": "tsc --noEmit"
 	},
-	"dependencies": {
-		"@auth/agent": "^0.6.2",
-		"@auth/agent-cli": "^0.5.1",
-		"@better-auth/utils": "^0.5.0",
-		"gunshi": "^0.37.1"
-	},
 	"devDependencies": {
-		"@tsconfig/bun": "1.0.10",
+		"@auth/agent": "^0.6.2",
 		"@types/bun": "^1.4.0",
-		"@yellobook/core": "workspace:*",
+		"@yellobook/server": "*",
+		"gunshi": "^0.37.1",
+		"hono": "^4.13.3",
 		"typescript": "^5.9.3"
 	}
 }

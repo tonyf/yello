@@ -1,39 +1,49 @@
-import { createApiClient } from "@yellobook/core";
 import { define } from "gunshi";
+import { type RemoteRevocation, revokeRemote } from "../lib/agent-revocation.js";
+import { FileAgentStorage, resolveSessionKey } from "../lib/agent-storage.js";
 import { dim, green } from "../lib/format.js";
-import { SERVER_URL } from "../lib/runtime.js";
+import { prettyArg, printDocument, success } from "../lib/json-output.js";
+import { getServerUrl } from "../lib/runtime.js";
 
 const logoutCommand = define({
 	name: "logout",
-	description: "Sign out and clear session",
-	args: {
-		agent: {
-			type: "boolean",
-			description: "Clear saved scoped agent runtime credentials",
-			default: false,
-		},
-	},
+	description: "Revoke and forget this agent session",
+	args: { pretty: prettyArg },
 	run: async ({ values: flags }) => {
-		if (flags.agent) {
-			const api = createApiClient(SERVER_URL, { auth: "agent", apiKey: null });
-			if (!api.hasStoredAgentConnection) {
-				console.log(dim("No saved agent runtime authorization found."));
-				return;
-			}
-			api.clearAgentSession();
-			console.log(`${green("✓")} Cleared saved agent runtime authorization from ~/.config/yello/agent-auth.`);
+		const serverUrl = getServerUrl();
+		const storage = new FileAgentStorage();
+		const { key } = resolveSessionKey();
+		const binding = storage.getSession(key, serverUrl);
+		if (!binding) {
+			const data = { loggedOut: false, reason: "not_authenticated" };
+			if (flags.pretty) console.log("No authorization is saved for this agent session.");
+			else printDocument(success("logout", data, { serverUrl }));
 			return;
 		}
 
-		const api = createApiClient(SERVER_URL, { auth: "human" });
-		if (!api.hasStoredToken) {
-			console.log(dim("No saved authorization found."));
-			return;
+		let remoteRevocation: RemoteRevocation;
+		try {
+			remoteRevocation = await revokeRemote(storage, binding.agentId);
+		} finally {
+			try {
+				await storage.deleteAgentConnection(binding.agentId);
+			} finally {
+				storage.deleteSession(key, serverUrl);
+			}
 		}
-		await api.signOut();
-		api.clearSession();
-		console.log(`${green("✓")} Signed out on the server if the session was active.`);
-		console.log("Cleared saved authorization from ~/.config/yello/session.json.");
+
+		const data = { loggedOut: true, remoteRevocation };
+		if (flags.pretty) {
+			console.log(`${green("✓")} Agent session cleared.`);
+			if (remoteRevocation.status === "confirmed") console.log(dim("Remote revocation confirmed."));
+			else if (remoteRevocation.status === "failed") {
+				console.log(dim(`Remote revocation failed: ${remoteRevocation.error?.message ?? "unknown error"}`));
+			} else {
+				console.log(dim("Remote revocation was unavailable because its saved credentials were incomplete."));
+			}
+		} else {
+			printDocument(success("logout", data, { serverUrl }));
+		}
 	},
 });
 

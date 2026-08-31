@@ -1,6 +1,13 @@
 import type { ArgSchema } from "gunshi";
 import { bold, dim } from "./format.js";
-import type { ManifestCommand } from "./manifest.js";
+
+type HelpCommand = {
+	name?: string;
+	description?: string;
+	examples?: unknown;
+	args?: Record<string, ArgSchema>;
+	subCommands?: Map<string, HelpCommand> | Record<string, HelpCommand>;
+};
 
 /**
  * The slice of gunshi's CommandContext the help renderer reads. Structural so
@@ -16,17 +23,12 @@ export type HelpContext = {
 	env: {
 		name?: string;
 		version?: string;
-		subCommands?: Map<string, ManifestCommand> | Record<string, ManifestCommand> | undefined;
+		subCommands?: Map<string, HelpCommand> | Record<string, HelpCommand> | undefined;
 	};
 };
 
 /** Display clusters for the root command list; anything unlisted lands in a trailing cluster. */
-const ROOT_CLUSTERS = [
-	["login", "logout", "whoami"],
-	["agents", "orgs"],
-	["contacts", "contact-requests", "chats"],
-	["gateway", "skill"],
-];
+const ROOT_CLUSTERS = [["login", "logout", "whoami"], ["profile", "connections", "chats"], ["skill"]];
 
 const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
@@ -72,14 +74,13 @@ export function renderHelp(ctx: HelpContext): string {
 
 	if (children.length > 0) {
 		const footer = [`Run \`${path} <command> --help\` for command-specific flags and examples.`];
-		if (ctx.commandPath.length === 0) footer.push(`Run \`${bin} --llms\` for a machine-readable command index.`);
 		sections.push(footer);
 	}
 
 	return sections.map((lines) => lines.join("\n")).join("\n\n");
 }
 
-function commandsSection(ctx: HelpContext, children: Array<[string, ManifestCommand]>): string[] {
+function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]>): string[] {
 	const rows = children.map(([name, child]): [string, string] => {
 		const hints = positionalEntries(child.args ?? {}).map(([key, schema]) => positionalHint(key, schema));
 		return [[name, ...hints].join(" "), child.description ?? ""];
@@ -145,14 +146,14 @@ function positionalEntries(args: Record<string, ArgSchema>): Array<[string, ArgS
 	return Object.entries(args).filter(([, schema]) => schema.type === "positional" && !schema.hidden);
 }
 
-function subEntries(commands: NonNullable<ManifestCommand["subCommands"]>): Array<[string, ManifestCommand]> {
+function subEntries(commands: NonNullable<HelpCommand["subCommands"]>): Array<[string, HelpCommand]> {
 	return commands instanceof Map ? [...commands] : Object.entries(commands);
 }
 
-function resolveNode(ctx: HelpContext): ManifestCommand {
+function resolveNode(ctx: HelpContext): HelpCommand {
 	// Root examples live on the injected entry command, keyed by the binary name.
 	const entry = ctx.env.subCommands ? new Map(subEntries(ctx.env.subCommands)).get(ctx.env.name ?? "") : undefined;
-	let node: ManifestCommand = {
+	let node: HelpCommand = {
 		name: ctx.env.name,
 		description: ctx.description,
 		examples: entry?.examples,

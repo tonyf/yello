@@ -1,6 +1,7 @@
 import { resolvePortlessUrl } from "@server/infra/portless";
 import { SQL } from "bun";
 import { drizzle } from "drizzle-orm/bun-sql";
+import { mergeRelationDefinitions } from "./merge-relations";
 import { relations } from "./relations";
 import { authRelations } from "./schema/auth";
 
@@ -18,6 +19,9 @@ export const dbPool = new SQL({
 	prepare: isProduction,
 });
 
-export const db = drizzle({ client: dbPool, relations: { ...authRelations, ...relations } });
+export const db = drizzle({
+	client: dbPool,
+	relations: mergeRelationDefinitions(authRelations, relations),
+});
 
 export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];

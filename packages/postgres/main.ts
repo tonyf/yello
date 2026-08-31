@@ -4,6 +4,11 @@ import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
 const port = Number(process.env.PORT ?? 5432);
 const host = process.env.HOST ?? "127.0.0.1";
+const maxConnections = Number(process.env.PGLITE_MAX_CONNECTIONS ?? 20);
+
+if (!Number.isInteger(maxConnections) || maxConnections < 1) {
+	throw new Error("PGLITE_MAX_CONNECTIONS must be a positive integer");
+}
 
 const databaseName = process.env.POSTGRES_DB ?? "yello";
 const dataDir = process.env.PGLITE_DATA_DIR ?? join(import.meta.dir, "..", "..", ".db");
@@ -26,7 +31,7 @@ const db = await PGlite.create(dataDir, {
 	database: databaseName,
 });
 
-const server = new PGLiteSocketServer({ db, port, host });
+const server = new PGLiteSocketServer({ db, port, host, maxConnections });
 
 try {
 	await server.start();

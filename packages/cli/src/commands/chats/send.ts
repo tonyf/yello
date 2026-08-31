@@ -15,10 +15,15 @@ $ yello chats send <chat-id> -- "-1 is a valid message"`,
 	},
 	run: async ({ values: flags, rest }) => {
 		const content = [...(flags.message ?? []), ...rest].join(" ").trim();
-		if (!content) throw new CliError("Provide a message.", "invalid_arguments");
+		if (!content) {
+			throw new CliError("Provide a message.", "invalid_arguments");
+		}
+
 		return withAgentRuntime(async (runtime) => {
 			const result = await runtime.api.sendMessage(flags.chat, content, crypto.randomUUID());
-			if (!flags.pretty) return printSuccess("chats.send", result, runtimeMeta(runtime));
+			if (!flags.pretty) {
+				return printSuccess("chats.send", result, runtimeMeta(runtime));
+			}
 			console.log(`${green("✓")} Sent message ${bold(result.message.clientMessageId)} to chat ${flags.chat}.`);
 		});
 	},

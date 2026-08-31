@@ -32,15 +32,24 @@ const permissionsCommand = define({
 				requests: filter ? requestsResult.data.filter((request) => filter.has(request.id)) : requestsResult.data,
 				grants: grantsResult.data,
 			};
-			if (!flags.pretty) return printSuccess("chats.permissions", data, runtimeMeta(runtime));
+
+			if (!flags.pretty) {
+				return printSuccess("chats.permissions", data, runtimeMeta(runtime));
+			}
+
 			console.log(bold("Permission requests"));
-			if (data.requests.length === 0) console.log(dim("  none"));
+			if (data.requests.length === 0) {
+				console.log(dim("  none"));
+			}
 			for (const request of data.requests) {
 				console.log(`  ${request.id} · ${request.category} · ${request.status}`);
 				console.log(dim(`    ${request.preview}`));
 			}
+
 			console.log(`\n${bold("Grants")}`);
-			if (data.grants.length === 0) console.log(dim("  none"));
+			if (data.grants.length === 0) {
+				console.log(dim("  none"));
+			}
 			for (const grant of data.grants) {
 				console.log(`  ${grant.id} · ${grant.category}${grant.revokedAt ? " · revoked" : ""}`);
 			}

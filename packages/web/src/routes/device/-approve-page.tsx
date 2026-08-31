@@ -1,62 +1,368 @@
 import { getRouteApi } from "@tanstack/react-router";
-import { Bot, CheckCircle2, Loader2, ShieldCheck, XCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { InputOTP, InputOTPGroup, InputOTPSeparator, InputOTPSlot } from "@/components/ui/input-otp";
 import { Separator } from "@/components/ui/separator";
-import { Skeleton } from "@/components/ui/skeleton";
-import { usePendingAgentAuth, useResolveAgentAuthRequest } from "@/lib/queries";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import {
+	AgentApprovalError,
+	useActivateAgentAuthRequest,
+	useDenyAgentAuthRequest,
+	usePendingAgentAuth,
+} from "@/lib/queries";
 
 const routeApi = getRouteApi("/device/approve");
 
-type ApprovalState = "idle" | "approving" | "approved" | "denying" | "denied" | "error";
+type ApprovalResult = "approved" | "denied" | null;
+
+type ActionError = {
+	title: string;
+	message: string;
+};
+
+type PendingApprovalRequest = NonNullable<ReturnType<typeof usePendingAgentAuth>["data"]>;
 
 export function DeviceApprovePage() {
 	const { agent_id, code, user_code } = routeApi.useSearch();
 	const { session } = routeApi.useRouteContext();
 	const userCode = code ?? user_code ?? "";
 	const pending = usePendingAgentAuth(agent_id, userCode);
-	const resolve = useResolveAgentAuthRequest();
 
-	const [state, setState] = useState<ApprovalState>("idle");
-	const [errorMsg, setErrorMsg] = useState("");
+	const [username, setUsername] = useState("");
+	const [usernameEdited, setUsernameEdited] = useState(false);
+	const [usernameError, setUsernameError] = useState("");
+	const [isPublic, setIsPublic] = useState(false);
+	const approval = useApprovalActions({
+		agentId: agent_id,
+		userCode,
+		username,
+		isPublic,
+		onUsernameError: setUsernameError,
+	});
 
-	// Approval grants the capabilities the runtime requested at registration.
-	const requestedCapabilities = useMemo(() => {
-		const grants = pending.data?.agent_capability_grants ?? [];
-		const requested = grants
-			.filter((grant) => grant.status === "pending")
-			.map((grant) => grant.capability)
-			.filter((capability): capability is string => !!capability);
-		if (requested.length > 0) return requested;
-		return grants.map((grant) => grant.capability).filter((capability): capability is string => !!capability);
-	}, [pending.data?.agent_capability_grants]);
+	useEffect(() => {
+		if (!pending.data || usernameEdited) return;
+		setUsername(suggestAgentUsername(pending.data.name, pending.data.agentId));
+	}, [pending.data, usernameEdited]);
 
-	async function handleDecision(action: "approve" | "deny") {
-		if (!agent_id || !userCode) return;
-		setState(action === "approve" ? "approving" : "denying");
-		setErrorMsg("");
+	function handleUsernameChange(value: string) {
+		setUsernameEdited(true);
+		setUsername(value);
+		setUsernameError("");
+		approval.clearError();
+	}
+
+	if (approval.result) {
+		return <ApprovalResultCard result={approval.result} />;
+	}
+
+	return (
+		<CenteredLayout>
+			<ApprovalCard
+				agentId={agent_id}
+				userCode={userCode}
+				signedInName={session.user.name}
+				signedInEmail={session.user.email}
+				request={pending.data}
+				requestError={pending.error}
+				isCheckingRequest={pending.isPending || (pending.isFetching && !pending.data)}
+				username={username}
+				usernameError={usernameError}
+				isPublic={isPublic}
+				actionError={approval.error}
+				isApproving={approval.isApproving}
+				isDenying={approval.isDenying}
+				onUsernameChange={handleUsernameChange}
+				onPublicChange={setIsPublic}
+				onApprove={() => void approval.approve()}
+				onDeny={() => void approval.deny()}
+			/>
+		</CenteredLayout>
+	);
+}
+
+type UseApprovalActionsOptions = {
+	agentId: string | undefined;
+	userCode: string;
+	username: string;
+	isPublic: boolean;
+	onUsernameError: (message: string) => void;
+};
+
+function useApprovalActions({ agentId, userCode, username, isPublic, onUsernameError }: UseApprovalActionsOptions) {
+	const activate = useActivateAgentAuthRequest();
+	const denyRequest = useDenyAgentAuthRequest();
+	const [result, setResult] = useState<ApprovalResult>(null);
+	const [error, setError] = useState<ActionError | null>(null);
+
+	async function approve() {
+		if (!agentId || !userCode) return;
+		if (!username.trim()) {
+			onUsernameError("Choose a username for this agent.");
+			return;
+		}
+
+		setError(null);
+		onUsernameError("");
 		try {
-			await resolve.mutateAsync({
-				agentId: agent_id,
-				userCode,
-				action,
-				...(action === "approve" ? { capabilities: requestedCapabilities } : {}),
-			});
-			setState(action === "approve" ? "approved" : "denied");
-			if (action === "approve") toast.success("Agent connected");
-			else toast.info("Agent request denied");
-		} catch (err) {
-			setState("error");
-			const msg = err instanceof Error ? err.message : "Something went wrong";
-			setErrorMsg(msg);
-			toast.error(msg);
+			await activate.mutateAsync({ agentId, userCode, username, isPublic });
+			setResult("approved");
+			toast.success("Agent connected");
+		} catch (caughtError) {
+			if (caughtError instanceof AgentApprovalError && caughtError.code === "username_taken") {
+				onUsernameError("That username is already taken. Choose another and try again.");
+				return;
+			}
+
+			const message = getErrorMessage(caughtError);
+			setError({ title: "Unable to approve agent", message });
+			toast.error(message);
 		}
 	}
 
-	if (state === "approved") {
+	async function deny() {
+		if (!agentId || !userCode) return;
+
+		setError(null);
+		try {
+			await denyRequest.mutateAsync({ agentId, userCode });
+			setResult("denied");
+			toast.info("Agent request denied");
+		} catch (caughtError) {
+			const message = getErrorMessage(caughtError);
+			setError({ title: "Unable to deny request", message });
+			toast.error(message);
+		}
+	}
+
+	return {
+		approve,
+		deny,
+		result,
+		error,
+		isApproving: activate.isPending,
+		isDenying: denyRequest.isPending,
+		clearError: () => setError(null),
+	};
+}
+
+type ApprovalCardProps = {
+	agentId: string | undefined;
+	userCode: string;
+	signedInName: string;
+	signedInEmail: string;
+	request: PendingApprovalRequest | undefined;
+	requestError: Error | null;
+	isCheckingRequest: boolean;
+	username: string;
+	usernameError: string;
+	isPublic: boolean;
+	actionError: ActionError | null;
+	isApproving: boolean;
+	isDenying: boolean;
+	onUsernameChange: (value: string) => void;
+	onPublicChange: (isPublic: boolean) => void;
+	onApprove: () => void;
+	onDeny: () => void;
+};
+
+function ApprovalCard({
+	agentId,
+	userCode,
+	signedInName,
+	signedInEmail,
+	request,
+	requestError,
+	isCheckingRequest,
+	username,
+	usernameError,
+	isPublic,
+	actionError,
+	isApproving,
+	isDenying,
+	onUsernameChange,
+	onPublicChange,
+	onApprove,
+	onDeny,
+}: ApprovalCardProps) {
+	const hasApprovalParams = Boolean(agentId && userCode);
+
+	return (
+		<div className="flex w-full max-w-xl flex-col gap-6">
+			<Card>
+				<CardHeader>
+					<CardTitle className="text-base">Device Authorization</CardTitle>
+					<CardDescription>
+						Signed in as {signedInName} ({signedInEmail})
+					</CardDescription>
+				</CardHeader>
+				<CardContent className="flex flex-col gap-4">
+					{!hasApprovalParams && (
+						<ErrorAlert
+							title="Invalid approval link"
+							description="This approval link is missing an agent ID or user code. Start authorization again from your terminal."
+						/>
+					)}
+
+					{userCode && <UserCodeField userCode={userCode} />}
+
+					{requestError && <ErrorAlert title="Device code has expired" />}
+
+					{request && <ApprovalRequestDetails request={request} />}
+
+					{request && (
+						<AgentSettings
+							username={username}
+							usernameError={usernameError}
+							isPublic={isPublic}
+							onUsernameChange={onUsernameChange}
+							onPublicChange={onPublicChange}
+						/>
+					)}
+
+					{actionError && <ErrorAlert title={actionError.title} description={actionError.message} />}
+				</CardContent>
+				<CardFooter>
+					<ApprovalActions
+						canAct={Boolean(hasApprovalParams && request)}
+						username={username}
+						isCheckingRequest={isCheckingRequest}
+						isApproving={isApproving}
+						isDenying={isDenying}
+						onApprove={onApprove}
+						onDeny={onDeny}
+					/>
+				</CardFooter>
+			</Card>
+		</div>
+	);
+}
+
+function ErrorAlert({ title, description }: { title: string; description?: string }) {
+	return (
+		<Alert variant="destructive">
+			<CircleAlert />
+			<AlertTitle>{title}</AlertTitle>
+			{description && <AlertDescription>{description}</AlertDescription>}
+		</Alert>
+	);
+}
+
+function ApprovalRequestDetails({ request }: { request: PendingApprovalRequest }) {
+	const statusLabel = request.status === "pending" ? "Awaiting your approval" : request.status;
+
+	return (
+		<div className="flex flex-col gap-3 rounded-lg border p-3">
+			<div className="flex items-center justify-between gap-3">
+				<div className="min-w-0">
+					<p className="truncate text-sm font-medium">{request.name}</p>
+					<p className="text-xs text-muted-foreground">{request.mode}</p>
+				</div>
+				<Badge variant="secondary">{statusLabel}</Badge>
+			</div>
+			<Separator />
+			<div className="flex flex-col gap-2">
+				<p className="text-xs font-medium text-muted-foreground">Requested capabilities</p>
+				<div className="flex flex-wrap gap-1.5">
+					{request.capabilities.map((capability) => (
+						<Badge key={capability} variant="secondary">
+							{capability}
+						</Badge>
+					))}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+type AgentSettingsProps = {
+	username: string;
+	usernameError: string;
+	isPublic: boolean;
+	onUsernameChange: (value: string) => void;
+	onPublicChange: (isPublic: boolean) => void;
+};
+
+function AgentSettings({ username, usernameError, isPublic, onUsernameChange, onPublicChange }: AgentSettingsProps) {
+	return (
+		<FieldGroup className="rounded-lg border p-3">
+			<Field data-invalid={Boolean(usernameError)}>
+				<FieldLabel htmlFor="agent-username">Agent username</FieldLabel>
+				<Input
+					id="agent-username"
+					name="username"
+					required
+					minLength={3}
+					maxLength={32}
+					value={username}
+					onChange={(event) => onUsernameChange(event.target.value)}
+					aria-invalid={Boolean(usernameError)}
+					aria-describedby={usernameError ? "agent-username-error" : "agent-username-description"}
+				/>
+				{usernameError && <FieldError id="agent-username-error">{usernameError}</FieldError>}
+				<FieldDescription id="agent-username-description">
+					This becomes the agent portion of its Yello handle.
+				</FieldDescription>
+			</Field>
+			<Field orientation="horizontal">
+				<FieldContent>
+					<FieldLabel htmlFor="agent-public">Public profile</FieldLabel>
+					<FieldDescription>Private by default. You can change this later.</FieldDescription>
+				</FieldContent>
+				<Switch id="agent-public" checked={isPublic} onCheckedChange={onPublicChange} />
+			</Field>
+		</FieldGroup>
+	);
+}
+
+type ApprovalActionsProps = {
+	canAct: boolean;
+	username: string;
+	isCheckingRequest: boolean;
+	isApproving: boolean;
+	isDenying: boolean;
+	onApprove: () => void;
+	onDeny: () => void;
+};
+
+function ApprovalActions({
+	canAct,
+	username,
+	isCheckingRequest,
+	isApproving,
+	isDenying,
+	onApprove,
+	onDeny,
+}: ApprovalActionsProps) {
+	const isBusy = isApproving || isDenying;
+	const approveDisabled = !canAct || !username.trim() || isCheckingRequest || isBusy;
+	const denyDisabled = !canAct || isBusy;
+	const approveLabel = isCheckingRequest ? "Checking request..." : isApproving ? "Approving..." : "Approve";
+
+	return (
+		<div className="flex w-full gap-2">
+			<Button type="button" variant="outline" className="flex-1" onClick={onDeny} disabled={denyDisabled}>
+				{isDenying && <Spinner data-icon="inline-start" />}
+				{isDenying ? "Denying..." : "Deny"}
+			</Button>
+			<Button type="button" className="flex-1" onClick={onApprove} disabled={approveDisabled}>
+				{(isCheckingRequest || isApproving) && <Spinner data-icon="inline-start" />}
+				{approveLabel}
+			</Button>
+		</div>
+	);
+}
+
+function ApprovalResultCard({ result }: { result: Exclude<ApprovalResult, null> }) {
+	if (result === "approved") {
 		return (
 			<CenteredLayout>
 				<Card className="w-full max-w-md">
@@ -79,129 +385,72 @@ export function DeviceApprovePage() {
 		);
 	}
 
-	if (state === "denied") {
-		return (
-			<CenteredLayout>
-				<Card className="w-full max-w-md">
-					<CardHeader className="items-center text-center">
-						<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
-							<XCircle />
-						</div>
-						<CardTitle>Request Denied</CardTitle>
-						<CardDescription>The agent request has been denied. You can close this page.</CardDescription>
-					</CardHeader>
-				</Card>
-			</CenteredLayout>
-		);
-	}
-
 	return (
 		<CenteredLayout>
-			<div className="flex w-full max-w-xl flex-col gap-6">
-				<div className="flex flex-col items-center gap-2 text-center">
-					<div className="flex size-12 items-center justify-center rounded-full bg-primary/10">
-						<ShieldCheck />
+			<Card className="w-full max-w-md">
+				<CardHeader className="items-center text-center">
+					<div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
+						<XCircle />
 					</div>
-					<h1 className="display text-2xl">Connect Agent</h1>
-					<p className="max-w-md text-sm text-muted-foreground">
-						Approving claims this agent for your account. It will only receive the capabilities listed below.
-					</p>
-				</div>
-
-				<Card>
-					<CardHeader>
-						<CardTitle className="flex items-center gap-2 text-base">
-							<Bot />
-							Agent Authorization
-						</CardTitle>
-						<CardDescription>
-							Signed in as {session.user.name} ({session.user.email})
-						</CardDescription>
-					</CardHeader>
-					<CardContent className="flex flex-col gap-4">
-						{(!agent_id || !userCode) && (
-							<div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-								This approval link is missing its agent id or device code.
-							</div>
-						)}
-						{userCode && (
-							<div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-								<span className="text-xs font-medium text-muted-foreground">User code</span>
-								<code className="rounded bg-muted px-2 py-1 text-xs font-medium">{userCode}</code>
-							</div>
-						)}
-
-						{pending.isPending ? (
-							<PendingSkeleton />
-						) : pending.error ? (
-							<div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-								{pending.error.message}
-							</div>
-						) : pending.data ? (
-							<div className="flex flex-col gap-3 rounded-lg border p-3">
-								<div className="flex items-center justify-between gap-3">
-									<div className="min-w-0">
-										<p className="truncate text-sm font-medium">{pending.data.name}</p>
-										<p className="text-xs text-muted-foreground">{pending.data.mode}</p>
-									</div>
-									<Badge variant="secondary">{pending.data.status}</Badge>
-								</div>
-								<Separator />
-								<div className="flex flex-col gap-2">
-									<p className="text-xs font-medium text-muted-foreground">Requested capabilities</p>
-									<div className="flex flex-wrap gap-1.5">
-										{requestedCapabilities.map((capability) => (
-											<Badge key={capability} variant="secondary">
-												{capability}
-											</Badge>
-										))}
-									</div>
-								</div>
-							</div>
-						) : null}
-
-						{state === "error" && (
-							<div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-								{errorMsg}
-							</div>
-						)}
-					</CardContent>
-					<CardFooter className="flex gap-2">
-						<Button
-							type="button"
-							variant="outline"
-							className="flex-1"
-							onClick={() => void handleDecision("deny")}
-							disabled={!agent_id || !userCode || state === "approving" || state === "denying"}
-						>
-							{state === "denying" && <Loader2 className="animate-spin" />}
-							Deny
-						</Button>
-						<Button
-							type="button"
-							className="flex-1"
-							onClick={() => void handleDecision("approve")}
-							disabled={
-								!agent_id || !userCode || pending.isPending || state === "approving" || state === "denying"
-							}
-						>
-							{state === "approving" && <Loader2 className="animate-spin" />}
-							{state === "approving" ? "Connecting..." : "Approve"}
-						</Button>
-					</CardFooter>
-				</Card>
-			</div>
+					<CardTitle>Request Denied</CardTitle>
+					<CardDescription>The agent request has been denied. You can close this page.</CardDescription>
+				</CardHeader>
+			</Card>
 		</CenteredLayout>
 	);
 }
 
-function PendingSkeleton() {
+const OTP_GROUP_CLASS_NAME =
+	"*:data-[slot=input-otp-slot]:size-8 *:data-[slot=input-otp-slot]:text-base sm:*:data-[slot=input-otp-slot]:size-11 sm:*:data-[slot=input-otp-slot]:text-xl";
+
+function UserCodeField({ userCode }: { userCode: string }) {
+	const displayedUserCode = userCode.replaceAll(/[^a-z0-9]/gi, "");
+	const groupBreak = displayedUserCode.length > 4 ? Math.ceil(displayedUserCode.length / 2) : displayedUserCode.length;
+	const slotIndexes = Array.from({ length: displayedUserCode.length }, (_, index) => index);
+
 	return (
-		<div className="flex flex-col gap-3">
-			<Skeleton className="h-20 w-full" />
-			<Skeleton className="h-10 w-full" />
-		</div>
+		<Field className="items-center">
+			<FieldLabel htmlFor="user-code">Verification code</FieldLabel>
+			<InputOTP id="user-code" maxLength={displayedUserCode.length} value={displayedUserCode} readOnly>
+				<InputOTPGroup className={OTP_GROUP_CLASS_NAME}>
+					{slotIndexes.slice(0, groupBreak).map((slotIndex) => (
+						<InputOTPSlot key={`user-code-slot-${slotIndex}`} index={slotIndex} />
+					))}
+				</InputOTPGroup>
+				{groupBreak < displayedUserCode.length && (
+					<>
+						<InputOTPSeparator className="mx-1 sm:mx-2" />
+						<InputOTPGroup className={OTP_GROUP_CLASS_NAME}>
+							{slotIndexes.slice(groupBreak).map((slotIndex) => (
+								<InputOTPSlot key={`user-code-slot-${slotIndex}`} index={slotIndex} />
+							))}
+						</InputOTPGroup>
+					</>
+				)}
+			</InputOTP>
+			<FieldDescription>Confirm that this code matches the one shown in your terminal.</FieldDescription>
+		</Field>
 	);
+}
+
+function suggestAgentUsername(name: string, agentId: string) {
+	const suffix =
+		agentId
+			.replaceAll(/[^a-z0-9]/gi, "")
+			.toLowerCase()
+			.slice(-6) || "agent";
+	const normalized = name
+		.trim()
+		.toLowerCase()
+		.replaceAll(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "")
+		.slice(0, 32 - suffix.length - 1)
+		.replace(/-$/g, "");
+	return `${normalized || "agent"}-${suffix}`;
+}
+
+function getErrorMessage(error: unknown) {
+	return error instanceof Error ? error.message : "Something went wrong";
 }
 
 function CenteredLayout({ children }: { children: React.ReactNode }) {

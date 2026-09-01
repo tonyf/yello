@@ -10,6 +10,7 @@ import {
 } from "@server/infra/email";
 import { logger, serializeError } from "@server/infra/logger";
 import { getPortlessTrustedOrigins, getWebUrl } from "@server/infra/portless";
+import { DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core/contracts";
 import { autumn } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -68,6 +69,13 @@ async function registeringHostOwnerId(headers: Headers | undefined): Promise<str
 	return host?.userId ?? null;
 }
 
+function hasExactDefaultCapabilities(value: unknown): boolean {
+	if (!Array.isArray(value) || !value.every((capability) => typeof capability === "string")) return false;
+	if (value.length !== DEFAULT_AGENT_CAPABILITIES.length) return false;
+	const requested = new Set(value);
+	return DEFAULT_AGENT_CAPABILITIES.every((capability) => requested.has(capability));
+}
+
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
@@ -112,7 +120,7 @@ export const auth = betterAuth({
 					inviteUrl: `${getWebUrl()}/invitations/${data.id}`,
 				});
 			},
-			allowUserToCreateOrganization: async (user) => {
+			allowUserToCreateOrganization: async (_user) => {
 				// const subscription = await getSubscription(user.id);
 				return true;
 			},
@@ -126,6 +134,15 @@ export const auth = betterAuth({
 		// concurrent approvals can slip past by one and Autumn reconciliation
 		// catches the drift.
 		before: createAuthMiddleware(async (ctx) => {
+			if (ctx.path === "/host/create") {
+				const defaultCapabilities = (ctx.body as { default_capabilities?: unknown } | undefined)
+					?.default_capabilities;
+				if (defaultCapabilities !== undefined && !hasExactDefaultCapabilities(defaultCapabilities)) {
+					throw new APIError("BAD_REQUEST", {
+						message: "Hosts may only use Yello's default agent capabilities.",
+					});
+				}
+			}
 			const ownerId = await agentQuotaSubject(ctx);
 			if (!ownerId) return;
 			const [owned] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, ownerId));

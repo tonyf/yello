@@ -316,6 +316,30 @@ describe("createApiClient auth sources", () => {
 		expect(authHeader(capturedRequest(captured, 0))).toBe("Bearer file-token");
 	});
 
+	test("a stored human session activates its local agent host", async () => {
+		const dir = useTempConfigDir();
+		writeFileSync(
+			join(dir, "session.json"),
+			JSON.stringify({
+				version: 1,
+				token: "file-token",
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+			}),
+		);
+		const captured = stubFetch(() => jsonResponse({ hostId: "host-1", default_capabilities: [], status: "active" }));
+
+		await createApiClient("http://server.test", { auth: "human" }).activateAgentAuthHost("Local CLI");
+
+		const request = capturedRequest(captured, 0);
+		expect(request.url).toBe("http://server.test/api/auth/host/create");
+		expect(authHeader(request)).toBe("Bearer file-token");
+		const body = JSON.parse(String(request.init.body));
+		expect(body.name).toBe("Local CLI");
+		expect(body.public_key).toMatchObject({ kty: "OKP", crv: "Ed25519" });
+		expect(body.default_capabilities).toBeUndefined();
+	});
+
 	test("is unauthenticated with no env token and no session file", () => {
 		useTempConfigDir();
 		const client = createApiClient("http://server.test");
@@ -927,6 +951,34 @@ describe("agent runtime auth", () => {
 		expect(payload.sub).toBe("agent-1");
 		expect(payload.aud).toBe("http://server.test");
 		expect(payload.capabilities).toEqual(["profile:read"]);
+	});
+
+	test("requests publication elevation and scopes visibility mutations separately", async () => {
+		await useAgentAuthConnection(["profile:update", "profile:publish"]);
+		const captured = stubFetch(() => jsonResponse({}));
+		const client = createApiClient("http://server.test", { auth: "agent" });
+
+		await client.requestAgentCapabilities(["profile:publish"], "Publish in the directory");
+		await client.publishAgent("agent-1");
+		await client.unpublishAgent("agent-1");
+
+		expect(capturedRequest(captured, 0).url).toBe("http://server.test/api/auth/agent/request-capability");
+		expect(capturedRequest(captured, 0).init.body).toBe(
+			JSON.stringify({ capabilities: ["profile:publish"], reason: "Publish in the directory" }),
+		);
+		expect(new URL(capturedRequest(captured, 1).url).pathname).toBe("/api/agents/agent-1/publication");
+		expect(capturedRequest(captured, 1).init.method).toBe("PUT");
+		expect(new URL(capturedRequest(captured, 2).url).pathname).toBe("/api/agents/agent-1/publication");
+		expect(capturedRequest(captured, 2).init.method).toBe("DELETE");
+
+		const capabilityClaims = captured.slice(1).map((entry) => {
+			const header = authHeader(capturedRequest([entry], 0));
+			if (!header) throw new Error("Expected Authorization header");
+			const payload = header.slice("Bearer ".length).split(".")[1];
+			if (!payload) throw new Error("Expected JWT payload");
+			return JSON.parse(Buffer.from(payload, "base64url").toString()).capabilities;
+		});
+		expect(capabilityClaims).toEqual([["profile:publish"], ["profile:update"]]);
 	});
 });
 

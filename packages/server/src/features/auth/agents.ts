@@ -1,7 +1,7 @@
 import type { AgentSession, Capability } from "@better-auth/agent-auth";
 import { agentAuth } from "@better-auth/agent-auth";
-import { generateUsername } from "@server/features/agents/username";
 import { getWebUrl } from "@server/infra/portless";
+import { DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core/contracts";
 import type { BetterAuthPlugin } from "better-auth";
 
 export const CAPABILITIES: Capability[] = [
@@ -20,6 +20,13 @@ export const CAPABILITIES: Capability[] = [
 				description: { type: "string" },
 			},
 		},
+	},
+	{
+		name: "profile:publish",
+		description: "Publish the linked Yello agent in the public directory.",
+		approvalStrength: "session",
+		grantTTL: 10 * 60,
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: "contacts:list",
@@ -124,6 +131,7 @@ export const agentAuthPlugin = agentAuth({
 	approvalMethods: ["device_authorization"],
 	deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 	capabilities: CAPABILITIES,
+	defaultHostCapabilities: [...DEFAULT_AGENT_CAPABILITIES],
 });
 
 // Yello-owned columns on the agent-auth plugin's `agent` model. Better Auth merges

@@ -9,6 +9,7 @@ import type { PiiModes } from "./pii-patterns";
 export const YELLO_AGENT_CAPABILITIES = [
 	"profile:read",
 	"profile:update",
+	"profile:publish",
 	//
 	"contacts:list",
 	"contacts:request",

@@ -390,15 +390,24 @@ export type AgentRuntimeRegisterResponse = {
 	status: string;
 	mode: string;
 	agent_capability_grants: Array<{ capability: string; status: string }>;
-	approval?: {
-		method: string;
-		device_code?: string;
-		verification_uri?: string;
-		verification_uri_complete?: string;
-		user_code?: string;
-		expires_in?: number;
-		interval?: number;
-	};
+	approval?: AgentApproval;
+};
+
+export type AgentApproval = {
+	method: string;
+	device_code?: string;
+	verification_uri?: string;
+	verification_uri_complete?: string;
+	user_code?: string;
+	expires_in?: number;
+	interval?: number;
+};
+
+export type AgentCapabilityRequestResponse = {
+	agent_id: string;
+	status: string;
+	agent_capability_grants: Array<{ capability: string; status: string }>;
+	approval?: AgentApproval;
 };
 
 export type CurrentAgentRuntimeResponse = {
@@ -992,6 +1001,7 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			host_name?: string;
 			login_hint?: string;
 			binding_message?: string;
+			force_approval?: boolean;
 		}): Promise<{ response: AgentRuntimeRegisterResponse; connection: AgentAuthConnection }> {
 			const host = await getOrCreateAgentAuthHost(input.host_name);
 			const agentKeypair = await createAgentKeypair();
@@ -1030,6 +1040,31 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			return { response, connection };
 		},
 
+		async activateAgentAuthHost(hostName?: string): Promise<{
+			hostId: string;
+			default_capabilities: string[];
+			status: string;
+		}> {
+			const host = await getOrCreateAgentAuthHost(hostName);
+			return request("/api/auth/host/create", {
+				method: "POST",
+				body: JSON.stringify({
+					name: hostName ?? host.hostName,
+					public_key: host.hostPublicJwk,
+				}),
+			});
+		},
+
+		async requestAgentCapabilities(
+			capabilities: YelloAgentCapability[],
+			reason?: string,
+		): Promise<AgentCapabilityRequestResponse> {
+			return request<AgentCapabilityRequestResponse>("/api/auth/agent/request-capability", {
+				method: "POST",
+				body: JSON.stringify({ capabilities, ...(reason ? { reason } : {}) }),
+			});
+		},
+
 		async refreshCurrentAgentRuntime(): Promise<CurrentAgentRuntimeResponse | null> {
 			return refreshAgentConnectionFromServer();
 		},
@@ -1048,6 +1083,25 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 			}
 
 			throw new Error("Timed out waiting for agent runtime approval.");
+		},
+
+		async waitForAgentCapabilities(
+			capabilities: YelloAgentCapability[],
+			input: { timeoutMs?: number; intervalMs?: number } = {},
+		): Promise<CurrentAgentRuntimeResponse> {
+			const timeoutMs = input.timeoutMs ?? 10 * 60 * 1000;
+			const intervalMs = input.intervalMs ?? 5000;
+			const startedAt = Date.now();
+
+			while (Date.now() - startedAt < timeoutMs) {
+				const current = await refreshAgentConnectionFromServer();
+				if (current && capabilities.every((capability) => current.grantedCapabilities.includes(capability))) {
+					return current;
+				}
+				await new Promise((resolve) => setTimeout(resolve, intervalMs));
+			}
+
+			throw new Error(`Timed out waiting for capability approval: ${capabilities.join(", ")}.`);
 		},
 
 		async getSession(): Promise<Session | null> {
@@ -1230,12 +1284,29 @@ export function createApiClient(baseUrl: string, clientOptions: ApiClientOptions
 				username?: string;
 				description?: string | null;
 				image?: string | null;
-				isPublic?: boolean;
 			},
 		): Promise<Agent> {
 			return unwrap<Agent>(
 				await rpc.agents[":id"].$patch(
 					{ param: { id: agentId }, json: patch },
+					{ headers: await buildHeaders({ capability: "profile:update" }) },
+				),
+			);
+		},
+
+		async publishAgent(agentId: string): Promise<Agent> {
+			return unwrap<Agent>(
+				await rpc.agents[":id"].publication.$put(
+					{ param: { id: agentId } },
+					{ headers: await buildHeaders({ capability: "profile:publish" }) },
+				),
+			);
+		},
+
+		async unpublishAgent(agentId: string): Promise<Agent> {
+			return unwrap<Agent>(
+				await rpc.agents[":id"].publication.$delete(
+					{ param: { id: agentId } },
 					{ headers: await buildHeaders({ capability: "profile:update" }) },
 				),
 			);

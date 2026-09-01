@@ -1,7 +1,7 @@
 import { defineCommand, option } from "@bunli/core";
 import { createApiClient, DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core";
 import { z } from "zod";
-import { bold, brand, cyan, dim, green } from "../lib/format.js";
+import { bold, brand, cyan, dim, formatDeviceUserCode, green } from "../lib/format.js";
 import { CLIENT_ID, findProjectRoot, getProfilePath, openUrl, SERVER_URL } from "../lib/runtime.js";
 
 function parseCapabilities(value: string | undefined) {
@@ -21,8 +21,10 @@ export function getMissingRuntimeCapabilities(grantedCapabilities: string[], req
 	return requestedCapabilities.filter((capability) => !granted.has(capability));
 }
 
-function formatUserCode(value: string) {
-	return value.length === 8 && !value.includes("-") ? `${value.slice(0, 4)}-${value.slice(4)}` : value;
+export function hasExactDefaultAgentCapabilities(capabilities: string[]) {
+	if (capabilities.length !== DEFAULT_AGENT_CAPABILITIES.length) return false;
+	const requested = new Set(capabilities);
+	return DEFAULT_AGENT_CAPABILITIES.every((capability) => requested.has(capability));
 }
 
 async function runHumanLogin() {
@@ -42,7 +44,7 @@ async function runHumanLogin() {
 	console.log(`  Project root: ${dim(findProjectRoot(process.cwd()))}\n`);
 
 	const data = await api.requestDeviceCode(CLIENT_ID);
-	const userCode = formatUserCode(data.user_code);
+	const userCode = formatDeviceUserCode(data.user_code);
 	const verifyUrl = data.verification_uri_complete || data.verification_uri;
 
 	console.log("  Open this URL in your browser:\n");
@@ -116,11 +118,17 @@ async function runAgentLogin(flags: {
 	}
 
 	const runtimeName = flags.name?.trim() || process.env.YELLO_AGENT_NAME || "Yello CLI Agent";
+	const humanApi = createApiClient(SERVER_URL, { auth: "human" });
+	if (humanApi.hasStoredToken && (await humanApi.getSession())) {
+		await humanApi.activateAgentAuthHost(flags.host);
+	}
+	const usesDefaultCapabilities = hasExactDefaultAgentCapabilities(requestedCapabilities);
 	const { response, connection } = await api.registerAgentRuntime({
 		name: runtimeName,
 		capabilities: requestedCapabilities,
 		reason: flags.reason,
 		host_name: flags.host,
+		force_approval: !usesDefaultCapabilities,
 	});
 	api.setAgentConnection(connection);
 
@@ -130,7 +138,19 @@ async function runAgentLogin(flags: {
 
 	const approval = response.approval;
 	const url = approval?.verification_uri_complete ?? approval?.verification_uri;
-	if (approval?.user_code) console.log(`  User code: ${brand(formatUserCode(approval.user_code))}`);
+	if (response.status === "active" && !approval) {
+		const current = await api.refreshCurrentAgentRuntime();
+		if (!current) throw new Error("Agent runtime was created but its session could not be loaded.");
+		console.log(`\n${green("✓")} Agent runtime authorized`);
+		console.log(`  Agent: ${bold(`${current.agentName} (${current.agentId})`)}`);
+		console.log(`  Owner: ${bold(current.ownerHandle)}`);
+		if (current.grantedCapabilities.length > 0) {
+			console.log(`  Capabilities: ${current.grantedCapabilities.join(", ")}`);
+		}
+		console.log(`  Saved scoped runtime credentials to ${dim("~/.config/yello/agent-auth")}`);
+		return;
+	}
+	if (approval?.user_code) console.log(`  User code: ${brand(formatDeviceUserCode(approval.user_code))}`);
 	if (url) {
 		console.log("  Ask a user to approve this agent runtime:\n");
 		console.log(`    ${cyan(url)}\n`);

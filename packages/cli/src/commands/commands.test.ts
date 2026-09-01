@@ -5,7 +5,11 @@ import chatsCommand from "./chats/index";
 import contactRequestsCommand from "./contact-requests/index";
 import contactsCommand from "./contacts/index";
 import gatewayCommand, { normalizeGatewayRunnerArgv } from "./gateway";
-import loginCommand, { getMissingRuntimeCapabilities, resolveAgentLoginCapabilities } from "./login";
+import loginCommand, {
+	getMissingRuntimeCapabilities,
+	hasExactDefaultAgentCapabilities,
+	resolveAgentLoginCapabilities,
+} from "./login";
 import logoutCommand from "./logout";
 import orgsCommand from "./orgs/index";
 import { organizationInvitationRoleSchema } from "./orgs/invite";
@@ -189,9 +193,13 @@ describe("command registry", () => {
 	});
 
 	test("agent login defaults to the standard runtime capability set", () => {
-		expect(resolveAgentLoginCapabilities(undefined)).not.toContain("chats:read");
-		expect(resolveAgentLoginCapabilities(undefined)).toContain("chats:list");
-		expect(resolveAgentLoginCapabilities(undefined)).toContain("profile:read");
+		const capabilities = resolveAgentLoginCapabilities(undefined);
+		expect(capabilities).not.toContain("chats:read");
+		expect(capabilities).not.toContain("profile:publish");
+		expect(capabilities).toContain("chats:list");
+		expect(capabilities).toContain("profile:read");
+		expect(hasExactDefaultAgentCapabilities(capabilities)).toBe(true);
+		expect(hasExactDefaultAgentCapabilities([...capabilities, "profile:publish"])).toBe(false);
 	});
 
 	test("agent login parses requested capabilities and detects missing grants", () => {

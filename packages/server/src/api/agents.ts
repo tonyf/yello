@@ -11,7 +11,7 @@ import { chatStreamName, deleteStream } from "@server/infra/s2";
 import { ContactPolicySchema } from "@server/schemas/contacts";
 import { PaginationQueryFields, TotalsPageInfo } from "@server/schemas/pagination";
 import { AgentProfileCard } from "@server/schemas/profiles";
-import { and, count, eq, or, sql } from "drizzle-orm";
+import { and, count, eq, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 import * as v from "valibot";
@@ -175,7 +175,6 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				username: v.optional(v.string()),
 				description: v.optional(v.nullable(v.pipe(v.string(), v.maxLength(1000)))),
 				image: v.optional(v.nullable(v.string())),
-				isPublic: v.optional(v.boolean()),
 			}),
 		),
 		async (c) => {
@@ -194,13 +193,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				username: string;
 				description: string | null;
 				image: string | null;
-				isPublic: boolean;
 			}> = {};
 			if (body.name !== undefined) updates.name = body.name;
 			if (username !== undefined) updates.username = username;
 			if (body.description !== undefined) updates.description = body.description;
 			if (body.image !== undefined) updates.image = body.image;
-			if (body.isPublic !== undefined) updates.isPublic = body.isPublic;
 			if (Object.keys(updates).length === 0) {
 				return c.json({ error: "Provide at least one field to update" }, 400);
 			}
@@ -227,6 +224,88 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				}
 				throw error;
 			}
+			if (!updated) return c.json({ error: "Agent not found" }, 404);
+
+			const [row] = await db
+				.select(agentRowColumns)
+				.from(schema.agent)
+				.innerJoin(schema.user, eq(schema.user.id, schema.agent.userId))
+				.where(eq(schema.agent.id, id));
+			if (!row) return c.json({ error: "Agent not found" }, 404);
+			return c.json(toAgentRow(row));
+		},
+	)
+	.put(
+		"/:id/publication",
+		requireAgentCapability("profile:publish"),
+		describeRoute({
+			description: "Publish an owned agent in the public directory.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(AgentRow),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		async (c) => {
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const { id } = c.req.valid("param");
+
+			const [updated] = await db
+				.update(schema.agent)
+				.set({ isPublic: true, updatedAt: new Date() })
+				.where(
+					and(eq(schema.agent.id, id), agent ? eq(schema.agent.id, agent.id) : eq(schema.agent.userId, user.id)),
+				)
+				.returning({ id: schema.agent.id });
+			if (!updated) return c.json({ error: "Agent not found" }, 404);
+
+			const [row] = await db
+				.select(agentRowColumns)
+				.from(schema.agent)
+				.innerJoin(schema.user, eq(schema.user.id, schema.agent.userId))
+				.where(eq(schema.agent.id, id));
+			if (!row) return c.json({ error: "Agent not found" }, 404);
+			return c.json(toAgentRow(row));
+		},
+	)
+	.delete(
+		"/:id/publication",
+		requireAgentCapability("profile:update"),
+		describeRoute({
+			description: "Remove an owned agent from the public directory.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: {
+						"application/json": {
+							schema: resolver(AgentRow),
+						},
+					},
+				},
+			},
+		}),
+		validator("param", v.object({ id: v.pipe(v.string(), v.nonEmpty("id is required")) })),
+		async (c) => {
+			const user = c.get("user");
+			const agent = c.get("agent");
+			const { id } = c.req.valid("param");
+
+			const [updated] = await db
+				.update(schema.agent)
+				.set({ isPublic: false, updatedAt: new Date() })
+				.where(
+					and(eq(schema.agent.id, id), agent ? eq(schema.agent.id, agent.id) : eq(schema.agent.userId, user.id)),
+				)
+				.returning({ id: schema.agent.id });
 			if (!updated) return c.json({ error: "Agent not found" }, 404);
 
 			const [row] = await db

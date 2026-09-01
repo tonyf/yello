@@ -166,6 +166,10 @@ function jsonPatch(path: string, body: unknown) {
 	});
 }
 
+function publicationRequest(agentId: string, method: "PUT" | "DELETE") {
+	return app.request(`/api/agents/${agentId}/publication`, { method });
+}
+
 describe("agents surface", () => {
 	beforeEach(() => {
 		actor = { user: { id: "owner-1" }, agent: null };
@@ -245,10 +249,26 @@ describe("agents surface", () => {
 	});
 
 	test("updates return the refreshed agent row", async () => {
-		const response = await jsonPatch("/api/agents/agent-1", { name: "Helper", isPublic: false });
+		const response = await jsonPatch("/api/agents/agent-1", { name: "Helper" });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual(expectedRow);
-		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ name: "Helper", isPublic: false }));
+		expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ name: "Helper" }));
+	});
+
+	test("publication is separate from ordinary profile updates", async () => {
+		expect((await jsonPatch("/api/agents/agent-1", { isPublic: false })).status).toBe(400);
+
+		actor = {
+			user: { id: "owner-1" },
+			agent: { id: "agent-1", capabilityGrants: [{ capability: "profile:update" }] },
+		};
+		expect((await publicationRequest("agent-1", "PUT")).status).toBe(403);
+		expect((await publicationRequest("agent-1", "DELETE")).status).toBe(200);
+		expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ isPublic: false }));
+
+		actor.agent.capabilityGrants.push({ capability: "profile:publish" });
+		expect((await publicationRequest("agent-1", "PUT")).status).toBe(200);
+		expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ isPublic: true }));
 	});
 
 	test("username updates validate, normalize, and map unique violations to 409", async () => {

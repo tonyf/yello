@@ -111,4 +111,94 @@ describe("agents update", () => {
 			},
 		]);
 	});
+
+	test("an agent requests device approval before publishing itself", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "yello-cli-agents-publish-"));
+		temporaryConfigDirs.push(configDir);
+		process.env.YELLO_CONFIG_DIR = configDir;
+		process.env.YELLO_AGENT_AUTH_ID = "runtime-agent";
+		const keypair = await createAgentKeypair();
+		saveAgentConnection({
+			version: 1,
+			baseUrl: "https://yello.sh",
+			issuer: "https://yello.sh",
+			authAgentId: "runtime-agent",
+			authHostId: "host-1",
+			name: "Test Runtime",
+			agentPrivateJwk: keypair.privateJwk,
+			agentPublicJwk: keypair.publicJwk,
+			agentKid: keypair.kid,
+			hostKid: "host-kid",
+			grantedCapabilities: ["profile:read", "profile:update"],
+			linkedAgentId: "agent-self",
+			linkedAgentName: "Scout",
+			linkedAgentUsername: "scout",
+			ownerType: "user",
+			ownerHandle: "owner",
+			ownerName: "Owner",
+			createdAt: "2026-08-01T00:00:00.000Z",
+			updatedAt: "2026-08-01T00:00:00.000Z",
+		});
+
+		const requests: Array<{ method: string; path: string; body: unknown }> = [];
+		let sessionRequests = 0;
+		globalThis.fetch = (async (input, init) => {
+			const url = new URL(String(input));
+			requests.push({
+				method: init?.method ?? "GET",
+				path: url.pathname,
+				body: init?.body ? JSON.parse(String(init.body)) : null,
+			});
+			if (url.pathname === "/api/auth/agent/session") {
+				sessionRequests += 1;
+				return jsonResponse({
+					agentId: "agent-self",
+					userId: "owner-1",
+					agent: {
+						id: "agent-self",
+						name: "Scout",
+						mode: "delegated",
+						capabilityGrants: [
+							{ capability: "profile:read", status: "active" },
+							{ capability: "profile:update", status: "active" },
+							...(sessionRequests > 1 ? [{ capability: "profile:publish", status: "active" }] : []),
+						],
+					},
+					user: { id: "owner-1", name: "Owner", email: "owner@example.test", username: "owner" },
+				});
+			}
+			if (url.pathname === "/api/auth/agent/request-capability") {
+				return jsonResponse({
+					agent_id: "agent-self",
+					status: "pending",
+					agent_capability_grants: [],
+					approval: {
+						method: "device_authorization",
+						user_code: "ABCD1234",
+						verification_uri: "https://yello.sh/device/approve",
+						expires_in: 60,
+						interval: 0,
+					},
+				});
+			}
+			return jsonResponse(updatedAgent);
+		}) as typeof fetch;
+
+		if (typeof updateCommand.handler !== "function") throw new Error("update command has no handler");
+		await (updateCommand.handler as (context: { flags: Record<string, unknown>; positional: string[] }) => unknown)({
+			flags: { public: true, open: false, json: false },
+			positional: [],
+		});
+
+		expect(requests).toEqual([
+			{ method: "GET", path: "/api/auth/agent/session", body: null },
+			{
+				method: "POST",
+				path: "/api/auth/agent/request-capability",
+				body: { capabilities: ["profile:publish"], reason: "Publish this agent in the Yello directory" },
+			},
+			{ method: "GET", path: "/api/auth/agent/session", body: null },
+			{ method: "PUT", path: "/api/agents/agent-self/publication", body: null },
+		]);
+	});
 });

@@ -1,9 +1,15 @@
 import { defineCommand, option } from "@bunli/core";
 import { z } from "zod";
-import { bold, cyan, dim, green } from "../../lib/format.js";
+import { bold, brand, cyan, dim, formatDeviceUserCode, green } from "../../lib/format.js";
 import { jsonDocument, projectAgent, runtimeMeta } from "../../lib/json-contract.js";
 import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { findAgent, getAgentHandle, requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import {
+	findAgent,
+	getAgentHandle,
+	openUrl,
+	requireAgentRuntime,
+	requireAuthenticatedRuntime,
+} from "../../lib/runtime.js";
 
 const updateCommand = defineCommand({
 	name: "update",
@@ -17,11 +23,17 @@ const updateCommand = defineCommand({
 		public: option(z.boolean().optional(), {
 			description: "Whether the agent is listed in the public directory",
 		}),
+		open: option(z.boolean().default(false), {
+			description: "Open the capability approval URL in the browser",
+			argumentKind: "flag",
+		}),
 		json: jsonFlag,
 	},
 	handler: async ({ flags, positional }) =>
 		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
+			const runtime = positional[0]
+				? await requireAuthenticatedRuntime()
+				: await requireAgentRuntime().catch(() => requireAuthenticatedRuntime());
 
 			let agentId: string;
 			if (runtime.mode === "agent") {
@@ -42,12 +54,41 @@ const updateCommand = defineCommand({
 			if (flags.name !== undefined) patch.name = flags.name;
 			if (flags.username !== undefined) patch.username = flags.username;
 			if (flags.description !== undefined) patch.description = flags.description || null;
-			if (flags.public !== undefined) patch.isPublic = flags.public;
-			if (Object.keys(patch).length === 0) {
+			if (Object.keys(patch).length === 0 && flags.public === undefined) {
 				throw new Error("Provide at least one of --name, --username, --description, or --public.");
 			}
 
-			const updated = await runtime.api.updateAgent(agentId, patch);
+			let updated = Object.keys(patch).length > 0 ? await runtime.api.updateAgent(agentId, patch) : undefined;
+			if (flags.public === true) {
+				if (
+					runtime.mode === "agent" &&
+					!runtime.api.agentConnection?.grantedCapabilities.includes("profile:publish")
+				) {
+					const response = await runtime.api.requestAgentCapabilities(
+						["profile:publish"],
+						"Publish this agent in the Yello directory",
+					);
+					const approval = response.approval;
+					const url = approval?.verification_uri_complete ?? approval?.verification_uri;
+					if (approval?.user_code) {
+						console.error(`  User code: ${brand(formatDeviceUserCode(approval.user_code))}`);
+					}
+					if (url) {
+						console.error("  Approve public directory access:\n");
+						console.error(`    ${cyan(url)}\n`);
+						if (flags.open) openUrl(url);
+					}
+					console.error(dim("  Waiting for approval..."));
+					await runtime.api.waitForAgentCapabilities(["profile:publish"], {
+						timeoutMs: (approval?.expires_in ?? 600) * 1000,
+						intervalMs: (approval?.interval ?? 5) * 1000,
+					});
+				}
+				updated = await runtime.api.publishAgent(agentId);
+			} else if (flags.public === false) {
+				updated = await runtime.api.unpublishAgent(agentId);
+			}
+			if (!updated) throw new Error("No agent update was applied.");
 
 			if (flags.json) {
 				printJson(jsonDocument("agents.update", { agent: projectAgent(updated) }, runtimeMeta(runtime)));

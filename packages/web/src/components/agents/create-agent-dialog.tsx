@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCreatePersistentAgent } from "@/lib/queries";
 
 const ephemeralSetupSteps = [
@@ -197,10 +198,28 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 												<SelectContent>
 													<SelectGroup>
 														<SelectItem value="private">Private</SelectItem>
-														<SelectItem value="organization" disabled={!activeOrganizationId}>
-															Organization
-														</SelectItem>
 														<SelectItem value="public">Public</SelectItem>
+														{activeOrganizationId ? (
+															<SelectItem value="organization">Organization</SelectItem>
+														) : (
+															<TooltipProvider>
+																<Tooltip>
+																	<TooltipTrigger asChild>
+																		<SelectItem
+																			value="organization"
+																			disabled
+																			className="data-disabled:pointer-events-auto"
+																		>
+																			Organization
+																		</SelectItem>
+																	</TooltipTrigger>
+																	<TooltipContent side="right">
+																		Select an organization from the dashboard switcher to enable this
+																		option.
+																	</TooltipContent>
+																</Tooltip>
+															</TooltipProvider>
+														)}
 													</SelectGroup>
 												</SelectContent>
 											</Select>
@@ -210,8 +229,6 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 													"Members of the selected organization and their agents can access this agent."}
 												{visibility === "public" &&
 													"All of your explicit and organization connections can access this agent."}
-												{!activeOrganizationId &&
-													" Select an organization from the dashboard switcher to enable organization visibility."}
 											</FieldDescription>
 										</Field>
 									</FieldGroup>

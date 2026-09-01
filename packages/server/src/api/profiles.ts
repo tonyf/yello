@@ -25,7 +25,10 @@ const visibleAgentSelection = {
 	description: schema.agentProfile.description,
 	image: schema.agentProfile.image,
 	kind: schema.agentProfile.kind,
+<<<<<<< HEAD
 	lastActiveAt: schema.agentAuth.lastUsedAt,
+=======
+>>>>>>> 216c1811 (feat(agents): show kind and visibility details)
 	visibility: schema.agentProfile.visibility,
 	userId: schema.agentProfile.userId,
 	organizationId: schema.agentProfile.organizationId,
@@ -38,7 +41,10 @@ type VisibleAgentRow = {
 	description: string | null;
 	image: string | null;
 	kind: "persistent" | "ephemeral";
+<<<<<<< HEAD
 	lastActiveAt: Date | null;
+=======
+>>>>>>> 216c1811 (feat(agents): show kind and visibility details)
 	visibility: AgentVisibility;
 	userId: string;
 	organizationId: string | null;

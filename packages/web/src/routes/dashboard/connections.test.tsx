@@ -54,6 +54,7 @@ function ownedAgent(agentId: string, isPublic: boolean): OwnerScopeAgent {
 		username: agentId,
 		description: null,
 		image: null,
+		kind: "persistent",
 		visibility: isPublic ? "public" : "private",
 		organizationId: null,
 	};

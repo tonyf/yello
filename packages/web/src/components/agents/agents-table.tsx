@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { BotIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgentHandle } from "./agent-handle";
 import { AgentVisibilityBadge } from "./agent-visibility-badge";
@@ -29,6 +30,8 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 				<TableHeader>
 					<TableRow>
 						<TableHead>Agent</TableHead>
+						<TableHead>Description</TableHead>
+						<TableHead>Kind</TableHead>
 						<TableHead>Visibility</TableHead>
 					</TableRow>
 				</TableHeader>
@@ -54,6 +57,14 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 										</span>
 									</span>
 								</Link>
+							</TableCell>
+							<TableCell className="max-w-72 whitespace-normal text-muted-foreground">
+								<span className="line-clamp-2">{agent.description || "—"}</span>
+							</TableCell>
+							<TableCell>
+								<Badge variant="secondary" className="capitalize">
+									{agent.kind}
+								</Badge>
 							</TableCell>
 							<TableCell>
 								<AgentVisibilityBadge visibility={agent.visibility} />

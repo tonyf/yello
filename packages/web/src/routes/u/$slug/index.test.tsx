@@ -39,6 +39,7 @@ const privateAgent = (agentId: string, name: string): OwnerProfile["agents"][num
 	name,
 	description: null,
 	username: agentId,
+	kind: "persistent",
 	visibility: "private",
 	organizationId: null,
 	image: null,

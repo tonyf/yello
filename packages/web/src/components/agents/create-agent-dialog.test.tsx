@@ -109,6 +109,24 @@ describe("CreateAgentDialog", () => {
 		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ visibility: "organization" }));
 	});
 
+	test("orders visibility options and explains why organization visibility is disabled", async () => {
+		const user = userEvent.setup();
+		render(<CreateAgentDialog />);
+
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		await user.click(screen.getByLabelText("Visibility"));
+
+		const options = screen.getAllByRole("option");
+		expect(options.map((option) => option.textContent)).toEqual(["Private", "Public", "Organization"]);
+		const organizationOption = screen.getByRole("option", { name: "Organization" });
+		expect(organizationOption).toHaveAttribute("data-disabled");
+
+		await user.hover(organizationOption);
+		expect(
+			await screen.findByText("Select an organization from the dashboard switcher to enable this option."),
+		).toBeInTheDocument();
+	});
+
 	test("shows copyable setup steps for an ephemeral Codex agent", async () => {
 		const user = userEvent.setup();
 		Object.defineProperty(navigator, "clipboard", {

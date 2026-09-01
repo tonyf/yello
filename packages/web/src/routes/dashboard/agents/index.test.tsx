@@ -42,6 +42,7 @@ const agents: Agent[] = [
 		description: "Personal scout",
 		username: "scout",
 		image: null,
+		kind: "persistent",
 		visibility: "public",
 		organizationId: null,
 	},
@@ -51,16 +52,20 @@ const agents: Agent[] = [
 		description: "Ops helper",
 		username: "ops",
 		image: null,
+		kind: "ephemeral",
 		visibility: "private",
 		organizationId: null,
 	},
 ];
 
 describe("agents table", () => {
-	test("renders raw owned profiles with exact handles and visibility", () => {
+	test("renders raw owned profiles with handles, descriptions, kinds, and visibility", () => {
 		render(<AgentsTable agents={agents} ownerHandle="tony" />);
 		expect(screen.getByText("Scout").closest("tr")).toHaveTextContent("tony/scout");
 		expect(screen.getByText("Ops Bot")).toBeInTheDocument();
+		expect(screen.getByText("Personal scout")).toBeInTheDocument();
+		expect(screen.getByText("persistent")).toBeInTheDocument();
+		expect(screen.getByText("ephemeral")).toBeInTheDocument();
 		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
 	});

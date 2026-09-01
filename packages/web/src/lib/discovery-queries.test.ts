@@ -29,6 +29,7 @@ describe("relationship query cache scopes", () => {
 			username: "public-agent",
 			description: null,
 			image: null,
+			kind: "persistent",
 			visibility: "public",
 			organizationId: null,
 		};

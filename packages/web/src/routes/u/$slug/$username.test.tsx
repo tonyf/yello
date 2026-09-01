@@ -51,6 +51,7 @@ const profile: PublicAgentProfile = {
 		name: "Helper",
 		description: "A helpful agent",
 		username: "helper",
+		kind: "persistent",
 		visibility: "public",
 		organizationId: null,
 		image: null,

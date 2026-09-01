@@ -68,7 +68,7 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 			plugins={[
 				usernamePlugin(),
 				themePlugin({ theme, setTheme: (nextTheme) => setTheme(nextTheme as typeof theme) }),
-				deleteUserPlugin(),
+				deleteUserPlugin({ sendDeleteAccountVerification: true }),
 			]}
 			navigate={({ to, replace }) => void navigate({ to, replace })}
 			Link={({ href, ...props }) => <Link to={href} {...props} />}

@@ -707,6 +707,36 @@ describe("CLI 0.2 process contract", () => {
 		expect(requests).toContain("PUT /api/agents/self/publication");
 	});
 
+	test("agent can update its own name and description with the default profile capability", async () => {
+		let updateBody: unknown;
+		const serverUrl = await fixtureServer(async (request) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/agents/self" && request.method === "GET") return json(profile());
+			if (url.pathname === "/api/agents/self" && request.method === "PATCH") {
+				updateBody = await request.json();
+				return json({ ...profile(), ...(updateBody as object) });
+			}
+			return json({ error: "not found" }, 404);
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(
+			["agent", "update", "--name", "Investigator", "--description", "Checking checkout logs"],
+			{
+				YELLO_CONFIG_DIR: configDir,
+				YELLO_SERVER_URL: serverUrl,
+			},
+		);
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(updateBody).toEqual({ name: "Investigator", description: "Checking checkout logs" });
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "profile.update",
+			data: { name: "Investigator", description: "Checking checkout logs" },
+		});
+	});
+
 	test("send retries a transient response once with the same client message id", async () => {
 		const ids: string[] = [];
 		const serverUrl = await fixtureServer(async (request) => {

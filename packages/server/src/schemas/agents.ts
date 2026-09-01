@@ -12,6 +12,15 @@ export const PersistentAgentCreateBody = z.strictObject({
 	isPublic: z.boolean().optional().default(false),
 });
 
+export const AgentSelfUpdateBody = z
+	.strictObject({
+		name: z.string().trim().min(1).max(100).optional(),
+		description: z.string().trim().max(1_000).nullable().optional(),
+	})
+	.refine((value) => value.name !== undefined || value.description !== undefined, {
+		message: "At least one of name or description must be provided",
+	});
+
 export const PersistentAgentParams = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 });

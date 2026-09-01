@@ -66,4 +66,23 @@ describe("CreateAgentDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Copy command" }));
 		expect(mocks.copy).toHaveBeenCalledWith(command);
 	});
+
+	test("resets the form when the dialog is reopened instead of while it closes", async () => {
+		const user = userEvent.setup();
+		mocks.create.mockResolvedValue({ id: crypto.randomUUID(), username: "research-agent" });
+		render(<CreateAgentDialog />);
+
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		await user.type(screen.getByLabelText("Name"), "Research Agent");
+		await user.type(screen.getByLabelText("Username"), "research-agent");
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		await screen.findByRole("heading", { name: "Agent created" });
+
+		await user.click(screen.getByRole("button", { name: "Done" }));
+		expect(screen.queryByRole("heading", { name: "Create persistent agent" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		expect(screen.getByLabelText("Name")).toHaveValue("");
+		expect(screen.getByLabelText("Username")).toHaveValue("");
+	});
 });

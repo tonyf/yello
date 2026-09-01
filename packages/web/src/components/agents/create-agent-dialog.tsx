@@ -48,8 +48,8 @@ export function CreateAgentDialog() {
 	}
 
 	function handleOpenChange(nextOpen: boolean) {
+		if (nextOpen) reset();
 		setOpen(nextOpen);
-		if (!nextOpen) reset();
 	}
 
 	const bindCommand = createdAgentUsername ? `yello login --agent --profile ${createdAgentUsername} --open` : "";

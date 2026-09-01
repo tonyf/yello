@@ -16,3 +16,15 @@ const redisServer = new RedisMemoryServer({
 const redisPort = await redisServer.getPort();
 const redisHost = await redisServer.getHost();
 console.log(`Redis server running at ${redisHost}:${redisPort}`);
+
+let stopping = false;
+async function stop(signal: string) {
+	if (stopping) return;
+	stopping = true;
+	await redisServer.stop();
+	console.log(`Redis server stopped after ${signal}`);
+	process.exit(0);
+}
+
+process.on("SIGINT", () => void stop("SIGINT"));
+process.on("SIGTERM", () => void stop("SIGTERM"));

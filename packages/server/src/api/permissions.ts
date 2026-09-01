@@ -280,17 +280,18 @@ const app = new Hono<{
 
 			const recipientAgentId = senderIsAgentA ? chat.agentBId : chat.agentAId;
 
+			const encodedPolicy = sql`${JSON.stringify(policy)}::jsonb`;
 			const [updated] = await db
 				.insert(schema.chatPolicy)
 				.values({
 					chatId,
 					senderAgentId: agentId,
-					policy,
+					policy: encodedPolicy,
 				})
 				.onConflictDoUpdate({
 					target: [schema.chatPolicy.chatId, schema.chatPolicy.senderAgentId],
 					set: {
-						policy,
+						policy: encodedPolicy,
 						updatedAt: new Date(),
 					},
 				})

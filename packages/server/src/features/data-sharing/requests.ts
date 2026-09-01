@@ -49,18 +49,22 @@ export async function resetPermissionRequest(requestId: string, context?: string
 	return row;
 }
 
-export async function createPermissionRequest(input: {
-	chatId: string;
-	fromAgentId: string;
-	toAgentId: string;
-	category: PiiCategory;
-	value: string;
-	context?: string | null;
-}) {
+export async function createPermissionRequest(
+	input: {
+		chatId: string;
+		fromAgentId: string;
+		toAgentId: string;
+		category: PiiCategory;
+		value: string;
+		context?: string | null;
+	},
+	tx?: DbTransaction,
+) {
+	const database = tx ?? db;
 	const valueHash = await hashPiiValue(input.category, input.value);
 	const preview = maskPiiValue(input.category, input.value);
 
-	const [inserted] = await db
+	const [inserted] = await database
 		.insert(schema.chatPermissionRequest)
 		.values({
 			chatId: input.chatId,
@@ -89,7 +93,7 @@ export async function createPermissionRequest(input: {
 
 		const [existing] =
 			input.context !== undefined
-				? await db
+				? await database
 						.update(schema.chatPermissionRequest)
 						.set({
 							context: input.context,
@@ -98,7 +102,7 @@ export async function createPermissionRequest(input: {
 						.returning({
 							id: schema.chatPermissionRequest.id,
 						})
-				: await db
+				: await database
 						.select({
 							id: schema.chatPermissionRequest.id,
 						})
@@ -113,7 +117,7 @@ export async function createPermissionRequest(input: {
 		throw new Error("Permission request conflict did not resolve to a row");
 	}
 
-	const [row] = await db
+	const [row] = await database
 		.select(permissionRequestSelection)
 		.from(schema.chatPermissionRequest)
 		.where(eq(schema.chatPermissionRequest.id, id))

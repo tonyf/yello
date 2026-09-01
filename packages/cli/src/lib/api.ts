@@ -167,7 +167,7 @@ export class YelloApi {
 		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
 		url.searchParams.set("startIdx", String(startIdx));
 		const response = await this.authorizedFetch(
-			url,
+			url.toString(),
 			{ headers: { accept: "text/event-stream" }, signal },
 			"chats:read",
 		);

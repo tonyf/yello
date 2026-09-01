@@ -1,5 +1,5 @@
 import { type S2Basin, SeqNumMismatchError } from "@s2-dev/streamstore";
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import {
 	type ChatAppendResult,
@@ -8,10 +8,10 @@ import {
 	hashChatMessage,
 	signChatMessage,
 } from "@server/features/chat/chat-message";
-import { prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
+import { PermissionRequiredError, prepareOutboundMessage } from "@server/features/data-sharing/enforcement";
 import { markGrantRevealsDelivered, persistGrantReveals } from "@server/features/data-sharing/grant-reveals";
 import { appendJsonRecord, chatStreamName, checkTailOrEmpty } from "@server/infra/s2";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 type Awaitable<T> = T | Promise<T>;
 
@@ -19,6 +19,21 @@ type Delivery = typeof schema.chatMessageDelivery.$inferSelect;
 type DeliveryPatch = Partial<
 	Pick<Delivery, "append" | "completedAt" | "expectedSeqNum" | "message" | "pendingRevealGrantIds">
 >;
+
+function encodeDeliveryPatch(patch: DeliveryPatch) {
+	return {
+		...patch,
+		...(patch.message !== undefined
+			? { message: patch.message === null ? null : sql`${JSON.stringify(patch.message)}::jsonb` }
+			: {}),
+		...(patch.pendingRevealGrantIds !== undefined
+			? { pendingRevealGrantIds: sql`${JSON.stringify(patch.pendingRevealGrantIds)}::jsonb` }
+			: {}),
+		...(patch.append !== undefined
+			? { append: patch.append === null ? null : sql`${JSON.stringify(patch.append)}::jsonb` }
+			: {}),
+	};
+}
 
 type LockedResult<T> = {
 	value: T;
@@ -41,7 +56,10 @@ export type ChatMessageDeliveryRepository = {
 		clientMessageKeySha256: string;
 		requestContentSha256: string;
 	}): Promise<Delivery>;
-	withLock<T>(id: string, operation: (delivery: Delivery) => Promise<LockedResult<T>>): Promise<T>;
+	withLock<T>(
+		id: string,
+		operation: (delivery: Delivery, transaction?: DbTransaction) => Promise<LockedResult<T>>,
+	): Promise<T>;
 };
 
 export type ChatMessageIdempotencyDependencies<Basin> = {
@@ -49,7 +67,10 @@ export type ChatMessageIdempotencyDependencies<Basin> = {
 	hashIdempotencyKey(clientMessageId: string): Awaitable<string>;
 	deriveId(input: { chatId: string; fromAgentId: string; clientMessageId: string }): Awaitable<string>;
 	hashContent(content: string): Awaitable<string>;
-	build(input: ChatMessageSendInput<Basin> & { derivedClientMessageId: string }): Promise<{
+	build(
+		input: ChatMessageSendInput<Basin> & { derivedClientMessageId: string },
+		transaction?: DbTransaction,
+	): Promise<{
 		message: ChatMessageRecord;
 		pendingRevealGrantIds: string[];
 	}>;
@@ -73,7 +94,7 @@ export type ChatMessageIdempotencyDependencies<Basin> = {
 		seqNum: number,
 	): Promise<ChatMessageRecord>;
 	getSequenceMismatch(error: unknown): number | null;
-	markRevealsDelivered(grantIds: string[]): Promise<void>;
+	markRevealsDelivered(grantIds: string[], transaction?: DbTransaction): Promise<void>;
 };
 
 export class ClientMessageIdConflictError extends Error {
@@ -105,10 +126,11 @@ export function createIdempotentChatMessageSender<Basin>(dependencies: ChatMessa
 		assertMatchingRequest(reservation, requestContentSha256);
 
 		/*
-		 * Hydration and delivery use separate row-lock transactions. This makes
-		 * the complete signed record durable before it can become visible in S2.
+		 * Hydration and delivery use separate row-lock transactions. Database
+		 * work performed by either phase uses that same transaction so local
+		 * PGlite does not deadlock while a transaction owns its connection.
 		 */
-		await dependencies.repository.withLock(reservation.id, async (delivery) => {
+		await dependencies.repository.withLock(reservation.id, async (delivery, transaction) => {
 			assertMatchingRequest(delivery, requestContentSha256);
 
 			if (delivery.message || delivery.append) {
@@ -116,10 +138,13 @@ export function createIdempotentChatMessageSender<Basin>(dependencies: ChatMessa
 			}
 
 			const derivedClientMessageId = await dependencies.deriveId(input);
-			const built = await dependencies.build({
-				...input,
-				derivedClientMessageId,
-			});
+			const built = await dependencies.build(
+				{
+					...input,
+					derivedClientMessageId,
+				},
+				transaction,
+			);
 			const expectedSeqNum = await dependencies.checkTail(input.basin, input.chatId);
 
 			return {
@@ -132,8 +157,8 @@ export function createIdempotentChatMessageSender<Basin>(dependencies: ChatMessa
 			};
 		});
 
-		return dependencies.repository.withLock(reservation.id, (delivery) =>
-			resolveDelivery(dependencies, input, requestContentSha256, delivery),
+		return dependencies.repository.withLock(reservation.id, (delivery, transaction) =>
+			resolveDelivery(dependencies, input, requestContentSha256, delivery, transaction),
 		);
 	};
 }
@@ -143,6 +168,7 @@ async function resolveDelivery<Basin>(
 	input: ChatMessageSendInput<Basin>,
 	requestContentSha256: string,
 	delivery: Delivery,
+	transaction?: DbTransaction,
 ): Promise<LockedResult<ChatAppendResult>> {
 	assertMatchingRequest(delivery, requestContentSha256);
 
@@ -162,7 +188,7 @@ async function resolveDelivery<Basin>(
 		delivery.message,
 		delivery.expectedSeqNum,
 	);
-	await dependencies.markRevealsDelivered(delivery.pendingRevealGrantIds);
+	await dependencies.markRevealsDelivered(delivery.pendingRevealGrantIds, transaction);
 
 	return {
 		value: { message: delivery.message, append },
@@ -232,8 +258,12 @@ const repository: ChatMessageDeliveryRepository = {
 		return existing;
 	},
 
-	async withLock<T>(id: string, operation: (delivery: Delivery) => Promise<LockedResult<T>>) {
-		return db.transaction(async (tx) => {
+	async withLock<T>(
+		id: string,
+		operation: (delivery: Delivery, transaction?: DbTransaction) => Promise<LockedResult<T>>,
+	) {
+		let permissionError: PermissionRequiredError | undefined;
+		const value = await db.transaction(async (tx) => {
 			const [delivery] = await tx
 				.select()
 				.from(schema.chatMessageDelivery)
@@ -245,13 +275,25 @@ const repository: ChatMessageDeliveryRepository = {
 				throw new Error("Chat message delivery reservation disappeared");
 			}
 
-			const result = await operation(delivery);
+			let result: LockedResult<T>;
+			try {
+				result = await operation(delivery, tx);
+			} catch (error) {
+				if (!(error instanceof PermissionRequiredError)) throw error;
+				permissionError = error;
+				return undefined as T;
+			}
 			if (result.patch) {
-				await tx.update(schema.chatMessageDelivery).set(result.patch).where(eq(schema.chatMessageDelivery.id, id));
+				await tx
+					.update(schema.chatMessageDelivery)
+					.set(encodeDeliveryPatch(result.patch))
+					.where(eq(schema.chatMessageDelivery.id, id));
 			}
 
 			return result.value;
 		});
+		if (permissionError) throw permissionError;
+		return value;
 	},
 };
 
@@ -262,11 +304,11 @@ export const sendChatMessageIdempotently = createIdempotentChatMessageSender<S2B
 	},
 	deriveId: deriveClientMessageId,
 	hashContent: hashChatMessage,
-	async build(input) {
-		const prepared = await prepareOutboundMessage(input);
+	async build(input, transaction) {
+		const prepared = await prepareOutboundMessage(input, transaction);
 
 		/* The reveal must exist before its token becomes visible in S2. */
-		await persistGrantReveals(prepared.pendingReveals);
+		await persistGrantReveals(prepared.pendingReveals, transaction);
 
 		const contentSha256 = await hashChatMessage(prepared.storedContent);
 		const message = {

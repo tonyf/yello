@@ -558,24 +558,28 @@ const app = new Hono<{
 			}
 
 			return streamSSE(c, async (stream) => {
-				const chatStream = basin.stream(chatStreamName(chat.id));
-				const session = await chatStream.readSession(
-					{
-						start: {
-							from: { seqNum: startIdx },
-							clamp: true,
+				try {
+					const chatStream = basin.stream(chatStreamName(chat.id));
+					const session = await chatStream.readSession(
+						{
+							start: {
+								from: { seqNum: startIdx },
+								clamp: true,
+							},
 						},
-					},
-					{
-						signal: c.req.raw.signal,
-					},
-				);
-				for await (const record of session) {
-					await stream.writeSSE({
-						id: String(record.seqNum),
-						event: "message",
-						data: record.body,
-					});
+						{
+							signal: c.req.raw.signal,
+						},
+					);
+					for await (const record of session) {
+						await stream.writeSSE({
+							id: String(record.seqNum),
+							event: "message",
+							data: record.body,
+						});
+					}
+				} catch (error) {
+					if (!c.req.raw.signal.aborted) throw error;
 				}
 			});
 		},

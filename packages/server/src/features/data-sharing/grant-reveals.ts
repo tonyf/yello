@@ -1,4 +1,4 @@
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { encryptSecret } from "@server/infra/secret-encryption";
 import { and, inArray, isNull, like, sql } from "drizzle-orm";
@@ -14,7 +14,9 @@ export async function persistGrantReveals(
 		grantId: string;
 		value: string;
 	}>,
+	transaction?: DbTransaction,
 ) {
+	const database = transaction ?? db;
 	const unique = [...new Map(reveals.map((reveal) => [reveal.grantId, reveal])).values()];
 
 	if (!unique.length) {
@@ -28,7 +30,7 @@ export async function persistGrantReveals(
 		})),
 	);
 
-	const updated = await db
+	const updated = await database
 		.update(schema.chatShareGrant)
 		.set({
 			encryptedValue: sql<string>`
@@ -72,7 +74,7 @@ export async function persistGrantReveals(
 		return;
 	}
 
-	const existing = await db
+	const existing = await database
 		.select({
 			id: schema.chatShareGrant.id,
 			encryptedValue: schema.chatShareGrant.encryptedValue,
@@ -85,14 +87,15 @@ export async function persistGrantReveals(
 	}
 }
 
-export async function markGrantRevealsDelivered(grantIds: string[]) {
+export async function markGrantRevealsDelivered(grantIds: string[], transaction?: DbTransaction) {
+	const database = transaction ?? db;
 	const ids = [...new Set(grantIds)];
 
 	if (!ids.length) {
 		return;
 	}
 
-	const grants = await db
+	const grants = await database
 		.select({
 			id: schema.chatShareGrant.id,
 			encryptedValue: schema.chatShareGrant.encryptedValue,
@@ -110,7 +113,7 @@ export async function markGrantRevealsDelivered(grantIds: string[]) {
 		return;
 	}
 
-	const updated = await db
+	const updated = await database
 		.update(schema.chatShareGrant)
 		.set({
 			encryptedValue: sql<string>`

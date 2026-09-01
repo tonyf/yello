@@ -1,4 +1,4 @@
-import { db } from "@server/db";
+import { type DbTransaction, db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { extractPiiRevealTokenIds, PII_CATEGORIES, type PiiCategory } from "@server/protocol/pii";
 import type { ConnectionPolicy } from "@server/schemas/connection-requests";
@@ -86,7 +86,8 @@ async function hashDetectedSpans(content: string): Promise<HashedSpan[]> {
 	);
 }
 
-async function loadState(content: string, context: SendContext) {
+async function loadState(content: string, context: SendContext, transaction?: DbTransaction) {
+	const database = transaction ?? db;
 	const spans = await hashDetectedSpans(content);
 	const tokenGrantIds = extractTokenGrantIds(content);
 
@@ -94,7 +95,7 @@ async function loadState(content: string, context: SendContext) {
 
 	const [grants, requests, tokenGrants] = await Promise.all([
 		valueHashes.length
-			? db
+			? database
 					.select()
 					.from(schema.chatShareGrant)
 					.where(
@@ -109,7 +110,7 @@ async function loadState(content: string, context: SendContext) {
 			: [],
 
 		valueHashes.length
-			? db
+			? database
 					.select()
 					.from(schema.chatPermissionRequest)
 					.where(
@@ -122,7 +123,7 @@ async function loadState(content: string, context: SendContext) {
 			: [],
 
 		tokenGrantIds.length
-			? db
+			? database
 					.select()
 					.from(schema.chatShareGrant)
 					.where(
@@ -143,7 +144,7 @@ async function loadState(content: string, context: SendContext) {
 	);
 
 	const tokenRequests = tokenHashes.length
-		? await db
+		? await database
 				.select()
 				.from(schema.chatPermissionRequest)
 				.where(
@@ -175,6 +176,7 @@ async function evaluateSpans(
 	grants: Map<string, ShareGrant>,
 	requests: Map<string, PermissionRequest>,
 	modes: ReturnType<typeof resolveCategoryModes>,
+	transaction?: DbTransaction,
 ) {
 	const denied = new Set<PiiCategory>();
 	const pending: PermissionRequestSummary[] = [];
@@ -215,17 +217,20 @@ async function evaluateSpans(
 		 * a new ask cycle.
 		 */
 		if (requestRow && !requestIsPending(requestRow)) {
-			requestRow = await resetPermissionRequest(requestRow.id);
+			requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
 		}
 
 		if (!requestRow) {
-			const result = await createPermissionRequest({
-				chatId: context.chatId,
-				fromAgentId: context.fromAgentId,
-				toAgentId: context.toAgentId,
-				category: span.category,
-				value: span.value,
-			});
+			const result = await createPermissionRequest(
+				{
+					chatId: context.chatId,
+					fromAgentId: context.fromAgentId,
+					toAgentId: context.toAgentId,
+					category: span.category,
+					value: span.value,
+				},
+				transaction,
+			);
 
 			/*
 			 * createPermissionRequest may recover an existing row
@@ -239,7 +244,7 @@ async function evaluateSpans(
 			requestRow = result.row;
 
 			if (requestRow.status !== "pending" || (requestRow.expiresAt !== null && requestRow.expiresAt <= new Date())) {
-				requestRow = await resetPermissionRequest(requestRow.id);
+				requestRow = await resetPermissionRequest(requestRow.id, undefined, transaction);
 			}
 		}
 
@@ -332,17 +337,20 @@ function renderContent(
 	};
 }
 
-export async function enforceOutboundPii(input: {
-	content: string;
-	chatPolicy: ChatPolicy | null;
-	connectionPolicy: ConnectionPolicy | null;
-	context: SendContext;
-}) {
+export async function enforceOutboundPii(
+	input: {
+		content: string;
+		chatPolicy: ChatPolicy | null;
+		connectionPolicy: ConnectionPolicy | null;
+		context: SendContext;
+	},
+	transaction?: DbTransaction,
+) {
 	const modes = resolveCategoryModes(input.chatPolicy, input.connectionPolicy);
 
-	const state = await loadState(input.content, input.context);
+	const state = await loadState(input.content, input.context, transaction);
 
-	const spans = await evaluateSpans(input.context, state.spans, state.grants, state.requests, modes);
+	const spans = await evaluateSpans(input.context, state.spans, state.grants, state.requests, modes, transaction);
 
 	const tokens = evaluateTokens(
 		input.context,
@@ -394,17 +402,21 @@ export async function enforceOutboundPii(input: {
 	};
 }
 
-export async function prepareOutboundMessage(input: {
-	chatId: string;
-	fromAgentId: string;
-	toAgentId: string;
-	content: string;
-}) {
+export async function prepareOutboundMessage(
+	input: {
+		chatId: string;
+		fromAgentId: string;
+		toAgentId: string;
+		content: string;
+	},
+	transaction?: DbTransaction,
+) {
+	const database = transaction ?? db;
 	/*
 	 * Resolve the chat-specific override.
 	 */
 	const [chatPolicy, agents] = await Promise.all([
-		db.query.chatPolicy.findFirst({
+		database.query.chatPolicy.findFirst({
 			where: {
 				chatId: {
 					eq: input.chatId,
@@ -418,7 +430,7 @@ export async function prepareOutboundMessage(input: {
 			},
 		}),
 
-		db
+		database
 			.select({
 				id: schema.agentProfile.id,
 				userId: schema.agentProfile.userId,
@@ -436,7 +448,7 @@ export async function prepareOutboundMessage(input: {
 	 */
 	const connectionPreference =
 		fromUserId && toUserId && fromUserId !== toUserId
-			? await db.query.connectionPreference.findFirst({
+			? await database.query.connectionPreference.findFirst({
 					where: {
 						userId: {
 							eq: fromUserId,
@@ -451,16 +463,19 @@ export async function prepareOutboundMessage(input: {
 				})
 			: null;
 
-	const result = await enforceOutboundPii({
-		content: input.content,
-		chatPolicy: chatPolicy?.policy ?? null,
-		connectionPolicy: connectionPreference?.policy ?? null,
-		context: {
-			chatId: input.chatId,
-			fromAgentId: input.fromAgentId,
-			toAgentId: input.toAgentId,
+	const result = await enforceOutboundPii(
+		{
+			content: input.content,
+			chatPolicy: chatPolicy?.policy ?? null,
+			connectionPolicy: connectionPreference?.policy ?? null,
+			context: {
+				chatId: input.chatId,
+				fromAgentId: input.fromAgentId,
+				toAgentId: input.toAgentId,
+			},
 		},
-	});
+		transaction,
+	);
 
 	const storedContent = result.sanitizedContent.trim();
 

@@ -4,6 +4,9 @@
 	"workspaces": [
 		"packages/*"
 	],
+	"scripts": {
+		"test:cli:e2e": "bun run --cwd packages/cli test:e2e"
+	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.10",
 		"@types/bun": "^1.4.0",

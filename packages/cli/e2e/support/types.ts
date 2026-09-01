@@ -1,0 +1,48 @@
+export type ProcessStream = "stdout" | "stderr";
+
+export type ProcessResult = {
+	exitCode: number;
+	stdout: string;
+	stderr: string;
+};
+
+export type CliResult = ProcessResult & {
+	json?: unknown;
+};
+
+export type RunOptions = {
+	timeoutMs?: number;
+	env?: Record<string, string>;
+};
+
+export type SpawnOptions = {
+	env?: Record<string, string>;
+};
+
+export type HumanFixture = {
+	userId: string;
+	username: string;
+	email: string;
+	cookie: string;
+};
+
+export type HumanFixtures = {
+	alice: HumanFixture;
+	bob: HumanFixture;
+};
+
+export type HumanSession = {
+	session: { userId: string; [key: string]: unknown };
+	user: { id: string; [key: string]: unknown };
+};
+
+export type PendingApproval = Record<string, unknown>;
+export type AgentProfile = {
+	id: string;
+	name: string;
+	username: string;
+	isPublic: boolean;
+	userId: string;
+	agentAuthId: string | null;
+	[key: string]: unknown;
+};

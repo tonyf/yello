@@ -1,0 +1,169 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { CliClient, type CliStreamingProcess } from "./cli";
+import { HumanClient } from "./human-client";
+import { basicProcessEnvironment, ManagedProcess } from "./managed-process";
+import { type PostgresInstance, runMigrations, startPostgres } from "./postgres";
+import { type RedisInstance, startRedis } from "./redis";
+import { type S2LiteInstance, startS2Lite } from "./s2-lite";
+import { type ServerInstance, startServer } from "./server";
+import type { HumanFixtures } from "./types";
+
+export class CliE2EHarness {
+	readonly repositoryRoot = resolve(import.meta.dir, "..", "..", "..", "..");
+	readonly runId = randomBytes(4).toString("hex");
+	readonly temporaryRoot = mkdtempSync(join(tmpdir(), "yello-cli-e2e-"));
+	readonly dotenvPath = join(this.temporaryRoot, "empty.env");
+	readonly executable = join(this.repositoryRoot, "packages", "cli", "dist", "yello");
+
+	fixtures!: HumanFixtures;
+	alice!: CliClient;
+	bob!: CliClient;
+	aliceHuman!: HumanClient;
+	bobHuman!: HumanClient;
+	serverOrigin!: string;
+
+	private postgres?: PostgresInstance;
+	private redis?: RedisInstance;
+	private s2?: S2LiteInstance;
+	private server?: ServerInstance;
+	private readonly cliProcesses = new Set<CliStreamingProcess>();
+	private stopped = false;
+
+	private constructor() {
+		writeFileSync(this.dotenvPath, "");
+	}
+
+	static async start(): Promise<CliE2EHarness> {
+		const harness = new CliE2EHarness();
+		try {
+			await harness.initialize();
+			return harness;
+		} catch (error) {
+			const diagnostics = harness.diagnostics();
+			await harness.stop();
+			throw new Error(
+				`CLI E2E harness startup failed: ${error instanceof Error ? error.message : String(error)}\n${diagnostics}`,
+			);
+		}
+	}
+
+	async step<T>(name: string, operation: () => Promise<T>): Promise<T> {
+		try {
+			return await operation();
+		} catch (error) {
+			throw new Error(
+				`E2E step failed: ${name}\n${error instanceof Error ? error.message : String(error)}\n${this.diagnostics()}`,
+			);
+		}
+	}
+
+	async stop(): Promise<void> {
+		if (this.stopped) return;
+		this.stopped = true;
+		for (const process of [...this.cliProcesses]) await process.kill("SIGINT").catch(() => {});
+		await this.server?.process.stop("SIGTERM").catch(() => {});
+		await this.s2?.process.stop("SIGTERM").catch(() => {});
+		await this.redis?.process.stop("SIGTERM").catch(() => {});
+		await this.postgres?.process?.stop("SIGTERM").catch(() => {});
+		rmSync(this.temporaryRoot, { recursive: true, force: true });
+	}
+
+	async waitForS2Line(predicate: (line: string) => boolean, timeoutMs: number): Promise<string> {
+		if (!this.s2) throw new Error("s2-lite is not running");
+		return (await this.s2.process.waitForLine((line) => predicate(line), timeoutMs, "stdout")).line;
+	}
+
+	diagnostics(): string {
+		const processes = [this.server?.process, this.s2?.process, this.redis?.process, this.postgres?.process].filter(
+			(process): process is ManagedProcess => process !== undefined,
+		);
+		return processes.length ? processes.map((process) => process.logs()).join("\n\n") : "No infrastructure logs.";
+	}
+
+	private async initialize(): Promise<void> {
+		await this.buildCli();
+		this.postgres = await startPostgres({
+			repositoryRoot: this.repositoryRoot,
+			temporaryRoot: this.temporaryRoot,
+		});
+		await runMigrations({
+			repositoryRoot: this.repositoryRoot,
+			databaseUrl: this.postgres.databaseUrl,
+			dotenvPath: this.dotenvPath,
+		});
+		this.redis = await startRedis(this.repositoryRoot);
+		this.s2 = await startS2Lite(this.runId);
+		this.server = await startServer({
+			repositoryRoot: this.repositoryRoot,
+			databaseUrl: this.postgres.databaseUrl,
+			redisUrl: this.redis.url,
+			s2Origin: this.s2.origin,
+			s2Basin: this.s2.basin,
+			dotenvPath: this.dotenvPath,
+		});
+		this.serverOrigin = this.server.origin;
+		this.fixtures = await this.createHumanFixtures(this.postgres.databaseUrl, this.server.betterAuthSecret);
+		this.aliceHuman = new HumanClient(this.serverOrigin, this.fixtures.alice.cookie, this.fixtures.alice.userId);
+		this.bobHuman = new HumanClient(this.serverOrigin, this.fixtures.bob.cookie, this.fixtures.bob.userId);
+		await Promise.all([this.aliceHuman.validateSession(), this.bobHuman.validateSession()]);
+
+		const register = (process: CliStreamingProcess) => this.cliProcesses.add(process);
+		const unregister = (process: CliStreamingProcess) => this.cliProcesses.delete(process);
+		this.alice = new CliClient(
+			this.executable,
+			this.serverOrigin,
+			join(this.temporaryRoot, "agents", "alice"),
+			"alice-e2e",
+			register,
+			unregister,
+		);
+		this.bob = new CliClient(
+			this.executable,
+			this.serverOrigin,
+			join(this.temporaryRoot, "agents", "bob"),
+			"bob-e2e",
+			register,
+			unregister,
+		);
+	}
+
+	private async buildCli(): Promise<void> {
+		const build = new ManagedProcess({
+			name: "standalone CLI build",
+			command: [process.execPath, "run", "--cwd", "packages/cli", "build"],
+			cwd: this.repositoryRoot,
+			env: basicProcessEnvironment(),
+			capture: "complete",
+		});
+		const result = await build.waitForExit(60_000);
+		if (result.exitCode !== 0) throw build.failure(`failed with exit code ${result.exitCode}`);
+		if (!existsSync(this.executable)) throw new Error(`CLI build did not create ${this.executable}`);
+	}
+
+	private async createHumanFixtures(databaseUrl: string, betterAuthSecret: string): Promise<HumanFixtures> {
+		const fixture = new ManagedProcess({
+			name: "human fixture creation",
+			command: [process.execPath, "run", "scripts/create-cli-e2e-fixtures.ts", this.runId],
+			cwd: join(this.repositoryRoot, "packages", "server"),
+			env: {
+				...basicProcessEnvironment(),
+				NODE_ENV: "e2e",
+				YELLO_E2E_FIXTURES: "1",
+				DATABASE_URL: databaseUrl,
+				BETTER_AUTH_SECRET: betterAuthSecret,
+				DOTENV_CONFIG_PATH: this.dotenvPath,
+			},
+			capture: "complete",
+		});
+		const result = await fixture.waitForExit(30_000);
+		if (result.exitCode !== 0) throw fixture.failure(`failed with exit code ${result.exitCode}`);
+		try {
+			return JSON.parse(result.stdout) as HumanFixtures;
+		} catch {
+			throw fixture.failure("did not emit one valid JSON document");
+		}
+	}
+}

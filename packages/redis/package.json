@@ -8,6 +8,8 @@
 		"redis-memory-server": "^0.16.1"
 	},
 	"redisMemoryServer": {
-		"disablePostinstall": true
+		"version": "8.10.1",
+		"disablePostinstall": true,
+	        "systemBinary": "/opt/hoembrew/bin/redis-server",
 	}
 }

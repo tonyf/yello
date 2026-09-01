@@ -18,6 +18,12 @@ packages/cli/.agents
 # next.js
 /.next/
 /out/
+**/.next/
+**/.source/
+**/out/
+**/.react-router/
+**/.cache/
+**/build/
 
 # production
 /build

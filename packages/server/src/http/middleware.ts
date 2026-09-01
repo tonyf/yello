@@ -16,10 +16,10 @@ function isAvatarUpload(method: string, path: string) {
 	);
 }
 
-function contentSecurityPolicy() {
+function contentSecurityPolicy({ docsHydration = false }: { docsHydration?: boolean } = {}) {
 	return {
 		defaultSrc: ["'self'"],
-		scriptSrc: ["'self'"],
+		scriptSrc: ["'self'", ...(docsHydration ? ["'unsafe-inline'"] : [])],
 		// Radix/shadcn components set inline style attributes.
 		styleSrc: ["'self'", "'unsafe-inline'"],
 		imgSrc: ["'self'", "blob:", "data:", "https:"],
@@ -29,9 +29,22 @@ function contentSecurityPolicy() {
 	};
 }
 
-export const securityHeaders = secureHeaders({
+const defaultSecurityHeaders = secureHeaders({
 	contentSecurityPolicy: contentSecurityPolicy(),
 });
+
+const docsSecurityHeaders = secureHeaders({
+	contentSecurityPolicy: contentSecurityPolicy({ docsHydration: true }),
+});
+
+function isDocsDocumentRequest(path: string) {
+	if (path === "/docs" || path === "/docs/") return true;
+	if (!path.startsWith("/docs/")) return false;
+	return !path.slice(path.lastIndexOf("/") + 1).includes(".");
+}
+
+export const securityHeaders: MiddlewareHandler<AppEnv> = (c, next) =>
+	(isDocsDocumentRequest(c.req.path) ? docsSecurityHeaders : defaultSecurityHeaders)(c, next);
 
 export function createApiTimeout(durationMs: number): MiddlewareHandler<AppEnv> {
 	const middleware = timeout(

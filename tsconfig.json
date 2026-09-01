@@ -3,6 +3,7 @@
 	"references": [
 		{ "path": "./packages/server" },
 		{ "path": "./packages/web" },
+		{ "path": "./packages/docs" },
 		{ "path": "./packages/cli" },
 	]
 }

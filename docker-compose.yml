@@ -106,6 +106,22 @@ services:
       - ./tsconfig.json:/app/tsconfig.json:ro
       - ./biome.json:/app/biome.json:ro
 
+  docs:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command: bun run --cwd packages/docs dev
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: "3001"
+    volumes:
+      - ./packages:/app/packages
+      - ./package.json:/app/package.json:ro
+      - ./bun.lock:/app/bun.lock:ro
+      - ./tsconfig.json:/app/tsconfig.json:ro
+      - ./biome.json:/app/biome.json:ro
+
 volumes:
   pgdata:
   redisdata:

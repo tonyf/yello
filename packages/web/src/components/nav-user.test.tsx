@@ -21,6 +21,12 @@ vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
 
 vi.mock("@/lib/auth-client", () => ({ authClient: { signOut: mocks.signOut } }));
 
+vi.mock("@/components/auth/user/user-view", () => ({
+	UserView: ({ user }: { user?: { email?: string | null; name?: string | null } }) => (
+		<span>{user?.name ?? user?.email ?? "User"}</span>
+	),
+}));
+
 vi.mock("@/components/ui/sidebar", () => ({
 	SidebarMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 	SidebarMenuButton: ({ children }: { children: React.ReactNode }) => <button type="button">{children}</button>,

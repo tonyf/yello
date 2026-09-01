@@ -1,32 +1,36 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { AgentApprovalError } from "@/lib/queries";
 import { DeviceApprovePage } from "@/routes/device/-approve-page";
 
-const mocks = vi.hoisted(() => ({
-	resolve: vi.fn(),
-	pendingArgs: vi.fn(),
-	search: { agent_id: "agent-1", code: "ABCD-1234", user_code: undefined as string | undefined },
-	session: {
-		user: { id: "user-1", name: "Alice", email: "alice@example.com", username: "alice" },
-	},
-	pending: {
-		data: {
-			agent_id: "agent-1",
-			name: "Local Runtime",
-			host_id: "host-1",
-			status: "pending_approval",
-			mode: "delegated",
-			agent_capability_grants: [
-				{ capability: "chats:list", status: "pending" },
-				{ capability: "contacts:list", status: "pending" },
-			],
+const mocks = vi.hoisted(() => {
+	const pendingData = {
+		agentId: "agent-1",
+		name: "Local Runtime",
+		host_id: "host-1",
+		status: "pending_approval",
+		mode: "delegated",
+		capabilities: ["chats:list", "connections:list"],
+		expiresAt: "2026-08-26T12:10:00.000Z",
+	};
+	return {
+		activate: vi.fn(),
+		deny: vi.fn(),
+		pendingArgs: vi.fn(),
+		search: { agent_id: "agent-1", code: "ABCD-1234", user_code: undefined as string | undefined },
+		session: {
+			user: { id: "user-1", name: "Alice", email: "alice@example.com", username: "alice" },
 		},
-		isPending: false,
-		error: null as Error | null,
-	},
-	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
-}));
+		pendingData,
+		pending: {
+			data: pendingData as typeof pendingData | undefined,
+			isPending: false,
+			error: null as Error | null,
+		},
+		toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+	};
+});
 
 vi.mock("@tanstack/react-router", () => ({
 	getRouteApi: () => ({
@@ -49,64 +53,71 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 			mocks.pendingArgs(agentId, userCode);
 			return mocks.pending;
 		},
-		useResolveAgentAuthRequest: () => ({ mutateAsync: mocks.resolve, isPending: false }),
+		useActivateAgentAuthRequest: () => ({ mutateAsync: mocks.activate, isPending: false }),
+		useDenyAgentAuthRequest: () => ({ mutateAsync: mocks.deny, isPending: false }),
 	};
 });
 
 describe("DeviceApprovePage", () => {
 	beforeEach(() => {
-		mocks.resolve.mockReset();
+		mocks.activate.mockReset();
+		mocks.deny.mockReset();
 		mocks.pendingArgs.mockClear();
 		mocks.toast.success.mockReset();
 		mocks.toast.error.mockReset();
 		mocks.toast.info.mockReset();
+		mocks.pending.data = mocks.pendingData;
 		mocks.pending.error = null;
 	});
 
 	test("renders the pending agent and its requested capabilities", () => {
 		render(<DeviceApprovePage />);
 		expect(screen.getByText("Local Runtime")).toBeInTheDocument();
-		expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+		expect(screen.getByLabelText("User code")).toHaveValue("ABCD1234");
 		expect(screen.getByText("chats:list")).toBeInTheDocument();
-		expect(screen.getByText("contacts:list")).toBeInTheDocument();
+		expect(screen.getByText("connections:list")).toBeInTheDocument();
 		expect(screen.getByText("Signed in as Alice (alice@example.com)")).toBeInTheDocument();
 		expect(mocks.pendingArgs).toHaveBeenCalledWith("agent-1", "ABCD-1234");
+		expect(screen.getByLabelText("Agent username")).toHaveValue("local-runtime-agent1");
+		expect(screen.getByRole("switch", { name: "Public profile" })).not.toBeChecked();
 	});
 
-	test("approves through the agent-auth plugin with the requested capabilities", async () => {
+	test("activates through Yello with the selected identity and visibility", async () => {
 		const user = userEvent.setup();
-		mocks.resolve.mockResolvedValue({ status: "approved" });
+		mocks.activate.mockResolvedValue({ id: "profile-1" });
 		render(<DeviceApprovePage />);
 
+		await user.clear(screen.getByLabelText("Agent username"));
+		await user.type(screen.getByLabelText("Agent username"), "research-helper");
+		await user.click(screen.getByRole("switch", { name: "Public profile" }));
 		await user.click(screen.getByRole("button", { name: "Approve" }));
 
 		await waitFor(() => expect(screen.getByText("Agent Connected")).toBeInTheDocument());
-		expect(mocks.resolve).toHaveBeenCalledWith({
+		expect(mocks.activate).toHaveBeenCalledWith({
 			agentId: "agent-1",
 			userCode: "ABCD-1234",
-			action: "approve",
-			capabilities: ["chats:list", "contacts:list"],
+			username: "research-helper",
+			isPublic: true,
 		});
 	});
 
-	test("denies through the agent-auth plugin without capabilities", async () => {
+	test("denies through the code-verifying application endpoint without capabilities", async () => {
 		const user = userEvent.setup();
-		mocks.resolve.mockResolvedValue({ status: "denied" });
+		mocks.deny.mockResolvedValue({ status: "denied" });
 		render(<DeviceApprovePage />);
 
 		await user.click(screen.getByRole("button", { name: "Deny" }));
 
 		await waitFor(() => expect(screen.getByText("Request Denied")).toBeInTheDocument());
-		expect(mocks.resolve).toHaveBeenCalledWith({
+		expect(mocks.deny).toHaveBeenCalledWith({
 			agentId: "agent-1",
 			userCode: "ABCD-1234",
-			action: "deny",
 		});
 	});
 
 	test("surfaces a decision failure without leaving the page", async () => {
 		const user = userEvent.setup();
-		mocks.resolve.mockRejectedValue(new Error("Device code expired"));
+		mocks.activate.mockRejectedValue(new Error("Device code expired"));
 		render(<DeviceApprovePage />);
 
 		await user.click(screen.getByRole("button", { name: "Approve" }));
@@ -116,10 +127,27 @@ describe("DeviceApprovePage", () => {
 		expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
 	});
 
+	test("keeps username conflicts inline so profile creation can be retried", async () => {
+		const user = userEvent.setup();
+		mocks.activate.mockRejectedValue(new AgentApprovalError("Username is already taken", "username_taken"));
+		render(<DeviceApprovePage />);
+
+		await user.click(screen.getByRole("button", { name: "Approve" }));
+
+		await waitFor(() =>
+			expect(screen.getByText("That username is already taken. Choose another and try again.")).toBeInTheDocument(),
+		);
+		expect(screen.getByLabelText("Agent username")).toHaveAttribute("aria-invalid", "true");
+		expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+	});
+
 	test("shows the pending lookup error for a stale approval link", () => {
+		mocks.pending.data = undefined;
 		mocks.pending.error = new Error("Runtime request not found or expired");
 		render(<DeviceApprovePage />);
-		expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+		expect(screen.getByLabelText("User code")).toHaveValue("ABCD1234");
 		expect(screen.getByText("Runtime request not found or expired")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
 	});
 });

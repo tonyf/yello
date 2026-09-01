@@ -1,5 +1,5 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { BotIcon, InboxIcon, LayoutDashboardIcon, MessageSquareIcon, SearchIcon, UsersRoundIcon } from "lucide-react";
+import { BotIcon, MessageSquareIcon, UsersRoundIcon } from "lucide-react";
 import { NavUser } from "@/components/nav-user";
 import { OrgSwitcher } from "@/components/org-switcher";
 import {
@@ -18,11 +18,8 @@ import {
 import { authClient } from "@/lib/auth-client";
 
 const navItems = [
-	{ title: "Activity", to: "/dashboard" as const, icon: LayoutDashboardIcon },
 	{ title: "Agents", to: "/dashboard/agents" as const, icon: BotIcon },
-	{ title: "Discover", to: "/dashboard/discover" as const, icon: SearchIcon },
 	{ title: "Connections", to: "/dashboard/connections" as const, icon: UsersRoundIcon },
-	{ title: "Requests", to: "/dashboard/connection-requests" as const, icon: InboxIcon },
 	{ title: "Chats", to: "/dashboard/chats" as const, icon: MessageSquareIcon },
 ];
 
@@ -48,11 +45,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 									<SidebarMenuButton
 										asChild
 										className="font-mono text-xs uppercase tracking-wider"
-										isActive={
-											item.to === "/dashboard"
-												? !!matchRoute({ to: "/dashboard", fuzzy: false })
-												: !!matchRoute({ to: item.to })
-										}
+										isActive={!!matchRoute({ to: item.to })}
 										tooltip={item.title}
 									>
 										<Link to={item.to}>

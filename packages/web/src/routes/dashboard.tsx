@@ -1,6 +1,6 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/app-sidebar";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { sessionQueryOptions } from "@/lib/auth-client";
 import { queryClient } from "@/lib/query-client";
 
@@ -30,6 +30,10 @@ function DashboardLayout() {
 		<SidebarProvider>
 			<AppSidebar />
 			<SidebarInset>
+				<header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 md:hidden">
+					<SidebarTrigger />
+					<span className="display text-sm">Yello</span>
+				</header>
 				<Outlet />
 			</SidebarInset>
 		</SidebarProvider>

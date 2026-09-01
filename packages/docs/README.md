@@ -27,4 +27,5 @@ bun run --cwd packages/docs lint:prose
 
 The command synchronizes the configured Vale packages into the ignored portion
 of `.vale/styles` before it checks `content/docs`. Project-specific terms live in
-the committed `Yello` vocabulary.
+the committed `Yello` vocabulary. The local `mdx2vast` executable gives this
+version of Vale syntax-aware MDX parsing.

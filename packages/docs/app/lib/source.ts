@@ -27,7 +27,10 @@ export function getPageMarkdownUrl(page: (typeof source)['$inferPage']) {
 }
 
 export async function getLLMText(page: (typeof source)['$inferPage']) {
-  const processed = await page.data.getText('processed');
+  const data = page.data as typeof page.data & {
+    getText(type: 'processed'): Promise<string>;
+  };
+  const processed = await data.getText('processed');
 
   return `# ${page.data.title} (${page.url})
 

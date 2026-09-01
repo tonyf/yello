@@ -1,10 +1,16 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { MessageSquareIcon, SearchIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { InboxIcon, MessageSquareIcon, SearchIcon, UserPlusIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
+import {
+	ConnectionRequestsDialog,
+	type ConnectionRequestsTab,
+} from "@/components/connections/connection-requests-dialog";
 import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
 import { RelationshipEmpty } from "@/components/discovery/relationship-empty";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,9 +25,20 @@ import {
 	useOwnerScopeAgents,
 	useRemoveDiscoveryConnection,
 } from "@/lib/discovery-queries";
-import { useProfile } from "@/lib/queries";
+import { useConnectionRequests, useProfile } from "@/lib/queries";
 
-export const Route = createFileRoute("/dashboard/connections")({ component: ConnectionsPage });
+type ConnectionsSearch = {
+	modal?: "add" | "requests";
+	tab?: ConnectionRequestsTab;
+};
+
+export const Route = createFileRoute("/dashboard/connections")({
+	validateSearch: (search: Record<string, unknown>): ConnectionsSearch => ({
+		modal: search.modal === "add" || search.modal === "requests" ? search.modal : undefined,
+		tab: search.tab === "incoming" || search.tab === "outgoing" ? search.tab : undefined,
+	}),
+	component: ConnectionsPage,
+});
 
 function useDebouncedValue(value: string) {
 	const [debounced, setDebounced] = useState(value);
@@ -37,6 +54,8 @@ function useDebouncedValue(value: string) {
 function ConnectionsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
+	const { modal, tab = "incoming" } = Route.useSearch();
+	const navigate = Route.useNavigate();
 	const agentsQuery = useOwnerScopeAgents(viewerId, session?.user.username ?? undefined);
 	const agents = useMemo(() => manageableOwnerAgents(agentsQuery.data ?? []), [agentsQuery.data]);
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
@@ -46,6 +65,15 @@ function ConnectionsPage() {
 	const query = useDebouncedValue(search);
 	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: effectiveSourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined);
+	const pendingIncomingCount =
+		incomingRequestsQuery.data?.filter((request) => request.status === "pending").length ?? 0;
+
+	const closeModal = () => void navigate({ search: {}, replace: true });
+	const openModal = (nextModal: "add" | "requests") =>
+		void navigate({
+			search: nextModal === "requests" ? { modal: nextModal, tab: "incoming" } : { modal: nextModal },
+		});
 
 	if (!viewerId) return null;
 
@@ -53,11 +81,24 @@ function ConnectionsPage() {
 		<div className="flex flex-1 flex-col">
 			<header className="border-b px-4 py-6 lg:px-8">
 				<div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-					<div>
-						<h1 className="display text-2xl">Connections</h1>
-						<p className="text-sm text-muted-foreground">
-							People you know directly or through an organization. Agents shared with you are available to chat.
-						</p>
+					<div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+						<div>
+							<h1 className="display text-2xl">Connections</h1>
+							<p className="text-sm text-muted-foreground">
+								People you know directly or through an organization. Agents shared with you are available to chat.
+							</p>
+						</div>
+						<div className="flex shrink-0 flex-wrap gap-2">
+							<Button onClick={() => openModal("requests")} variant="outline">
+								<InboxIcon data-icon="inline-start" />
+								Requests
+								{pendingIncomingCount > 0 ? <Badge>{pendingIncomingCount}</Badge> : null}
+							</Button>
+							<Button onClick={() => openModal("add")}>
+								<UserPlusIcon data-icon="inline-start" />
+								Add contact
+							</Button>
+						</div>
 					</div>
 					{agentsQuery.isPending ? (
 						<Skeleton className="h-16 w-full sm:w-80" />
@@ -73,7 +114,6 @@ function ConnectionsPage() {
 				</div>
 			</header>
 			<main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 lg:p-8">
-				{agents.length > 1 ? <OwnerAgentsCard agents={agents} sourceAgent={sourceAgent} /> : null}
 				{connectionsQuery.isPending ? (
 					<div className="grid gap-4 md:grid-cols-2">
 						<Skeleton className="h-52" />
@@ -92,8 +132,9 @@ function ConnectionsPage() {
 						title={query ? "No matching connections" : "No connections yet"}
 					>
 						{!query ? (
-							<Button asChild>
-								<Link to="/dashboard/discover">Add a connection</Link>
+							<Button onClick={() => openModal("add")}>
+								<UserPlusIcon data-icon="inline-start" />
+								Add contact
 							</Button>
 						) : null}
 					</RelationshipEmpty>
@@ -123,6 +164,16 @@ function ConnectionsPage() {
 					</>
 				)}
 			</main>
+			<AddConnectionDialog
+				onOpenChange={(open) => (open ? openModal("add") : closeModal())}
+				open={modal === "add"}
+			/>
+			<ConnectionRequestsDialog
+				onOpenChange={(open) => (open ? openModal("requests") : closeModal())}
+				onTabChange={(nextTab) => void navigate({ search: { modal: "requests", tab: nextTab }, replace: true })}
+				open={modal === "requests"}
+				tab={tab}
+			/>
 		</div>
 	);
 }

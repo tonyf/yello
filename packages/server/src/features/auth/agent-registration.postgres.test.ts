@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // plugin, relations-v2 adapter, and PostgreSQL database. The username plugin
 // is unrelated to registration and currently cannot be initialized by
 // Vitest's Bun worker due to its Zod export interop.
-vi.mock("@server/features/agents/username", () => ({ usernamePluginOptions: {} }));
+vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
 
 const testDatabaseUrl = process.env.AGENT_BIND_TEST_DATABASE_URL;
 const enabled = Boolean(testDatabaseUrl?.match(/\/yello_agent_bind_test(?:\?|$)/));

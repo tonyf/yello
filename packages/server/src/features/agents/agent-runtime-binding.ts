@@ -3,6 +3,7 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { auth } from "@server/features/auth/auth";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
+import { persistentAgentBindingMessage } from "@server/protocol/username";
 import type { AgentProfile } from "@server/schemas/agents";
 import { and, eq, isNull } from "drizzle-orm";
 
@@ -57,7 +58,7 @@ async function findDeviceApproval(input: DeviceApprovalLookup) {
 			method: { eq: "device_authorization" },
 			userCodeHash: { eq: await hashDeviceApprovalCode(input.userCode) },
 		},
-		columns: { id: true, agentId: true, status: true, expiresAt: true },
+		columns: { id: true, agentId: true, status: true, expiresAt: true, bindingMessage: true },
 	});
 }
 
@@ -91,6 +92,7 @@ export async function getPendingAgentApproval(input: DeviceApprovalLookup) {
 		status: runtime.status,
 		mode: runtime.mode,
 		capabilities,
+		bindingMessage: approval.bindingMessage ?? null,
 		expiresAt: approval.expiresAt.toISOString(),
 	};
 }
@@ -229,7 +231,12 @@ export async function activateEphemeralAgentRuntime(
 	return lifecycleFailure("username_taken", "Username is already taken", 409);
 }
 
-type BindPersistentAgentInput = ApproveDeviceRuntimeInput & { targetAgentId: string };
+type BindPersistentAgentInput = DeviceApprovalLookup & {
+	headers: Headers;
+	targetAgentId: string;
+	capabilities?: string[];
+	userId: string;
+};
 
 async function revokePreviousRuntime(input: BindPersistentAgentInput, agentAuthId: string): Promise<void> {
 	try {
@@ -258,7 +265,19 @@ export async function bindPersistentAgentRuntime(
 		return lifecycleFailure("not_persistent", "Only persistent agents can be bound", 409);
 	}
 
-	const approved = await approveDeviceRuntime(input);
+	const approval = await findDeviceApproval(input);
+	if (
+		!approval?.agentId ||
+		(approval.status !== "pending" && approval.status !== "approved") ||
+		(approval.status === "pending" && approval.expiresAt.getTime() <= Date.now())
+	) {
+		return lifecycleFailure("approval_not_found", "Device approval request not found or expired", 404);
+	}
+	if (approval.bindingMessage !== persistentAgentBindingMessage(target.username)) {
+		return lifecycleFailure("binding_target_mismatch", "Approval was requested for a different profile", 409);
+	}
+
+	const approved = await approveDeviceRuntime({ ...input, approvalId: approval.id });
 	if (!approved.ok) return approved;
 	if (target.agentAuthId === approved.runtime.id) return { ok: true, profile: target };
 

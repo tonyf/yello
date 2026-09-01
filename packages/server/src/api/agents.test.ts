@@ -69,8 +69,8 @@ const profile = {
 	updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 };
 
-function bindRequest() {
-	return app.request(`/${profileId}/bind`, {
+function bindRequest(target = profileId) {
+	return app.request(`/${target}/bind`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ deviceCode, userCode: "ABCD-1234", capabilities: ["profile:read"] }),
@@ -91,7 +91,7 @@ describe("agent lifecycle routes", () => {
 		expect(mocks.bindPersistentAgentRuntime).toHaveBeenCalledWith(
 			expect.objectContaining({
 				targetAgentId: profileId,
-				approvalId: deviceCode,
+				agentId: deviceCode,
 				userCode: "ABCD-1234",
 				capabilities: ["profile:read"],
 				userId: mocks.userId,
@@ -111,6 +111,22 @@ describe("agent lifecycle routes", () => {
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
 		});
+	});
+
+	it("resolves a persistent agent username before binding", async () => {
+		mocks.profileFindFirst.mockResolvedValue({ id: profileId });
+		mocks.bindPersistentAgentRuntime.mockResolvedValue({ ok: true, profile });
+
+		const response = await bindRequest("researcher");
+
+		expect(response.status).toBe(200);
+		expect(mocks.profileFindFirst).toHaveBeenCalledWith({
+			where: { username: { eq: "researcher" }, userId: { eq: mocks.userId } },
+			columns: { id: true },
+		});
+		expect(mocks.bindPersistentAgentRuntime).toHaveBeenCalledWith(
+			expect.objectContaining({ targetAgentId: profileId }),
+		);
 	});
 
 	it("preserves binding conflicts", async () => {
@@ -261,6 +277,7 @@ describe("agent lifecycle routes", () => {
 			status: "pending",
 			mode: "delegated",
 			capabilities: ["chats:read"],
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 			expiresAt: "2026-01-01T00:05:00.000Z",
 		});
 
@@ -274,6 +291,7 @@ describe("agent lifecycle routes", () => {
 		expect(await response.json()).toMatchObject({
 			agentId: newAgentAuthId,
 			capabilities: ["chats:read"],
+			bindingMessage: 'Bind this runtime to persistent profile "researcher".',
 		});
 	});
 

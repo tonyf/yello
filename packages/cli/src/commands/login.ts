@@ -1,4 +1,5 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
+import { persistentAgentBindingMessage, Username } from "@yellobook/server/username";
 import { define } from "gunshi";
 import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
@@ -26,13 +27,18 @@ export function hasExactDefaultCapabilities(capabilities: readonly string[]): bo
 	);
 }
 
-function verificationUrl(info: ApprovalInfo, serverUrl: string): string {
-	return info.verification_uri_complete ?? info.verification_uri ?? serverUrl;
+function verificationUrl(info: ApprovalInfo, serverUrl: string, profile?: string): string {
+	const value = info.verification_uri_complete ?? info.verification_uri ?? serverUrl;
+	if (!profile) return value;
+	const url = new URL(value, serverUrl);
+	url.searchParams.set("profile", profile);
+	return url.toString();
 }
 
 type LoginFlags = {
 	agent: boolean;
 	name?: string;
+	profile?: string;
 	capability?: string[];
 	reason?: string;
 	session?: string;
@@ -144,6 +150,10 @@ function isInvalidSavedAgent(error: unknown): boolean {
 	return error instanceof AgentAuthSDKError && INVALID_SAVED_AGENT_CODES.has(error.code);
 }
 
+function isUnauthorizedProfileLookup(error: unknown): error is CliError {
+	return error instanceof CliError && (error.status === 401 || error.status === 403);
+}
+
 function approvalExpiration(info: ApprovalInfo): string | undefined {
 	if (!Number.isFinite(info.expires_in) || info.expires_in <= 0) return undefined;
 	const expiresAt = Date.now() + info.expires_in * 1000;
@@ -213,6 +223,17 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 			await context.storage.deleteAgentConnection(agentId);
 			return false;
 		}
+		const api = new YelloApi(context.serverUrl, auth, agentId);
+		let profileTarget: AgentSelf | null = null;
+		if (context.flags.profile) {
+			try {
+				profileTarget = await api.self();
+			} catch (error) {
+				if (isUnauthorizedProfileLookup(error)) return false;
+				throw error;
+			}
+		}
+		if (profileTarget && profileTarget.username !== context.flags.profile) return false;
 		const grantedCapabilities = activeCapabilities(status.agent_capability_grants);
 		assertRequestedCapabilities(
 			context.capabilities,
@@ -220,7 +241,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 			agentId,
 			"The saved agent does not have every requested capability. Run `yello logout --agent`, then log in again to request a different grant set.",
 		);
-		const agent = await new YelloApi(context.serverUrl, auth, agentId).self();
+		const agent = profileTarget ?? (await api.self());
 		context.storage.setSession(context.sessionKey, agentId, context.serverUrl);
 		printAuthorized(context, agent, grantedCapabilities, true);
 		return true;
@@ -238,8 +259,18 @@ async function reuseSavedLogin(context: LoginContext): Promise<boolean> {
 	if (!existing) return false;
 	const connection = await context.storage.getAgentConnection(existing.agentId);
 	const reused = connection ? await inspectSavedAgent(context, existing) : false;
-	if (!reused) context.storage.deleteSession(context.sessionKey, context.serverUrl);
+	if (!reused && !context.flags.profile) context.storage.deleteSession(context.sessionKey, context.serverUrl);
 	return reused;
+}
+
+async function discardStagedRegistration(context: LoginContext): Promise<void> {
+	const staged = context.storage.getRegistration(context.sessionKey, context.serverUrl);
+	if (!staged) return;
+	try {
+		await revokeRemote(context.storage, staged.agentId);
+	} finally {
+		context.storage.abortRegistration(context.sessionKey, staged.agentId, context.serverUrl);
+	}
 }
 
 function approvalRequiredHandler(context: LoginContext, pending: PendingRegistration) {
@@ -247,26 +278,28 @@ function approvalRequiredHandler(context: LoginContext, pending: PendingRegistra
 		const registeredAgentId = context.storage.lastSetAgentId;
 		if (registeredAgentId) {
 			pending.agentId = registeredAgentId;
-			context.storage.setSession(context.sessionKey, registeredAgentId, context.serverUrl, {
+			context.storage.stageRegistration(context.sessionKey, registeredAgentId, context.serverUrl, {
 				approvalExpiresAt: approvalExpiration(info),
 			});
 		}
+		const approvalUrl = verificationUrl(info, context.serverUrl, context.flags.profile);
 		const data = {
 			identity: "agent" as const,
 			userCode: info.user_code ?? null,
 			verificationUri: info.verification_uri ?? null,
-			verificationUriComplete: info.verification_uri_complete ?? null,
+			verificationUriComplete: info.verification_uri_complete ? approvalUrl : null,
 			expiresIn: info.expires_in,
 			interval: info.interval,
+			...(context.flags.profile ? { profile: context.flags.profile } : {}),
 		};
 		if (context.flags.pretty) {
-			console.log(`Open ${cyan(verificationUrl(info, context.serverUrl))}`);
+			console.log(`Open ${cyan(approvalUrl)}`);
 			if (info.user_code) console.log(`Approval code: ${bold(info.user_code)}`);
 			console.log(dim("Waiting for browser approval…"));
 		} else {
 			printDocument(event("login.approval_required", data, { serverUrl: context.serverUrl }));
 		}
-		if (context.flags.open) openUrl(verificationUrl(info, context.serverUrl));
+		if (context.flags.open) openUrl(approvalUrl);
 	};
 }
 
@@ -281,12 +314,12 @@ async function cleanUpFailedRegistration(
 ): Promise<void> {
 	const failedAgentId = error instanceof AgentAuthSDKError ? (error.agentId ?? pending.agentId) : pending.agentId;
 	if (!failedAgentId || !isTerminalRegistrationError(error)) return;
-	context.storage.deleteSession(context.sessionKey, context.serverUrl);
-	await context.storage.deleteAgentConnection(failedAgentId);
+	context.storage.abortRegistration(context.sessionKey, failedAgentId, context.serverUrl);
 }
 
 async function connectNewAgent(context: LoginContext): Promise<void> {
 	const pending: PendingRegistration = { agentId: null };
+	const displaced = context.storage.getSession(context.sessionKey, context.serverUrl);
 	const auth = createAgentAuthClient(
 		context.storage,
 		{ onApprovalRequired: approvalRequiredHandler(context, pending) },
@@ -296,24 +329,26 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 		const { provider } = await preflightLoginCapabilities(auth, context.serverUrl, context.capabilities);
 		const host = await context.storage.ensureHostIdentity();
 		const runtimeName = context.flags.name?.trim() || defaultRuntimeName();
-		const frictionless = hasExactDefaultCapabilities(context.capabilities)
-			? await prepareAgentHost({
-					serverUrl: context.serverUrl,
-					host,
-					name: runtimeName,
-					capabilities: context.capabilities,
-				})
-			: false;
+		const frictionless =
+			!context.flags.profile && hasExactDefaultCapabilities(context.capabilities)
+				? await prepareAgentHost({
+						serverUrl: context.serverUrl,
+						host,
+						name: runtimeName,
+						capabilities: context.capabilities,
+					})
+				: false;
 		const connected = await auth.connectAgent({
 			provider,
 			mode: "delegated",
 			name: runtimeName,
 			capabilities: context.capabilities,
 			forceApproval: !frictionless,
+			...(context.flags.profile ? { bindingMessage: persistentAgentBindingMessage(context.flags.profile) } : {}),
 			...(context.flags.reason?.trim() ? { reason: context.flags.reason.trim() } : {}),
 		});
 		pending.agentId = connected.agentId;
-		context.storage.setSession(context.sessionKey, connected.agentId, context.serverUrl);
+		context.storage.stageRegistration(context.sessionKey, connected.agentId, context.serverUrl);
 		const grantedCapabilities = activeCapabilities(connected.capabilityGrants);
 		assertRequestedCapabilities(
 			context.capabilities,
@@ -330,6 +365,17 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 			}
 		}
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId));
+		if (context.flags.profile && agent.username !== context.flags.profile) {
+			throw new CliError("The approved runtime was bound to a different persistent profile.", "profile_mismatch");
+		}
+		context.storage.commitRegistration(context.sessionKey, connected.agentId, context.serverUrl);
+		if (displaced && displaced.agentId !== connected.agentId) {
+			try {
+				await revokeRemote(context.storage, displaced.agentId);
+			} finally {
+				await context.storage.deleteAgentConnection(displaced.agentId);
+			}
+		}
 		printAuthorized(context, agent, grantedCapabilities, false);
 	} catch (error) {
 		await cleanUpFailedRegistration(context, pending, error);
@@ -340,11 +386,22 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 }
 
 async function runAgentLogin(flags: LoginFlags): Promise<void> {
+	let normalizedFlags = flags;
+	if (flags.profile) {
+		const profile = Username.safeParse(flags.profile);
+		if (!profile.success) {
+			throw new CliError(
+				"Profile must be 3-32 characters using letters, numbers, or hyphens, without a leading or trailing hyphen.",
+				"invalid_arguments",
+			);
+		}
+		normalizedFlags = { ...flags, profile: profile.data };
+	}
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey, source: sessionSource } = resolveSessionKey(flags.session);
+	const { key: sessionKey, source: sessionSource } = resolveSessionKey(normalizedFlags.session);
 	const context: LoginContext = {
-		flags,
+		flags: normalizedFlags,
 		serverUrl,
 		storage,
 		sessionKey,
@@ -353,6 +410,7 @@ async function runAgentLogin(flags: LoginFlags): Promise<void> {
 	};
 	const releaseLoginLease = acquireLoginLease(sessionKey, serverUrl);
 	try {
+		await discardStagedRegistration(context);
 		if (await reuseSavedLogin(context)) return;
 		await connectNewAgent(context);
 	} finally {
@@ -494,6 +552,7 @@ function assertLoginFlags(flags: LoginFlags): void {
 	}
 	const agentFlags = [
 		flags.name ? "--name" : null,
+		flags.profile ? "--profile" : null,
 		flags.capability?.length ? "--capability" : null,
 		flags.reason ? "--reason" : null,
 		flags.session ? "--session" : null,
@@ -516,10 +575,12 @@ const loginCommand = define({
 	examples: `$ yello login
 $ yello login --headless
 $ yello login --agent --name "Research agent" --open
+$ yello login --agent --profile research-agent --open
 $ yello login --agent --session worker-1`,
 	args: {
 		agent: { type: "boolean", description: "Authorize a new agent profile", default: false },
 		name: { type: "string", description: "Runtime name shown during approval" },
+		profile: { type: "string", description: "Persistent agent username to bind this runtime to" },
 		capability: {
 			type: "string",
 			multiple: true,

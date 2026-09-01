@@ -1,7 +1,7 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
-import { normalizeUsername } from "@server/features/agents/username";
+import { normalizeUsername } from "@server/protocol/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
 import { usersAreConnected } from "@server/features/connections/access";

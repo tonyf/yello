@@ -12,6 +12,7 @@ import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from 
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
+	AgentProfileId,
 	AgentSelfUpdateBody,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
@@ -360,9 +361,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const user = c.get("user");
 			const { agentId } = c.req.valid("param");
 			const body = c.req.valid("json");
+			const targetAgentId = AgentProfileId.safeParse(agentId).success
+				? agentId
+				: (
+						await db.query.agentProfile.findFirst({
+							where: { username: { eq: agentId }, userId: { eq: user.id } },
+							columns: { id: true },
+						})
+					)?.id;
+			if (!targetAgentId) return c.json({ error: "agent_not_found", message: "Agent not found" }, 404);
 			const result = await bindPersistentAgentRuntime({
-				targetAgentId: agentId,
-				approvalId: body.deviceCode,
+				targetAgentId,
+				agentId: body.deviceCode,
 				userCode: body.userCode,
 				capabilities: body.capabilities,
 				userId: user.id,

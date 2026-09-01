@@ -1,6 +1,6 @@
 import type * as schema from "@server/db/schema";
 import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
-import { Username } from "@server/features/agents/username";
+import { Username } from "@server/protocol/username";
 import { z } from "zod";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
@@ -12,6 +12,8 @@ export const PersistentAgentCreateBody = z.strictObject({
 	isPublic: z.boolean().optional().default(false),
 });
 
+export const AgentProfileId = z.uuid();
+
 export const AgentSelfUpdateBody = z
 	.strictObject({
 		name: z.string().trim().min(1).max(100).optional(),
@@ -22,7 +24,7 @@ export const AgentSelfUpdateBody = z
 	});
 
 export const PersistentAgentParams = z.strictObject({
-	agentId: z.uuid("agentId must be a valid UUID"),
+	agentId: z.union([AgentProfileId, Username]),
 });
 
 const DeviceApprovalCode = z.string().trim().min(1).max(64);
@@ -77,6 +79,7 @@ export const PendingAgentApprovalResponse = z.strictObject({
 	status: z.string(),
 	mode: z.string(),
 	capabilities: z.array(z.string()),
+	bindingMessage: z.string().nullable(),
 	expiresAt: z.iso.datetime({ offset: true }),
 });
 

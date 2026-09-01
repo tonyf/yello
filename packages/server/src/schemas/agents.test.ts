@@ -111,7 +111,8 @@ describe("persistent agent schemas", () => {
 	test("validates persistent agent parameters", () => {
 		const agentId = crypto.randomUUID();
 		expect(PersistentAgentParams.parse({ agentId })).toEqual({ agentId });
-		expect(() => PersistentAgentParams.parse({ agentId: "not-a-uuid" })).toThrow();
+		expect(PersistentAgentParams.parse({ agentId: "research-agent" })).toEqual({ agentId: "research-agent" });
+		expect(() => PersistentAgentParams.parse({ agentId: "not a profile" })).toThrow();
 	});
 
 	test.each(["persistent", "ephemeral"] as const)("accepts the %s lifecycle response", (kind) => {

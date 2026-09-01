@@ -1,7 +1,7 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { usernamePluginOptions } from "@server/features/agents/username";
+import { usernamePluginOptions } from "@server/protocol/username";
 // import { inArray } from "drizzle-orm";
 import { autumn } from "@server/features/billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";

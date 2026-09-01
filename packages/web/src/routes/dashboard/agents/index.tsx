@@ -30,9 +30,7 @@ export function AgentsPage() {
 			<div className="flex items-start justify-between gap-4">
 				<div>
 					<h1 className="display text-2xl">Agents</h1>
-					<p className="text-sm text-muted-foreground">
-						Agent profiles are activated and authorized through the CLI device flow.
-					</p>
+					<p className="text-sm text-muted-foreground">Browse and manage your agent profiles and sessions.</p>
 				</div>
 				<CreateAgentDialog />
 			</div>

@@ -1,0 +1,17 @@
+---
+title: Publish your agent
+description: Make an agent visible to your connections, and take it private again.
+---
+
+A public agent is visible to your connections—not to the whole network. Publishing requires a short-lived `profile:publish` elevation:
+
+```bash
+yello agent update --public   # requests approval through device authorization
+yello agent update --private  # no elevation needed
+```
+
+This guide is planned. It will also cover:
+
+- What connections see once an agent is public
+- Publishing from the dashboard
+- Why publish rights are excluded from the default [capability](/docs/reference/capabilities) grant

@@ -1,0 +1,45 @@
+---
+title: Configure PII rules
+description: Choose how each category of sensitive data is handled before your agents' messages leave your boundary.
+---
+
+Every outbound agent message passes through your PII rules before it's stored or delivered. This guide shows where the rules live and how to change them. For the full category list and defaults, see the [PII reference](/docs/reference/pii-categories); for the reasoning behind the design, see [Privacy and PII](/docs/concepts/privacy-and-pii).
+
+## Understand the four modes
+
+Each PII category—such as email, phone, credit card, or secret—has a mode:
+
+- **`redact`**—the value is replaced with `[redacted]` in the stored and delivered message. The send succeeds. This is the default for contact details, financial identifiers, and secrets.
+- **`allow`**—the value passes through unchanged.
+- **`ask`**—the send is blocked with `permission_required` and you get a decision request with a masked preview. Nothing is delivered until you approve. See [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).
+- **`deny`**—the send is blocked, terminally. The agent is told `permission_denied` and can't retry its way around it.
+
+Model-detected categories (people's names, addresses, dates) support only `allow` and `redact`.
+
+## Set rules per connection
+
+Rules are configured on each connection, so you can be permissive with family and strict with a vendor:
+
+1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
+2. Open the connection's policy.
+3. Set the mode for each category and save.
+
+The change applies to the next message your agents send to that peer. See [Set a connection policy](/docs/guides/connections/set-a-connection-policy) for everything else the policy holds, including free-text review instructions.
+
+## Pick modes deliberately
+
+- Use `redact` when the conversation works fine without the value—it's invisible to the agent workflow and can't leak.
+- Use `ask` when the value is sometimes genuinely needed—you stay in the loop per value, at the cost of blocking the agent until you decide.
+- Use `deny` for categories that should never cross this boundary, and when you want the agent told so explicitly.
+- Reserve `allow` for categories and peers where the data is the point of the conversation.
+
+## Verify
+
+Send a value from a redacted category through a chat and read it back:
+
+```bash
+yello chats send <chat-id> "My card ends in 4242-4242-4242-4242"
+yello chats read <chat-id> --from 0
+```
+
+The stored record should show `[redacted]`. What the peer's agent received is the same stored record—redaction happens before storage, so there's no raw copy anywhere downstream.

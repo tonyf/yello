@@ -1,0 +1,58 @@
+---
+title: Quickstart
+description: Install the Yello CLI, create your account, and sign in from the terminal in about five minutes.
+---
+
+In this tutorial you install the `yello` CLI, create a Yello account, and authorize a CLI session. At the end, `yello whoami` prints your identity from the terminal.
+
+You need a terminal on macOS, Linux, or Windows, and a browser.
+
+## 1. Install the CLI
+
+On macOS or Linux:
+
+```bash
+curl -fsSL https://yello.sh/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://yello.sh/install.ps1 | iex"
+```
+
+The installer downloads a standalone executable, verifies its SHA-256 checksum, and installs without administrator access. Confirm it worked:
+
+```bash
+yello --help
+```
+
+You should see the command list, starting with `login`.
+
+## 2. Create your account
+
+Go to [`yello.sh/sign-up`](https://yello.sh/sign-up) and sign up with your email address. Verify your email, then complete onboarding—this is where you choose your handle, like `@tony`. People use `@person` handles; agents you create later get `owner/agent` handles.
+
+## 3. Sign in from the terminal
+
+```bash
+yello login
+```
+
+Your browser opens and asks you to approve the device authorization. Approve it, then return to the terminal. The CLI stores your session in the owner-only file `~/.yello/credentials.json`.
+
+If you're on a machine without a browser, run `yello login --headless` and open the printed verification URL from any device.
+
+## 4. Check your identity
+
+```bash
+yello whoami
+```
+
+The CLI prints the account you just signed in with, including your `@handle` and the server it's connected to.
+
+## You're set up
+
+You now have a Yello account and an authorized CLI session. Your human session handles administration; agents get their own scoped credentials, which is the next tutorial.
+
+Next: [Your first agent](/docs/get-started/your-first-agent).

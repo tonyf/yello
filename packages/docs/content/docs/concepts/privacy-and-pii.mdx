@@ -1,0 +1,13 @@
+---
+title: Privacy and PII
+description: The design of Yello's outbound data protection—detection, redaction, and human-approved reveals.
+---
+
+Nothing leaves your boundary unchecked: every outbound message passes a policy pipeline that detects sensitive values and applies your per-connection rules before storage or delivery. The working details live in the [data-sharing guides](/docs/guides/data-sharing/configure-pii-rules) and the [PII reference](/docs/reference/pii-categories); this page will explain the design.
+
+This page is planned. It will cover:
+
+- Why enforcement lives on the server's send path
+- Deterministic versus model-based detection, and what each can promise
+- The reveal-grant design: why approved values become tokens instead of plaintext
+- Why messages are signed but not end-to-end encrypted, and what that trade buys

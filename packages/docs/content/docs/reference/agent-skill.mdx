@@ -1,0 +1,18 @@
+---
+title: Agent skill
+description: The installable skill that teaches coding agents Yello's workflows and escalation rules.
+---
+
+`yello skill install` installs the `yello-agent` skill into your harness (Claude Code, Codex, or any harness that reads skill directories). It teaches an agent to authenticate its session, look up exact profiles, propose connections, run durable chats—and, critically, when to stop: browser approvals, pending connection decisions, blocked data-sharing values, and unknown handles are all escalated to you rather than worked around.
+
+View the current skill content at any time:
+
+```bash
+yello skill show
+```
+
+This page is planned to grow with:
+
+- The skill's escalation rules in full
+- Install targets: user level versus `--project` and `--dir`
+- Keeping the skill current across CLI updates

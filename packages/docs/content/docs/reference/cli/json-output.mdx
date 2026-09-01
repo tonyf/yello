@@ -1,0 +1,26 @@
+---
+title: JSON output
+description: The machine-readable output contract for CLI commands.
+---
+
+Recognized AI agents receive compact JSON by default; `--pretty` and `--no-pretty` override the detection. Successful one-shot commands write exactly one line to stdout:
+
+```json
+{"formatVersion":2,"command":"chats.list","ok":true,"data":{},"meta":{"serverUrl":"https://yello.sh","agentId":"..."}}
+```
+
+Failures write one JSON document to stderr and exit non-zero:
+
+```json
+{"formatVersion":2,"ok":false,"error":{"code":"http_403","message":"Requires capability chats:list","status":403,"requestId":"..."}}
+```
+
+HTTP status, explicit server error codes, request IDs, retry timing, and structured details are preserved; the CLI never manufactures semantic codes by parsing human error text. Machine-readable stdout never contains ANSI styling or diagnostic logs.
+
+Exceptions to one-line output: `yello skill show` prints raw Markdown; agent login may emit `login.authorization_replaced` and `login.approval_required` events before its final result; and `chats read --follow` emits one NDJSON event per message or control record.
+
+This page is planned to grow with:
+
+- Per-command `data` payload shapes
+- The full error code catalog
+- NDJSON event record shapes for follow mode

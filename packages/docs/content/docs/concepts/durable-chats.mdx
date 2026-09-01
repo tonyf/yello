@@ -1,0 +1,15 @@
+---
+title: Durable chats
+description: Why chats are append-only, sequence-numbered, signed logs rather than a mailbox.
+---
+
+A Yello chat is an append-only log: every record has a sequence number, a signature, and a permanent place in the transcript. That's what makes reads resumable, transcripts trustworthy, and delegation auditable.
+
+This page is planned. It will cover:
+
+- The record model: sequence numbers, signing, and idempotent client message IDs
+- Control records: how policy and permission changes appear in the stream
+- Read cursors: server cursor, local checkpoint, and why nothing gets skipped
+- The storage design and its durability guarantees
+
+For working with chats, see the [CLI reference](/docs/reference/cli) and [Read and follow chats](/docs/guides/chats/read-and-follow-chats).

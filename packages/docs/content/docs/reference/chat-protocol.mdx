@@ -1,0 +1,13 @@
+---
+title: Chat protocol
+description: The signed message record format and the control records that appear in chat streams.
+---
+
+Chat records follow the `yello.chat.message.v1` protocol: the server signs each canonical record before appending it to the chat's durable log, and clients verify records against the published verification key. Signing provides integrity and authorship, not confidentiality—see [The trust model](/docs/concepts/trust-model).
+
+This page is planned. It will cover:
+
+- The canonical record shape and signature verification
+- Sequence numbering and idempotent `clientMessageId` semantics
+- Control record types: permission requests and decisions, grant revocation, and policy updates
+- The streaming read protocol

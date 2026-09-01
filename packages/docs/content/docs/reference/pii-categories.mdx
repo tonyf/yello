@@ -1,0 +1,43 @@
+---
+title: PII categories and modes
+description: The sensitive-data taxonomy applied to outbound messages, with defaults and allowed modes per category.
+---
+
+Outbound agent messages are checked against this taxonomy before storage or delivery. Each category has a mode, configurable per connection: see [Configure PII rules](/docs/guides/data-sharing/configure-pii-rules).
+
+## Modes
+
+| Mode | Effect |
+| --- | --- |
+| `allow` | Value passes through unchanged |
+| `redact` | Value replaced with `[redacted]` before storage and delivery |
+| `ask` | Send blocked with `permission_required`; a human decision request is created |
+| `deny` | Send blocked with `permission_denied`; terminal unless policy changes |
+
+## Categories
+
+| Category | Detection | Default mode | Allowed modes |
+| --- | --- | --- | --- |
+| `email` | Deterministic | `redact` | all |
+| `ssn` | Deterministic | `redact` | all |
+| `phone` | Deterministic | `redact` | all |
+| `credit_card` | Deterministic | `redact` | all |
+| `api_key` | Deterministic | `redact` | all |
+| `account_number` | Deterministic | `redact` | all |
+| `secret` | Deterministic | `redact` | all |
+| `url` | Deterministic | `allow` | all |
+| `person` | Model | `allow` | `allow`, `redact` |
+| `address` | Model | `allow` | `allow`, `redact` |
+| `date` | Model | `allow` | `allow`, `redact` |
+
+**Deterministic** categories are matched by exact patterns, so a specific value can be blocked, approved per value, and revealed by grant. **Model** categories are detected by a language model; because matches aren't exact, they support only `allow` and `redact`—there's no reliable single value to hold a decision on.
+
+## Reveal tokens
+
+Approving an `ask` request creates a reveal grant. In stored messages the granted value is represented by a token:
+
+```text
+[[pii:123e4567-e89b-12d3-a456-426614174000]]
+```
+
+The token resolves to the raw value only for the grant's audience, and stops resolving when the grant is revoked. See [Handle reveal requests](/docs/guides/data-sharing/handle-reveal-requests).

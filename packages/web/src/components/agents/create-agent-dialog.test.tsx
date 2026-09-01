@@ -52,17 +52,15 @@ describe("CreateAgentDialog", () => {
 		const dialogContent = screen
 			.getByRole("heading", { name: "Agent created" })
 			.closest('[data-slot="dialog-content"]');
-		expect(dialogContent).toHaveClass("sm:max-w-xl");
-		expect(commandElement.closest(".relative")).toHaveClass(
-			"min-w-0",
-			"overflow-hidden",
-			"ring-1",
-			"ring-foreground/10",
-		);
+		const commandRow = commandElement.closest('[class*="ring-foreground"]');
+		expect(dialogContent).not.toHaveClass("sm:max-w-xl");
+		expect(commandRow).toHaveClass("flex", "min-w-0", "overflow-hidden", "ring-1", "ring-foreground/10");
 		expect(commandElement.closest(".min-w-0")).toHaveClass(
+			"flex-1",
 			"[&_pre]:[scrollbar-width:none]",
 			"[&_pre::-webkit-scrollbar]:hidden",
 		);
+		expect(screen.getByRole("button", { name: "Copy command" })).toHaveClass("shrink-0");
 		expect(dialogContent?.querySelector('[data-slot="dialog-footer"]')?.parentElement).toBe(dialogContent);
 
 		await user.click(screen.getByRole("button", { name: "Copy command" }));

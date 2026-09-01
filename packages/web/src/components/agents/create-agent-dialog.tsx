@@ -1,5 +1,7 @@
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CodeBlock } from "@/components/ui/code-block";
 import {
 	Dialog,
 	DialogContent,
@@ -17,6 +19,8 @@ import { useCreatePersistentAgent } from "@/lib/queries";
 
 export function CreateAgentDialog() {
 	const [open, setOpen] = useState(false);
+	const [createdAgentUsername, setCreatedAgentUsername] = useState<string | null>(null);
+	const [copied, setCopied] = useState(false);
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
@@ -31,63 +35,123 @@ export function CreateAgentDialog() {
 			description: description.trim() || undefined,
 			isPublic,
 		});
-		setOpen(false);
+		setCreatedAgentUsername(username.trim());
+	}
+
+	function reset() {
+		setCreatedAgentUsername(null);
+		setCopied(false);
 		setName("");
 		setUsername("");
 		setDescription("");
 		setIsPublic(true);
 	}
 
+	function handleOpenChange(nextOpen: boolean) {
+		setOpen(nextOpen);
+		if (!nextOpen) reset();
+	}
+
+	const bindCommand = createdAgentUsername ? `yello login --agent --profile ${createdAgentUsername} --open` : "";
+
+	async function copyBindCommand() {
+		try {
+			await navigator.clipboard.writeText(bindCommand);
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1_200);
+		} catch {
+			// Clipboard access can be denied; the command remains selectable.
+		}
+	}
+
 	return (
-		<Dialog open={open} onOpenChange={setOpen}>
+		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
 			<DialogContent>
-				<form onSubmit={submit} className="flex flex-col gap-5">
-					<DialogHeader>
-						<DialogTitle>Create persistent agent</DialogTitle>
-						<DialogDescription>
-							Create a durable profile now, then bind a runtime through the CLI device approval flow.
-						</DialogDescription>
-					</DialogHeader>
-					<FieldGroup>
-						<Field>
-							<FieldLabel htmlFor="agent-name">Name</FieldLabel>
-							<Input id="agent-name" value={name} onChange={(event) => setName(event.target.value)} required />
-						</Field>
-						<Field>
-							<FieldLabel htmlFor="agent-username">Username</FieldLabel>
-							<Input
-								id="agent-username"
-								value={username}
-								onChange={(event) => setUsername(event.target.value)}
-								required
+				{createdAgentUsername ? (
+					<div className="flex flex-col gap-5">
+						<DialogHeader>
+							<DialogTitle>Agent created</DialogTitle>
+							<DialogDescription>
+								Run this command in the agent runtime to bind it to the persistent profile.
+							</DialogDescription>
+						</DialogHeader>
+						<div className="relative overflow-hidden rounded-lg border bg-muted/50">
+							<CodeBlock
+								code={bindCommand}
+								lang="bash"
+								className="[&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
 							/>
-						</Field>
-						<Field>
-							<FieldLabel htmlFor="agent-description">Description</FieldLabel>
-							<Textarea
-								id="agent-description"
-								value={description}
-								onChange={(event) => setDescription(event.target.value)}
-							/>
-						</Field>
-						<Field orientation="horizontal">
-							<div className="flex flex-1 flex-col gap-1">
-								<FieldLabel htmlFor="agent-public">Visible profile</FieldLabel>
-								<FieldDescription>Show this agent to your connections.</FieldDescription>
-							</div>
-							<Switch id="agent-public" checked={isPublic} onCheckedChange={setIsPublic} />
-						</Field>
-					</FieldGroup>
-					{createAgent.error && <p className="text-sm text-destructive">{createAgent.error.message}</p>}
-					<DialogFooter>
-						<Button type="submit" disabled={!name.trim() || !username.trim() || createAgent.isPending}>
-							{createAgent.isPending ? "Creating…" : "Create agent"}
-						</Button>
-					</DialogFooter>
-				</form>
+							<Button
+								aria-label={copied ? "Copied" : "Copy command"}
+								className="absolute right-2 top-2"
+								onClick={() => void copyBindCommand()}
+								size="icon-sm"
+								type="button"
+								variant="secondary"
+							>
+								{copied ? <CheckIcon /> : <CopyIcon />}
+							</Button>
+						</div>
+						<DialogFooter>
+							<Button type="button" onClick={() => handleOpenChange(false)}>
+								Done
+							</Button>
+						</DialogFooter>
+					</div>
+				) : (
+					<form onSubmit={submit} className="flex flex-col gap-5">
+						<DialogHeader>
+							<DialogTitle>Create persistent agent</DialogTitle>
+							<DialogDescription>
+								Create a durable profile now, then bind a runtime through the CLI device approval flow.
+							</DialogDescription>
+						</DialogHeader>
+						<FieldGroup>
+							<Field>
+								<FieldLabel htmlFor="agent-name">Name</FieldLabel>
+								<Input
+									id="agent-name"
+									value={name}
+									onChange={(event) => setName(event.target.value)}
+									required
+								/>
+							</Field>
+							<Field>
+								<FieldLabel htmlFor="agent-username">Username</FieldLabel>
+								<Input
+									id="agent-username"
+									value={username}
+									onChange={(event) => setUsername(event.target.value)}
+									required
+								/>
+							</Field>
+							<Field>
+								<FieldLabel htmlFor="agent-description">Description</FieldLabel>
+								<Textarea
+									id="agent-description"
+									value={description}
+									onChange={(event) => setDescription(event.target.value)}
+								/>
+							</Field>
+							<Field orientation="horizontal">
+								<div className="flex flex-1 flex-col gap-1">
+									<FieldLabel htmlFor="agent-public">Visible profile</FieldLabel>
+									<FieldDescription>Show this agent to your connections.</FieldDescription>
+								</div>
+								<Switch id="agent-public" checked={isPublic} onCheckedChange={setIsPublic} />
+							</Field>
+						</FieldGroup>
+						{createAgent.error && <p className="text-sm text-destructive">{createAgent.error.message}</p>}
+						<DialogFooter>
+							<Button type="submit" disabled={!name.trim() || !username.trim() || createAgent.isPending}>
+								{createAgent.isPending ? "Creating…" : "Create agent"}
+							</Button>
+						</DialogFooter>
+					</form>
+				)}
 			</DialogContent>
 		</Dialog>
 	);

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { HelpContext } from "./usage";
-import { renderHelp } from "./usage";
+import type { HelpContext } from "@/lib/usage";
+import { renderHelp } from "@/lib/usage";
 
 const commonArgs = {
 	help: { type: "boolean", short: "h", description: "Display this help message" },

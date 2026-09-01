@@ -1,4 +1,4 @@
-import { CliError } from "./json-output.js";
+import { CliError } from "@/lib/json-output";
 
 /** Agent credentials may only be sent to an explicit HTTP(S) origin. */
 export function normalizeServerUrl(value: string): string {

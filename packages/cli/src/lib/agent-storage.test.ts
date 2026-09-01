@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, generateKeypair, type ProviderConfig } from "@auth/agent";
-import { acquireLoginLease, FileAgentStorage, sessionBindingKey } from "./agent-storage";
+import { acquireLoginLease, FileAgentStorage, sessionBindingKey } from "@/lib/agent-storage";
 
 async function fixtureConnection(agentId: string): Promise<AgentConnection> {
 	return {

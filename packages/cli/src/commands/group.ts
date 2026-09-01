@@ -1,5 +1,5 @@
 import { define } from "gunshi";
-import { renderHelp } from "../lib/usage.js";
+import { renderHelp } from "@/lib/usage";
 
 /**
  * A command that only holds subcommands. gunshi prints nothing for a bare group,

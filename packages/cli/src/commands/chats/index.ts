@@ -1,9 +1,9 @@
-import { defineGroup } from "../group.js";
-import createCommand from "./create.js";
-import listCommand from "./list.js";
-import permissionsCommand from "./permissions.js";
-import readCommand from "./read.js";
-import sendCommand from "./send.js";
+import { defineGroup } from "@/commands/group";
+import createCommand from "@/commands/chats/create";
+import listCommand from "@/commands/chats/list";
+import permissionsCommand from "@/commands/chats/permissions";
+import readCommand from "@/commands/chats/read";
+import sendCommand from "@/commands/chats/send";
 
 const chatsCommand = defineGroup({
 	name: "chats",

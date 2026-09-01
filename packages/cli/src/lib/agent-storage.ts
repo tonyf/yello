@@ -19,7 +19,7 @@ import {
 	type ProviderConfig,
 	type Storage,
 } from "@auth/agent";
-import { CliError } from "./json-output.js";
+import { CliError } from "@/lib/json-output";
 
 type SessionBinding = {
 	agentId: string;

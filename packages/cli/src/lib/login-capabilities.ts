@@ -1,5 +1,5 @@
 import { type AgentAuthClient, AgentAuthSDKError } from "@auth/agent";
-import { CliError } from "./json-output.js";
+import { CliError } from "@/lib/json-output";
 
 const CAPABILITY_PAGE_LIMIT = 100;
 const MAX_CAPABILITY_PAGES = 100;

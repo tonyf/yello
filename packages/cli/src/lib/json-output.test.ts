@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CliError, errorDocument, event, FORMAT_VERSION, success } from "./json-output";
+import { CliError, errorDocument, event, FORMAT_VERSION, success } from "@/lib/json-output";
 
 describe("v2 output contract", () => {
 	test("success documents and events are versioned", () => {

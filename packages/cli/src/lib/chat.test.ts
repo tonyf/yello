@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseChatStream } from "./chat";
+import { parseChatStream } from "@/lib/chat";
 
 describe("chat stream parsing", () => {
 	test("parses CRLF framing split across decoded chunks", async () => {

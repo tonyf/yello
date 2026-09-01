@@ -1,7 +1,7 @@
 import { define } from "gunshi";
-import { bold, dim, printTable } from "../lib/format.js";
-import { prettyArg, printSuccess } from "../lib/json-output.js";
-import { runtimeMeta, withAgentRuntime } from "../lib/runtime.js";
+import { bold, dim, printTable } from "@/lib/format";
+import { prettyArg, printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const whoamiCommand = define({
 	name: "whoami",

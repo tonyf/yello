@@ -1,9 +1,9 @@
 import { define } from "gunshi";
-import { type RemoteRevocation, revokeRemote } from "../lib/agent-revocation.js";
-import { FileAgentStorage, resolveSessionKey } from "../lib/agent-storage.js";
-import { dim, green } from "../lib/format.js";
-import { prettyArg, printDocument, success } from "../lib/json-output.js";
-import { getServerUrl } from "../lib/runtime.js";
+import { type RemoteRevocation, revokeRemote } from "@/lib/agent-revocation";
+import { FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { dim, green } from "@/lib/format";
+import { prettyArg, printDocument, success } from "@/lib/json-output";
+import { getServerUrl } from "@/lib/runtime";
 
 const logoutCommand = define({
 	name: "logout",

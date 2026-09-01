@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundledSkillMarkdown, installSkill, SKILL_NAME } from "./skill";
+import { bundledSkillMarkdown, installSkill, SKILL_NAME } from "@/lib/skill";
 
 const PLUGIN_DIR = join(import.meta.dir, "..", "..", "skill");
 

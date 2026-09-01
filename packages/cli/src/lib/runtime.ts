@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "./agent-storage.js";
-import { type AgentSelf, YelloApi } from "./api.js";
-import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "./capabilities.js";
-import { CliError } from "./json-output.js";
-import { normalizeServerUrl } from "./server-url.js";
+import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "@/lib/agent-storage";
+import { type AgentSelf, YelloApi } from "@/lib/api";
+import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { CliError } from "@/lib/json-output";
+import { normalizeServerUrl } from "@/lib/server-url";
 
 const DEFAULT_SERVER_URL = "https://yello.sh";
 const AGENT_AUTH_REQUEST_TIMEOUT_MS = 10_000;

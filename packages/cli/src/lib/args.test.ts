@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "./args";
+import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
 
 const tree = {
 	subCommands: {

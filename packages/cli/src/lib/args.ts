@@ -1,5 +1,5 @@
 import { type ArgSchema, parseArgs } from "gunshi";
-import { CliError } from "./json-output.js";
+import { CliError } from "@/lib/json-output";
 
 type CliCommandShape = {
 	name?: string;

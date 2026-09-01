@@ -13,7 +13,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type ChatStreamEvent, parseChatRecord, parseChatStreamBlock } from "@yellobook/server/chat-protocol";
-import { CliError } from "./json-output.js";
+import { CliError } from "@/lib/json-output";
 
 export type { ChatStreamEvent };
 export { parseChatRecord };

@@ -1,10 +1,10 @@
 import type { AgentAuthClient } from "@auth/agent";
 import type { ApiType } from "@yellobook/server";
 import { hc, type InferResponseType, parseResponse } from "hono/client";
-import type { Capability } from "./capabilities.js";
-import { parseChatRecord, parseChatStream } from "./chat.js";
-import { CliError } from "./json-output.js";
-import { normalizeServerUrl } from "./server-url.js";
+import type { Capability } from "@/lib/capabilities";
+import { parseChatRecord, parseChatStream } from "@/lib/chat";
+import { CliError } from "@/lib/json-output";
+import { normalizeServerUrl } from "@/lib/server-url";
 
 const CAPABILITY_HEADER = "x-yello-cli-capability";
 

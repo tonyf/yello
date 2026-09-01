@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { withAgentAuthRequestTimeout } from "./runtime";
+import { withAgentAuthRequestTimeout } from "@/lib/runtime";
 
 function abortAwareFetch(signals: AbortSignal[]): typeof globalThis.fetch {
 	return ((_input: RequestInfo | URL, init?: RequestInit) => {

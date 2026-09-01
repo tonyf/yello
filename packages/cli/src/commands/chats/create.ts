@@ -1,7 +1,7 @@
 import { define } from "gunshi";
-import { bold, green } from "../../lib/format.js";
-import { CliError, prettyArg, printSuccess } from "../../lib/json-output.js";
-import { requireAgentHandle, runtimeMeta, withAgentRuntime } from "../../lib/runtime.js";
+import { bold, green } from "@/lib/format";
+import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
+import { requireAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const createCommand = define({
 	name: "create",

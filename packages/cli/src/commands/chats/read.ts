@@ -1,10 +1,10 @@
 import { define } from "gunshi";
-import { isTransientError } from "../../lib/api.js";
-import { boundedNumber } from "../../lib/args.js";
-import { type ChatStreamEvent, getChatOffset, updateChatOffset } from "../../lib/chat.js";
-import { bold, dim } from "../../lib/format.js";
-import { CliError, event, prettyArg, printLine, success } from "../../lib/json-output.js";
-import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "../../lib/runtime.js";
+import { isTransientError } from "@/lib/api";
+import { boundedNumber } from "@/lib/args";
+import { type ChatStreamEvent, getChatOffset, updateChatOffset } from "@/lib/chat";
+import { bold, dim } from "@/lib/format";
+import { CliError, event, prettyArg, printLine, success } from "@/lib/json-output";
+import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const INITIAL_RETRY_DELAY_MS = 250;
 const MAX_RETRY_DELAY_MS = 30_000;

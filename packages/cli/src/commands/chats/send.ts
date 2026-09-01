@@ -1,7 +1,7 @@
 import { define } from "gunshi";
-import { bold, green } from "../../lib/format.js";
-import { CliError, prettyArg, printSuccess } from "../../lib/json-output.js";
-import { runtimeMeta, withAgentRuntime } from "../../lib/runtime.js";
+import { bold, green } from "@/lib/format";
+import { CliError, prettyArg, printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const sendCommand = define({
 	name: "send",

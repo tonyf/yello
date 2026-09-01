@@ -1,8 +1,8 @@
 import { define } from "gunshi";
-import { boundedNumber } from "../../lib/args.js";
-import { bold, dim } from "../../lib/format.js";
-import { prettyArg, printSuccess } from "../../lib/json-output.js";
-import { runtimeMeta, withAgentRuntime } from "../../lib/runtime.js";
+import { boundedNumber } from "@/lib/args";
+import { bold, dim } from "@/lib/format";
+import { prettyArg, printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
 const listCommand = define({
 	name: "list",

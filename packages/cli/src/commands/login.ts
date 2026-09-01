@@ -1,18 +1,18 @@
 import { AgentAuthSDKError, type ApprovalInfo } from "@auth/agent";
 import { define } from "gunshi";
-import { revokeRemote } from "../lib/agent-revocation.js";
-import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "../lib/agent-storage.js";
-import { type AgentSelf, YelloApi } from "../lib/api.js";
-import { bold, cyan, dim, green } from "../lib/format.js";
-import { CliError, event, prettyArg, printDocument, success } from "../lib/json-output.js";
-import { preflightLoginCapabilities } from "../lib/login-capabilities.js";
+import { revokeRemote } from "@/lib/agent-revocation";
+import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
+import { type AgentSelf, YelloApi } from "@/lib/api";
+import { bold, cyan, dim, green } from "@/lib/format";
+import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
+import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import {
 	createAgentAuthClient,
 	defaultRuntimeName,
 	getServerUrl,
 	openUrl,
 	WORKFLOW_CAPABILITIES,
-} from "../lib/runtime.js";
+} from "@/lib/runtime";
 
 export function resolveCapabilities(values: string[] | undefined): string[] {
 	if (!values?.length) return [...WORKFLOW_CAPABILITIES];

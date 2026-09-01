@@ -1,5 +1,5 @@
 import type { ArgSchema } from "gunshi";
-import { bold, dim } from "./format.js";
+import { bold, dim } from "@/lib/format";
 
 type HelpCommand = {
 	name?: string;

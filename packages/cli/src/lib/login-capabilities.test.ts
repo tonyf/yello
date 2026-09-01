@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type AgentAuthClient, AgentAuthSDKError } from "@auth/agent";
-import { errorDocument } from "./json-output";
-import { preflightLoginCapabilities } from "./login-capabilities";
+import { errorDocument } from "@/lib/json-output";
+import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 
 function fakeAuth(methods: Partial<AgentAuthClient>): AgentAuthClient {
 	return methods as AgentAuthClient;

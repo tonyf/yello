@@ -1,6 +1,6 @@
 import { signHostJWT } from "@auth/agent";
-import type { FileAgentStorage } from "./agent-storage.js";
-import { CliError, errorDocument } from "./json-output.js";
+import type { FileAgentStorage } from "@/lib/agent-storage";
+import { CliError, errorDocument } from "@/lib/json-output";
 
 export type RemoteRevocation = {
 	attempted: boolean;

@@ -1,8 +1,8 @@
 import { define } from "gunshi";
-import { bold, green } from "../lib/format.js";
-import { CliError, prettyArg, printDocument, success } from "../lib/json-output.js";
-import { bundledSkillMarkdown, installSkill, SKILL_NAME, type SkillInstallTarget } from "../lib/skill.js";
-import { defineGroup } from "./group.js";
+import { bold, green } from "@/lib/format";
+import { CliError, prettyArg, printDocument, success } from "@/lib/json-output";
+import { bundledSkillMarkdown, installSkill, SKILL_NAME, type SkillInstallTarget } from "@/lib/skill";
+import { defineGroup } from "@/commands/group";
 
 const showCommand = define({
 	name: "show",

@@ -3,8 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
-import { FileAgentStorage } from "../lib/agent-storage";
-import { DEFAULT_AGENT_CAPABILITIES } from "../lib/capabilities";
+import { FileAgentStorage } from "@/lib/agent-storage";
+import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 
 const packageRoot = join(import.meta.dir, "..", "..");
 const cleanup: Array<() => void | Promise<void>> = [];

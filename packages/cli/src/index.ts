@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
 import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
-import chatsCommand from "./commands/chats/index.js";
-import connectionsCommand from "./commands/connections/index.js";
-import loginCommand from "./commands/login.js";
-import logoutCommand from "./commands/logout.js";
-import profileCommand from "./commands/profile.js";
-import skillCommand from "./commands/skill.js";
-import updateCommand from "./commands/update.js";
-import whoamiCommand from "./commands/whoami.js";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "./lib/args.js";
-import { describeCliError } from "./lib/cli-errors.js";
-import { red } from "./lib/format.js";
-import { CliError, isBrokenPipeError, OutputClosedError, printError } from "./lib/json-output.js";
-import { renderHelp } from "./lib/usage.js";
-import { CLI_VERSION } from "./lib/version.js";
+import chatsCommand from "@/commands/chats";
+import connectionsCommand from "@/commands/connections";
+import loginCommand from "@/commands/login";
+import logoutCommand from "@/commands/logout";
+import profileCommand from "@/commands/profile";
+import skillCommand from "@/commands/skill";
+import updateCommand from "@/commands/update";
+import whoamiCommand from "@/commands/whoami";
+import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
+import { describeCliError } from "@/lib/cli-errors";
+import { red } from "@/lib/format";
+import { CliError, isBrokenPipeError, OutputClosedError, printError } from "@/lib/json-output";
+import { renderHelp } from "@/lib/usage";
+import { CLI_VERSION } from "@/lib/version";
 
 const commands = {
 	login: loginCommand,

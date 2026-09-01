@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ArgsValidationError, ArgsValidationErrorKeys, CommandNotFoundError } from "gunshi";
-import { describeCliError, suggestName } from "./cli-errors.js";
+import { describeCliError, suggestName } from "@/lib/cli-errors";
 
 describe("suggestName", () => {
 	test("offers the closest candidate within the distance cap", () => {

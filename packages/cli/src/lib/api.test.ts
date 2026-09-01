@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentAuthClient } from "@auth/agent";
-import { isTransientError, parseRetryAfter, YelloApi } from "./api";
-import { CliError } from "./json-output";
+import { isTransientError, parseRetryAfter, YelloApi } from "@/lib/api";
+import { CliError } from "@/lib/json-output";
 
 describe("agent API client", () => {
 	test("uses the injected fetch transport and narrowly scopes normal and streaming JWTs", async () => {

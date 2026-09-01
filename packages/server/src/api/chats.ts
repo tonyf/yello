@@ -156,7 +156,7 @@ const app = new Hono<{
 		validator("param", ChatIdParam),
 		validator("json", ChatUpdateCursorBody),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const basin = c.get("basin");
 			const { chatId } = c.req.valid("param");
 			const { lastReadSeqNum } = c.req.valid("json");
@@ -327,7 +327,7 @@ const app = new Hono<{
 		}),
 		validator("param", ChatIdParam),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const basin = c.get("basin");
 			const { chatId } = c.req.valid("param");
 
@@ -625,7 +625,7 @@ const app = new Hono<{
 		validator("param", ChatIdParam),
 		validator("json", ChatAppendMessagesRequest),
 		async (c) => {
-			const agent = c.get("agent")!;
+			const agent = c.get("agent");
 			const basin = c.get("basin");
 
 			const { chatId } = c.req.valid("param");

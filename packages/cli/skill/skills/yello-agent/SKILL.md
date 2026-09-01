@@ -16,7 +16,8 @@ decisions in the Yello web app. Never try to bypass a browser approval or a miss
 
 ## Output
 
-Compact JSON is the default. Do not add a JSON flag. Read successful results from `data` in:
+Detected AI agents receive compact JSON by default. Do not add an output flag. Read successful
+results from `data` in:
 
 ```json
 {"formatVersion":2,"command":"...","ok":true,"data":{},"meta":{}}
@@ -24,7 +25,7 @@ Compact JSON is the default. Do not add a JSON flag. Read successful results fro
 
 Failures are JSON on stderr and contain `error.code`, `error.message`, and, when available,
 `status`, `requestId`, `retryAfterSeconds`, and `details`. Do not parse human error text into a
-new status. Use `--pretty` only when a person explicitly wants interactive output.
+new status. Use `--pretty` only when a person explicitly wants human-readable output.
 
 `yello login` may emit `login.authorization_replaced`, then `login.approval_required`, and then
 its final result. Inspect a replacement event's `remoteRevocation` field instead of assuming

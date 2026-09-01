@@ -8,10 +8,10 @@ import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "@/lib/args";
+import { assertNoBooleanInlineValues, normalizeUpdateVersionArg } from "@/lib/args";
 import { describeCliError } from "@/lib/cli-errors";
 import { red } from "@/lib/format";
-import { CliError, isBrokenPipeError, OutputClosedError, printError } from "@/lib/json-output";
+import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
 import { renderHelp } from "@/lib/usage";
 import { CLI_VERSION } from "@/lib/version";
 
@@ -66,7 +66,7 @@ try {
 		const outputError = validationFailure
 			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
 			: error;
-		if (hasFlagBeforeTerminator(argv, "pretty")) {
+		if (prefersPrettyOutput(argv)) {
 			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);
 		} else {
 			printError(outputError);

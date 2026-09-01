@@ -1,8 +1,7 @@
 import { getAgentProfile } from "gunshi/agent";
 
 // Agents read output as text, not a terminal: ANSI codes are noise in their
-// transcripts. Detection is a hint (AI_AGENT et al.), not a contract — default JSON
-// stays the machine-readable format.
+// transcripts. Detection is a UX hint (AI_AGENT et al.), not a security boundary.
 const plain = getAgentProfile().isAgent;
 
 const W = plain ? "" : "\x1b[0m";

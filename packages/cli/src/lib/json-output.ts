@@ -1,14 +1,29 @@
 import { AgentAuthSDKError } from "@auth/agent";
 import type { ArgSchema } from "gunshi";
+import { getAgentProfile } from "gunshi/agent";
 
 export const FORMAT_VERSION = 2 as const;
 
-/** Human rendering is opt-in; compact JSON is the stable default. */
+const prettyByDefault = !getAgentProfile().isAgent;
+
+/** Agents default to JSON; other callers default to human-readable output. */
 export const prettyArg = {
 	type: "boolean",
+	negatable: true,
 	description: "Render human-readable output instead of compact JSON",
-	default: false,
+	default: prettyByDefault,
 } as const satisfies ArgSchema;
+
+/** Resolve the same output default before Gunshi has built a command context. */
+export function prefersPrettyOutput(argv: string[]): boolean {
+	const end = argv.indexOf("--");
+	let pretty = prettyByDefault;
+	for (const arg of argv.slice(0, end < 0 ? argv.length : end)) {
+		if (arg === "--pretty") pretty = true;
+		else if (arg === "--no-pretty") pretty = false;
+	}
+	return pretty;
+}
 
 type SuccessDocument<T> = {
 	formatVersion: typeof FORMAT_VERSION;

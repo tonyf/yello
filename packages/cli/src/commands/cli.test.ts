@@ -79,6 +79,7 @@ async function runCli(args: string[], env: Record<string, string> = {}) {
 		cwd: packageRoot,
 		env: {
 			...process.env,
+			AI_AGENT: "test",
 			CODEX_THREAD_ID: "",
 			CLAUDE_CODE_SESSION_ID: "",
 			YELLO_AGENT_SESSION: "",
@@ -602,6 +603,7 @@ describe("CLI 0.2 process contract", () => {
 			cwd: packageRoot,
 			env: {
 				...process.env,
+				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
 				YELLO_AGENT_SESSION: "",
@@ -651,6 +653,7 @@ describe("CLI 0.2 process contract", () => {
 			cwd: packageRoot,
 			env: {
 				...process.env,
+				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
 				YELLO_AGENT_SESSION: "",
@@ -683,6 +686,7 @@ describe("CLI 0.2 process contract", () => {
 			cwd: packageRoot,
 			env: {
 				...process.env,
+				AI_AGENT: "test",
 				CODEX_THREAD_ID: "",
 				CLAUDE_CODE_SESSION_ID: "",
 				YELLO_AGENT_SESSION: "",

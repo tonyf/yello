@@ -12,8 +12,8 @@ describe("agent skill", () => {
 		expect(markdown.startsWith("---\n")).toBe(true);
 		expect(markdown).toContain(`name: ${SKILL_NAME}`);
 		expect(markdown).toContain("description:");
-		// JSON-first guidance is the core integration contract for agents.
-		expect(markdown).toContain("Compact JSON is the default");
+		// Agent detection selecting JSON is the core integration contract.
+		expect(markdown).toContain("Detected AI agents receive compact JSON by default");
 		expect(markdown).not.toContain("--json");
 	});
 
@@ -74,7 +74,10 @@ describe("agent skill", () => {
 			expect(show.exitCode, show.stderr.toString()).toBe(0);
 			expect(show.stdout.toString()).toBe(bundledSkillMarkdown());
 
-			const install = Bun.spawnSync([binary, "skill", "install", "--dir", installRoot], { cwd: root });
+			const install = Bun.spawnSync([binary, "skill", "install", "--dir", installRoot], {
+				cwd: root,
+				env: { ...process.env, AI_AGENT: "test" },
+			});
 			expect(install.exitCode, install.stderr.toString()).toBe(0);
 			expect(JSON.parse(install.stdout.toString())).toMatchObject({
 				formatVersion: 2,

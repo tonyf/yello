@@ -22,7 +22,7 @@ export const Route = createFileRoute("/device/authorize")({
 		const session = await authClient.getSession();
 		if (!session.data) {
 			const returnUrl = `/device/authorize${search.user_code ? `?user_code=${search.user_code}` : ""}`;
-			throw redirect({ to: "/sign-in", search: { redirect: returnUrl } });
+			throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(returnUrl)}` });
 		}
 		return { session: session.data };
 	},

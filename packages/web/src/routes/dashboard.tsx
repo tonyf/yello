@@ -5,7 +5,7 @@ import { sessionQueryOptions } from "@/lib/auth-client";
 import { queryClient } from "@/lib/query-client";
 
 export const Route = createFileRoute("/dashboard")({
-	beforeLoad: async () => {
+	beforeLoad: async ({ location }) => {
 		// revalidateIfStale: a stale (invalidated) entry must refetch, not be returned as-is.
 		let session = await queryClient.ensureQueryData({ ...sessionQueryOptions, revalidateIfStale: true });
 		if (!session.data) {
@@ -14,7 +14,7 @@ export const Route = createFileRoute("/dashboard")({
 			session = await queryClient.fetchQuery({ ...sessionQueryOptions, staleTime: 0 });
 		}
 		if (!session.data) {
-			throw redirect({ to: "/sign-in" });
+			throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(location.href)}` });
 		}
 
 		const username = (session.data.user as { username?: string | null }).username;

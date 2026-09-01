@@ -6,6 +6,7 @@ import { CreateOrganizationDialog } from "@/components/organizations/create-orga
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
@@ -56,24 +57,20 @@ export function OrgSwitcher() {
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<SidebarMenuButton
+							aria-label={`Switch organization. Current organization: ${activeOrganization?.name ?? "Personal"}`}
 							size="lg"
 							disabled={switching}
+							tooltip="Switch organization"
 							className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
 						>
 							<div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-								{activeOrganization ? <Building2Icon className="size-4" /> : <UserIcon className="size-4" />}
+								{activeOrganization ? <Building2Icon /> : <UserIcon />}
 							</div>
-							<div className="grid flex-1 text-left text-sm leading-tight">
-								<span className="truncate font-medium">
-									{activeOrganization?.name ?? user?.name ?? "Personal"}
+							<div className="grid flex-1 gap-0.5 text-left leading-tight">
+								<span className="truncate font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+									Organization
 								</span>
-								<span className="truncate text-xs text-muted-foreground">
-									{activeOrganization
-										? `@${activeOrganization.slug}`
-										: user?.username
-											? `@${user.username}`
-											: "Personal"}
-								</span>
+								<span className="truncate text-sm font-medium">{activeOrganization?.name ?? "Personal"}</span>
 							</div>
 							<ChevronsUpDownIcon className="ml-auto" />
 						</SidebarMenuButton>
@@ -84,47 +81,63 @@ export function OrgSwitcher() {
 						side={isMobile ? "bottom" : "right"}
 						sideOffset={4}
 					>
-						<DropdownMenuItem className="gap-2 p-2" onSelect={() => void switchScope(null)}>
-							<div className="flex size-6 items-center justify-center rounded-md border">
-								<UserIcon className="size-3.5 shrink-0" />
-							</div>
-							Personal
-							{activeOrganizationId === null && <CheckIcon className="ml-auto size-4" />}
-						</DropdownMenuItem>
+						<DropdownMenuLabel>Switch organization</DropdownMenuLabel>
+						<DropdownMenuGroup>
+							<DropdownMenuItem className="gap-2 p-2" onSelect={() => void switchScope(null)}>
+								<div className="flex size-6 items-center justify-center rounded-md border">
+									<UserIcon />
+								</div>
+								<div className="flex min-w-0 flex-1 flex-col">
+									<span className="truncate">Personal</span>
+									{user?.name ? (
+										<span className="truncate text-xs text-muted-foreground">{user.name}</span>
+									) : null}
+								</div>
+								{activeOrganizationId === null && <CheckIcon className="ml-auto" />}
+							</DropdownMenuItem>
+						</DropdownMenuGroup>
 						{organizations.length > 0 && (
 							<>
 								<DropdownMenuSeparator />
-								<DropdownMenuLabel className="text-xs text-muted-foreground">Organizations</DropdownMenuLabel>
-								{organizations.map((organization) => (
-									<DropdownMenuItem
-										key={organization.id}
-										className="gap-2 p-2"
-										onSelect={() => void switchScope(organization.id)}
-									>
-										<div className="flex size-6 items-center justify-center rounded-md border font-medium text-xs uppercase">
-											{organization.name.charAt(0)}
-										</div>
-										<span className="truncate">{organization.name}</span>
-										{organization.id === activeOrganizationId && <CheckIcon className="ml-auto size-4" />}
-									</DropdownMenuItem>
-								))}
+								<DropdownMenuLabel>Organizations</DropdownMenuLabel>
+								<DropdownMenuGroup>
+									{organizations.map((organization) => (
+										<DropdownMenuItem
+											key={organization.id}
+											className="gap-2 p-2"
+											onSelect={() => void switchScope(organization.id)}
+										>
+											<div className="flex size-6 items-center justify-center rounded-md border text-xs font-medium uppercase">
+												{organization.name.charAt(0)}
+											</div>
+											<span className="truncate">{organization.name}</span>
+											{organization.id === activeOrganizationId && <CheckIcon className="ml-auto" />}
+										</DropdownMenuItem>
+									))}
+								</DropdownMenuGroup>
 							</>
 						)}
 						<DropdownMenuSeparator />
-						<DropdownMenuItem asChild className="gap-2 p-2">
-							<Link onClick={closeMobileSidebar} to="/dashboard/organizations">
-								<div className="flex size-6 items-center justify-center rounded-md border">
-									<Building2Icon className="size-4" />
+						<DropdownMenuGroup>
+							<DropdownMenuItem asChild className="gap-2 p-2">
+								<Link
+									onClick={closeMobileSidebar}
+									to="/dashboard/settings/$view"
+									params={{ view: "organizations" }}
+								>
+									<div className="flex size-6 items-center justify-center rounded-md border">
+										<Building2Icon />
+									</div>
+									Manage organizations
+								</Link>
+							</DropdownMenuItem>
+							<DropdownMenuItem className="gap-2 p-2" onSelect={() => setCreateOpen(true)}>
+								<div className="flex size-6 items-center justify-center rounded-md border bg-transparent">
+									<PlusIcon />
 								</div>
-								Manage organizations
-							</Link>
-						</DropdownMenuItem>
-						<DropdownMenuItem className="gap-2 p-2" onSelect={() => setCreateOpen(true)}>
-							<div className="flex size-6 items-center justify-center rounded-md border bg-transparent">
-								<PlusIcon className="size-4" />
-							</div>
-							<div className="font-medium text-muted-foreground">Create organization</div>
-						</DropdownMenuItem>
+								<div className="font-medium text-muted-foreground">Create organization</div>
+							</DropdownMenuItem>
+						</DropdownMenuGroup>
 					</DropdownMenuContent>
 				</DropdownMenu>
 				<CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen}>

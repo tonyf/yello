@@ -62,7 +62,11 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 		<AuthProvider
 			authClient={authClient}
 			queryClient={queryClient}
-			basePaths={{ auth: "/auth", settings: "/dashboard/settings", organization: "/dashboard/organizations" }}
+			basePaths={{
+				auth: "/auth",
+				settings: "/dashboard/settings",
+				organization: "/dashboard/settings/organizations",
+			}}
 			redirectTo="/dashboard"
 			emailAndPassword={{
 				enabled: true,

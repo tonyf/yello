@@ -78,7 +78,7 @@ describe("CreateOrganizationDialog", () => {
 			});
 		});
 		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/dashboard/organizations/$slug",
+			to: "/dashboard/settings/organizations/$slug",
 			params: { slug: "acme-labs" },
 			hash: "billing",
 		});

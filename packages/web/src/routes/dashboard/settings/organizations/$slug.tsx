@@ -1,7 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useCustomer } from "autumn-js/react";
-import { Building2Icon, LoaderIcon, PlusIcon, TrashIcon, UserMinusIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+	ArrowLeftIcon,
+	Building2Icon,
+	LoaderIcon,
+	PlusIcon,
+	TrashIcon,
+	UserMinusIcon,
+	UserPlusIcon,
+	UsersIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { OrganizationTeam, Scope } from "@/components/agents/types";
@@ -48,7 +57,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { authClient } from "@/lib/auth-client";
 import { type OrganizationDetails, queryKeys, useMeScopes, useOrganizationDetails } from "@/lib/queries";
 
-export const Route = createFileRoute("/dashboard/organizations/$slug")({
+export const Route = createFileRoute("/dashboard/settings/organizations/$slug")({
 	component: OrgSettingsPage,
 });
 
@@ -118,7 +127,9 @@ function OrgSettingsPage() {
 					</CardHeader>
 					<CardFooter>
 						<Button asChild variant="outline">
-							<Link to="/dashboard/organizations">Back to organizations</Link>
+							<Link to="/dashboard/settings/$view" params={{ view: "organizations" }}>
+								Back to organizations
+							</Link>
 						</Button>
 					</CardFooter>
 				</Card>
@@ -145,6 +156,12 @@ function OrgSettingsPage() {
 
 	return (
 		<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
+			<Button asChild className="w-fit" size="sm" variant="ghost">
+				<Link to="/dashboard/settings/$view" params={{ view: "organizations" }}>
+					<ArrowLeftIcon data-icon="inline-start" />
+					Organizations
+				</Link>
+			</Button>
 			<div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div className="min-w-0">
 					<h1 className="text-2xl font-semibold tracking-tight">{organization.name}</h1>
@@ -782,7 +799,7 @@ export function OrgDangerZone({ organization, isOwner }: { organization: OrgDeta
 		}
 		toast.success("Organization deleted");
 		await queryClient.invalidateQueries({ queryKey: queryKeys.scopes.me() });
-		router.navigate({ to: "/dashboard/organizations" });
+		router.navigate({ to: "/dashboard/settings/$view", params: { view: "organizations" } });
 	}
 
 	return (

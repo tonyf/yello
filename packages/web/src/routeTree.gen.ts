@@ -29,6 +29,7 @@ import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
 import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
 import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
 import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
+import { Route as AuthPathRouteImport } from './routes/auth/$path'
 import { Route as USlugIndexRouteImport } from './routes/u/$slug/index'
 import { Route as OrganizationsSlugIndexRouteImport } from './routes/organizations/$slug/index'
 import { Route as DashboardSettingsIndexRouteImport } from './routes/dashboard/settings/index'
@@ -141,6 +142,11 @@ const DashboardAccountRoute = DashboardAccountRouteImport.update({
   path: '/account',
   getParentRoute: () => DashboardRoute,
 } as any)
+const AuthPathRoute = AuthPathRouteImport.update({
+  id: '/auth/$path',
+  path: '/auth/$path',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const USlugIndexRoute = USlugIndexRouteImport.update({
   id: '/u/$slug/',
   path: '/u/$slug/',
@@ -205,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/sign-out': typeof SignOutRoute
   '/sign-up': typeof SignUpRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
@@ -236,6 +243,7 @@ export interface FileRoutesByTo {
   '/sign-out': typeof SignOutRoute
   '/sign-up': typeof SignUpRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
@@ -268,6 +276,7 @@ export interface FileRoutesById {
   '/sign-out': typeof SignOutRoute
   '/sign-up': typeof SignUpRoute
   '/verify-email': typeof VerifyEmailRoute
+  '/auth/$path': typeof AuthPathRoute
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
@@ -302,6 +311,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/sign-up'
     | '/verify-email'
+    | '/auth/$path'
     | '/dashboard/account'
     | '/dashboard/agents'
     | '/dashboard/billing'
@@ -333,6 +343,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/sign-up'
     | '/verify-email'
+    | '/auth/$path'
     | '/dashboard/account'
     | '/dashboard/billing'
     | '/dashboard/chats'
@@ -364,6 +375,7 @@ export interface FileRouteTypes {
     | '/sign-out'
     | '/sign-up'
     | '/verify-email'
+    | '/auth/$path'
     | '/dashboard/account'
     | '/dashboard/agents'
     | '/dashboard/billing'
@@ -397,6 +409,7 @@ export interface RootRouteChildren {
   SignOutRoute: typeof SignOutRoute
   SignUpRoute: typeof SignUpRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
+  AuthPathRoute: typeof AuthPathRoute
   DeviceApproveRoute: typeof DeviceApproveRoute
   DeviceAuthorizeRoute: typeof DeviceAuthorizeRoute
   InvitationsInvitationIdRoute: typeof InvitationsInvitationIdRoute
@@ -548,6 +561,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAccountRouteImport
       parentRoute: typeof DashboardRoute
     }
+    '/auth/$path': {
+      id: '/auth/$path'
+      path: '/auth/$path'
+      fullPath: '/auth/$path'
+      preLoaderRoute: typeof AuthPathRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/u/$slug/': {
       id: '/u/$slug/'
       path: '/u/$slug'
@@ -679,6 +699,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignOutRoute: SignOutRoute,
   SignUpRoute: SignUpRoute,
   VerifyEmailRoute: VerifyEmailRoute,
+  AuthPathRoute: AuthPathRoute,
   DeviceApproveRoute: DeviceApproveRoute,
   DeviceAuthorizeRoute: DeviceAuthorizeRoute,
   InvitationsInvitationIdRoute: InvitationsInvitationIdRoute,

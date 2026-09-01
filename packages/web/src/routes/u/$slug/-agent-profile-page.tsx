@@ -113,7 +113,11 @@ export function AgentProfilePage() {
 									</Button>
 								) : !hasResolvedSession ? (
 									<Button asChild variant="outline">
-										<Link to="/sign-in" search={{ redirect: `/u/${slug}/${username}` }}>
+										<Link
+											to="/auth/$path"
+											params={{ path: "redirect" }}
+											search={{ redirectTo: `/u/${slug}/${username}` }}
+										>
 											Connect
 										</Link>
 									</Button>

@@ -12,7 +12,7 @@ export const Route = createFileRoute("/onboarding")({
 	beforeLoad: async () => {
 		const session = await authClient.getSession();
 		if (!session.data) {
-			throw redirect({ to: "/sign-in" });
+			throw redirect({ href: "/auth/redirect?redirectTo=%2Fonboarding" });
 		}
 
 		if ((session.data.user as { username?: string | null }).username) {

@@ -11,6 +11,19 @@ import type { BetterFetchError } from "better-auth/react";
 import { useEffect } from "react";
 import { toast } from "sonner";
 
+export function getSignUpErrorMessage(error: BetterFetchError): string {
+	switch (error.error?.code) {
+		case "USERNAME_IS_ALREADY_TAKEN":
+			return "That username is taken. Try another one.";
+		case "USER_ALREADY_EXISTS":
+		case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
+		case "FAILED_TO_CREATE_USER":
+			return "We couldn't create your account. Please try again.";
+		default:
+			return error.error?.message || error.message;
+	}
+}
+
 export function ErrorToaster() {
 	const queryClient = useQueryClient();
 
@@ -52,7 +65,10 @@ export function ErrorToaster() {
 			) {
 				return;
 			}
-			toast.error(err.error?.message || err.message);
+			const message = matchMutation({ mutationKey: authMutationKeys.signUp.all }, mutation)
+				? getSignUpErrorMessage(err)
+				: err.error?.message || err.message;
+			toast.error(message);
 		};
 
 		return () => {

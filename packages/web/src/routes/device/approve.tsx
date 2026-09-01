@@ -22,7 +22,7 @@ export const Route = createFileRoute("/device/approve")({
 			if (search.code) params.set("code", String(search.code));
 			if (search.user_code) params.set("user_code", String(search.user_code));
 			const returnUrl = `/device/approve${params.size ? `?${params.toString()}` : ""}`;
-			throw redirect({ to: "/sign-in", search: { redirect: returnUrl } });
+			throw redirect({ href: `/auth/redirect?redirectTo=${encodeURIComponent(returnUrl)}` });
 		}
 		return { session: session.data };
 	},

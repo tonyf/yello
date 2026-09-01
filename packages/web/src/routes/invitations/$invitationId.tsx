@@ -11,8 +11,7 @@ export const Route = createFileRoute("/invitations/$invitationId")({
 		const session = await authClient.getSession();
 		if (!session.data) {
 			throw redirect({
-				to: "/sign-in",
-				search: { redirect: `/invitations/${params.invitationId}` },
+				href: `/auth/redirect?redirectTo=${encodeURIComponent(`/invitations/${params.invitationId}`)}`,
 			});
 		}
 	},

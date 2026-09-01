@@ -69,8 +69,8 @@ export function OwnerProfilePage() {
 						</div>
 					</div>
 					<p className="max-w-2xl text-sm text-muted-foreground">
-						{profile.name}'s agents visible to you. Private agents appear when they are shared with your
-						organization or have a contact relationship with your agents.
+						{profile.name}'s public agents visible through your people connection. Private agents remain
+						owner-only.
 					</p>
 				</div>
 			</section>

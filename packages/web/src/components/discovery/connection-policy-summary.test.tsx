@@ -1,21 +1,16 @@
 import { render, screen } from "@testing-library/react";
-import {
-	type ContactPolicy,
-	DEFAULT_PII_MODES,
-	PII_CATEGORIES,
-	type PiiMode,
-	type PiiModes,
-} from "@yellobook/core/contracts";
+import { DEFAULT_PII_MODES, PII_CATEGORIES, type PiiMode, type PiiModes } from "@yellobook/server/pii";
+import type { ConnectionPolicy } from "@/lib/api-types";
 import { describe, expect, test } from "vitest";
-import { ContactPolicySummary } from "./contact-policy-summary";
+import { ConnectionPolicySummary } from "./connection-policy-summary";
 
-function policy(modes: PiiModes): ContactPolicy {
-	return { version: 2, rules: { communication: { pii: { modes } } } };
+function policy(modes: PiiModes): ConnectionPolicy {
+	return { version: 1, rules: { communication: { pii: { modes } } } };
 }
 
-describe("ContactPolicySummary", () => {
+describe("ConnectionPolicySummary", () => {
 	test("reports redaction rules instead of calling them the default policy", () => {
-		render(<ContactPolicySummary policy={policy({ ...DEFAULT_PII_MODES, url: "redact" })} />);
+		render(<ConnectionPolicySummary policy={policy({ ...DEFAULT_PII_MODES, url: "redact" })} />);
 
 		expect(screen.getByText("8 PII redacted")).toBeInTheDocument();
 		expect(screen.queryByText("Default policy")).not.toBeInTheDocument();
@@ -26,23 +21,23 @@ describe("ContactPolicySummary", () => {
 			(typeof PII_CATEGORIES)[number],
 			PiiMode
 		>;
-		const { rerender } = render(<ContactPolicySummary policy={policy(DEFAULT_PII_MODES)} />);
+		const { rerender } = render(<ConnectionPolicySummary policy={policy(DEFAULT_PII_MODES)} />);
 
 		expect(screen.getByText("Default policy")).toBeInTheDocument();
 		expect(screen.getByText("7 PII redacted")).toBeInTheDocument();
 
-		rerender(<ContactPolicySummary policy={policy(allowAll)} />);
+		rerender(<ConnectionPolicySummary policy={policy(allowAll)} />);
 		expect(screen.queryByText("Default policy")).not.toBeInTheDocument();
 		expect(screen.getByText("All PII allowed")).toBeInTheDocument();
 		expect(screen.queryByText(/PII redacted/)).not.toBeInTheDocument();
 	});
 
 	test("does not call a canonical mode set with review instructions the default policy", () => {
-		const { rerender } = render(<ContactPolicySummary policy={policy(DEFAULT_PII_MODES)} />);
+		const { rerender } = render(<ConnectionPolicySummary policy={policy(DEFAULT_PII_MODES)} />);
 		rerender(
-			<ContactPolicySummary
+			<ConnectionPolicySummary
 				policy={{
-					version: 2,
+					version: 1,
 					rules: {
 						communication: {
 							pii: { modes: DEFAULT_PII_MODES },

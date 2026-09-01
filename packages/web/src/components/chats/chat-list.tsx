@@ -66,7 +66,7 @@ export function ChatList({
 							</EmptyMedia>
 							<EmptyTitle>{chats.length === 0 ? "No chats yet" : "No matches"}</EmptyTitle>
 							<EmptyDescription>
-								{chats.length === 0 ? "Start a chat from an agent's contacts." : "No chats match your search."}
+								{chats.length === 0 ? "Start a chat from Connections." : "No chats match your search."}
 							</EmptyDescription>
 						</EmptyHeader>
 					</Empty>

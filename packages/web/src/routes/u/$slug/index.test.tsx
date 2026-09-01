@@ -26,6 +26,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 const profile = (agents: OwnerProfile["agents"]): OwnerProfile => ({
 	profile: {
+		userId: "alice-id",
 		name: "Alice",
 		username: "alice",
 		image: null,
@@ -63,6 +64,16 @@ beforeEach(() => {
 });
 
 describe("OwnerProfilePage viewer cache partitioning", () => {
+	test("describes public agents as connection-scoped and private agents as owner-only", async () => {
+		mocks.fetch.mockResolvedValue(jsonResponse(profile([])));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderPage(queryClient);
+
+		expect(await screen.findByText(/public agents visible through your people connection/i)).toBeInTheDocument();
+		expect(screen.getByText(/Private agents remain owner-only/i)).toBeInTheDocument();
+		expect(screen.queryByText(/Private agents appear/i)).not.toBeInTheDocument();
+	});
+
 	test("never renders viewer A's private agents while resolving anonymous and viewer B partitions", async () => {
 		mocks.fetch.mockImplementation(async () => {
 			const viewerId = mocks.session.data?.user.id;

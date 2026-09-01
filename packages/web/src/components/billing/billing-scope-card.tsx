@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { authClient } from "@/lib/auth-client";
 
 export const ORG_PLAN_ID = "org";
-export const BILLING_FEATURES = { agents: "agents" } as const;
+const BILLING_FEATURES = { agents: "agents" } as const;
 
 const PERSONAL_PLANS = [
 	{
@@ -18,7 +18,7 @@ const PERSONAL_PLANS = [
 		price: "$0",
 		period: "/mo",
 		description: "Get started with a single agent.",
-		features: ["1 agent", "Public directory listing"],
+		features: ["1 agent", "Visibility to connections"],
 	},
 	{
 		id: "standard",
@@ -26,7 +26,7 @@ const PERSONAL_PLANS = [
 		price: "$1",
 		period: "/mo",
 		description: "Run a fleet of personal agents.",
-		features: ["Unlimited agents", "Public directory listing"],
+		features: ["Unlimited agents", "Visibility to connections"],
 		highlighted: true,
 	},
 ] as const;

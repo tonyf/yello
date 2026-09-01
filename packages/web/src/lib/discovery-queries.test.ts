@@ -1,23 +1,39 @@
+import type { OwnerScopeAgent } from "@/lib/api-types";
 import { describe, expect, it } from "vitest";
-import { discoveryQueryKeys } from "./discovery-queries";
+import { manageableOwnerAgents } from "./discovery-queries";
+import { queryKeys } from "./queries";
 
 describe("relationship query cache scopes", () => {
-	it("isolates directory results by viewer and contacts by acting agent", () => {
-		expect(discoveryQueryKeys.directory("viewer-a", "hello")).not.toEqual(
-			discoveryQueryKeys.directory("viewer-b", "hello"),
-		);
-		expect(discoveryQueryKeys.contacts("viewer-a", "agent-a", "")).not.toEqual(
-			discoveryQueryKeys.contacts("viewer-a", "agent-b", ""),
+	it("isolates connection results by viewer", () => {
+		expect(queryKeys.connections.list("viewer-a", "hello")).not.toEqual(
+			queryKeys.connections.list("viewer-b", "hello"),
 		);
 	});
 
-	it("isolates contact pagination sizes used by the page and New Chat picker", () => {
-		expect(discoveryQueryKeys.contacts("viewer-a", "agent-a", "", 24)).not.toEqual(
-			discoveryQueryKeys.contacts("viewer-a", "agent-a", "", 100),
+	it("isolates connection pagination sizes used by the page and chat picker", () => {
+		expect(queryKeys.connections.list("viewer-a", "", 24)).not.toEqual(
+			queryKeys.connections.list("viewer-a", "", 100),
 		);
 	});
 
 	it("includes the viewer in request history keys", () => {
-		expect(discoveryQueryKeys.requests("viewer-a")).not.toEqual(discoveryQueryKeys.requests("viewer-b"));
+		expect(queryKeys.connectionRequests.list("incoming", "viewer-a")).not.toEqual(
+			queryKeys.connectionRequests.list("incoming", "viewer-b"),
+		);
+	});
+
+	it("offers every raw owned profile as a same-owner chat sender", () => {
+		const agent: OwnerScopeAgent = {
+			agentId: "public-agent",
+			name: "Public agent",
+			username: "public-agent",
+			description: null,
+			image: null,
+			isPublic: true,
+		};
+		expect(manageableOwnerAgents([agent, { ...agent, agentId: "private-agent", isPublic: false }])).toEqual([
+			agent,
+			{ ...agent, agentId: "private-agent", isPublic: false },
+		]);
 	});
 });

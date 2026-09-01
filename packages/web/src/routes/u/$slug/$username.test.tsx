@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => {
 			error: Error | null;
 		},
 		session: {
-			data: null as { user: { id: string } } | null,
+			data: null as { user: { id: string; username?: string } } | null,
 			isPending: false,
 		},
 	};
@@ -42,7 +42,6 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 	return {
 		...actual,
 		useAgentProfile: () => mocks.profile,
-		useCreateContactRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	};
 });
 
@@ -56,15 +55,9 @@ const profile: PublicAgentProfile = {
 		image: null,
 	},
 	owner: {
-		handle: "alice",
+		username: "alice",
 		name: "Alice",
 	},
-	stats: {
-		activity: "inactive",
-		contactCount: 2,
-		memberSince: "2026-01-01T00:00:00.000Z",
-	},
-	viewer: { canManage: false, sharedWithViewerOrg: false },
 };
 
 function jsonResponse(body: unknown, status = 200) {
@@ -123,56 +116,37 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 
-	test("authenticated viewers fetch agents and target-scoped chats", async () => {
+	test("authenticated viewers fetch target-scoped chats", async () => {
 		mocks.session = { data: { user: { id: "viewer-1" } }, isPending: false };
 		renderPage();
 
-		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
-		expect(mocks.fetch).toHaveBeenCalledWith(
-			"/api/agents?pageSize=100&page=1",
-			expect.objectContaining({
-				method: "GET",
-				credentials: "include",
-				body: undefined,
-				headers: expect.any(Headers),
-			}),
-		);
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
 		expect(mocks.fetch).toHaveBeenCalledWith(
 			"/api/chats?pageSize=100&page=1",
 			expect.objectContaining({
 				credentials: "include",
 				body: undefined,
-				headers: { "Content-Type": "application/json" },
-				redirect: "manual",
+				method: "GET",
 			}),
 		);
 		expect(mocks.fetch).not.toHaveBeenCalledWith("/api/chats", expect.anything());
 	});
 
-	test("an authenticated viewer does not fetch chats before the target loads", async () => {
+	test("an authenticated viewer makes no auxiliary request before the target loads", async () => {
 		mocks.session = { data: { user: { id: "viewer-1" } }, isPending: false };
 		mocks.profile = { data: undefined, isPending: true, error: null };
 		renderPage();
 
-		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
-		expect(mocks.fetch).toHaveBeenCalledWith(
-			"/api/agents?pageSize=100&page=1",
-			expect.objectContaining({
-				method: "GET",
-				credentials: "include",
-				body: undefined,
-				headers: expect.any(Headers),
-			}),
-		);
+		await Promise.resolve();
+		expect(mocks.fetch).not.toHaveBeenCalled();
 	});
 
 	test("does not reuse a prior session's warm auxiliary cache after logout", async () => {
-		mocks.session = { data: { user: { id: "viewer-1" } }, isPending: false };
+		mocks.session = { data: { user: { id: "viewer-1", username: "alice" } }, isPending: false };
 		mocks.profile = {
 			data: {
 				...profile,
 				agent: { ...profile.agent, isPublic: false },
-				viewer: { canManage: true, sharedWithViewerOrg: true },
 			},
 			isPending: false,
 			error: null,
@@ -203,7 +177,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 
 		await waitFor(() => expect(screen.getByRole("link", { name: "Message" })).toBeInTheDocument());
 		expect(screen.getByRole("link", { name: "Manage agent" })).toBeInTheDocument();
-		expect(screen.getByText("Shared with your org")).toBeInTheDocument();
+		expect(screen.getByText("Private")).toBeInTheDocument();
 		expect(queryClient.getQueryData(["chats", "list", "target-1", "viewer", "viewer-1"])).toBeDefined();
 
 		mocks.session = { data: null, isPending: false };
@@ -211,10 +185,9 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 
 		expect(screen.queryByRole("link", { name: "Message" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "Manage agent" })).not.toBeInTheDocument();
-		expect(screen.queryByText("Shared with your org")).not.toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Connect" })).toBeInTheDocument();
-		expect(mocks.fetch).toHaveBeenCalledTimes(2);
+		expect(mocks.fetch).toHaveBeenCalledTimes(1);
 	});
 
 	test("auxiliary query failures do not replace the public profile", async () => {
@@ -222,7 +195,7 @@ describe("AgentProfilePage authenticated auxiliary queries", () => {
 		mocks.fetch.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
 		renderPage();
 
-		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
 		expect(screen.getByRole("heading", { name: "Helper" })).toBeInTheDocument();
 		expect(screen.queryByRole("heading", { name: "Agent not found" })).not.toBeInTheDocument();
 	});

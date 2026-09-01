@@ -1,13 +1,14 @@
-import { type ContactPolicy, DEFAULT_PII_MODES, PII_CATEGORIES } from "@yellobook/core/contracts";
+import { DEFAULT_PII_MODES, PII_CATEGORIES } from "@yellobook/server/pii";
+import type { ConnectionPolicy } from "@/lib/api-types";
 import { Badge } from "@/components/ui/badge";
 
-export function ContactPolicySummary({ policy }: { policy: ContactPolicy }) {
-	const modes = policy.rules.communication?.pii?.modes;
+export function ConnectionPolicySummary({ policy }: { policy: ConnectionPolicy }) {
+	const modes = policy.rules?.communication?.pii?.modes;
 	const modeValues = PII_CATEGORIES.map((category) => modes?.[category] ?? DEFAULT_PII_MODES[category]);
 	const redactCount = modeValues.filter((mode) => mode === "redact").length;
 	const reviewCount = modeValues.filter((mode) => mode === "ask").length;
 	const blockCount = modeValues.filter((mode) => mode === "deny").length;
-	const hasInstructions = Boolean(policy.rules.communication?.instructions?.text);
+	const hasInstructions = Boolean(policy.rules?.communication?.instructions?.text);
 	const isDefault =
 		PII_CATEGORIES.every(
 			(category) => (modes?.[category] ?? DEFAULT_PII_MODES[category]) === DEFAULT_PII_MODES[category],
@@ -15,7 +16,7 @@ export function ContactPolicySummary({ policy }: { policy: ContactPolicy }) {
 	const isAllAllow = modeValues.every((mode) => mode === "allow");
 
 	return (
-		<fieldset className="flex flex-wrap gap-2" aria-label="Outbound contact policy">
+		<fieldset className="flex flex-wrap gap-2" aria-label="Outbound connection policy">
 			<Badge variant="outline">Policy v{policy.version}</Badge>
 			{redactCount ? <Badge variant="secondary">{redactCount} PII redacted</Badge> : null}
 			{reviewCount ? <Badge variant="secondary">{reviewCount} PII approval</Badge> : null}

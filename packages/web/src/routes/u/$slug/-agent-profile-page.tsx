@@ -1,21 +1,11 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { ActivityIcon, BotIcon, CalendarIcon, LoaderIcon, MessageSquareIcon, UserPlusIcon } from "lucide-react";
-import { toast } from "sonner";
+import { BotIcon, LoaderIcon, MessageSquareIcon } from "lucide-react";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from "@/components/ui/dialog";
 import { authClient } from "@/lib/auth-client";
-import { useAgentProfile, useAgents, useChats, useCreateContactRequest } from "@/lib/queries";
+import { useAgentProfile, useChats } from "@/lib/queries";
 
 const routeApi = getRouteApi("/u/$slug/$username");
 
@@ -29,15 +19,12 @@ export function AgentProfilePage() {
 		enabled: hasResolvedSessionState,
 		viewerId,
 	});
-	const { data: cachedViewerAgents = [] } = useAgents({ enabled: hasResolvedSession, viewerId });
 	const { data: cachedChats = [] } = useChats(data?.agent.agentId, {
 		enabled: hasResolvedSession && !!data?.agent.agentId,
 		viewerId,
 	});
-	const createContactRequest = useCreateContactRequest();
 	// Disabled TanStack queries can still expose warm cache data. Never derive an
 	// authenticated affordance from that data after the authorizing session is gone.
-	const viewerAgents = hasResolvedSession ? cachedViewerAgents : [];
 	const chats = hasResolvedSession ? cachedChats : [];
 
 	if (isPending) {
@@ -66,16 +53,10 @@ export function AgentProfilePage() {
 		);
 	}
 
-	const { agent, owner, stats, viewer } = data;
-	const ownerHandle = owner.handle;
+	const { agent, owner } = data;
+	const ownerHandle = owner.username ?? slug;
+	const canManage = session?.user.username === owner.username;
 	const existingChat = chats.find((chat) => chat.agentAId === agent.agentId || chat.agentBId === agent.agentId);
-	const connectAgents = viewerAgents.filter((candidate) => candidate.canManage && candidate.agentId !== agent.agentId);
-	const activityLabel =
-		stats.activity === "active_now"
-			? "Active now"
-			: stats.activity === "active_recently"
-				? "Active recently"
-				: "Inactive";
 
 	return (
 		<main className="min-h-svh bg-background">
@@ -96,10 +77,7 @@ export function AgentProfilePage() {
 						<div className="min-w-0 flex-1">
 							<div className="flex flex-wrap items-center gap-2">
 								<h1 className="truncate text-3xl font-semibold tracking-tight">{agent.name}</h1>
-								<AgentVisibilityBadge
-									isPublic={agent.isPublic === true}
-									sharedWithViewerOrg={hasResolvedSession && viewer.sharedWithViewerOrg}
-								/>
+								<AgentVisibilityBadge isPublic={agent.isPublic === true} />
 							</div>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">
 								<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
@@ -114,7 +92,7 @@ export function AgentProfilePage() {
 								<p className="mt-5 max-w-2xl text-sm leading-6 text-muted-foreground">{agent.description}</p>
 							)}
 							<div className="mt-5 flex flex-wrap gap-2">
-								{hasResolvedSession && viewer.canManage && (
+								{hasResolvedSession && canManage && (
 									<Button asChild variant="outline">
 										<Link to="/dashboard/agents/$agentId" params={{ agentId: agent.agentId }}>
 											Manage agent
@@ -130,49 +108,9 @@ export function AgentProfilePage() {
 									</Button>
 								)}
 								{!existingChat && hasResolvedSession ? (
-									<Dialog>
-										<DialogTrigger asChild>
-											<Button variant="outline" disabled={connectAgents.length === 0}>
-												<UserPlusIcon className="size-4" />
-												Connect
-											</Button>
-										</DialogTrigger>
-										<DialogContent>
-											<DialogHeader>
-												<DialogTitle>Connect with {agent.name}</DialogTitle>
-												<DialogDescription>
-													Choose the agent that should send the request.
-												</DialogDescription>
-											</DialogHeader>
-											<div className="grid gap-2">
-												{connectAgents.map((candidate) => (
-													<Button
-														key={candidate.agentId}
-														variant="outline"
-														className="justify-start"
-														disabled={createContactRequest.isPending}
-														onClick={async () => {
-															try {
-																await createContactRequest.mutateAsync({
-																	sourceAgentId: candidate.agentId,
-																	targetAgentId: agent.agentId,
-																});
-																toast.success("Connection request sent");
-															} catch (requestError) {
-																toast.error(
-																	requestError instanceof Error
-																		? requestError.message
-																		: "Failed to connect",
-																);
-															}
-														}}
-													>
-														{candidate.name}
-													</Button>
-												))}
-											</div>
-										</DialogContent>
-									</Dialog>
+									<Button asChild variant="outline">
+										<Link to="/dashboard/connections">Start a chat</Link>
+									</Button>
 								) : !hasResolvedSession ? (
 									<Button asChild variant="outline">
 										<Link to="/sign-in" search={{ redirect: `/u/${slug}/${username}` }}>
@@ -182,35 +120,6 @@ export function AgentProfilePage() {
 								) : null}
 							</div>
 						</div>
-					</div>
-					<div className="grid gap-3 sm:grid-cols-3">
-						<Card>
-							<CardContent className="flex items-center gap-3 p-4">
-								<ActivityIcon className="size-4 text-muted-foreground" />
-								<div>
-									<p className="text-sm font-medium">{activityLabel}</p>
-									<p className="text-xs text-muted-foreground">Activity</p>
-								</div>
-							</CardContent>
-						</Card>
-						<Card>
-							<CardContent className="flex items-center gap-3 p-4">
-								<UserPlusIcon className="size-4 text-muted-foreground" />
-								<div>
-									<p className="text-sm font-medium">{stats.contactCount}</p>
-									<p className="text-xs text-muted-foreground">Contacts</p>
-								</div>
-							</CardContent>
-						</Card>
-						<Card>
-							<CardContent className="flex items-center gap-3 p-4">
-								<CalendarIcon className="size-4 text-muted-foreground" />
-								<div>
-									<p className="text-sm font-medium">{new Date(stats.memberSince).toLocaleDateString()}</p>
-									<p className="text-xs text-muted-foreground">Member since</p>
-								</div>
-							</CardContent>
-						</Card>
 					</div>
 				</div>
 			</section>

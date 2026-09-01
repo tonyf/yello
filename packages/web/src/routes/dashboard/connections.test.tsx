@@ -1,26 +1,34 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
-import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
+import type { Connection } from "@/lib/api-types";
 import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 
 const mocks = vi.hoisted(() => ({
-	createChat: vi.fn().mockResolvedValue({ id: "chat-1" }),
-	navigate: vi.fn(),
 	profile: vi.fn(),
 	remove: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => options,
-	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
-	useNavigate: () => mocks.navigate,
+	Link: ({
+		children,
+		to,
+		params,
+		...props
+	}: {
+		children: React.ReactNode;
+		to: string;
+		params?: Record<string, string>;
+	}) => (
+		<a href={to.replace("$slug", params?.slug ?? "").replace("$username", params?.username ?? "")} {...props}>
+			{children}
+		</a>
+	),
 }));
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 vi.mock("@/lib/discovery-queries", () => ({
-	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
 vi.mock("@/lib/queries", () => ({
@@ -36,6 +44,8 @@ vi.mock("@/lib/queries", () => ({
 						username: "helper",
 						description: null,
 						image: null,
+						kind: "persistent",
+						lastActiveAt: null,
 						visibility: "public",
 						organizationId: null,
 					},
@@ -46,7 +56,7 @@ vi.mock("@/lib/queries", () => ({
 	},
 }));
 
-const { ConnectionCard, OwnerAgentsCard } = await import("./connections");
+const { ConnectionCard } = await import("./connections");
 
 describe("connections modal navigation", () => {
 	test("replaces the current entry for both modal open states", () => {
@@ -69,20 +79,6 @@ describe("connections modal navigation", () => {
 	});
 });
 
-function ownedAgent(agentId: string, isPublic: boolean): OwnerScopeAgent {
-	return {
-		agentId,
-		name: agentId === "private-source" ? "Private source" : "Private peer",
-		username: agentId,
-		description: null,
-		image: null,
-		kind: "persistent",
-		lastActiveAt: null,
-		visibility: isPublic ? "public" : "private",
-		organizationId: null,
-	};
-}
-
 function connection(overrides: Partial<Connection> = {}): Connection {
 	return {
 		connectionId: null,
@@ -101,32 +97,14 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 	};
 }
 
-describe("same-owner chat creation", () => {
-	test("offers private owned agents to each other", async () => {
-		const source = ownedAgent("private-source", false);
-		const peer = ownedAgent("private-peer", false);
-		const user = userEvent.setup();
-
-		render(<OwnerAgentsCard agents={[source, peer]} sourceAgent={source} />);
-		await user.click(screen.getByRole("button", { name: "Chat" }));
-
-		expect(mocks.createChat).toHaveBeenCalledWith({
-			sourceAgentId: "private-source",
-			peerAgentId: "private-peer",
-		});
-		await waitFor(() =>
-			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/chats", search: { chat: "chat-1" } }),
-		);
-	});
-});
-
 describe("raw connection cards", () => {
-	test("loads visible peer agents through an exact profile projection", () => {
-		render(<ConnectionCard connection={connection()} sourceAgentId="source-agent" viewerId="viewer-1" />);
+	test("links the person and their visible agents to their profiles", () => {
+		render(<ConnectionCard connection={connection()} viewerId="viewer-1" />);
 
 		expect(screen.getByText("Bob")).toBeInTheDocument();
-		expect(screen.getByText("Peer agent")).toBeInTheDocument();
-		expect(screen.getByText("Connected through your organization")).toBeInTheDocument();
+		expect(screen.getAllByRole("link", { name: /Bob/ })[0]).toHaveAttribute("href", "/u/bob");
+		expect(screen.getByRole("link", { name: /Peer agent/ })).toHaveAttribute("href", "/u/bob/helper");
+		expect(screen.getByText("Organization connection")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Remove connection" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });
 	});
@@ -135,7 +113,6 @@ describe("raw connection cards", () => {
 		render(
 			<ConnectionCard
 				connection={connection({ connectionId: "00000000-0000-4000-8000-000000000020" })}
-				sourceAgentId={null}
 				viewerId="viewer-1"
 			/>,
 		);

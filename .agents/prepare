@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+target_root=$(git rev-parse --show-toplevel)
+source_root=$(git remote get-url local)
+source_root=${source_root#file://}
+source_root=${source_root%/.git}
+
+if [[ ! -d "$source_root" || "$source_root" == "$target_root" ]]; then
+	exit 0
+fi
+
+# Clone the database directory when the filesystem supports copy-on-write.
+# This keeps worktree creation fast even when the local database is large.
+if [[ -d "$source_root/.db" ]]; then
+	if cp -cR "$source_root/.db" "$target_root/" 2>/dev/null; then
+		:
+	elif cp -a --reflink=auto "$source_root/.db" "$target_root/" 2>/dev/null; then
+		:
+	else
+		cp -Rp "$source_root/.db" "$target_root/"
+	fi
+elif [[ -f "$source_root/.db" ]]; then
+	cp -p "$source_root/.db" "$target_root/.db"
+fi
+
+# Preserve package-local env files without walking generated dependency trees
+# or Delta's own worktrees.
+while IFS= read -r -d '' env_file; do
+	relative_path=${env_file#"$source_root/"}
+	mkdir -p "$target_root/$(dirname "$relative_path")"
+	cp -p "$env_file" "$target_root/$relative_path"
+done < <(
+	find "$source_root" \
+		-type d \( -name .git -o -name .delta -o -name node_modules \) -prune -o \
+		-type f \( -name .env -o -name '.env.*' -o -name '*.env' \) -print0
+)

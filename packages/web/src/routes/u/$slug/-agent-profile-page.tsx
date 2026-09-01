@@ -77,7 +77,7 @@ export function AgentProfilePage() {
 						<div className="min-w-0 flex-1">
 							<div className="flex flex-wrap items-center gap-2">
 								<h1 className="truncate text-3xl font-semibold tracking-tight">{agent.name}</h1>
-								<AgentVisibilityBadge isPublic={agent.isPublic === true} />
+								<AgentVisibilityBadge visibility={agent.visibility} />
 							</div>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">
 								<AgentHandle ownerHandle={ownerHandle} username={agent.username} />

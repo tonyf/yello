@@ -1,6 +1,6 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { normalizeUsername } from "@server/features/agents/username";
+import { normalizeUsername } from "@server/protocol/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import {

@@ -1,5 +1,7 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
+import { canViewAgent } from "@server/features/agents/visibility";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import {
@@ -53,9 +55,19 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const agent = c.get("agent");
 			const activeOrganizationId = c.get("activeOrganizationId");
 
-			const { q, page, pageSize } = c.req.valid("query");
+			const { q, page, pageSize, sourceAgentId } = c.req.valid("query");
 
 			const userId = agent?.userId ?? user.id;
+			if (agent && sourceAgentId && sourceAgentId !== agent.id) {
+				return c.json({ error: "Source agent not found" }, 404);
+			}
+			const sourceAgent = sourceAgentId
+				? await db.query.agentProfile.findFirst({
+						where: { id: { eq: sourceAgentId }, userId: { eq: userId } },
+						columns: { id: true, userId: true, organizationId: true, visibility: true },
+					})
+				: null;
+			if (sourceAgentId && !sourceAgent) return c.json({ error: "Source agent not found" }, 404);
 
 			/*
 			 * Explicit connections for this user.
@@ -162,9 +174,18 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 
 			const hasMore = results.length > pageSize;
 			const connections = results.slice(0, pageSize);
+			const visibilityContext = sourceAgent
+				? await loadVisibilityContext([sourceAgent.userId, ...connections.map(({ peer }) => peer.id)])
+				: null;
 
 			return c.json({
-				data: connections,
+				data: connections.map((connection) => ({
+					...connection,
+					canStartCrossOwnerChat:
+						sourceAgent && visibilityContext
+							? canViewAgent(visibilityContext, connection.peer.id, sourceAgent)
+							: false,
+				})),
 				pagination: {
 					page,
 					pageSize,

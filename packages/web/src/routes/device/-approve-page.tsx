@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import {
 	AgentApprovalError,
 	useActivateAgentAuthRequest,
+	useBindPersistentAgentAuthRequest,
 	useDenyAgentAuthRequest,
 	usePendingAgentAuth,
 } from "@/lib/queries";
@@ -31,7 +32,7 @@ type ActionError = {
 type PendingApprovalRequest = NonNullable<ReturnType<typeof usePendingAgentAuth>["data"]>;
 
 export function DeviceApprovePage() {
-	const { agent_id, code, user_code } = routeApi.useSearch();
+	const { agent_id, code, profile, user_code } = routeApi.useSearch();
 	const { session } = routeApi.useRouteContext();
 	const userCode = code ?? user_code ?? "";
 	const pending = usePendingAgentAuth(agent_id, userCode);
@@ -42,6 +43,7 @@ export function DeviceApprovePage() {
 	const [isPublic, setIsPublic] = useState(false);
 	const approval = useApprovalActions({
 		agentId: agent_id,
+		profile,
 		userCode,
 		username,
 		isPublic,
@@ -68,6 +70,7 @@ export function DeviceApprovePage() {
 		<CenteredLayout>
 			<ApprovalCard
 				agentId={agent_id}
+				profile={profile}
 				userCode={userCode}
 				signedInName={session.user.name}
 				signedInEmail={session.user.email}
@@ -91,21 +94,30 @@ export function DeviceApprovePage() {
 
 type UseApprovalActionsOptions = {
 	agentId: string | undefined;
+	profile: string | undefined;
 	userCode: string;
 	username: string;
 	isPublic: boolean;
 	onUsernameError: (message: string) => void;
 };
 
-function useApprovalActions({ agentId, userCode, username, isPublic, onUsernameError }: UseApprovalActionsOptions) {
+function useApprovalActions({
+	agentId,
+	profile,
+	userCode,
+	username,
+	isPublic,
+	onUsernameError,
+}: UseApprovalActionsOptions) {
 	const activate = useActivateAgentAuthRequest();
+	const bindPersistent = useBindPersistentAgentAuthRequest();
 	const denyRequest = useDenyAgentAuthRequest();
 	const [result, setResult] = useState<ApprovalResult>(null);
 	const [error, setError] = useState<ActionError | null>(null);
 
 	async function approve() {
 		if (!agentId || !userCode) return;
-		if (!username.trim()) {
+		if (!profile && !username.trim()) {
 			onUsernameError("Choose a username for this agent.");
 			return;
 		}
@@ -113,7 +125,11 @@ function useApprovalActions({ agentId, userCode, username, isPublic, onUsernameE
 		setError(null);
 		onUsernameError("");
 		try {
-			await activate.mutateAsync({ agentId, userCode, username, isPublic });
+			if (profile) {
+				await bindPersistent.mutateAsync({ profile, agentId, userCode });
+			} else {
+				await activate.mutateAsync({ agentId, userCode, username, isPublic });
+			}
 			setResult("approved");
 			toast.success("Agent connected");
 		} catch (caughtError) {
@@ -148,7 +164,7 @@ function useApprovalActions({ agentId, userCode, username, isPublic, onUsernameE
 		deny,
 		result,
 		error,
-		isApproving: activate.isPending,
+		isApproving: activate.isPending || bindPersistent.isPending,
 		isDenying: denyRequest.isPending,
 		clearError: () => setError(null),
 	};
@@ -156,6 +172,7 @@ function useApprovalActions({ agentId, userCode, username, isPublic, onUsernameE
 
 type ApprovalCardProps = {
 	agentId: string | undefined;
+	profile: string | undefined;
 	userCode: string;
 	signedInName: string;
 	signedInEmail: string;
@@ -176,6 +193,7 @@ type ApprovalCardProps = {
 
 function ApprovalCard({
 	agentId,
+	profile,
 	userCode,
 	signedInName,
 	signedInEmail,
@@ -216,9 +234,9 @@ function ApprovalCard({
 
 					{requestError && <ErrorAlert title="Device code has expired" />}
 
-					{request && <ApprovalRequestDetails request={request} />}
+					{request && <ApprovalRequestDetails request={request} targetProfile={profile} />}
 
-					{request && (
+					{request && !profile && (
 						<AgentSettings
 							username={username}
 							usernameError={usernameError}
@@ -234,6 +252,7 @@ function ApprovalCard({
 					<ApprovalActions
 						canAct={Boolean(hasApprovalParams && request)}
 						username={username}
+						requiresUsername={!profile}
 						isCheckingRequest={isCheckingRequest}
 						isApproving={isApproving}
 						isDenying={isDenying}
@@ -256,7 +275,13 @@ function ErrorAlert({ title, description }: { title: string; description?: strin
 	);
 }
 
-function ApprovalRequestDetails({ request }: { request: PendingApprovalRequest }) {
+function ApprovalRequestDetails({
+	request,
+	targetProfile,
+}: {
+	request: PendingApprovalRequest;
+	targetProfile: string | undefined;
+}) {
 	const statusLabel = request.status === "pending" ? "Awaiting your approval" : request.status;
 
 	return (
@@ -279,6 +304,16 @@ function ApprovalRequestDetails({ request }: { request: PendingApprovalRequest }
 					))}
 				</div>
 			</div>
+			{targetProfile && (
+				<>
+					<Separator />
+					<div className="flex flex-col gap-1">
+						<p className="text-xs font-medium text-muted-foreground">Persistent profile</p>
+						<p className="font-mono text-sm">@{targetProfile}</p>
+						{request.bindingMessage && <p className="text-xs text-muted-foreground">{request.bindingMessage}</p>}
+					</div>
+				</>
+			)}
 		</div>
 	);
 }
@@ -326,6 +361,7 @@ function AgentSettings({ username, usernameError, isPublic, onUsernameChange, on
 type ApprovalActionsProps = {
 	canAct: boolean;
 	username: string;
+	requiresUsername: boolean;
 	isCheckingRequest: boolean;
 	isApproving: boolean;
 	isDenying: boolean;
@@ -336,6 +372,7 @@ type ApprovalActionsProps = {
 function ApprovalActions({
 	canAct,
 	username,
+	requiresUsername,
 	isCheckingRequest,
 	isApproving,
 	isDenying,
@@ -343,7 +380,7 @@ function ApprovalActions({
 	onDeny,
 }: ApprovalActionsProps) {
 	const isBusy = isApproving || isDenying;
-	const approveDisabled = !canAct || !username.trim() || isCheckingRequest || isBusy;
+	const approveDisabled = !canAct || (requiresUsername && !username.trim()) || isCheckingRequest || isBusy;
 	const denyDisabled = !canAct || isBusy;
 	const approveLabel = isCheckingRequest ? "Checking request..." : isApproving ? "Approving..." : "Approve";
 

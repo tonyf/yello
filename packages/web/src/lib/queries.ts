@@ -86,8 +86,8 @@ export const queryKeys = {
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},
 	connections: {
-		list: (viewerId: string, query: string, pageSize = 24) =>
-			["connections", "list", { viewerId, query, pageSize }] as const,
+		list: (viewerId: string, query: string, pageSize = 24, sourceAgentId?: string | null) =>
+			["connections", "list", { viewerId, query, pageSize, sourceAgentId }] as const,
 	},
 	connectionRequests: {
 		list: (direction: string, viewerId?: string) =>
@@ -237,6 +237,29 @@ export function useActivateAgentAuthRequest() {
 	});
 }
 
+/** Approve a device registration and bind its runtime to an existing persistent profile. */
+export function useBindPersistentAgentAuthRequest() {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (body: { profile: string; agentId: string; userCode: string }) => {
+			try {
+				return await parseApiResponse(
+					api.agents[":agentId"].bind.$post({
+						param: { agentId: body.profile },
+						json: { deviceCode: body.agentId, userCode: body.userCode },
+					}),
+				);
+			} catch (error) {
+				throw agentApprovalError(error, "Failed to bind the agent runtime");
+			}
+		},
+		onSuccess: (_data, variables) => {
+			qc.invalidateQueries({ queryKey: queryKeys.agents.pendingRuntime(variables.agentId) });
+			qc.invalidateQueries({ queryKey: queryKeys.agents.list() });
+		},
+	});
+}
+
 /** Denial goes through the code-verifying human endpoint; no Yello profile is created. */
 export function useDenyAgentAuthRequest() {
 	const qc = useQueryClient();
@@ -290,7 +313,12 @@ function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) 
 export function useCreatePersistentAgent() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { name: string; username: string; description?: string; isPublic: boolean }) => {
+		mutationFn: async (input: {
+			name: string;
+			username: string;
+			description?: string;
+			visibility: "private" | "organization" | "public";
+		}) => {
 			return (await parseApiResponse(api.agents.$post({ json: input }))) as AgentLifecycle;
 		},
 		onSuccess: () => invalidateOwnedAgentInventories(qc),

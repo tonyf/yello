@@ -11,7 +11,7 @@ vi.mock("@better-auth/drizzle-adapter/relations-v2", () => ({
 }));
 
 vi.mock("@server/db", () => ({ db: mocks.db }));
-vi.mock("@server/features/agents/username", () => ({ usernamePluginOptions: {} }));
+vi.mock("@server/protocol/username", () => ({ usernamePluginOptions: {} }));
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
 vi.mock("@server/infra/email", () => ({
 	sendChangeEmailConfirmationEmail: vi.fn(),

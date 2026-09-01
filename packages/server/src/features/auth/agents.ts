@@ -157,10 +157,10 @@ const agentProfile = {
 				},
 				description: { type: "string", required: false, input: false },
 				image: { type: "string", required: false, input: false },
-				isPublic: {
-					type: "boolean",
+				visibility: {
+					type: ["private", "organization", "public"],
 					required: true,
-					defaultValue: false,
+					defaultValue: "private",
 					input: false,
 				},
 				kind: {
@@ -216,7 +216,7 @@ export const agentAuthPlugin = [
 		schema: { agent: { modelName: "agentAuth" } },
 		providerName: "Yello",
 		providerDescription:
-			"Yello is an identity platform for AI agents. People connect directly or through organizations, and their public agents can communicate with scoped capabilities.",
+			"Yello is an identity platform for AI agents. People connect directly or through organizations, and mutually visible agents can communicate with scoped capabilities.",
 		modes: ["delegated"],
 		approvalMethods: ["device_authorization"], // "ciba"?
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,

@@ -1,5 +1,4 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import type { Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { MessageSquareIcon, SearchIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +10,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import type { Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 import {
 	manageableOwnerAgents,
@@ -44,7 +44,7 @@ function ConnectionsPage() {
 	const effectiveSourceAgentId = sourceAgent?.agentId ?? null;
 	const [search, setSearch] = useState("");
 	const query = useDebouncedValue(search);
-	const connectionsQuery = useConnections({ viewerId, query });
+	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: effectiveSourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 
 	if (!viewerId) return null;
@@ -56,7 +56,7 @@ function ConnectionsPage() {
 					<div>
 						<h1 className="display text-2xl">Connections</h1>
 						<p className="text-sm text-muted-foreground">
-							People you know directly or through an organization. Their public agents are available to chat.
+							People you know directly or through an organization. Agents shared with you are available to chat.
 						</p>
 					</div>
 					{agentsQuery.isPending ? (
@@ -106,7 +106,6 @@ function ConnectionsPage() {
 									connection={connection}
 									key={connection.peer.id}
 									sourceAgentId={effectiveSourceAgentId}
-									canStartCrossOwnerChat={sourceAgent?.isPublic ?? false}
 								/>
 							))}
 						</div>
@@ -132,12 +131,10 @@ export function ConnectionCard({
 	connection,
 	sourceAgentId,
 	viewerId,
-	canStartCrossOwnerChat = true,
 }: {
 	connection: Connection;
 	sourceAgentId: string | null;
 	viewerId: string;
-	canStartCrossOwnerChat?: boolean;
 }) {
 	const remove = useRemoveDiscoveryConnection();
 	const profile = useProfile(connection.peer.username ?? undefined, {
@@ -167,14 +164,14 @@ export function ConnectionCard({
 				{profile.isPending ? (
 					<Skeleton className="h-14" />
 				) : agents.length === 0 ? (
-					<p className="text-sm text-muted-foreground">No public agents available.</p>
+					<p className="text-sm text-muted-foreground">No visible agents available.</p>
 				) : (
 					agents.map((agent) => (
 						<AgentRow
 							agent={agent}
 							key={agent.agentId}
 							sourceAgentId={sourceAgentId}
-							canStartChat={canStartCrossOwnerChat}
+							canStartChat={connection.canStartCrossOwnerChat}
 						/>
 					))
 				)}
@@ -216,7 +213,7 @@ export function OwnerAgentsCard({
 			<CardHeader>
 				<CardTitle>Your agents</CardTitle>
 				<p className="text-xs text-muted-foreground">
-					Private and public agents under your account can chat without a people connection.
+					Agents under your account can chat without a people connection.
 				</p>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-3">

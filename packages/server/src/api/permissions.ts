@@ -1,8 +1,8 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
-import { usersAreConnected } from "@server/features/connections/access";
 import { appendDataSharingEvent } from "@server/features/data-sharing/events";
 import { getRecipientGrantCiphertext, getSenderGrantCiphertext } from "@server/features/data-sharing/grant-reveals";
 import { resolveCategoryModes } from "@server/features/data-sharing/pii";
@@ -200,7 +200,6 @@ const app = new Hono<{
 		validator("json", SetChatPolicyBody),
 		async (c) => {
 			const user = c.get("user");
-			const activeOrganizationId = c.get("activeOrganizationId");
 
 			const { chatId, agentId } = c.req.valid("param");
 			const policy = c.req.valid("json");
@@ -230,14 +229,18 @@ const app = new Hono<{
 				with: {
 					agentA: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 					agentB: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 				},
@@ -258,15 +261,10 @@ const app = new Hono<{
 
 			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
 
-			if (
-				crossOwner &&
-				(!chat.agentA.isPublic ||
-					!chat.agentB.isPublic ||
-					!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
-			) {
+			if (crossOwner && !(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB))) {
 				return c.json(
 					{
-						error: "Chat participants are not currently connected and public",
+						error: "Chat participants are not mutually visible",
 					},
 					403,
 				);
@@ -456,7 +454,6 @@ const app = new Hono<{
 		validator("json", CreatePermissionRequestBody),
 		async (c) => {
 			const agent = c.get("agent")!;
-			const activeOrganizationId = c.get("activeOrganizationId");
 
 			const { chatId } = c.req.valid("param");
 			const { category, value, context } = c.req.valid("json");
@@ -469,14 +466,18 @@ const app = new Hono<{
 				with: {
 					agentA: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 					agentB: {
 						columns: {
+							id: true,
 							userId: true,
-							isPublic: true,
+							organizationId: true,
+							visibility: true,
 						},
 					},
 				},
@@ -497,15 +498,10 @@ const app = new Hono<{
 
 			const crossOwner = chat.agentA.userId !== chat.agentB.userId;
 
-			if (
-				crossOwner &&
-				(!chat.agentA.isPublic ||
-					!chat.agentB.isPublic ||
-					!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
-			) {
+			if (crossOwner && !(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB))) {
 				return c.json(
 					{
-						error: "Chat participants are not currently connected and public",
+						error: "Chat participants are not mutually visible",
 					},
 					403,
 				);
@@ -694,7 +690,6 @@ const app = new Hono<{
 		validator("json", DecidePermissionRequestBody),
 		async (c) => {
 			const user = c.get("user");
-			const activeOrganizationId = c.get("activeOrganizationId");
 
 			const { chatId, id } = c.req.valid("param");
 			const { status } = c.req.valid("json");
@@ -736,14 +731,18 @@ const app = new Hono<{
 					with: {
 						agentA: {
 							columns: {
+								id: true,
 								userId: true,
-								isPublic: true,
+								organizationId: true,
+								visibility: true,
 							},
 						},
 						agentB: {
 							columns: {
+								id: true,
 								userId: true,
-								isPublic: true,
+								organizationId: true,
+								visibility: true,
 							},
 						},
 					},
@@ -769,15 +768,10 @@ const app = new Hono<{
 
 				const crossOwner = chat.agentA.userId !== chat.agentB.userId;
 
-				if (
-					crossOwner &&
-					(!chat.agentA.isPublic ||
-						!chat.agentB.isPublic ||
-						!(await usersAreConnected(chat.agentA.userId, chat.agentB.userId, activeOrganizationId)))
-				) {
+				if (crossOwner && !(await canAgentsInteractWithRelationships(chat.agentA, chat.agentB))) {
 					return c.json(
 						{
-							error: "Chat participants are not currently connected and public",
+							error: "Chat participants are not mutually visible",
 						},
 						403,
 					);

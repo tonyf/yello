@@ -4,30 +4,22 @@ import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge
 
 describe("AgentVisibilityBadge", () => {
 	test("labels a public agent as public", () => {
-		const { container } = render(<AgentVisibilityBadge isPublic />);
+		const { container } = render(<AgentVisibilityBadge visibility="public" />);
 
 		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(container.querySelector(".lucide-globe")).toBeInTheDocument();
 	});
 
-	test("labels an explicitly organization-shared private agent", () => {
-		const { container } = render(<AgentVisibilityBadge isPublic={false} sharedWithViewerOrg />);
+	test("labels an organization-visible agent", () => {
+		const { container } = render(<AgentVisibilityBadge visibility="organization" />);
 
-		expect(screen.getByText("Shared with your org")).toBeInTheDocument();
-		expect(container.querySelector(".lucide-lock")).toBeInTheDocument();
+		expect(screen.getByText("Organization")).toBeInTheDocument();
+		expect(container.querySelector(".lucide-building-2")).toBeInTheDocument();
 	});
 
-	test("uses a generic private label when no visibility reason is available", () => {
-		render(<AgentVisibilityBadge isPublic={false} />);
+	test("labels a private agent as private", () => {
+		render(<AgentVisibilityBadge visibility="private" />);
 
 		expect(screen.getByText("Private")).toBeInTheDocument();
-		expect(screen.queryByText("Contact")).not.toBeInTheDocument();
-	});
-
-	test("keeps public visibility authoritative if conflicting inputs are supplied", () => {
-		render(<AgentVisibilityBadge isPublic sharedWithViewerOrg />);
-
-		expect(screen.getByText("Public")).toBeInTheDocument();
-		expect(screen.queryByText("Shared with your org")).not.toBeInTheDocument();
 	});
 });

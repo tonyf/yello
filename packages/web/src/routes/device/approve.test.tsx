@@ -12,13 +12,20 @@ const mocks = vi.hoisted(() => {
 		status: "pending_approval",
 		mode: "delegated",
 		capabilities: ["chats:list", "connections:list"],
+		bindingMessage: null as string | null,
 		expiresAt: "2026-08-26T12:10:00.000Z",
 	};
 	return {
 		activate: vi.fn(),
+		bindPersistent: vi.fn(),
 		deny: vi.fn(),
 		pendingArgs: vi.fn(),
-		search: { agent_id: "agent-1", code: "ABCD-1234", user_code: undefined as string | undefined },
+		search: {
+			agent_id: "agent-1",
+			code: "ABCD-1234",
+			user_code: undefined as string | undefined,
+			profile: undefined as string | undefined,
+		},
 		session: {
 			user: { id: "user-1", name: "Alice", email: "alice@example.com", username: "alice" },
 		},
@@ -54,6 +61,7 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 			return mocks.pending;
 		},
 		useActivateAgentAuthRequest: () => ({ mutateAsync: mocks.activate, isPending: false }),
+		useBindPersistentAgentAuthRequest: () => ({ mutateAsync: mocks.bindPersistent, isPending: false }),
 		useDenyAgentAuthRequest: () => ({ mutateAsync: mocks.deny, isPending: false }),
 	};
 });
@@ -61,19 +69,22 @@ vi.mock("@/lib/queries", async (importOriginal) => {
 describe("DeviceApprovePage", () => {
 	beforeEach(() => {
 		mocks.activate.mockReset();
+		mocks.bindPersistent.mockReset();
 		mocks.deny.mockReset();
 		mocks.pendingArgs.mockClear();
 		mocks.toast.success.mockReset();
 		mocks.toast.error.mockReset();
 		mocks.toast.info.mockReset();
 		mocks.pending.data = mocks.pendingData;
+		mocks.pendingData.bindingMessage = null;
 		mocks.pending.error = null;
+		mocks.search.profile = undefined;
 	});
 
 	test("renders the pending agent and its requested capabilities", () => {
 		render(<DeviceApprovePage />);
 		expect(screen.getByText("Local Runtime")).toBeInTheDocument();
-		expect(screen.getByLabelText("User code")).toHaveValue("ABCD1234");
+		expect(screen.getByLabelText("Verification code")).toHaveValue("ABCD1234");
 		expect(screen.getByText("chats:list")).toBeInTheDocument();
 		expect(screen.getByText("connections:list")).toBeInTheDocument();
 		expect(screen.getByText("Signed in as Alice (alice@example.com)")).toBeInTheDocument();
@@ -99,6 +110,28 @@ describe("DeviceApprovePage", () => {
 			username: "research-helper",
 			isPublic: true,
 		});
+	});
+
+	test("binds a targeted persistent profile without creating a second identity", async () => {
+		const user = userEvent.setup();
+		mocks.search.profile = "profile-persistent";
+		mocks.pendingData.bindingMessage = 'Bind this runtime to persistent profile "profile-persistent".';
+		mocks.bindPersistent.mockResolvedValue({ id: "profile-persistent" });
+		render(<DeviceApprovePage />);
+
+		expect(screen.queryByLabelText("Agent username")).not.toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Public profile" })).not.toBeInTheDocument();
+		expect(screen.getByText("@profile-persistent")).toBeInTheDocument();
+		expect(screen.getByText('Bind this runtime to persistent profile "profile-persistent".')).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Approve" }));
+
+		await waitFor(() => expect(screen.getByText("Agent Connected")).toBeInTheDocument());
+		expect(mocks.bindPersistent).toHaveBeenCalledWith({
+			profile: "profile-persistent",
+			agentId: "agent-1",
+			userCode: "ABCD-1234",
+		});
+		expect(mocks.activate).not.toHaveBeenCalled();
 	});
 
 	test("denies through the code-verifying application endpoint without capabilities", async () => {
@@ -145,8 +178,8 @@ describe("DeviceApprovePage", () => {
 		mocks.pending.data = undefined;
 		mocks.pending.error = new Error("Runtime request not found or expired");
 		render(<DeviceApprovePage />);
-		expect(screen.getByLabelText("User code")).toHaveValue("ABCD1234");
-		expect(screen.getByText("Runtime request not found or expired")).toBeInTheDocument();
+		expect(screen.getByLabelText("Verification code")).toHaveValue("ABCD1234");
+		expect(screen.getByText("Device code has expired")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Deny" })).toBeDisabled();
 	});

@@ -1,10 +1,16 @@
 import { Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LockIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgentHandle } from "./agent-handle";
+import { AgentVisibilityBadge } from "./agent-visibility-badge";
 import type { Agent } from "./types";
+
+const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
+	dateStyle: "medium",
+	timeStyle: "short",
+});
 
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
 	if (agents.length === 0) {
@@ -29,7 +35,10 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 				<TableHeader>
 					<TableRow>
 						<TableHead>Agent</TableHead>
+						<TableHead>Description</TableHead>
+						<TableHead>Kind</TableHead>
 						<TableHead>Visibility</TableHead>
+						<TableHead>Last active</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>
@@ -55,15 +64,24 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 									</span>
 								</Link>
 							</TableCell>
+							<TableCell className="max-w-72 whitespace-normal text-muted-foreground">
+								<span className="line-clamp-2">{agent.description || "—"}</span>
+							</TableCell>
 							<TableCell>
-								{agent.isPublic ? (
-									<Badge>
-										<GlobeIcon /> Public
-									</Badge>
+								<Badge variant="secondary" className="capitalize">
+									{agent.kind}
+								</Badge>
+							</TableCell>
+							<TableCell>
+								<AgentVisibilityBadge visibility={agent.visibility} />
+							</TableCell>
+							<TableCell>
+								{agent.lastActiveAt ? (
+									<time dateTime={agent.lastActiveAt}>
+										{lastActiveFormatter.format(new Date(agent.lastActiveAt))}
+									</time>
 								) : (
-									<Badge variant="secondary">
-										<LockIcon /> Private
-									</Badge>
+									<span className="text-muted-foreground">Never</span>
 								)}
 							</TableCell>
 						</TableRow>

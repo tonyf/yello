@@ -82,6 +82,31 @@ describe("agent credential storage", () => {
 		}
 	});
 
+	test("keeps the current session until a replacement registration commits", async () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-registration-transaction-"));
+		const file = join(root, "agent-auth-v2", "state.json");
+		try {
+			const storage = new FileAgentStorage(file);
+			const current = await fixtureConnection("agent-current");
+			const candidate = await fixtureConnection("agent-candidate");
+			await storage.setAgentConnection(current.agentId, current);
+			await storage.setAgentConnection(candidate.agentId, candidate);
+			storage.setSession("default", current.agentId, "https://example.test");
+
+			storage.stageRegistration("default", candidate.agentId, "https://example.test");
+			expect(storage.getRegistration("default", "https://example.test")?.agentId).toBe(candidate.agentId);
+			expect(storage.getSession("default", "https://example.test")?.agentId).toBe(current.agentId);
+
+			storage.abortRegistration("default", candidate.agentId, "https://example.test");
+			expect(storage.getRegistration("default", "https://example.test")).toBeNull();
+			expect(storage.getSession("default", "https://example.test")?.agentId).toBe(current.agentId);
+			expect(await storage.getAgentConnection(current.agentId)).not.toBeNull();
+			expect(await storage.getAgentConnection(candidate.agentId)).toBeNull();
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("migrates an early v2 harness-only binding without overwriting another server", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-session-migration-"));
 		const file = join(root, "agent-auth-v2", "state.json");

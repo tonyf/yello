@@ -93,7 +93,9 @@ export const agentProfile = pgTable(
 		username: text("username").notNull().unique(),
 		description: text("description"),
 		image: text("image"),
-		isPublic: boolean("is_public").default(false).notNull(),
+		visibility: text("visibility", { enum: ["private", "organization", "public"] })
+			.default("private")
+			.notNull(),
 		kind: text("kind", { enum: ["ephemeral", "persistent"] })
 			.default("ephemeral")
 			.notNull(),

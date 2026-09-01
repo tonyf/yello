@@ -32,12 +32,15 @@ type SessionOptions = {
 	approvalExpiresAt?: string;
 };
 
+type PendingRegistrationBinding = SessionBinding;
+
 type AgentState = {
 	version: 2;
 	host: HostIdentity | null;
 	connections: Record<string, AgentConnection>;
 	providers: Record<string, ProviderConfig>;
 	sessions: Record<string, SessionBinding>;
+	registrations: Record<string, PendingRegistrationBinding>;
 	updatedAt: string;
 };
 
@@ -48,6 +51,7 @@ function emptyState(): AgentState {
 		connections: {},
 		providers: {},
 		sessions: {},
+		registrations: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -296,6 +300,55 @@ export class FileAgentStorage implements Storage {
 		});
 	}
 
+	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {
+		return this.read().registrations[sessionBindingKey(sessionKey, serverUrl)] ?? null;
+	}
+
+	stageRegistration(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => ({
+			...state,
+			registrations: {
+				...state.registrations,
+				[storageKey]: {
+					agentId,
+					serverUrl,
+					...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+					updatedAt: new Date().toISOString(),
+				},
+			},
+		}));
+	}
+
+	commitRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const registrations = { ...state.registrations };
+			delete registrations[storageKey];
+			const sessions = {
+				...state.sessions,
+				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
+			};
+			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
+			return { ...state, registrations, sessions };
+		});
+	}
+
+	abortRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const registrations = { ...state.registrations };
+			if (registrations[storageKey]?.agentId === agentId) delete registrations[storageKey];
+			const referenced =
+				Object.values(state.sessions).some((binding) => binding.agentId === agentId) ||
+				Object.values(registrations).some((binding) => binding.agentId === agentId);
+			if (referenced) return { ...state, registrations };
+			const connections = { ...state.connections };
+			delete connections[agentId];
+			return { ...state, registrations, connections };
+		});
+	}
+
 	deleteSession(sessionKey: string, serverUrl: string): void {
 		const storageKey = sessionBindingKey(sessionKey, serverUrl);
 		this.update((state) => {
@@ -323,6 +376,7 @@ export class FileAgentStorage implements Storage {
 				connections: parsed.connections ?? {},
 				providers: parsed.providers ?? {},
 				sessions: parsed.sessions ?? {},
+				registrations: parsed.registrations ?? {},
 				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
 			};
 		} catch (error) {

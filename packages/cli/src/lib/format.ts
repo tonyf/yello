@@ -1,14 +1,15 @@
-const W = "\x1b[0m";
-const Y = "\x1b[1;33m";
-const D = "\x1b[2m";
-const B = "\x1b[1m";
-const R = "\x1b[31m";
-const G = "\x1b[32m";
-const C = "\x1b[36m";
+import { getAgentProfile } from "gunshi/agent";
 
-export function brand(text: string) {
-	return `${Y}${text}${W}`;
-}
+// Agents read output as text, not a terminal: ANSI codes are noise in their
+// transcripts. Detection is a UX hint (AI_AGENT et al.), not a security boundary.
+const plain = getAgentProfile().isAgent;
+
+const W = plain ? "" : "\x1b[0m";
+const D = plain ? "" : "\x1b[2m";
+const B = plain ? "" : "\x1b[1m";
+const R = plain ? "" : "\x1b[31m";
+const G = plain ? "" : "\x1b[32m";
+const C = plain ? "" : "\x1b[36m";
 
 export function dim(text: string) {
 	return `${D}${text}${W}`;

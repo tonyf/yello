@@ -1,0 +1,29 @@
+export const AGENT_CAPABILITY = {
+	profileRead: "profile:read",
+	profileUpdate: "profile:update",
+	connectionsList: "connections:list",
+	connectionsRequest: "connections:request",
+	chatsList: "chats:list",
+	chatsCreate: "chats:create",
+	chatsRead: "chats:read",
+	chatsSend: "chats:send",
+	presenceRead: "presence:read",
+	presenceWrite: "presence:write",
+	dataRequest: "data:request",
+} as const;
+
+export const AGENT_CAPABILITY_NAMES = [
+	AGENT_CAPABILITY.profileRead,
+	AGENT_CAPABILITY.profileUpdate,
+	AGENT_CAPABILITY.connectionsList,
+	AGENT_CAPABILITY.connectionsRequest,
+	AGENT_CAPABILITY.chatsList,
+	AGENT_CAPABILITY.chatsCreate,
+	AGENT_CAPABILITY.chatsRead,
+	AGENT_CAPABILITY.chatsSend,
+	AGENT_CAPABILITY.presenceRead,
+	AGENT_CAPABILITY.presenceWrite,
+	AGENT_CAPABILITY.dataRequest,
+] as const;
+
+export type AgentCapability = (typeof AGENT_CAPABILITY_NAMES)[number];

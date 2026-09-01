@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { AgentDetail } from "@/components/agents/types";
 import { DATE_FORMAT } from "@/components/agents/types";
 import { UsernameField } from "@/components/agents/username-field";
+import { ProfileImageEditor } from "@/components/profile-image-editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { useUpdateAgent } from "@/lib/queries";
+import { useRemoveAgentAvatar, useUpdateAgent, useUploadAgentAvatar } from "@/lib/queries";
 
 type AgentPatch = {
 	name?: string;
@@ -24,6 +25,8 @@ type AgentPatch = {
 /** Owner-authored identity fields rendered on the profile itself. */
 export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 	const updateAgent = useUpdateAgent();
+	const uploadAvatar = useUploadAgentAvatar();
+	const removeAvatar = useRemoveAgentAvatar();
 	const form = useForm({
 		defaultValues: {
 			name: agent.name,
@@ -56,7 +59,19 @@ export function AgentIdentityForm({ agent }: { agent: AgentDetail }) {
 					The description is visible anywhere this agent is visible, including to contacts of private agents.
 				</CardDescription>
 			</CardHeader>
-			<CardContent>
+			<CardContent className="flex flex-col gap-6">
+				<ProfileImageEditor
+					name={agent.name}
+					image={agent.image}
+					onUpload={async (blob) => {
+						await uploadAvatar.mutateAsync({ agentId: agent.agentId, blob });
+						toast.success("Profile image updated");
+					}}
+					onRemove={async () => {
+						await removeAvatar.mutateAsync(agent.agentId);
+						toast.success("Profile image removed");
+					}}
+				/>
 				<form
 					onSubmit={(event) => {
 						event.preventDefault();

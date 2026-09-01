@@ -1,29 +1,85 @@
-import { AgentProfileCard } from "@server/schemas/profiles";
-import * as v from "valibot";
+import type * as schema from "@server/db/schema";
+import { AGENT_CAPABILITY_NAMES } from "@server/features/agents/capabilities";
+import { Username } from "@server/features/agents/username";
+import { z } from "zod";
 
-export const AgentRow = v.object({
-	...AgentProfileCard.entries,
-	kind: v.picklist(["persistent", "ephemeral"]),
-	canManage: v.boolean(),
-	createdAt: v.pipe(v.string(), v.isoTimestamp()),
-	handle: v.string(),
-	ownerHandle: v.string(),
-	owner: v.object({
-		type: v.literal("user"),
-		userId: v.string(),
-		name: v.string(),
-		username: v.nullable(v.string()),
-		image: v.nullable(v.string()),
-		handle: v.nullable(v.string()),
-	}),
+export type AgentProfile = typeof schema.agentProfile.$inferSelect;
+
+export const PersistentAgentCreateBody = z.strictObject({
+	name: z.string().trim().min(1).max(100),
+	username: Username,
+	description: z.string().trim().max(1_000).optional(),
+	isPublic: z.boolean().optional().default(false),
 });
 
-export const AgentApiKeyRow = v.object({
-	id: v.string(),
-	name: v.nullable(v.string()),
-	start: v.nullable(v.string()),
-	enabled: v.boolean(),
-	expiresAt: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
-	createdAt: v.pipe(v.string(), v.isoTimestamp()),
-	lastRequest: v.nullable(v.pipe(v.string(), v.isoTimestamp())),
+export const PersistentAgentParams = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
 });
+
+const DeviceApprovalCode = z.string().trim().min(1).max(64);
+
+const PersistentAgentApprovalFields = {
+	deviceCode: z.uuid("deviceCode must be a valid UUID"),
+	userCode: DeviceApprovalCode,
+	capabilities: z
+		.array(z.string().trim().pipe(z.enum(AGENT_CAPABILITY_NAMES)))
+		.min(1)
+		.max(AGENT_CAPABILITY_NAMES.length)
+		.refine((capabilities) => new Set(capabilities).size === capabilities.length, "Capabilities must be unique")
+		.optional(),
+} satisfies z.ZodRawShape;
+
+export const PersistentAgentBindBody = z.strictObject({
+	...PersistentAgentApprovalFields,
+});
+
+export const EphemeralAgentCreateBody = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+	userCode: DeviceApprovalCode,
+	username: Username,
+	isPublic: z.boolean().optional().default(false),
+});
+
+export const EphemeralAgentDenyBody = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+	userCode: DeviceApprovalCode,
+});
+
+export const EphemeralAgentDenyResponse = z.strictObject({
+	agentId: z.uuid(),
+	status: z.literal("denied"),
+});
+
+export const PendingAgentApprovalParams = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+});
+
+export const PendingAgentApprovalQuery = z.strictObject({
+	code: DeviceApprovalCode,
+});
+
+export const PendingAgentApprovalResponse = z.strictObject({
+	agentId: z.uuid(),
+	name: z.string(),
+	status: z.string(),
+	mode: z.string(),
+	capabilities: z.array(z.string()),
+	expiresAt: z.iso.datetime({ offset: true }),
+});
+
+export const AgentLifecycleResponse = z.strictObject({
+	id: z.uuid(),
+	kind: z.enum(["persistent", "ephemeral"]),
+	name: z.string(),
+	username: z.string(),
+	description: z.string().nullable(),
+	image: z.string().nullable(),
+	isPublic: z.boolean(),
+	userId: z.uuid(),
+	organizationId: z.uuid().nullable(),
+	agentAuthId: z.uuid().nullable(),
+	createdAt: z.iso.datetime({ offset: true }),
+	updatedAt: z.iso.datetime({ offset: true }),
+});
+
+export type AgentLifecycleResponse = z.infer<typeof AgentLifecycleResponse>;

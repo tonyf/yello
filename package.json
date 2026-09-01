@@ -1,47 +1,17 @@
 {
-	"name": "ui",
+	"name": "yello",
 	"private": true,
-	"scripts": {
-		"dev": "bun run dev:web",
-		"dev:web": "bun run scripts/dev-stack.ts dev:web",
-		"dev:docker": "docker compose up --build",
-		"dev:docker:detached": "docker compose up --build -d",
-		"dev:docker:down": "docker compose down",
-		"dev:docker:migrate": "docker compose run --rm server bun run --cwd packages/server db:migrate",
-		"dev:tui": "bun run scripts/dev-surface.ts tui",
-		"dev:tui:docker": "YELLO_SERVER_URL=http://localhost:3000 bun run scripts/dev-surface.ts tui",
-		"dev:cli": "bun run scripts/dev-surface.ts cli --",
-		"dev:cli:docker": "YELLO_SERVER_URL=http://localhost:3000 bun run scripts/dev-surface.ts cli --",
-		"dev:pg": "bun run --cwd packages/postgres dev",
-		"dev:redis": "bun run --cwd packages/redis dev",
-		"dev:prune": "portless prune",
-		"db:auth": "cd packages/server && bun run db:auth",
-		"db:generate": "cd packages/server && bun run db:generate",
-		"db:migrate": "cd packages/server && bun run db:migrate",
-		"check": "biome ci packages/server/src packages/core/src packages/cli/src packages/web/src packages/tui/src",
-		"typecheck": "bun run --cwd packages/core typecheck && bun run --cwd packages/server typecheck && bun run --cwd packages/cli typecheck && bun run --cwd packages/tui typecheck && bun run --cwd packages/web typecheck",
-		"test": "bun run --cwd packages/server test && bun run --cwd packages/web test && bun run --cwd packages/core test && bun run --cwd packages/cli test && bun run --cwd packages/tui test",
-		"validate": "bun run typecheck && bun run test",
-		"test:e2e": "playwright test --config e2e/playwright.config.ts"
-	},
 	"workspaces": [
 		"packages/*"
 	],
+	"scripts": {
+		"test:cli:e2e": "bun run --cwd packages/cli test:e2e"
+	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.10",
-		"@playwright/test": "^1.61.1",
-		"@types/bun": "^1.3.14",
-		"@types/pg": "^8.20.0",
+		"@types/bun": "^1.4.0",
 		"dotenv": "^17.4.2",
-		"pg": "^8.22.0",
 		"portless": "^0.15.5",
 		"typescript": "^5.9.3"
-	},
-	"dependencies": {
-		"@fontsource-variable/geist-mono": "^5.3.0"
-	},
-	"overrides": {
-		"better-auth": "1.6.25",
-		"@better-auth/core": "1.6.25"
 	}
 }

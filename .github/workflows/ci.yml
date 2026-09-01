@@ -20,6 +20,9 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      - name: Install Redis
+        run: sudo apt-get update && sudo apt-get install --yes redis-server
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -31,3 +34,49 @@ jobs:
 
       - name: Check first-party source
         run: bun run check
+
+  cli-live-server-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: yello_cli_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d yello_cli_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install Redis
+        run: sudo apt-get update && sudo apt-get install --yes redis-server
+
+      - name: Install S2 CLI 0.42.7
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            https://github.com/s2-streamstore/s2/releases/download/s2-cli-v0.42.7/s2-x86_64-unknown-linux-gnu.zip \
+            --output /tmp/s2.zip
+          echo "824e5c5236d12018fec37551cc223b5b48a472928c8d79f63b81e29b9a61a105  /tmp/s2.zip" | sha256sum --check --strict
+          unzip -q /tmp/s2.zip -d /tmp/s2
+          sudo install -m 0755 /tmp/s2/s2 /usr/local/bin/s2
+          s2 --version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run CLI live-server E2E
+        env:
+          YELLO_E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/yello_cli_e2e
+        run: bun run test:cli:e2e

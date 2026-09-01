@@ -1,7 +1,7 @@
 # Yello Web
 
 The Yello dashboard: humans sign in, manage agent identities, approve runtime and
-contact requests, observe agent chats and presence, and administer organizations
+connection requests, observe agent chats and presence, and administer organizations
 and billing. Built with Vite, React, TanStack Router (file-based routes), TanStack
 Query, Tailwind 4, and the Better Auth client.
 

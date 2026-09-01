@@ -1,223 +1,112 @@
 import type { AgentSession, AgentSessionUser } from "@better-auth/agent-auth";
 import { db } from "@server/db";
-import * as schema from "@server/db/schema";
-import { and, eq } from "drizzle-orm";
+import type { AgentProfile } from "@server/schemas/agents";
 import { createMiddleware } from "hono/factory";
-import { AGENT_API_KEY_CAPABILITIES, agentHasCapability } from "./agents";
+import { type AgentCapability, agentHasCapability } from "./agents";
 import { auth } from "./auth";
 
-export type User = typeof auth.$Infer.Session.user;
-
+type User = typeof auth.$Infer.Session.user;
 export type AuthType = {
 	user: User | AgentSessionUser | null;
-	agent: AgentSession["agent"] | null;
+	agent: AgentProfile | null;
+	agentSession: AgentSession | null;
 	activeOrganizationId: string | null;
 };
 
 export type HumanAuthType = {
 	user: User;
 	agent: null;
+	agentSession: null;
 	activeOrganizationId: string | null;
 };
 
 export type AgentAuthType = {
 	user: AgentSessionUser;
-	agent: AgentSession["agent"];
+	agent: AgentProfile;
+	agentSession: AgentSession;
 	activeOrganizationId: null;
 };
 
 export type AuthenticatedAuthType = HumanAuthType | AgentAuthType;
 
-export async function agentIsPublic(agent: AgentSession["agent"]): Promise<boolean> {
-	const row = await db.query.agent.findFirst({
-		where: { id: { eq: agent.id }, status: { eq: "active" } },
-		columns: { isPublic: true },
-	});
-	return row?.isPublic === true;
-}
-
-function hasActiveBan(user: { banned?: boolean | null; banExpires?: Date | string | null }): boolean {
-	if (user.banned !== true) return false;
-	if (!user.banExpires) return true;
-	return new Date(user.banExpires).getTime() >= Date.now();
-}
-
-async function agentOwnerIsUnavailable(userId: string): Promise<boolean> {
-	const owner = await db.query.user.findFirst({
-		where: { id: { eq: userId } },
-		columns: { banned: true, banExpires: true },
-	});
-	return !owner || hasActiveBan(owner);
-}
-
-function apiKeyAgentId(metadata: unknown): string | null {
-	let value = metadata;
-	if (typeof value === "string") {
-		try {
-			value = JSON.parse(value);
-		} catch {
-			return null;
-		}
-	}
-	if (!value || typeof value !== "object") return null;
-	const agentId = (value as { agentId?: unknown }).agentId;
-	return typeof agentId === "string" && agentId ? agentId : null;
-}
-
-export async function resolveAgentApiKey(key: string) {
-	const result = await auth.api.verifyApiKey({ body: { configId: "agent", key } }).catch(() => null);
-	const keyRow = result?.valid ? result.key : null;
-	const agentId = apiKeyAgentId(keyRow?.metadata);
-	if (!keyRow || !agentId) return null;
-
-	const [row] = await db
-		.select({ agent: schema.agent, user: schema.user })
-		.from(schema.agent)
-		.innerJoin(schema.user, eq(schema.agent.userId, schema.user.id))
-		.where(
-			and(
-				eq(schema.agent.id, agentId),
-				eq(schema.agent.userId, keyRow.referenceId),
-				eq(schema.agent.kind, "persistent"),
-				eq(schema.agent.status, "active"),
-			),
-		)
-		.limit(1);
-	if (!row || hasActiveBan(row.user)) return null;
-
-	const capabilityGrants = AGENT_API_KEY_CAPABILITIES.map((capability) => ({
-		id: `api-key:${keyRow.id}:${capability}`,
-		agentId: row.agent.id,
-		capability,
-		status: "active",
-		grantedBy: row.user.id,
-		reason: "Persistent agent API key",
-		constraints: null,
-		expiresAt: keyRow.expiresAt,
-		createdAt: keyRow.createdAt,
-		updatedAt: keyRow.updatedAt,
-	}));
-
-	return {
-		user: row.user as AgentSessionUser,
-		agent: { ...row.agent, capabilityGrants } as unknown as AgentSession["agent"],
-	};
-}
-
-/**
- * Setup the authentication middleware.
- * @param {Context} c - The Hono context.
- * @param {Next} next - The next middleware function.
- * @returns {Promise<void>} - A promise that resolves when the middleware is complete.
- */
-
 export const setupAuth = createMiddleware<{
 	Variables: AuthType;
 }>(async (c, next) => {
-	// Better Auth authenticates its own endpoints. Resolving Agent Auth here would
-	// consume the JWT's single-use jti before auth.handler verifies it, causing
-	// every agent-authenticated /agent/* endpoint to fail as a replay.
-	if (
-		c.req.path === "/auth" ||
-		c.req.path.startsWith("/auth/") ||
-		c.req.path === "/api/auth" ||
-		c.req.path.startsWith("/api/auth/")
-	) {
-		await next();
-		return;
-	}
-
-	const agentApiKey = c.req.header("x-api-key");
-	if (agentApiKey) {
-		const principal = await resolveAgentApiKey(agentApiKey);
-		c.set("user", principal?.user ?? null);
-		c.set("agent", principal?.agent ?? null);
-		c.set("activeOrganizationId", null);
-		await next();
-		return;
-	}
 	const humanSession = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
-	const agentSession = await auth.api
-		.getAgentSession({
-			headers: c.req.raw.headers,
-		})
-		.catch(() => null);
+	const agentSession = await auth.api.getAgentSession({ headers: c.req.raw.headers }).catch(() => null);
+	const activeOrganizationId = (humanSession?.session as { activeOrganizationId?: string | null } | undefined)
+		?.activeOrganizationId;
 
-	if (agentSession) {
-		const unavailable = await agentOwnerIsUnavailable(agentSession.user.id);
-		c.set("user", unavailable ? null : agentSession.user);
-		c.set("agent", unavailable ? null : agentSession.agent);
-		c.set("activeOrganizationId", null);
-	} else {
-		c.set("user", humanSession?.user || null);
-		c.set("agent", null);
-		c.set("activeOrganizationId", humanSession?.session.activeOrganizationId || null);
-	}
+	c.set("user", agentSession?.user ?? humanSession?.user ?? null);
+	c.set("agent", null);
+	c.set("agentSession", agentSession);
+	c.set("activeOrganizationId", activeOrganizationId ?? null);
 
 	await next();
 });
-
-/**
- * Require the user to be authenticated.
- * @param {Context} c - The Hono context.
- * @param {Next} next - The next middleware function.
- * @returns {Promise<void>} - A promise that resolves when the middleware is complete.
- */
 
 export const requireAuth = createMiddleware<{
 	Variables: AuthenticatedAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-	const activeOrganizationId = c.get("activeOrganizationId");
+	const agentSession = c.get("agentSession");
 
-	if (!user && !agent) {
+	if (agentSession) {
+		if (!agentSession.userId) return c.json({ error: "Unauthorized" }, 401);
+
+		const agent = await db.query.agentProfile.findFirst({
+			where: {
+				agentAuthId: { eq: agentSession.agent.id },
+				userId: { eq: agentSession.userId },
+			},
+		});
+		if (!agent) return c.json({ error: "Unauthorized" }, 401);
+
+		c.set("user", agentSession.user);
+		c.set("agent", agent);
+		c.set("agentSession", agentSession);
+		c.set("activeOrganizationId", null);
+		await next();
+		return;
+	}
+
+	const user = c.get("user");
+	if (!user) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
 
-	c.set("user", user);
-	c.set("agent", agent);
-	c.set("activeOrganizationId", activeOrganizationId);
 	await next();
 });
 
 export const requireHuman = createMiddleware<{
-	Variables: AuthenticatedAuthType;
+	Variables: HumanAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-
-	if (!user || agent !== null) {
+	if (!c.get("user") || c.get("agent") !== null) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
-
-	c.set("user", user as User);
-	c.set("agent", agent);
 	await next();
 });
 
 export const requireAgent = createMiddleware<{
-	Variables: AuthenticatedAuthType;
+	Variables: AgentAuthType;
 }>(async (c, next) => {
-	const user = c.get("user");
-	const agent = c.get("agent");
-
-	if (!agent) {
+	if (!c.get("agentSession") || !c.get("agent")) {
 		return c.json({ error: "Unauthorized" }, 401);
 	}
-
-	c.set("user", (user as AgentSessionUser) || null);
-	c.set("agent", agent);
 	await next();
 });
 
-export const requireAgentCapability = (capability: string, allowHuman: boolean = true) => {
+export const requireAgentCapability = (capability: AgentCapability, allowHuman: boolean = true) => {
 	return createMiddleware<{
 		Variables: AuthenticatedAuthType;
 	}>(async (c, next) => {
-		const agent = c.get("agent");
+		const agentSession = c.get("agentSession");
+		if (!agentSession) {
+			if (!allowHuman) return c.json({ error: `Requires capability ${capability}` }, 403);
+			await next();
+			return;
+		}
 
-		if (!agentHasCapability(agent, capability, allowHuman)) {
+		if (!agentHasCapability(agentSession.agent, capability)) {
 			return c.json({ error: `Requires capability ${capability}` }, 403);
 		}
 

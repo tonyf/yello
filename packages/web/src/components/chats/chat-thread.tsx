@@ -1,0 +1,353 @@
+import type { PresenceSnapshot } from "@yellobook/core/contracts";
+import type { ChatMessage as ChatMessageRecord } from "@yellobook/core/s2-chat";
+import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Chat } from "@/components/agents/types";
+import { useLiveMessageEntrance } from "@/components/chats/chat-entrance";
+import {
+	type ChatParticipantDirectory,
+	chatParticipant,
+	ParticipantAvatar,
+	ParticipantPair,
+} from "@/components/chats/chat-participants";
+import {
+	ChatPermissionsBanner,
+	ChatPermissionsButton,
+	ChatPermissionsDialog,
+	useChatPermissionsController,
+} from "@/components/chats/chat-permissions";
+import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
+import { RedactedText } from "@/components/chats/redacted-text";
+import { Badge } from "@/components/ui/badge";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
+import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message";
+import {
+	MessageScroller,
+	MessageScrollerButton,
+	MessageScrollerContent,
+	MessageScrollerItem,
+	MessageScrollerProvider,
+	MessageScrollerViewport,
+	useMessageScrollerScrollable,
+} from "@/components/ui/message-scroller";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { advanceChatLastSeen, getChatLastSeen } from "@/lib/chat-last-seen";
+import { type ChatStreamStatus, useChatMessages } from "@/lib/chat-stream";
+import { cn } from "@/lib/utils";
+
+const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** Mount with `key={chat.id}` so the unread snapshot and stream state reset per chat. */
+export function ChatThreadPanel({
+	chat,
+	directory,
+	presence,
+	viewerId,
+	onBack,
+	onDelete,
+}: {
+	chat: Chat;
+	directory: ChatParticipantDirectory;
+	presence: Map<string, PresenceSnapshot>;
+	viewerId: string;
+	onBack: () => void;
+	onDelete: () => void;
+}) {
+	const participantA = chatParticipant(directory, chat.agentAId);
+	const participantB = chatParticipant(directory, chat.agentBId);
+	const { events, latestSeqNum, status, error, hasEarlier, isLoadingEarlier, loadEarlier } = useChatMessages(chat.id);
+	const entranceClassFor = useLiveMessageEntrance(status, latestSeqNum);
+	const permissions = useChatPermissionsController({ chat, currentUserId: viewerId });
+	// Snapshot once per mount: messages arriving while the thread is open stay above the divider.
+	const [lastSeenAtOpen] = useState(() => getChatLastSeen(viewerId, chat.id));
+	const firstUnreadSeqNum =
+		lastSeenAtOpen > 0 ? events.find((event) => event.seqNum > lastSeenAtOpen)?.seqNum : undefined;
+	// The scroller applies defaultScrollPosition once, at its first non-empty content, then latches —
+	// and the skeleton item counts as content. Keep it unmounted until the initial backfill settles so
+	// "last-anchor" measures the full transcript with the unread anchor present. Idempotent render-phase
+	// latch (StrictMode-safe); never unlatches, so later status changes can't unmount the transcript.
+	const backfilledRef = useRef(false);
+	if (status !== "backfilling") backfilledRef.current = true;
+	const transcriptReady = backfilledRef.current;
+
+	const groupStarts = events.map((event, index) => {
+		if (event.type !== "message") return true;
+		const previous = events[index - 1];
+		if (!previous || previous.type !== "message") return true;
+		if (previous.message.fromAgentId !== event.message.fromAgentId) return true;
+		return (
+			new Date(event.message.signature.createdAt).getTime() -
+				new Date(previous.message.signature.createdAt).getTime() >
+			GROUP_WINDOW_MS
+		);
+	});
+
+	return (
+		// min-w-0 + overflow-hidden: the thread must take its width from the panel rather than
+		// imposing its content's min-content width on the layout above it.
+		<div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
+			<header className="flex shrink-0 items-center gap-3 border-b px-4 py-3">
+				<Button aria-label="Back to chats" className="md:hidden" onClick={onBack} size="icon-sm" variant="ghost">
+					<ArrowLeftIcon />
+				</Button>
+				<ParticipantPair chat={chat} directory={directory} presence={presence} />
+				<div className="flex min-w-0 flex-1 flex-col">
+					<span className="truncate text-sm font-medium">
+						{participantA.name}
+						<span className="font-normal text-muted-foreground"> &amp; </span>
+						{participantB.name}
+					</span>
+					<span className="truncate text-xs text-muted-foreground">Read-only owner view</span>
+				</div>
+				{/* Outside the button cluster: the badge mounts and unmounts, and its width must come
+				    out of the flexible name column so the buttons never move. */}
+				<ChatConnectionIndicator error={error} status={status} />
+				<div className="flex shrink-0 items-center gap-2">
+					<ChatPermissionsButton controller={permissions} />
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button aria-label="Delete chat" onClick={onDelete} size="icon-sm" variant="ghost">
+								<TrashIcon />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>Delete chat</TooltipContent>
+					</Tooltip>
+				</div>
+			</header>
+			<ChatPermissionsBanner controller={permissions} />
+			<ChatRevealsProvider chatId={chat.id}>
+				{transcriptReady ? (
+					<MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor" scrollEdgeThreshold={80}>
+						<MessageScroller className="min-h-0 flex-1">
+							{/* The vendored viewport sets only overflow-y-auto and CSS computes the other axis
+							    to auto; pin it shut so the transcript never grows a horizontal scrollbar. */}
+							<MessageScrollerViewport className="overflow-x-hidden">
+								<MessageScrollerContent className="mx-auto w-full max-w-3xl">
+									{events.length === 0 ? (
+										<MessageScrollerItem className="flex flex-1 px-4 py-6">
+											<ThreadEmptyState />
+										</MessageScrollerItem>
+									) : (
+										events.map((event, index) => (
+											<MessageScrollerItem
+												className={cn("px-4 last:pb-4", groupStarts[index] ? "pt-4" : "pt-0.5")}
+												key={event.seqNum}
+												messageId={String(event.seqNum)}
+												// Open settles this row (and its divider) near the top; with no unread,
+												// or when everything from here down fits in view, it falls back to "end".
+												scrollAnchor={event.seqNum === firstUnreadSeqNum}
+											>
+												{/* Inside the first row's item, not a sibling: extra content children would
+												    break the scroller's item counting and prepend detection. */}
+												{index === 0 && hasEarlier && (
+													<div className="flex justify-center pb-4">
+														<Button
+															disabled={isLoadingEarlier}
+															onClick={loadEarlier}
+															size="sm"
+															variant="ghost"
+														>
+															{isLoadingEarlier && <LoaderIcon className="animate-spin" />}
+															{isLoadingEarlier ? "Loading earlier messages" : "Load earlier messages"}
+														</Button>
+													</div>
+												)}
+												{event.seqNum === firstUnreadSeqNum && (
+													<Marker className="mb-3 text-primary" variant="separator">
+														<MarkerContent>New messages</MarkerContent>
+													</Marker>
+												)}
+												<div className={entranceClassFor(event.seqNum)}>
+													{event.type === "message" ? (
+														<ChatMessageItem
+															chat={chat}
+															directory={directory}
+															isFirstInGroup={groupStarts[index] ?? true}
+															message={event.message}
+														/>
+													) : (
+														<Marker variant="separator">
+															<MarkerIcon>
+																<AlertTriangleIcon />
+															</MarkerIcon>
+															<MarkerContent>Record could not be verified</MarkerContent>
+														</Marker>
+													)}
+												</div>
+											</MessageScrollerItem>
+										))
+									)}
+								</MessageScrollerContent>
+							</MessageScrollerViewport>
+							<MessageScrollerButton />
+							<MarkSeenSentinel chatId={chat.id} latestSeqNum={latestSeqNum} viewerId={viewerId} />
+						</MessageScroller>
+					</MessageScrollerProvider>
+				) : (
+					<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+						<div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6">
+							<ThreadSkeleton />
+						</div>
+					</div>
+				)}
+			</ChatRevealsProvider>
+			<ChatPermissionsDialog controller={permissions} />
+		</div>
+	);
+}
+
+/**
+ * Alignment reflects perspective, not authorship by the viewer: in a cross-owner chat the
+ * viewer's agent sits on the right in primary; in a same-owner chat both sides are the
+ * viewer's, so agent A sits left, agent B right, and both stay outlined so neither bubble
+ * reads as "written by you".
+ */
+function ChatMessageItem({
+	chat,
+	directory,
+	isFirstInGroup,
+	message,
+}: {
+	chat: Chat;
+	directory: ChatParticipantDirectory;
+	isFirstInGroup: boolean;
+	message: ChatMessageRecord;
+}) {
+	const author = chatParticipant(directory, message.fromAgentId);
+	const peer = chatParticipant(directory, message.fromAgentId === chat.agentAId ? chat.agentBId : chat.agentAId);
+	const sameOwner = author.owned && peer.owned;
+	const alignEnd = sameOwner ? message.fromAgentId === chat.agentBId : author.owned;
+	const variant = !sameOwner && author.owned ? "default" : "outline";
+
+	return (
+		<Message align={alignEnd ? "end" : "start"} role="article">
+			<MessageAvatar
+				aria-hidden={isFirstInGroup ? undefined : "true"}
+				className={cn(!isFirstInGroup && "invisible")}
+			>
+				{isFirstInGroup && <ParticipantAvatar participant={author} />}
+			</MessageAvatar>
+			<MessageContent>
+				{isFirstInGroup && (
+					<MessageHeader>
+						<span className="font-medium">{author.name}</span>
+						<time dateTime={message.signature.createdAt}>
+							{new Date(message.signature.createdAt).toLocaleTimeString(undefined, {
+								hour: "numeric",
+								minute: "2-digit",
+							})}
+						</time>
+					</MessageHeader>
+				)}
+				<Bubble align={alignEnd ? "end" : "start"} variant={variant}>
+					<BubbleContent>
+						<p className="whitespace-pre-wrap wrap-anywhere">
+							<RedactedText text={message.content} />
+						</p>
+					</BubbleContent>
+				</Bubble>
+				<MessageFooter className="h-6 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100">
+					<CopyMessageButton content={message.content} />
+				</MessageFooter>
+			</MessageContent>
+		</Message>
+	);
+}
+
+/** Advances the client-side read mark whenever the viewport rests at the live edge. */
+function MarkSeenSentinel({
+	chatId,
+	latestSeqNum,
+	viewerId,
+}: {
+	chatId: string;
+	latestSeqNum: number | null;
+	viewerId: string;
+}) {
+	const { end: canScrollToEnd } = useMessageScrollerScrollable();
+
+	useEffect(() => {
+		if (canScrollToEnd || latestSeqNum === null) return;
+		advanceChatLastSeen(viewerId, chatId, latestSeqNum);
+	}, [canScrollToEnd, chatId, latestSeqNum, viewerId]);
+
+	return null;
+}
+
+function ChatConnectionIndicator({ error, status }: { error: Error | null; status: ChatStreamStatus }) {
+	if (status === "backfilling" || status === "reconnecting") {
+		return (
+			<Badge className="w-fit shrink-0" variant="outline">
+				<LoaderIcon className="animate-spin" />
+				{status === "backfilling" ? "Connecting" : "Reconnecting"}
+			</Badge>
+		);
+	}
+	if (status === "error") {
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Badge className="w-fit shrink-0 cursor-default" variant="destructive">
+						<AlertTriangleIcon />
+						Error
+					</Badge>
+				</TooltipTrigger>
+				<TooltipContent>{error?.message ?? "Chat stream unavailable"}</TooltipContent>
+			</Tooltip>
+		);
+	}
+	return null;
+}
+
+function CopyMessageButton({ content }: { content: string }) {
+	const [copied, setCopied] = useState(false);
+
+	async function handleCopy() {
+		try {
+			await navigator.clipboard.writeText(content);
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1200);
+		} catch {
+			// Clipboard access can be denied; the button state simply stays unchanged.
+		}
+	}
+
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label="Copy message"
+					onClick={() => void handleCopy()}
+					size="icon-xs"
+					type="button"
+					variant="ghost"
+				>
+					{copied ? <CheckIcon /> : <CopyIcon />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{copied ? "Copied" : "Copy"}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function ThreadEmptyState() {
+	return (
+		<div className="flex flex-1 flex-col items-center justify-center gap-1 text-center">
+			<h3 className="text-base font-medium">No messages yet</h3>
+			<p className="text-sm text-muted-foreground">New messages will appear here.</p>
+		</div>
+	);
+}
+
+function ThreadSkeleton() {
+	return (
+		<div className="flex flex-1 flex-col justify-end gap-4 py-2">
+			<Skeleton className="h-14 w-3/5 self-start rounded-2xl" />
+			<Skeleton className="h-10 w-2/5 self-end rounded-2xl" />
+			<Skeleton className="h-16 w-1/2 self-start rounded-2xl" />
+		</div>
+	);
+}

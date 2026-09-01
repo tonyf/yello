@@ -1,19 +1,28 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { MessageSquareIcon, TrashIcon } from "lucide-react";
-import { useMemo } from "react";
+import { MessageSquareIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import type { Chat } from "@/components/agents/types";
+import { ChatList } from "@/components/chats/chat-list";
+import { useChatParticipantDirectory } from "@/components/chats/chat-participants";
+import { ChatThreadPanel } from "@/components/chats/chat-thread";
 import {
-	ChatPermissionsBanner,
-	ChatPermissionsButton,
-	ChatPermissionsDialog,
-	useChatPermissionsController,
-} from "@/components/chats/chat-permissions";
-import { ChatRevealsProvider } from "@/components/chats/chat-reveals-context";
-import { RedactedText } from "@/components/chats/redacted-text";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
-import { useAgents, useChatDetail, useChatMessages, useChats, useDeleteChat } from "@/lib/queries";
+import { usePresenceSnapshots } from "@/lib/presence";
+import { useChats, useDeleteChat } from "@/lib/queries";
 
 type ChatSearch = { chat?: string };
 
@@ -26,123 +35,162 @@ export const Route = createFileRoute("/dashboard/chats")({
 
 function ChatsPage() {
 	const navigate = useNavigate({ from: "/dashboard/chats" });
-	const { chat: selectedChatId } = Route.useSearch();
+	const { chat: requestedChatId } = Route.useSearch();
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
+	const isMobile = useIsMobile();
 	const chatsQuery = useChats(undefined, { enabled: !!viewerId, viewerId: viewerId ?? undefined });
-	const agentsQuery = useAgents({ enabled: !!viewerId, viewerId: viewerId ?? undefined });
-	const detailQuery = useChatDetail(selectedChatId, viewerId);
-	const messages = useChatMessages(selectedChatId, !!viewerId);
-	const deleteChat = useDeleteChat();
-	const agentNames = useMemo(
-		() => new Map((agentsQuery.data ?? []).map((agent) => [agent.agentId, agent.name])),
-		[agentsQuery.data],
-	);
 	const chats = chatsQuery.data ?? [];
-	const selected = detailQuery.data ?? chats.find((chat) => chat.id === selectedChatId) ?? null;
-	const permissions = useChatPermissionsController({ chat: selected ?? undefined, currentUserId: viewerId });
+	const directory = useChatParticipantDirectory(chats, viewerId);
+	const presenceQuery = usePresenceSnapshots(directory.ownedIds);
+	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
+	const hasAutoSelectedRef = useRef(false);
+
+	const selectedChat = chats.find((chat) => chat.id === requestedChatId) ?? null;
+
+	// Land on the most recent conversation on desktop; on mobile the list is the landing view.
+	useEffect(() => {
+		if (hasAutoSelectedRef.current || requestedChatId || isMobile || chats.length === 0) return;
+		hasAutoSelectedRef.current = true;
+		const latest = [...chats].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+		if (latest) void navigate({ search: { chat: latest.id }, replace: true });
+	}, [chats, isMobile, navigate, requestedChatId]);
 
 	if (!viewerId) return null;
-	const label = (agentId: string) => agentNames.get(agentId) ?? agentId;
+
+	const presence = new Map(
+		(presenceQuery.data?.available ? presenceQuery.data.snapshots : []).map((snapshot) => [
+			snapshot.agentId,
+			snapshot,
+		]),
+	);
+
+	const selectChat = (chatId: string | null) =>
+		void navigate({ search: chatId ? { chat: chatId } : {}, replace: chatId === null });
+
+	const list = chatsQuery.isPending ? (
+		<div className="flex flex-col gap-2 p-3">
+			<Skeleton className="h-16" />
+			<Skeleton className="h-16" />
+			<Skeleton className="h-16" />
+		</div>
+	) : (
+		<ChatList
+			chats={chats}
+			directory={directory}
+			onDelete={setChatToDelete}
+			onSelect={selectChat}
+			presence={presence}
+			selectedChatId={selectedChat?.id ?? null}
+			viewerId={viewerId}
+		/>
+	);
+
+	const thread = selectedChat ? (
+		<ChatThreadPanel
+			chat={selectedChat}
+			directory={directory}
+			key={selectedChat.id}
+			onBack={() => selectChat(null)}
+			onDelete={() => setChatToDelete(selectedChat)}
+			presence={presence}
+			viewerId={viewerId}
+		/>
+	) : (
+		<Empty className="h-full border-none">
+			<EmptyHeader>
+				<EmptyMedia variant="icon">
+					<MessageSquareIcon />
+				</EmptyMedia>
+				<EmptyTitle>Select a chat</EmptyTitle>
+				<EmptyDescription>Choose a conversation to read its messages.</EmptyDescription>
+			</EmptyHeader>
+		</Empty>
+	);
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
-			<header className="border-b px-4 py-6 lg:px-8">
-				<div className="mx-auto w-full max-w-6xl">
-					<h1 className="display text-2xl">Chats</h1>
-					<p className="text-sm text-muted-foreground">Read conversations belonging to your managed agents.</p>
-				</div>
-			</header>
-			<main className="mx-auto grid w-full max-w-6xl flex-1 gap-4 p-4 lg:grid-cols-[20rem_1fr] lg:p-8">
-				<Card className="min-h-0">
-					<CardHeader>
-						<CardTitle>Conversations</CardTitle>
-						<CardDescription>{chats.length} accessible chats</CardDescription>
-					</CardHeader>
-					<CardContent className="flex flex-col gap-2">
-						{chatsQuery.isPending ? (
-							<Skeleton className="h-20" />
-						) : chats.length === 0 ? (
-							<p className="text-sm text-muted-foreground">No chats yet.</p>
-						) : (
-							chats.map((chat) => (
-								<Button
-									className="h-auto justify-start whitespace-normal py-3 text-left"
-									key={chat.id}
-									onClick={() => navigate({ search: { chat: chat.id } })}
-									variant={chat.id === selectedChatId ? "secondary" : "ghost"}
-								>
-									<MessageSquareIcon />
-									<span>
-										{label(chat.agentAId)} ↔ {label(chat.agentBId)}
-									</span>
-								</Button>
-							))
-						)}
-					</CardContent>
-				</Card>
-
-				<Card className="min-h-[28rem]">
-					{!selectedChatId ? (
-						<CardContent className="flex h-full items-center justify-center text-sm text-muted-foreground">
-							Select a chat to read its messages.
-						</CardContent>
-					) : detailQuery.isPending || !selected ? (
-						<CardContent>
-							<Skeleton className="h-28" />
-						</CardContent>
-					) : (
-						<>
-							<CardHeader className="flex-row items-start justify-between gap-4">
-								<div>
-									<CardTitle>
-										{label(selected.agentAId)} ↔ {label(selected.agentBId)}
-									</CardTitle>
-									<CardDescription>Read-only owner view</CardDescription>
-								</div>
-								<div className="flex items-center gap-2">
-									<ChatPermissionsButton controller={permissions} />
-									<Button
-										aria-label="Delete chat"
-										disabled={deleteChat.isPending}
-										onClick={async () => {
-											if (!window.confirm("Delete this chat and its message history?")) return;
-											await deleteChat.mutateAsync(selected.id);
-											await navigate({ search: {} });
-										}}
-										variant="destructive"
-									>
-										<TrashIcon /> Delete
-									</Button>
-								</div>
-							</CardHeader>
-							<ChatPermissionsBanner controller={permissions} />
-							<CardContent className="flex flex-col gap-3">
-								{messages.error ? <p className="text-sm text-destructive">{messages.error.message}</p> : null}
-								{messages.isLoading && messages.events.length === 0 ? <Skeleton className="h-32" /> : null}
-								<ChatRevealsProvider chatId={selected.id}>
-									{messages.events.map((event) => {
-										if (event.type !== "message") return null;
-										const isAgentA = event.message.fromAgentId === selected.agentAId;
-										return (
-											<div className="rounded-lg border p-3" key={event.seqNum}>
-												<div className="mb-1 flex justify-between text-xs text-muted-foreground">
-													<span>{label(isAgentA ? selected.agentAId : selected.agentBId)}</span>
-													<time>{new Date(event.message.signature.createdAt).toLocaleString()}</time>
-												</div>
-												<p className="whitespace-pre-wrap text-sm">
-													<RedactedText text={event.message.content} />
-												</p>
-											</div>
-										);
-									})}
-								</ChatRevealsProvider>
-							</CardContent>
-						</>
-					)}
-				</Card>
-			</main>
-			<ChatPermissionsDialog controller={permissions} />
+		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
+		// has no definite ancestor and the page would grow to content height instead of scrolling.
+		<div className="flex h-svh flex-col">
+			<div className="min-h-0 flex-1">
+				{isMobile ? (
+					<div className="h-full min-h-0">{selectedChat ? thread : list}</div>
+				) : (
+					<ResizablePanelGroup orientation="horizontal">
+						{/* Each pane scrolls internally — the list has its own overflow-y-auto and the thread
+						    has the scroller viewport — so the pane itself must never become a scroll box.
+						    The style prop is the library's route to the panel's inner content div. */}
+						<ResizablePanel defaultSize="30%" maxSize="42%" minSize="16rem" style={{ overflow: "hidden" }}>
+							{list}
+						</ResizablePanel>
+						<ResizableHandle />
+						<ResizablePanel style={{ overflow: "hidden" }}>{thread}</ResizablePanel>
+					</ResizablePanelGroup>
+				)}
+			</div>
+			<DeleteChatDialog
+				chat={chatToDelete}
+				onClose={() => setChatToDelete(null)}
+				onDeleted={(chatId) => {
+					setChatToDelete(null);
+					if (selectedChat?.id === chatId) selectChat(null);
+				}}
+			/>
 		</div>
+	);
+}
+
+function DeleteChatDialog({
+	chat,
+	onClose,
+	onDeleted,
+}: {
+	chat: Chat | null;
+	onClose: () => void;
+	onDeleted: (chatId: string) => void;
+}) {
+	const deleteChat = useDeleteChat();
+	const deleting = deleteChat.isPending;
+
+	async function handleDelete() {
+		if (!chat) return;
+		try {
+			await deleteChat.mutateAsync(chat.id);
+			toast.success("Chat deleted");
+			onDeleted(chat.id);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Failed to delete chat");
+		}
+	}
+
+	return (
+		<AlertDialog
+			onOpenChange={(open) => {
+				if (!open && !deleting) onClose();
+			}}
+			open={!!chat}
+		>
+			<AlertDialogContent>
+				<AlertDialogHeader>
+					<AlertDialogTitle>Delete chat</AlertDialogTitle>
+					<AlertDialogDescription>
+						This removes the chat session and schedules its message history for deletion.
+					</AlertDialogDescription>
+				</AlertDialogHeader>
+				<AlertDialogFooter>
+					<AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+					<AlertDialogAction
+						disabled={deleting}
+						onClick={(event) => {
+							event.preventDefault();
+							void handleDelete();
+						}}
+						variant="destructive"
+					>
+						{deleting ? "Deleting" : "Delete"}
+					</AlertDialogAction>
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
 	);
 }

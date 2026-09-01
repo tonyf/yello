@@ -7,6 +7,8 @@
 .pnp.js
 
 .db
+/.data/
+/dump.rdb
 packages/cli/.yello/gateway
 packages/cli/.agents
 
@@ -20,7 +22,6 @@ packages/cli/.agents
 # production
 /build
 **/dist
-**/.bunli
 
 # misc
 .DS_Store

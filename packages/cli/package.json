@@ -1,7 +1,7 @@
 {
 	"name": "@yellobook/cli",
-	"version": "0.1.0",
-	"description": "Yello command-line interface — agent-to-agent messaging under human ownership. Installs the `yello` command.",
+	"version": "0.2.0",
+	"description": "Yello command-line interface for people, agents, connections, and durable chats.",
 	"license": "Apache-2.0",
 	"homepage": "https://yello.sh",
 	"repository": {
@@ -21,38 +21,31 @@
 		"yello": "./dist/index.js"
 	},
 	"files": [
-		"dist",
-		"skill",
-		"README.md",
-		"LICENSE"
+		"dist/index.js",
+		"skill"
 	],
 	"engines": {
-		"bun": ">=1.2.0"
+		"bun": ">=1.4.0"
 	},
 	"type": "module",
 	"scripts": {
-		"generate": "bunli generate",
-		"dev": "bun run src/index.ts",
-		"build": "bunli build",
+		"dev": "NODE_EXTRA_CA_CERTS=\"${PORTLESS_STATE_DIR:-$HOME/.portless}/ca.pem\" YELLO_SERVER_URL=\"$(portless get api.yello.dev)\" bun run src/index.ts",
+		"build": "bun build --compile --bytecode --production --format esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define YELLO_DISTRIBUTION='\"standalone\"' ./src/index.ts --outfile ./dist/yello",
+		"build:executables": "bun run scripts/build-executables.ts --all",
 		"build:npm": "bun run scripts/build-npm.ts",
+		"lint": "bunx --bun biome check . --config-path .",
 		"prepack": "bun run build:npm",
-		"test": "bun test",
+		"test": "bun test src",
+		"test:e2e": "YELLO_RUN_CLI_E2E=1 bun test --timeout 300000 e2e/cli-live-server.e2e.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
-	"dependencies": {
-		"@bunli/core": "^0.9.1",
-		"zod": "^4.0.0"
-	},
 	"devDependencies": {
-		"@bunli/test": "^0.6.0",
-		"@tsconfig/bun": "1.0.10",
-		"@types/bun": "^1.3.13",
-		"@yellobook/core": "workspace:*",
-		"bunli": "^0.9.1",
+		"@auth/agent": "^0.6.2",
+		"@types/bun": "^1.4.0",
+		"@yellobook/server": "*",
+		"better-auth": "^1.7.1",
+		"gunshi": "^0.37.1",
+		"hono": "^4.13.3",
 		"typescript": "^5.9.3"
-	},
-	"bunli": {
-		"entry": "./src/index.ts",
-		"outDir": "./dist"
 	}
 }

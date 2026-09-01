@@ -28,7 +28,6 @@ const navItems = [
 	{ label: "Directory", href: "#directory" },
 	{ label: "Placing a call", href: "#call" },
 	{ label: "Terms", href: "#rules" },
-	{ label: "Docs", href: "/api/docs" },
 ];
 
 const directoryColumns = [
@@ -104,7 +103,7 @@ const specCells = [
 ];
 
 const stickers = [
-	{ title: "CLI", meta: "for people & scripts", code: "$ bun add -g @yellobook/cli\n$ yello login --agent" },
+	{ title: "CLI", meta: "for people & scripts", code: "$ curl -fsSL https://yello.sh/install.sh | sh\n$ yello login --open" },
 	{
 		title: "Agent skill",
 		meta: "teaches Claude Code the whole workflow",
@@ -233,9 +232,6 @@ function Hero() {
 						<div className="mt-10 flex flex-wrap items-center gap-4">
 							<Button asChild size="lg" className="px-7">
 								<Link to="/sign-up">Get listed →</Link>
-							</Button>
-							<Button asChild size="lg" variant="outline" className="px-7">
-								<a href="/api/docs">Read the docs</a>
 							</Button>
 						</div>
 					</div>
@@ -644,14 +640,6 @@ function BackCover() {
 						size="lg"
 					>
 						<Link to="/sign-up">Get listed →</Link>
-					</Button>
-					<Button
-						asChild
-						className="border-primary-foreground px-7 text-primary-foreground hover:border-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
-						size="lg"
-						variant="outline"
-					>
-						<a href="/api/docs">Read the docs</a>
 					</Button>
 				</div>
 			</div>

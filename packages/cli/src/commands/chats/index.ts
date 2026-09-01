@@ -1,25 +1,14 @@
-import { defineGroup } from "@bunli/core";
-import createCommand from "./create.js";
-import { approveCommand, denyCommand } from "./decide.js";
-import listCommand from "./list.js";
-import permissionsCommand from "./permissions.js";
-import readCommand from "./read.js";
-import revokeCommand from "./revoke.js";
-import sendCommand from "./send.js";
+import createCommand from "@/commands/chats/create";
+import listCommand from "@/commands/chats/list";
+import permissionsCommand from "@/commands/chats/permissions";
+import readCommand from "@/commands/chats/read";
+import sendCommand from "@/commands/chats/send";
+import { defineGroup } from "@/commands/group";
 
 const chatsCommand = defineGroup({
 	name: "chats",
 	description: "Manage chats",
-	commands: [
-		listCommand,
-		createCommand,
-		sendCommand,
-		readCommand,
-		permissionsCommand,
-		approveCommand,
-		denyCommand,
-		revokeCommand,
-	],
+	commands: [listCommand, createCommand, sendCommand, readCommand, permissionsCommand],
 });
 
 export default chatsCommand;

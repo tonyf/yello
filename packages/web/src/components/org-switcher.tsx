@@ -1,7 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Building2Icon, CheckIcon, ChevronsUpDownIcon, PlusIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CreateOrganizationDialog } from "@/components/organizations/create-organization-dialog";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -13,7 +15,6 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import { authClient, sessionQueryOptions } from "@/lib/auth-client";
 import { useOrganizations } from "@/lib/queries";
-import { CreateOrganizationDialog } from "@/routes/dashboard/account";
 
 /**
  * Sidebar-header scope switcher: personal account or one of the user's
@@ -110,6 +111,14 @@ export function OrgSwitcher() {
 							</>
 						)}
 						<DropdownMenuSeparator />
+						<DropdownMenuItem asChild className="gap-2 p-2">
+							<Link to="/dashboard/organizations">
+								<div className="flex size-6 items-center justify-center rounded-md border">
+									<Building2Icon className="size-4" />
+								</div>
+								Manage organizations
+							</Link>
+						</DropdownMenuItem>
 						<DropdownMenuItem className="gap-2 p-2" onSelect={() => setCreateOpen(true)}>
 							<div className="flex size-6 items-center justify-center rounded-md border bg-transparent">
 								<PlusIcon className="size-4" />

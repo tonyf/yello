@@ -1,5 +1,5 @@
 import { CollaboratorInviteEmail } from "@server/infra/email/templates/collaborator-invite-email";
-import { ContactRequestEmail } from "@server/infra/email/templates/contact-request-email";
+import { ConnectionRequestEmail } from "@server/infra/email/templates/connection-request-email";
 import { ResetPasswordEmail } from "@server/infra/email/templates/reset-password-email";
 import { VerificationEmail } from "@server/infra/email/templates/verification-email";
 import { Resend } from "resend";
@@ -59,35 +59,41 @@ export const sendResetPasswordEmail = async (email: string, resetUrl: string) =>
 	}
 };
 
-export const sendContactRequestEmail = async (
+export const sendConnectionRequestEmail = async (
 	email: string,
 	input: {
-		sourceAgentName: string;
-		targetAgentName: string;
+		sourcePersonName: string;
+		targetPersonName: string;
+		proposingAgentName: string | null;
 		dashboardUrl: string;
 		kind: "incoming" | "send-approval";
 	},
+	options?: { idempotencyKey?: string },
 ) => {
 	const subject =
 		input.kind === "incoming"
-			? `${input.sourceAgentName} sent a contact request to ${input.targetAgentName}`
-			: `Approval needed: ${input.sourceAgentName} wants to contact ${input.targetAgentName}`;
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject,
-		react: (
-			<ContactRequestEmail
-				sourceAgentName={input.sourceAgentName}
-				targetAgentName={input.targetAgentName}
-				dashboardUrl={input.dashboardUrl}
-				kind={input.kind}
-			/>
-		),
-	});
+			? `${input.sourcePersonName} sent you a connection request`
+			: `Approval needed: ${input.proposingAgentName ?? "Your agent"} wants to connect with ${input.targetPersonName}`;
+	const { error } = await getResend().emails.send(
+		{
+			from: getFromEmail(),
+			to: [email],
+			subject,
+			react: (
+				<ConnectionRequestEmail
+					sourcePersonName={input.sourcePersonName}
+					targetPersonName={input.targetPersonName}
+					proposingAgentName={input.proposingAgentName}
+					dashboardUrl={input.dashboardUrl}
+					kind={input.kind}
+				/>
+			),
+		},
+		options,
+	);
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
-		throw new Error(`Failed to send contact request email through Resend: ${errorMessage}`);
+		throw new Error(`Failed to send connection request email through Resend: ${errorMessage}`);
 	}
 };
 

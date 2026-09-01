@@ -1,144 +1,285 @@
-import { defineCommand, option } from "@bunli/core";
-import { ApiError, type Chat, type ChatMessage, type ChatStreamEvent, type OwnerScopeAgent } from "@yellobook/core";
-import { getChatOffset, updateChatOffset } from "@yellobook/core/chat-offsets";
-import { z } from "zod";
-import { bold, dim, red } from "../../lib/format.js";
-import { jsonDocument, jsonEvent, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, printJsonLine, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { define } from "gunshi";
+import { isTransientError } from "@/lib/api";
+import { boundedNumber } from "@/lib/args";
+import { type ChatStreamEvent, getChatOffset, updateChatOffset } from "@/lib/chat";
+import { bold, dim } from "@/lib/format";
+import { CliError, event, prettyArg, printLine, success } from "@/lib/json-output";
+import { type AgentRuntime, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
-const readCommand = defineCommand({
-	name: "read",
-	description: "Read messages from a chat",
-	options: {
-		chat: option(z.string(), { description: "Chat ID" }),
-		from: option(z.coerce.number().int().min(0).optional(), { description: "First sequence number" }),
-		after: option(z.coerce.number().int().min(0).optional(), { description: "Resume after a sequence number" }),
-		unread: option(z.boolean().default(false), {
-			description: "Start after the delegated agent cursor",
-			argumentKind: "flag",
-		}),
-		limit: option(z.coerce.number().int().min(1).max(500).default(40), { description: "Messages to print" }),
-		all: option(z.boolean().default(false), { description: "Print all available messages", argumentKind: "flag" }),
-		follow: option(z.boolean().default(false), { description: "Continue streaming", argumentKind: "flag" }),
-		checkpoint: option(z.boolean().default(true), {
-			description: "Use the local delegated-agent checkpoint (disable with `--checkpoint false`)",
-			argumentKind: "flag",
-		}),
-		json: jsonFlag,
-	},
-	handler: async ({ flags }) =>
-		withJsonErrors(flags.json, async () => {
-			if (flags.from !== undefined && flags.after !== undefined)
-				throw new Error("Use only one of --from or --after.");
-			if (flags.unread && (flags.from !== undefined || flags.after !== undefined)) {
-				throw new Error("Use --unread without --from or --after.");
-			}
+const INITIAL_RETRY_DELAY_MS = 250;
+const MAX_RETRY_DELAY_MS = 30_000;
 
-			const runtime = await requireAuthenticatedRuntime();
-			const chats = await runtime.api.listChats();
-			const chat = chats.find((candidate) => candidate.id === flags.chat);
-			if (!chat) throw new Error("Chat not found");
-			if (runtime.mode === "human") await runtime.api.getChat(chat.id);
+type RecordOutputOptions = {
+	checkpoint: boolean;
+	pretty: boolean;
+	signal?: AbortSignal;
+};
 
-			const viewerAgentId = runtime.mode === "agent" ? runtime.agent.id : null;
-			const checkpoint = viewerAgentId && flags.checkpoint ? getChatOffset(chat.id, viewerAgentId) : null;
-			const cursor = flags.unread && runtime.mode === "agent" ? await runtime.api.getChatCursor(chat.id) : null;
-			const startIdx =
-				flags.from ??
-				(flags.after !== undefined
-					? flags.after + 1
-					: Math.max(checkpoint ?? -1, cursor?.cursor.lastReadSeqNum ?? -1) + 1);
-			const labels = await participantLabels(runtime, chat);
+type FollowOptions = Omit<RecordOutputOptions, "signal"> & {
+	limit: number;
+};
 
-			// Follow mode is a long-lived attachment: reattach after every stream end
-			// and exit only on Ctrl-C or a terminal auth/not-found error. Transient
-			// failures back off exponentially; a close that delivered nothing gets a
-			// short pause so a misbehaving server cannot hot-loop the client.
-			if (flags.follow) {
-				let nextStartIdx = startIdx;
-				let failures = 0;
-				for (;;) {
-					let delivered = false;
-					try {
-						for await (const event of runtime.api.readChatMessages(chat.id, { startIdx: nextStartIdx })) {
-							delivered = true;
-							failures = 0;
-							// Emit before advancing: a failed print must re-deliver the event on
-							// reattach, never record it as consumed.
-							printEvent(event, labels, flags.json, runtimeMeta(runtime, { chatId: chat.id }));
-							nextStartIdx = event.seqNum + 1;
-							if (viewerAgentId && flags.checkpoint) updateChatOffset(chat.id, viewerAgentId, event.seqNum);
-						}
-					} catch (error) {
-						if (error instanceof ApiError && [401, 403, 404].includes(error.status)) throw error;
-						failures += 1;
-						await new Promise((resolve) => setTimeout(resolve, Math.min(30_000, 2 ** (failures - 1) * 1000)));
-						continue;
-					}
-					if (!delivered) await new Promise((resolve) => setTimeout(resolve, 1000));
-				}
-			}
+export function resolveReadStart(input: {
+	from?: number;
+	serverCursor: number | null;
+	localCheckpoint: number | null;
+}): number {
+	if (input.from !== undefined) return input.from;
+	return Math.max(input.serverCursor ?? -1, input.localCheckpoint ?? -1) + 1;
+}
 
-			const events: ChatStreamEvent[] = [];
-			let nextStartIdx = startIdx;
-			for (;;) {
-				const page = await runtime.api.listChatMessages(chat.id, { startIdx: nextStartIdx });
-				for (const event of page.data) {
-					if (viewerAgentId && flags.checkpoint) updateChatOffset(chat.id, viewerAgentId, event.seqNum);
-					events.push(event);
-				}
-				const last = page.data.at(-1);
-				if (!last || last.seqNum + 1 >= page.tail.seqNum) break;
-				nextStartIdx = last.seqNum + 1;
-			}
+function outputType(record: ChatStreamEvent): string {
+	if (record.type === "message") return "chat.message";
+	if (record.type === "control") return "chat.control";
+	return "chat.invalid";
+}
 
-			const selected = flags.all ? events : events.slice(-flags.limit);
-			if (flags.json) {
-				printJson(jsonDocument("chats.read", { chatId: chat.id, events: selected }, runtimeMeta(runtime)));
-				return;
-			}
-			for (const event of selected) printEvent(event, labels, false, {});
-		}),
-});
+async function emitRecord(
+	runtime: AgentRuntime,
+	chatId: string,
+	record: ChatStreamEvent,
+	pretty: boolean,
+): Promise<void> {
+	if (!pretty) {
+		await printLine(event(outputType(record), { chatId, ...record }, runtimeMeta(runtime)));
+		return;
+	}
+	if (record.type === "message") {
+		const author = record.message.fromAgentId === runtime.agent.id ? "you" : record.message.fromAgentId;
+		console.log(`${dim(`#${record.seqNum}`)} ${bold(author)}: ${record.message.content}`);
+		return;
+	}
+	if (record.type === "control") {
+		console.log(`${dim(`#${record.seqNum}`)} ${record.control.event}`);
+		return;
+	}
+	console.log(`${dim(`#${record.seqNum}`)} invalid chat record`);
+}
 
-async function participantLabels(runtime: Awaited<ReturnType<typeof requireAuthenticatedRuntime>>, chat: Chat) {
-	const labels = new Map<string, string>();
-	if (runtime.mode === "human") {
-		const agents = await runtime.api.listOwnerScopeAgents();
-		for (const agent of agents) labels.set(agent.agentId, agent.name);
-		for (const participant of [chat.agentAId, chat.agentBId]) {
-			if (!agents.some((agent: OwnerScopeAgent) => agent.agentId === participant)) continue;
-			const contacts = await runtime.api.listContacts({ agentId: participant });
-			for (const contact of contacts.data)
-				if (contact.available) labels.set(contact.peer.agentId, contact.peer.name);
+async function acknowledgeEmittedRecord(
+	runtime: AgentRuntime,
+	chatId: string,
+	seqNum: number,
+	options: Pick<RecordOutputOptions, "checkpoint" | "signal">,
+): Promise<void> {
+	if (options.checkpoint) updateChatOffset(chatId, runtime.agent.id, seqNum);
+	if (!options.signal) {
+		await acknowledgeOnce(runtime, chatId, seqNum);
+		return;
+	}
+	await acknowledgeUntilStopped(runtime, chatId, seqNum, options.signal);
+}
+
+async function acknowledgeOnce(runtime: AgentRuntime, chatId: string, seqNum: number): Promise<void> {
+	try {
+		await runtime.api.acknowledge(chatId, seqNum);
+	} catch (error) {
+		if (!isTransientError(error)) return;
+		await Bun.sleep(INITIAL_RETRY_DELAY_MS);
+		try {
+			await runtime.api.acknowledge(chatId, seqNum);
+		} catch {
+			// The record is already on stdout and, unless explicitly disabled,
+			// in the local checkpoint. A server-cursor failure must not turn one
+			// successful JSON document into a contradictory success+error pair.
 		}
+	}
+}
+
+async function acknowledgeUntilStopped(
+	runtime: AgentRuntime,
+	chatId: string,
+	seqNum: number,
+	signal: AbortSignal,
+): Promise<void> {
+	let retryMs = INITIAL_RETRY_DELAY_MS;
+	while (!signal.aborted) {
+		try {
+			await runtime.api.acknowledge(chatId, seqNum);
+			return;
+		} catch (error) {
+			if (!isTransientError(error)) throw error;
+			await waitForReconnect(retryMs, signal);
+			retryMs = Math.min(MAX_RETRY_DELAY_MS, retryMs * 2);
+		}
+	}
+}
+
+function terminalStreamError(error: unknown): boolean {
+	return error instanceof CliError && [400, 401, 403, 404].includes(error.status ?? 0);
+}
+
+async function waitForReconnect(milliseconds: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return;
+	await new Promise<void>((resolve) => {
+		const timer = setTimeout(done, milliseconds);
+		function done() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		}
+		signal.addEventListener("abort", done, { once: true });
+	});
+}
+
+async function emitAndAcknowledge(
+	runtime: AgentRuntime,
+	chatId: string,
+	record: ChatStreamEvent,
+	options: RecordOutputOptions,
+): Promise<number> {
+	await emitRecord(runtime, chatId, record, options.pretty);
+	await acknowledgeEmittedRecord(runtime, chatId, record.seqNum, options);
+	return record.seqNum + 1;
+}
+
+async function drainChatHistory(
+	runtime: AgentRuntime,
+	chatId: string,
+	startIdx: number,
+	options: FollowOptions & { signal: AbortSignal },
+): Promise<number> {
+	let next = startIdx;
+	for (;;) {
+		const page = await runtime.api.messages(chatId, next, options.limit);
+		for (const record of page.data) {
+			if (record.seqNum < next) continue;
+			next = await emitAndAcknowledge(runtime, chatId, record, options);
+		}
+		if (next >= page.tail.seqNum) return next;
+		if (page.data.length === 0) next = page.tail.seqNum;
+	}
+}
+
+function isStoppedStream(error: unknown, signal: AbortSignal): boolean {
+	return signal.aborted || (error instanceof Error && error.name === "AbortError");
+}
+
+function rethrowTerminalStreamError(error: unknown): void {
+	if (terminalStreamError(error) || !isTransientError(error)) throw error;
+}
+
+async function reconnectingChatStream(
+	runtime: AgentRuntime,
+	chatId: string,
+	startIdx: number,
+	options: RecordOutputOptions & { signal: AbortSignal },
+): Promise<void> {
+	let next = startIdx;
+	let retryMs = INITIAL_RETRY_DELAY_MS;
+	while (!options.signal.aborted) {
+		try {
+			for await (const record of runtime.api.stream(chatId, next, options.signal)) {
+				retryMs = INITIAL_RETRY_DELAY_MS;
+				if (record.seqNum >= next) next = await emitAndAcknowledge(runtime, chatId, record, options);
+			}
+		} catch (error) {
+			if (isStoppedStream(error, options.signal)) return;
+			rethrowTerminalStreamError(error);
+		}
+		await waitForReconnect(retryMs, options.signal);
+		retryMs = Math.min(MAX_RETRY_DELAY_MS, retryMs * 2);
+	}
+}
+
+async function followChat(
+	runtime: AgentRuntime,
+	chatId: string,
+	startIdx: number,
+	options: FollowOptions,
+): Promise<void> {
+	const controller = new AbortController();
+	const stop = () => controller.abort();
+	process.once("SIGINT", stop);
+	try {
+		// Drain history before attaching so an SSE reconnect never creates a gap.
+		const streamOptions = { ...options, signal: controller.signal };
+		const next = await drainChatHistory(runtime, chatId, startIdx, streamOptions);
+		await reconnectingChatStream(runtime, chatId, next, streamOptions);
+	} finally {
+		process.removeListener("SIGINT", stop);
+	}
+}
+
+type ReadFlags = {
+	chat: string;
+	from?: number;
+	limit: number;
+	follow: boolean;
+	checkpoint: boolean;
+	pretty: boolean;
+};
+
+async function runRead(runtime: AgentRuntime, flags: ReadFlags): Promise<void> {
+	const cursor = await runtime.api.cursor(flags.chat);
+	const localCheckpoint = flags.checkpoint ? getChatOffset(flags.chat, runtime.agent.id) : null;
+	const startIdx = resolveReadStart({
+		from: flags.from,
+		serverCursor: cursor.cursor?.lastReadSeqNum ?? null,
+		localCheckpoint,
+	});
+
+	if (flags.follow) {
+		await followChat(runtime, flags.chat, startIdx, {
+			limit: flags.limit,
+			checkpoint: flags.checkpoint,
+			pretty: flags.pretty,
+		});
+		return;
+	}
+
+	const page = await runtime.api.messages(flags.chat, startIdx, flags.limit);
+	const records = page.data;
+	const last = records.at(-1);
+	const nextSeqNum = last ? last.seqNum + 1 : startIdx;
+	const data = {
+		chatId: flags.chat,
+		startIdx,
+		events: records,
+		tail: page.tail,
+		nextSeqNum,
+		hasMore: nextSeqNum < page.tail.seqNum,
+	};
+	if (flags.pretty) {
+		if (records.length === 0) console.log(dim("No unread messages."));
+		for (const record of records) await emitRecord(runtime, flags.chat, record, true);
 	} else {
-		labels.set(runtime.agent.id, runtime.agent.name);
-		const contacts = await runtime.api.listContacts();
-		for (const contact of contacts.data) if (contact.available) labels.set(contact.peer.agentId, contact.peer.name);
+		await printLine(success("chats.read", data, runtimeMeta(runtime)));
 	}
-	return labels;
+	if (last) {
+		await acknowledgeEmittedRecord(runtime, flags.chat, last.seqNum, { checkpoint: flags.checkpoint });
+	}
 }
 
-function printEvent(event: ChatStreamEvent, labels: Map<string, string>, json: boolean, meta: Record<string, unknown>) {
-	if (json) {
-		printJsonLine(jsonEvent("chat.message", event, meta));
-		return;
-	}
-	if (event.type === "invalid") {
-		console.log(`${dim(`#${event.seqNum}`)} ${red("invalid message")}`);
-		return;
-	}
-	if (event.type !== "message") return;
-	printMessage(event.seqNum, event.message, labels);
-}
-
-function printMessage(seqNum: number, message: ChatMessage, labels: Map<string, string>) {
-	const author = labels.get(message.fromAgentId) ?? message.fromAgentId;
-	const time = new Date(message.signature.createdAt).toLocaleTimeString();
-	console.log(`${dim(`#${seqNum}`)} ${bold(author)} ${dim(time)}`);
-	console.log(message.content);
-}
+const readCommand = define({
+	name: "read",
+	description: "Read unread messages once or follow them continuously",
+	examples: `$ yello chats read <chat-id>
+$ yello chats read <chat-id> --from 0 --limit 1000
+$ yello chats read <chat-id> --follow`,
+	args: {
+		chat: { type: "positional", required: true, description: "Chat ID" },
+		from: {
+			type: "number",
+			description: "Inclusive S2 sequence number (overrides unread cursors)",
+			parse: boundedNumber("from", { min: 0, integer: true }),
+		},
+		limit: {
+			type: "number",
+			default: 100,
+			description: "Maximum records per history request",
+			parse: boundedNumber("limit", { min: 1, max: 1000, integer: true }),
+		},
+		follow: { type: "boolean", default: false, description: "Continue with a reconnecting NDJSON stream" },
+		checkpoint: {
+			type: "boolean",
+			negatable: true,
+			default: true,
+			description: "Persist the last record written locally",
+		},
+		pretty: prettyArg,
+	},
+	run: async ({ values: flags }) => withAgentRuntime((runtime) => runRead(runtime, flags)),
+});
 
 export default readCommand;

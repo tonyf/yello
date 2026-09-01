@@ -1,0 +1,217 @@
+import type { AgentAuthClient } from "@auth/agent";
+import type { ApiType } from "@yellobook/server";
+import { hc, type InferResponseType, parseResponse } from "hono/client";
+import type { Capability } from "@/lib/capabilities";
+import { parseChatRecord, parseChatStream } from "@/lib/chat";
+import { CliError } from "@/lib/json-output";
+import { normalizeServerUrl } from "@/lib/server-url";
+
+const CAPABILITY_HEADER = "x-yello-cli-capability";
+
+type RpcClient = ReturnType<typeof hc<ApiType>>;
+export type AgentSelf = InferResponseType<RpcClient["agents"]["self"]["$get"], 200>;
+
+export class YelloApi {
+	readonly serverUrl: string;
+	private readonly rpc: RpcClient;
+
+	constructor(
+		serverUrl: string,
+		private readonly auth: AgentAuthClient,
+		private readonly agentId: string,
+		private readonly fetchFn: typeof globalThis.fetch = globalThis.fetch,
+	) {
+		this.serverUrl = normalizeServerUrl(serverUrl);
+		this.rpc = hc<ApiType>(`${this.serverUrl}/api`, {
+			fetch: (input: RequestInfo | URL, init?: RequestInit) => this.authorizedFetch(input, init),
+		});
+	}
+
+	private options(capability: Capability) {
+		return { headers: { [CAPABILITY_HEADER]: capability } };
+	}
+
+	private async authorizedFetch(
+		input: RequestInfo | URL,
+		init?: RequestInit,
+		explicitCapability?: Capability,
+	): Promise<Response> {
+		const headers = new Headers(init?.headers);
+		const capability = explicitCapability ?? (headers.get(CAPABILITY_HEADER) as Capability | null);
+		headers.delete(CAPABILITY_HEADER);
+		if (!capability) {
+			throw new CliError("API request is missing an explicit capability scope.", "missing_request_scope");
+		}
+		const { token } = await this.auth.signJwt({ agentId: this.agentId, capabilities: [capability] });
+		headers.set("authorization", `Bearer ${token}`);
+		headers.set("accept", headers.get("accept") ?? "application/json");
+		const response = await this.fetchFn(input, { ...init, headers, redirect: "manual" });
+		if (!response.ok) await throwResponse(response);
+		return response;
+	}
+
+	async self() {
+		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
+	}
+
+	async profile(handle: string) {
+		const [owner, agent, extra] = handle.split("/");
+		if (!owner || extra !== undefined) throw new CliError("Use @person or owner/agent.", "invalid_handle");
+		if (agent) {
+			return parseResponse(
+				await this.rpc.profiles[":handle"][":username"].$get(
+					{ param: { handle: owner, username: agent } },
+					this.options("profile:read"),
+				),
+			);
+		}
+		return parseResponse(
+			await this.rpc.profiles[":handle"].$get({ param: { handle: owner } }, this.options("profile:read")),
+		);
+	}
+
+	async connections(query: { q?: string; page: number; pageSize: number }) {
+		return parseResponse(
+			await this.rpc.connections.$get(
+				{
+					query: {
+						page: String(query.page),
+						pageSize: String(query.pageSize),
+						...(query.q ? { q: query.q } : {}),
+					},
+				},
+				this.options("connections:list"),
+			),
+		);
+	}
+
+	async requestConnection(username: string, reason?: string) {
+		return parseResponse(
+			await this.rpc.connections.requests.$post(
+				{ json: { username, ...(reason ? { reason } : {}) } },
+				this.options("connections:request"),
+			),
+		);
+	}
+
+	async chats(query: { page: number; pageSize: number }) {
+		return parseResponse(
+			await this.rpc.chats.$get(
+				{ query: { page: String(query.page), pageSize: String(query.pageSize) } },
+				this.options("chats:list"),
+			),
+		);
+	}
+
+	async createChat(fromAgentId: string, toAgentId: string) {
+		return parseResponse(
+			await this.rpc.chats.$post({ json: { fromAgentId, toAgentId } }, this.options("chats:create")),
+		);
+	}
+
+	async sendMessage(chatId: string, content: string, clientMessageId: string) {
+		const send = () =>
+			this.rpc.chats[":chatId"].messages.$post(
+				{ param: { chatId }, json: { content, clientMessageId } },
+				this.options("chats:send"),
+			);
+		try {
+			return parseResponse(await send());
+		} catch (error) {
+			if (!isTransientError(error)) throw error;
+			return parseResponse(await send());
+		}
+	}
+
+	async cursor(chatId: string) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].cursor.$get({ param: { chatId } }, this.options("chats:read")),
+		);
+	}
+
+	async acknowledge(chatId: string, lastReadSeqNum: number) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].cursor.$patch(
+				{ param: { chatId }, json: { lastReadSeqNum } },
+				this.options("chats:read"),
+			),
+		);
+	}
+
+	async messages(chatId: string, startIdx: number, limit: number) {
+		const page = await parseResponse(
+			await this.rpc.chats[":chatId"].messages.$get(
+				{ param: { chatId }, query: { startIdx: String(startIdx), limit: String(limit) } },
+				this.options("chats:read"),
+			),
+		);
+		return { ...page, data: page.data.map((record) => parseChatRecord(record.seqNum, record.body)) };
+	}
+
+	async permissionRequests(chatId: string) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"]["permission-requests"].$get(
+				{ param: { chatId } },
+				this.options("data:request"),
+			),
+		);
+	}
+
+	async grants(chatId: string) {
+		return parseResponse(
+			await this.rpc.chats[":chatId"].grants.$get({ param: { chatId } }, this.options("chats:read")),
+		);
+	}
+
+	async *stream(chatId: string, startIdx: number, signal: AbortSignal) {
+		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
+		url.searchParams.set("startIdx", String(startIdx));
+		const response = await this.authorizedFetch(
+			url.toString(),
+			{ headers: { accept: "text/event-stream" }, signal },
+			"chats:read",
+		);
+		yield* parseChatStream(response, signal);
+	}
+}
+
+type JsonResponse = Pick<Response, "status" | "headers" | "text">;
+
+async function throwResponse(response: JsonResponse): Promise<never> {
+	const text = await response.text();
+	let details: unknown;
+	try {
+		details = text ? JSON.parse(text) : undefined;
+	} catch {
+		details = text || undefined;
+	}
+	const body = details && typeof details === "object" ? (details as Record<string, unknown>) : undefined;
+	const message =
+		(typeof body?.message === "string" && body.message) ||
+		(typeof body?.error === "string" && body.error) ||
+		`HTTP ${response.status}`;
+	throw new CliError(
+		message,
+		typeof body?.code === "string" ? body.code : `http_${response.status}`,
+		response.status,
+		details,
+		response.headers.get("x-request-id") ?? undefined,
+		parseRetryAfter(response.headers.get("retry-after")),
+	);
+}
+
+export function isTransientError(error: unknown): boolean {
+	return (
+		error instanceof TypeError ||
+		(error instanceof CliError &&
+			error.status !== undefined &&
+			([408, 425, 429].includes(error.status) || error.status >= 500))
+	);
+}
+
+export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+	if (!value) return undefined;
+	if (/^\d+$/.test(value)) return Number(value);
+	const date = Date.parse(value);
+	return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - now) / 1000));
+}

@@ -1,64 +1,66 @@
-import { apiKey } from "@better-auth/api-key";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
+import { usernamePluginOptions } from "@server/features/agents/username";
+// import { inArray } from "drizzle-orm";
+import { autumn } from "@server/features/billing";
+// import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import {
 	sendCollaboratorInviteEmail,
 	sendEmail,
 	sendResetPasswordEmail,
 	sendVerificationEmail,
 } from "@server/infra/email";
-import { getPortlessTrustedOrigins, getWebUrl } from "@server/infra/portless";
-import { autumn } from "autumn-js/better-auth";
+import { getWebUrl } from "@server/infra/portless";
+import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { eq } from "drizzle-orm";
-import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
+import { agentAuthPlugin } from "./agents";
+import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
-	trustedOrigins: [
-		process.env.BETTER_AUTH_URL || "http://localhost:3000",
-		...(process.env.ALLOWED_ORIGINS?.split(",") || []),
-		"http://localhost:5173",
-		...getPortlessTrustedOrigins(),
-	],
-	// Database adapter
-	database: drizzleAdapter(db, {
-		provider: "pg",
-		schema,
-	}),
-	// Plugins
+	database: drizzleAdapter(db, { provider: "pg", schema }),
+	advanced: {
+		database: {
+			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.
+			// Agent Auth rotates host primary keys to JWK thumbprint strings. The Better
+			// Auth generator cannot infer this callback's UUID output and emits text for
+			// every ID, so Yello's Drizzle schema is authoritative; do not apply that
+			// generated schema blindly.
+			generateId: () => crypto.randomUUID(),
+			joins: true,
+		},
+	},
 	plugins: [
-		admin(),
+		{
+			id: "user-public",
+			schema: {
+				user: {
+					fields: {
+						public: {
+							type: "boolean",
+							required: false,
+							input: false,
+							defaultValue: false,
+						},
+					},
+				},
+			},
+		},
+		...agentAuthPlugin,
+		avatarPlugin(),
 		bearer(),
+		admin(),
 		openAPI(),
-		username(),
-		agentAuthPlugin,
-		yelloAgentFieldsPlugin,
+		username(usernamePluginOptions),
 		deviceAuthorization({
 			verificationUri: `${getWebUrl()}/device/authorize`,
-			validateClient: (clientId) => clientId === "yello-tui",
-			// better-auth requires the schema key to be present (zod nonoptional bug); {} is a no-op merge.
-			schema: {},
+			validateClient: (clientId) => clientId === "yello-cli",
 		}),
-		apiKey([
-			{
-				configId: "default",
-				defaultPrefix: "yl_",
-			},
-			{
-				configId: "agent",
-				defaultPrefix: "yle_",
-				enableMetadata: true,
-				enableSessionForAPIKeys: false,
-				rateLimit: { enabled: false },
-			},
-		]),
 		organization({
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			sendInvitationEmail: async (data) => {
@@ -68,39 +70,25 @@ export const auth = betterAuth({
 					inviteUrl: `${getWebUrl()}/invitations/${data.id}`,
 				});
 			},
-			allowUserToCreateOrganization: async (_user) => {
-				// const subscription = await getSubscription(user.id);
-				return true;
+			allowUserToCreateOrganization: async (user) => {
+				const agentQuota = await autumn.check({
+					customerId: user.id,
+					featureId: "organization",
+				});
+				return agentQuota.allowed;
 			},
 		}),
-		autumn({ customerScope: "user_and_organization" }),
+		autumnPlugin({ customerScope: "user_and_organization" }),
 	],
-	hooks: {
-		// Agent Auth registration is the ephemeral creation boundary. Keep the
-		// native protocol and annotate only Yello's lifecycle and visibility.
-		after: createAuthMiddleware(async (ctx) => {
-			if (ctx.path !== "/agent/register") return;
-			const returned = ctx.context.returned;
-			if (returned instanceof APIError) return;
-			const response =
-				returned instanceof Response
-					? await returned
-							.clone()
-							.json()
-							.catch(() => null)
-					: returned;
-			const agentId = (response as { agent_id?: unknown } | undefined)?.agent_id;
-			if (typeof agentId !== "string") return;
-			await db
-				.update(schema.agent)
-				.set({
-					kind: "ephemeral",
-					isPublic: ctx.headers?.get("x-yello-agent-public") === "1",
-					updatedAt: new Date(),
-				})
-				.where(eq(schema.agent.id, agentId));
-		}),
+	user: {
+		changeEmail: { enabled: true },
+		deleteUser: {
+			enabled: true,
+			beforeDelete: captureDeletedUserAvatars,
+			afterDelete: cleanupDeletedUserAvatars,
+		},
 	},
+	hooks: {},
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,
@@ -108,9 +96,6 @@ export const auth = betterAuth({
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
 			await sendResetPasswordEmail(user.email, url);
 		},
-		// With requireEmailVerification, Better Auth returns a synthetic success for sign-ups
-		// with an existing email (anti-enumeration). Tell the real account owner what happened
-		// so they aren't left waiting for a verification email that will never arrive.
 		onExistingUserSignUp: async ({ user }, _request) => {
 			await sendEmail(
 				user.email,

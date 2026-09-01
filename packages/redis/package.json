@@ -2,11 +2,12 @@
 	"name": "dev-redis",
 	"private": true,
 	"scripts": {
-		"dev": "bun run main.ts",
-		"dev:web": "bun run main.ts",
-		"dev:backend": "bun run main.ts"
+		"dev": "bun run main.ts"
 	},
 	"dependencies": {
 		"redis-memory-server": "^0.16.1"
+	},
+	"redisMemoryServer": {
+		"disablePostinstall": true
 	}
 }

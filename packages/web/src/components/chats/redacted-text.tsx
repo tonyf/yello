@@ -1,3 +1,4 @@
+import { PII_REVEAL_ID_SOURCE } from "@yellobook/server/pii";
 import { EyeOffIcon, ShieldCheckIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo } from "react";
 import { useChatReveals } from "@/components/chats/chat-reveals-context";
@@ -7,9 +8,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  * Renders chat message text with redaction tokens shown as inline chips instead of raw markers.
  *
  * Two token dialects appear in delivered content:
- * - `[EMAIL_1]` — a rampart placeholder minted by the sender's on-device PII guard (lib/pii-guard.ts).
- *   The trailing number distinguishes entities ("[EMAIL_1] or [EMAIL_2]"), so it is surfaced whenever a
- *   label has more than one distinct entity in the same text.
+ * - `[EMAIL_1]` — a placeholder minted by the on-device PII filter (removed 2026-08-20); messages
+ *   already appended to S2 carry these forever. The trailing number distinguishes entities
+ *   ("[EMAIL_1] or [EMAIL_2]"), so it is surfaced whenever a label has more than one distinct
+ *   entity in the same text.
  * - `[redacted email]` — the server-side sanitizer's marker (chat-sanitization.ts on the server).
  *
  * Only known labels become chips; an arbitrary `[SHOUTING_1]` the user typed stays plain text. Styling
@@ -70,9 +72,8 @@ const GRANT_CATEGORY_LABELS: Record<string, string> = {
 	secret: "Secret",
 };
 
-const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const TOKEN_PATTERN = new RegExp(
-	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key|person|address|date|url|account number|secret)\\]|\\[\\[pii:(${UUID_PATTERN})\\]\\]`,
+	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key|person|address|date|url|account number|secret)\\]|\\[\\[pii:(${PII_REVEAL_ID_SOURCE})\\]\\]`,
 	"g",
 );
 

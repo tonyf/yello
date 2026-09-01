@@ -21,10 +21,10 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // The tabs call mutation hooks from @/lib/queries directly; mock those so we can assert the exact
-// approve/deny/revoke calls. useAgents and the three read hooks are only used by the controller hook,
+// approve/deny/revoke calls. useOwnedAgents and the three read hooks are only used by the controller hook,
 // which these tests bypass by passing a fabricated controller. authClient is only touched by that hook too.
 const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } = vi.hoisted(() => ({
-	agentsState: { data: [] as Array<{ agentId: string; canManage?: boolean }> },
+	agentsState: { data: [] as Array<{ agentId: string }> },
 	approveMutate: vi.fn(),
 	denyMutate: vi.fn(),
 	setPolicyMutate: vi.fn(),
@@ -32,7 +32,7 @@ const { agentsState, approveMutate, denyMutate, setPolicyMutate, revokeMutate } 
 }));
 
 vi.mock("@/lib/queries", () => ({
-	useAgents: () => ({ data: agentsState.data }),
+	useOwnedAgents: () => ({ data: agentsState.data }),
 	useChatPolicy: () => ({ data: undefined }),
 	useChatPermissionRequests: () => ({ data: undefined }),
 	useChatGrants: () => ({ data: undefined }),
@@ -43,7 +43,7 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 vi.mock("@/lib/auth-client", () => ({
-	authClient: { useActiveOrganization: () => ({ data: undefined }) },
+	authClient: { useSession: () => ({ data: { user: { username: "alice" } } }) },
 }));
 
 const SENDER_ID = "user-sender";
@@ -54,6 +54,18 @@ const CHAT: Chat = {
 	agentAId: SENDER_ID,
 	agentBId: RECIPIENT_ID,
 	createdAt: "2026-06-01T00:00:00.000Z",
+	agentA: {
+		id: SENDER_ID,
+		name: "Sender",
+		username: "sender",
+		image: null,
+	},
+	agentB: {
+		id: RECIPIENT_ID,
+		name: "Recipient",
+		username: "recipient",
+		image: null,
+	},
 };
 
 const REDACT_ALL_MODES = Object.fromEntries(PII_CATEGORIES.map((category) => [category, "redact"])) as Record<
@@ -89,6 +101,9 @@ const GRANTS: ChatShareGrant[] = [
 const REQUESTS: ChatPermissionRequest[] = [
 	{
 		id: "req-1",
+		chatId: "chat-1",
+		fromAgentId: SENDER_ID,
+		toAgentId: RECIPIENT_ID,
 		category: "email",
 		preview: "t***@example.com",
 		context: "Need to CC the client on the thread.",
@@ -104,6 +119,10 @@ function makeController(overrides: Partial<ChatPermissionsController> = {}): Cha
 		chat: CHAT,
 		available: true,
 		candidates: [SENDER_ID],
+		candidateNames: new Map([
+			[SENDER_ID, "Personal Assistant"],
+			[RECIPIENT_ID, "Acme Concierge"],
+		]),
 		senderAgentId: SENDER_ID,
 		setSenderAgentId: vi.fn(),
 		senderLocked: false,

@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundledPluginDir, bundledSkillDir, bundledSkillMarkdown, installSkill, SKILL_NAME } from "./skill";
+import { bundledSkillMarkdown, installSkill, SKILL_NAME } from "@/lib/skill";
+
+const PLUGIN_DIR = join(import.meta.dir, "..", "..", "skill");
 
 describe("agent skill", () => {
 	test("bundled skill exists with valid frontmatter", () => {
@@ -10,21 +12,33 @@ describe("agent skill", () => {
 		expect(markdown.startsWith("---\n")).toBe(true);
 		expect(markdown).toContain(`name: ${SKILL_NAME}`);
 		expect(markdown).toContain("description:");
-		// JSON-first guidance is the core integration contract for agents.
-		expect(markdown).toContain("--json");
+		// Agent detection selecting JSON is the core integration contract.
+		expect(markdown).toContain("Detected AI agents receive compact JSON by default");
+		expect(markdown).not.toContain("--json");
 	});
 
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
+		// The leading [a-z] keeps flags out of the match.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z-]+)/g)]
+			[...markdown.matchAll(/yello ([a-z][a-z-]*)/g)]
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
-		const known = new Set(["agents", "chats", "contacts", "contact-requests", "logout", "skill", "gateway"]);
+		const known = new Set(["chats", "connections", "logout", "profile", "skill", "update"]);
 		for (const group of groups) {
 			expect(known.has(group), `unknown command group in SKILL.md: yello ${group}`).toBe(true);
+		}
+	});
+
+	test("people-connection examples target people rather than agent handles", () => {
+		const markdown = bundledSkillMarkdown();
+		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
+		expect(targets.length).toBeGreaterThan(0);
+		for (const target of targets) {
+			expect(target?.startsWith("@")).toBe(true);
+			expect(target).not.toContain("/");
 		}
 	});
 
@@ -40,13 +54,44 @@ describe("agent skill", () => {
 		}
 	});
 
-	test("bundled plugin and skill dirs resolve inside the package", () => {
-		expect(bundledPluginDir().endsWith(join("packages", "cli", "skill"))).toBe(true);
-		expect(bundledSkillDir().endsWith(join("skill", "skills", SKILL_NAME))).toBe(true);
-	});
+	test("standalone binary shows and installs the embedded skill without package assets", () => {
+		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
+		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
+		const installRoot = join(root, "installed-skills");
+		try {
+			const build = Bun.spawnSync([
+				"bun",
+				"build",
+				"--compile",
+				"--minify",
+				join(import.meta.dir, "..", "index.ts"),
+				"--outfile",
+				binary,
+			]);
+			expect(build.exitCode, build.stderr.toString()).toBe(0);
+
+			const show = Bun.spawnSync([binary, "skill", "show"], { cwd: root });
+			expect(show.exitCode, show.stderr.toString()).toBe(0);
+			expect(show.stdout.toString()).toBe(bundledSkillMarkdown());
+
+			const install = Bun.spawnSync([binary, "skill", "install", "--dir", installRoot], {
+				cwd: root,
+				env: { ...process.env, AI_AGENT: "test" },
+			});
+			expect(install.exitCode, install.stderr.toString()).toBe(0);
+			expect(JSON.parse(install.stdout.toString())).toMatchObject({
+				formatVersion: 2,
+				command: "skill.install",
+				ok: true,
+			});
+			expect(readFileSync(join(installRoot, SKILL_NAME, "SKILL.md"), "utf-8")).toBe(bundledSkillMarkdown());
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}, 30_000);
 
 	test("plugin manifest conforms to the Agent Plugins standard", () => {
-		const manifest = JSON.parse(readFileSync(join(bundledPluginDir(), "plugin.json"), "utf-8")) as {
+		const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, "plugin.json"), "utf-8")) as {
 			$schema?: string;
 			name?: string;
 		};

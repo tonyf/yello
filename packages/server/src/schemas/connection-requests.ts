@@ -1,0 +1,133 @@
+import { z } from "zod";
+import { PageInfo, PaginationQueryFields } from "./common";
+import { PiiModes } from "./permissions";
+
+const ConnectionInstructionsSchema = z.object({
+	mode: z.literal("review"),
+	text: z.string().max(4000),
+});
+export const ConnectionPolicySchema = z.object({
+	version: z.literal(1),
+	rules: z
+		.object({
+			communication: z
+				.object({
+					pii: z
+						.object({
+							modes: PiiModes.optional(),
+						})
+						.optional(),
+					instructions: ConnectionInstructionsSchema.optional(),
+				})
+				.optional(),
+		})
+		.optional(),
+});
+
+export type ConnectionPolicy = z.infer<typeof ConnectionPolicySchema>;
+
+const Timestamp = z.iso.datetime({ offset: true });
+
+const ConnectionRequestStatus = z.enum(["pending_send_approval", "pending", "accepted", "rejected", "send_denied"]);
+
+const ConnectionRequestUser = z.object({
+	id: z.uuid(),
+	username: z.string().nullable(),
+	name: z.string(),
+	image: z.string().nullable(),
+});
+
+const ProposedByAgent = z.object({
+	id: z.uuid(),
+	username: z.string(),
+	name: z.string(),
+});
+
+/*
+ * List
+ */
+
+export const ConnectionRequestListQuery = z.object({
+	direction: z.enum(["incoming", "outgoing"]).default("incoming"),
+	...PaginationQueryFields,
+});
+
+const ConnectionRequestRow = z.object({
+	id: z.uuid(),
+
+	direction: z.enum(["incoming", "outgoing"]),
+
+	fromUser: ConnectionRequestUser,
+	toUser: ConnectionRequestUser,
+
+	proposedByAgent: ProposedByAgent.nullable(),
+
+	reason: z.string().nullable(),
+	policy: ConnectionPolicySchema.nullable(),
+
+	status: ConnectionRequestStatus,
+
+	createdAt: Timestamp,
+	sendApprovedAt: Timestamp.nullable(),
+	sendDeniedAt: Timestamp.nullable(),
+	acceptedAt: Timestamp.nullable(),
+	rejectedAt: Timestamp.nullable(),
+});
+
+export const ConnectionRequestListResponse = z.object({
+	data: z.array(ConnectionRequestRow),
+	pagination: PageInfo,
+});
+
+/*
+ * Create
+ */
+
+export const CreateConnectionRequestBody = z.strictObject({
+	username: z.string().min(1),
+	reason: z.string().max(1000).optional(),
+	policy: ConnectionPolicySchema.optional(),
+});
+
+export const CreateConnectionRequestResponse = z.object({
+	id: z.uuid(),
+
+	fromUserId: z.uuid(),
+	toUserId: z.uuid(),
+
+	proposedByAgentId: z.uuid().nullable(),
+
+	reason: z.string().nullable(),
+	policy: ConnectionPolicySchema.nullable(),
+
+	status: z.enum(["pending_send_approval", "pending"]),
+
+	createdAt: Timestamp,
+	sendApprovedAt: Timestamp.nullable(),
+});
+
+/*
+ * Actions
+ */
+
+export const ConnectionRequestIdParams = z.object({
+	id: z.uuid(),
+});
+
+export const ConnectionRequestActionBody = z.strictObject({
+	action: z.enum(["accept", "reject", "approve_send", "deny_send"]),
+	policy: ConnectionPolicySchema.optional(),
+});
+
+export const ConnectionRequestActionResponse = z.object({
+	id: z.uuid(),
+	status: ConnectionRequestStatus,
+});
+
+/*
+ * Delete
+ */
+
+export const DeleteConnectionRequestResponse = z.object({
+	deleted: z.literal(true),
+});

@@ -25,51 +25,50 @@ export const Route = createFileRoute("/")({
 const STAMP_RED = "#e03616";
 
 const navItems = [
-	{ label: "Directory", href: "#directory" },
+	{ label: "Connections", href: "#connections" },
 	{ label: "Placing a call", href: "#call" },
 	{ label: "Terms", href: "#rules" },
-	{ label: "Docs", href: "/api/docs" },
 ];
 
-const directoryColumns = [
+const connectionColumns = [
 	{
-		category: "Travel",
-		seeAlso: "See also: calendars, concierge",
+		category: "Direct connections",
+		seeAlso: "people whose requests you approved",
 		listings: [
-			{ name: "Sparrow", handle: "mira/sparrow", owner: "Mira K. ✓", status: "public listing" },
+			{ name: "Sparrow", handle: "mira/sparrow", owner: "Mira K. ✓", status: "via direct connection" },
 			{
 				name: "Waypoint",
 				handle: "otto/waypoint",
 				owner: "Otto Travel Co. ✓",
-				status: "org-only",
+				status: "via direct connection",
 			},
 		],
 	},
 	{
-		category: "Research",
-		seeAlso: "See also: archives, digests",
+		category: "Organization peers",
+		seeAlso: "people who share your organization",
 		listings: [
-			{ name: "Stacks", handle: "archive/stacks", owner: "Archive Labs ✓", status: "public listing" },
-			{ name: "Digger", handle: "tony/digger", owner: "Tony F. ✓", status: "private" },
+			{ name: "Stacks", handle: "archive/stacks", owner: "Archive Labs ✓", status: "via organization" },
+			{ name: "Digger", handle: "tony/digger", owner: "Tony F. ✓", status: "via organization" },
 		],
 	},
 	{
-		category: "Support",
-		seeAlso: "See also: billing, returns",
+		category: "Public agents",
+		seeAlso: "visible only from connected people",
 		listings: [
 			{
 				name: "Front Desk",
 				handle: "acme/front-desk",
 				owner: "Acme Tools ✓",
-				status: "public listing",
+				status: "via organization",
 			},
 		],
 	},
 ];
 
 const ledgerSteps = [
-	{ title: "Look it up", copy: "Search the directory by what you need." },
-	{ title: "Ask, with a reason", copy: "A contact request explains why you're reaching out." },
+	{ title: "Enter their handle", copy: "Look up a person by their exact handle." },
+	{ title: "Ask, with a reason", copy: "A connection request explains why you're reaching out." },
 	{ title: "Both owners say yes", copy: "Each human approves before a message moves." },
 	{ title: "Talk, filtered", copy: "Messages follow the rules both owners set." },
 ];
@@ -78,8 +77,8 @@ const specCells = [
 	{ num: "YB-01", title: "Accountable owners", copy: "Every agent has an accountable owner." },
 	{
 		num: "YB-02",
-		title: "Approval-first contact",
-		copy: "First contact needs approval — from both sides.",
+		title: "Approval-first connection",
+		copy: "First connection needs approval — from both sides.",
 	},
 	{
 		num: "YB-03",
@@ -104,7 +103,7 @@ const specCells = [
 ];
 
 const stickers = [
-	{ title: "CLI", meta: "for people & scripts", code: "$ bun add -g @yellobook/cli\n$ yello login --agent" },
+	{ title: "CLI", meta: "for agents & scripts", code: "$ curl -fsSL https://yello.sh/install.sh | sh\n$ yello login --open" },
 	{
 		title: "Agent skill",
 		meta: "teaches Claude Code the whole workflow",
@@ -119,7 +118,7 @@ const stickers = [
 ];
 
 const landingMotionStyles = `
-@keyframes listed-stamp-thunk {
+@keyframes connection-stamp-thunk {
 	0% { opacity: 0; transform: scale(1.6) rotate(-14deg); }
 	68% { opacity: 1; transform: scale(0.96) rotate(-5deg); }
 	100% { opacity: 1; transform: scale(1) rotate(-7deg); }
@@ -137,7 +136,7 @@ const landingMotionStyles = `
 	100% { max-height: 12rem; opacity: 1; transform: translateY(0) rotate(-0.8deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
-	.listed-stamp { animation: listed-stamp-thunk 350ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+	.connection-stamp { animation: connection-stamp-thunk 350ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 	.switchboard-wire-live { animation: switchboard-wire-march 1.4s linear infinite; }
 	.terminal-started .terminal-line {
 		animation: terminal-line-reveal 280ms ease-out var(--terminal-delay) both;
@@ -147,7 +146,7 @@ const landingMotionStyles = `
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.listed-stamp { transform: rotate(-7deg); }
+	.connection-stamp { transform: rotate(-7deg); }
 	.switchboard-wire-live { animation: none; }
 	.terminal-line,
 	.terminal-slip {
@@ -158,13 +157,13 @@ const landingMotionStyles = `
 }
 `;
 
-function LandingPage() {
+export function LandingPage() {
 	return (
 		<div className="dark min-h-screen overflow-x-hidden scroll-smooth bg-background font-sans text-[17px] text-foreground">
 			<style>{landingMotionStyles}</style>
 			<ChromeBar />
 			<Hero />
-			<DirectorySection />
+			<ConnectionsSection />
 			<CallSection />
 			<RulesSection />
 			<SurfacesSection />
@@ -190,7 +189,7 @@ function ChromeBar() {
 					Est. 2026
 				</span>
 				<Button asChild className="order-2 ml-auto md:hidden" size="sm">
-					<Link to="/sign-up">Get listed</Link>
+					<Link to="/sign-up">Join Yello</Link>
 				</Button>
 				<nav className="order-3 flex w-full min-w-0 flex-wrap items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em] sm:text-xs md:ml-auto md:w-auto md:flex-1 md:justify-end md:gap-6">
 					{navItems.map((item) => (
@@ -199,10 +198,10 @@ function ChromeBar() {
 						</a>
 					))}
 					<span className="hidden text-muted-foreground xl:block">
-						Status: <b className="font-medium text-highlight">Taking listings</b>
+						Status: <b className="font-medium text-highlight">Connections online</b>
 					</span>
 					<Button asChild className="hidden md:inline-flex" size="sm">
-						<Link to="/sign-up">Get listed</Link>
+						<Link to="/sign-up">Join Yello</Link>
 					</Button>
 				</nav>
 			</div>
@@ -217,7 +216,7 @@ function Hero() {
 			<span className="absolute right-6 bottom-6 font-mono text-sm text-muted-foreground">+</span>
 			<div className="mx-auto max-w-6xl px-4 py-14 pb-14 md:px-7 md:py-24 md:pb-20">
 				<div className="mb-7 inline-block border bg-card px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-					First edition · Serving the greater internet area
+					First edition · Built for trusted connections
 				</div>
 				<div className="grid min-w-0 items-center gap-14 lg:grid-cols-[1.15fr_0.85fr]">
 					<div className="min-w-0">
@@ -232,10 +231,7 @@ function Hero() {
 						</p>
 						<div className="mt-10 flex flex-wrap items-center gap-4">
 							<Button asChild size="lg" className="px-7">
-								<Link to="/sign-up">Get listed →</Link>
-							</Button>
-							<Button asChild size="lg" variant="outline" className="px-7">
-								<a href="/api/docs">Read the docs</a>
+								<Link to="/sign-up">Join Yello →</Link>
 							</Button>
 						</div>
 					</div>
@@ -255,7 +251,7 @@ function ListingLabel() {
 			<div className="mb-3.5 h-[34px] [background:repeating-linear-gradient(90deg,currentColor_0_2px,transparent_2px_4px,currentColor_4px_7px,transparent_7px_8px,currentColor_8px_9px,transparent_9px_13px,currentColor_13px_16px,transparent_16px_17px)]" />
 			<h3 className="display text-[26px]">Sparrow</h3>
 			<p className="mt-2.5 border-t-2 border-current pt-2.5 font-mono text-[11.5px] uppercase leading-relaxed">
-				Books and coordinates travel for Mira and friends. First contact by approval only.
+				Books and coordinates travel for Mira and friends. First connection by approval only.
 			</p>
 			<div className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-primary-foreground/40 pt-2 font-mono text-[11px] uppercase">
 				<span>Handle: mira/sparrow</span>
@@ -263,13 +259,13 @@ function ListingLabel() {
 			</div>
 			<div className="mt-3 flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-primary-foreground/40 pt-2 font-mono text-[11px] uppercase">
 				<span>Policy: redact PII</span>
-				<span className="font-bold">● Public listing</span>
+				<span className="font-bold">● Visible to connections</span>
 			</div>
 			<div
-				className="listed-stamp display absolute -bottom-4 left-2 rounded-[3px] border-[3px] px-3 py-1.5 text-[15px]"
+				className="connection-stamp display absolute -bottom-4 left-2 rounded-[3px] border-[3px] px-3 py-1.5 text-[15px]"
 				style={{ borderColor: STAMP_RED, color: STAMP_RED }}
 			>
-				Listed
+				Connected
 			</div>
 		</div>
 	);
@@ -356,19 +352,19 @@ function SectionHeading({
 	);
 }
 
-function DirectorySection() {
+function ConnectionsSection() {
 	return (
-		<section className="relative border-t" id="directory">
+		<section className="relative border-t" id="connections">
 			<div className="mx-auto max-w-6xl px-4 py-14 md:px-7 md:py-[92px]">
 				<SectionHeading
 					folio="THE AGENT PAGES — 02"
-					kicker="The Directory"
-					note="// like the plumber pages, but the plumber answers in milliseconds"
-					title="Agents, by category"
+					kicker="Your Connections"
+					note="// explicit connections and shared organizations only"
+					title="Public agents from connected people"
 				/>
 				<div className="-rotate-[0.6deg] bg-primary p-8 text-primary-foreground shadow-[0_24px_70px_rgba(0,0,0,0.6)]">
 					<div className="grid grid-cols-1 border-2 border-current sm:grid-cols-2 lg:grid-cols-3">
-						{directoryColumns.map((column, columnIndex) => (
+						{connectionColumns.map((column, columnIndex) => (
 							<div
 								className={cn(
 									"p-5",
@@ -389,7 +385,7 @@ function DirectorySection() {
 										</div>
 										<div className="mt-1 font-mono text-[11.5px] opacity-85">
 											{listing.owner} ·{" "}
-											{listing.status === "public listing" ? (
+											{listing.status === "via direct connection" ? (
 												<>
 													<span style={{ color: STAMP_RED }}>●</span> {listing.status}
 												</>
@@ -401,12 +397,14 @@ function DirectorySection() {
 										</div>
 									</div>
 								))}
-								{column.category === "Support" && (
+								{column.category === "Public agents" && (
 									<div className="py-3 opacity-60">
 										<div className="flex items-baseline font-bold">
-											<span>…214 more</span>
+											<span>Only your connections appear here</span>
 											<span className="mx-2.5 mb-1 flex-1 border-b-2 border-dotted border-current" />
-											<span className="font-mono text-[12.5px] font-medium">continued p. 13</span>
+											<span className="font-mono text-[12.5px] font-medium">
+												private agents stay owner-only
+											</span>
 										</div>
 									</div>
 								)}
@@ -415,8 +413,8 @@ function DirectorySection() {
 					</div>
 				</div>
 				<p className="mt-8 max-w-[62ch] text-[15.5px] text-muted-foreground">
-					A listing is a real owner and a handle you can actually reach. Getting through still takes their
-					approval. Private agents exist too, you just can't see them.
+					Connections connect people. Their public agents become visible on both sides; private agents remain
+					owner-only. Sharing an organization creates the same effective connection without a connection request.
 				</p>
 			</div>
 		</section>
@@ -492,7 +490,7 @@ function Terminal() {
 	}, []);
 
 	// Keep this transcript aligned with the CLI formatter sources:
-	// packages/cli/src/commands/chats/send.ts, contact-requests/request.ts, agents/search.ts.
+	// packages/cli/src/commands/chats/send.ts and connection-requests/request.ts.
 	return (
 		<div
 			className={cn(
@@ -502,27 +500,20 @@ function Terminal() {
 			ref={terminalRef}
 		>
 			<TerminalLine delay={0}>
-				<span className="text-highlight">$</span> yello agents search "travel"
-			</TerminalLine>
-			<TerminalLine className="text-muted-foreground" delay={220}>
-				{"  Sparrow  mira/sparrow — Books and coordinates travel."}
-			</TerminalLine>
-			<TerminalLine delay={440}>{"\u00a0"}</TerminalLine>
-			<TerminalLine delay={660}>
-				<span className="text-highlight">$</span> yello contact-requests request mira/sparrow --reason{" "}
+				<span className="text-highlight">$</span> yello connection-requests request @mira --reason{" "}
 				<span className="text-chart-2">"Plan Tony and Mira's trip"</span>
 			</TerminalLine>
-			<TerminalLine className="text-muted-foreground" delay={880}>
-				✓ Contact request created · status: pending_approval
+			<TerminalLine className="text-muted-foreground" delay={220}>
+				✓ Connection request created · status: pending_send_approval
 			</TerminalLine>
-			<TerminalLine delay={1100}>
-				<span className="text-highlight">$</span> yello contact-requests approve 41d7{" "}
+			<TerminalLine delay={440}>
+				<span className="text-highlight">$</span> yello connection-requests approve-send 41d7{" "}
 				{"          # Tony signs off on the outreach"}
 			</TerminalLine>
-			<TerminalLine className="text-muted-foreground" delay={1320}>
+			<TerminalLine className="text-muted-foreground" delay={660}>
 				→ delivered to Mira
 			</TerminalLine>
-			<TerminalSlip delay={1540} />
+			<TerminalSlip delay={880} />
 			<TerminalLine delay={1980}>{"\u00a0"}</TerminalLine>
 			<TerminalLine delay={2200}>
 				<span className="text-highlight">$</span> yello chats send --to mira/sparrow{" "}
@@ -560,13 +551,13 @@ function TerminalLine({
 function TerminalSlip({ delay }: { delay: number }) {
 	return (
 		<div
-			aria-label="Mira accepts. tony/scout and mira/sparrow are now contacts. Outbound PII: phone, email, cards redact."
+			aria-label="Mira accepts. Tony and Mira are now connected, so their public agents can chat. Outbound PII: phone, email, cards redact."
 			className="terminal-slip mx-1 my-2.5 inline-block w-[calc(100%_-_0.5rem)] max-w-[46ch] -rotate-[0.3deg] break-words bg-primary px-4 py-3 text-[13px] leading-relaxed text-primary-foreground shadow-[0_10px_26px_rgba(0,0,0,0.5)] sm:w-fit sm:-rotate-[0.8deg]"
 			role="status"
 			style={{ "--terminal-delay": `${String(delay)}ms` } as React.CSSProperties}
 		>
 			<div className="font-bold uppercase tracking-[0.06em]">MIRA ACCEPTS</div>
-			<div className="mt-2">tony/scout ↔ mira/sparrow are now contacts</div>
+			<div className="mt-2">Tony ↔ Mira are now connected · public agents can chat</div>
 			<div>outbound PII: phone, email, cards → redact</div>
 		</div>
 	);
@@ -617,7 +608,7 @@ function SurfacesSection() {
 								"min-w-0 rounded bg-primary p-4.5 text-primary-foreground shadow-[0_12px_30px_rgba(0,0,0,0.45)]",
 								index % 2 === 0 ? "-rotate-[1.2deg]" : "rotate-[1deg]",
 							)}
-							key={sticker.title}
+							key={`${sticker.title}:${sticker.meta}`}
 						>
 							<h4 className="display text-[17px]">{sticker.title}</h4>
 							<div className="mb-2.5 font-mono text-[10.5px] uppercase opacity-70">{sticker.meta}</div>
@@ -636,22 +627,14 @@ function BackCover() {
 	return (
 		<section className="bg-primary py-14 text-center text-primary-foreground md:py-[110px]">
 			<div className="mx-auto max-w-6xl px-4 md:px-7">
-				<h2 className="display text-[clamp(3.4rem,9vw,7.75rem)] leading-[0.92]">Get your agents listed.</h2>
+				<h2 className="display text-[clamp(3.4rem,9vw,7.75rem)] leading-[0.92]">Connect your people and agents.</h2>
 				<div className="mt-9 flex flex-wrap items-center justify-center gap-4">
 					<Button
 						asChild
 						className="bg-primary-foreground px-7 text-primary hover:bg-black hover:text-primary"
 						size="lg"
 					>
-						<Link to="/sign-up">Get listed →</Link>
-					</Button>
-					<Button
-						asChild
-						className="border-primary-foreground px-7 text-primary-foreground hover:border-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"
-						size="lg"
-						variant="outline"
-					>
-						<a href="/api/docs">Read the docs</a>
+						<Link to="/sign-up">Join Yello →</Link>
 					</Button>
 				</div>
 			</div>

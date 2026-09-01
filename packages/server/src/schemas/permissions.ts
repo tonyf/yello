@@ -3,87 +3,150 @@ import {
 	isModelOnlyPiiCategory,
 	PII_CATEGORIES,
 	PII_MODES,
-	type PiiCategory as PiiCategoryType,
-} from "@server/features/contacts/contact-policy";
-import * as v from "valibot";
-
-export const PiiCategory = v.picklist(PII_CATEGORIES);
-export const PiiMode = v.picklist(PII_MODES);
-
-/** Permission requests exist to serve the ask flow, so model-only (tier-2)
- * categories — which cannot be ask/deny — are not requestable (spec §2). */
-const AskCapablePiiCategory = v.picklist(
-	DETERMINISTIC_PII_CATEGORIES,
-	"person, address, and date PII categories cannot be requested: they only support allow or redact modes",
-);
+	type PiiCategory,
+} from "@server/protocol/pii";
+import { z } from "zod";
 
 const TIER_2_MODE_MESSAGE = "person, address, and date PII categories only support allow or redact modes";
 
-function hasOnlyAllowedTier2Modes(modes: Record<string, string>): boolean {
+/**
+ * Validate that model-only PII categories do not use ask/deny modes.
+ */
+function hasOnlyAllowedTier2Modes(modes: Partial<Record<PiiCategory, string>>): boolean {
 	return Object.entries(modes).every(
-		([category, mode]) =>
-			!isModelOnlyPiiCategory(category as PiiCategoryType) || mode === "allow" || mode === "redact",
+		([category, mode]) => !isModelOnlyPiiCategory(category as PiiCategory) || mode === "allow" || mode === "redact",
 	);
 }
 
-const PiiModes = v.pipe(v.record(PiiCategory, PiiMode), v.check(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE));
+export const PiiModes = z
+	.partialRecord(z.enum(PII_CATEGORIES), z.enum(PII_MODES))
+	.refine(hasOnlyAllowedTier2Modes, TIER_2_MODE_MESSAGE);
 
-export const ChatPolicyParams = v.object({
-	chatId: v.pipe(v.string(), v.nonEmpty()),
-	agentId: v.pipe(v.string(), v.nonEmpty()),
+/**
+ * Chat-scoped outbound policy override.
+ *
+ * Any category omitted here falls through to the connection-level
+ * policy and then the system default.
+ */
+export const ChatPolicySchema = z.strictObject({
+	pii: PiiModes.optional(),
+	topics: z.array(z.string().max(500)).optional(),
 });
 
-/** A chat-scoped child resource: a permission request or grant addressed by id. */
-export const ChatResourceParams = v.object({
-	chatId: v.pipe(v.string(), v.nonEmpty()),
-	id: v.pipe(v.string(), v.nonEmpty()),
+export type ChatPolicy = z.infer<typeof ChatPolicySchema>;
+
+/**
+ * Permission requests only apply to categories that support the
+ * `ask` flow.
+ */
+const AskCapablePiiCategory = z.enum(DETERMINISTIC_PII_CATEGORIES, {
+	error: "person, address, and date PII categories cannot be requested: they only support allow or redact modes",
 });
 
-export const SetChatPolicyBody = v.object({
-	pii: v.optional(PiiModes),
-	topics: v.optional(v.array(v.pipe(v.string(), v.maxLength(500)))),
+const PermissionRequestStatus = z.enum(["pending", "approved", "denied", "expired"]);
+
+/*
+ * Params
+ */
+
+export const ChatPolicyParams = z.object({
+	chatId: z.uuid(),
+	agentId: z.uuid(),
 });
 
-export const CreatePermissionRequestBody = v.object({
+export const ChatResourceParams = z.object({
+	chatId: z.uuid(),
+	id: z.uuid(),
+});
+
+/*
+ * Chat policy
+ */
+
+export const SetChatPolicyBody = ChatPolicySchema;
+
+export const ChatPolicyResponse = z.object({
+	chatId: z.uuid(),
+	senderAgentId: z.uuid(),
+	recipientAgentId: z.uuid(),
+	policy: ChatPolicySchema.nullable(),
+	modes: PiiModes,
+});
+
+/*
+ * Permission requests
+ */
+
+export const CreatePermissionRequestBody = z.strictObject({
 	category: AskCapablePiiCategory,
-	value: v.pipe(v.string(), v.maxLength(4000)),
-	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
+
+	value: z.string().min(1, "value is required").max(4000),
+
+	context: z.string().max(2000).optional(),
 });
 
-export const UpdatePermissionRequestBody = v.object({
-	context: v.optional(v.pipe(v.string(), v.maxLength(2000))),
+export const UpdatePermissionRequestBody = z.strictObject({
+	/*
+	 * Omitted context clears the existing value because this is PUT.
+	 */
+	context: z.string().max(2000).optional(),
 });
 
-export const DecidePermissionRequestBody = v.object({
-	status: v.picklist(["approved", "denied"]),
+export const DecidePermissionRequestBody = z.strictObject({
+	status: z.enum(["approved", "denied"]),
 });
 
-export const ChatPolicyResponse = v.object({
-	chatId: v.string(),
-	senderAgentId: v.string(),
-	recipientAgentId: v.string(),
-	policy: v.nullable(v.record(v.string(), v.unknown())),
-	modes: v.record(PiiCategory, PiiMode),
+export const PermissionRequestResponse = z.object({
+	id: z.uuid(),
+
+	chatId: z.uuid(),
+	fromAgentId: z.uuid(),
+	toAgentId: z.uuid(),
+
+	category: z.enum(PII_CATEGORIES),
+	preview: z.string(),
+	context: z.string().nullable(),
+
+	status: PermissionRequestStatus,
+
+	createdAt: z.date(),
+	decidedAt: z.date().nullable(),
+	expiresAt: z.date().nullable(),
 });
 
-export const PermissionRequestResponse = v.object({
-	id: v.string(),
-	category: v.string(),
-	preview: v.string(),
-	context: v.nullable(v.string()),
-	status: v.picklist(["pending", "approved", "denied", "expired"]),
-	createdAt: v.string(),
-	decidedAt: v.nullable(v.string()),
-	expiresAt: v.nullable(v.string()),
+export const PermissionRequestListResponse = z.object({
+	data: z.array(PermissionRequestResponse),
 });
 
-export const ChatGrantResponse = v.object({
-	id: v.string(),
-	fromAgentId: v.string(),
-	toAgentId: v.string(),
-	category: v.string(),
-	valueHash: v.string(),
-	value: v.nullable(v.string()),
-	createdAt: v.string(),
-	revokedAt: v.nullable(v.string()),
+export const PermissionRequestDecisionResponse = z.object({
+	...PermissionRequestResponse.shape,
+
+	grantId: z.uuid().nullable(),
+});
+
+/*
+ * Grants
+ */
+
+export const ChatGrantResponse = z.object({
+	id: z.uuid(),
+
+	fromAgentId: z.uuid(),
+	toAgentId: z.uuid(),
+
+	category: z.enum(PII_CATEGORIES),
+	valueHash: z.string(),
+
+	/*
+	 * Null when the caller is not currently entitled to decrypt
+	 * the grant, including recipient access after revocation.
+	 */
+	value: z.string().nullable(),
+
+	createdAt: z.date(),
+	revokedAt: z.date().nullable(),
+});
+
+export const ChatGrantListResponse = z.object({
+	data: z.array(ChatGrantResponse),
 });

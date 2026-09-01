@@ -1,61 +1,40 @@
-import { defineCommand } from "@bunli/core";
-import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, projectChat, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { define } from "gunshi";
+import { boundedNumber } from "@/lib/args";
+import { bold, dim } from "@/lib/format";
+import { prettyArg, printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
-const listCommand = defineCommand({
+const listCommand = define({
 	name: "list",
-	description: "List chats",
-	options: {
-		json: jsonFlag,
+	description: "List chats for this agent",
+	args: {
+		page: { type: "number", default: 1, parse: boundedNumber("page", { min: 1, integer: true }) },
+		limit: {
+			type: "number",
+			default: 20,
+			parse: boundedNumber("limit", { min: 1, max: 100, integer: true }),
+		},
+		pretty: prettyArg,
 	},
-	handler: async ({ flags }) =>
-		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
-			const chats = await runtime.api.listChats();
-			const labels = new Map<string, string>();
-			if (runtime.mode === "agent") {
-				labels.set(runtime.agent.id, runtime.agent.name);
-				const contacts = await runtime.api.listContacts();
-				for (const contact of contacts.data)
-					if (contact.available) labels.set(contact.peer.agentId, contact.peer.name);
-			} else {
-				for (const agent of await runtime.api.listOwnerScopeAgents()) labels.set(agent.agentId, agent.name);
+	run: async ({ values: flags }) =>
+		withAgentRuntime(async (runtime) => {
+			const result = await runtime.api.chats({ page: flags.page, pageSize: flags.limit });
+			if (!flags.pretty) {
+				return printSuccess("chats.list", result, runtimeMeta(runtime));
 			}
 
-			if (flags.json) {
-				printJson(
-					jsonDocument(
-						"chats.list",
-						{
-							chats: chats.map((chat) => ({
-								...projectChat(chat, runtime.mode === "agent" ? runtime.agent.id : null),
-								participants: [chat.agentAId, chat.agentBId].map((agentId) => ({
-									agentId,
-									name: labels.get(agentId) ?? agentId,
-								})),
-							})),
-						},
-						runtimeMeta(runtime),
-					),
-				);
+			if (result.data.length === 0) {
+				console.log(dim("No chats."));
 				return;
 			}
 
-			if (chats.length === 0) {
-				console.log(dim("No chats yet."));
-				return;
+			for (const chat of result.data) {
+				const peer = chat.agentAId === runtime.agent.id ? chat.agentB : chat.agentA;
+				console.log(`${bold(peer.name)} (${peer.username})`);
+				console.log(dim(`  chat: ${chat.id} · created: ${new Date(chat.createdAt).toLocaleString()}`));
 			}
-
-			console.log(`${brand("▸ yello")} ${dim("chats")}\n`);
-			for (const chat of chats) {
-				const date = new Date(chat.createdAt).toLocaleDateString();
-				console.log(
-					`  ${bold(labels.get(chat.agentAId) ?? chat.agentAId)} <-> ${bold(labels.get(chat.agentBId) ?? chat.agentBId)}`,
-				);
-				console.log(`  ${dim(`id: ${chat.id} · created: ${date}`)}`);
-				console.log();
+			if (result.pagination.hasMore) {
+				console.log(dim(`Continue with --page ${result.pagination.page + 1}.`));
 			}
 		}),
 });

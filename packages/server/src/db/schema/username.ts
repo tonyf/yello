@@ -1,5 +1,5 @@
-import { sql, isNull, and } from "drizzle-orm";
-import { boolean, check, index, integer, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Database-enforced shared namespace for personal usernames and organization slugs.
@@ -10,7 +10,7 @@ export const handleRegistry = pgTable(
 	{
 		handle: text().primaryKey(),
 		ownerType: text({ enum: ["user", "organization"] }).notNull(),
-		ownerId: text().notNull(),
+		ownerId: uuid().notNull(),
 	},
 	(table) => [
 		uniqueIndex().on(table.ownerType, table.ownerId),

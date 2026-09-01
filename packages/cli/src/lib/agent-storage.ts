@@ -1,0 +1,345 @@
+import { createHash } from "node:crypto";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmdirSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+	type AgentConnection,
+	generateKeypair,
+	type HostIdentity,
+	type ProviderConfig,
+	type Storage,
+} from "@auth/agent";
+import { CliError } from "@/lib/json-output";
+
+type SessionBinding = {
+	agentId: string;
+	serverUrl: string;
+	approvalExpiresAt?: string;
+	updatedAt: string;
+};
+
+type SessionOptions = {
+	approvalExpiresAt?: string;
+};
+
+type AgentState = {
+	version: 2;
+	host: HostIdentity | null;
+	connections: Record<string, AgentConnection>;
+	providers: Record<string, ProviderConfig>;
+	sessions: Record<string, SessionBinding>;
+	updatedAt: string;
+};
+
+function emptyState(): AgentState {
+	return {
+		version: 2,
+		host: null,
+		connections: {},
+		providers: {},
+		sessions: {},
+		updatedAt: new Date(0).toISOString(),
+	};
+}
+
+function configDir(): string {
+	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
+}
+
+function agentStateFile(): string {
+	return join(configDir(), "agent-auth-v2", "state.json");
+}
+
+export function hasLegacyCredentials(): boolean {
+	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
+}
+
+export function resolveSessionKey(explicit?: string): { key: string; source: string } {
+	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
+	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
+	if (process.env.CODEX_THREAD_ID?.trim())
+		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
+	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
+		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
+	}
+	return { key: "default", source: "default" };
+}
+
+/** Stable, collision-safe index for one harness identity at one server origin. */
+export function sessionBindingKey(sessionKey: string, serverUrl: string): string {
+	return `server-session:${JSON.stringify([serverUrl, sessionKey])}`;
+}
+
+/** Hold one registration/approval workflow per server and harness session. */
+export function acquireLoginLease(sessionKey: string, serverUrl: string): () => void {
+	const root = join(configDir(), "agent-auth-v2");
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
+	const lease = join(root, `login-${digest}.lock`);
+	try {
+		mkdirSync(lease, { mode: 0o700 });
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+			try {
+				if (Date.now() - statSync(lease).mtimeMs > 15 * 60 * 1000) {
+					rmdirSync(lease);
+					mkdirSync(lease, { mode: 0o700 });
+				} else {
+					throw new CliError("A login is already in progress for this credential store.", "login_in_progress");
+				}
+			} catch (leaseError) {
+				if (leaseError instanceof CliError) throw leaseError;
+				throw new CliError("Unable to acquire the agent login lease.", "login_lease_error");
+			}
+		} else {
+			throw error;
+		}
+	}
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		try {
+			rmdirSync(lease);
+		} catch {
+			// The lease may already have been reclaimed after a forced shutdown.
+		}
+	};
+}
+
+function isFileSystemError(error: unknown, code: string): boolean {
+	return error instanceof Error && "code" in error && error.code === code;
+}
+
+function waitForFileLock(): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
+
+function credentialStoreBusy(message = "Agent credential store is busy; retry the command."): CliError {
+	return new CliError(message, "credential_store_busy");
+}
+
+function waitForCredentialLock(lock: string, deadline: number): void {
+	try {
+		if (Date.now() - statSync(lock).mtimeMs > 30_000) {
+			rmdirSync(lock);
+			return;
+		}
+	} catch (error) {
+		if (isFileSystemError(error, "ENOENT")) return;
+		if (Date.now() >= deadline) {
+			throw credentialStoreBusy("Agent credential store lock could not be inspected.");
+		}
+	}
+	if (Date.now() >= deadline) throw credentialStoreBusy();
+	waitForFileLock();
+}
+
+function acquireCredentialLock(lock: string): void {
+	const deadline = Date.now() + 2_000;
+	for (;;) {
+		try {
+			mkdirSync(lock, { mode: 0o700 });
+			return;
+		} catch (error) {
+			if (!isFileSystemError(error, "EEXIST")) throw error;
+			waitForCredentialLock(lock, deadline);
+		}
+	}
+}
+
+function ensurePrivateDirectory(directory: string): void {
+	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(directory, 0o700);
+	} catch {
+		// Some filesystems do not implement POSIX modes.
+	}
+}
+
+function writeStateFile(file: string, state: AgentState): void {
+	state.updatedAt = new Date().toISOString();
+	const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+	writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+	renameSync(temporary, file);
+	try {
+		chmodSync(file, 0o600);
+	} catch {
+		// Some filesystems do not implement POSIX modes.
+	}
+}
+
+export class FileAgentStorage implements Storage {
+	readonly file: string;
+	/** Exact connection most recently written through this adapter instance. */
+	lastSetAgentId: string | null = null;
+
+	constructor(file = agentStateFile()) {
+		this.file = file;
+	}
+
+	async getHostIdentity(): Promise<HostIdentity | null> {
+		return this.read().host;
+	}
+
+	async setHostIdentity(host: HostIdentity): Promise<void> {
+		this.update((state) => ({ ...state, host }));
+	}
+
+	async deleteHostIdentity(): Promise<void> {
+		this.update((state) => ({ ...state, host: null }));
+	}
+
+	/** Create the shared SDK host once without overwriting a concurrent winner. */
+	async ensureHostIdentity(): Promise<HostIdentity> {
+		const existing = this.read().host;
+		if (existing) return existing;
+		const candidate: HostIdentity = { keypair: await generateKeypair(), createdAt: Date.now() };
+		let selected = candidate;
+		this.update((state) => {
+			selected = state.host ?? candidate;
+			return state.host ? state : { ...state, host: candidate };
+		});
+		return selected;
+	}
+
+	async getAgentConnection(agentId: string): Promise<AgentConnection | null> {
+		return this.read().connections[agentId] ?? null;
+	}
+
+	async setAgentConnection(agentId: string, connection: AgentConnection): Promise<void> {
+		this.lastSetAgentId = agentId;
+		this.update((state) => ({
+			...state,
+			connections: { ...state.connections, [agentId]: connection },
+		}));
+	}
+
+	async deleteAgentConnection(agentId: string): Promise<void> {
+		this.update((state) => {
+			const connections = { ...state.connections };
+			delete connections[agentId];
+			const sessions = Object.fromEntries(
+				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== agentId),
+			);
+			return { ...state, connections, sessions };
+		});
+	}
+
+	async listAgentConnections(): Promise<AgentConnection[]> {
+		return Object.values(this.read().connections).sort((a, b) => a.createdAt - b.createdAt);
+	}
+
+	async getProviderConfig(issuer: string): Promise<ProviderConfig | null> {
+		return this.read().providers[issuer] ?? null;
+	}
+
+	async setProviderConfig(issuer: string, config: ProviderConfig): Promise<void> {
+		this.update((state) => ({
+			...state,
+			providers: { ...state.providers, [issuer]: config },
+		}));
+	}
+
+	async listProviderConfigs(): Promise<ProviderConfig[]> {
+		return Object.values(this.read().providers);
+	}
+
+	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		const sessions = this.read().sessions;
+		const binding = sessions[storageKey];
+		if (binding?.serverUrl === serverUrl) return binding;
+
+		// Early v2 stores keyed only by the harness session. Migrate a matching
+		// entry under the update lock without overwriting a concurrent winner.
+		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
+		let migrated: SessionBinding | null = null;
+		this.update((state) => {
+			const current = state.sessions[storageKey];
+			if (current?.serverUrl === serverUrl) {
+				migrated = current;
+				return state;
+			}
+			const legacy = state.sessions[sessionKey];
+			if (legacy?.serverUrl !== serverUrl) return state;
+			const next = { ...state.sessions, [storageKey]: legacy };
+			delete next[sessionKey];
+			migrated = legacy;
+			return { ...state, sessions: next };
+		});
+		return migrated;
+	}
+
+	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const sessions = { ...state.sessions };
+			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
+			sessions[storageKey] = {
+				agentId,
+				serverUrl,
+				...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
+				updatedAt: new Date().toISOString(),
+			};
+			return { ...state, sessions };
+		});
+	}
+
+	deleteSession(sessionKey: string, serverUrl: string): void {
+		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+		this.update((state) => {
+			const sessions = { ...state.sessions };
+			delete sessions[storageKey];
+			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
+			return { ...state, sessions };
+		});
+	}
+
+	private read(): AgentState {
+		if (!existsSync(this.file)) return emptyState();
+		try {
+			const file = lstatSync(this.file);
+			if (file.isSymbolicLink() || !file.isFile()) throw new Error("credential path is not a regular file");
+			if (typeof process.getuid === "function" && file.uid !== process.getuid()) {
+				throw new Error("credential file is owned by another user");
+			}
+			chmodSync(this.file, 0o600);
+			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
+			if (parsed.version !== 2) throw new Error("unsupported version");
+			return {
+				version: 2,
+				host: parsed.host ?? null,
+				connections: parsed.connections ?? {},
+				providers: parsed.providers ?? {},
+				sessions: parsed.sessions ?? {},
+				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
+			};
+		} catch (error) {
+			throw new CliError(`Agent credential store is invalid: ${this.file}`, "invalid_credential_store", undefined, {
+				cause: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+
+	private update(change: (state: AgentState) => AgentState): void {
+		ensurePrivateDirectory(dirname(this.file));
+		const lock = `${this.file}.lock`;
+		acquireCredentialLock(lock);
+		try {
+			writeStateFile(this.file, change(this.read()));
+		} finally {
+			rmdirSync(lock);
+		}
+	}
+}

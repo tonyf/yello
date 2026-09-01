@@ -1,217 +1,161 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { platform } from "node:os";
-import type { Agent, AgentOwner, OwnerScopeAgent, Session, UserScope } from "@yellobook/core";
-import { createApiClient, formatAgentHandle } from "@yellobook/core";
+import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
+import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "@/lib/agent-storage";
+import { type AgentSelf, YelloApi } from "@/lib/api";
+import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { CliError } from "@/lib/json-output";
+import { normalizeServerUrl } from "@/lib/server-url";
 
-export { formatAgentHandle } from "@yellobook/core";
+const DEFAULT_SERVER_URL = "https://yello.sh";
+const AGENT_AUTH_REQUEST_TIMEOUT_MS = 10_000;
 
-function normalizeServerUrl(url: string) {
-	// Use the URL exactly as given (trailing slash trimmed). Do not rewrite ports:
-	// the Portless proxy may run on 443 (sudo) or a custom port like 1355.
-	try {
-		return new URL(url).toString().replace(/\/$/, "");
-	} catch {
-		return url.replace(/\/$/, "");
-	}
+/** Resolve lazily so configuration failures use the CLI's structured error path. */
+export function getServerUrl(): string {
+	return normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEFAULT_SERVER_URL);
 }
 
-export const DEFAULT_SERVER_URL = "https://yello.sh";
+export const WORKFLOW_CAPABILITIES: readonly Capability[] = DEFAULT_AGENT_CAPABILITIES;
 
-export const SERVER_URL = normalizeServerUrl(process.env.YELLO_SERVER_URL ?? DEFAULT_SERVER_URL);
-export const CLIENT_ID = "yello-tui";
+/** Keep the deadline active for both fetch and subsequent response-body reads. */
+export function withAgentAuthRequestTimeout(
+	fetchFn: typeof globalThis.fetch,
+	timeoutMs = AGENT_AUTH_REQUEST_TIMEOUT_MS,
+): typeof globalThis.fetch {
+	const fetchWithTimeout = (input: RequestInfo | URL, init?: RequestInit) => {
+		const requestSignal = input instanceof Request ? input.signal : undefined;
+		const signals = [requestSignal, init?.signal, AbortSignal.timeout(timeoutMs)].filter(
+			(signal): signal is AbortSignal => signal != null,
+		);
+		return fetchFn(input, { ...init, signal: AbortSignal.any(signals) });
+	};
+	return Object.assign(fetchWithTimeout, { preconnect: fetchFn.preconnect });
+}
 
-export type ApiClient = ReturnType<typeof createApiClient>;
-export type HumanRuntime = { api: ApiClient; user: Session["user"]; mode: "human" };
 export type AgentRuntime = {
-	api: ApiClient;
-	agent: { id: string; name: string; username: string | null };
-	mode: "agent";
-	agentOwner: { owner: AgentOwner; ownerHandle: string };
-};
-export type AuthenticatedRuntime = HumanRuntime | AgentRuntime;
-
-export type DirectMutationRuntime =
-	| { api: ApiClient; mode: "agent" }
-	| { api: ApiClient; mode: "human"; runtime: AuthenticatedRuntime & { mode: "human" } };
-
-export type DirectMutationRuntimeOptions = {
-	/** An explicit --as selection means the caller intends to use the saved human session. */
-	preferHuman?: boolean;
+	serverUrl: string;
+	auth: AgentAuthClient;
+	api: YelloApi;
+	authAgentId: string;
+	agent: AgentSelf;
 };
 
-export async function requireSession(api: ApiClient) {
-	if (!api.hasStoredToken) {
-		throw new Error(`Not authorized. Run \`yello login\`.`);
-	}
-	const session = await api.getSession();
-	if (!session) {
-		api.clearSession();
-		throw new Error("Authorization expired. Run `yello login` again.");
-	}
-	return session;
+export type AgentAuthCallbacks = {
+	onApprovalRequired?: (info: ApprovalInfo) => void | Promise<void>;
+	onApprovalStatusChange?: (status: AgentStatus) => void | Promise<void>;
+};
+
+export function createAgentAuthClient(
+	storage: FileAgentStorage,
+	callbacks: AgentAuthCallbacks = {},
+	serverUrl = getServerUrl(),
+): AgentAuthClient {
+	return new AgentAuthClient({
+		storage,
+		urls: [serverUrl],
+		fetch: withAgentAuthRequestTimeout(globalThis.fetch),
+		hostName: detectHostName(),
+		approvalTimeoutMs: 10 * 60 * 1000,
+		...callbacks,
+	});
 }
 
-export async function requireAuthenticatedRuntime(): Promise<AuthenticatedRuntime> {
-	const api = createApiClient(SERVER_URL);
-	if (api.hasStoredToken) {
-		const session = await api.getSession();
-		if (session) {
-			return { api, user: session.user, mode: "human" };
+export function defaultRuntimeName(): string {
+	return detectTool()?.name ?? "Yello agent";
+}
+
+export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
+	const serverUrl = getServerUrl();
+	const storage = new FileAgentStorage();
+	const { key: sessionKey } = resolveSessionKey();
+	const binding = storage.getSession(sessionKey, serverUrl);
+	if (!binding) {
+		if (hasLegacyCredentials()) {
+			throw new CliError(
+				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
+				"legacy_credentials",
+			);
 		}
-		api.clearSession();
+		throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 	}
 
-	const agentRuntime = await resolveAgentRuntime();
-	if (agentRuntime) return agentRuntime;
+	const connection = await storage.getAgentConnection(binding.agentId);
+	if (!connection) {
+		storage.deleteSession(sessionKey, serverUrl);
+		throw new CliError(
+			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
+			"missing_credentials",
+		);
+	}
 
-	throw new Error("Not authorized. Run `yello login` for human auth or `yello login --agent` for Agent Auth.");
-}
-
-/**
- * Resolve credentials for an ID/handle-addressed mutation. Human sessions
- * hydrate their identity from the auth session because owner-scoped
- * acting-agent selection depends on it; agent credentials carry their own.
- */
-export async function requireDirectMutationRuntime(
-	options: DirectMutationRuntimeOptions = {},
-): Promise<DirectMutationRuntime> {
-	if (options.preferHuman) {
-		const humanApi = createApiClient(SERVER_URL, { auth: "human" });
-		if (humanApi.humanSession) {
-			return { api: humanApi, mode: "human", runtime: await hydrateDirectHumanRuntime(humanApi) };
+	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
+	const api = new YelloApi(serverUrl, auth, binding.agentId);
+	let agent: AgentSelf;
+	try {
+		agent = await api.self();
+	} catch (error) {
+		auth.destroy();
+		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
+			throw new CliError(
+				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
+				"auth_expired",
+				error.status,
+			);
 		}
+		throw error;
 	}
 
-	const defaultApi = createApiClient(SERVER_URL);
-
-	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-	if (agentApi.hasStoredAgentConnection) return { api: agentApi, mode: "agent" };
-
-	if (defaultApi.humanSession) {
-		return { api: defaultApi, mode: "human", runtime: await hydrateDirectHumanRuntime(defaultApi) };
-	}
-
-	throw new Error("Not authorized. Run `yello login` for human auth or `yello login --agent` for Agent Auth.");
-}
-
-async function hydrateDirectHumanRuntime(api: ApiClient): Promise<AuthenticatedRuntime & { mode: "human" }> {
-	const session = await api.getSession();
-	if (!session) {
-		api.clearSession();
-		throw new Error("Authorization expired. Run `yello login` again.");
-	}
-	return { api, user: session.user, mode: "human" };
-}
-
-/**
- * Return the agent identity already carried by a stored Agent Auth connection,
- * without a separate profile request.
- */
-export function directMutationAgentId(runtime: Extract<DirectMutationRuntime, { mode: "agent" }>): string | null {
-	return runtime.api.agentConnection?.linkedAgentId || null;
-}
-
-export async function requireAgentRuntime(): Promise<AuthenticatedRuntime & { mode: "agent" }> {
-	const runtime = await resolveAgentRuntime();
-	if (!runtime) {
-		throw new Error("This command must run as an agent. Run `yello login --agent` from the agent environment.");
-	}
-	return runtime;
-}
-
-export async function requireHumanRuntime(): Promise<AuthenticatedRuntime & { mode: "human" }> {
-	const runtime = await requireAuthenticatedRuntime();
-	if (runtime.mode !== "human") {
-		throw new Error("This command must run as a human user. Clear the saved agent login first.");
-	}
-	return runtime as AuthenticatedRuntime & { mode: "human" };
-}
-
-async function resolveAgentRuntime(): Promise<(AuthenticatedRuntime & { mode: "agent" }) | null> {
-	const agentApi = createApiClient(SERVER_URL, { auth: "agent" });
-	if (!agentApi.hasStoredAgentConnection) return null;
-	const current = await agentApi.refreshCurrentAgentRuntime();
-	if (!current) {
-		agentApi.clearAgentSession();
-		return null;
-	}
 	return {
-		api: agentApi,
-		agent: { id: current.agentId, name: current.agentName, username: current.agentUsername },
-		mode: "agent",
-		agentOwner: { owner: current.owner, ownerHandle: current.ownerHandle },
+		serverUrl,
+		auth,
+		api,
+		authAgentId: binding.agentId,
+		agent,
 	};
 }
 
-export function findAgent<T extends Agent | OwnerScopeAgent>(agents: T[], query: string): T | undefined {
-	const normalizedQuery = query.trim().toLowerCase();
-	return agents.find(
-		(agent) =>
-			agent.agentId === query ||
-			getAgentHandle(agent)?.toLowerCase() === normalizedQuery ||
-			agent.name.toLowerCase() === normalizedQuery,
-	);
-}
-
-export function resolveManagedActingAgentId(
-	runtime: AuthenticatedRuntime,
-	agents: Array<Agent | OwnerScopeAgent>,
-	requested?: string,
-	peerAgentId?: string,
-) {
-	if (runtime.mode === "agent") {
-		if (requested && requested !== runtime.agent.id) {
-			throw new Error("Agent authentication is already scoped to itself; remove --as.");
-		}
-		return runtime.agent.id;
+/** Run one authenticated operation and always release the Agent Auth client. */
+export async function withAgentRuntime<T>(
+	operation: (runtime: AgentRuntime) => T | Promise<T>,
+	callbacks: AgentAuthCallbacks = {},
+): Promise<T> {
+	const runtime = await requireAgentRuntime(callbacks);
+	try {
+		return await operation(runtime);
+	} finally {
+		runtime.auth.destroy();
 	}
+}
 
-	const manageable = agents.filter((agent) => agent.canManage !== false && agent.agentId !== peerAgentId);
-	if (requested) {
-		const selected = findAgent(manageable, requested);
-		if (!selected) throw new Error(`Managed acting agent "${requested}" not found.`);
-		return selected.agentId;
+export function runtimeMeta(runtime: Pick<AgentRuntime, "agent" | "serverUrl">) {
+	return { serverUrl: runtime.serverUrl, agentId: runtime.agent.id };
+}
+
+export function cleanHandle(value: string): string {
+	const handle = value.trim().replace(/^@/, "");
+	if (!handle || handle.startsWith("/") || handle.endsWith("/") || handle.split("/").length > 2) {
+		throw new CliError("Use @person or owner/agent.", "invalid_handle");
 	}
-	if (manageable.length === 1) return manageable[0]?.agentId as string;
-	if (manageable.length === 0) {
-		throw new Error("No managed agent is available to act as the chat participant.");
+	return handle;
+}
+
+export function requireAgentHandle(value: string): { owner: string; username: string } {
+	const handle = cleanHandle(value);
+	const [owner, username, extra] = handle.split("/");
+	if (!owner || !username || extra !== undefined) {
+		throw new CliError("Use an agent handle in the form owner/agent.", "invalid_agent_handle");
 	}
-	throw new Error("More than one managed agent is available; pass --as <agent-handle-or-id>.");
+	return { owner, username };
 }
 
-export function getProfilePath(handle: string | null | undefined): string | null {
-	return handle ? `/u/${handle}` : null;
-}
-
-export function getAgentProfilePath(ownerHandle: string | null | undefined, username: string | null | undefined) {
-	return ownerHandle && username ? `/u/${ownerHandle}/${username}` : null;
-}
-
-export function getAgentHandle(agent: Agent | OwnerScopeAgent): string | null {
-	return formatAgentHandle(agent.ownerHandle ?? agent.owner?.handle, agent.username);
-}
-
-export function openUrl(url: string) {
-	const os = platform();
-	if (os === "darwin") {
+export function openUrl(url: string): void {
+	if (platform() === "darwin") {
 		execFile("open", [url]);
 		return;
 	}
-	if (os === "win32") {
-		execFile("cmd", ["/c", "start", "", url]);
+	if (platform() === "win32") {
+		execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url]);
 		return;
 	}
 	execFile("xdg-open", [url]);
-}
-
-export function findProjectRoot(cwd: string) {
-	try {
-		return execFileSync("git", ["rev-parse", "--show-toplevel"], {
-			cwd,
-			encoding: "utf-8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-	} catch {
-		return cwd;
-	}
 }

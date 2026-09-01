@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
-import { CreateOrganizationDialog } from "@/routes/dashboard/account";
+import { CreateOrganizationDialog } from "@/components/organizations/create-organization-dialog";
 
 const { checkSlugMock, createOrgMock, navigateMock } = vi.hoisted(() => ({
 	checkSlugMock: vi.fn(),

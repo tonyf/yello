@@ -1,0 +1,33 @@
+import { sentry } from "@sentry/hono/bun";
+import api from "@server/api/index";
+import { apiBodyLimit, apiTimeout, appErrorHandler, securityHeaders } from "@server/http/middleware";
+import { systemRoutes } from "@server/http/system";
+import type { AppEnv } from "@server/http/types";
+import { webRoutes } from "@server/http/web";
+import { Hono } from "hono";
+import { requestId } from "hono/request-id";
+
+const app = new Hono<AppEnv>({ strict: false });
+
+if (process.env.SENTRY_DSN) {
+	app.use(
+		sentry(app, {
+			dsn: process.env.SENTRY_DSN,
+			environment: process.env.NODE_ENV ?? "development",
+			tracesSampleRate: 0,
+		}),
+	);
+}
+
+app.use("*", securityHeaders)
+	.use("/api/*", requestId({ headerName: "X-Request-Id" }))
+	.use("/api/*", apiTimeout)
+	.use("/api/*", apiBodyLimit)
+	.route("/", systemRoutes)
+	.route("/api", api)
+	.all("/api/*", (c) => c.json({ error: "Not found" }, 404))
+	.route("/", webRoutes);
+
+app.onError(appErrorHandler);
+
+export { app };

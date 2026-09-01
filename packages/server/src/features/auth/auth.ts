@@ -1,116 +1,66 @@
-import { apiKey } from "@better-auth/api-key";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { canAddAgent, enqueueAgentBillingSync } from "@server/features/billing";
+import { usernamePluginOptions } from "@server/features/agents/username";
+// import { inArray } from "drizzle-orm";
+import { autumn } from "@server/features/billing";
+// import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import {
 	sendCollaboratorInviteEmail,
 	sendEmail,
 	sendResetPasswordEmail,
 	sendVerificationEmail,
 } from "@server/infra/email";
-import { logger, serializeError } from "@server/infra/logger";
-import { getPortlessTrustedOrigins, getWebUrl } from "@server/infra/portless";
-import { DEFAULT_AGENT_CAPABILITIES } from "@yellobook/core/contracts";
-import { autumn } from "autumn-js/better-auth";
+import { getWebUrl } from "@server/infra/portless";
+import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
-import { admin, openAPI, organization, username } from "better-auth/plugins";
+import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
-import { count, eq } from "drizzle-orm";
-import { agentAuthPlugin, yelloAgentFieldsPlugin } from "./agents";
-
-function decodeBearerClaims(headers: Headers | undefined): Record<string, unknown> | null {
-	const payload = headers
-		?.get("authorization")
-		?.replace(/^Bearer /i, "")
-		.split(".")[1];
-	if (!payload) return null;
-	try {
-		return JSON.parse(Buffer.from(payload, "base64url").toString());
-	} catch {
-		return null;
-	}
-}
-
-/**
- * The user whose agent quota gates this request, or null to pass through.
- * Billable agents come into existence exactly two ways: an owner approving a
- * capability request, and registration under a linked host whose default
- * capabilities auto-approve the agent. (request-capability needs no gate: the
- * plugin's bearer auth rejects pending agents, so its caller is always an
- * already-counted active agent.) The register case reads the host id from the
- * *unverified* bearer `iss` claim — the plugin verifies the signature
- * afterward, so a forged token at worst sees a 402 instead of its 401.
- */
-async function agentQuotaSubject(ctx: {
-	path: string;
-	body?: { action?: unknown };
-	headers?: Headers;
-}): Promise<string | null> {
-	if (ctx.path === "/agent/approve-capability" && ctx.body?.action === "approve") {
-		// biome-ignore lint/suspicious/noExplicitAny: getSessionFromCtx wants the full endpoint context this narrowed type elides
-		const session = await getSessionFromCtx(ctx as any);
-		return session?.user.id ?? null;
-	}
-	if (ctx.path === "/agent/register") {
-		return registeringHostOwnerId(ctx.headers);
-	}
-	return null;
-}
-
-/** The linked host's owning user for a /agent/register request, from the bearer `iss` claim. */
-async function registeringHostOwnerId(headers: Headers | undefined): Promise<string | null> {
-	const iss = decodeBearerClaims(headers)?.iss;
-	if (typeof iss !== "string" || !iss) return null;
-	const host =
-		(await db.query.agentHost.findFirst({ where: { id: { eq: iss } } })) ??
-		(await db.query.agentHost.findFirst({ where: { kid: { eq: iss } } }));
-	return host?.userId ?? null;
-}
-
-function hasExactDefaultCapabilities(value: unknown): boolean {
-	if (!Array.isArray(value) || !value.every((capability) => typeof capability === "string")) return false;
-	if (value.length !== DEFAULT_AGENT_CAPABILITIES.length) return false;
-	const requested = new Set(value);
-	return DEFAULT_AGENT_CAPABILITIES.every((capability) => requested.has(capability));
-}
+import { agentAuthPlugin } from "./agents";
+import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
 
 export const auth = betterAuth({
 	appName: "yello",
 	baseURL: process.env.BETTER_AUTH_URL || getWebUrl(),
 	secret: process.env.BETTER_AUTH_SECRET || undefined,
-	trustedOrigins: [
-		process.env.BETTER_AUTH_URL || "http://localhost:3000",
-		...(process.env.ALLOWED_ORIGINS?.split(",") || []),
-		"http://localhost:5173",
-		...getPortlessTrustedOrigins(),
-	],
-	// Database adapter
-	database: drizzleAdapter(db, {
-		provider: "pg",
-		schema,
-	}),
-	// Plugins
+	database: drizzleAdapter(db, { provider: "pg", schema }),
+	advanced: {
+		database: {
+			// Generate UUIDs without enabling Better Auth's UUID-only ID transform.
+			// Agent Auth rotates host primary keys to JWK thumbprint strings. The Better
+			// Auth generator cannot infer this callback's UUID output and emits text for
+			// every ID, so Yello's Drizzle schema is authoritative; do not apply that
+			// generated schema blindly.
+			generateId: () => crypto.randomUUID(),
+			joins: true,
+		},
+	},
 	plugins: [
+		{
+			id: "user-public",
+			schema: {
+				user: {
+					fields: {
+						public: {
+							type: "boolean",
+							required: false,
+							input: false,
+							defaultValue: false,
+						},
+					},
+				},
+			},
+		},
+		...agentAuthPlugin,
+		avatarPlugin(),
+		bearer(),
 		admin(),
 		openAPI(),
-		username(),
-		agentAuthPlugin,
-		yelloAgentFieldsPlugin,
+		username(usernamePluginOptions),
 		deviceAuthorization({
 			verificationUri: `${getWebUrl()}/device/authorize`,
-			validateClient: (clientId) => clientId === "yello-tui",
-			// better-auth requires the schema key to be present (zod nonoptional bug); {} is a no-op merge.
-			schema: {},
+			validateClient: (clientId) => clientId === "yello-cli",
 		}),
-		apiKey([
-			// This is for users only
-			{
-				configId: "default",
-				defaultPrefix: "yl_",
-			},
-		]),
 		organization({
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			sendInvitationEmail: async (data) => {
@@ -120,52 +70,25 @@ export const auth = betterAuth({
 					inviteUrl: `${getWebUrl()}/invitations/${data.id}`,
 				});
 			},
-			allowUserToCreateOrganization: async (_user) => {
-				// const subscription = await getSubscription(user.id);
-				return true;
+			allowUserToCreateOrganization: async (user) => {
+				const agentQuota = await autumn.check({
+					customerId: user.id,
+					featureId: "organization",
+				});
+				return agentQuota.allowed;
 			},
 		}),
-		autumn({ customerScope: "user_and_organization" }),
+		autumnPlugin({ customerScope: "user_and_organization" }),
 	],
-	hooks: {
-		// Registering under a linked host 402s at quota even when approval would
-		// still be pending — better a fast failure than a pending agent the owner
-		// can never approve. Quota reads aren't transactional with grant writes;
-		// concurrent approvals can slip past by one and Autumn reconciliation
-		// catches the drift.
-		before: createAuthMiddleware(async (ctx) => {
-			if (ctx.path === "/host/create") {
-				const defaultCapabilities = (ctx.body as { default_capabilities?: unknown } | undefined)
-					?.default_capabilities;
-				if (defaultCapabilities !== undefined && !hasExactDefaultCapabilities(defaultCapabilities)) {
-					throw new APIError("BAD_REQUEST", {
-						message: "Hosts may only use Yello's default agent capabilities.",
-					});
-				}
-			}
-			const ownerId = await agentQuotaSubject(ctx);
-			if (!ownerId) return;
-			const [owned] = await db.select({ value: count() }).from(schema.agent).where(eq(schema.agent.userId, ownerId));
-			if (!(await canAddAgent(ownerId, Number(owned?.value ?? 0)))) {
-				throw new APIError("PAYMENT_REQUIRED", { message: "Agent limit reached for your plan." });
-			}
-		}),
-		// Registration creates the agent row inside the plugin, so the Autumn
-		// usage job enqueues here — the deletion counterpart lives in the agents
-		// route. After hooks also run for failed endpoints (returned is the
-		// APIError), and a failed enqueue must not fail a registration that
-		// already committed: the reconcile-all script is the backstop.
-		after: createAuthMiddleware(async (ctx) => {
-			if (ctx.path !== "/agent/register") return;
-			if (ctx.context.returned instanceof APIError) return;
-			try {
-				const ownerId = await registeringHostOwnerId(ctx.headers);
-				if (ownerId) await enqueueAgentBillingSync(ownerId);
-			} catch (error) {
-				logger.warn("agent billing enqueue failed after registration", serializeError(error));
-			}
-		}),
+	user: {
+		changeEmail: { enabled: true },
+		deleteUser: {
+			enabled: true,
+			beforeDelete: captureDeletedUserAvatars,
+			afterDelete: cleanupDeletedUserAvatars,
+		},
 	},
+	hooks: {},
 	// Signup Methods
 	emailAndPassword: {
 		enabled: true,
@@ -173,9 +96,6 @@ export const auth = betterAuth({
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
 			await sendResetPasswordEmail(user.email, url);
 		},
-		// With requireEmailVerification, Better Auth returns a synthetic success for sign-ups
-		// with an existing email (anti-enumeration). Tell the real account owner what happened
-		// so they aren't left waiting for a verification email that will never arrive.
 		onExistingUserSignUp: async ({ user }, _request) => {
 			await sendEmail(
 				user.email,

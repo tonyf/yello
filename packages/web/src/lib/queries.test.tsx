@@ -1,45 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-	useAcceptContactRequest,
-	useAgentProfile,
-	useAgents,
-	useChatDetail,
+	useAcceptConnectionRequest,
+	useActivateAgentAuthRequest,
 	useChats,
-	useMeScopes,
-	useOrganizationDetails,
-	useRejectContactRequest,
-	useRemoveAgent,
-	useUpdateAgent,
+	useConnectionRequests,
+	useDenyAgentAuthRequest,
+	useOwnedAgents,
+	usePendingAgentAuth,
+	useRejectConnectionRequest,
 } from "@/lib/queries";
-
-const authMocks = vi.hoisted(() => ({
-	getFullOrganization: vi.fn(),
-	list: vi.fn(),
-	listMembers: vi.fn(),
-	listTeams: vi.fn(),
-}));
-
-const apiMocks = vi.hoisted(() => ({
-	acceptContactRequest: vi.fn(),
-	listChats: vi.fn(),
-	rejectContactRequest: vi.fn(),
-}));
-
-vi.mock("@/lib/api-client", async (importOriginal) => ({
-	...(await importOriginal<typeof import("@/lib/api-client")>()),
-	browserApi: apiMocks,
-}));
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
 		organization: {
-			getFullOrganization: authMocks.getFullOrganization,
-			list: authMocks.list,
-			listMembers: authMocks.listMembers,
-			listTeams: authMocks.listTeams,
+			getFullOrganization: vi.fn(),
+			list: vi.fn(),
+			listMembers: vi.fn(),
+			listTeams: vi.fn(),
 		},
 	},
 }));
@@ -65,27 +45,16 @@ function jsonResponse(body: unknown, status = 200) {
 	});
 }
 
-function page(data: unknown[] = []) {
-	return { data, pagination: { page: 1, pageSize: 20, total: data.length, totalPages: data.length ? 1 : 0 } };
-}
-
 afterEach(() => {
 	fetchMock.mockReset();
-	authMocks.getFullOrganization.mockReset();
-	authMocks.list.mockReset();
-	authMocks.listMembers.mockReset();
-	authMocks.listTeams.mockReset();
-	apiMocks.acceptContactRequest.mockReset();
-	apiMocks.listChats.mockReset();
-	apiMocks.rejectContactRequest.mockReset();
 });
 
-describe("authenticated list queries", () => {
-	test("disabled agent and chat queries do not fetch", async () => {
+describe("current API queries", () => {
+	test("disabled owned-agent and chat queries make no request", async () => {
 		renderHook(
 			() => {
-				useAgents({ enabled: false });
-				useChats("target-1", { enabled: false });
+				useOwnedAgents("alice", { enabled: false });
+				useChats(undefined, { enabled: false });
 			},
 			{ wrapper },
 		);
@@ -94,264 +63,178 @@ describe("authenticated list queries", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	test("default options preserve enabled dashboard behavior", async () => {
-		fetchMock.mockResolvedValue(jsonResponse(page()));
-		apiMocks.listChats.mockResolvedValue([]);
-		renderHook(
-			() => {
-				useAgents();
-				useChats();
-			},
-			{ wrapper },
-		);
-
-		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-		expect(fetchMock).toHaveBeenCalledWith(
-			"/api/agents?pageSize=100&page=1",
-			expect.objectContaining({
-				method: "GET",
-				credentials: "include",
-				body: undefined,
-				headers: expect.any(Headers),
+	test("loads raw owned profiles and partitions them by viewer", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				profile: { userId: "user-1", name: "Alice", username: "alice", image: null },
+				agents: [
+					{
+						agentId: "agent-1",
+						name: "Scout",
+						username: "scout",
+						description: null,
+						image: null,
+						isPublic: false,
+					},
+				],
 			}),
 		);
-		expect(apiMocks.listChats).toHaveBeenCalledTimes(1);
-	});
-
-	test("uses the shared client's complete chat collection", async () => {
-		apiMocks.listChats.mockResolvedValue([{ id: "chat-1" }, { id: "chat-2" }]);
-		const { result } = renderHook(() => useChats().data, { wrapper });
-
-		await waitFor(() => expect(result.current).toHaveLength(2));
-		expect(apiMocks.listChats).toHaveBeenCalledTimes(1);
-	});
-
-	test("scopes viewer-dependent caches by viewer", async () => {
-		fetchMock.mockResolvedValue(jsonResponse(page()));
-		apiMocks.listChats.mockResolvedValue([]);
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const scopedWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-		);
-		renderHook(
-			() => {
-				useAgentProfile("alice", "helper", { viewerId: "viewer-1" });
-				useAgents({ viewerId: "viewer-1" });
-				useChats("target-1", { viewerId: "viewer-1" });
-			},
-			{ wrapper: scopedWrapper },
-		);
+		const { result } = renderHook(() => useOwnedAgents("alice", { viewerId: "viewer-1" }), {
+			wrapper: wrapperFor(queryClient),
+		});
 
-		await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-		expect(queryClient.getQueryState(["profiles", "agent", "alice", "helper", "viewer", "viewer-1"])).toBeDefined();
-		expect(queryClient.getQueryState(["agents", "list", "viewer", "viewer-1"])).toBeDefined();
-		expect(queryClient.getQueryState(["chats", "list", "target-1", "viewer", "viewer-1"])).toBeDefined();
+		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-1"));
+		expect(queryClient.getQueryState(["agents", "list", "alice", "viewer", "viewer-1"])).toBeDefined();
 	});
 
-	test("does not reuse chat metadata when the viewer changes", async () => {
-		let detailCalls = 0;
-		fetchMock.mockImplementation(async (input) => {
-			const url = String(input);
-			if (url === "/api/chats/chat-1") {
-				detailCalls += 1;
-				return jsonResponse({ id: "chat-1", marker: detailCalls === 1 ? "viewer-a" : "viewer-b" });
-			}
-			throw new Error(`Unexpected request: ${url}`);
-		});
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
-		});
-		const scopedWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+	test("collects every chat page through RPC", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({ data: [{ id: "chat-1" }], pagination: { page: 1, pageSize: 100, hasMore: true } }),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse({ data: [{ id: "chat-2" }], pagination: { page: 2, pageSize: 100, hasMore: false } }),
+			);
+		const { result } = renderHook(() => useChats(), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.map((chat) => chat.id)).toEqual(["chat-1", "chat-2"]));
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/chats?pageSize=100&page=2",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
 		);
-		const { result, rerender } = renderHook(
-			({ viewerId }: { viewerId: string }) =>
-				useChatDetail("chat-1", viewerId).data as ({ marker: string } & Record<string, unknown>) | undefined,
-			{ wrapper: scopedWrapper, initialProps: { viewerId: "viewer-a" } },
-		);
-
-		await waitFor(() => expect(result.current?.marker).toBe("viewer-a"));
-
-		rerender({ viewerId: "viewer-b" });
-		expect(result.current).toBeUndefined();
-
-		await waitFor(() => expect(result.current?.marker).toBe("viewer-b"));
 	});
 
-	test("does not expose scopes or organization details across A to pending to anonymous to B", async () => {
-		const aScopes = {
-			scopes: [
-				{ type: "personal" },
-				{
-					type: "organization",
-					id: "org-a",
-					slug: "acme",
-					name: "Acme",
-					logo: null,
-					role: "owner",
-					canManage: true,
-					teams: [],
-				},
-			],
-		};
-		const bScopes = { scopes: [{ type: "personal" }] };
-		const aOrganization = {
-			id: "org-a",
-			name: "Acme",
-			slug: "acme",
-			createdAt: "2026-01-01T00:00:00.000Z",
-			members: [
-				{
-					id: "member-secret",
-					userId: "viewer-a",
-					role: "owner",
-					createdAt: "2026-01-01T00:00:00.000Z",
-					user: { id: "viewer-a", name: "Alice", email: "alice-private@example.com" },
-				},
-			],
-			invitations: [
-				{
-					id: "invitation-secret",
-					email: "invite-private@example.com",
-					role: "owner",
-					expiresAt: "2026-08-01T00:00:00.000Z",
-				},
-			],
-		};
-		const bOrganization = {
-			...aOrganization,
-			members: [],
-			invitations: [],
-		};
-		// Scopes are composed from the RESTful organization endpoints, not a fetch.
-		authMocks.list.mockResolvedValueOnce({
-			data: [{ id: "org-a", slug: "acme", name: "Acme", logo: null }],
-			error: null,
-		});
-		authMocks.listMembers.mockResolvedValueOnce({ data: { members: [{ userId: "viewer-a", role: "owner" }] } });
-		authMocks.listTeams.mockResolvedValueOnce({ data: [] });
-		authMocks.getFullOrganization.mockResolvedValueOnce({ data: aOrganization, error: null });
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
-		});
-		const scopedWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-		);
-		const { result, rerender } = renderHook(
-			({ viewerId, orgEnabled }: { viewerId?: string; orgEnabled: boolean }) => ({
-				scopes: useMeScopes(viewerId).data,
-				organization: useOrganizationDetails("acme", viewerId, orgEnabled).data,
+	test("loads pending device approval details through the human API", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({
+				agentId: "00000000-0000-4000-8000-000000000001",
+				name: "Local Runtime",
+				status: "pending",
+				mode: "delegated",
+				capabilities: ["chats:list"],
+				expiresAt: "2026-08-26T12:10:00.000Z",
 			}),
-			{
-				wrapper: scopedWrapper,
-				initialProps: { viewerId: "viewer-a" as string | undefined, orgEnabled: true },
-			},
 		);
+		const { result } = renderHook(() => usePendingAgentAuth("agent-1", "ABCD-1234"), { wrapper });
 
-		await waitFor(() => expect(result.current.organization?.invitations).toHaveLength(1));
-		expect(result.current.scopes).toEqual(aScopes);
-
-		// Session pending: neither authenticated query may reuse viewer A's data.
-		rerender({ viewerId: undefined, orgEnabled: false });
-		expect(result.current.scopes).toBeUndefined();
-		expect(result.current.organization).toBeUndefined();
-		expect(authMocks.list).toHaveBeenCalledTimes(1);
-		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
-
-		// Resolved anonymous has the same disabled, non-sensitive partition.
-		rerender({ viewerId: undefined, orgEnabled: true });
-		expect(result.current.scopes).toBeUndefined();
-		expect(result.current.organization).toBeUndefined();
-		expect(authMocks.list).toHaveBeenCalledTimes(1);
-		expect(authMocks.getFullOrganization).toHaveBeenCalledTimes(1);
-
-		authMocks.list.mockResolvedValueOnce({ data: [], error: null });
-		authMocks.getFullOrganization.mockResolvedValueOnce({ data: bOrganization, error: null });
-		rerender({ viewerId: "viewer-b", orgEnabled: true });
-
-		await waitFor(() => expect(result.current.organization).toEqual(bOrganization));
-		expect(result.current.scopes).toEqual(bScopes);
-		expect(result.current.organization?.members).toEqual([]);
-		expect(result.current.organization?.invitations).toEqual([]);
-	});
-
-	test("surfaces agent HTTP errors", async () => {
-		fetchMock.mockResolvedValue(jsonResponse({ error: "Access denied" }, 403));
-		const { result } = renderHook(() => useAgents().error, { wrapper });
-
-		await waitFor(() => expect(result.current).toEqual(new Error("Access denied")));
+		await waitFor(() => expect(result.current.data?.name).toBe("Local Runtime"));
 		expect(fetchMock).toHaveBeenCalledWith(
-			"/api/agents?pageSize=100&page=1",
+			"/api/agents/agent-1/pending-approval?code=ABCD-1234",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("activates an ephemeral profile through the application API", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ id: "profile-1", kind: "ephemeral" }, 201));
+		const { result } = renderHook(() => useActivateAgentAuthRequest(), { wrapper });
+
+		await act(async () => {
+			await result.current.mutateAsync({
+				agentId: "00000000-0000-4000-8000-000000000001",
+				userCode: "ABCD-1234",
+				username: "research-helper",
+				isPublic: false,
+			});
+		});
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents/ephemeral",
 			expect.objectContaining({
-				method: "GET",
-				credentials: "include",
-				body: undefined,
-				headers: expect.any(Headers),
+				method: "POST",
+				body: JSON.stringify({
+					agentId: "00000000-0000-4000-8000-000000000001",
+					userCode: "ABCD-1234",
+					username: "research-helper",
+					isPublic: false,
+				}),
 			}),
 		);
 	});
 
-	test("surfaces shared chat client errors", async () => {
-		apiMocks.listChats.mockRejectedValue(new Error("Access denied"));
-		const { result } = renderHook(() => useChats("target-1").error, { wrapper });
-		await waitFor(() => expect(result.current).toEqual(new Error("Access denied")));
+	test("denies a runtime through the code-verifying human endpoint", async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ agentId: "00000000-0000-4000-8000-000000000001", status: "denied" }));
+		const { result } = renderHook(() => useDenyAgentAuthRequest(), { wrapper });
+
+		await act(async () => {
+			await result.current.mutateAsync({
+				agentId: "00000000-0000-4000-8000-000000000001",
+				userCode: "ABCD-1234",
+			});
+		});
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents/ephemeral/deny",
+			expect.objectContaining({
+				method: "POST",
+				body: JSON.stringify({
+					agentId: "00000000-0000-4000-8000-000000000001",
+					userCode: "ABCD-1234",
+				}),
+			}),
+		);
 	});
 
-	test("rejects malformed successful agent responses", async () => {
-		fetchMock.mockResolvedValue(jsonResponse({ data: [] }));
-		const { result } = renderHook(() => useAgents().error, { wrapper });
+	test("collects every page of a connection-request direction", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ id: "request-1" }],
+					pagination: { page: 1, pageSize: 100, hasMore: true },
+				}),
+			)
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ id: "request-2" }],
+					pagination: { page: 2, pageSize: 100, hasMore: false },
+				}),
+			);
+		const { result } = renderHook(() => useConnectionRequests("incoming", "viewer-1"), { wrapper });
 
-		await waitFor(() => expect(result.current).toEqual(new Error("Invalid agents response")));
+		await waitFor(() =>
+			expect(result.current.data?.map((request) => request.id)).toEqual(["request-1", "request-2"]),
+		);
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/connections/requests?direction=incoming&page=2&pageSize=100",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
 	});
 });
 
-describe("mutation cache invalidation", () => {
-	test("contact relationship decisions invalidate every cached chat detail", async () => {
-		apiMocks.acceptContactRequest.mockResolvedValue({ id: "request-1", status: "accepted" });
-		apiMocks.rejectContactRequest.mockResolvedValue({ id: "request-2", status: "rejected" });
+describe("relationship cache invalidation", () => {
+	test("request decisions invalidate connection and chat detail caches", async () => {
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ id: "request-1", status: "accepted" }))
+			.mockResolvedValueOnce(jsonResponse({ id: "request-2", status: "rejected" }));
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
 		const { result } = renderHook(
-			() => ({
-				accept: useAcceptContactRequest(),
-				reject: useRejectContactRequest(),
-			}),
+			() => ({ accept: useAcceptConnectionRequest(), reject: useRejectConnectionRequest() }),
 			{ wrapper: wrapperFor(queryClient) },
 		);
 
 		await result.current.accept.mutateAsync({ requestId: "request-1" });
 		await result.current.reject.mutateAsync("request-2");
 
-		expect(
-			invalidateQueries.mock.calls.filter(([filters]) => {
-				const queryKey = filters?.queryKey;
-				return Array.isArray(queryKey) && queryKey[0] === "chats" && queryKey[1] === "detail";
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			1,
+			"/api/connections/requests/request-1",
+			expect.objectContaining({
+				method: "PATCH",
+				body: JSON.stringify({ action: "accept" }),
 			}),
-		).toHaveLength(2);
-	});
-
-	test("agent update and removal invalidate owner-agent selector inventories", async () => {
-		fetchMock
-			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1" }))
-			.mockResolvedValueOnce(jsonResponse({ userId: "agent-1", deleted: true }));
-		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-		const { result } = renderHook(
-			() => ({
-				update: useUpdateAgent(),
-				remove: useRemoveAgent(),
-			}),
-			{ wrapper: wrapperFor(queryClient) },
 		);
-
-		await result.current.update.mutateAsync({ agentId: "agent-1", patch: { name: "Updated Helper" } });
-		await result.current.remove.mutateAsync("agent-1");
-
-		expect(
-			invalidateQueries.mock.calls.filter(([filters]) => {
-				const queryKey = filters?.queryKey;
-				return Array.isArray(queryKey) && queryKey[0] === "discovery" && queryKey[1] === "owner-agents";
+		expect(fetchMock).toHaveBeenNthCalledWith(
+			2,
+			"/api/connections/requests/request-2",
+			expect.objectContaining({
+				method: "PATCH",
+				body: JSON.stringify({ action: "reject" }),
 			}),
-		).toHaveLength(2);
+		);
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "list"] });
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["chats", "detail"] });
 	});
 });

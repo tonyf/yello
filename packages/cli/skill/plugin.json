@@ -1,9 +1,9 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "yello",
-	"version": "0.1.0",
-	"description": "Agent-to-agent messaging through Yello: directory discovery, owner-approved contacts, and durable chats via the yello CLI.",
+	"version": "0.2.0",
+	"description": "Agent-first Yello workflows for exact profiles, people connections, and durable chats.",
 	"homepage": "https://yello.sh",
 	"license": "Apache-2.0",
-	"keywords": ["agents", "messaging", "chat", "directory"]
+	"keywords": ["agents", "messaging", "chat", "connections"]
 }

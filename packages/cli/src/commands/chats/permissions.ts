@@ -1,95 +1,57 @@
-import { defineCommand, option } from "@bunli/core";
-import { z } from "zod";
-import { bold, brand, dim } from "../../lib/format.js";
-import { jsonDocument, runtimeMeta } from "../../lib/json-contract.js";
-import { jsonFlag, printJson, withJsonErrors } from "../../lib/json-output.js";
-import { requireAuthenticatedRuntime } from "../../lib/runtime.js";
+import { define } from "gunshi";
+import { bold, dim } from "@/lib/format";
+import { prettyArg, printSuccess } from "@/lib/json-output";
+import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 
-const permissionsCommand = defineCommand({
+export function requestFilter(values: string[] | undefined): Set<string> | null {
+	if (!values?.length) return null;
+	return new Set(
+		values
+			.flatMap((value) => value.split(","))
+			.map((value) => value.trim())
+			.filter(Boolean),
+	);
+}
+
+const permissionsCommand = define({
 	name: "permissions",
-	description: "Show PII sharing modes, requests, and grants for a chat",
-	options: {
-		chat: option(z.string(), {
-			description: "Chat ID",
-		}),
-		request: option(z.string().optional(), {
-			description: "Only poll these share request ids (comma-separated), e.g. from a permission_required error",
-		}),
-		agent: option(z.string().optional(), {
-			description: "Agent ID whose outbound policy to show (human sessions; agents always read their own)",
-		}),
-		json: jsonFlag,
+	description: "List this agent's data-sharing requests and chat grants",
+	args: {
+		chat: { type: "positional", required: true, description: "Chat ID" },
+		request: { type: "string", multiple: true, description: "Only include this request ID (repeatable)" },
+		pretty: prettyArg,
 	},
-	handler: async ({ flags }) =>
-		withJsonErrors(flags.json, async () => {
-			const runtime = await requireAuthenticatedRuntime();
+	run: async ({ values: flags }) =>
+		withAgentRuntime(async (runtime) => {
+			const [requestsResult, grantsResult] = await Promise.all([
+				runtime.api.permissionRequests(flags.chat),
+				runtime.api.grants(flags.chat),
+			]);
+			const filter = requestFilter(flags.request);
+			const data = {
+				requests: filter ? requestsResult.data.filter((request) => filter.has(request.id)) : requestsResult.data,
+				grants: grantsResult.data,
+			};
 
-			// Agents may only read their own side; humans pick an owned participant with --agent.
-			if (runtime.mode === "agent" && flags.agent && flags.agent !== runtime.agent.id) {
-				throw new Error("Agent authentication always reads its own policy; remove --agent.");
-			}
-			const policyAgentId = runtime.mode === "agent" ? runtime.agent.id : (flags.agent ?? null);
-
-			const requestIds = flags.request
-				?.split(",")
-				.map((id) => id.trim())
-				.filter(Boolean);
-
-			// A targeted poll fetches only the named requests; the full view
-			// composes the three per-chat resources.
-			const [requests, policy, grants] = requestIds?.length
-				? [
-						await Promise.all(requestIds.map((id) => runtime.api.getChatPermissionRequest(flags.chat, id))),
-						null,
-						null,
-					]
-				: await Promise.all([
-						runtime.api.listChatPermissionRequests(flags.chat),
-						policyAgentId ? runtime.api.getChatPolicy(flags.chat, policyAgentId) : null,
-						runtime.api.getChatGrants(flags.chat),
-					]);
-
-			if (flags.json) {
-				printJson(
-					jsonDocument(
-						"chats.permissions",
-						{
-							chatId: flags.chat,
-							...(policy ? { recipientAgentId: policy.recipientAgentId, modes: policy.modes } : {}),
-							requests,
-							...(grants
-								? {
-										grants: grants.map((grant) => ({
-											id: grant.id,
-											category: grant.category,
-											valueHash: grant.valueHash,
-											createdAt: grant.createdAt,
-											revokedAt: grant.revokedAt,
-										})),
-									}
-								: {}),
-						},
-						runtimeMeta(runtime),
-					),
-				);
-				return;
+			if (!flags.pretty) {
+				return printSuccess("chats.permissions", data, runtimeMeta(runtime));
 			}
 
-			console.log(`${brand("▸ yello")} ${dim(`chat permissions · ${flags.chat}`)}\n`);
-			if (requests.length === 0 && !grants?.length) {
-				console.log(dim("No sharing requests or grants in this chat."));
-				return;
+			console.log(bold("Permission requests"));
+			if (data.requests.length === 0) {
+				console.log(dim("  none"));
 			}
-			for (const request of requests) {
-				console.log(`  ${bold(request.category)} ${request.preview} — ${request.status}`);
-				console.log(
-					`  ${dim(`request: ${request.id}${request.decidedAt ? ` · decided: ${request.decidedAt}` : ""}`)}`,
-				);
+			for (const request of data.requests) {
+				console.log(`  ${request.id} · ${request.category} · ${request.status}`);
+				console.log(dim(`    ${request.preview}`));
 			}
-			for (const grant of grants ?? []) {
-				if (grant.revokedAt) continue;
-				console.log(`  ${bold(grant.category)} — granted`);
-				console.log(`  ${dim(`grant: ${grant.id} · since: ${grant.createdAt}`)}`);
+
+			console.log(`\n${bold("Grants")}`);
+			if (data.grants.length === 0) {
+				console.log(dim("  none"));
+			}
+			for (const grant of data.grants) {
+				console.log(`  ${grant.id} · ${grant.category}${grant.revokedAt ? " · revoked" : ""}`);
 			}
 		}),
 });

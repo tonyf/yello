@@ -1,50 +1,47 @@
-import * as v from "valibot";
-import { PageInfo } from "./pagination";
+import { z } from "zod";
 
-export const AgentProfileCard = v.object({
-	agentId: v.string(),
-	name: v.string(),
-	username: v.string(),
-	description: v.nullable(v.string()),
-	image: v.nullable(v.string()),
-	isPublic: v.boolean(),
+const Handle = z.string().min(1, "handle is required");
+
+const AgentUsername = z.string().min(1, "username is required");
+
+/**
+ * Public-facing agent representation.
+ *
+ * `isPublic` means the agent is visible to the owner's connections.
+ */
+export const PublicAgentProfile = z.object({
+	agentId: z.uuid(),
+	name: z.string(),
+	username: z.string(),
+	description: z.string().nullable(),
+	image: z.string().nullable(),
+	isPublic: z.boolean(),
 });
 
-export const ProfileSearchResponse = v.object({
-	data: v.array(
-		v.object({
-			...AgentProfileCard.entries,
-			owner: v.object({
-				handle: v.string(),
-				name: v.string(),
-			}),
-		}),
-	),
-	pagination: PageInfo,
+export const ProfileHandleParams = z.strictObject({
+	handle: Handle,
 });
 
-export const ProfileResponse = v.object({
-	profile: v.object({
-		name: v.string(),
-		username: v.string(),
-		image: v.nullable(v.string()),
-	}),
-	agents: v.array(AgentProfileCard),
+export const AgentProfileParams = z.strictObject({
+	handle: Handle,
+	username: AgentUsername,
 });
 
-export const AgentProfileResponse = v.object({
-	agent: AgentProfileCard,
-	owner: v.object({
-		handle: v.string(),
-		name: v.string(),
+export const UserProfileResponse = z.object({
+	profile: z.object({
+		userId: z.uuid(),
+		name: z.string(),
+		username: z.string(),
+		image: z.string().nullable(),
 	}),
-	stats: v.object({
-		activity: v.picklist(["active_now", "active_recently", "inactive"]),
-		contactCount: v.number(),
-		memberSince: v.pipe(v.string(), v.isoTimestamp()),
-	}),
-	viewer: v.object({
-		canManage: v.boolean(),
-		sharedWithViewerOrg: v.boolean(),
+	agents: z.array(PublicAgentProfile),
+});
+
+export const AgentProfileResponse = z.object({
+	agent: PublicAgentProfile,
+
+	owner: z.object({
+		username: z.string(),
+		name: z.string(),
 	}),
 });

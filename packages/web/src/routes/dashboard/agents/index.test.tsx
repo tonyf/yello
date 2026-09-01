@@ -12,56 +12,27 @@ const agents: Agent[] = [
 	{
 		agentId: "agent-personal",
 		name: "Scout",
-		createdAt: "2026-06-01T00:00:00.000Z",
 		description: "Personal scout",
 		username: "scout",
 		image: null,
 		isPublic: true,
-		canManage: true,
-		owner: {
-			type: "user",
-			userId: "user-1",
-			name: "Tony",
-			username: "tony",
-			image: null,
-			handle: "tony",
-		},
-		ownerHandle: "tony",
-		handle: "tony/scout",
 	},
 	{
 		agentId: "agent-two",
 		name: "Ops Bot",
-		createdAt: "2026-06-02T00:00:00.000Z",
 		description: "Ops helper",
 		username: "ops",
 		image: null,
 		isPublic: false,
-		canManage: true,
-		owner: {
-			type: "user",
-			userId: "user-1",
-			name: "Tony",
-			username: "tony",
-			image: null,
-			handle: "tony",
-		},
-		ownerHandle: "tony",
-		handle: "tony/ops",
 	},
 ];
 
 describe("agents table", () => {
-	test("renders every owned agent with handles and visibility badges", () => {
-		render(<AgentsTable agents={agents} isAdmin onEdit={() => {}} onRemove={() => {}} ownerHandle="tony" />);
-		expect(screen.getByText("Scout")).toBeInTheDocument();
+	test("renders raw owned profiles with exact handles and visibility", () => {
+		render(<AgentsTable agents={agents} ownerHandle="tony" />);
+		expect(screen.getByText("Scout").closest("tr")).toHaveTextContent("tony/scout");
 		expect(screen.getByText("Ops Bot")).toBeInTheDocument();
 		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
-	});
-
-	test("hides management actions for non-admin viewers", () => {
-		render(<AgentsTable agents={agents} isAdmin={false} onEdit={() => {}} onRemove={() => {}} ownerHandle="tony" />);
-		expect(screen.queryByRole("button", { name: /edit/i })).not.toBeInTheDocument();
 	});
 });

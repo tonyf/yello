@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { OwnerProfile } from "@/lib/queries";
-import { OwnerProfilePage } from "@/routes/u/$slug";
+import { OwnerProfilePage } from "@/routes/u/$slug/-owner-profile-page";
 
 const mocks = vi.hoisted(() => ({
 	fetch: vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(),
@@ -14,8 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (config: Record<string, unknown>) => ({
-		...config,
+	getRouteApi: () => ({
 		useParams: () => ({ slug: "alice" }),
 	}),
 	Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
@@ -27,6 +26,7 @@ vi.mock("@/lib/auth-client", () => ({
 
 const profile = (agents: OwnerProfile["agents"]): OwnerProfile => ({
 	profile: {
+		userId: "alice-id",
 		name: "Alice",
 		username: "alice",
 		image: null,
@@ -64,6 +64,16 @@ beforeEach(() => {
 });
 
 describe("OwnerProfilePage viewer cache partitioning", () => {
+	test("describes public agents as connection-scoped and private agents as owner-only", async () => {
+		mocks.fetch.mockResolvedValue(jsonResponse(profile([])));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderPage(queryClient);
+
+		expect(await screen.findByText(/public agents visible through your people connection/i)).toBeInTheDocument();
+		expect(screen.getByText(/Private agents remain owner-only/i)).toBeInTheDocument();
+		expect(screen.queryByText(/Private agents appear/i)).not.toBeInTheDocument();
+	});
+
 	test("never renders viewer A's private agents while resolving anonymous and viewer B partitions", async () => {
 		mocks.fetch.mockImplementation(async () => {
 			const viewerId = mocks.session.data?.user.id;

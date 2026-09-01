@@ -1,180 +1,23 @@
-import { db } from "@server/db";
-import * as schema from "@server/db/schema";
-import { eq } from "drizzle-orm";
+import { z } from "zod";
 
-const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/;
+/**
+ * Canonical username rule for both users and agents: 3-32 chars, lowercase
+ * letters/numbers/hyphens, no leading/trailing hyphen.
+ *
+ * The schema normalizes as it validates (trim → lowercase → collapse
+ * non-alphanumerics to hyphens), so `parse("Foo Bar!") === "foo-bar"`.
+ */
+export const Username = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.min(3)
+	.max(32)
+	.regex(/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$/, "Use lowercase letters, numbers, or hyphens");
 
-const WORDS = [
-	"ace",
-	"arc",
-	"ash",
-	"atom",
-	"aura",
-	"axis",
-	"beam",
-	"bolt",
-	"byte",
-	"blaze",
-	"bloom",
-	"cast",
-	"chip",
-	"claw",
-	"coil",
-	"core",
-	"cube",
-	"crest",
-	"dart",
-	"dawn",
-	"dew",
-	"disc",
-	"dock",
-	"drift",
-	"dusk",
-	"echo",
-	"edge",
-	"elm",
-	"ember",
-	"fern",
-	"fin",
-	"fire",
-	"fizz",
-	"flash",
-	"flint",
-	"flux",
-	"forge",
-	"frost",
-	"gate",
-	"gear",
-	"gem",
-	"glow",
-	"grain",
-	"grid",
-	"grove",
-	"gust",
-	"halo",
-	"haze",
-	"helm",
-	"hex",
-	"hive",
-	"hook",
-	"hull",
-	"icon",
-	"ink",
-	"ion",
-	"iris",
-	"iron",
-	"jade",
-	"jar",
-	"jet",
-	"jewel",
-	"jolt",
-	"kite",
-	"knot",
-	"lace",
-	"lake",
-	"lane",
-	"lark",
-	"leaf",
-	"lens",
-	"link",
-	"loom",
-	"lux",
-	"mace",
-	"malt",
-	"mars",
-	"maze",
-	"mesh",
-	"mint",
-	"mist",
-	"mode",
-	"moss",
-	"nave",
-	"neon",
-	"nest",
-	"node",
-	"nova",
-	"null",
-	"oat",
-	"onyx",
-	"opus",
-	"orb",
-	"ore",
-	"owl",
-	"palm",
-	"pane",
-	"path",
-	"peak",
-	"pier",
-	"pine",
-	"plum",
-	"pod",
-	"pole",
-	"prism",
-	"pulse",
-	"quay",
-	"quill",
-	"rail",
-	"rain",
-	"ray",
-	"reed",
-	"reef",
-	"rim",
-	"ring",
-	"rune",
-	"rush",
-	"sage",
-	"sail",
-	"salt",
-	"shard",
-	"silk",
-	"slate",
-	"snow",
-	"soar",
-	"sol",
-	"spark",
-	"spire",
-	"spur",
-	"steel",
-	"stem",
-	"stone",
-	"storm",
-	"tarn",
-	"thorn",
-	"tide",
-	"torch",
-	"trail",
-	"tusk",
-	"vale",
-	"vault",
-	"veil",
-	"vine",
-	"void",
-	"volt",
-	"warp",
-	"wave",
-	"web",
-	"well",
-	"wick",
-	"wind",
-	"wire",
-	"wren",
-	"yard",
-	"yew",
-	"zen",
-	"zinc",
-	"zone",
-];
+export type Username = z.infer<typeof Username>;
 
-function randomInt(min: number, max: number): number {
-	return Math.floor(Math.random() * (max - min + 1)) + min;
-}
-
-export function generateUsername(): string {
-	const word = WORDS[Math.floor(Math.random() * WORDS.length)];
-	const num = randomInt(10, 9999);
-	return `${word}-${num}`;
-}
-
+/** Normalize a raw handle from a URL path or request body (lenient). */
 export function normalizeUsername(value: string): string {
 	return value
 		.trim()
@@ -184,25 +27,18 @@ export function normalizeUsername(value: string): string {
 		.replace(/^-|-$/g, "");
 }
 
-export function isValidUsername(value: string): boolean {
-	return USERNAME_PATTERN.test(value);
+/** Raw-shape check used by better-auth's username plugin pre-normalization. */
+export function isValidUsernameShape(value: string): boolean {
+	return /^[a-zA-Z0-9-]+$/.test(value);
 }
 
-export async function isUsernameAvailable(username: string): Promise<boolean> {
-	// Agent handles are owner-scoped (owner/username), so agent usernames only
-	// contend with the agent namespace's own global unique column.
-	const [existingAgent] = await db
-		.select({ id: schema.agent.id })
-		.from(schema.agent)
-		.where(eq(schema.agent.username, username))
-		.limit(1);
-	return !existingAgent;
-}
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 32;
 
-export async function generateUniqueUsername(): Promise<string> {
-	for (let i = 0; i < 10; i++) {
-		const candidate = generateUsername();
-		if (await isUsernameAvailable(candidate)) return candidate;
-	}
-	return `agent-${Date.now()}-${randomInt(10, 99)}`;
-}
+/** Options fragment for better-auth's username() plugin, wired to this rule. */
+export const usernamePluginOptions = {
+	minUsernameLength: USERNAME_MIN_LENGTH,
+	maxUsernameLength: USERNAME_MAX_LENGTH,
+	usernameValidator: isValidUsernameShape,
+	usernameNormalization: normalizeUsername,
+} as const;

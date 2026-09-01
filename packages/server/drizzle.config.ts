@@ -8,13 +8,14 @@ if (!databaseUrl) {
 	throw new Error("DATABASE_URL is required to run Drizzle migrations.");
 }
 
+const isProduction = process.env.NODE_ENV === "production";
+
 export default defineConfig({
 	out: process.env.DRIZZLE_OUT ?? "./drizzle",
 	schema: "./src/db/schema/index.ts",
 	dialect: "postgresql",
 	dbCredentials: {
-		// Same Portless hostname -> local port resolution the server uses (src/db/index.ts).
-		url: resolvePortlessUrl(databaseUrl),
-		ssl: process.env.NODE_ENV === "production",
+		url: isProduction ? databaseUrl : resolvePortlessUrl(databaseUrl),
+		ssl: isProduction,
 	},
 });

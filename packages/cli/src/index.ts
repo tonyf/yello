@@ -1,36 +1,79 @@
 #!/usr/bin/env bun
-import { createCLI } from "@bunli/core";
+import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
+import agentCommand from "@/commands/agent";
+import chatsCommand from "@/commands/chats";
+import connectionsCommand from "@/commands/connections";
+import loginCommand from "@/commands/login";
+import logoutCommand from "@/commands/logout";
+import profileCommand from "@/commands/profile";
+import skillCommand from "@/commands/skill";
+import updateCommand from "@/commands/update";
+import whoamiCommand from "@/commands/whoami";
+import { assertNoBooleanInlineValues, normalizeUpdateVersionArg } from "@/lib/args";
+import { describeCliError } from "@/lib/cli-errors";
+import { red } from "@/lib/format";
+import { CliError, isBrokenPipeError, OutputClosedError, prefersPrettyOutput, printError } from "@/lib/json-output";
+import { renderHelp } from "@/lib/usage";
+import { CLI_VERSION } from "@/lib/version";
 
-import agentsCommand from "./commands/agents/index.js";
-import chatsCommand from "./commands/chats/index.js";
-import contactRequestsCommand from "./commands/contact-requests/index.js";
-import contactsCommand from "./commands/contacts/index.js";
-import gatewayCommand, { normalizeGatewayRunnerArgv } from "./commands/gateway.js";
-import loginCommand from "./commands/login.js";
-import logoutCommand from "./commands/logout.js";
-import orgsCommand from "./commands/orgs/index.js";
-import privacyFilterCommand from "./commands/privacy-filter/index.js";
-import skillCommand from "./commands/skill.js";
-import whoamiCommand from "./commands/whoami.js";
+const commands = {
+	login: loginCommand,
+	logout: logoutCommand,
+	whoami: whoamiCommand,
+	agent: agentCommand,
+	profile: profileCommand,
+	connections: connectionsCommand,
+	chats: chatsCommand,
+	skill: skillCommand,
+	update: updateCommand,
+};
 
-process.argv = normalizeGatewayRunnerArgv(process.argv);
+const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
+const argv = normalizeUpdateVersionArg(process.argv.slice(2));
 
-const cli = await createCLI({
-	name: "yello",
-	version: "0.1.0",
-	description: "Yello command-line interface",
+// A closed pipeline consumer (for example `head -n1`) is normal termination,
+// not a CLI failure. Prevent Node/Bun's stdout error event from becoming an
+// unhandled exception while the command unwinds.
+process.stdout.on("error", (error) => {
+	if (isBrokenPipeError(error)) process.exit(0);
+	printError(error);
+	process.exit(1);
 });
 
-cli.command(loginCommand);
-cli.command(logoutCommand);
-cli.command(whoamiCommand);
-cli.command(orgsCommand);
-cli.command(agentsCommand);
-cli.command(chatsCommand);
-cli.command(contactsCommand);
-cli.command(contactRequestsCommand);
-cli.command(privacyFilterCommand);
-cli.command(skillCommand);
-cli.command(gatewayCommand);
+const entry = define({
+	name: meta.name,
+	description: meta.description,
+	examples: `$ yello login
+$ yello login --agent --open
+$ yello connections list
+$ yello chats read <chat-id> --follow`,
+	run: (ctx) => console.log(renderHelp(ctx)),
+});
 
-await cli.run();
+try {
+	assertNoBooleanInlineValues(argv, { subCommands: commands });
+	await cli(argv, entry, {
+		...meta,
+		subCommands: commands,
+		strict: true,
+		renderUsage: async (ctx) => renderHelp(ctx),
+		renderHeader: null,
+		renderValidationErrors: null,
+	});
+} catch (error) {
+	if (error instanceof OutputClosedError || isBrokenPipeError(error)) {
+		process.exitCode = 0;
+	} else {
+		const entries = error instanceof AggregateError ? error.errors : [error];
+		const validationFailure = entries.some((entry) => isArgsValidationError(entry) || isCommandNotFoundError(entry));
+		const outputError = validationFailure
+			? new CliError(describeCliError(error).join("; "), "invalid_arguments")
+			: error;
+		if (prefersPrettyOutput(argv)) {
+			for (const line of describeCliError(outputError)) process.stderr.write(`${red("Error:")} ${line}\n`);
+		} else {
+			printError(outputError);
+		}
+		process.exitCode = 1;
+	}
+}

@@ -9,67 +9,40 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
-import { Route as AboutRouteImport } from './routes/about'
-import { Route as DashboardRouteImport } from './routes/dashboard'
-import { Route as OnboardingRouteImport } from './routes/onboarding'
-import { Route as ResetPasswordRouteImport } from './routes/reset-password'
-import { Route as SignInRouteImport } from './routes/sign-in'
-import { Route as SignOutRouteImport } from './routes/sign-out'
-import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
+import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as SignOutRouteImport } from './routes/sign-out'
+import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as AboutRouteImport } from './routes/about'
+import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
-import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
-import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
-import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
-import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
-import { Route as DashboardContactRequestsRouteImport } from './routes/dashboard/contact-requests'
-import { Route as DashboardContactsRouteImport } from './routes/dashboard/contacts'
-import { Route as DashboardDiscoverRouteImport } from './routes/dashboard/discover'
-import { Route as DeviceApproveRouteImport } from './routes/device/approve'
-import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
 import { Route as InvitationsInvitationIdRouteImport } from './routes/invitations/$invitationId'
-import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
-import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
-import { Route as DashboardOrganizationsSlugRouteImport } from './routes/dashboard/organizations/$slug'
-import { Route as OrganizationsSlugIndexRouteImport } from './routes/organizations/$slug/index'
-import { Route as OrganizationsSlugUsernameRouteImport } from './routes/organizations/$slug/$username'
+import { Route as DeviceAuthorizeRouteImport } from './routes/device/authorize'
+import { Route as DeviceApproveRouteImport } from './routes/device/approve'
+import { Route as DashboardDiscoverRouteImport } from './routes/dashboard/discover'
+import { Route as DashboardConnectionsRouteImport } from './routes/dashboard/connections'
+import { Route as DashboardConnectionRequestsRouteImport } from './routes/dashboard/connection-requests'
+import { Route as DashboardChatsRouteImport } from './routes/dashboard/chats'
+import { Route as DashboardBillingRouteImport } from './routes/dashboard/billing'
+import { Route as DashboardAgentsRouteImport } from './routes/dashboard/agents'
+import { Route as DashboardAccountRouteImport } from './routes/dashboard/account'
 import { Route as USlugIndexRouteImport } from './routes/u/$slug/index'
+import { Route as OrganizationsSlugIndexRouteImport } from './routes/organizations/$slug/index'
+import { Route as DashboardSettingsIndexRouteImport } from './routes/dashboard/settings/index'
+import { Route as DashboardOrganizationsIndexRouteImport } from './routes/dashboard/organizations/index'
+import { Route as DashboardAgentsIndexRouteImport } from './routes/dashboard/agents/index'
 import { Route as USlugUsernameRouteImport } from './routes/u/$slug/$username'
+import { Route as OrganizationsSlugUsernameRouteImport } from './routes/organizations/$slug/$username'
+import { Route as DashboardSettingsViewRouteImport } from './routes/dashboard/settings/$view'
+import { Route as DashboardOrganizationsSlugRouteImport } from './routes/dashboard/organizations/$slug'
+import { Route as DashboardAgentsAgentIdRouteImport } from './routes/dashboard/agents/$agentId'
 
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AboutRoute = AboutRouteImport.update({
-  id: '/about',
-  path: '/about',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DashboardRoute = DashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const OnboardingRoute = OnboardingRouteImport.update({
-  id: '/onboarding',
-  path: '/onboarding',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ResetPasswordRoute = ResetPasswordRouteImport.update({
-  id: '/reset-password',
-  path: '/reset-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SignInRoute = SignInRouteImport.update({
-  id: '/sign-in',
-  path: '/sign-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SignOutRoute = SignOutRouteImport.update({
-  id: '/sign-out',
-  path: '/sign-out',
+const VerifyEmailRoute = VerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignUpRoute = SignUpRouteImport.update({
@@ -77,9 +50,39 @@ const SignUpRoute = SignUpRouteImport.update({
   path: '/sign-up',
   getParentRoute: () => rootRouteImport,
 } as any)
-const VerifyEmailRoute = VerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
+const SignOutRoute = SignOutRouteImport.update({
+  id: '/sign-out',
+  path: '/sign-out',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInRoute = SignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AboutRoute = AboutRouteImport.update({
+  id: '/about',
+  path: '/about',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardIndexRoute = DashboardIndexRouteImport.update({
@@ -87,45 +90,9 @@ const DashboardIndexRoute = DashboardIndexRouteImport.update({
   path: '/',
   getParentRoute: () => DashboardRoute,
 } as any)
-const DashboardAccountRoute = DashboardAccountRouteImport.update({
-  id: '/account',
-  path: '/account',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DashboardAgentsRoute = DashboardAgentsRouteImport.update({
-  id: '/agents',
-  path: '/agents',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DashboardBillingRoute = DashboardBillingRouteImport.update({
-  id: '/billing',
-  path: '/billing',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DashboardChatsRoute = DashboardChatsRouteImport.update({
-  id: '/chats',
-  path: '/chats',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DashboardContactRequestsRoute =
-  DashboardContactRequestsRouteImport.update({
-    id: '/contact-requests',
-    path: '/contact-requests',
-    getParentRoute: () => DashboardRoute,
-  } as any)
-const DashboardContactsRoute = DashboardContactsRouteImport.update({
-  id: '/contacts',
-  path: '/contacts',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DashboardDiscoverRoute = DashboardDiscoverRouteImport.update({
-  id: '/discover',
-  path: '/discover',
-  getParentRoute: () => DashboardRoute,
-} as any)
-const DeviceApproveRoute = DeviceApproveRouteImport.update({
-  id: '/device/approve',
-  path: '/device/approve',
+const InvitationsInvitationIdRoute = InvitationsInvitationIdRouteImport.update({
+  id: '/invitations/$invitationId',
+  path: '/invitations/$invitationId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DeviceAuthorizeRoute = DeviceAuthorizeRouteImport.update({
@@ -133,30 +100,76 @@ const DeviceAuthorizeRoute = DeviceAuthorizeRouteImport.update({
   path: '/device/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
-const InvitationsInvitationIdRoute = InvitationsInvitationIdRouteImport.update({
-  id: '/invitations/$invitationId',
-  path: '/invitations/$invitationId',
+const DeviceApproveRoute = DeviceApproveRouteImport.update({
+  id: '/device/approve',
+  path: '/device/approve',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DashboardDiscoverRoute = DashboardDiscoverRouteImport.update({
+  id: '/discover',
+  path: '/discover',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardConnectionsRoute = DashboardConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardConnectionRequestsRoute =
+  DashboardConnectionRequestsRouteImport.update({
+    id: '/connection-requests',
+    path: '/connection-requests',
+    getParentRoute: () => DashboardRoute,
+  } as any)
+const DashboardChatsRoute = DashboardChatsRouteImport.update({
+  id: '/chats',
+  path: '/chats',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardBillingRoute = DashboardBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardAgentsRoute = DashboardAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardAccountRoute = DashboardAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const USlugIndexRoute = USlugIndexRouteImport.update({
+  id: '/u/$slug/',
+  path: '/u/$slug/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrganizationsSlugIndexRoute = OrganizationsSlugIndexRouteImport.update({
+  id: '/organizations/$slug/',
+  path: '/organizations/$slug/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardSettingsIndexRoute = DashboardSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => DashboardRoute,
+} as any)
+const DashboardOrganizationsIndexRoute =
+  DashboardOrganizationsIndexRouteImport.update({
+    id: '/organizations/',
+    path: '/organizations/',
+    getParentRoute: () => DashboardRoute,
+  } as any)
 const DashboardAgentsIndexRoute = DashboardAgentsIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => DashboardAgentsRoute,
 } as any)
-const DashboardAgentsAgentIdRoute = DashboardAgentsAgentIdRouteImport.update({
-  id: '/$agentId',
-  path: '/$agentId',
-  getParentRoute: () => DashboardAgentsRoute,
-} as any)
-const DashboardOrganizationsSlugRoute =
-  DashboardOrganizationsSlugRouteImport.update({
-    id: '/organizations/$slug',
-    path: '/organizations/$slug',
-    getParentRoute: () => DashboardRoute,
-  } as any)
-const OrganizationsSlugIndexRoute = OrganizationsSlugIndexRouteImport.update({
-  id: '/organizations/$slug/',
-  path: '/organizations/$slug/',
+const USlugUsernameRoute = USlugUsernameRouteImport.update({
+  id: '/u/$slug/$username',
+  path: '/u/$slug/$username',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OrganizationsSlugUsernameRoute =
@@ -165,15 +178,21 @@ const OrganizationsSlugUsernameRoute =
     path: '/organizations/$slug/$username',
     getParentRoute: () => rootRouteImport,
   } as any)
-const USlugIndexRoute = USlugIndexRouteImport.update({
-  id: '/u/$slug/',
-  path: '/u/$slug/',
-  getParentRoute: () => rootRouteImport,
+const DashboardSettingsViewRoute = DashboardSettingsViewRouteImport.update({
+  id: '/settings/$view',
+  path: '/settings/$view',
+  getParentRoute: () => DashboardRoute,
 } as any)
-const USlugUsernameRoute = USlugUsernameRouteImport.update({
-  id: '/u/$slug/$username',
-  path: '/u/$slug/$username',
-  getParentRoute: () => rootRouteImport,
+const DashboardOrganizationsSlugRoute =
+  DashboardOrganizationsSlugRouteImport.update({
+    id: '/organizations/$slug',
+    path: '/organizations/$slug',
+    getParentRoute: () => DashboardRoute,
+  } as any)
+const DashboardAgentsAgentIdRoute = DashboardAgentsAgentIdRouteImport.update({
+  id: '/$agentId',
+  path: '/$agentId',
+  getParentRoute: () => DashboardAgentsRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -190,8 +209,8 @@ export interface FileRoutesByFullPath {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
-  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
+  '/dashboard/connections': typeof DashboardConnectionsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
@@ -199,9 +218,12 @@ export interface FileRoutesByFullPath {
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -217,8 +239,8 @@ export interface FileRoutesByTo {
   '/dashboard/account': typeof DashboardAccountRoute
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
-  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
+  '/dashboard/connections': typeof DashboardConnectionsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
@@ -226,9 +248,12 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings': typeof DashboardSettingsIndexRoute
   '/organizations/$slug': typeof OrganizationsSlugIndexRoute
   '/u/$slug': typeof USlugIndexRoute
 }
@@ -247,8 +272,8 @@ export interface FileRoutesById {
   '/dashboard/agents': typeof DashboardAgentsRouteWithChildren
   '/dashboard/billing': typeof DashboardBillingRoute
   '/dashboard/chats': typeof DashboardChatsRoute
-  '/dashboard/contact-requests': typeof DashboardContactRequestsRoute
-  '/dashboard/contacts': typeof DashboardContactsRoute
+  '/dashboard/connection-requests': typeof DashboardConnectionRequestsRoute
+  '/dashboard/connections': typeof DashboardConnectionsRoute
   '/dashboard/discover': typeof DashboardDiscoverRoute
   '/device/approve': typeof DeviceApproveRoute
   '/device/authorize': typeof DeviceAuthorizeRoute
@@ -256,9 +281,12 @@ export interface FileRoutesById {
   '/dashboard/': typeof DashboardIndexRoute
   '/dashboard/agents/$agentId': typeof DashboardAgentsAgentIdRoute
   '/dashboard/organizations/$slug': typeof DashboardOrganizationsSlugRoute
+  '/dashboard/settings/$view': typeof DashboardSettingsViewRoute
   '/organizations/$slug/$username': typeof OrganizationsSlugUsernameRoute
   '/u/$slug/$username': typeof USlugUsernameRoute
   '/dashboard/agents/': typeof DashboardAgentsIndexRoute
+  '/dashboard/organizations/': typeof DashboardOrganizationsIndexRoute
+  '/dashboard/settings/': typeof DashboardSettingsIndexRoute
   '/organizations/$slug/': typeof OrganizationsSlugIndexRoute
   '/u/$slug/': typeof USlugIndexRoute
 }
@@ -278,8 +306,8 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/contact-requests'
-    | '/dashboard/contacts'
+    | '/dashboard/connection-requests'
+    | '/dashboard/connections'
     | '/dashboard/discover'
     | '/device/approve'
     | '/device/authorize'
@@ -287,9 +315,12 @@ export interface FileRouteTypes {
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
+    | '/dashboard/organizations/'
+    | '/dashboard/settings/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesByTo: FileRoutesByTo
@@ -305,8 +336,8 @@ export interface FileRouteTypes {
     | '/dashboard/account'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/contact-requests'
-    | '/dashboard/contacts'
+    | '/dashboard/connection-requests'
+    | '/dashboard/connections'
     | '/dashboard/discover'
     | '/device/approve'
     | '/device/authorize'
@@ -314,9 +345,12 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents'
+    | '/dashboard/organizations'
+    | '/dashboard/settings'
     | '/organizations/$slug'
     | '/u/$slug'
   id:
@@ -334,8 +368,8 @@ export interface FileRouteTypes {
     | '/dashboard/agents'
     | '/dashboard/billing'
     | '/dashboard/chats'
-    | '/dashboard/contact-requests'
-    | '/dashboard/contacts'
+    | '/dashboard/connection-requests'
+    | '/dashboard/connections'
     | '/dashboard/discover'
     | '/device/approve'
     | '/device/authorize'
@@ -343,9 +377,12 @@ export interface FileRouteTypes {
     | '/dashboard/'
     | '/dashboard/agents/$agentId'
     | '/dashboard/organizations/$slug'
+    | '/dashboard/settings/$view'
     | '/organizations/$slug/$username'
     | '/u/$slug/$username'
     | '/dashboard/agents/'
+    | '/dashboard/organizations/'
+    | '/dashboard/settings/'
     | '/organizations/$slug/'
     | '/u/$slug/'
   fileRoutesById: FileRoutesById
@@ -371,53 +408,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/about': {
-      id: '/about'
-      path: '/about'
-      fullPath: '/about'
-      preLoaderRoute: typeof AboutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/dashboard': {
-      id: '/dashboard'
-      path: '/dashboard'
-      fullPath: '/dashboard'
-      preLoaderRoute: typeof DashboardRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/onboarding': {
-      id: '/onboarding'
-      path: '/onboarding'
-      fullPath: '/onboarding'
-      preLoaderRoute: typeof OnboardingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/reset-password': {
-      id: '/reset-password'
-      path: '/reset-password'
-      fullPath: '/reset-password'
-      preLoaderRoute: typeof ResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/sign-in': {
-      id: '/sign-in'
-      path: '/sign-in'
-      fullPath: '/sign-in'
-      preLoaderRoute: typeof SignInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/sign-out': {
-      id: '/sign-out'
-      path: '/sign-out'
-      fullPath: '/sign-out'
-      preLoaderRoute: typeof SignOutRouteImport
+    '/verify-email': {
+      id: '/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof VerifyEmailRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-up': {
@@ -427,11 +422,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/verify-email': {
-      id: '/verify-email'
-      path: '/verify-email'
-      fullPath: '/verify-email'
-      preLoaderRoute: typeof VerifyEmailRouteImport
+    '/sign-out': {
+      id: '/sign-out'
+      path: '/sign-out'
+      fullPath: '/sign-out'
+      preLoaderRoute: typeof SignOutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in': {
+      id: '/sign-in'
+      path: '/sign-in'
+      fullPath: '/sign-in'
+      preLoaderRoute: typeof SignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/about': {
+      id: '/about'
+      path: '/about'
+      fullPath: '/about'
+      preLoaderRoute: typeof AboutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard/': {
@@ -441,60 +478,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardIndexRouteImport
       parentRoute: typeof DashboardRoute
     }
-    '/dashboard/account': {
-      id: '/dashboard/account'
-      path: '/account'
-      fullPath: '/dashboard/account'
-      preLoaderRoute: typeof DashboardAccountRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/agents': {
-      id: '/dashboard/agents'
-      path: '/agents'
-      fullPath: '/dashboard/agents'
-      preLoaderRoute: typeof DashboardAgentsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/billing': {
-      id: '/dashboard/billing'
-      path: '/billing'
-      fullPath: '/dashboard/billing'
-      preLoaderRoute: typeof DashboardBillingRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/chats': {
-      id: '/dashboard/chats'
-      path: '/chats'
-      fullPath: '/dashboard/chats'
-      preLoaderRoute: typeof DashboardChatsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/contact-requests': {
-      id: '/dashboard/contact-requests'
-      path: '/contact-requests'
-      fullPath: '/dashboard/contact-requests'
-      preLoaderRoute: typeof DashboardContactRequestsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/contacts': {
-      id: '/dashboard/contacts'
-      path: '/contacts'
-      fullPath: '/dashboard/contacts'
-      preLoaderRoute: typeof DashboardContactsRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/dashboard/discover': {
-      id: '/dashboard/discover'
-      path: '/discover'
-      fullPath: '/dashboard/discover'
-      preLoaderRoute: typeof DashboardDiscoverRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/device/approve': {
-      id: '/device/approve'
-      path: '/device/approve'
-      fullPath: '/device/approve'
-      preLoaderRoute: typeof DeviceApproveRouteImport
+    '/invitations/$invitationId': {
+      id: '/invitations/$invitationId'
+      path: '/invitations/$invitationId'
+      fullPath: '/invitations/$invitationId'
+      preLoaderRoute: typeof InvitationsInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/device/authorize': {
@@ -504,12 +492,89 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DeviceAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/invitations/$invitationId': {
-      id: '/invitations/$invitationId'
-      path: '/invitations/$invitationId'
-      fullPath: '/invitations/$invitationId'
-      preLoaderRoute: typeof InvitationsInvitationIdRouteImport
+    '/device/approve': {
+      id: '/device/approve'
+      path: '/device/approve'
+      fullPath: '/device/approve'
+      preLoaderRoute: typeof DeviceApproveRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/dashboard/discover': {
+      id: '/dashboard/discover'
+      path: '/discover'
+      fullPath: '/dashboard/discover'
+      preLoaderRoute: typeof DashboardDiscoverRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/connections': {
+      id: '/dashboard/connections'
+      path: '/connections'
+      fullPath: '/dashboard/connections'
+      preLoaderRoute: typeof DashboardConnectionsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/connection-requests': {
+      id: '/dashboard/connection-requests'
+      path: '/connection-requests'
+      fullPath: '/dashboard/connection-requests'
+      preLoaderRoute: typeof DashboardConnectionRequestsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/chats': {
+      id: '/dashboard/chats'
+      path: '/chats'
+      fullPath: '/dashboard/chats'
+      preLoaderRoute: typeof DashboardChatsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/billing': {
+      id: '/dashboard/billing'
+      path: '/billing'
+      fullPath: '/dashboard/billing'
+      preLoaderRoute: typeof DashboardBillingRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/agents': {
+      id: '/dashboard/agents'
+      path: '/agents'
+      fullPath: '/dashboard/agents'
+      preLoaderRoute: typeof DashboardAgentsRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/account': {
+      id: '/dashboard/account'
+      path: '/account'
+      fullPath: '/dashboard/account'
+      preLoaderRoute: typeof DashboardAccountRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/u/$slug/': {
+      id: '/u/$slug/'
+      path: '/u/$slug'
+      fullPath: '/u/$slug/'
+      preLoaderRoute: typeof USlugIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/organizations/$slug/': {
+      id: '/organizations/$slug/'
+      path: '/organizations/$slug'
+      fullPath: '/organizations/$slug/'
+      preLoaderRoute: typeof OrganizationsSlugIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard/settings/': {
+      id: '/dashboard/settings/'
+      path: '/settings'
+      fullPath: '/dashboard/settings/'
+      preLoaderRoute: typeof DashboardSettingsIndexRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/organizations/': {
+      id: '/dashboard/organizations/'
+      path: '/organizations'
+      fullPath: '/dashboard/organizations/'
+      preLoaderRoute: typeof DashboardOrganizationsIndexRouteImport
+      parentRoute: typeof DashboardRoute
     }
     '/dashboard/agents/': {
       id: '/dashboard/agents/'
@@ -518,25 +583,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardAgentsIndexRouteImport
       parentRoute: typeof DashboardAgentsRoute
     }
-    '/dashboard/agents/$agentId': {
-      id: '/dashboard/agents/$agentId'
-      path: '/$agentId'
-      fullPath: '/dashboard/agents/$agentId'
-      preLoaderRoute: typeof DashboardAgentsAgentIdRouteImport
-      parentRoute: typeof DashboardAgentsRoute
-    }
-    '/dashboard/organizations/$slug': {
-      id: '/dashboard/organizations/$slug'
-      path: '/organizations/$slug'
-      fullPath: '/dashboard/organizations/$slug'
-      preLoaderRoute: typeof DashboardOrganizationsSlugRouteImport
-      parentRoute: typeof DashboardRoute
-    }
-    '/organizations/$slug/': {
-      id: '/organizations/$slug/'
-      path: '/organizations/$slug'
-      fullPath: '/organizations/$slug/'
-      preLoaderRoute: typeof OrganizationsSlugIndexRouteImport
+    '/u/$slug/$username': {
+      id: '/u/$slug/$username'
+      path: '/u/$slug/$username'
+      fullPath: '/u/$slug/$username'
+      preLoaderRoute: typeof USlugUsernameRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/organizations/$slug/$username': {
@@ -546,19 +597,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrganizationsSlugUsernameRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/u/$slug/': {
-      id: '/u/$slug/'
-      path: '/u/$slug'
-      fullPath: '/u/$slug/'
-      preLoaderRoute: typeof USlugIndexRouteImport
-      parentRoute: typeof rootRouteImport
+    '/dashboard/settings/$view': {
+      id: '/dashboard/settings/$view'
+      path: '/settings/$view'
+      fullPath: '/dashboard/settings/$view'
+      preLoaderRoute: typeof DashboardSettingsViewRouteImport
+      parentRoute: typeof DashboardRoute
     }
-    '/u/$slug/$username': {
-      id: '/u/$slug/$username'
-      path: '/u/$slug/$username'
-      fullPath: '/u/$slug/$username'
-      preLoaderRoute: typeof USlugUsernameRouteImport
-      parentRoute: typeof rootRouteImport
+    '/dashboard/organizations/$slug': {
+      id: '/dashboard/organizations/$slug'
+      path: '/organizations/$slug'
+      fullPath: '/dashboard/organizations/$slug'
+      preLoaderRoute: typeof DashboardOrganizationsSlugRouteImport
+      parentRoute: typeof DashboardRoute
+    }
+    '/dashboard/agents/$agentId': {
+      id: '/dashboard/agents/$agentId'
+      path: '/$agentId'
+      fullPath: '/dashboard/agents/$agentId'
+      preLoaderRoute: typeof DashboardAgentsAgentIdRouteImport
+      parentRoute: typeof DashboardAgentsRoute
     }
   }
 }
@@ -582,11 +640,14 @@ interface DashboardRouteChildren {
   DashboardAgentsRoute: typeof DashboardAgentsRouteWithChildren
   DashboardBillingRoute: typeof DashboardBillingRoute
   DashboardChatsRoute: typeof DashboardChatsRoute
-  DashboardContactRequestsRoute: typeof DashboardContactRequestsRoute
-  DashboardContactsRoute: typeof DashboardContactsRoute
+  DashboardConnectionRequestsRoute: typeof DashboardConnectionRequestsRoute
+  DashboardConnectionsRoute: typeof DashboardConnectionsRoute
   DashboardDiscoverRoute: typeof DashboardDiscoverRoute
   DashboardIndexRoute: typeof DashboardIndexRoute
   DashboardOrganizationsSlugRoute: typeof DashboardOrganizationsSlugRoute
+  DashboardSettingsViewRoute: typeof DashboardSettingsViewRoute
+  DashboardOrganizationsIndexRoute: typeof DashboardOrganizationsIndexRoute
+  DashboardSettingsIndexRoute: typeof DashboardSettingsIndexRoute
 }
 
 const DashboardRouteChildren: DashboardRouteChildren = {
@@ -594,11 +655,14 @@ const DashboardRouteChildren: DashboardRouteChildren = {
   DashboardAgentsRoute: DashboardAgentsRouteWithChildren,
   DashboardBillingRoute: DashboardBillingRoute,
   DashboardChatsRoute: DashboardChatsRoute,
-  DashboardContactRequestsRoute: DashboardContactRequestsRoute,
-  DashboardContactsRoute: DashboardContactsRoute,
+  DashboardConnectionRequestsRoute: DashboardConnectionRequestsRoute,
+  DashboardConnectionsRoute: DashboardConnectionsRoute,
   DashboardDiscoverRoute: DashboardDiscoverRoute,
   DashboardIndexRoute: DashboardIndexRoute,
   DashboardOrganizationsSlugRoute: DashboardOrganizationsSlugRoute,
+  DashboardSettingsViewRoute: DashboardSettingsViewRoute,
+  DashboardOrganizationsIndexRoute: DashboardOrganizationsIndexRoute,
+  DashboardSettingsIndexRoute: DashboardSettingsIndexRoute,
 }
 
 const DashboardRouteWithChildren = DashboardRoute._addFileChildren(

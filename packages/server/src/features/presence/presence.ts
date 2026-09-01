@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { broadcastPresenceInvalidation } from "./fanout";
+import { publishPresenceInvalidation } from "./fanout";
 import {
 	logPresenceDegraded,
 	type PresenceAdapter,
@@ -10,10 +10,21 @@ import {
 } from "./store";
 
 /**
- * Session lifecycle and snapshot projection. Agents hold short leases that
- * heartbeat renewals keep alive; watchers see one aggregated snapshot per
- * agent. Persistence goes through the adapter seam so tests can swap Redis
- * for an in-memory store.
+ * Presence service layer.
+ *
+ * This module owns the application semantics of presence:
+ *
+ * - agents create short-lived presence sessions ("leases")
+ * - heartbeats renew those sessions
+ * - an agent may have multiple concurrent sessions/devices
+ * - public presence is the aggregation of all non-expired sessions
+ * - successful observable mutations emit advisory invalidations for SSE
+ *
+ * Persistence is delegated to PresenceAdapter. Production uses Redis while
+ * tests may supply an in-memory adapter.
+ *
+ * Presence is intentionally ephemeral. Redis is the source of truth for
+ * current presence; no durable history is maintained here.
  */
 
 export type PresencePublicStatus = "online" | "offline" | "unknown";
@@ -25,7 +36,14 @@ export type PresenceSnapshot = {
 };
 
 export type PresenceSnapshotResponse = {
+	/**
+	 * False when the backing presence store could not be read.
+	 *
+	 * Callers should interpret snapshots as "unknown" rather than "offline"
+	 * when availability is false.
+	 */
 	available: boolean;
+
 	asOf: string;
 	snapshots: PresenceSnapshot[];
 };
@@ -42,28 +60,58 @@ const DEFAULT_HEARTBEAT_SECONDS = 20;
 const DEFAULT_MAX_SESSIONS_PER_AGENT = 8;
 const DEFAULT_KEY_TTL_SECONDS = 5 * 60;
 
+/**
+ * How long a session remains present without another heartbeat.
+ */
 export const PRESENCE_LEASE_TTL_SECONDS = positiveInt(
 	process.env.PRESENCE_LEASE_TTL_SECONDS,
 	DEFAULT_LEASE_TTL_SECONDS,
 );
+
+/**
+ * Recommended heartbeat cadence returned to clients.
+ *
+ * This should remain comfortably shorter than the lease TTL.
+ */
 export const PRESENCE_HEARTBEAT_INTERVAL_SECONDS = positiveInt(
 	process.env.PRESENCE_HEARTBEAT_INTERVAL_SECONDS,
 	DEFAULT_HEARTBEAT_SECONDS,
 );
+
+/**
+ * Bound on concurrent sessions/devices retained for one agent.
+ */
 export const PRESENCE_MAX_SESSIONS_PER_AGENT = positiveInt(
 	process.env.PRESENCE_MAX_SESSIONS_PER_AGENT,
 	DEFAULT_MAX_SESSIONS_PER_AGENT,
 );
+
+/**
+ * Redis key retention after the most recent session activity.
+ *
+ * This is storage housekeeping, not the presence lease itself. Individual
+ * session expiry is tracked independently by expiresAtMs.
+ */
 export const PRESENCE_KEY_TTL_SECONDS = positiveInt(process.env.PRESENCE_KEY_TTL_SECONDS, DEFAULT_KEY_TTL_SECONDS);
+
+const redisAdapter = new RedisPresenceAdapter();
+
+const STORE_OPTIONS: PresenceStoreOptions = {
+	keyTtlSeconds: Math.max(PRESENCE_KEY_TTL_SECONDS, PRESENCE_LEASE_TTL_SECONDS * 2),
+	maxSessionsPerAgent: PRESENCE_MAX_SESSIONS_PER_AGENT,
+};
 
 let adapterOverride: PresenceAdapter | null = null;
 
-export function createPresenceSession(input: {
-	agentId: string;
-	state?: PresenceState;
-	nowMs?: number;
-}): Promise<PresenceLease> {
+/**
+ * Create a new presence lease for an agent.
+ *
+ * Each session receives its own ID so multiple tabs, devices, or processes can
+ * independently maintain presence for the same agent.
+ */
+export function createPresenceSession(input: { agentId: string; state?: PresenceState; nowMs?: number }) {
 	const nowMs = input.nowMs ?? Date.now();
+
 	return upsertPresenceSession({
 		sessionId: randomUUID(),
 		agentId: input.agentId,
@@ -73,6 +121,19 @@ export function createPresenceSession(input: {
 	});
 }
 
+/**
+ * Create or renew one agent presence session.
+ *
+ * Renewals extend expiresAtMs. A presence invalidation is emitted only when
+ * the adapter reports an observable transition, such as:
+ *
+ * - a new session appearing
+ * - a session changing state
+ * - expired sessions being removed
+ *
+ * Steady-state heartbeat renewal therefore does not wake every presence
+ * watcher unnecessarily.
+ */
 export async function upsertPresenceSession(input: {
 	sessionId: string;
 	agentId: string;
@@ -82,18 +143,21 @@ export async function upsertPresenceSession(input: {
 }): Promise<PresenceLease> {
 	const nowMs = input.nowMs ?? Date.now();
 	const expiresAtMs = nowMs + PRESENCE_LEASE_TTL_SECONDS * 1000;
-	const record: PresenceSessionRecord = {
-		sessionId: input.sessionId,
-		agentId: input.agentId,
-		state: input.state ?? "active",
-		createdAtMs: input.createdAtMs ?? nowMs,
-		updatedAtMs: nowMs,
-		expiresAtMs,
-	};
 
-	const upsertResult = await getPresenceAdapter().upsertSession(record, storeOptions());
-	if (upsertResult?.changed !== false) {
-		broadcastPresenceInvalidation({ agentId: input.agentId, atMs: nowMs, source: "local" });
+	const result = await getPresenceAdapter().upsertSession(
+		{
+			sessionId: input.sessionId,
+			agentId: input.agentId,
+			state: input.state ?? "active",
+			createdAtMs: input.createdAtMs ?? nowMs,
+			updatedAtMs: nowMs,
+			expiresAtMs,
+		},
+		STORE_OPTIONS,
+	);
+
+	if (result?.changed !== false) {
+		await publishPresenceInvalidation(input.agentId);
 	}
 
 	return {
@@ -104,85 +168,134 @@ export async function upsertPresenceSession(input: {
 	};
 }
 
+/**
+ * Remove one presence session owned by an agent.
+ *
+ * Removing one session does not necessarily make the agent offline; other
+ * active sessions may remain. Watchers are invalidated when the stored
+ * aggregate may therefore have changed.
+ */
 export async function deletePresenceSession(input: { sessionId: string; agentId: string; nowMs?: number }) {
 	const nowMs = input.nowMs ?? Date.now();
-	const deleteResult = await getPresenceAdapter().deleteSession(
-		{ sessionId: input.sessionId, agentId: input.agentId, nowMs },
-		storeOptions(),
+
+	const result = await getPresenceAdapter().deleteSession(
+		{
+			sessionId: input.sessionId,
+			agentId: input.agentId,
+			nowMs,
+		},
+		STORE_OPTIONS,
 	);
-	if (deleteResult?.changed !== false) {
-		broadcastPresenceInvalidation({ agentId: input.agentId, atMs: nowMs, source: "local" });
+
+	if (result?.changed !== false) {
+		await publishPresenceInvalidation(input.agentId);
 	}
 }
 
+/**
+ * Read the current public presence projection for a bounded agent set.
+ *
+ * Store failures are converted into `available: false` and `unknown`
+ * snapshots. This distinction is important: infrastructure failure must not
+ * make agents appear definitively offline.
+ */
 export async function queryPresenceSnapshots(input: {
 	agentIds: string[];
 	nowMs?: number;
 }): Promise<PresenceSnapshotResponse> {
 	const nowMs = input.nowMs ?? Date.now();
-	const agentIds = dedupeBoundedAgentIds(input.agentIds);
+
+	const agentIds = [...new Set(input.agentIds)].slice(0, 100);
 
 	try {
-		const sessionsByAgent = await getPresenceAdapter().readAgentsSessions({ agentIds, nowMs }, storeOptions());
+		const sessionsByAgent = await getPresenceAdapter().readAgentsSessions(
+			{
+				agentIds,
+				nowMs,
+			},
+			STORE_OPTIONS,
+		);
+
 		return {
 			available: true,
 			asOf: new Date(nowMs).toISOString(),
-			snapshots: projectPresenceSnapshots({ agentIds, sessionsByAgent, available: true }),
+			snapshots: projectPresenceSnapshots(agentIds, sessionsByAgent),
 		};
 	} catch (error) {
 		logPresenceDegraded("query", error);
+
 		return {
 			available: false,
 			asOf: new Date(nowMs).toISOString(),
-			snapshots: projectPresenceSnapshots({ agentIds, sessionsByAgent: new Map(), available: false }),
+			snapshots: agentIds.map((agentId) => ({
+				agentId,
+				status: "unknown",
+				state: null,
+			})),
 		};
 	}
 }
 
-export function projectPresenceSnapshots(input: {
-	agentIds: string[];
-	sessionsByAgent: Map<string, PresenceSessionRecord[]>;
-	available: boolean;
-}): PresenceSnapshot[] {
-	return input.agentIds.map((agentId) => {
-		if (!input.available) return { agentId, status: "unknown", state: null };
-		const sessions = input.sessionsByAgent.get(agentId) ?? [];
-		if (sessions.length === 0) return { agentId, status: "offline", state: null };
-		return { agentId, status: "online", state: pickVisibleState(sessions) };
+/**
+ * Collapse zero or more live sessions into one externally visible snapshot.
+ *
+ * An agent is online whenever at least one live session remains.
+ */
+function projectPresenceSnapshots(
+	agentIds: string[],
+	sessionsByAgent: Map<string, PresenceSessionRecord[]>,
+): PresenceSnapshot[] {
+	return agentIds.map((agentId) => {
+		const sessions = sessionsByAgent.get(agentId) ?? [];
+
+		if (sessions.length === 0) {
+			return {
+				agentId,
+				status: "offline",
+				state: null,
+			};
+		}
+
+		return {
+			agentId,
+			status: "online",
+			state: pickVisibleState(sessions),
+		};
 	});
 }
 
+/**
+ * Resolve multiple active sessions into one public activity state.
+ *
+ * More engaged states take precedence:
+ *
+ * active > idle > background
+ */
+function pickVisibleState(sessions: PresenceSessionRecord[]): PresenceState {
+	if (sessions.some((session) => session.state === "active")) {
+		return "active";
+	}
+
+	if (sessions.some((session) => session.state === "idle")) {
+		return "idle";
+	}
+
+	return "background";
+}
+
+function getPresenceAdapter() {
+	return adapterOverride ?? redisAdapter;
+}
+
+/**
+ * Override the production Redis adapter in tests.
+ */
 export function setPresenceAdapterForTest(adapter: PresenceAdapter | null) {
 	adapterOverride = adapter;
 }
 
-function getPresenceAdapter(): PresenceAdapter {
-	return adapterOverride ?? new RedisPresenceAdapter();
-}
-
-function storeOptions(): PresenceStoreOptions {
-	return {
-		ttlSeconds: PRESENCE_LEASE_TTL_SECONDS,
-		keyTtlSeconds: Math.max(PRESENCE_KEY_TTL_SECONDS, PRESENCE_LEASE_TTL_SECONDS * 2),
-		maxSessionsPerAgent: PRESENCE_MAX_SESSIONS_PER_AGENT,
-	};
-}
-
-function pickVisibleState(sessions: PresenceSessionRecord[]): PresenceState {
-	if (sessions.some((session) => session.state === "active")) return "active";
-	if (sessions.some((session) => session.state === "idle")) return "idle";
-	return "background";
-}
-
-function dedupeBoundedAgentIds(agentIds: string[]) {
-	return Array.from(new Set(agentIds.filter((agentId) => typeof agentId === "string" && agentId.trim()))).slice(
-		0,
-		100,
-	);
-}
-
 function positiveInt(value: string | undefined, fallback: number) {
-	if (!value) return fallback;
-	const parsed = Number.parseInt(value, 10);
+	const parsed = Number.parseInt(value ?? "", 10);
+
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }

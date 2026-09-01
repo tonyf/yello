@@ -70,17 +70,20 @@ export async function requireAgentRuntime(): Promise<AgentRuntime> {
 	if (!binding) {
 		if (hasLegacyCredentials()) {
 			throw new CliError(
-				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login` to authorize this agent session.",
+				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
 				"legacy_credentials",
 			);
 		}
-		throw new CliError("Not authorized. Run `yello login`.", "not_authenticated");
+		throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
 	}
 
 	const connection = await storage.getAgentConnection(binding.agentId);
 	if (!connection) {
 		storage.deleteSession(sessionKey, serverUrl);
-		throw new CliError("Saved agent credentials are unavailable. Run `yello login` again.", "missing_credentials");
+		throw new CliError(
+			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
+			"missing_credentials",
+		);
 	}
 
 	const auth = createAgentAuthClient(storage, {}, serverUrl);
@@ -92,7 +95,7 @@ export async function requireAgentRuntime(): Promise<AgentRuntime> {
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello login` again.",
+				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
 				"auth_expired",
 				error.status,
 			);

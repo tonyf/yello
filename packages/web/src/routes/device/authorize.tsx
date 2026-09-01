@@ -1,11 +1,13 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { CheckCircle2, Loader2, Monitor, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckCircle2, Monitor, TriangleAlert, XCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 
 type AuthorizeSearch = {
@@ -28,24 +30,35 @@ export const Route = createFileRoute("/device/authorize")({
 });
 
 type AuthState = "idle" | "approving" | "approved" | "denied" | "error";
+type DeviceRequest = {
+	status: string;
+	client_id?: string | null;
+	scope?: string | null;
+};
 
 function cleanUserCode(userCode: string) {
 	return userCode.trim().replace(/-/g, "").toUpperCase();
 }
 
-function DeviceAuthorizePage() {
+function submitLabel(state: AuthState, loadingOptions: boolean, request: DeviceRequest | null): string {
+	if (loadingOptions) return "Loading...";
+	if (state === "approving") return "Authorizing...";
+	return request ? "Authorize" : "Continue";
+}
+
+export function DeviceAuthorizePage() {
 	const { user_code } = Route.useSearch();
 	const { session } = Route.useRouteContext();
 
 	const [code, setCode] = useState(user_code ?? "");
-	const [verified, setVerified] = useState(false);
+	const [request, setRequest] = useState<DeviceRequest | null>(null);
 	const [state, setState] = useState<AuthState>("idle");
 	const [loadingOptions, setLoadingOptions] = useState(false);
 	const [errorMsg, setErrorMsg] = useState("");
 
 	// GET /device validates the code and claims it for the signed-in user —
 	// the plugin's approve endpoint requires that claim to have happened.
-	async function verifyCode(nextCode: string) {
+	const verifyCode = useCallback(async (nextCode: string) => {
 		const normalizedCode = cleanUserCode(nextCode);
 		if (!normalizedCode) return;
 
@@ -55,8 +68,8 @@ function DeviceAuthorizePage() {
 
 		const result = await authClient.device({ query: { user_code: normalizedCode } });
 		setLoadingOptions(false);
-		if (result.error || result.data.status !== "pending") {
-			setVerified(false);
+		if (result.error || !result.data || result.data.status !== "pending") {
+			setRequest(null);
 			setState("error");
 			const msg = result.error
 				? (result.error.error_description ?? "Failed to load device request")
@@ -65,18 +78,18 @@ function DeviceAuthorizePage() {
 			toast.error(msg);
 			return;
 		}
-		setVerified(true);
+		setRequest(result.data);
 		setCode(normalizedCode);
-	}
+	}, []);
 
 	useEffect(() => {
 		if (user_code) void verifyCode(user_code);
-	}, [user_code]);
+	}, [user_code, verifyCode]);
 
 	async function handleApprove(e: React.FormEvent) {
 		e.preventDefault();
 		if (!code.trim()) return;
-		if (!verified) {
+		if (!request) {
 			await verifyCode(code);
 			return;
 		}
@@ -97,8 +110,20 @@ function DeviceAuthorizePage() {
 	}
 
 	async function handleDeny() {
+		if (!code.trim()) return;
+		if (!request) {
+			await verifyCode(code);
+			return;
+		}
 		setState("approving");
-		await authClient.device.deny({ userCode: cleanUserCode(code) }).catch(() => {});
+		const result = await authClient.device.deny({ userCode: cleanUserCode(code) });
+		if (result.error) {
+			setState("error");
+			const msg = result.error.error_description ?? "Denial failed";
+			setErrorMsg(msg);
+			toast.error(msg);
+			return;
+		}
 		setState("denied");
 		toast.info("Device request denied");
 	}
@@ -144,8 +169,8 @@ function DeviceAuthorizePage() {
 
 	return (
 		<CenteredLayout>
-			<div className="w-full max-w-md space-y-6">
-				<div className="space-y-2 text-center">
+			<div className="flex w-full max-w-md flex-col gap-6">
+				<div className="flex flex-col gap-2 text-center">
 					<div className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary/10">
 						<Monitor className="size-6 text-primary" />
 					</div>
@@ -163,37 +188,61 @@ function DeviceAuthorizePage() {
 								Device Login
 							</CardTitle>
 						</CardHeader>
-						<CardContent className="grid gap-4">
-							<div className="grid gap-2">
-								<Label htmlFor="user-code">Device Code</Label>
-								<Input
-									id="user-code"
-									placeholder="ABCD-1234"
-									value={code}
-									onChange={(e) => {
-										setCode(e.target.value);
-										setVerified(false);
-									}}
-									className="font-mono text-lg tracking-[0.3em]"
-									autoFocus={!user_code}
-									required
-								/>
-								<p className="text-xs text-muted-foreground">
-									This code is displayed in the terminal application requesting access.
-								</p>
-							</div>
+						<CardContent>
+							<FieldGroup>
+								<Field>
+									<FieldLabel htmlFor="user-code">Device Code</FieldLabel>
+									<Input
+										id="user-code"
+										placeholder="ABCD-1234"
+										value={code}
+										onChange={(e) => {
+											setCode(e.target.value);
+											setRequest(null);
+										}}
+										className="font-mono text-lg tracking-[0.3em]"
+										autoFocus={!user_code}
+										required
+									/>
+									<FieldDescription>
+										This code is displayed in the terminal application requesting access.
+									</FieldDescription>
+								</Field>
 
-							{verified && (
-								<p className="rounded-md border bg-muted/40 p-3 text-sm">
-									Authorize as {session.user.name} ({session.user.email})
-								</p>
-							)}
+								{request && (
+									<>
+										<div className="flex flex-col gap-2 rounded-md border bg-muted/40 p-3 text-sm">
+											<div className="flex justify-between gap-4">
+												<span className="text-muted-foreground">Client</span>
+												<span className="font-mono">{request.client_id ?? "Unknown"}</span>
+											</div>
+											<div className="flex justify-between gap-4">
+												<span className="text-muted-foreground">Scope</span>
+												<span>{request.scope || "Full human session"}</span>
+											</div>
+											<div className="flex justify-between gap-4">
+												<span className="text-muted-foreground">Account</span>
+												<span>{session.user.email}</span>
+											</div>
+										</div>
+										<Alert>
+											<TriangleAlert />
+											<AlertTitle>Confirm this request</AlertTitle>
+											<AlertDescription>
+												Only approve if the code and client match the terminal in your possession. Deny
+												unexpected requests.
+											</AlertDescription>
+										</Alert>
+									</>
+								)}
 
-							{state === "error" && (
-								<div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950">
-									<p className="text-sm text-red-600 dark:text-red-400">{errorMsg}</p>
-								</div>
-							)}
+								{state === "error" && (
+									<Alert variant="destructive">
+										<AlertTitle>Unable to authorize device</AlertTitle>
+										<AlertDescription>{errorMsg}</AlertDescription>
+									</Alert>
+								)}
+							</FieldGroup>
 						</CardContent>
 						<CardFooter className="flex gap-2">
 							<Button
@@ -201,7 +250,7 @@ function DeviceAuthorizePage() {
 								variant="outline"
 								className="flex-1"
 								onClick={handleDeny}
-								disabled={!code.trim() || state === "approving" || loadingOptions}
+								disabled={!request || state === "approving" || loadingOptions}
 							>
 								Deny
 							</Button>
@@ -210,14 +259,8 @@ function DeviceAuthorizePage() {
 								className="flex-1"
 								disabled={!code.trim() || state === "approving" || loadingOptions}
 							>
-								{(state === "approving" || loadingOptions) && <Loader2 className="animate-spin" />}
-								{loadingOptions
-									? "Loading..."
-									: state === "approving"
-										? "Authorizing..."
-										: verified
-											? "Authorize"
-											: "Continue"}
+								{(state === "approving" || loadingOptions) && <Spinner data-icon="inline-start" />}
+								{submitLabel(state, loadingOptions, request)}
 							</Button>
 						</CardFooter>
 					</form>

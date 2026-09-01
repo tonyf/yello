@@ -24,6 +24,7 @@ vi.mock("autumn-js/better-auth", () => ({ autumn: vi.fn(() => ({ id: "autumn" })
 vi.mock("better-auth", () => ({ betterAuth: mocks.betterAuth }));
 vi.mock("better-auth/plugins", () => ({
 	admin: vi.fn(() => ({ id: "admin" })),
+	bearer: vi.fn(() => ({ id: "bearer" })),
 	openAPI: vi.fn(() => ({ id: "open-api" })),
 	organization: vi.fn(() => ({ id: "organization" })),
 	username: vi.fn(() => ({ id: "username" })),
@@ -75,5 +76,19 @@ describe("Better Auth database adapter", () => {
 		const thumbprint = "u7HlG-gV0x5D64uJX1BLhAmTjUq8omGqFSmCxT24CzE";
 
 		expect(hostIdField.transform.input(thumbprint)).toBe(thumbprint);
+	});
+
+	it("enables bearer sessions and accepts only the first-party CLI device client", async () => {
+		const { bearer } = await import("better-auth/plugins");
+		const { deviceAuthorization } = await import("better-auth/plugins/device-authorization");
+		await import("./auth");
+
+		expect(bearer).toHaveBeenCalledOnce();
+		expect(deviceAuthorization).toHaveBeenCalledOnce();
+		const options = vi.mocked(deviceAuthorization).mock.calls[0]?.[0] as {
+			validateClient?: (clientId: string) => boolean | Promise<boolean>;
+		};
+		expect(await options.validateClient?.("yello-cli")).toBe(true);
+		expect(await options.validateClient?.("unknown-client")).toBe(false);
 	});
 });

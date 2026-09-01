@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type AgentConnection, type CapabilityGrant, generateKeypair, type ProviderConfig } from "@auth/agent";
 import { FileAgentStorage } from "@/lib/agent-storage";
 import { DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
+import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 
 const packageRoot = join(import.meta.dir, "..", "..");
 const cleanup: Array<() => void | Promise<void>> = [];
@@ -37,6 +38,31 @@ function profile(id = "profile-self") {
 		agentAuthId: "auth-self",
 		createdAt: "2026-01-01T00:00:00.000Z",
 		updatedAt: "2026-01-01T00:00:00.000Z",
+	};
+}
+
+function humanSession() {
+	return {
+		session: {
+			id: "session-human",
+			token: "server-secret-token",
+			userId: "user-human",
+			expiresAt: "2026-09-07T12:00:00.000Z",
+			createdAt: "2026-08-31T12:00:00.000Z",
+			updatedAt: "2026-08-31T12:00:00.000Z",
+			ipAddress: null,
+			userAgent: null,
+		},
+		user: {
+			id: "user-human",
+			name: "Alice Human",
+			email: "alice@example.com",
+			emailVerified: true,
+			image: null,
+			username: "alice",
+			createdAt: "2026-08-01T12:00:00.000Z",
+			updatedAt: "2026-08-31T12:00:00.000Z",
+		},
 	};
 }
 
@@ -108,10 +134,57 @@ function fixtureDir() {
 	return dir;
 }
 
+type HumanAuthFixtureState = {
+	serverUrl: string;
+	tokenPolls: number;
+	signOutCalls: number;
+	requests: Array<{ path: string; authorization: string | null; body: unknown }>;
+};
+
+async function handleHumanAuthFixture(request: Request, state: HumanAuthFixtureState): Promise<Response> {
+	const url = new URL(request.url);
+	const body = request.method === "POST" ? await request.json().catch(() => undefined) : undefined;
+	state.requests.push({ path: url.pathname, authorization: request.headers.get("authorization"), body });
+	switch (url.pathname) {
+		case "/api/auth/device/code":
+			return json({
+				device_code: "device-human",
+				user_code: "HUMN-CODE",
+				verification_uri: `${state.serverUrl}/device/authorize`,
+				verification_uri_complete: `${state.serverUrl}/device/authorize?user_code=HUMN-CODE`,
+				expires_in: 600,
+				interval: 0,
+			});
+		case "/api/auth/device/token":
+			state.tokenPolls += 1;
+			return state.tokenPolls === 1
+				? json({ error: "authorization_pending", error_description: "Authorization pending" }, 400)
+				: json({ access_token: "human-token", token_type: "Bearer", expires_in: 604800, scope: "" });
+		case "/api/auth/get-session":
+			return request.headers.get("authorization")?.startsWith("Bearer human-token")
+				? json(humanSession(), 200, { "set-auth-token": "human-token-rotated" })
+				: json(null, 401);
+		case "/api/auth/sign-out":
+			state.signOutCalls += 1;
+			return json({ success: true });
+		default:
+			return json({ error: "unexpected" }, 500);
+	}
+}
+
 type RecordedRequest = { method: string; path: string; query: string; body: unknown };
 type CommandFixtureResponder = (body: unknown) => Response;
 
 const commandFixtureResponses: Record<string, CommandFixtureResponder> = {
+	"/api/auth/agent/status": () =>
+		json({
+			agent_id: "auth-self",
+			host_id: "host-self",
+			name: "Test agent",
+			mode: "delegated",
+			status: "active",
+			agent_capability_grants: grants(),
+		}),
 	"/api/agents/self": () => json(profile()),
 	"/api/profiles/peer": () =>
 		json({ profile: { userId: "peer-user", name: "Peer", username: "peer", image: null }, agents: [] }),
@@ -354,7 +427,7 @@ function handleCapabilityFailureFixture(
 }
 
 describe("CLI 0.2 process contract", () => {
-	test("root help exposes only the agent workflow surface", async () => {
+	test("root help exposes the current human and agent workflow surface", async () => {
 		const help = await runCli(["--help"]);
 		expect(help.exitCode).toBe(0);
 		for (const command of ["login", "logout", "whoami", "profile", "connections", "chats", "skill"]) {
@@ -365,7 +438,15 @@ describe("CLI 0.2 process contract", () => {
 		}
 		const loginHelp = await runCli(["login", "--help"]);
 		expect(loginHelp.exitCode).toBe(0);
-		expect(loginHelp.stdout).toContain("--restart");
+		expect(loginHelp.stdout).not.toContain("--restart");
+		expect(loginHelp.stdout).toContain("--agent");
+		expect(loginHelp.stdout).toContain("--headless");
+
+		const removedRestart = await runCli(["login", "--restart"]);
+		expect(removedRestart.exitCode).toBe(1);
+		expect(JSON.parse(removedRestart.stderr)).toMatchObject({
+			error: { code: "invalid_arguments" },
+		});
 
 		const removed = await runCli(["agents", "list"]);
 		expect(removed.exitCode).toBe(1);
@@ -374,6 +455,98 @@ describe("CLI 0.2 process contract", () => {
 			ok: false,
 			error: { code: "invalid_arguments" },
 		});
+	});
+
+	test("human login uses Better Auth device APIs and coexists with agent credentials", async () => {
+		const state: HumanAuthFixtureState = { serverUrl: "", tokenPolls: 0, signOutCalls: 0, requests: [] };
+		const serverUrl = await fixtureServer((request) => handleHumanAuthFixture(request, state));
+		state.serverUrl = serverUrl;
+		const configDir = fixtureDir();
+		const agentStorage = await seedAgent(configDir, serverUrl);
+		const env = { YELLO_CONFIG_DIR: configDir, YELLO_SERVER_URL: serverUrl };
+
+		const login = await runCli(["login", "--headless"], env);
+		expect(login.exitCode, login.stderr).toBe(0);
+		const loginLines = login.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(loginLines).toHaveLength(2);
+		expect(loginLines[0]).toMatchObject({
+			type: "login.approval_required",
+			data: { identity: "human", userCode: "HUMN-CODE" },
+		});
+		expect(loginLines[1]).toMatchObject({
+			command: "login",
+			data: { identity: "human", authorized: true, user: { email: "alice@example.com" } },
+		});
+		expect(login.stdout).not.toContain("human-token");
+		expect(state.tokenPolls).toBe(2);
+		expect(state.requests.find(({ path }) => path === "/api/auth/device/code")?.body).toEqual({
+			client_id: "yello-cli",
+		});
+		expect(state.requests.find(({ path }) => path === "/api/auth/device/token")?.body).toEqual({
+			grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+			device_code: "device-human",
+			client_id: "yello-cli",
+		});
+
+		const humanStorage = new FileHumanCredentialStorage(join(configDir, "credentials.json"));
+		expect(humanStorage.get(serverUrl)?.accessToken).toBe("human-token-rotated");
+		expect(agentStorage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+
+		const reusedLogin = await runCli(["login", "--headless"], env);
+		expect(reusedLogin.exitCode, reusedLogin.stderr).toBe(0);
+		expect(JSON.parse(reusedLogin.stdout)).toMatchObject({
+			command: "login",
+			data: { identity: "human", authorized: true, alreadyAuthorized: true },
+		});
+		expect(state.requests.filter(({ path }) => path === "/api/auth/device/code")).toHaveLength(1);
+
+		const whoami = await runCli(["whoami"], env);
+		expect(whoami.exitCode, whoami.stderr).toBe(0);
+		expect(JSON.parse(whoami.stdout)).toMatchObject({
+			command: "whoami",
+			data: { identity: "human", user: { username: "alice" } },
+		});
+
+		const logout = await runCli(["logout"], env);
+		expect(logout.exitCode, logout.stderr).toBe(0);
+		expect(JSON.parse(logout.stdout)).toMatchObject({
+			command: "logout",
+			data: { identity: "human", loggedOut: true, remoteRevocation: { status: "confirmed" } },
+		});
+		expect(state.signOutCalls).toBe(1);
+		expect(humanStorage.get(serverUrl)).toBeNull();
+		expect(agentStorage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
+	});
+
+	test("whoami --agent selects the saved agent identity", async () => {
+		const serverUrl = await fixtureServer((request) => handleCommandFixture(request, []));
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+		const result = await runCli(["whoami", "--agent"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			command: "whoami",
+			data: { identity: "agent", agent: { username: "test-agent" } },
+		});
+	});
+
+	test("login rejects flags belonging to the other identity mode", async () => {
+		for (const args of [
+			["login", "--headless", "--name", "Worker"],
+			["login", "--open"],
+			["login", "--agent", "--headless"],
+		]) {
+			const result = await runCli(args);
+			expect(result.exitCode).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: "invalid_arguments" } });
+		}
 	});
 
 	test("invalid server URLs fail through the structured error contract without echoing credentials", async () => {
@@ -723,7 +896,7 @@ describe("CLI 0.2 process contract", () => {
 		serverUrl = `http://127.0.0.1:${server.port}`;
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
-		const result = await runCli(["login", "--name", "Worker", "--session", "worker-1"], {
+		const result = await runCli(["login", "--agent", "--name", "Worker", "--session", "worker-1"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -733,12 +906,19 @@ describe("CLI 0.2 process contract", () => {
 			.split("\n")
 			.map((line) => JSON.parse(line));
 		expect(lines).toHaveLength(2);
-		expect(lines[0]).toMatchObject({ formatVersion: 2, type: "login.approval_required", data: { userCode: "ABCD" } });
+		expect(lines[0]).toMatchObject({
+			formatVersion: 2,
+			type: "login.approval_required",
+			data: { identity: "agent", userCode: "ABCD" },
+		});
 		expect(lines[1]).toMatchObject({
 			formatVersion: 2,
 			command: "login",
 			ok: true,
-			data: { session: { requiredEnvironment: { YELLO_AGENT_SESSION: "worker-1" } } },
+			data: {
+				identity: "agent",
+				session: { requiredEnvironment: { YELLO_AGENT_SESSION: "worker-1" } },
+			},
 		});
 		expect(capabilityCursors).toEqual([null, "workflow-page-2"]);
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
@@ -780,7 +960,7 @@ describe("CLI 0.2 process contract", () => {
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
 
-		const result = await runCli(["login"], {
+		const result = await runCli(["login", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -831,7 +1011,7 @@ describe("CLI 0.2 process contract", () => {
 			cleanup.push(() => server.stop(true));
 			const configDir = fixtureDir();
 
-			const result = await runCli(["login"], {
+			const result = await runCli(["login", "--agent"], {
 				YELLO_CONFIG_DIR: configDir,
 				YELLO_SERVER_URL: state.serverUrl,
 			});
@@ -888,7 +1068,7 @@ describe("CLI 0.2 process contract", () => {
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
 
-		const result = await runCli(["login"], {
+		const result = await runCli(["login", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -938,7 +1118,7 @@ describe("CLI 0.2 process contract", () => {
 		cleanup.push(() => server.stop(true));
 		const configDir = fixtureDir();
 
-		const result = await runCli(["login", "--capability", "custom:run"], {
+		const result = await runCli(["login", "--agent", "--capability", "custom:run"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -961,7 +1141,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(await storage.getHostIdentity()).toBeNull();
 	});
 
-	test("login --restart preserves an active identity when requested capabilities are missing", async () => {
+	test("login preserves an active identity when requested capabilities are missing", async () => {
 		let mutationCalls = 0;
 		const serverUrl = await fixtureServer((request) => {
 			const url = new URL(request.url);
@@ -980,7 +1160,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, serverUrl);
-		const result = await runCli(["login", "--restart"], {
+		const result = await runCli(["login", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -993,53 +1173,13 @@ describe("CLI 0.2 process contract", () => {
 		expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
 	});
 
-	test("login preserves an unexpired pending identity instead of probing or replacing it", async () => {
-		let profileCalls = 0;
-		let mutationCalls = 0;
-		const approvalExpiresAt = new Date(Date.now() + 60_000).toISOString();
-		const serverUrl = await fixtureServer((request) => {
-			const url = new URL(request.url);
-			if (url.pathname === "/api/auth/agent/status") {
-				return json({
-					agent_id: "auth-self",
-					host_id: "host-self",
-					name: "Test agent",
-					mode: "delegated",
-					status: "pending",
-					agent_capability_grants: grants("pending"),
-				});
-			}
-			if (url.pathname === "/api/agents/self") profileCalls += 1;
-			if (request.method !== "GET") mutationCalls += 1;
-			return json({ error: "unexpected" }, 500);
-		});
-		const configDir = fixtureDir();
-		const storage = await seedAgent(configDir, serverUrl);
-		storage.setSession("default", "auth-self", serverUrl, { approvalExpiresAt });
-		const result = await runCli(["login"], {
-			YELLO_CONFIG_DIR: configDir,
-			YELLO_SERVER_URL: serverUrl,
-		});
-		expect(result.exitCode).toBe(1);
-		expect(JSON.parse(result.stderr)).toMatchObject({
-			error: {
-				code: "approval_pending",
-				details: { agentId: "auth-self", approvalExpiresAt, restartAvailable: true },
-			},
-		});
-		expect(profileCalls).toBe(0);
-		expect(mutationCalls).toBe(0);
-		expect(storage.getSession("default", serverUrl)?.agentId).toBe("auth-self");
-		expect(await storage.getAgentConnection("auth-self")).not.toBeNull();
-	});
-
 	test("login replaces an abandoned pending identity without legacy expiry inference", async () => {
 		const state = await pendingReplacementFixture();
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
 		await seedAgent(configDir, "https://other.example", "auth-other");
 
-		const result = await runCli(["login", "--name", "Worker"], {
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: state.serverUrl,
 		});
@@ -1077,7 +1217,7 @@ describe("CLI 0.2 process contract", () => {
 			approvalExpiresAt: new Date(Date.now() - 1_000).toISOString(),
 		});
 
-		const result = await runCli(["login", "--name", "Worker"], {
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: state.serverUrl,
 		});
@@ -1101,7 +1241,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(storage.getSession("default", state.serverUrl)?.agentId).toBe("auth-new");
 	});
 
-	test("login --restart replaces a still-valid pending identity", async () => {
+	test("login replaces a still-valid pending identity by default", async () => {
 		const state = await pendingReplacementFixture();
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
@@ -1109,7 +1249,7 @@ describe("CLI 0.2 process contract", () => {
 			approvalExpiresAt: new Date(Date.now() + 60_000).toISOString(),
 		});
 
-		const result = await runCli(["login", "--restart", "--name", "Worker"], {
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: state.serverUrl,
 		});
@@ -1117,7 +1257,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(result.exitCode, result.stderr).toBe(0);
 		expect(JSON.parse(result.stdout.split("\n")[0] ?? "")).toMatchObject({
 			type: "login.authorization_replaced",
-			data: { reason: "restart_requested" },
+			data: { reason: "approval_pending" },
 		});
 		expect(state.revokeCalls).toBe(1);
 		expect(state.registerCalls).toBe(1);
@@ -1128,7 +1268,7 @@ describe("CLI 0.2 process contract", () => {
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, state.serverUrl);
 
-		const result = await runCli(["login", "--name", "Worker"], {
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: state.serverUrl,
 		});
@@ -1165,7 +1305,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, serverUrl);
-		const result = await runCli(["login"], {
+		const result = await runCli(["login", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -1190,7 +1330,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, serverUrl);
-		const result = await runCli(["logout"], {
+		const result = await runCli(["logout", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});
@@ -1227,7 +1367,7 @@ describe("CLI 0.2 process contract", () => {
 		expect(storage.getSession("default", serverA)?.agentId).toBe("auth-a");
 		expect(storage.getSession("default", serverB)?.agentId).toBe("auth-b");
 
-		const result = await runCli(["logout"], {
+		const result = await runCli(["logout", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverA,
 		});
@@ -1253,7 +1393,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		const configDir = fixtureDir();
 		const storage = await seedAgent(configDir, serverUrl);
-		const result = await runCli(["logout"], {
+		const result = await runCli(["logout", "--agent"], {
 			YELLO_CONFIG_DIR: configDir,
 			YELLO_SERVER_URL: serverUrl,
 		});

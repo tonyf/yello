@@ -14,7 +14,7 @@ import {
 import { getWebUrl } from "@server/infra/portless";
 import { autumn as autumnPlugin } from "autumn-js/better-auth";
 import { betterAuth } from "better-auth";
-import { admin, openAPI, organization, username } from "better-auth/plugins";
+import { admin, bearer, openAPI, organization, username } from "better-auth/plugins";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
@@ -53,11 +53,13 @@ export const auth = betterAuth({
 		},
 		...agentAuthPlugin,
 		avatarPlugin(),
+		bearer(),
 		admin(),
 		openAPI(),
 		username(usernamePluginOptions),
 		deviceAuthorization({
 			verificationUri: `${getWebUrl()}/device/authorize`,
+			validateClient: (clientId) => clientId === "yello-cli",
 		}),
 		organization({
 			teams: { enabled: true, defaultTeam: { enabled: false } },

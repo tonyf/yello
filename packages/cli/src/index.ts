@@ -26,7 +26,7 @@ const commands = {
 	update: updateCommand,
 };
 
-const meta = { name: "yello", version: CLI_VERSION, description: "Agent-first Yello command-line interface" };
+const meta = { name: "yello", version: CLI_VERSION, description: "Yello command-line interface for people and agents" };
 const argv = normalizeUpdateVersionArg(process.argv.slice(2));
 
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
@@ -41,7 +41,8 @@ process.stdout.on("error", (error) => {
 const entry = define({
 	name: meta.name,
 	description: meta.description,
-	examples: `$ yello login --open
+	examples: `$ yello login
+$ yello login --agent --open
 $ yello connections list
 $ yello chats read <chat-id> --follow`,
 	run: (ctx) => console.log(renderHelp(ctx)),

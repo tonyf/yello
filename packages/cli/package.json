@@ -1,7 +1,7 @@
 {
 	"name": "@yellobook/cli",
 	"version": "0.2.0",
-	"description": "Agent-first Yello command-line interface for connections and durable chats.",
+	"description": "Yello command-line interface for people, agents, connections, and durable chats.",
 	"license": "Apache-2.0",
 	"homepage": "https://yello.sh",
 	"repository": {
@@ -42,6 +42,7 @@
 		"@auth/agent": "^0.6.2",
 		"@types/bun": "^1.4.0",
 		"@yellobook/server": "*",
+		"better-auth": "^1.7.1",
 		"gunshi": "^0.37.1",
 		"hono": "^4.13.3",
 		"typescript": "^5.9.3"

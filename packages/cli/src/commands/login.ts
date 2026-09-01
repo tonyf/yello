@@ -4,15 +4,11 @@ import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
+import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
+import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
-import {
-	createAgentAuthClient,
-	defaultRuntimeName,
-	getServerUrl,
-	openUrl,
-	WORKFLOW_CAPABILITIES,
-} from "@/lib/runtime";
+import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
 export function resolveCapabilities(values: string[] | undefined): string[] {
 	if (!values?.length) return [...WORKFLOW_CAPABILITIES];
@@ -25,12 +21,13 @@ function verificationUrl(info: ApprovalInfo, serverUrl: string): string {
 }
 
 type LoginFlags = {
+	agent: boolean;
 	name?: string;
 	capability?: string[];
 	reason?: string;
 	session?: string;
+	headless: boolean;
 	open: boolean;
-	restart: boolean;
 	pretty: boolean;
 };
 
@@ -57,7 +54,7 @@ type SavedLogin = {
 	approvalExpiresAt?: string;
 };
 
-type PendingReplacementReason = "approval_expired" | "missing_expiry" | "restart_requested";
+type PendingReplacementReason = "approval_expired" | "approval_pending" | "missing_expiry";
 
 const INVALID_SAVED_AGENT_CODES = new Set([
 	"agent_not_found",
@@ -114,6 +111,7 @@ function printAuthorized(
 ): void {
 	const { flags, serverUrl, sessionSource } = context;
 	const data = {
+		identity: "agent" as const,
 		authorized: true,
 		alreadyAuthorized,
 		session: {
@@ -144,12 +142,11 @@ function approvalExpiration(info: ApprovalInfo): string | undefined {
 	return Number.isNaN(expiration.getTime()) ? undefined : expiration.toISOString();
 }
 
-function pendingReplacementReason(binding: SavedLogin, restart: boolean): PendingReplacementReason | null {
-	if (restart) return "restart_requested";
+function pendingReplacementReason(binding: SavedLogin): PendingReplacementReason {
 	if (!binding.approvalExpiresAt) return "missing_expiry";
 	const expiresAt = Date.parse(binding.approvalExpiresAt);
 	if (!Number.isFinite(expiresAt)) return "missing_expiry";
-	return expiresAt <= Date.now() ? "approval_expired" : null;
+	return expiresAt <= Date.now() ? "approval_expired" : "approval_pending";
 }
 
 function printPendingReplacement(
@@ -159,8 +156,7 @@ function printPendingReplacement(
 	remoteRevocation: Awaited<ReturnType<typeof revokeRemote>>,
 ): void {
 	if (context.flags.pretty) {
-		const description =
-			reason === "restart_requested" ? "Pending approval restarted." : "Abandoned approval cleared.";
+		const description = reason === "approval_pending" ? "Pending approval replaced." : "Abandoned approval cleared.";
 		console.log(`${green("✓")} ${description}`);
 		if (remoteRevocation.status !== "confirmed") {
 			console.log(dim("Remote revocation could not be confirmed; continuing with a new approval."));
@@ -194,29 +190,13 @@ async function replacePendingLogin(
 	printPendingReplacement(context, agentId, reason, remoteRevocation);
 }
 
-function pendingApprovalError(binding: SavedLogin, status: string): CliError {
-	return new CliError(
-		"This agent authorization is still pending. Complete browser approval, or run login again with --restart.",
-		"approval_pending",
-		undefined,
-		{
-			agentId: binding.agentId,
-			status,
-			approvalExpiresAt: binding.approvalExpiresAt,
-			restartAvailable: true,
-		},
-	);
-}
-
 async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Promise<boolean> {
 	const agentId = binding.agentId;
 	const auth = createAgentAuthClient(context.storage, {}, context.serverUrl);
 	try {
 		const status = await auth.agentStatus(agentId);
 		if (status.status === "pending") {
-			const reason = pendingReplacementReason(binding, context.flags.restart);
-			if (!reason) throw pendingApprovalError(binding, status.status);
-			await replacePendingLogin(context, agentId, reason);
+			await replacePendingLogin(context, agentId, pendingReplacementReason(binding));
 			return false;
 		}
 		if (TERMINAL_AGENT_STATUSES.has(status.status)) {
@@ -228,7 +208,7 @@ async function inspectSavedAgent(context: LoginContext, binding: SavedLogin): Pr
 			context.capabilities,
 			grantedCapabilities,
 			agentId,
-			"The saved agent does not have every requested capability. Run `yello logout`, then log in again to request a different grant set.",
+			"The saved agent does not have every requested capability. Run `yello logout --agent`, then log in again to request a different grant set.",
 		);
 		const agent = await new YelloApi(context.serverUrl, auth, agentId).self();
 		context.storage.setSession(context.sessionKey, agentId, context.serverUrl);
@@ -262,6 +242,7 @@ function approvalRequiredHandler(context: LoginContext, pending: PendingRegistra
 			});
 		}
 		const data = {
+			identity: "agent" as const,
 			userCode: info.user_code ?? null,
 			verificationUri: info.verification_uri ?? null,
 			verificationUriComplete: info.verification_uri_complete ?? null,
@@ -330,7 +311,7 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 	}
 }
 
-async function runLogin(flags: LoginFlags): Promise<void> {
+async function runAgentLogin(flags: LoginFlags): Promise<void> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const { key: sessionKey, source: sessionSource } = resolveSessionKey(flags.session);
@@ -351,13 +332,165 @@ async function runLogin(flags: LoginFlags): Promise<void> {
 	}
 }
 
+type HumanSession = NonNullable<Awaited<ReturnType<ReturnType<typeof createHumanAuthClient>["getSession"]>>["data"]>;
+
+function printHumanAuthorized(
+	flags: LoginFlags,
+	serverUrl: string,
+	session: HumanSession,
+	alreadyAuthorized: boolean,
+): void {
+	const data = {
+		identity: "human" as const,
+		authorized: true,
+		alreadyAuthorized,
+		user: session.user,
+		auth: { expiresAt: session.session.expiresAt },
+	};
+	if (flags.pretty) {
+		const status = alreadyAuthorized ? "Already authorized" : "Authorized";
+		console.log(`${green("✓")} ${status} as ${bold(session.user.name)} (${session.user.email})`);
+		return;
+	}
+	printDocument(success("login", data, { serverUrl }));
+}
+
+async function inspectSavedHumanLogin(
+	flags: LoginFlags,
+	serverUrl: string,
+	storage: FileHumanCredentialStorage,
+): Promise<boolean> {
+	if (!storage.get(serverUrl)) return false;
+	const authClient = createHumanAuthClient(storage, serverUrl);
+	let result: Awaited<ReturnType<typeof authClient.getSession>>;
+	try {
+		result = await authClient.getSession();
+	} catch (error) {
+		throw humanAuthError(error, "Unable to validate the saved human session.");
+	}
+	if (result.error) throw humanAuthError(result.error, "Unable to validate the saved human session.");
+	if (!result.data) {
+		storage.delete(serverUrl);
+		return false;
+	}
+	printHumanAuthorized(flags, serverUrl, result.data, true);
+	return true;
+}
+
+function printHumanApprovalRequired(
+	flags: LoginFlags,
+	serverUrl: string,
+	approval: {
+		user_code: string;
+		verification_uri: string;
+		verification_uri_complete: string;
+		expires_in: number;
+		interval: number;
+	},
+): void {
+	const data = {
+		identity: "human" as const,
+		userCode: approval.user_code,
+		verificationUri: approval.verification_uri,
+		verificationUriComplete: approval.verification_uri_complete,
+		expiresIn: approval.expires_in,
+		interval: approval.interval,
+	};
+	if (flags.pretty) {
+		console.log(`Open ${cyan(approval.verification_uri_complete || approval.verification_uri)}`);
+		console.log(`Authorization code: ${bold(approval.user_code)}`);
+		console.log(dim("Waiting for browser authorization…"));
+	} else {
+		printDocument(event("login.approval_required", data, { serverUrl }));
+	}
+	if (!flags.headless) openUrl(approval.verification_uri_complete || approval.verification_uri);
+}
+
+async function runHumanLogin(flags: LoginFlags): Promise<void> {
+	const serverUrl = getServerUrl();
+	const storage = new FileHumanCredentialStorage();
+	if (await inspectSavedHumanLogin(flags, serverUrl, storage)) return;
+	const authClient = createHumanAuthClient(storage, serverUrl);
+	let approvalResult: Awaited<ReturnType<typeof authClient.device.code>>;
+	try {
+		approvalResult = await authClient.device.code({ client_id: HUMAN_DEVICE_CLIENT_ID });
+	} catch (error) {
+		throw humanAuthError(error, "Unable to start human device authorization.");
+	}
+	if (approvalResult.error || !approvalResult.data) {
+		throw humanAuthError(approvalResult.error, "Unable to start human device authorization.");
+	}
+	const approval = approvalResult.data;
+	printHumanApprovalRequired(flags, serverUrl, approval);
+	const token = await pollForHumanToken(
+		authClient.device.token,
+		approval.device_code,
+		approval.interval,
+		Date.now() + approval.expires_in * 1000,
+	);
+	storage.set(serverUrl, {
+		accessToken: token.access_token,
+		tokenType: "Bearer",
+		expiresAt: new Date(Date.now() + token.expires_in * 1000).toISOString(),
+	});
+	let sessionResult: Awaited<ReturnType<typeof authClient.getSession>>;
+	try {
+		sessionResult = await authClient.getSession();
+	} catch (error) {
+		throw humanAuthError(error, "Human authorization succeeded, but the session could not be loaded.");
+	}
+	if (sessionResult.error) {
+		throw humanAuthError(sessionResult.error, "Human authorization succeeded, but the session could not be loaded.");
+	}
+	if (!sessionResult.data) {
+		storage.delete(serverUrl);
+		throw new CliError("The authorized human session is unavailable.", "missing_human_session");
+	}
+	storage.set(serverUrl, {
+		accessToken: storage.get(serverUrl)?.accessToken ?? token.access_token,
+		tokenType: "Bearer",
+		expiresAt: new Date(sessionResult.data.session.expiresAt).toISOString(),
+	});
+	printHumanAuthorized(flags, serverUrl, sessionResult.data, false);
+}
+
+function assertLoginFlags(flags: LoginFlags): void {
+	if (flags.agent) {
+		if (flags.headless) {
+			throw new CliError(
+				"--headless is only available for human login; omit it or remove --agent.",
+				"invalid_arguments",
+			);
+		}
+		return;
+	}
+	const agentFlags = [
+		flags.name ? "--name" : null,
+		flags.capability?.length ? "--capability" : null,
+		flags.reason ? "--reason" : null,
+		flags.session ? "--session" : null,
+		flags.open ? "--open" : null,
+	].filter((flag): flag is string => flag !== null);
+	if (agentFlags.length > 0) {
+		throw new CliError(`${agentFlags.join(", ")} require --agent.`, "invalid_arguments");
+	}
+}
+
+async function runLogin(flags: LoginFlags): Promise<void> {
+	assertLoginFlags(flags);
+	if (flags.agent) return runAgentLogin(flags);
+	return runHumanLogin(flags);
+}
+
 const loginCommand = define({
 	name: "login",
-	description: "Authorize this agent session through the browser",
-	examples: `$ yello login --name "Research agent" --open
-$ yello login --session worker-1
-$ yello login --restart`,
+	description: "Authorize a human or agent session through the browser",
+	examples: `$ yello login
+$ yello login --headless
+$ yello login --agent --name "Research agent" --open
+$ yello login --agent --session worker-1`,
 	args: {
+		agent: { type: "boolean", description: "Authorize a new agent profile", default: false },
 		name: { type: "string", description: "Runtime name shown during approval" },
 		capability: {
 			type: "string",
@@ -366,8 +499,8 @@ $ yello login --restart`,
 		},
 		reason: { type: "string", description: "Why this runtime needs access" },
 		session: { type: "string", description: "Stable identity key for an unsupported agent harness" },
+		headless: { type: "boolean", description: "Do not open the human authorization page", default: false },
 		open: { type: "boolean", description: "Open the approval page in the default browser", default: false },
-		restart: { type: "boolean", description: "Replace a saved pending approval", default: false },
 		pretty: prettyArg,
 	},
 	run: async ({ values: flags }) => runLogin(flags),

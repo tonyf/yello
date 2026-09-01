@@ -6,8 +6,11 @@ import { usernamePluginOptions } from "@server/features/agents/username";
 import { autumn } from "@server/features/billing";
 // import { invalidatePresenceAuthorization } from "@server/features/presence/fanout";
 import {
-	sendCollaboratorInviteEmail,
+	sendChangeEmailConfirmationEmail,
+	sendDeleteAccountVerificationEmail,
 	sendEmail,
+	sendOrganizationInvitationEmail,
+	sendPasswordChangedEmail,
 	sendResetPasswordEmail,
 	sendVerificationEmail,
 } from "@server/infra/email";
@@ -18,6 +21,7 @@ import { admin, bearer, openAPI, organization, username } from "better-auth/plug
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { agentAuthPlugin } from "./agents";
 import { avatarPlugin, captureDeletedUserAvatars, cleanupDeletedUserAvatars } from "./avatar";
+import { authEmailNotificationsPlugin } from "./email-notifications";
 
 export const auth = betterAuth({
 	appName: "yello",
@@ -53,6 +57,7 @@ export const auth = betterAuth({
 		},
 		...agentAuthPlugin,
 		avatarPlugin(),
+		authEmailNotificationsPlugin(),
 		bearer(),
 		admin(),
 		openAPI(),
@@ -65,9 +70,13 @@ export const auth = betterAuth({
 			teams: { enabled: true, defaultTeam: { enabled: false } },
 			sendInvitationEmail: async (data) => {
 				const inviterName = data.inviter.user.name || data.organization.name;
-				await sendCollaboratorInviteEmail(data.email, {
+				await sendOrganizationInvitationEmail(data.email, {
 					inviterName,
-					inviteUrl: `${getWebUrl()}/invitations/${data.id}`,
+					inviterEmail: data.inviter.user.email,
+					organizationName: data.organization.name,
+					organizationLogoURL: data.organization.logo,
+					role: data.role,
+					url: `${getWebUrl()}/invitations/${data.id}`,
 				});
 			},
 			allowUserToCreateOrganization: async (user) => {
@@ -81,9 +90,17 @@ export const auth = betterAuth({
 		autumnPlugin({ customerScope: "user_and_organization" }),
 	],
 	user: {
-		changeEmail: { enabled: true },
+		changeEmail: {
+			enabled: true,
+			sendChangeEmailConfirmation: async ({ user, newEmail, url }) => {
+				await sendChangeEmailConfirmationEmail(user.email, { newEmail, url });
+			},
+		},
 		deleteUser: {
 			enabled: true,
+			sendDeleteAccountVerification: async ({ user, url }) => {
+				await sendDeleteAccountVerificationEmail(user.email, url);
+			},
 			beforeDelete: captureDeletedUserAvatars,
 			afterDelete: cleanupDeletedUserAvatars,
 		},
@@ -95,6 +112,9 @@ export const auth = betterAuth({
 		requireEmailVerification: true,
 		sendResetPassword: async ({ user, url, token: _token }, _request) => {
 			await sendResetPasswordEmail(user.email, url);
+		},
+		onPasswordReset: async ({ user }, _request) => {
+			await sendPasswordChangedEmail(user.email, `${getWebUrl()}/dashboard/settings/security`);
 		},
 		onExistingUserSignUp: async ({ user }, _request) => {
 			await sendEmail(

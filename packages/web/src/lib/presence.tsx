@@ -2,20 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import type { PresenceSnapshotResponse } from "@/components/agents/types";
 import { SERVER } from "@/components/agents/types";
-import { api } from "@/lib/api-client";
+import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import { queryKeys } from "@/lib/queries";
 
 const RECONCILE_MS = 60_000;
-
-class PresenceQueryError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-	) {
-		super(message);
-		this.name = "PresenceQueryError";
-	}
-}
 
 export function usePresenceSnapshots(agentIds: string[], enabled = true) {
 	const queryClient = useQueryClient();
@@ -27,22 +17,15 @@ export function usePresenceSnapshots(agentIds: string[], enabled = true) {
 
 	const query = useQuery<PresenceSnapshotResponse>({
 		queryKey: key,
-		queryFn: async () => {
-			const res = await api.presence.snapshots.$get({ query: { agentIds: sortedAgentIds.join(",") } });
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({}));
-				throw new PresenceQueryError((err as { error?: string }).error ?? "Failed to load presence", res.status);
-			}
-			return res.json() as Promise<PresenceSnapshotResponse>;
-		},
+		queryFn: () =>
+			parseApiResponse(
+				api.presence.snapshots.$get({ query: { agentIds: sortedAgentIds.join(",") } }),
+			) as Promise<PresenceSnapshotResponse>,
 		enabled: enabled && sortedAgentIds.length > 0,
-		retry: (failureCount, error) =>
-			!(error instanceof PresenceQueryError && error.status === 403) && failureCount < 3,
+		retry: (failureCount, error) => !(error instanceof ApiError && error.status === 403) && failureCount < 3,
 		staleTime: RECONCILE_MS,
 		refetchInterval: (activeQuery) =>
-			activeQuery.state.error instanceof PresenceQueryError && activeQuery.state.error.status === 403
-				? false
-				: RECONCILE_MS,
+			activeQuery.state.error instanceof ApiError && activeQuery.state.error.status === 403 ? false : RECONCILE_MS,
 	});
 
 	useEffect(() => {

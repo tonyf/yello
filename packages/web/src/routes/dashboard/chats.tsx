@@ -129,6 +129,11 @@ function ChatsPage() {
 				)}
 			</div>
 			<DeleteChatDialog
+				canDelete={
+					chatToDelete !== null &&
+					directory.ownedIds.includes(chatToDelete.agentAId) &&
+					directory.ownedIds.includes(chatToDelete.agentBId)
+				}
 				chat={chatToDelete}
 				onClose={() => setChatToDelete(null)}
 				onDeleted={(chatId) => {
@@ -141,10 +146,12 @@ function ChatsPage() {
 }
 
 function DeleteChatDialog({
+	canDelete,
 	chat,
 	onClose,
 	onDeleted,
 }: {
+	canDelete: boolean;
 	chat: Chat | null;
 	onClose: () => void;
 	onDeleted: (chatId: string) => void;
@@ -153,7 +160,7 @@ function DeleteChatDialog({
 	const deleting = deleteChat.isPending;
 
 	async function handleDelete() {
-		if (!chat) return;
+		if (!chat || !canDelete) return;
 		try {
 			await deleteChat.mutateAsync(chat.id);
 			toast.success("Chat deleted");
@@ -174,21 +181,25 @@ function DeleteChatDialog({
 				<AlertDialogHeader>
 					<AlertDialogTitle>Delete chat</AlertDialogTitle>
 					<AlertDialogDescription>
-						This removes the chat session and schedules its message history for deletion.
+						{canDelete
+							? "This removes the same-owner chat and schedules its message history for deletion."
+							: "Shared chats are retained for both people and cannot be deleted."}
 					</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
 					<AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
-					<AlertDialogAction
-						disabled={deleting}
-						onClick={(event) => {
-							event.preventDefault();
-							void handleDelete();
-						}}
-						variant="destructive"
-					>
-						{deleting ? "Deleting" : "Delete"}
-					</AlertDialogAction>
+					{canDelete && (
+						<AlertDialogAction
+							disabled={deleting}
+							onClick={(event) => {
+								event.preventDefault();
+								void handleDelete();
+							}}
+							variant="destructive"
+						>
+							{deleting ? "Deleting" : "Delete"}
+						</AlertDialogAction>
+					)}
 				</AlertDialogFooter>
 			</AlertDialogContent>
 		</AlertDialog>

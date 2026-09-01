@@ -1,5 +1,5 @@
-import type { PresenceSnapshot } from "@yellobook/core/contracts";
-import type { ChatMessage as ChatMessageRecord } from "@yellobook/core/s2-chat";
+import type { ChatMessage as ChatMessageRecord } from "@yellobook/server/chat-protocol";
+import type { PresenceSnapshot } from "@/lib/api-types";
 import { AlertTriangleIcon, ArrowLeftIcon, CheckIcon, CopyIcon, LoaderIcon, TrashIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Chat } from "@/components/agents/types";

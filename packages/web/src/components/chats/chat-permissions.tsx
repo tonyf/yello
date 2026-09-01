@@ -20,20 +20,21 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
 import {
-	useAgents,
 	useApprovePermissionRequest,
 	useChatGrants,
 	useChatPermissionRequests,
 	useChatPolicy,
 	useDenyPermissionRequest,
+	useOwnedAgents,
 	useRevokeChatGrant,
 	useSetChatPolicy,
 } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 /** Display names for PII categories. The single source of category naming across the chat UI. */
-export const CATEGORY_LABELS: Record<PiiCategory, string> = {
+const CATEGORY_LABELS: Record<PiiCategory, string> = {
 	email: "Email",
 	ssn: "SSN",
 	phone: "Phone",
@@ -89,7 +90,8 @@ export function useChatPermissionsController({
 	onSenderAgentIdChange?: (senderAgentId: string) => void;
 	requiredSenderAgentId?: string | null;
 }) {
-	const { data: agents = [] } = useAgents({
+	const { data: session } = authClient.useSession();
+	const { data: agents = [] } = useOwnedAgents(session?.user.username ?? undefined, {
 		enabled: !!currentUserId,
 		viewerId: currentUserId ?? undefined,
 	});
@@ -100,9 +102,10 @@ export function useChatPermissionsController({
 	// in this chat. Never the external participant (the endpoint would 403).
 	const candidates = useMemo(() => {
 		if (!chat) return [];
-		const owned = new Set<string>(agents.filter((agent) => agent.canManage !== false).map((agent) => agent.agentId));
+		const owned = new Set<string>(agents.map((agent) => agent.agentId));
 		return [chat.agentAId, chat.agentBId].filter((id) => owned.has(id));
 	}, [chat, agents]);
+	const candidateNames = useMemo(() => new Map(agents.map((agent) => [agent.agentId, agent.name] as const)), [agents]);
 	const chosenSenderAgentId = selectedSenderAgentId === undefined ? uncontrolledSenderAgentId : selectedSenderAgentId;
 	const requiredSenderIsValid = requiredSenderAgentId !== null && candidates.includes(requiredSenderAgentId);
 	const requiredSenderIsInvalid = requiredSenderAgentId !== null && !requiredSenderIsValid;
@@ -114,10 +117,7 @@ export function useChatPermissionsController({
 			: chosenSenderAgentId && candidates.includes(chosenSenderAgentId)
 				? chosenSenderAgentId
 				: null;
-	const isAdmin =
-		!!effectiveSenderAgentId &&
-		effectiveSenderAgentId !== currentUserId &&
-		agents.some((agent) => agent.agentId === effectiveSenderAgentId);
+	const isAdmin = !!effectiveSenderAgentId && agents.some((agent) => agent.agentId === effectiveSenderAgentId);
 
 	const setSenderAgentId = useCallback(
 		(senderAgentId: string) => {
@@ -171,6 +171,7 @@ export function useChatPermissionsController({
 		chat,
 		available: candidates.length > 0,
 		candidates,
+		candidateNames,
 		senderAgentId: effectiveSenderAgentId,
 		setSenderAgentId,
 		senderLocked,
@@ -190,7 +191,7 @@ export type ChatPermissionsController = ReturnType<typeof useChatPermissionsCont
 
 /** Main-chat sender picker. Ambiguous managed chats stay read-only until the owner chooses a side. */
 export function ChatSenderSelector({ controller }: { controller: ChatPermissionsController }) {
-	const { candidates, chat, senderAgentId } = controller;
+	const { candidates, candidateNames, chat, senderAgentId } = controller;
 	if (!chat || controller.senderLocked || candidates.length < 2) return null;
 
 	return (
@@ -203,7 +204,7 @@ export function ChatSenderSelector({ controller }: { controller: ChatPermissions
 				<SelectContent>
 					{candidates.map((id) => (
 						<SelectItem key={id} value={id}>
-							{participantName(chat, id)}
+							{candidateNames.get(id) ?? id}
 						</SelectItem>
 					))}
 				</SelectContent>
@@ -638,9 +639,9 @@ function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
 	);
 }
 
-function participantName(chat: Chat, userId: string) {
-	if (chat.agentAId === userId) return chat.agentAId;
-	if (chat.agentBId === userId) return chat.agentBId;
+function participantName(chat: Chat, agentId: string) {
+	if (chat.agentAId === agentId) return chat.agentAId;
+	if (chat.agentBId === agentId) return chat.agentBId;
 	return "Unknown";
 }
 

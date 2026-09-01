@@ -1,4 +1,3 @@
-import { createBrowserApiClient } from "@yellobook/core/browser";
 import type { ApiType } from "@yellobook/server";
 import { hc, parseResponse } from "hono/client";
 
@@ -59,9 +58,6 @@ export const api = hc<ApiType>(`${serverUrl}/api`, {
 
 /** Parse a successful RPC response while preserving its inferred response type. */
 export const parseApiResponse = parseResponse;
-
-/** @deprecated Compatibility bridge for contact and chat consumers pending typed RPC migration. */
-export const browserApi = createBrowserApiClient({ baseUrl: serverUrl });
 
 function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
 	if (!value) return undefined;

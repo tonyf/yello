@@ -1,9 +1,8 @@
-import { useQueries } from "@tanstack/react-query";
-import type { ContactPeer, PresenceSnapshot } from "@yellobook/core/contracts";
+import type { PresenceSnapshot } from "@/lib/api-types";
 import type { Chat } from "@/components/agents/types";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { browserApi } from "@/lib/api-client";
-import { useAgents } from "@/lib/queries";
+import { authClient } from "@/lib/auth-client";
+import { useOwnedAgents } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 export type ChatParticipant = {
@@ -20,12 +19,15 @@ export type ChatParticipantDirectory = {
 };
 
 /**
- * Chat rows carry bare agent ids; display metadata is composed client-side from the viewer's
- * own agents plus each owned participant's contact list (the same sources the CLI uses for
- * labels). Unknown ids degrade to a truncated id via chatParticipant().
+ * Participant attribution is returned with each authorized chat, so labels survive
+ * disconnects and retirement without widening directory visibility.
  */
 export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: string | null): ChatParticipantDirectory {
-	const agentsQuery = useAgents({ enabled: !!viewerId, viewerId: viewerId ?? undefined });
+	const { data: session } = authClient.useSession();
+	const agentsQuery = useOwnedAgents(session?.user.username ?? undefined, {
+		enabled: !!viewerId,
+		viewerId: viewerId ?? undefined,
+	});
 	const agents = agentsQuery.data ?? [];
 
 	const participantIds = new Set(chats.flatMap((chat) => [chat.agentAId, chat.agentBId]));
@@ -34,29 +36,16 @@ export function useChatParticipantDirectory(chats: readonly Chat[], viewerId: st
 		.map((agent) => agent.agentId)
 		.sort();
 
-	const contactQueries = useQueries({
-		queries: ownedIds.map((agentId) => ({
-			queryKey: ["contacts", "peers", agentId] as const,
-			queryFn: async (): Promise<ContactPeer[]> => {
-				const peers: ContactPeer[] = [];
-				for (let page = 1; ; page += 1) {
-					const result = await browserApi.listContacts({ agentId, page, pageSize: 100 });
-					for (const contact of result.data) if (contact.available) peers.push(contact.peer);
-					if (!result.pagination.hasMore) return peers;
-				}
-			},
-			staleTime: 60_000,
-		})),
-	});
-
 	const byId = new Map<string, ChatParticipant>();
-	for (const agent of agents) {
-		byId.set(agent.agentId, { name: agent.name, image: agent.image, handle: agent.handle, owned: true });
-	}
-	for (const query of contactQueries) {
-		for (const peer of query.data ?? []) {
-			if (byId.has(peer.agentId)) continue;
-			byId.set(peer.agentId, { name: peer.name, image: peer.image, handle: peer.handle, owned: false });
+	const ownedAgentIds = new Set(agents.map((agent) => agent.agentId));
+	for (const chat of chats) {
+		for (const participant of [chat.agentA, chat.agentB]) {
+			byId.set(participant.id, {
+				name: participant.name,
+				image: participant.image,
+				handle: participant.username,
+				owned: ownedAgentIds.has(participant.id),
+			});
 		}
 	}
 

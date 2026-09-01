@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { PresenceSnapshot } from "@yellobook/core/contracts";
+import type { PresenceSnapshot } from "@/lib/api-types";
 import { SearchIcon, TrashIcon } from "lucide-react";
 import { useState } from "react";
 import type { Chat } from "@/components/agents/types";

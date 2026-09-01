@@ -1,11 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError } from "@yellobook/core/browser";
-import type { ChatControlRecordV1, ChatStreamEvent } from "@yellobook/core/s2-chat";
+import {
+	type ChatControlRecordV1,
+	type ChatStreamEvent,
+	parseChatRecord,
+	parseChatStreamBlock,
+} from "@yellobook/server/chat-protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { browserApi } from "@/lib/api-client";
+import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import { queryKeys } from "@/lib/queries";
 
-export type ChatStreamStatus = "backfilling" | "live" | "reconnecting" | "error";
+export type ChatStreamStatus =
+	| "backfilling"
+	| "live"
+	| "reconnecting"
+	| "error";
 
 export type ChatStreamState = {
 	events: ChatStreamEvent[];
@@ -56,12 +64,18 @@ export function earlierPageRange(earliest: number) {
  * sender-scoped REST state they point at. A missed event degrades to the 60s safety-net
  * polls on the permission hooks, never to wrong data.
  */
-export function chatControlInvalidationKeys(control: ChatControlRecordV1): readonly (readonly string[])[] {
+export function chatControlInvalidationKeys(
+	control: ChatControlRecordV1,
+): readonly (readonly string[])[] {
 	switch (control.event) {
 		case "permission.request.created":
+		case "permission.request.updated":
 			return [queryKeys.chats.permissionRequests(control.chatId)];
 		case "permission.request.decided":
-			return [queryKeys.chats.permissionRequests(control.chatId), queryKeys.chats.grants(control.chatId)];
+			return [
+				queryKeys.chats.permissionRequests(control.chatId),
+				queryKeys.chats.grants(control.chatId),
+			];
 		case "permission.grant.revoked":
 			return [queryKeys.chats.grants(control.chatId)];
 		case "policy.updated":
@@ -88,8 +102,93 @@ function abortableSleep(ms: number, signal: AbortSignal) {
 function insertBySeqNum(events: ChatStreamEvent[], event: ChatStreamEvent) {
 	const last = events.at(-1);
 	if (!last || event.seqNum > last.seqNum) return [...events, event];
-	const index = events.findIndex((candidate) => candidate.seqNum >= event.seqNum);
+	const index = events.findIndex(
+		(candidate) => candidate.seqNum >= event.seqNum,
+	);
 	return [...events.slice(0, index), event, ...events.slice(index)];
+}
+
+type ChatDeliveryMode = "backfill" | "follow" | "earlier";
+
+/** Initial synchronization and live delivery may race REST state; explicitly older history cannot. */
+export function shouldInvalidateChatControl(mode: ChatDeliveryMode): boolean {
+	return mode !== "earlier";
+}
+
+async function listChatMessages(
+	chatId: string,
+	options: { startIdx: number; limit: number; signal?: AbortSignal },
+) {
+	const page = await parseApiResponse(
+		api.chats[":chatId"].messages.$get(
+			{
+				param: { chatId },
+				query: {
+					startIdx: String(options.startIdx),
+					limit: String(options.limit),
+				},
+			},
+			{ init: { signal: options.signal } },
+		),
+	);
+	return {
+		...page,
+		data: page.data.map((record) =>
+			parseChatRecord(record.seqNum, record.body),
+		),
+	};
+}
+
+async function* readChatMessages(
+	chatId: string,
+	options: { startIdx: number; signal: AbortSignal },
+): AsyncGenerator<ChatStreamEvent> {
+	const response = await api.chats[":chatId"].messages.stream.$get(
+		{
+			param: { chatId },
+			query: { startIdx: String(options.startIdx) },
+		},
+		{
+			headers: { accept: "text/event-stream" },
+			init: { signal: options.signal },
+		},
+	);
+	yield* parseChatMessageResponse(response, options.signal);
+}
+
+/** Parse an SSE response body into chat records. Exported for focused stream-boundary tests. */
+export async function* parseChatMessageResponse(
+	response: Pick<Response, "body">,
+	signal: AbortSignal,
+): AsyncGenerator<ChatStreamEvent> {
+	const reader = response.body?.getReader();
+	if (!reader)
+		throw new ApiError("Chat message stream has no response body", 502);
+
+	const decoder = new TextDecoder();
+	let buffer = "";
+	try {
+		while (!signal.aborted) {
+			const { done, value } = await reader.read();
+			buffer += decoder.decode(value, { stream: !done });
+			buffer = buffer.replace(/\r\n/g, "\n");
+			let boundary = buffer.indexOf("\n\n");
+			while (boundary !== -1) {
+				const event = parseChatStreamBlock(buffer.slice(0, boundary));
+				buffer = buffer.slice(boundary + 2);
+				if (event) yield event;
+				boundary = buffer.indexOf("\n\n");
+			}
+			if (done) {
+				const event = parseChatStreamBlock(buffer);
+				if (event) yield event;
+				return;
+			}
+		}
+	} finally {
+		await reader.cancel().catch(() => {});
+		reader.releaseLock();
+	}
 }
 
 /**
@@ -97,10 +196,13 @@ function insertBySeqNum(events: ChatStreamEvent[], event: ChatStreamEvent) {
  * the last records, bulk pages backfill it, then a long-lived SSE attachment reattaches after
  * every stream end with exponential backoff. Earlier history pages in on demand through
  * `loadEarlier`. Only auth/not-found errors are terminal. Message and invalid records
- * accumulate in order; control records never surface as thread items — live ones are consumed
- * as query invalidations, historical ones are skipped.
+ * accumulate in order; control records never surface as thread items. Initial synchronization
+ * and live controls invalidate REST state, while controls from explicitly loaded earlier history are skipped.
  */
-export function useChatMessages(chatId: string | undefined, enabled = true): ChatStreamState {
+export function useChatMessages(
+	chatId: string | undefined,
+	enabled = true,
+): ChatStreamState {
 	const queryClient = useQueryClient();
 	const [state, setState] = useState<ChatStreamData>(initialData);
 	const loadEarlierRef = useRef<(() => void) | null>(null);
@@ -123,17 +225,23 @@ export function useChatMessages(chatId: string | undefined, enabled = true): Cha
 		};
 		const noteLatest = (seqNum: number) => {
 			setState((current) =>
-				signal.aborted ? current : { ...current, latestSeqNum: Math.max(current.latestSeqNum ?? -1, seqNum) },
+				signal.aborted
+					? current
+					: {
+							...current,
+							latestSeqNum: Math.max(current.latestSeqNum ?? -1, seqNum),
+						},
 			);
 		};
-		const deliver = (event: ChatStreamEvent, mode: "backfill" | "follow" | "earlier") => {
+		const deliver = (event: ChatStreamEvent, mode: ChatDeliveryMode) => {
 			// Prepended history must never move the follow position; only forward delivery advances it.
-			if (mode !== "earlier") nextStartIdx = Math.max(nextStartIdx, event.seqNum + 1);
+			if (mode !== "earlier")
+				nextStartIdx = Math.max(nextStartIdx, event.seqNum + 1);
 			noteLatest(event.seqNum);
 			if (event.type === "control") {
-				// Historical controls are stale signals — the 60s safety-net polls on the
-				// permission hooks already cover them. Only live controls trigger refetches.
-				if (mode !== "follow") return;
+				// Initial backfill closes the race with previously loaded REST state. Only controls
+				// from explicitly requested earlier history are known to predate synchronization.
+				if (!shouldInvalidateChatControl(mode)) return;
 				for (const queryKey of chatControlInvalidationKeys(event.control)) {
 					void queryClient.invalidateQueries({ queryKey });
 				}
@@ -142,18 +250,30 @@ export function useChatMessages(chatId: string | undefined, enabled = true): Cha
 			if (seen.has(event.seqNum)) return;
 			seen.add(event.seqNum);
 			setState((current) =>
-				signal.aborted ? current : { ...current, events: insertBySeqNum(current.events, event) },
+				signal.aborted
+					? current
+					: { ...current, events: insertBySeqNum(current.events, event) },
 			);
 		};
 
 		loadEarlierRef.current = () => {
-			if (signal.aborted || loadingEarlier || earliest === null || earliest <= 0) return;
+			if (
+				signal.aborted ||
+				loadingEarlier ||
+				earliest === null ||
+				earliest <= 0
+			)
+				return;
 			loadingEarlier = true;
 			patch({ isLoadingEarlier: true });
 			const { startIdx, limit } = earlierPageRange(earliest);
 			void (async () => {
 				try {
-					const page = await browserApi.listChatMessages(chatId, { startIdx, limit, signal });
+					const page = await listChatMessages(chatId, {
+						startIdx,
+						limit,
+						signal,
+					});
 					if (page.tail.seqNum > 0) noteLatest(page.tail.seqNum - 1);
 					for (const event of page.data) deliver(event, "earlier");
 					earliest = startIdx;
@@ -179,7 +299,7 @@ export function useChatMessages(chatId: string | undefined, enabled = true): Cha
 			let probeFailures = 0;
 			while (tailSeqNum === null) {
 				try {
-					const probe = await browserApi.listChatMessages(chatId, {
+					const probe = await listChatMessages(chatId, {
 						startIdx: Number.MAX_SAFE_INTEGER,
 						limit: 1,
 						signal,
@@ -207,7 +327,7 @@ export function useChatMessages(chatId: string | undefined, enabled = true): Cha
 			// advances only through delivered records, never a partial page's tail.
 			try {
 				while (tailSeqNum > 0) {
-					const page = await browserApi.listChatMessages(chatId, {
+					const page = await listChatMessages(chatId, {
 						startIdx: nextStartIdx,
 						limit: BACKFILL_PAGE_SIZE,
 						signal,
@@ -233,7 +353,10 @@ export function useChatMessages(chatId: string | undefined, enabled = true): Cha
 			while (!signal.aborted) {
 				let delivered = false;
 				try {
-					for await (const event of browserApi.readChatMessages(chatId, { startIdx: nextStartIdx, signal })) {
+					for await (const event of readChatMessages(chatId, {
+						startIdx: nextStartIdx,
+						signal,
+					})) {
 						delivered = true;
 						failures = 0;
 						patch({ status: "live" });
@@ -272,7 +395,10 @@ export function chatTailQueryOptions(chatId: string) {
 	return {
 		queryKey: ["chats", "tail", chatId] as const,
 		queryFn: async () => {
-			const page = await browserApi.listChatMessages(chatId, { startIdx: Number.MAX_SAFE_INTEGER, limit: 1 });
+			const page = await listChatMessages(chatId, {
+				startIdx: Number.MAX_SAFE_INTEGER,
+				limit: 1,
+			});
 			return page.tail;
 		},
 		staleTime: 60_000,

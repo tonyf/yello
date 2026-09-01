@@ -1,3 +1,4 @@
+import { PII_REVEAL_ID_SOURCE } from "@yellobook/server/pii";
 import { EyeOffIcon, ShieldCheckIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo } from "react";
 import { useChatReveals } from "@/components/chats/chat-reveals-context";
@@ -71,9 +72,8 @@ const GRANT_CATEGORY_LABELS: Record<string, string> = {
 	secret: "Secret",
 };
 
-const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const TOKEN_PATTERN = new RegExp(
-	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key|person|address|date|url|account number|secret)\\]|\\[\\[pii:(${UUID_PATTERN})\\]\\]`,
+	`\\[([A-Z][A-Z0-9_]*)_(\\d+)\\]|\\[redacted (email|phone|ssn|card|api key|person|address|date|url|account number|secret)\\]|\\[\\[pii:(${PII_REVEAL_ID_SOURCE})\\]\\]`,
 	"g",
 );
 

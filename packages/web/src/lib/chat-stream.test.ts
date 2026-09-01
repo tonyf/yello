@@ -1,6 +1,13 @@
-import type { ChatControlRecordV1 } from "@yellobook/core/s2-chat";
+import type { ChatControlRecordV1 } from "@yellobook/server/chat-protocol";
 import { describe, expect, it } from "vitest";
-import { chatControlInvalidationKeys, earlierPageRange, initialWindowStart, reconnectDelayMs } from "./chat-stream";
+import {
+	chatControlInvalidationKeys,
+	earlierPageRange,
+	initialWindowStart,
+	parseChatMessageResponse,
+	reconnectDelayMs,
+	shouldInvalidateChatControl,
+} from "./chat-stream";
 
 function control(event: ChatControlRecordV1["event"]): ChatControlRecordV1 {
 	return {
@@ -14,22 +21,75 @@ function control(event: ChatControlRecordV1["event"]): ChatControlRecordV1 {
 	};
 }
 
+describe("chat stream response parsing", () => {
+	it("parses CRLF framing split across decoded chunks", async () => {
+		const raw = JSON.stringify({
+			v: 1,
+			type: "chat.control",
+			event: "permission.request.updated",
+			chatId: "chat-1",
+			senderAgentId: "agent-a",
+			refId: "request-1",
+			createdAt: "2026-01-01T00:00:00.000Z",
+		});
+		const encoder = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(encoder.encode("event: message\r"));
+				controller.enqueue(encoder.encode(`\nid: 4\r\ndata: ${raw}\r\n\r`));
+				controller.enqueue(encoder.encode("\n"));
+				controller.close();
+			},
+		});
+
+		const events = [];
+		for await (const event of parseChatMessageResponse(
+			new Response(body),
+			new AbortController().signal,
+		)) {
+			events.push(event);
+		}
+
+		expect(events).toEqual([
+			{ type: "control", seqNum: 4, control: JSON.parse(raw) },
+		]);
+	});
+});
+
+describe("chat control delivery boundary", () => {
+	it("invalidates during initial synchronization and live delivery, but not earlier history", () => {
+		expect(shouldInvalidateChatControl("backfill")).toBe(true);
+		expect(shouldInvalidateChatControl("follow")).toBe(true);
+		expect(shouldInvalidateChatControl("earlier")).toBe(false);
+	});
+});
+
 describe("chatControlInvalidationKeys", () => {
 	it("invalidates permission requests when a request is created", () => {
-		expect(chatControlInvalidationKeys(control("permission.request.created"))).toEqual([
-			["chats", "permissionRequests", "chat-1"],
-		]);
+		expect(
+			chatControlInvalidationKeys(control("permission.request.created")),
+		).toEqual([["chats", "permissionRequests", "chat-1"]]);
+	});
+
+	it("invalidates permission requests when a request is updated", () => {
+		expect(
+			chatControlInvalidationKeys(control("permission.request.updated")),
+		).toEqual([["chats", "permissionRequests", "chat-1"]]);
 	});
 
 	it("invalidates permission requests and grants when a request is decided", () => {
-		expect(chatControlInvalidationKeys(control("permission.request.decided"))).toEqual([
+		expect(
+			chatControlInvalidationKeys(control("permission.request.decided")),
+		).toEqual([
 			["chats", "permissionRequests", "chat-1"],
 			["chats", "grants", "chat-1"],
 		]);
 	});
 
 	it("invalidates grants when a grant is revoked", () => {
-		expect(chatControlInvalidationKeys(control("permission.grant.revoked"))).toEqual([["chats", "grants", "chat-1"]]);
+		expect(
+			chatControlInvalidationKeys(control("permission.grant.revoked")),
+		).toEqual([["chats", "grants", "chat-1"]]);
 	});
 
 	it("invalidates the sender-scoped policy when the policy changes", () => {

@@ -1,0 +1,7 @@
+Fumadocs
+Hono
+MDX
+React Router
+TypeScript
+Vite
+Yello

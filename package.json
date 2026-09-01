@@ -13,5 +13,8 @@
 		"dotenv": "^17.4.2",
 		"portless": "^0.15.5",
 		"typescript": "^5.9.3"
-	}
+	},
+	"trustedDependencies": [
+		"@vvago/vale"
+	]
 }

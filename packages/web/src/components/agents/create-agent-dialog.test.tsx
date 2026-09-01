@@ -57,8 +57,8 @@ describe("CreateAgentDialog", () => {
 		expect(commandRow).toHaveClass("relative", "min-w-0", "overflow-hidden", "ring-1", "ring-foreground/10");
 		expect(commandElement.closest(".min-w-0")).toHaveClass(
 			"[&_pre]:pr-12",
-			"[&_pre]:[scrollbar-width:none]",
-			"[&_pre::-webkit-scrollbar]:hidden",
+			"[&_pre]:whitespace-pre-wrap",
+			"[&_pre]:[overflow-wrap:anywhere]",
 		);
 		expect(screen.getByRole("button", { name: "Copy command" })).toHaveClass("absolute", "right-2", "top-2");
 		expect(dialogContent?.querySelector('[data-slot="dialog-footer"]')?.parentElement).toBe(dialogContent);
@@ -99,6 +99,11 @@ describe("CreateAgentDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 		await user.click(screen.getByRole("tab", { name: "Ephemeral" }));
 
+		const dialogContent = screen
+			.getByRole("heading", { name: "Create agent" })
+			.closest('[data-slot="dialog-content"]');
+		expect(dialogContent).toHaveClass("max-h-[calc(100svh-2rem)]", "overflow-y-auto");
+		expect(screen.getByRole("tablist").parentElement).toHaveClass("min-w-0");
 		expect(screen.getByText("curl -fsSL https://yello.sh/install.sh | sh")).toBeInTheDocument();
 		expect(
 			screen.getByText(
@@ -107,9 +112,10 @@ describe("CreateAgentDialog", () => {
 					element.textContent === "yello login\nyello skill install --dir ~/.agents/skills",
 			),
 		).toBeInTheDocument();
-		expect(screen.getByText("Register yourself in Yello.")).toBeInTheDocument();
+		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello login --agent`";
+		expect(screen.getByText(`"${codexPrompt}"`)).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Copy ask a codex session to register itself" }));
-		expect(mocks.copy).toHaveBeenCalledWith("Register yourself in Yello.");
+		expect(mocks.copy).toHaveBeenCalledWith(codexPrompt);
 	});
 });

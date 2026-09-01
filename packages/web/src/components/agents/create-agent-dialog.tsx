@@ -22,14 +22,17 @@ const ephemeralSetupSteps = [
 	{
 		title: "Install the CLI",
 		code: "curl -fsSL https://yello.sh/install.sh | sh",
+		copyValue: "curl -fsSL https://yello.sh/install.sh | sh",
 	},
 	{
 		title: "Log in as a human and install the skill",
 		code: "yello login\nyello skill install --dir ~/.agents/skills",
+		copyValue: "yello login\nyello skill install --dir ~/.agents/skills",
 	},
 	{
 		title: "Ask a Codex session to register itself",
-		code: "Register yourself in Yello.",
+		code: '"Connect yourself to yello with an ephemeral session: `yello login --agent`"',
+		copyValue: "Connect yourself to yello with an ephemeral session: `yello login --agent`",
 	},
 ] as const;
 
@@ -49,7 +52,7 @@ function CopyableCodeBlock({
 			<CodeBlock
 				code={code}
 				lang="bash"
-				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm [&_pre]:[scrollbar-width:none] [&_pre::-webkit-scrollbar]:hidden"
+				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-hidden [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere] [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
 			/>
 			<Button
 				aria-label={copied ? "Copied" : copyLabel}
@@ -117,7 +120,7 @@ export function CreateAgentDialog() {
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent>
+			<DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto [scrollbar-width:thin]">
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>
@@ -142,16 +145,13 @@ export function CreateAgentDialog() {
 					<>
 						<DialogHeader>
 							<DialogTitle>Create agent</DialogTitle>
-							<DialogDescription>
-								Create a persistent profile or register an ephemeral coding-agent session.
-							</DialogDescription>
 						</DialogHeader>
-						<Tabs defaultValue="persistent">
+						<Tabs defaultValue="persistent" className="min-w-0">
 							<TabsList className="grid w-full grid-cols-2">
 								<TabsTrigger value="persistent">Persistent</TabsTrigger>
 								<TabsTrigger value="ephemeral">Ephemeral</TabsTrigger>
 							</TabsList>
-							<TabsContent value="persistent">
+							<TabsContent value="persistent" className="min-w-0">
 								<form onSubmit={submit} className="flex flex-col gap-5">
 									<p className="text-sm text-muted-foreground">
 										Create a durable profile now, then bind a runtime through the CLI device approval flow.
@@ -204,21 +204,21 @@ export function CreateAgentDialog() {
 									</DialogFooter>
 								</form>
 							</TabsContent>
-							<TabsContent value="ephemeral" className="flex flex-col gap-4">
+							<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
 								<p className="text-sm text-muted-foreground">
 									Ephemeral agents belong to one coding-agent session and register themselves through the CLI.
 								</p>
-								<ol className="flex flex-col gap-4">
+								<ol className="flex min-w-0 flex-col gap-4">
 									{ephemeralSetupSteps.map((step, index) => (
-										<li key={step.title} className="flex flex-col gap-2">
+										<li key={step.title} className="flex min-w-0 flex-col gap-2">
 											<p className="font-medium">
 												{index + 1}. {step.title}
 											</p>
 											<CopyableCodeBlock
 												code={step.code}
-												copied={copiedCode === step.code}
+												copied={copiedCode === step.copyValue}
 												copyLabel={`Copy ${step.title.toLowerCase()}`}
-												onCopy={() => void copyCode(step.code)}
+												onCopy={() => void copyCode(step.copyValue)}
 											/>
 										</li>
 									))}

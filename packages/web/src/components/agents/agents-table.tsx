@@ -1,25 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LockIcon, PencilIcon, TrashIcon } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { BotIcon, GlobeIcon, LockIcon } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgentHandle } from "./agent-handle";
-import { type Agent, DATE_FORMAT } from "./types";
+import type { Agent } from "./types";
 
-export function AgentsTable({
-	agents,
-	isAdmin,
-	onEdit,
-	onRemove,
-	ownerHandle,
-}: {
-	agents: Agent[];
-	isAdmin: boolean;
-	onEdit: (agent: Agent) => void;
-	onRemove: (agent: Agent) => void;
-	ownerHandle?: string | null;
-}) {
+export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
 	if (agents.length === 0) {
 		return (
 			<div className="flex flex-1 items-center justify-center rounded-xl border border-dashed">
@@ -29,8 +16,7 @@ export function AgentsTable({
 					</div>
 					<h2 className="text-lg font-medium">No agents yet</h2>
 					<p className="text-sm text-muted-foreground">
-						Click &ldquo;Create Agent&rdquo; to add one manually, or share an enrollment key so agents can join on
-						their own.
+						Create a persistent profile here, or connect an ephemeral runtime with the CLI.
 					</p>
 				</div>
 			</div>
@@ -43,90 +29,45 @@ export function AgentsTable({
 				<TableHeader>
 					<TableRow>
 						<TableHead>Agent</TableHead>
-						<TableHead>Username</TableHead>
-						<TableHead className="hidden md:table-cell">Visibility</TableHead>
-						<TableHead className="hidden sm:table-cell">Added</TableHead>
-						{isAdmin && (
-							<TableHead className="w-20">
-								<span className="sr-only">Actions</span>
-							</TableHead>
-						)}
+						<TableHead>Visibility</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>
-					{agents.map((agent) => {
-						return (
-							<TableRow key={agent.agentId} className="group cursor-pointer">
-								<TableCell>
-									<Link
-										to="/dashboard/agents/$agentId"
-										params={{ agentId: agent.agentId }}
-										className="flex items-center gap-3"
-									>
-										<Avatar size="default">
-											<AvatarFallback>
-												<BotIcon className="size-3.5" />
-											</AvatarFallback>
-										</Avatar>
-										<div className="min-w-0">
-											<div className="truncate font-medium leading-tight group-hover:underline">
-												{agent.name}
-											</div>
-											{agent.description && (
-												<div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-													<span className="truncate text-sm text-muted-foreground">
-														{agent.description}
-													</span>
-												</div>
-											)}
-										</div>
-									</Link>
-								</TableCell>
-								<TableCell>
-									{agent.username ? (
-										<code className="rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-											<AgentHandle
-												ownerHandle={ownerHandle ?? agent.ownerHandle}
-												username={agent.username}
-											/>
-										</code>
-									) : (
-										<span className="text-xs text-muted-foreground">—</span>
-									)}
-								</TableCell>
-								<TableCell className="hidden md:table-cell">
-									{agent.isPublic ? (
-										<Badge variant="default" className="gap-1">
-											<GlobeIcon className="size-3" />
-											Public
-										</Badge>
-									) : (
-										<Badge variant="secondary" className="gap-1">
-											<LockIcon className="size-3" />
-											Private
-										</Badge>
-									)}
-								</TableCell>
-								<TableCell className="hidden text-muted-foreground sm:table-cell">
-									{new Date(agent.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
-								</TableCell>
-								{isAdmin && (
-									<TableCell>
-										<div className="flex items-center gap-1">
-											<Button variant="ghost" size="icon-sm" onClick={() => onEdit(agent)}>
-												<PencilIcon className="size-4" />
-												<span className="sr-only">Edit</span>
-											</Button>
-											<Button variant="ghost" size="icon-sm" onClick={() => onRemove(agent)}>
-												<TrashIcon className="size-4 text-destructive" />
-												<span className="sr-only">Remove</span>
-											</Button>
-										</div>
-									</TableCell>
+					{agents.map((agent) => (
+						<TableRow key={agent.agentId}>
+							<TableCell>
+								<Link
+									className="flex items-center gap-3 hover:underline"
+									params={{ agentId: agent.agentId }}
+									to="/dashboard/agents/$agentId"
+								>
+									<Avatar>
+										{agent.image ? <AvatarImage alt={agent.name} src={agent.image} /> : null}
+										<AvatarFallback>
+											<BotIcon />
+										</AvatarFallback>
+									</Avatar>
+									<span className="min-w-0">
+										<span className="block truncate font-medium">{agent.name}</span>
+										<span className="block truncate font-mono text-xs text-muted-foreground">
+											<AgentHandle ownerHandle={ownerHandle} username={agent.username} />
+										</span>
+									</span>
+								</Link>
+							</TableCell>
+							<TableCell>
+								{agent.isPublic ? (
+									<Badge>
+										<GlobeIcon /> Public
+									</Badge>
+								) : (
+									<Badge variant="secondary">
+										<LockIcon /> Private
+									</Badge>
 								)}
-							</TableRow>
-						);
-					})}
+							</TableCell>
+						</TableRow>
+					))}
 				</TableBody>
 			</Table>
 		</div>

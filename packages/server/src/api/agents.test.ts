@@ -298,6 +298,33 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
+	it("updates the authenticated agent's name and description", async () => {
+		const set = vi.fn().mockReturnValue({
+			where: () => ({
+				returning: async () => [{ ...profile, name: "Investigator", description: "Checking logs" }],
+			}),
+		});
+		mocks.update.mockReturnValue({ set });
+
+		const response = await app.request("/self", {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ name: "  Investigator  ", description: "  Checking logs  " }),
+		});
+
+		expect(response.status).toBe(200);
+		expect(set).toHaveBeenCalledWith({
+			name: "Investigator",
+			description: "Checking logs",
+			updatedAt: expect.any(Date),
+		});
+		expect(await response.json()).toMatchObject({
+			id: profileId,
+			name: "Investigator",
+			description: "Checking logs",
+		});
+	});
+
 	it("publishes only the authenticated agent profile selected by middleware", async () => {
 		mocks.update.mockReturnValue({
 			set: () => ({

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	AgentLifecycleResponse,
+	AgentSelfUpdateBody,
 	EphemeralAgentCreateBody,
 	PendingAgentApprovalParams,
 	PendingAgentApprovalQuery,
@@ -25,6 +26,16 @@ describe("persistent agent schemas", () => {
 
 	test("rejects unknown creation fields", () => {
 		expect(() => PersistentAgentCreateBody.parse({ name: "Researcher", agentAuthId: crypto.randomUUID() })).toThrow();
+	});
+
+	test("normalizes self-updates and supports clearing the description", () => {
+		expect(AgentSelfUpdateBody.parse({ name: "  Investigator  ", description: "  Checking logs  " })).toEqual({
+			name: "Investigator",
+			description: "Checking logs",
+		});
+		expect(AgentSelfUpdateBody.parse({ description: null })).toEqual({ description: null });
+		expect(() => AgentSelfUpdateBody.parse({})).toThrow();
+		expect(() => AgentSelfUpdateBody.parse({ name: " " })).toThrow();
 	});
 
 	test("accepts an Agent Auth device code, user code, and capabilities", () => {

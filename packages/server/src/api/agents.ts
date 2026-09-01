@@ -12,6 +12,7 @@ import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from 
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
+	AgentSelfUpdateBody,
 	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
@@ -258,6 +259,34 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			},
 		}),
 		(c) => c.json(c.get("agent"), 200),
+	)
+
+	.patch(
+		"/self",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
+		describeRoute({
+			description: "Update the authenticated agent's name or description.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Updated",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		validator("json", AgentSelfUpdateBody),
+		async (c) => {
+			const agent = c.get("agent");
+			const body = c.req.valid("json");
+			const [updated] = await db
+				.update(schema.agentProfile)
+				.set({ ...body, updatedAt: new Date() })
+				.where(eq(schema.agentProfile.id, agent.id))
+				.returning();
+			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			return c.json(updated, 200);
+		},
 	)
 
 	.put(

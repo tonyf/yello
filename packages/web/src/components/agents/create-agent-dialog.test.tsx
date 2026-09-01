@@ -157,5 +157,8 @@ describe("CreateAgentDialog", () => {
 
 		await user.click(screen.getByRole("button", { name: "Copy ask a codex session to register itself" }));
 		expect(mocks.copy).toHaveBeenCalledWith(codexPrompt);
+
+		await user.click(screen.getByRole("button", { name: "Done" }));
+		expect(screen.queryByRole("heading", { name: "Create agent" })).not.toBeInTheDocument();
 	});
 });

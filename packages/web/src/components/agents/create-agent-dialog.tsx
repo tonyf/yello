@@ -264,6 +264,11 @@ export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrgan
 										</li>
 									))}
 								</ol>
+								<DialogFooter>
+									<Button type="button" onClick={() => handleOpenChange(false)}>
+										Done
+									</Button>
+								</DialogFooter>
 							</TabsContent>
 						</Tabs>
 					</>

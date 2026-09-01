@@ -64,9 +64,20 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 			queryClient={queryClient}
 			basePaths={{ auth: "/auth", settings: "/dashboard/settings", organization: "/dashboard/organizations" }}
 			redirectTo="/dashboard"
-			emailAndPassword={{ enabled: true, forgotPassword: true, name: true }}
+			emailAndPassword={{
+				enabled: true,
+				confirmPassword: true,
+				forgotPassword: true,
+				minPasswordLength: 8,
+				name: true,
+				requireEmailVerification: true,
+			}}
 			plugins={[
-				usernamePlugin(),
+				usernamePlugin({
+					isUsernameAvailable: true,
+					maxUsernameLength: 32,
+					minUsernameLength: 3,
+				}),
 				themePlugin({ theme, setTheme: (nextTheme) => setTheme(nextTheme as typeof theme) }),
 				deleteUserPlugin(),
 			]}

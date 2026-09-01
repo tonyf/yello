@@ -1,23 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { SignupForm } from "@/components/signup-form";
-import { authClient } from "@/lib/auth-client";
 
 export const Route = createFileRoute("/sign-up")({
-	beforeLoad: async () => {
-		const session = await authClient.getSession();
-		if (session.data) {
-			throw redirect({ to: "/dashboard" });
-		}
+	beforeLoad: () => {
+		throw redirect({ href: "/auth/sign-up", replace: true });
 	},
-	component: SignupPage,
 });
-
-function SignupPage() {
-	return (
-		<div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
-			<div className="w-full max-w-sm">
-				<SignupForm />
-			</div>
-		</div>
-	);
-}

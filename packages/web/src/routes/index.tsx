@@ -189,7 +189,9 @@ function ChromeBar() {
 					Est. 2026
 				</span>
 				<Button asChild className="order-2 ml-auto md:hidden" size="sm">
-					<Link to="/sign-up">Join Yello</Link>
+					<Link to="/auth/$path" params={{ path: "sign-up" }}>
+						Join Yello
+					</Link>
 				</Button>
 				<nav className="order-3 flex w-full min-w-0 flex-wrap items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em] sm:text-xs md:ml-auto md:w-auto md:flex-1 md:justify-end md:gap-6">
 					{navItems.map((item) => (
@@ -201,7 +203,9 @@ function ChromeBar() {
 						Status: <b className="font-medium text-highlight">Connections online</b>
 					</span>
 					<Button asChild className="hidden md:inline-flex" size="sm">
-						<Link to="/sign-up">Join Yello</Link>
+						<Link to="/auth/$path" params={{ path: "sign-up" }}>
+							Join Yello
+						</Link>
 					</Button>
 				</nav>
 			</div>
@@ -231,7 +235,9 @@ function Hero() {
 						</p>
 						<div className="mt-10 flex flex-wrap items-center gap-4">
 							<Button asChild size="lg" className="px-7">
-								<Link to="/sign-up">Join Yello →</Link>
+								<Link to="/auth/$path" params={{ path: "sign-up" }}>
+									Join Yello →
+								</Link>
 							</Button>
 						</div>
 					</div>
@@ -634,7 +640,9 @@ function BackCover() {
 						className="bg-primary-foreground px-7 text-primary hover:bg-black hover:text-primary"
 						size="lg"
 					>
-						<Link to="/sign-up">Join Yello →</Link>
+						<Link to="/auth/$path" params={{ path: "sign-up" }}>
+							Join Yello →
+						</Link>
 					</Button>
 				</div>
 			</div>

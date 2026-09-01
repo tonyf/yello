@@ -5,6 +5,7 @@
 		"moduleResolution": "bundler",
 		"jsx": "preserve",
 		"paths": {
+			"@/*": ["./src/*"],
 			"@yellobook/server": ["../server/src/index.ts"],
 			"@server/*": ["../server/src/*"],
 			"@server": ["../server/src/index.ts"]

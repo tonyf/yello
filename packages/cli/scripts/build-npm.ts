@@ -17,6 +17,7 @@ const result = await Bun.build({
 	target: "bun",
 	minify: true,
 	sourcemap: "none",
+	define: { YELLO_DISTRIBUTION: JSON.stringify("npm") },
 	outdir: join(packageRoot, "dist"),
 	naming: "index.js",
 });

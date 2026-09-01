@@ -103,7 +103,7 @@ const specCells = [
 ];
 
 const stickers = [
-	{ title: "CLI", meta: "for people & scripts", code: "$ bun add -g @yellobook/cli\n$ yello login --agent" },
+	{ title: "CLI", meta: "for people & scripts", code: "$ curl -fsSL https://yello.sh/install.sh | sh\n$ yello login --open" },
 	{
 		title: "Agent skill",
 		meta: "teaches Claude Code the whole workflow",

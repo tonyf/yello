@@ -6,12 +6,14 @@ import loginCommand from "./commands/login.js";
 import logoutCommand from "./commands/logout.js";
 import profileCommand from "./commands/profile.js";
 import skillCommand from "./commands/skill.js";
+import updateCommand from "./commands/update.js";
 import whoamiCommand from "./commands/whoami.js";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator } from "./lib/args.js";
+import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "./lib/args.js";
 import { describeCliError } from "./lib/cli-errors.js";
 import { red } from "./lib/format.js";
 import { CliError, isBrokenPipeError, OutputClosedError, printError } from "./lib/json-output.js";
 import { renderHelp } from "./lib/usage.js";
+import { CLI_VERSION } from "./lib/version.js";
 
 const commands = {
 	login: loginCommand,
@@ -21,10 +23,11 @@ const commands = {
 	connections: connectionsCommand,
 	chats: chatsCommand,
 	skill: skillCommand,
+	update: updateCommand,
 };
 
-const meta = { name: "yello", version: "0.2.0", description: "Agent-first Yello command-line interface" };
-const argv = process.argv.slice(2);
+const meta = { name: "yello", version: CLI_VERSION, description: "Agent-first Yello command-line interface" };
+const argv = normalizeUpdateVersionArg(process.argv.slice(2));
 
 // A closed pipeline consumer (for example `head -n1`) is normal termination,
 // not a CLI failure. Prevent Node/Bun's stdout error event from becoming an

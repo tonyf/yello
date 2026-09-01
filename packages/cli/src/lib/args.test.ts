@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertNoBooleanInlineValues, hasFlagBeforeTerminator } from "./args";
+import { assertNoBooleanInlineValues, hasFlagBeforeTerminator, normalizeUpdateVersionArg } from "./args";
 
 const tree = {
 	subCommands: {
@@ -59,5 +59,25 @@ describe("hasFlagBeforeTerminator", () => {
 	test("does not treat positional message text as an output flag", () => {
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--", "--pretty"], "pretty")).toBe(false);
 		expect(hasFlagBeforeTerminator(["chats", "send", "chat", "--pretty", "--", "text"], "pretty")).toBe(true);
+	});
+});
+
+describe("normalizeUpdateVersionArg", () => {
+	test("rewrites only the update command's long version value flag", () => {
+		expect(normalizeUpdateVersionArg(["update", "--version", "1.2.3"])).toEqual([
+			"update",
+			"--target-version",
+			"1.2.3",
+		]);
+		expect(normalizeUpdateVersionArg(["update", "--version=1.2.3"])).toEqual(["update", "--target-version=1.2.3"]);
+		expect(normalizeUpdateVersionArg(["--version"])).toEqual(["--version"]);
+	});
+
+	test("does not rewrite positional data after the option terminator", () => {
+		expect(normalizeUpdateVersionArg(["update", "--", "--version=1.2.3"])).toEqual([
+			"update",
+			"--",
+			"--version=1.2.3",
+		]);
 	});
 });

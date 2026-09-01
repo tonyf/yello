@@ -1,0 +1,301 @@
+name: Release CLI
+
+on:
+  push:
+    tags:
+      - "cli-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cli-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64-glibc
+            runner: ubuntu-24.04
+            smoke: unix
+          - target: linux-x64-musl
+            runner: ubuntu-24.04
+            smoke: musl
+          - target: linux-arm64-glibc
+            runner: ubuntu-24.04-arm
+            smoke: unix
+          - target: linux-arm64-musl
+            runner: ubuntu-24.04-arm
+            smoke: musl
+          - target: darwin-x64
+            runner: macos-15-intel
+            smoke: unix
+          - target: darwin-arm64
+            runner: macos-15
+            smoke: unix
+          - target: windows-x64
+            runner: windows-2025
+            smoke: windows
+          - target: windows-arm64
+            runner: windows-11-arm
+            smoke: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          plugin_version="$(bun -e 'process.stdout.write(require("./packages/cli/skill/plugin.json").version)')"
+          test "${GITHUB_REF_NAME}" = "cli-v${version}"
+          test "$plugin_version" = "$version"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build release archive
+        run: bun run packages/cli/scripts/build-executables.ts ${{ matrix.target }}
+
+      - name: Smoke-test glibc and macOS executable
+        if: matrix.smoke == 'unix'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
+          smoke_dir="$(mktemp -d)"
+          install_dir="$(mktemp -d)"
+          tar -xzf "$archive" -C "$smoke_dir"
+          "$smoke_dir/yello" --version
+          "$smoke_dir/yello" --help >/dev/null
+          "$smoke_dir/yello" skill show > "$smoke_dir/SKILL.md"
+          "$smoke_dir/yello" skill install --dir "$install_dir" >/dev/null
+          test -s "$install_dir/yello-agent/SKILL.md"
+
+      - name: Smoke-test musl executable on Alpine
+        if: matrix.smoke == 'musl'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
+          smoke_dir="$(mktemp -d)"
+          tar -xzf "$archive" -C "$smoke_dir"
+          docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 /work/yello --version
+          docker run --rm -v "$smoke_dir:/work:ro" alpine:3.22 /work/yello --help >/dev/null
+
+      - name: Smoke-test Windows executable
+        if: matrix.smoke == 'windows'
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem packages/cli/dist/release/*.zip | Select-Object -First 1
+          $smokeDir = Join-Path $env:RUNNER_TEMP "yello-smoke"
+          $installDir = Join-Path $env:RUNNER_TEMP "yello-skill"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $smokeDir
+          & "$smokeDir\yello.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$smokeDir\yello.exe" --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$smokeDir\yello.exe" skill install --dir $installDir | Out-Null
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$installDir\yello-agent\SKILL.md")) { exit 1 }
+
+      - name: Smoke-test Unix installer
+        if: matrix.smoke == 'unix'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
+          cdn="$(mktemp -d)"
+          home="$(mktemp -d)"
+          mkdir -p "$cdn/cli/releases/$version"
+          cp "$archive" "$cdn/cli/releases/$version/"
+          cp "$archive.sha256" "$cdn/cli/releases/$version/SHA256SUMS"
+          printf '%s\n' "$version" > "$cdn/cli/latest"
+          python3 -m http.server 48731 --bind 127.0.0.1 --directory "$cdn" >/dev/null 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          HOME="$home" SHELL=/bin/sh YELLO_DOWNLOAD_BASE_URL=http://127.0.0.1:48731/cli \
+            packages/web/public/install.sh --version "$version" --quiet --print-version
+          "$home/.local/bin/yello" --version
+          HOME="$home" SHELL=/bin/sh packages/web/public/install.sh --uninstall --quiet
+
+      - name: Smoke-test musl installer on Alpine
+        if: matrix.smoke == 'musl'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          archive="$(find packages/cli/dist/release -name '*.tar.gz' -type f -print -quit)"
+          cdn="$(mktemp -d)"
+          mkdir -p "$cdn/cli/releases/$version"
+          cp "$archive" "$cdn/cli/releases/$version/"
+          cp "$archive.sha256" "$cdn/cli/releases/$version/SHA256SUMS"
+          printf '%s\n' "$version" > "$cdn/cli/latest"
+          python3 -m http.server 48731 --bind 0.0.0.0 --directory "$cdn" >/dev/null 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          sleep 1
+          docker run --rm --network host \
+            -e HOME=/tmp/yello-home \
+            -e SHELL=/bin/sh \
+            -e YELLO_DOWNLOAD_BASE_URL=http://127.0.0.1:48731/cli \
+            -e YELLO_TEST_VERSION="$version" \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            alpine:3.22 sh -c '
+              /repo/packages/web/public/install.sh --version "$YELLO_TEST_VERSION" --quiet --print-version &&
+              /tmp/yello-home/.local/bin/yello --version &&
+              /repo/packages/web/public/install.sh --uninstall --quiet
+            '
+
+      - name: Smoke-test Windows installer
+        if: matrix.smoke == 'windows'
+        shell: pwsh
+        run: |
+          $version = bun -e 'process.stdout.write(require("./packages/cli/package.json").version)'
+          $archive = Get-ChildItem packages/cli/dist/release/*.zip | Select-Object -First 1
+          $cdn = Join-Path $env:RUNNER_TEMP "yello-cdn"
+          $releaseDir = Join-Path $cdn "cli\releases\$version"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          Copy-Item $archive.FullName -Destination $releaseDir
+          Copy-Item "$($archive.FullName).sha256" -Destination (Join-Path $releaseDir "SHA256SUMS")
+          Set-Content -NoNewline -Path (Join-Path $cdn "cli\latest") -Value $version
+          $server = Start-Process python -ArgumentList @("-m", "http.server", "48731", "--bind", "127.0.0.1", "--directory", $cdn) -PassThru
+          $oldLocalAppData = $env:LOCALAPPDATA
+          try {
+            Start-Sleep -Seconds 1
+            $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "yello-local-app-data"
+            $env:YELLO_DOWNLOAD_BASE_URL = "http://127.0.0.1:48731/cli"
+            & packages/web/public/install.ps1 -Version $version -Quiet -PrintVersion
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:LOCALAPPDATA\Programs\Yello\bin\yello.exe" --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & packages/web/public/install.ps1 -Uninstall -Quiet
+          } finally {
+            $env:LOCALAPPDATA = $oldLocalAppData
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: yello-${{ matrix.target }}
+          path: |
+            packages/cli/dist/release/*.tar.gz
+            packages/cli/dist/release/*.zip
+            packages/cli/dist/release/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish CLI release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: cli-releases
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.YELLO_RELEASES_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.YELLO_RELEASES_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.YELLO_RELEASES_REGION }}
+      RELEASES_BUCKET: ${{ secrets.YELLO_RELEASES_BUCKET }}
+      RELEASES_ENDPOINT: ${{ secrets.YELLO_RELEASES_ENDPOINT }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yello-*
+          path: release
+          merge-multiple: true
+
+      - name: Verify release set
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          expected=(
+            "yello-v${version}-linux-x64-glibc.tar.gz"
+            "yello-v${version}-linux-arm64-glibc.tar.gz"
+            "yello-v${version}-linux-x64-musl.tar.gz"
+            "yello-v${version}-linux-arm64-musl.tar.gz"
+            "yello-v${version}-darwin-x64.tar.gz"
+            "yello-v${version}-darwin-arm64.tar.gz"
+            "yello-v${version}-windows-x64.zip"
+            "yello-v${version}-windows-arm64.zip"
+          )
+          : > release/SHA256SUMS
+          for name in "${expected[@]}"; do
+            test -f "release/$name"
+            test -f "release/$name.sha256"
+            cat "release/$name.sha256" >> release/SHA256SUMS
+          done
+          (cd release && sha256sum --check SHA256SUMS)
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Publish npm fallback
+        working-directory: packages/cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./package.json").version)')"
+          if npm view "@yellobook/cli@$version" version >/dev/null 2>&1; then
+            echo "@yellobook/cli@$version is already published"
+          else
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
+            NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc" npm publish --access public
+          fi
+
+      - name: Publish immutable release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          endpoint_args=()
+          if [ -n "$RELEASES_ENDPOINT" ]; then endpoint_args=(--endpoint-url "$RELEASES_ENDPOINT"); fi
+          for path in release/*.tar.gz release/*.zip release/SHA256SUMS; do
+            name="$(basename "$path")"
+            key="cli/releases/$version/$name"
+            if aws "${endpoint_args[@]}" s3api head-object --bucket "$RELEASES_BUCKET" --key "$key" >/dev/null 2>&1; then
+              remote="$(mktemp)"
+              aws "${endpoint_args[@]}" s3 cp "s3://$RELEASES_BUCKET/$key" "$remote" >/dev/null
+              cmp "$path" "$remote" || { echo "Refusing to overwrite $key with different bytes" >&2; exit 1; }
+            else
+              aws "${endpoint_args[@]}" s3 cp "$path" "s3://$RELEASES_BUCKET/$key" \
+                --cache-control 'public,max-age=31536000,immutable' >/dev/null
+            fi
+          done
+
+      - name: Verify public CDN and promote latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bun -e 'process.stdout.write(require("./packages/cli/package.json").version)')"
+          verify_dir="$(mktemp -d)"
+          curl -fsSL "https://downloads.yello.sh/cli/releases/$version/SHA256SUMS" -o "$verify_dir/SHA256SUMS"
+          while read -r digest name; do
+            curl -fsSL "https://downloads.yello.sh/cli/releases/$version/$name" -o "$verify_dir/$name"
+          done < "$verify_dir/SHA256SUMS"
+          (cd "$verify_dir" && sha256sum --check SHA256SUMS)
+          printf '%s\n' "$version" > "$verify_dir/latest"
+          endpoint_args=()
+          if [ -n "$RELEASES_ENDPOINT" ]; then endpoint_args=(--endpoint-url "$RELEASES_ENDPOINT"); fi
+          aws "${endpoint_args[@]}" s3 cp "$verify_dir/latest" "s3://$RELEASES_BUCKET/cli/latest" \
+            --cache-control 'no-cache,max-age=0' --content-type 'text/plain; charset=utf-8' >/dev/null

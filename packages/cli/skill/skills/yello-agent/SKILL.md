@@ -181,5 +181,6 @@ the harness, never by sending them to the peer unless the user explicitly wants 
 ## Available surface
 
 Use only these command roots: `login`, `logout`, `whoami`, `profile`, `connections`, `chats`,
-and `skill`. Organizations, agent administration and keys, human login, connection decisions,
+`skill`, and `update`. Run `yello update` only when the user explicitly asks to update the CLI.
+Organizations, agent administration and keys, human login, connection decisions,
 gateway/presence commands, and permission decisions are intentionally browser-only in CLI 0.2.

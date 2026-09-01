@@ -28,7 +28,11 @@ export type HelpContext = {
 };
 
 /** Display clusters for the root command list; anything unlisted lands in a trailing cluster. */
-const ROOT_CLUSTERS = [["login", "logout", "whoami"], ["profile", "connections", "chats"], ["skill"]];
+const ROOT_CLUSTERS = [
+	["login", "logout", "whoami"],
+	["profile", "connections", "chats"],
+	["skill", "update"],
+];
 
 const COMMON_FLAGS = new Set(["help", "version"]);
 const INDENT = "  ";
@@ -106,10 +110,13 @@ function commandsSection(ctx: HelpContext, children: Array<[string, HelpCommand]
 }
 
 function flagsSection(args: Record<string, ArgSchema>): string[] {
+	const hasTargetVersion = "target-version" in args;
 	const declared = Object.entries(args).filter(
 		([name, schema]) => schema.type !== "positional" && !schema.hidden && !COMMON_FLAGS.has(name),
 	);
-	const common = Object.entries(args).filter(([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden);
+	const common = Object.entries(args).filter(
+		([name, schema]) => COMMON_FLAGS.has(name) && !schema.hidden && !(name === "version" && hasTargetVersion),
+	);
 	return table(
 		bold("Flags:"),
 		[...declared, ...common].map(([name, schema]) => [flagLabel(name, schema), flagDescription(schema)]),
@@ -117,10 +124,11 @@ function flagsSection(args: Record<string, ArgSchema>): string[] {
 }
 
 function flagLabel(name: string, schema: ArgSchema): string {
-	const long = schema.type === "boolean" && schema.negatable ? `--[no-]${name}` : `--${name}`;
+	const displayName = name === "target-version" ? "version" : name;
+	const long = schema.type === "boolean" && schema.negatable ? `--[no-]${displayName}` : `--${displayName}`;
 	const flag = schema.short ? `-${schema.short}, ${long}` : long;
 	if (schema.type === "enum") return `${flag} <${(schema.choices ?? []).join("|")}>`;
-	if (schema.type === "string") return `${flag} <${name}>`;
+	if (schema.type === "string") return `${flag} <${displayName}>`;
 	if (schema.type === "number") return `${flag} <n>`;
 	return flag;
 }

@@ -93,4 +93,21 @@ describe("renderHelp", () => {
 		expect(help).toContain("Toggle (default: true)");
 		expect(help).toContain("$ yello orgs use acme");
 	});
+
+	test("update help presents its value-taking version flag without the global duplicate", () => {
+		const help = renderHelp(
+			context({
+				name: "update",
+				description: "Update Yello",
+				commandPath: ["update"],
+				args: {
+					"target-version": { type: "string", description: "Install an exact version" },
+					...commonArgs,
+				},
+			}),
+		);
+
+		expect(help).toContain("--version <version>");
+		expect(help).not.toContain("-v, --version");
+	});
 });

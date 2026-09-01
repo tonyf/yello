@@ -14,6 +14,22 @@ export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
 	return argv.slice(0, end < 0 ? argv.length : end).includes(`--${flag}`);
 }
 
+/** Gunshi reserves --version globally; rewrite the update command's value flag before parsing. */
+export function normalizeUpdateVersionArg(argv: string[]): string[] {
+	if (argv[0] !== "update") return argv;
+	let terminated = false;
+	return argv.map((arg, index) => {
+		if (index === 0 || terminated) return arg;
+		if (arg === "--") {
+			terminated = true;
+			return arg;
+		}
+		if (arg === "--version") return "--target-version";
+		if (arg.startsWith("--version=")) return `--target-version=${arg.slice("--version=".length)}`;
+		return arg;
+	});
+}
+
 function findCommand(tokens: ParsedToken[], root: CliCommandShape): CliCommandShape {
 	let command = root;
 	for (const token of tokens) {

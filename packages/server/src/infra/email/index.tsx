@@ -1,8 +1,16 @@
-import { CollaboratorInviteEmail } from "@server/infra/email/templates/collaborator-invite-email";
+import {
+	ChangeEmailConfirmationEmail,
+	DeleteAccountVerificationEmail,
+	EmailVerificationEmail,
+	OrganizationInvitationEmail,
+	PasswordChangedEmail,
+	ResetPasswordEmail,
+} from "@better-auth-ui/react/email";
 import { ConnectionRequestEmail } from "@server/infra/email/templates/connection-request-email";
-import { ResetPasswordEmail } from "@server/infra/email/templates/reset-password-email";
-import { VerificationEmail } from "@server/infra/email/templates/verification-email";
+import type { ReactElement } from "react";
 import { Resend } from "resend";
+
+const APP_NAME = "Yello";
 
 function getResend() {
 	const key = process.env.RESEND_API_KEY;
@@ -33,30 +41,105 @@ function getResendErrorMessage(error: unknown) {
 	return String(error);
 }
 
-export const sendVerificationEmail = async (email: string, url: string) => {
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject: "Verify your email address",
-		react: <VerificationEmail email={email} verificationUrl={url} />,
-	});
+async function sendReactEmail(
+	email: string,
+	subject: string,
+	react: ReactElement,
+	options?: { idempotencyKey?: string },
+) {
+	const { error } = await getResend().emails.send(
+		{
+			from: getFromEmail(),
+			to: [email],
+			subject,
+			react,
+		},
+		options,
+	);
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
-		throw new Error(`Failed to send verification email through Resend: ${errorMessage}`);
+		throw new Error(`Failed to send "${subject}" email through Resend: ${errorMessage}`);
 	}
+}
+
+export const sendVerificationEmail = async (email: string, url: string) => {
+	await sendReactEmail(
+		email,
+		"Verify your email address",
+		<EmailVerificationEmail appName={APP_NAME} email={email} url={url} />,
+	);
 };
 
 export const sendResetPasswordEmail = async (email: string, resetUrl: string) => {
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject: "Reset your Yello password",
-		react: <ResetPasswordEmail email={email} resetUrl={resetUrl} />,
-	});
-	const errorMessage = getResendErrorMessage(error);
-	if (errorMessage) {
-		throw new Error(`Failed to send password reset email through Resend: ${errorMessage}`);
-	}
+	await sendReactEmail(
+		email,
+		"Reset your Yello password",
+		<ResetPasswordEmail appName={APP_NAME} email={email} url={resetUrl} />,
+	);
+};
+
+export const sendChangeEmailConfirmationEmail = async (
+	currentEmail: string,
+	input: { newEmail: string; url: string },
+) => {
+	await sendReactEmail(
+		currentEmail,
+		"Approve your Yello email change",
+		<ChangeEmailConfirmationEmail
+			appName={APP_NAME}
+			currentEmail={currentEmail}
+			newEmail={input.newEmail}
+			url={input.url}
+		/>,
+	);
+};
+
+export const sendDeleteAccountVerificationEmail = async (email: string, url: string) => {
+	await sendReactEmail(
+		email,
+		"Confirm your Yello account deletion",
+		<DeleteAccountVerificationEmail appName={APP_NAME} email={email} url={url} />,
+	);
+};
+
+export const sendPasswordChangedEmail = async (email: string, secureAccountURL: string) => {
+	await sendReactEmail(
+		email,
+		"Your Yello password was changed",
+		<PasswordChangedEmail
+			appName={APP_NAME}
+			email={email}
+			secureAccountURL={secureAccountURL}
+			timestamp={new Date().toISOString()}
+		/>,
+	);
+};
+
+export const sendOrganizationInvitationEmail = async (
+	email: string,
+	input: {
+		inviterName: string;
+		inviterEmail: string;
+		organizationName: string;
+		organizationLogoURL?: string | null;
+		role: string;
+		url: string;
+	},
+) => {
+	await sendReactEmail(
+		email,
+		`You're invited to ${input.organizationName}`,
+		<OrganizationInvitationEmail
+			appName={APP_NAME}
+			email={email}
+			inviterEmail={input.inviterEmail}
+			inviterName={input.inviterName}
+			organizationLogoURL={input.organizationLogoURL || undefined}
+			organizationName={input.organizationName}
+			role={input.role}
+			url={input.url}
+		/>,
+	);
 };
 
 export const sendConnectionRequestEmail = async (
@@ -94,19 +177,6 @@ export const sendConnectionRequestEmail = async (
 	const errorMessage = getResendErrorMessage(error);
 	if (errorMessage) {
 		throw new Error(`Failed to send connection request email through Resend: ${errorMessage}`);
-	}
-};
-
-export const sendCollaboratorInviteEmail = async (email: string, input: { inviterName: string; inviteUrl: string }) => {
-	const { error } = await getResend().emails.send({
-		from: getFromEmail(),
-		to: [email],
-		subject: `${input.inviterName} invited you to collaborate on Yello`,
-		react: <CollaboratorInviteEmail inviterName={input.inviterName} inviteUrl={input.inviteUrl} />,
-	});
-	const errorMessage = getResendErrorMessage(error);
-	if (errorMessage) {
-		throw new Error(`Failed to send collaborator invite email through Resend: ${errorMessage}`);
 	}
 };
 

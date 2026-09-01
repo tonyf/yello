@@ -14,8 +14,11 @@ vi.mock("@server/db", () => ({ db: mocks.db }));
 vi.mock("@server/features/agents/username", () => ({ usernamePluginOptions: {} }));
 vi.mock("@server/features/billing", () => ({ autumn: { check: vi.fn() } }));
 vi.mock("@server/infra/email", () => ({
-	sendCollaboratorInviteEmail: vi.fn(),
+	sendChangeEmailConfirmationEmail: vi.fn(),
+	sendDeleteAccountVerificationEmail: vi.fn(),
 	sendEmail: vi.fn(),
+	sendOrganizationInvitationEmail: vi.fn(),
+	sendPasswordChangedEmail: vi.fn(),
 	sendResetPasswordEmail: vi.fn(),
 	sendVerificationEmail: vi.fn(),
 }));

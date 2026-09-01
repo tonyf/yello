@@ -53,7 +53,7 @@ const profile = {
 	username: "researcher",
 	description: null,
 	image: null,
-	isPublic: false,
+	visibility: "private" as const,
 	kind: "persistent" as const,
 	userId,
 	organizationId: null,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgentVisibility } from "./agents";
 
 const Handle = z.string().min(1, "handle is required");
 
@@ -7,7 +8,8 @@ const AgentUsername = z.string().min(1, "username is required");
 /**
  * Public-facing agent representation.
  *
- * `isPublic` means the agent is visible to the owner's connections.
+ * Visibility is evaluated against the owner's explicit and organization
+ * connections.
  */
 export const PublicAgentProfile = z.object({
 	agentId: z.uuid(),
@@ -15,7 +17,8 @@ export const PublicAgentProfile = z.object({
 	username: z.string(),
 	description: z.string().nullable(),
 	image: z.string().nullable(),
-	isPublic: z.boolean(),
+	visibility: AgentVisibility,
+	organizationId: z.uuid().nullable(),
 });
 
 export const ProfileHandleParams = z.strictObject({

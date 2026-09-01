@@ -32,7 +32,7 @@ function profile(id = "profile-self") {
 		username: "test-agent",
 		description: null,
 		image: null,
-		isPublic: false,
+		visibility: "private",
 		userId: "user-self",
 		organizationId: null,
 		agentAuthId: "auth-self",
@@ -196,7 +196,8 @@ const commandFixtureResponses: Record<string, CommandFixtureResponder> = {
 				username: "bot",
 				description: null,
 				image: null,
-				isPublic: true,
+				visibility: "public",
+				organizationId: null,
 			},
 			owner: { username: "peer", name: "Peer" },
 		}),
@@ -682,7 +683,7 @@ describe("CLI 0.2 process contract", () => {
 						},
 					});
 				case "/api/agents/self/publication":
-					return json({ ...profile(), isPublic: true });
+					return json({ ...profile(), visibility: "public" });
 				default:
 					return json({ error: "not found" }, 404);
 			}
@@ -706,7 +707,7 @@ describe("CLI 0.2 process contract", () => {
 		});
 		expect(output[1]).toMatchObject({
 			command: "profile.update",
-			data: { isPublic: true },
+			data: { visibility: "public" },
 		});
 		expect(requests).toContain("POST /api/auth/agent/request-capability");
 		expect(requests).toContain("PUT /api/agents/self/publication");

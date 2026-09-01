@@ -86,8 +86,8 @@ export const queryKeys = {
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},
 	connections: {
-		list: (viewerId: string, query: string, pageSize = 24) =>
-			["connections", "list", { viewerId, query, pageSize }] as const,
+		list: (viewerId: string, query: string, pageSize = 24, sourceAgentId?: string | null) =>
+			["connections", "list", { viewerId, query, pageSize, sourceAgentId }] as const,
 	},
 	connectionRequests: {
 		list: (direction: string, viewerId?: string) =>
@@ -313,7 +313,12 @@ function invalidateOwnedAgentInventories(qc: ReturnType<typeof useQueryClient>) 
 export function useCreatePersistentAgent() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: async (input: { name: string; username: string; description?: string; isPublic: boolean }) => {
+		mutationFn: async (input: {
+			name: string;
+			username: string;
+			description?: string;
+			visibility: "private" | "organization" | "public";
+		}) => {
 			return (await parseApiResponse(api.agents.$post({ json: input }))) as AgentLifecycle;
 		},
 		onSuccess: () => invalidateOwnedAgentInventories(qc),

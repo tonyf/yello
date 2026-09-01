@@ -37,6 +37,7 @@ export const ConnectionPeer = z.object({
 
 export const ConnectionListQuery = z.object({
 	q: z.string().trim().max(200).optional(),
+	sourceAgentId: z.uuid().optional(),
 	...PaginationQueryFields,
 });
 
@@ -54,6 +55,7 @@ export const ConnectionResponse = z.object({
 	organizationId: z.uuid().nullable(),
 
 	createdAt: z.date(),
+	canStartCrossOwnerChat: z.boolean(),
 
 	peer: ConnectionPeer,
 });

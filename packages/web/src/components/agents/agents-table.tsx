@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { BotIcon, GlobeIcon, LockIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgentHandle } from "./agent-handle";
+import { AgentVisibilityBadge } from "./agent-visibility-badge";
 import type { Agent } from "./types";
 
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
@@ -56,15 +56,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 								</Link>
 							</TableCell>
 							<TableCell>
-								{agent.isPublic ? (
-									<Badge>
-										<GlobeIcon /> Public
-									</Badge>
-								) : (
-									<Badge variant="secondary">
-										<LockIcon /> Private
-									</Badge>
-								)}
+								<AgentVisibilityBadge visibility={agent.visibility} />
 							</TableCell>
 						</TableRow>
 					))}

@@ -2,28 +2,55 @@ import { db } from "@server/db";
 import * as schema from "@server/db/schema";
 import { liveAgentProfileCondition } from "@server/features/agents/agent-profile-lifecycle";
 import { normalizeUsername } from "@server/protocol/username";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
+import { canViewAgent } from "@server/features/agents/visibility";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth } from "@server/features/auth";
-import { usersAreConnected } from "@server/features/connections/access";
 import { rateLimit } from "@server/infra/rate-limit";
+import type { AgentVisibility } from "@server/schemas/agents";
 import {
 	AgentProfileParams,
 	AgentProfileResponse,
 	ProfileHandleParams,
 	UserProfileResponse,
 } from "@server/schemas/profiles";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
 
-const publicAgentSelection = {
+const visibleAgentSelection = {
 	agentId: schema.agentProfile.id,
 	name: schema.agentProfile.name,
 	username: schema.agentProfile.username,
 	description: schema.agentProfile.description,
 	image: schema.agentProfile.image,
-	isPublic: schema.agentProfile.isPublic,
+	kind: schema.agentProfile.kind,
+	lastActiveAt: schema.agentAuth.lastUsedAt,
+	visibility: schema.agentProfile.visibility,
+	userId: schema.agentProfile.userId,
+	organizationId: schema.agentProfile.organizationId,
 };
+
+type VisibleAgentRow = {
+	agentId: string;
+	name: string;
+	username: string;
+	description: string | null;
+	image: string | null;
+	kind: "persistent" | "ephemeral";
+	lastActiveAt: Date | null;
+	visibility: AgentVisibility;
+	userId: string;
+	organizationId: string | null;
+};
+
+function publicAgent(agent: VisibleAgentRow, includeLastActive: boolean) {
+	const { userId: _userId, ...publicFields } = agent;
+	return {
+		...publicFields,
+		lastActiveAt: includeLastActive ? publicFields.lastActiveAt : null,
+	};
+}
 
 /**
  * Profiles expose a user's basic public identity plus agents visible to the
@@ -32,12 +59,9 @@ const publicAgentSelection = {
  * Agent visibility:
  *
  * - a human owner sees all of their live agents
- * - an agent owned by the user sees itself plus public sibling agents
- * - connected users see public agents
- * - unconnected users see no agents
- *
- * `isPublic` therefore means visible to the owner's connections, not globally
- * visible to every authenticated user.
+ * - the owner and sibling agents see all of their agents
+ * - organization agents are visible through their selected organization
+ * - public agents are visible to explicit and implicit connections
  */
 const app = new Hono<{
 	Variables: AuthenticatedAuthType;
@@ -69,8 +93,6 @@ const app = new Hono<{
 		validator("param", ProfileHandleParams),
 		async (c) => {
 			const viewer = c.get("user");
-			const viewerAgent = c.get("agent");
-			const activeOrganizationId = c.get("activeOrganizationId");
 
 			const { handle } = c.req.valid("param");
 
@@ -92,39 +114,16 @@ const app = new Hono<{
 				return c.json({ error: "Profile not found" }, 404);
 			}
 
-			const sameOwner = viewer.id === owner.id;
-			const isHumanOwner = sameOwner && viewerAgent === null;
-
-			const connected = !sameOwner && (await usersAreConnected(viewer.id, owner.id, activeOrganizationId));
-
-			/*
-			 * The profile itself is visible, but an unconnected viewer
-			 * cannot see any of the owner's agents.
-			 */
-			if (!sameOwner && !connected) {
-				return c.json({
-					profile: {
-						userId: owner.id,
-						name: owner.name,
-						username: owner.username,
-						image: owner.image,
-					},
-					agents: [],
-				});
-			}
-
-			const visibility = isHumanOwner
-				? undefined
-				: sameOwner && viewerAgent
-					? or(eq(schema.agentProfile.isPublic, true), eq(schema.agentProfile.id, viewerAgent.id))
-					: eq(schema.agentProfile.isPublic, true);
-
-			const agents = await db
-				.select(publicAgentSelection)
+			const candidates = await db
+				.select(visibleAgentSelection)
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
-				.where(and(eq(schema.agentProfile.userId, owner.id), visibility, liveAgentProfileCondition()))
+				.where(and(eq(schema.agentProfile.userId, owner.id), liveAgentProfileCondition()))
 				.orderBy(schema.agentProfile.createdAt);
+			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
+			const agents = candidates
+				.filter((agent) => canViewAgent(visibilityContext, viewer.id, { ...agent, id: agent.agentId }))
+				.map((agent) => publicAgent(agent, viewer.id === owner.id));
 
 			return c.json({
 				profile: {
@@ -163,8 +162,6 @@ const app = new Hono<{
 		validator("param", AgentProfileParams),
 		async (c) => {
 			const viewer = c.get("user");
-			const viewerAgent = c.get("agent");
-			const activeOrganizationId = c.get("activeOrganizationId");
 
 			const { handle, username } = c.req.valid("param");
 
@@ -187,7 +184,7 @@ const app = new Hono<{
 
 			const [target] = await db
 				.select({
-					...publicAgentSelection,
+					...visibleAgentSelection,
 				})
 				.from(schema.agentProfile)
 				.leftJoin(schema.agentAuth, eq(schema.agentAuth.id, schema.agentProfile.agentAuthId))
@@ -204,22 +201,13 @@ const app = new Hono<{
 				return c.json({ error: "Agent not found" }, 404);
 			}
 
-			const sameOwner = viewer.id === owner.id;
-			const isHumanOwner = sameOwner && viewerAgent === null;
-			const isSelf = viewerAgent?.id === target.agentId;
-
-			let visible = isHumanOwner || isSelf || (sameOwner && target.isPublic);
-
-			if (!visible && target.isPublic) {
-				visible = await usersAreConnected(viewer.id, owner.id, activeOrganizationId);
-			}
-
-			if (!visible) {
+			const visibilityContext = await loadVisibilityContext([viewer.id, owner.id]);
+			if (!canViewAgent(visibilityContext, viewer.id, { ...target, id: target.agentId })) {
 				return c.json({ error: "Agent not found" }, 404);
 			}
 
 			return c.json({
-				agent: target,
+				agent: publicAgent(target, viewer.id === owner.id),
 				owner: {
 					username: owner.username,
 					name: owner.name,

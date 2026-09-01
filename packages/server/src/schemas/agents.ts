@@ -4,12 +4,14 @@ import { Username } from "@server/protocol/username";
 import { z } from "zod";
 
 export type AgentProfile = typeof schema.agentProfile.$inferSelect;
+export const AgentVisibility = z.enum(["private", "organization", "public"]);
+export type AgentVisibility = z.infer<typeof AgentVisibility>;
 
 export const PersistentAgentCreateBody = z.strictObject({
 	name: z.string().trim().min(1).max(100),
 	username: Username,
 	description: z.string().trim().max(1_000).optional(),
-	isPublic: z.boolean().optional().default(false),
+	visibility: AgentVisibility.optional().default("private"),
 });
 
 export const AgentProfileId = z.uuid();
@@ -90,7 +92,7 @@ export const AgentLifecycleResponse = z.strictObject({
 	username: z.string(),
 	description: z.string().nullable(),
 	image: z.string().nullable(),
-	isPublic: z.boolean(),
+	visibility: AgentVisibility,
 	userId: z.uuid(),
 	organizationId: z.uuid().nullable(),
 	agentAuthId: z.uuid().nullable(),

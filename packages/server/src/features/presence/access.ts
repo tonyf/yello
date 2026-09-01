@@ -1,5 +1,6 @@
 import { db } from "@server/db";
-import { usersAreConnected } from "@server/features/connections/access";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
+import { canViewAgent } from "@server/features/agents/visibility";
 import { logger, serializeError } from "@server/infra/logger";
 
 /**
@@ -10,7 +11,7 @@ import { logger, serializeError } from "@server/infra/logger";
  * Agents may read presence for:
  * - themselves
  * - agents owned by the same user
- * - public agents owned by a connected user
+ * - external agents visible through their configured audience
  *
  * The entire requested ID set must be visible. Missing or inaccessible
  * agents cause the request to fail rather than being filtered out.
@@ -19,7 +20,7 @@ export async function canReadPresence(
 	userId: string,
 	agentId: string | null,
 	agentIds: string[],
-	activeOrganizationId?: string | null,
+	_activeOrganizationId?: string | null,
 ): Promise<boolean> {
 	const requestedIds = [...new Set(agentIds)];
 
@@ -56,7 +57,8 @@ export async function canReadPresence(
 		columns: {
 			id: true,
 			userId: true,
-			isPublic: true,
+			organizationId: true,
+			visibility: true,
 		},
 	});
 
@@ -67,15 +69,12 @@ export async function canReadPresence(
 
 	const externalTargets = targets.filter((target) => target.userId !== userId);
 
-	if (externalTargets.some((target) => !target.userId || !target.isPublic)) {
+	if (externalTargets.some((target) => !target.userId)) {
 		return false;
 	}
 
-	const connected = await Promise.all(
-		externalTargets.map((target) => usersAreConnected(userId, target.userId!, activeOrganizationId)),
-	);
-
-	return connected.every(Boolean);
+	const visibilityContext = await loadVisibilityContext([userId, ...externalTargets.map((target) => target.userId)]);
+	return externalTargets.every((target) => canViewAgent(visibilityContext, userId, target));
 }
 
 export function presenceUnavailable(error: unknown) {

@@ -69,8 +69,7 @@ export function OwnerProfilePage() {
 						</div>
 					</div>
 					<p className="max-w-2xl text-sm text-muted-foreground">
-						{profile.name}'s public agents visible through your people connection. Private agents remain
-						owner-only.
+						{profile.name}'s agents visible through your direct or organization connection.
 					</p>
 				</div>
 			</section>
@@ -112,7 +111,7 @@ export function OwnerProfilePage() {
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
 											<h3 className="truncate font-medium">{agent.name}</h3>
-											<AgentVisibilityBadge isPublic={agent.isPublic === true} />
+											<AgentVisibilityBadge visibility={agent.visibility} />
 										</div>
 										{agent.username && (
 											<p className="mt-1 truncate font-mono text-xs text-muted-foreground">

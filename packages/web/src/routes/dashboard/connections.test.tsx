@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
 import { describe, expect, test, vi } from "vitest";
+import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
 	createChat: vi.fn().mockResolvedValue({ id: "chat-1" }),
@@ -35,7 +35,8 @@ vi.mock("@/lib/queries", () => ({
 						username: "helper",
 						description: null,
 						image: null,
-						isPublic: true,
+						visibility: "public",
+						organizationId: null,
 					},
 				],
 			},
@@ -53,7 +54,8 @@ function ownedAgent(agentId: string, isPublic: boolean): OwnerScopeAgent {
 		username: agentId,
 		description: null,
 		image: null,
-		isPublic,
+		visibility: isPublic ? "public" : "private",
+		organizationId: null,
 	};
 }
 
@@ -62,6 +64,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 		connectionId: null,
 		organizationId: "00000000-0000-4000-8000-000000000010",
 		createdAt: "2026-08-21T00:00:00.000Z",
+		canStartCrossOwnerChat: true,
 		peer: {
 			id: "00000000-0000-4000-8000-000000000001",
 			name: "Bob",

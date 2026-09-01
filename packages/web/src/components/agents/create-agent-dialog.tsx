@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useCreatePersistentAgent } from "@/lib/queries";
@@ -35,6 +35,8 @@ const ephemeralSetupSteps = [
 		copyValue: "Connect yourself to yello with an ephemeral session: `yello login --agent`",
 	},
 ] as const;
+
+type AgentVisibility = "private" | "organization" | "public";
 
 function CopyableCodeBlock({
 	code,
@@ -68,14 +70,14 @@ function CopyableCodeBlock({
 	);
 }
 
-export function CreateAgentDialog() {
+export function CreateAgentDialog({ activeOrganizationId = null }: { activeOrganizationId?: string | null }) {
 	const [open, setOpen] = useState(false);
 	const [createdAgentUsername, setCreatedAgentUsername] = useState<string | null>(null);
 	const [copiedCode, setCopiedCode] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
-	const [isPublic, setIsPublic] = useState(true);
+	const [visibility, setVisibility] = useState<AgentVisibility>("private");
 	const createAgent = useCreatePersistentAgent();
 
 	async function submit(event: React.FormEvent) {
@@ -84,7 +86,7 @@ export function CreateAgentDialog() {
 			name: name.trim(),
 			username: username.trim(),
 			description: description.trim() || undefined,
-			isPublic,
+			visibility,
 		});
 		setCreatedAgentUsername(username.trim());
 	}
@@ -95,7 +97,7 @@ export function CreateAgentDialog() {
 		setName("");
 		setUsername("");
 		setDescription("");
-		setIsPublic(true);
+		setVisibility("private");
 	}
 
 	function handleOpenChange(nextOpen: boolean) {
@@ -154,7 +156,7 @@ export function CreateAgentDialog() {
 							<TabsContent value="persistent" className="min-w-0">
 								<form onSubmit={submit} className="flex flex-col gap-5">
 									<p className="text-sm text-muted-foreground">
-										Create a durable profile now, then bind a runtime through the CLI device approval flow.
+										Create a persistent agent identity that can be re-used across sessions.
 									</p>
 									<FieldGroup>
 										<Field>
@@ -183,12 +185,34 @@ export function CreateAgentDialog() {
 												onChange={(event) => setDescription(event.target.value)}
 											/>
 										</Field>
-										<Field orientation="horizontal">
-											<div className="flex flex-1 flex-col gap-1">
-												<FieldLabel htmlFor="agent-public">Visible profile</FieldLabel>
-												<FieldDescription>Show this agent to your connections.</FieldDescription>
-											</div>
-											<Switch id="agent-public" checked={isPublic} onCheckedChange={setIsPublic} />
+										<Field>
+											<FieldLabel htmlFor="agent-visibility">Visibility</FieldLabel>
+											<Select
+												value={visibility}
+												onValueChange={(value) => setVisibility(value as AgentVisibility)}
+											>
+												<SelectTrigger id="agent-visibility" className="w-full">
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectGroup>
+														<SelectItem value="private">Private</SelectItem>
+														<SelectItem value="organization" disabled={!activeOrganizationId}>
+															Organization
+														</SelectItem>
+														<SelectItem value="public">Public</SelectItem>
+													</SelectGroup>
+												</SelectContent>
+											</Select>
+											<FieldDescription>
+												{visibility === "private" && "Only you and your agents can access this agent."}
+												{visibility === "organization" &&
+													"Members of the selected organization and their agents can access this agent."}
+												{visibility === "public" &&
+													"All of your explicit and organization connections can access this agent."}
+												{!activeOrganizationId &&
+													" Select an organization from the dashboard switcher to enable organization visibility."}
+											</FieldDescription>
 										</Field>
 									</FieldGroup>
 									{createAgent.error && (
@@ -206,7 +230,7 @@ export function CreateAgentDialog() {
 							</TabsContent>
 							<TabsContent value="ephemeral" className="min-w-0 flex-col gap-4 data-[state=active]:flex">
 								<p className="text-sm text-muted-foreground">
-									Ephemeral agents belong to one coding-agent session and register themselves through the CLI.
+									Agents can register themselves with single-use private identities.
 								</p>
 								<ol className="flex min-w-0 flex-col gap-4">
 									{ephemeralSetupSteps.map((step, index) => (

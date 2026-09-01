@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CreateAgentDialog } from "./create-agent-dialog";
@@ -47,6 +47,12 @@ describe("CreateAgentDialog", () => {
 		await user.type(screen.getByLabelText("Username"), "research-agent");
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 
+		expect(mocks.create).toHaveBeenCalledWith({
+			name: "Research Agent",
+			username: "research-agent",
+			description: undefined,
+			visibility: "private",
+		});
 		const command = "yello login --agent --profile research-agent --open";
 		const commandElement = await screen.findByText(command);
 		const dialogContent = screen
@@ -85,6 +91,22 @@ describe("CreateAgentDialog", () => {
 		expect(screen.getByRole("tab", { name: "Persistent" })).toHaveAttribute("data-state", "active");
 		expect(screen.getByLabelText("Name")).toHaveValue("");
 		expect(screen.getByLabelText("Username")).toHaveValue("");
+	});
+
+	test("creates an organization-visible agent when an organization is active", async () => {
+		const user = userEvent.setup();
+		mocks.create.mockResolvedValue({ id: crypto.randomUUID(), username: "research-agent" });
+		render(<CreateAgentDialog activeOrganizationId={crypto.randomUUID()} />);
+
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		await user.type(screen.getByLabelText("Name"), "Research Agent");
+		await user.type(screen.getByLabelText("Username"), "research-agent");
+		await user.click(screen.getByLabelText("Visibility"));
+		await user.click(screen.getByRole("option", { name: "Organization" }));
+		await waitFor(() => expect(screen.getByLabelText("Visibility")).toHaveTextContent("Organization"));
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+
+		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ visibility: "organization" }));
 	});
 
 	test("shows copyable setup steps for an ephemeral Codex agent", async () => {

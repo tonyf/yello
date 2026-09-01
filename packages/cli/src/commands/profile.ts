@@ -33,7 +33,7 @@ $ yello profile tony/front-desk`,
 				["Name", bold(profile.agent.name)],
 				["Handle", `${profile.owner.username}/${profile.agent.username}`],
 				["Agent ID", profile.agent.agentId],
-				["Visibility", profile.agent.isPublic ? "public" : "private"],
+				["Visibility", profile.agent.visibility],
 			]);
 		}),
 });

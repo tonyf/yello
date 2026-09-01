@@ -209,7 +209,7 @@ export async function activateEphemeralAgentRuntime(
 			username: input.username,
 			description: null,
 			image: null,
-			isPublic: input.isPublic,
+			visibility: input.isPublic ? "public" : "private",
 			kind: "ephemeral",
 			userId: input.userId,
 			organizationId: input.organizationId,

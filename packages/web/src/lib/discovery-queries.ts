@@ -23,19 +23,22 @@ export function manageableOwnerAgents(agents: readonly OwnerScopeAgent[]) {
 export function useConnections({
 	viewerId,
 	query,
+	sourceAgentId,
 	pageSize = 24,
 }: {
 	viewerId: string | null;
 	query: string;
+	sourceAgentId?: string | null;
 	pageSize?: number;
 }) {
 	return useInfiniteQuery({
-		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", query, pageSize),
+		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", query, pageSize, sourceAgentId),
 		queryFn: ({ pageParam }) =>
 			parseApiResponse(
 				api.connections.$get({
 					query: {
 						...(query ? { q: query } : {}),
+						...(sourceAgentId ? { sourceAgentId } : {}),
 						page: String(pageParam),
 						pageSize: String(pageSize),
 					},
@@ -68,9 +71,7 @@ export function useCreateAgentChat() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: ({ sourceAgentId, peerAgentId }: { sourceAgentId: string; peerAgentId: string }) =>
-			parseApiResponse(
-				api.chats.$post({ json: { fromAgentId: sourceAgentId, toAgentId: peerAgentId } }),
-			),
+			parseApiResponse(api.chats.$post({ json: { fromAgentId: sourceAgentId, toAgentId: peerAgentId } })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
 	});
 }

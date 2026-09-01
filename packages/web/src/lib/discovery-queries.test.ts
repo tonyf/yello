@@ -1,5 +1,5 @@
-import type { OwnerScopeAgent } from "@/lib/api-types";
 import { describe, expect, it } from "vitest";
+import type { OwnerScopeAgent } from "@/lib/api-types";
 import { manageableOwnerAgents } from "./discovery-queries";
 import { queryKeys } from "./queries";
 
@@ -29,11 +29,12 @@ describe("relationship query cache scopes", () => {
 			username: "public-agent",
 			description: null,
 			image: null,
-			isPublic: true,
+			visibility: "public",
+			organizationId: null,
 		};
-		expect(manageableOwnerAgents([agent, { ...agent, agentId: "private-agent", isPublic: false }])).toEqual([
+		expect(manageableOwnerAgents([agent, { ...agent, agentId: "private-agent", visibility: "private" }])).toEqual([
 			agent,
-			{ ...agent, agentId: "private-agent", isPublic: false },
+			{ ...agent, agentId: "private-agent", visibility: "private" },
 		]);
 	});
 });

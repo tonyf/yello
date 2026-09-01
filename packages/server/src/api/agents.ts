@@ -52,6 +52,14 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const user = c.get("user");
 			const body = c.req.valid("json");
 			const now = new Date();
+			const organizationId = c.get("activeOrganizationId");
+
+			if (body.visibility === "organization" && !organizationId) {
+				return c.json(
+					{ error: "organization_required", message: "Select an organization before sharing an agent with it" },
+					400,
+				);
+			}
 
 			try {
 				const [created] = await db
@@ -61,10 +69,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						username: body.username,
 						description: body.description || null,
 						image: null,
-						isPublic: body.isPublic,
+						visibility: body.visibility,
 						kind: "persistent",
 						userId: user.id,
-						organizationId: c.get("activeOrganizationId"),
+						organizationId,
 						agentAuthId: null,
 						createdAt: now,
 						updatedAt: now,
@@ -173,7 +181,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 						username: agentId.replaceAll("-", ""),
 						description: null,
 						image: null,
-						isPublic: false,
+						visibility: "private",
 						kind: "ephemeral",
 						userId: user.id,
 						organizationId: c.get("activeOrganizationId"),
@@ -308,7 +316,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const agent = c.get("agent");
 			const [updated] = await db
 				.update(schema.agentProfile)
-				.set({ isPublic: true, updatedAt: new Date() })
+				.set({ visibility: "public", updatedAt: new Date() })
 				.where(eq(schema.agentProfile.id, agent.id))
 				.returning();
 			if (!updated) return c.json({ error: "Agent not found" }, 404);
@@ -334,7 +342,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const agent = c.get("agent");
 			const [updated] = await db
 				.update(schema.agentProfile)
-				.set({ isPublic: false, updatedAt: new Date() })
+				.set({ visibility: "private", updatedAt: new Date() })
 				.where(eq(schema.agentProfile.id, agent.id))
 				.returning();
 			if (!updated) return c.json({ error: "Agent not found" }, 404);

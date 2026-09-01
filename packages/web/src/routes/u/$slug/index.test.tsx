@@ -39,7 +39,8 @@ const privateAgent = (agentId: string, name: string): OwnerProfile["agents"][num
 	name,
 	description: null,
 	username: agentId,
-	isPublic: false,
+	visibility: "private",
+	organizationId: null,
 	image: null,
 });
 
@@ -64,13 +65,14 @@ beforeEach(() => {
 });
 
 describe("OwnerProfilePage viewer cache partitioning", () => {
-	test("describes public agents as connection-scoped and private agents as owner-only", async () => {
+	test("describes agents as visible through direct or organization connections", async () => {
 		mocks.fetch.mockResolvedValue(jsonResponse(profile([])));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		renderPage(queryClient);
 
-		expect(await screen.findByText(/public agents visible through your people connection/i)).toBeInTheDocument();
-		expect(screen.getByText(/Private agents remain owner-only/i)).toBeInTheDocument();
+		expect(
+			await screen.findByText(/agents visible through your direct or organization connection/i),
+		).toBeInTheDocument();
 		expect(screen.queryByText(/Private agents appear/i)).not.toBeInTheDocument();
 	});
 

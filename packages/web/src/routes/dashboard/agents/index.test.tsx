@@ -42,7 +42,8 @@ const agents: Agent[] = [
 		description: "Personal scout",
 		username: "scout",
 		image: null,
-		isPublic: true,
+		visibility: "public",
+		organizationId: null,
 	},
 	{
 		agentId: "agent-two",
@@ -50,7 +51,8 @@ const agents: Agent[] = [
 		description: "Ops helper",
 		username: "ops",
 		image: null,
-		isPublic: false,
+		visibility: "private",
+		organizationId: null,
 	},
 ];
 

@@ -160,7 +160,7 @@ describe.skipIf(!enabled)("agent binding PostgreSQL invariant", () => {
 			id: profileId,
 			name: "Persistent agent",
 			username: "persistent-agent",
-			isPublic: false,
+			visibility: "private",
 			kind: "persistent",
 			userId,
 			agentAuthId: oldRuntimeId,

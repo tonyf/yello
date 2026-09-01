@@ -31,6 +31,10 @@ export function cyan(text: string) {
 	return `${C}${text}${W}`;
 }
 
+export function formatDeviceUserCode(value: string) {
+	return value.length === 8 && !value.includes("-") ? `${value.slice(0, 4)}-${value.slice(4)}` : value;
+}
+
 export function printTable(rows: [string, string][]) {
 	const maxLabel = Math.max(...rows.map(([label]) => label.length));
 	for (const [label, value] of rows) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { cli, define, isArgsValidationError, isCommandNotFoundError } from "gunshi";
+import agentCommand from "@/commands/agent";
 import chatsCommand from "@/commands/chats";
 import connectionsCommand from "@/commands/connections";
 import loginCommand from "@/commands/login";
@@ -19,6 +20,7 @@ const commands = {
 	login: loginCommand,
 	logout: logoutCommand,
 	whoami: whoamiCommand,
+	agent: agentCommand,
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,

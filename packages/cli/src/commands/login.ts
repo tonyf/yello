@@ -4,16 +4,26 @@ import { revokeRemote } from "@/lib/agent-revocation";
 import { acquireLoginLease, FileAgentStorage, resolveSessionKey } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { bold, cyan, dim, green } from "@/lib/format";
+import { bootstrapPrivateAgent, prepareAgentHost } from "@/lib/human-agent-bootstrap";
 import { createHumanAuthClient, HUMAN_DEVICE_CLIENT_ID, humanAuthError, pollForHumanToken } from "@/lib/human-auth";
 import { FileHumanCredentialStorage } from "@/lib/human-auth-storage";
 import { CliError, event, prettyArg, printDocument, success } from "@/lib/json-output";
 import { preflightLoginCapabilities } from "@/lib/login-capabilities";
 import { createAgentAuthClient, defaultRuntimeName, getServerUrl, openUrl, WORKFLOW_CAPABILITIES } from "@/lib/runtime";
 
+const defaultCapabilities = new Set<string>(WORKFLOW_CAPABILITIES);
+
 export function resolveCapabilities(values: string[] | undefined): string[] {
 	if (!values?.length) return [...WORKFLOW_CAPABILITIES];
 	const capabilities = values.flatMap((value) => value.split(/[\s,]+/)).filter(Boolean);
 	return [...new Set(["profile:read", ...capabilities])];
+}
+
+export function hasExactDefaultCapabilities(capabilities: readonly string[]): boolean {
+	return (
+		capabilities.length === WORKFLOW_CAPABILITIES.length &&
+		capabilities.every((capability) => defaultCapabilities.has(capability))
+	);
 }
 
 function verificationUrl(info: ApprovalInfo, serverUrl: string): string {
@@ -284,12 +294,22 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 	);
 	try {
 		const { provider } = await preflightLoginCapabilities(auth, context.serverUrl, context.capabilities);
-		await context.storage.ensureHostIdentity();
+		const host = await context.storage.ensureHostIdentity();
+		const runtimeName = context.flags.name?.trim() || defaultRuntimeName();
+		const frictionless = hasExactDefaultCapabilities(context.capabilities)
+			? await prepareAgentHost({
+					serverUrl: context.serverUrl,
+					host,
+					name: runtimeName,
+					capabilities: context.capabilities,
+				})
+			: false;
 		const connected = await auth.connectAgent({
 			provider,
 			mode: "delegated",
-			name: context.flags.name?.trim() || defaultRuntimeName(),
+			name: runtimeName,
 			capabilities: context.capabilities,
+			forceApproval: !frictionless,
 			...(context.flags.reason?.trim() ? { reason: context.flags.reason.trim() } : {}),
 		});
 		pending.agentId = connected.agentId;
@@ -301,6 +321,14 @@ async function connectNewAgent(context: LoginContext): Promise<void> {
 			connected.agentId,
 			"The approved agent does not have every requested capability.",
 		);
+		if (frictionless) {
+			try {
+				await bootstrapPrivateAgent(context.serverUrl, connected.agentId);
+			} catch (error) {
+				await auth.disconnectAgent(connected.agentId).catch(() => undefined);
+				throw error;
+			}
+		}
 		const agent = await waitForProfile(new YelloApi(context.serverUrl, auth, connected.agentId));
 		printAuthorized(context, agent, grantedCapabilities, false);
 	} catch (error) {

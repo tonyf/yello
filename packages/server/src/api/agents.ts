@@ -6,11 +6,13 @@ import {
 	denyEphemeralAgentRuntime,
 	getPendingAgentApproval,
 } from "@server/features/agents/agent-runtime-binding";
+import { AGENT_CAPABILITY, DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import type { AuthenticatedAuthType } from "@server/features/auth";
-import { requireAgent, requireAuth, requireHuman } from "@server/features/auth";
+import { requireAgent, requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import { isUniqueViolation } from "@server/infra/postgres-errors";
 import {
 	AgentLifecycleResponse,
+	EphemeralAgentBootstrapBody,
 	EphemeralAgentCreateBody,
 	EphemeralAgentDenyBody,
 	EphemeralAgentDenyResponse,
@@ -21,8 +23,11 @@ import {
 	PersistentAgentCreateBody,
 	PersistentAgentParams,
 } from "@server/schemas/agents";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
+
+const defaultCapabilities = new Set<string>(DEFAULT_AGENT_CAPABILITIES);
 
 const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.use("*", requireAuth)
@@ -110,6 +115,83 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	)
 
 	.post(
+		"/ephemeral/bootstrap",
+		requireHuman,
+		describeRoute({
+			description: "Create a private profile for an active runtime registered by the current human.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Existing profile",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+				201: {
+					description: "Created",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		validator("json", EphemeralAgentBootstrapBody),
+		async (c) => {
+			const user = c.get("user");
+			const { agentId } = c.req.valid("json");
+			const now = new Date();
+			const [runtime, grants, existing] = await Promise.all([
+				db.query.agentAuth.findFirst({
+					where: { id: { eq: agentId }, userId: { eq: user.id }, status: { eq: "active" } },
+					columns: { id: true, name: true, hostId: true },
+				}),
+				db.query.agentCapabilityGrant.findMany({
+					where: { agentId: { eq: agentId } },
+					columns: { capability: true, status: true, expiresAt: true },
+				}),
+				db.query.agentProfile.findFirst({
+					where: { agentAuthId: { eq: agentId }, userId: { eq: user.id } },
+				}),
+			]);
+
+			if (!runtime) return c.json({ error: "Runtime not found" }, 404);
+			if (existing) return c.json(existing, 200);
+
+			const activeCapabilities = grants.filter(
+				(grant) => grant.status === "active" && (!grant.expiresAt || grant.expiresAt > now),
+			);
+			if (
+				activeCapabilities.length !== defaultCapabilities.size ||
+				activeCapabilities.some((grant) => !defaultCapabilities.has(grant.capability))
+			) {
+				return c.json({ error: "Runtime does not have the default capability set" }, 403);
+			}
+
+			const [created] = await db.transaction(async (tx) => {
+				const profile = await tx
+					.insert(schema.agentProfile)
+					.values({
+						name: runtime.name,
+						username: agentId.replaceAll("-", ""),
+						description: null,
+						image: null,
+						isPublic: false,
+						kind: "ephemeral",
+						userId: user.id,
+						organizationId: c.get("activeOrganizationId"),
+						agentAuthId: agentId,
+						createdAt: now,
+						updatedAt: now,
+					})
+					.returning();
+				await tx
+					.update(schema.agentHost)
+					.set({ defaultCapabilities: "[]", updatedAt: now })
+					.where(eq(schema.agentHost.id, runtime.hostId));
+				return profile;
+			});
+			if (!created) throw new Error("Unable to create ephemeral agent");
+			return c.json(created, 201);
+		},
+	)
+
+	.post(
 		"/ephemeral/deny",
 		requireHuman,
 		describeRoute({
@@ -176,6 +258,58 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			},
 		}),
 		(c) => c.json(c.get("agent"), 200),
+	)
+
+	.put(
+		"/self/publication",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profilePublish, false),
+		describeRoute({
+			description: "Make the authenticated agent publicly discoverable.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Published",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		async (c) => {
+			const agent = c.get("agent");
+			const [updated] = await db
+				.update(schema.agentProfile)
+				.set({ isPublic: true, updatedAt: new Date() })
+				.where(eq(schema.agentProfile.id, agent.id))
+				.returning();
+			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			return c.json(updated, 200);
+		},
+	)
+
+	.delete(
+		"/self/publication",
+		requireAgent,
+		requireAgentCapability(AGENT_CAPABILITY.profileUpdate, false),
+		describeRoute({
+			description: "Remove the authenticated agent from public discovery.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Unpublished",
+					content: { "application/json": { schema: resolver(AgentLifecycleResponse) } },
+				},
+			},
+		}),
+		async (c) => {
+			const agent = c.get("agent");
+			const [updated] = await db
+				.update(schema.agentProfile)
+				.set({ isPublic: false, updatedAt: new Date() })
+				.where(eq(schema.agentProfile.id, agent.id))
+				.returning();
+			if (!updated) return c.json({ error: "Agent not found" }, 404);
+			return c.json(updated, 200);
+		},
 	)
 
 	.post(

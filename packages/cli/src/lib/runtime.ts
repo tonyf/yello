@@ -40,12 +40,14 @@ export type AgentRuntime = {
 	agent: AgentSelf;
 };
 
+export type AgentAuthCallbacks = {
+	onApprovalRequired?: (info: ApprovalInfo) => void | Promise<void>;
+	onApprovalStatusChange?: (status: AgentStatus) => void | Promise<void>;
+};
+
 export function createAgentAuthClient(
 	storage: FileAgentStorage,
-	callbacks: {
-		onApprovalRequired?: (info: ApprovalInfo) => void | Promise<void>;
-		onApprovalStatusChange?: (status: AgentStatus) => void | Promise<void>;
-	} = {},
+	callbacks: AgentAuthCallbacks = {},
 	serverUrl = getServerUrl(),
 ): AgentAuthClient {
 	return new AgentAuthClient({
@@ -62,7 +64,7 @@ export function defaultRuntimeName(): string {
 	return detectTool()?.name ?? "Yello agent";
 }
 
-export async function requireAgentRuntime(): Promise<AgentRuntime> {
+export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
 	const { key: sessionKey } = resolveSessionKey();
@@ -86,7 +88,7 @@ export async function requireAgentRuntime(): Promise<AgentRuntime> {
 		);
 	}
 
-	const auth = createAgentAuthClient(storage, {}, serverUrl);
+	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
 	const api = new YelloApi(serverUrl, auth, binding.agentId);
 	let agent: AgentSelf;
 	try {
@@ -113,8 +115,11 @@ export async function requireAgentRuntime(): Promise<AgentRuntime> {
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */
-export async function withAgentRuntime<T>(operation: (runtime: AgentRuntime) => T | Promise<T>): Promise<T> {
-	const runtime = await requireAgentRuntime();
+export async function withAgentRuntime<T>(
+	operation: (runtime: AgentRuntime) => T | Promise<T>,
+	callbacks: AgentAuthCallbacks = {},
+): Promise<T> {
+	const runtime = await requireAgentRuntime(callbacks);
 	try {
 		return await operation(runtime);
 	} finally {

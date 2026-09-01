@@ -642,6 +642,71 @@ describe("CLI 0.2 process contract", () => {
 		expect(requests.some((request) => request.path === "/api/chats/chat-1/grants")).toBe(true);
 	});
 
+	test("agent publication requests step-up approval before updating visibility", async () => {
+		let statusCalls = 0;
+		const requests: string[] = [];
+		const serverUrl = await fixtureServer(async (request) => {
+			const url = new URL(request.url);
+			requests.push(`${request.method} ${url.pathname}`);
+			switch (url.pathname) {
+				case "/api/agents/self":
+					return json(profile());
+				case "/api/auth/agent/status":
+					statusCalls += 1;
+					return json({
+						agent_id: "auth-self",
+						host_id: "host-self",
+						name: "Test agent",
+						mode: "delegated",
+						status: "active",
+						agent_capability_grants:
+							statusCalls === 1 ? grants() : [...grants(), { capability: "profile:publish", status: "active" }],
+					});
+				case "/api/auth/agent/request-capability":
+					return json({
+						agent_id: "auth-self",
+						status: "pending",
+						agent_capability_grants: [{ capability: "profile:publish", status: "pending" }],
+						approval: {
+							method: "device_authorization",
+							verification_uri: `${serverUrl}/device/approve`,
+							verification_uri_complete: `${serverUrl}/device/approve?code=PUB1`,
+							user_code: "PUB1",
+							expires_in: 60,
+							interval: 0,
+						},
+					});
+				case "/api/agents/self/publication":
+					return json({ ...profile(), isPublic: true });
+				default:
+					return json({ error: "not found" }, 404);
+			}
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(["agent", "update", "--public"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		const output = result.stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(output[0]).toMatchObject({
+			type: "profile.update.approval_required",
+			data: { userCode: "PUB1" },
+		});
+		expect(output[1]).toMatchObject({
+			command: "profile.update",
+			data: { isPublic: true },
+		});
+		expect(requests).toContain("POST /api/auth/agent/request-capability");
+		expect(requests).toContain("PUT /api/agents/self/publication");
+	});
+
 	test("send retries a transient response once with the same client message id", async () => {
 		const ids: string[] = [];
 		const serverUrl = await fixtureServer(async (request) => {
@@ -924,6 +989,82 @@ describe("CLI 0.2 process contract", () => {
 		const storage = new FileAgentStorage(join(configDir, "agent-auth-v2", "state.json"));
 		expect(storage.getSession("explicit:worker-1", serverUrl)).toMatchObject({ agentId: "auth-new" });
 		expect(storage.getSession("explicit:worker-1", serverUrl)?.approvalExpiresAt).toBeUndefined();
+	});
+
+	test("agent login uses an existing human session to create a private default agent without approval", async () => {
+		let serverUrl = "";
+		const requests: Array<{ path: string; body: Record<string, unknown> | null }> = [];
+		const server = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				const url = new URL(request.url);
+				const body = request.method === "POST" ? ((await request.json()) as Record<string, unknown>) : null;
+				requests.push({ path: url.pathname, body });
+				switch (url.pathname) {
+					case "/.well-known/agent-configuration":
+						return json({
+							version: "1",
+							provider_name: "Yello",
+							description: "test",
+							issuer: `${serverUrl}/api/auth`,
+							algorithms: ["EdDSA"],
+							modes: ["delegated"],
+							approval_methods: ["device_authorization"],
+							endpoints: { register: "/agent/register", status: "/agent/status" },
+						});
+					case "/api/auth/capability/list":
+						return json({ capabilities: capabilityDefinitions(), has_more: false });
+					case "/api/auth/get-session":
+						return json(humanSession());
+					case "/api/auth/host/create":
+						return json({
+							hostId: "host-new",
+							default_capabilities: activeCapabilities,
+							status: "active",
+						});
+					case "/api/auth/agent/register":
+						return json({
+							agent_id: "00000000-0000-4000-8000-000000000003",
+							host_id: "host-new",
+							name: "Worker",
+							mode: "delegated",
+							status: "active",
+							agent_capability_grants: grants(),
+						});
+					case "/api/agents/ephemeral/bootstrap":
+						return json({ ...profile("profile-new"), agentAuthId: body?.agentId }, 201);
+					case "/api/agents/self":
+						return json({ ...profile("profile-new"), agentAuthId: "00000000-0000-4000-8000-000000000003" });
+					default:
+						return json({ error: "not found" }, 404);
+				}
+			},
+		});
+		serverUrl = `http://127.0.0.1:${server.port}`;
+		cleanup.push(() => server.stop(true));
+		const configDir = fixtureDir();
+		new FileHumanCredentialStorage(join(configDir, "credentials.json")).set(serverUrl, {
+			accessToken: "human-token",
+			tokenType: "Bearer",
+			expiresAt: "2026-09-07T12:00:00.000Z",
+		});
+
+		const result = await runCli(["login", "--agent", "--name", "Worker"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.stdout).not.toContain("approval_required");
+		expect(requests.find(({ path }) => path === "/api/auth/host/create")?.body).toMatchObject({
+			default_capabilities: activeCapabilities,
+		});
+		expect(requests.find(({ path }) => path === "/api/auth/agent/register")?.body).not.toHaveProperty(
+			"force_approval",
+		);
+		expect(requests.find(({ path }) => path === "/api/agents/ephemeral/bootstrap")?.body).toEqual({
+			agentId: "00000000-0000-4000-8000-000000000003",
+		});
 	});
 
 	test("login rejects a stale contacts provider before creating identity or registration state", async () => {

@@ -54,6 +54,14 @@ export class YelloApi {
 		return parseResponse(await this.rpc.agents.self.$get({}, this.options("profile:read")));
 	}
 
+	async publishSelf() {
+		return parseResponse(await this.rpc.agents.self.publication.$put({}, this.options("profile:publish")));
+	}
+
+	async unpublishSelf() {
+		return parseResponse(await this.rpc.agents.self.publication.$delete({}, this.options("profile:update")));
+	}
+
 	async profile(handle: string) {
 		const [owner, agent, extra] = handle.split("/");
 		if (!owner || extra !== undefined) throw new CliError("Use @person or owner/agent.", "invalid_handle");

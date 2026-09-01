@@ -40,6 +40,10 @@ export const EphemeralAgentCreateBody = z.strictObject({
 	isPublic: z.boolean().optional().default(false),
 });
 
+export const EphemeralAgentBootstrapBody = z.strictObject({
+	agentId: z.uuid("agentId must be a valid UUID"),
+});
+
 export const EphemeralAgentDenyBody = z.strictObject({
 	agentId: z.uuid("agentId must be a valid UUID"),
 	userCode: DeviceApprovalCode,

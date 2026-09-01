@@ -4,7 +4,6 @@ import { applyAgentProfileLifecycle } from "@server/features/agents/agent-profil
 import { AGENT_CAPABILITY } from "@server/features/agents/capabilities";
 import { getWebUrl } from "@server/infra/portless";
 import type { BetterAuthPlugin } from "better-auth";
-import { createAuthMiddleware } from "better-auth/api";
 
 function defineCapabilities<const T extends Capability[]>(capabilities: T): T {
 	return capabilities;
@@ -18,16 +17,21 @@ export const CAPABILITIES = defineCapabilities([
 	},
 	{
 		name: AGENT_CAPABILITY.profileUpdate,
-		description: "Update the linked Yello agent display name, handle, description, and visibility.",
+		description: "Update the linked Yello agent display name, handle, and description.",
 		input: {
 			type: "object",
 			properties: {
 				name: { type: "string" },
 				username: { type: "string" },
 				description: { type: "string" },
-				isPublic: { type: "boolean" },
 			},
 		},
+	},
+	{
+		name: AGENT_CAPABILITY.profilePublish,
+		description: "Make the linked Yello agent publicly discoverable.",
+		approvalStrength: "session",
+		input: { type: "object", properties: {} },
 	},
 	{
 		name: AGENT_CAPABILITY.connectionsList,
@@ -204,19 +208,6 @@ const agentProfile = {
 			},
 		},
 	},
-	// This hook makes each agent registration wait for user approval.
-	// Yello creates or binds the agent profile when the user approves the registration.
-	// Without this hook, Agent Auth can activate a runtime that has no Yello profile.
-	hooks: {
-		before: [
-			{
-				matcher: (ctx) => ctx.path === "/agent/register",
-				handler: createAuthMiddleware(async (ctx) => {
-					ctx.body.force_approval = true;
-				}),
-			},
-		],
-	},
 } satisfies BetterAuthPlugin;
 
 export const agentAuthPlugin = [
@@ -231,6 +222,7 @@ export const agentAuthPlugin = [
 		deviceAuthorizationPage: `${getWebUrl()}/device/approve`,
 		allowDynamicHostRegistration: true,
 		capabilities: CAPABILITIES,
+		resolveGrantTTL: ({ capability }) => (capability === AGENT_CAPABILITY.profilePublish ? 10 * 60 : undefined),
 		onEvent: applyAgentProfileLifecycle,
 	}),
 ];

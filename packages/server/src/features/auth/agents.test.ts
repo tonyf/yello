@@ -9,25 +9,13 @@ vi.mock("@server/features/agents/agent-profile-lifecycle", () => ({
 import { agentAuthPlugin, CAPABILITIES } from "./agents";
 
 describe("agent auth registration", () => {
-	it("forces every registration through approval", async () => {
-		const hook = agentAuthPlugin[0]?.hooks?.before?.[0];
-		const context = {
-			path: "/agent/register",
-			body: { name: "Runtime agent", force_approval: false },
-		};
-
-		expect(hook?.matcher(context as never)).toBe(true);
-		await hook?.handler(context as never);
-		expect(context.body.force_approval).toBe(true);
-	});
-
-	it("leaves approval and host lifecycle behavior with Agent Auth", () => {
+	it("leaves registration approval and host lifecycle behavior with Agent Auth", () => {
 		const plugin = agentAuthPlugin[0] as {
 			hooks?: { before?: unknown[]; after?: unknown };
 			schema?: Record<string, unknown>;
 		};
 
-		expect(plugin.hooks?.before).toHaveLength(1);
+		expect(plugin.hooks?.before).toBeUndefined();
 		expect(plugin.hooks?.after).toBeUndefined();
 		expect(plugin.schema).not.toHaveProperty("approvalRequest");
 	});
@@ -38,6 +26,17 @@ describe("agent auth registration", () => {
 		};
 		expect(plugin.options?.deviceAuthorizationPage).toMatch(/\/device\/approve$/);
 		expect(plugin.options?.onEvent).toBe(applyAgentProfileLifecycle);
+	});
+
+	it("requires session approval and a temporary grant to publish an agent", () => {
+		const capability = CAPABILITIES.find(({ name }) => name === "profile:publish");
+		expect(capability).toMatchObject({ approvalStrength: "session" });
+
+		const plugin = agentAuthPlugin[1] as {
+			options?: { resolveGrantTTL?: (context: { capability: string }) => number | undefined };
+		};
+		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:publish" })).toBe(600);
+		expect(plugin.options?.resolveGrantTTL?.({ capability: "profile:read" })).toBeUndefined();
 	});
 
 	it("describes the current connection and chat request wire fields", () => {

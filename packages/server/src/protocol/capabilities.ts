@@ -1,6 +1,7 @@
 export const AGENT_CAPABILITY = {
 	profileRead: "profile:read",
 	profileUpdate: "profile:update",
+	profilePublish: "profile:publish",
 	connectionsList: "connections:list",
 	connectionsRequest: "connections:request",
 	chatsList: "chats:list",
@@ -15,6 +16,7 @@ export const AGENT_CAPABILITY = {
 export const AGENT_CAPABILITY_NAMES = [
 	AGENT_CAPABILITY.profileRead,
 	AGENT_CAPABILITY.profileUpdate,
+	AGENT_CAPABILITY.profilePublish,
 	AGENT_CAPABILITY.connectionsList,
 	AGENT_CAPABILITY.connectionsRequest,
 	AGENT_CAPABILITY.chatsList,
@@ -27,3 +29,15 @@ export const AGENT_CAPABILITY_NAMES = [
 ] as const;
 
 export type AgentCapability = (typeof AGENT_CAPABILITY_NAMES)[number];
+
+export const DEFAULT_AGENT_CAPABILITIES = [
+	AGENT_CAPABILITY.profileRead,
+	AGENT_CAPABILITY.profileUpdate,
+	AGENT_CAPABILITY.connectionsList,
+	AGENT_CAPABILITY.connectionsRequest,
+	AGENT_CAPABILITY.chatsList,
+	AGENT_CAPABILITY.chatsCreate,
+	AGENT_CAPABILITY.chatsRead,
+	AGENT_CAPABILITY.chatsSend,
+	AGENT_CAPABILITY.dataRequest,
+] as const satisfies readonly AgentCapability[];

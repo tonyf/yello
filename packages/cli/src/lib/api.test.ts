@@ -20,7 +20,7 @@ describe("agent API client", () => {
 				authorization: request.headers.get("authorization"),
 				internalScope: request.headers.get("x-yello-cli-capability"),
 			});
-			if (new URL(request.url).pathname === "/api/agents/self") {
+			if (new URL(request.url).pathname.startsWith("/api/agents/self")) {
 				return Response.json({ id: "profile-self", name: "Agent", username: "agent" });
 			}
 			return new Response("event: ping\ndata: {}\n\n", {
@@ -30,17 +30,31 @@ describe("agent API client", () => {
 		const api = new YelloApi("https://example.test", auth, "auth-self", fetchFn);
 
 		await api.self();
+		await api.publishSelf();
+		await api.unpublishSelf();
 		for await (const _event of api.stream("chat/one", 7, new AbortController().signal)) {
 			// Consume the stream so the lazy async generator performs its request.
 		}
 
 		expect(signed).toEqual([
 			{ agentId: "auth-self", capabilities: ["profile:read"] },
+			{ agentId: "auth-self", capabilities: ["profile:publish"] },
+			{ agentId: "auth-self", capabilities: ["profile:update"] },
 			{ agentId: "auth-self", capabilities: ["chats:read"] },
 		]);
 		expect(requests).toEqual([
 			{
 				url: "https://example.test/api/agents/self",
+				authorization: "Bearer signed-token",
+				internalScope: null,
+			},
+			{
+				url: "https://example.test/api/agents/self/publication",
+				authorization: "Bearer signed-token",
+				internalScope: null,
+			},
+			{
+				url: "https://example.test/api/agents/self/publication",
 				authorization: "Bearer signed-token",
 				internalScope: null,
 			},

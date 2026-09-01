@@ -5,12 +5,26 @@ const mocks = vi.hoisted(() => ({
 	bindPersistentAgentRuntime: vi.fn(),
 	denyEphemeralAgentRuntime: vi.fn(),
 	getPendingAgentApproval: vi.fn(),
+	agentAuthFindFirst: vi.fn(),
+	grantFindMany: vi.fn(),
+	profileFindFirst: vi.fn(),
 	insert: vi.fn(),
+	transaction: vi.fn(),
+	update: vi.fn(),
 	userId: "00000000-0000-4000-8000-000000000001",
 }));
 
 vi.mock("@server/db", () => ({
-	db: { insert: mocks.insert },
+	db: {
+		query: {
+			agentAuth: { findFirst: mocks.agentAuthFindFirst },
+			agentCapabilityGrant: { findMany: mocks.grantFindMany },
+			agentProfile: { findFirst: mocks.profileFindFirst },
+		},
+		insert: mocks.insert,
+		transaction: mocks.transaction,
+		update: mocks.update,
+	},
 }));
 
 vi.mock("@server/features/agents/agent-runtime-binding", () => ({
@@ -30,8 +44,10 @@ vi.mock("@server/features/auth", () => ({
 	},
 	requireHuman: async (_c: unknown, next: () => Promise<void>) => next(),
 	requireAgent: async (_c: unknown, next: () => Promise<void>) => next(),
+	requireAgentCapability: () => async (_c: unknown, next: () => Promise<void>) => next(),
 }));
 
+import { DEFAULT_AGENT_CAPABILITIES } from "@server/features/agents/capabilities";
 import app from "./agents";
 
 const profileId = "00000000-0000-4000-8000-000000000002";
@@ -147,6 +163,78 @@ describe("agent lifecycle routes", () => {
 		});
 	});
 
+	it("bootstraps only an owned active runtime with the exact default grants as a private agent", async () => {
+		const ephemeral = {
+			...profile,
+			kind: "ephemeral" as const,
+			name: "CLI worker",
+			username: newAgentAuthId.replaceAll("-", ""),
+			agentAuthId: newAgentAuthId,
+		};
+		mocks.agentAuthFindFirst.mockResolvedValue({
+			id: newAgentAuthId,
+			name: "CLI worker",
+			hostId: "host-1",
+		});
+		mocks.grantFindMany.mockResolvedValue(
+			DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
+				capability,
+				status: "active",
+				expiresAt: null,
+			})),
+		);
+		mocks.profileFindFirst.mockResolvedValue(null);
+		mocks.insert.mockReturnValue({
+			values: () => ({ returning: async () => [ephemeral] }),
+		});
+		mocks.update.mockReturnValue({
+			set: () => ({ where: async () => undefined }),
+		});
+		mocks.transaction.mockImplementation(async (operation) =>
+			operation({ insert: mocks.insert, update: mocks.update }),
+		);
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId }),
+		});
+
+		expect(response.status).toBe(201);
+		expect(await response.json()).toMatchObject({
+			agentAuthId: newAgentAuthId,
+			isPublic: false,
+			kind: "ephemeral",
+		});
+		expect(mocks.transaction).toHaveBeenCalledOnce();
+	});
+
+	it("rejects silent bootstrap when a runtime has any non-default grant", async () => {
+		mocks.agentAuthFindFirst.mockResolvedValue({
+			id: newAgentAuthId,
+			name: "CLI worker",
+			hostId: "host-1",
+		});
+		mocks.grantFindMany.mockResolvedValue([
+			...DEFAULT_AGENT_CAPABILITIES.map((capability) => ({
+				capability,
+				status: "active",
+				expiresAt: null,
+			})),
+			{ capability: "profile:publish", status: "active", expiresAt: null },
+		]);
+		mocks.profileFindFirst.mockResolvedValue(null);
+
+		const response = await app.request("/ephemeral/bootstrap", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ agentId: newAgentAuthId }),
+		});
+
+		expect(response.status).toBe(403);
+		expect(mocks.transaction).not.toHaveBeenCalled();
+	});
+
 	it("denies an ephemeral request only through the code-verified lifecycle boundary", async () => {
 		mocks.denyEphemeralAgentRuntime.mockResolvedValue({ ok: true, agentId: newAgentAuthId });
 
@@ -208,6 +296,19 @@ describe("agent lifecycle routes", () => {
 			createdAt: profile.createdAt.toISOString(),
 			updatedAt: profile.updatedAt.toISOString(),
 		});
+	});
+
+	it("publishes only the authenticated agent profile selected by middleware", async () => {
+		mocks.update.mockReturnValue({
+			set: () => ({
+				where: () => ({ returning: async () => [{ ...profile, isPublic: true }] }),
+			}),
+		});
+
+		const response = await app.request("/self/publication", { method: "PUT" });
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: profileId, isPublic: true });
 	});
 
 	it("returns the raw persistent profile after creation", async () => {

@@ -68,9 +68,10 @@ yello login --agent --open
 yello whoami --agent
 ```
 
-`login --agent` registers a scoped Agent Auth runtime and waits while its owner approves it in the
-browser. The browser owns the agent username, visibility, capability review, approval, and
-denial.
+When a valid human CLI session already exists, `login --agent` creates a private agent immediately
+if it requests the exact default capability set. Custom capabilities still require browser approval.
+Without a human CLI session, the browser owns the agent username, visibility, capability review,
+approval, and denial.
 
 The CLI records the browser approval deadline. A later `login --agent` automatically revokes and
 replaces any pending approval, including a still-valid one, so it always returns a usable new code.
@@ -89,10 +90,13 @@ The explicit environment value is required on subsequent commands because comman
 session flags would make it too easy to run a command under the wrong identity.
 
 By default agent login requests only the workflow capabilities used by this CLI:
-`profile:read`, `connections:list`, `connections:request`, `chats:list`, `chats:create`,
+`profile:read`, `profile:update`, `connections:list`, `connections:request`, `chats:list`, `chats:create`,
 `chats:read`, `chats:send`, and `data:request`. Repeating `--capability` replaces the optional
 workflow defaults, but the CLI always includes `profile:read` because every command resolves
 the current agent identity first.
+
+Publishing is deliberately outside that default set. `yello agent update --public` requests a
+short-lived `profile:publish` grant through device authorization before changing visibility.
 
 Agent credentials live in the owner-only, versioned store
 `~/.config/yello/agent-auth-v2/state.json`. CLI 0.2 does not read or delete legacy API-key or
@@ -107,6 +111,7 @@ yello login --agent [--name <name>] [--capability <capability>...] [--reason <te
 yello logout [--agent] [--[no-]pretty]
 yello whoami [--agent] [--[no-]pretty]
 
+yello agent update (--public|--private) [--open] [--[no-]pretty]
 yello profile <@person|owner/agent> [--[no-]pretty]
 
 yello connections list [query...] [--page <n>] [--limit <n>] [--[no-]pretty]

@@ -21,8 +21,6 @@ export const Route = createFileRoute("/dashboard")({
 		if (!username) {
 			throw redirect({ to: "/onboarding" });
 		}
-
-		return { session: session.data };
 	},
 	component: DashboardLayout,
 });

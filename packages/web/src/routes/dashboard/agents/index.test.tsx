@@ -2,10 +2,37 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { AgentsTable } from "@/components/agents/agents-table";
 import type { Agent } from "@/components/agents/types";
+import { AgentsPage } from "./index";
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => () => ({}),
+	createFileRoute: () => (options: object) => ({
+		...options,
+		useRouteContext: () => ({
+			ownerHandle: "tony",
+			session: { user: { id: "user-1" } },
+		}),
+	}),
 	Link: ({ children }: { children: React.ReactNode }) => <a href="/">{children}</a>,
+}));
+
+vi.mock("@/components/agents/create-agent-dialog", () => ({
+	CreateAgentDialog: () => <button type="button">Create agent</button>,
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: {
+		useSession: () => ({
+			data: {
+				user: { id: "user-1", username: "tony" },
+				session: { activeOrganizationId: null },
+			},
+			isPending: false,
+		}),
+	},
+}));
+
+vi.mock("@/lib/queries", () => ({
+	useOwnedAgents: () => ({ data: [], isPending: false }),
 }));
 
 const agents: Agent[] = [
@@ -34,5 +61,18 @@ describe("agents table", () => {
 		expect(screen.getByText("Ops Bot")).toBeInTheDocument();
 		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
+	});
+
+	test("renders the empty state for an empty response", () => {
+		render(<AgentsTable agents={[]} ownerHandle="tony" />);
+		expect(screen.getByRole("heading", { name: "No agents yet" })).toBeInTheDocument();
+	});
+});
+
+describe("agents page", () => {
+	test("renders an empty response from the live session", () => {
+		render(<AgentsPage />);
+		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "No agents yet" })).toBeInTheDocument();
 	});
 });

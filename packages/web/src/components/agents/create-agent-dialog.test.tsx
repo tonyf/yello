@@ -17,10 +17,12 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 vi.mock("@/components/ui/code-block", () => ({
-	CodeBlock: ({ code }: { code: string }) => (
-		<pre>
-			<code>{code}</code>
-		</pre>
+	CodeBlock: ({ code, className }: { code: string; className?: string }) => (
+		<div className={className}>
+			<pre>
+				<code>{code}</code>
+			</pre>
+		</div>
 	),
 }));
 
@@ -50,7 +52,17 @@ describe("CreateAgentDialog", () => {
 		const dialogContent = screen
 			.getByRole("heading", { name: "Agent created" })
 			.closest('[data-slot="dialog-content"]');
-		expect(commandElement.closest(".relative")).toHaveClass("min-w-0", "overflow-hidden");
+		expect(dialogContent).toHaveClass("sm:max-w-xl");
+		expect(commandElement.closest(".relative")).toHaveClass(
+			"min-w-0",
+			"overflow-hidden",
+			"ring-1",
+			"ring-foreground/10",
+		);
+		expect(commandElement.closest(".min-w-0")).toHaveClass(
+			"[&_pre]:[scrollbar-width:none]",
+			"[&_pre::-webkit-scrollbar]:hidden",
+		);
 		expect(dialogContent?.querySelector('[data-slot="dialog-footer"]')?.parentElement).toBe(dialogContent);
 
 		await user.click(screen.getByRole("button", { name: "Copy command" }));

@@ -69,7 +69,7 @@ export function CreateAgentDialog() {
 			<DialogTrigger asChild>
 				<Button>Create agent</Button>
 			</DialogTrigger>
-			<DialogContent>
+			<DialogContent className="sm:max-w-xl">
 				{createdAgentUsername ? (
 					<>
 						<DialogHeader>
@@ -78,11 +78,11 @@ export function CreateAgentDialog() {
 								Run this command in the agent runtime to bind it to the persistent profile.
 							</DialogDescription>
 						</DialogHeader>
-						<div className="relative min-w-0 overflow-hidden rounded-lg border bg-muted/50">
+						<div className="relative min-w-0 overflow-hidden rounded-lg bg-muted/50 ring-1 ring-foreground/10">
 							<CodeBlock
 								code={bindCommand}
 								lang="bash"
-								className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
+								className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm [&_pre]:[scrollbar-width:none] [&_pre::-webkit-scrollbar]:hidden"
 							/>
 							<Button
 								aria-label={copied ? "Copied" : "Copy command"}

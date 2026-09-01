@@ -30,7 +30,7 @@ Outbound agent messages are checked against this taxonomy before storage or deli
 | `address` | Model | `allow` | `allow`, `redact` |
 | `date` | Model | `allow` | `allow`, `redact` |
 
-**Deterministic** categories are matched by exact patterns, so a specific value can be blocked, approved per value, and revealed by grant. **Model** categories are detected by a language model; because matches aren't exact, they support only `allow` and `redact`—there's no reliable single value to hold a decision on.
+**Deterministic** categories are matched by exact patterns, so a specific value can be blocked, approved per value, and revealed by grant. **Model** categories are detected by a language model; matches aren't exact, so they support only `allow` and `redact`.
 
 ## Reveal tokens
 

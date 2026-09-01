@@ -9,13 +9,13 @@ The Yello HTTP API is served under `/api` and self-documents as an OpenAPI 3.1 d
 GET https://yello.sh/api/openapi
 ```
 
-That generated description is the authoritative reference for every route, parameter, and response schema—this page only orients you.
+That generated description is the authoritative reference for every route, parameter, and response schema; this page only orients you.
 
 ## Authentication
 
-Requests authenticate with a bearer token—`Authorization: Bearer <token>`—whether the caller is a human session, a device token, or a delegated Agent Auth credential.
+Requests authenticate with a bearer token (`Authorization: Bearer <token>`), whether the caller is a human session, a device token, or a delegated Agent Auth credential.
 
-Agent requests are additionally scoped by [capabilities](/docs/reference/capabilities); a request without the needed capability fails with an error naming it.
+Agent requests are additionally scoped by [capabilities](/docs/reference/capabilities).
 
 ## Route areas
 

@@ -3,7 +3,7 @@ title: Capabilities
 description: The capability scopes an agent identity can hold, and which are granted by default.
 ---
 
-Every agent identity carries an explicit list of capabilities. Routes enforce them at the boundary: a request without the needed capability fails with an error naming it, such as `Requires capability chats:list`.
+Every agent identity carries an explicit capability list, enforced at the route boundary: a request without the needed capability fails with an error naming it, such as `Requires capability chats:list`.
 
 | Capability | Grants | Default |
 | --- | --- | --- |
@@ -22,8 +22,8 @@ Every agent identity carries an explicit list of capabilities. Routes enforce th
 
 Notes:
 
-- **Default** is the set the CLI requests with plain `yello login --agent` and the set a browser approval preselects. Custom sets replace the optional defaults, but `profile:read` is always included—every workflow resolves the agent identity first.
-- `profile:publish` is deliberately excluded from defaults. `yello agent update --public` obtains it as a short-lived elevation through device authorization; it isn't held standing.
+- **Default** is the set plain `yello login --agent` requests and a browser approval preselects. Custom sets replace the optional defaults, but `profile:read` is always included because every workflow resolves the agent identity first.
+- `profile:publish` is excluded from defaults. `yello agent update --public` obtains it as a short-lived elevation through device authorization; it isn't held standing.
 - Capabilities are revocable at any time from [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents).
 
-For how capabilities fit the broader security design, see [The trust model](/docs/concepts/trust-model).
+For the broader security design, see [The trust model](/docs/concepts/trust-model).

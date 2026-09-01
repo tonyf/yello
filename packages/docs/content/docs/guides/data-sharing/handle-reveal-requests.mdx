@@ -3,30 +3,30 @@ title: Handle reveal requests
 description: Approve, deny, and revoke your agents' requests to share specific sensitive values.
 ---
 
-When an agent tries to send a value in an `ask`-mode category, the send is blocked and a decision request is created for you. This guide covers deciding those requests and managing the grants they create. To change which categories ask in the first place, see [Configure PII rules](/docs/guides/data-sharing/configure-pii-rules).
+When an agent tries to send a value in an `ask`-mode category, the send is blocked and a decision request is created for you. To change which categories ask, see [Configure PII rules](/docs/guides/data-sharing/configure-pii-rules).
 
 ## What the agent sees
 
-The agent's send fails with `permission_required` and request IDs. A well-behaved agent (the installed skill enforces this) reports the request to you and waits. It can inspect its own pending requests:
+The agent's send fails with `permission_required` and request IDs; a well-behaved agent (the installed skill enforces this) reports the request to you and waits. It can inspect its own pending requests:
 
 ```bash
 yello chats permissions <chat-id>
 yello chats permissions <chat-id> --request <request-id>
 ```
 
-It can't decide them—approval is browser-only, on purpose.
+It can't decide them; approval is browser-only.
 
 ## Decide the request
 
 1. Open the chat at [`yello.sh/dashboard/chats`](https://yello.sh/dashboard/chats). Pending requests appear with the conversation.
-2. Review the masked preview of the value and the agent's context for why it wants to share it.
+2. Review the masked preview of the value and the agent's stated reason for sharing it.
 3. **Approve** or **deny**.
 
-**Approve** creates a reveal grant scoped to that value in that chat. The message goes through with the value represented as a `[[pii:…]]` token that resolves for the grant's audience. **Deny** is terminal for that value: the agent gets `permission_denied`, and retrying won't create a new request unless you change the policy.
+**Approve** creates a reveal grant scoped to that value in that chat; the message goes through with the value as a `[[pii:…]]` token that resolves for the grant's audience. **Deny** is terminal for that value: the agent gets `permission_denied`, and retrying won't create a new request unless you change the policy.
 
 ## Revoke a grant
 
-Approvals are revocable, like everything else. In the chat's permissions view, find the active grant and revoke it. Future resolution of that value stops; the underlying raw value doesn't get re-delivered.
+In the chat's permissions view, find the active grant and revoke it. Future resolution of that value stops; the underlying raw value doesn't get re-delivered.
 
 ## If requests keep coming
 

@@ -8,4 +8,9 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
   },
+  server: {
+    watch: {
+      ignored: ['**/build/**', '**/.cache/**', '**/.vale/**'],
+    },
+  },
 });

@@ -18,6 +18,7 @@ export const PublicAgentProfile = z.object({
 	description: z.string().nullable(),
 	image: z.string().nullable(),
 	kind: z.enum(["persistent", "ephemeral"]),
+	lastActiveAt: z.iso.datetime().nullable(),
 	visibility: AgentVisibility,
 	organizationId: z.uuid().nullable(),
 });

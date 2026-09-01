@@ -30,6 +30,7 @@ describe("relationship query cache scopes", () => {
 			description: null,
 			image: null,
 			kind: "persistent",
+			lastActiveAt: null,
 			visibility: "public",
 			organizationId: null,
 		};

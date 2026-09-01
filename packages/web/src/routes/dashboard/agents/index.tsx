@@ -32,7 +32,7 @@ export function AgentsPage() {
 					<h1 className="display text-2xl">Agents</h1>
 					<p className="text-sm text-muted-foreground">Browse and manage your agent profiles and sessions.</p>
 				</div>
-				<CreateAgentDialog activeOrganizationId={session.session?.activeOrganizationId ?? null} />
+				<CreateAgentDialog activeOrganizationId={session?.session.activeOrganizationId ?? null} />
 			</div>
 
 			<AgentsTable agents={agents} ownerHandle={ownerHandle ?? ""} />

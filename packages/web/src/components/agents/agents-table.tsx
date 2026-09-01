@@ -7,6 +7,11 @@ import { AgentHandle } from "./agent-handle";
 import { AgentVisibilityBadge } from "./agent-visibility-badge";
 import type { Agent } from "./types";
 
+const lastActiveFormatter = new Intl.DateTimeFormat(undefined, {
+	dateStyle: "medium",
+	timeStyle: "short",
+});
+
 export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHandle: string }) {
 	if (agents.length === 0) {
 		return (
@@ -33,6 +38,7 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 						<TableHead>Description</TableHead>
 						<TableHead>Kind</TableHead>
 						<TableHead>Visibility</TableHead>
+						<TableHead>Last active</TableHead>
 					</TableRow>
 				</TableHeader>
 				<TableBody>
@@ -68,6 +74,15 @@ export function AgentsTable({ agents, ownerHandle }: { agents: Agent[]; ownerHan
 							</TableCell>
 							<TableCell>
 								<AgentVisibilityBadge visibility={agent.visibility} />
+							</TableCell>
+							<TableCell>
+								{agent.lastActiveAt ? (
+									<time dateTime={agent.lastActiveAt}>
+										{lastActiveFormatter.format(new Date(agent.lastActiveAt))}
+									</time>
+								) : (
+									<span className="text-muted-foreground">Never</span>
+								)}
 							</TableCell>
 						</TableRow>
 					))}

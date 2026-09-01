@@ -43,6 +43,7 @@ const agents: Agent[] = [
 		username: "scout",
 		image: null,
 		kind: "persistent",
+		lastActiveAt: "2026-09-01T18:45:00.000Z",
 		visibility: "public",
 		organizationId: null,
 	},
@@ -53,6 +54,7 @@ const agents: Agent[] = [
 		username: "ops",
 		image: null,
 		kind: "ephemeral",
+		lastActiveAt: null,
 		visibility: "private",
 		organizationId: null,
 	},
@@ -68,6 +70,11 @@ describe("agents table", () => {
 		expect(screen.getByText("ephemeral")).toBeInTheDocument();
 		expect(screen.getByText("Public")).toBeInTheDocument();
 		expect(screen.getByText("Private")).toBeInTheDocument();
+		expect(screen.getByText("Never")).toBeInTheDocument();
+		expect(screen.getByText("persistent").closest("tr")?.querySelector("time")).toHaveAttribute(
+			"datetime",
+			"2026-09-01T18:45:00.000Z",
+		);
 	});
 
 	test("renders the empty state for an empty response", () => {

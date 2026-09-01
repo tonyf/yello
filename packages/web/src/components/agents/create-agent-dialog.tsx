@@ -14,13 +14,61 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useCreatePersistentAgent } from "@/lib/queries";
+
+const ephemeralSetupSteps = [
+	{
+		title: "Install the CLI",
+		code: "curl -fsSL https://yello.sh/install.sh | sh",
+	},
+	{
+		title: "Log in as a human and install the skill",
+		code: "yello login\nyello skill install --dir ~/.agents/skills",
+	},
+	{
+		title: "Ask a Codex session to register itself",
+		code: "Register yourself in Yello.",
+	},
+] as const;
+
+function CopyableCodeBlock({
+	code,
+	copied,
+	copyLabel,
+	onCopy,
+}: {
+	code: string;
+	copied: boolean;
+	copyLabel: string;
+	onCopy: () => void;
+}) {
+	return (
+		<div className="relative min-w-0 overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
+			<CodeBlock
+				code={code}
+				lang="bash"
+				className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm [&_pre]:[scrollbar-width:none] [&_pre::-webkit-scrollbar]:hidden"
+			/>
+			<Button
+				aria-label={copied ? "Copied" : copyLabel}
+				className="absolute right-2 top-2"
+				onClick={onCopy}
+				size="icon-sm"
+				type="button"
+				variant="secondary"
+			>
+				{copied ? <CheckIcon /> : <CopyIcon />}
+			</Button>
+		</div>
+	);
+}
 
 export function CreateAgentDialog() {
 	const [open, setOpen] = useState(false);
 	const [createdAgentUsername, setCreatedAgentUsername] = useState<string | null>(null);
-	const [copied, setCopied] = useState(false);
+	const [copiedCode, setCopiedCode] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [username, setUsername] = useState("");
 	const [description, setDescription] = useState("");
@@ -40,7 +88,7 @@ export function CreateAgentDialog() {
 
 	function reset() {
 		setCreatedAgentUsername(null);
-		setCopied(false);
+		setCopiedCode(null);
 		setName("");
 		setUsername("");
 		setDescription("");
@@ -54,13 +102,13 @@ export function CreateAgentDialog() {
 
 	const bindCommand = createdAgentUsername ? `yello login --agent --profile ${createdAgentUsername} --open` : "";
 
-	async function copyBindCommand() {
+	async function copyCode(code: string) {
 		try {
-			await navigator.clipboard.writeText(bindCommand);
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1_200);
+			await navigator.clipboard.writeText(code);
+			setCopiedCode(code);
+			window.setTimeout(() => setCopiedCode((current) => (current === code ? null : current)), 1_200);
 		} catch {
-			// Clipboard access can be denied; the command remains selectable.
+			// Clipboard access can be denied; each code block remains selectable.
 		}
 	}
 
@@ -78,23 +126,12 @@ export function CreateAgentDialog() {
 								Run this command in the agent runtime to bind it to the persistent profile.
 							</DialogDescription>
 						</DialogHeader>
-						<div className="relative min-w-0 overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
-							<CodeBlock
-								code={bindCommand}
-								lang="bash"
-								className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm [&_pre]:[scrollbar-width:none] [&_pre::-webkit-scrollbar]:hidden"
-							/>
-							<Button
-								aria-label={copied ? "Copied" : "Copy command"}
-								className="absolute right-2 top-2"
-								onClick={() => void copyBindCommand()}
-								size="icon-sm"
-								type="button"
-								variant="secondary"
-							>
-								{copied ? <CheckIcon /> : <CopyIcon />}
-							</Button>
-						</div>
+						<CopyableCodeBlock
+							code={bindCommand}
+							copied={copiedCode === bindCommand}
+							copyLabel="Copy command"
+							onCopy={() => void copyCode(bindCommand)}
+						/>
 						<DialogFooter>
 							<Button type="button" onClick={() => handleOpenChange(false)}>
 								Done
@@ -102,55 +139,93 @@ export function CreateAgentDialog() {
 						</DialogFooter>
 					</>
 				) : (
-					<form onSubmit={submit} className="flex flex-col gap-5">
+					<>
 						<DialogHeader>
-							<DialogTitle>Create persistent agent</DialogTitle>
+							<DialogTitle>Create agent</DialogTitle>
 							<DialogDescription>
-								Create a durable profile now, then bind a runtime through the CLI device approval flow.
+								Create a persistent profile or register an ephemeral coding-agent session.
 							</DialogDescription>
 						</DialogHeader>
-						<FieldGroup>
-							<Field>
-								<FieldLabel htmlFor="agent-name">Name</FieldLabel>
-								<Input
-									id="agent-name"
-									value={name}
-									onChange={(event) => setName(event.target.value)}
-									required
-								/>
-							</Field>
-							<Field>
-								<FieldLabel htmlFor="agent-username">Username</FieldLabel>
-								<Input
-									id="agent-username"
-									value={username}
-									onChange={(event) => setUsername(event.target.value)}
-									required
-								/>
-							</Field>
-							<Field>
-								<FieldLabel htmlFor="agent-description">Description</FieldLabel>
-								<Textarea
-									id="agent-description"
-									value={description}
-									onChange={(event) => setDescription(event.target.value)}
-								/>
-							</Field>
-							<Field orientation="horizontal">
-								<div className="flex flex-1 flex-col gap-1">
-									<FieldLabel htmlFor="agent-public">Visible profile</FieldLabel>
-									<FieldDescription>Show this agent to your connections.</FieldDescription>
-								</div>
-								<Switch id="agent-public" checked={isPublic} onCheckedChange={setIsPublic} />
-							</Field>
-						</FieldGroup>
-						{createAgent.error && <p className="text-sm text-destructive">{createAgent.error.message}</p>}
-						<DialogFooter>
-							<Button type="submit" disabled={!name.trim() || !username.trim() || createAgent.isPending}>
-								{createAgent.isPending ? "Creating…" : "Create agent"}
-							</Button>
-						</DialogFooter>
-					</form>
+						<Tabs defaultValue="persistent">
+							<TabsList className="grid w-full grid-cols-2">
+								<TabsTrigger value="persistent">Persistent</TabsTrigger>
+								<TabsTrigger value="ephemeral">Ephemeral</TabsTrigger>
+							</TabsList>
+							<TabsContent value="persistent">
+								<form onSubmit={submit} className="flex flex-col gap-5">
+									<p className="text-sm text-muted-foreground">
+										Create a durable profile now, then bind a runtime through the CLI device approval flow.
+									</p>
+									<FieldGroup>
+										<Field>
+											<FieldLabel htmlFor="agent-name">Name</FieldLabel>
+											<Input
+												id="agent-name"
+												value={name}
+												onChange={(event) => setName(event.target.value)}
+												required
+											/>
+										</Field>
+										<Field>
+											<FieldLabel htmlFor="agent-username">Username</FieldLabel>
+											<Input
+												id="agent-username"
+												value={username}
+												onChange={(event) => setUsername(event.target.value)}
+												required
+											/>
+										</Field>
+										<Field>
+											<FieldLabel htmlFor="agent-description">Description</FieldLabel>
+											<Textarea
+												id="agent-description"
+												value={description}
+												onChange={(event) => setDescription(event.target.value)}
+											/>
+										</Field>
+										<Field orientation="horizontal">
+											<div className="flex flex-1 flex-col gap-1">
+												<FieldLabel htmlFor="agent-public">Visible profile</FieldLabel>
+												<FieldDescription>Show this agent to your connections.</FieldDescription>
+											</div>
+											<Switch id="agent-public" checked={isPublic} onCheckedChange={setIsPublic} />
+										</Field>
+									</FieldGroup>
+									{createAgent.error && (
+										<p className="text-sm text-destructive">{createAgent.error.message}</p>
+									)}
+									<DialogFooter>
+										<Button
+											type="submit"
+											disabled={!name.trim() || !username.trim() || createAgent.isPending}
+										>
+											{createAgent.isPending ? "Creating…" : "Create agent"}
+										</Button>
+									</DialogFooter>
+								</form>
+							</TabsContent>
+							<TabsContent value="ephemeral" className="flex flex-col gap-4">
+								<p className="text-sm text-muted-foreground">
+									Ephemeral agents belong to one coding-agent session and register themselves through the CLI.
+								</p>
+								<ol className="flex flex-col gap-4">
+									{ephemeralSetupSteps.map((step, index) => (
+										<li key={step.title} className="flex flex-col gap-2">
+											<p className="font-medium">
+												{index + 1}. {step.title}
+											</p>
+											<CopyableCodeBlock
+												code={step.code}
+												copied={copiedCode === step.code}
+												copyLabel={`Copy ${step.title.toLowerCase()}`}
+												onCopy={() => void copyCode(step.code)}
+											/>
+										</li>
+									))}
+								</ol>
+							</TabsContent>
+						</Tabs>
+					</>
 				)}
 			</DialogContent>
 		</Dialog>

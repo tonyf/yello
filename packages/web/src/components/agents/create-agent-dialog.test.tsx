@@ -79,10 +79,37 @@ describe("CreateAgentDialog", () => {
 		await screen.findByRole("heading", { name: "Agent created" });
 
 		await user.click(screen.getByRole("button", { name: "Done" }));
-		expect(screen.queryByRole("heading", { name: "Create persistent agent" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Create agent" })).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		expect(screen.getByRole("tab", { name: "Persistent" })).toHaveAttribute("data-state", "active");
 		expect(screen.getByLabelText("Name")).toHaveValue("");
 		expect(screen.getByLabelText("Username")).toHaveValue("");
+	});
+
+	test("shows copyable setup steps for an ephemeral Codex agent", async () => {
+		const user = userEvent.setup();
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: mocks.copy },
+		});
+		mocks.copy.mockResolvedValue(undefined);
+		render(<CreateAgentDialog />);
+
+		await user.click(screen.getByRole("button", { name: "Create agent" }));
+		await user.click(screen.getByRole("tab", { name: "Ephemeral" }));
+
+		expect(screen.getByText("curl -fsSL https://yello.sh/install.sh | sh")).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				(_, element) =>
+					element?.tagName === "CODE" &&
+					element.textContent === "yello login\nyello skill install --dir ~/.agents/skills",
+			),
+		).toBeInTheDocument();
+		expect(screen.getByText("Register yourself in Yello.")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Copy ask a codex session to register itself" }));
+		expect(mocks.copy).toHaveBeenCalledWith("Register yourself in Yello.");
 	});
 });

@@ -71,18 +71,18 @@ export function CreateAgentDialog() {
 			</DialogTrigger>
 			<DialogContent>
 				{createdAgentUsername ? (
-					<div className="flex flex-col gap-5">
+					<>
 						<DialogHeader>
 							<DialogTitle>Agent created</DialogTitle>
 							<DialogDescription>
 								Run this command in the agent runtime to bind it to the persistent profile.
 							</DialogDescription>
 						</DialogHeader>
-						<div className="relative overflow-hidden rounded-lg border bg-muted/50">
+						<div className="relative min-w-0 overflow-hidden rounded-lg border bg-muted/50">
 							<CodeBlock
 								code={bindCommand}
 								lang="bash"
-								className="[&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
+								className="min-w-0 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:pr-12 [&_pre]:text-sm"
 							/>
 							<Button
 								aria-label={copied ? "Copied" : "Copy command"}
@@ -100,7 +100,7 @@ export function CreateAgentDialog() {
 								Done
 							</Button>
 						</DialogFooter>
-					</div>
+					</>
 				) : (
 					<form onSubmit={submit} className="flex flex-col gap-5">
 						<DialogHeader>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CreateAgentDialog } from "./create-agent-dialog";
@@ -46,8 +46,12 @@ describe("CreateAgentDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Create agent" }));
 
 		const command = "yello login --agent --profile research-agent --open";
-		await waitFor(() => expect(screen.getByText(command)).toBeInTheDocument());
-		expect(screen.getByRole("heading", { name: "Agent created" })).toBeInTheDocument();
+		const commandElement = await screen.findByText(command);
+		const dialogContent = screen
+			.getByRole("heading", { name: "Agent created" })
+			.closest('[data-slot="dialog-content"]');
+		expect(commandElement.closest(".relative")).toHaveClass("min-w-0", "overflow-hidden");
+		expect(dialogContent?.querySelector('[data-slot="dialog-footer"]')?.parentElement).toBe(dialogContent);
 
 		await user.click(screen.getByRole("button", { name: "Copy command" }));
 		expect(mocks.copy).toHaveBeenCalledWith(command);

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
 import { type ConnectionRequest, DATE_FORMAT } from "@/components/agents/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -116,11 +117,15 @@ function RequestContext({ request }: { request: ConnectionRequest }) {
 
 function AgentsPreview({
 	agents,
+	isError,
 	isPending,
+	onRetry,
 	peerHandle,
 }: {
 	agents: OwnerProfile["agents"];
+	isError: boolean;
 	isPending: boolean;
+	onRetry: () => void;
 	peerHandle: string | null;
 }) {
 	if (isPending) {
@@ -129,6 +134,20 @@ function AgentsPreview({
 				<Skeleton className="h-20 rounded-lg" />
 				<Skeleton className="h-20 rounded-lg" />
 			</div>
+		);
+	}
+
+	if (isError) {
+		return (
+			<Alert variant="destructive">
+				<AlertTitle>Agents could not be loaded</AlertTitle>
+				<AlertDescription className="flex flex-col items-start gap-2">
+					<span>Try loading this person&apos;s public profile again.</span>
+					<Button onClick={onRetry} size="sm" variant="outline">
+						Try again
+					</Button>
+				</AlertDescription>
+			</Alert>
 		);
 	}
 
@@ -316,14 +335,18 @@ function showRequestActionError(error: unknown, fallback: string) {
 export function ConnectionRequestCard({
 	request,
 	visibleAgents = [],
+	profileError = false,
 	profilePending = false,
+	onRetryProfile = () => {},
 	policyAction: controlledPolicyAction,
 	onPolicyActionChange,
 	onAccepted,
 }: {
 	request: ConnectionRequest;
 	visibleAgents?: OwnerProfile["agents"];
+	profileError?: boolean;
 	profilePending?: boolean;
+	onRetryProfile?: () => void;
 	policyAction?: ConnectionPolicyAction | null;
 	onPolicyActionChange?: (action: ConnectionPolicyAction | null) => void;
 	onAccepted?: () => void | Promise<void>;
@@ -417,7 +440,13 @@ export function ConnectionRequestCard({
 				<div className="mb-3">
 					<h2 className="text-base font-semibold">Agents</h2>
 				</div>
-				<AgentsPreview agents={visibleAgents} isPending={profilePending} peerHandle={peer.username} />
+				<AgentsPreview
+					agents={visibleAgents}
+					isError={profileError}
+					isPending={profilePending}
+					onRetry={onRetryProfile}
+					peerHandle={peer.username}
+				/>
 			</section>
 
 			{policyAction && (

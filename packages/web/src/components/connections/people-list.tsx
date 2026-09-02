@@ -1,5 +1,6 @@
-import { UserPlusIcon, UsersRoundIcon } from "lucide-react";
+import { HistoryIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
 import type { ConnectionRequest } from "@/components/agents/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,8 +44,11 @@ export function PeopleList({
 	isFetchingNextPage,
 	onAddContact,
 	onLoadMore,
+	onRetryRequests,
 	onSearchChange,
 	onSelect,
+	onViewRequestHistory,
+	requestError,
 }: {
 	connections: Connection[];
 	requests: ConnectionRequest[];
@@ -57,8 +61,11 @@ export function PeopleList({
 	isFetchingNextPage: boolean;
 	onAddContact: () => void;
 	onLoadMore: () => void;
+	onRetryRequests: () => void;
 	onSearchChange: (value: string) => void;
 	onSelect: (selection: ConnectionsSelection) => void;
+	onViewRequestHistory: () => void;
+	requestError: Error | null;
 }) {
 	const query = search.trim();
 	const incomingCount = requests.filter((request) => request.direction === "incoming").length;
@@ -69,15 +76,26 @@ export function PeopleList({
 			<div className="flex flex-col gap-2 border-b p-3">
 				<div className="flex items-center justify-between gap-2 px-1">
 					<span className="text-sm font-semibold">Connections</span>
-					<Button
-						aria-label="Add contact"
-						onClick={onAddContact}
-						size="icon-sm"
-						title="Add contact"
-						variant="ghost"
-					>
-						<UserPlusIcon />
-					</Button>
+					<div className="flex items-center">
+						<Button
+							aria-label="Request history"
+							onClick={onViewRequestHistory}
+							size="icon-sm"
+							title="Request history"
+							variant="ghost"
+						>
+							<HistoryIcon />
+						</Button>
+						<Button
+							aria-label="Add contact"
+							onClick={onAddContact}
+							size="icon-sm"
+							title="Add contact"
+							variant="ghost"
+						>
+							<UserPlusIcon />
+						</Button>
+					</div>
 				</div>
 				<div className="relative">
 					<SidebarInput
@@ -93,6 +111,19 @@ export function PeopleList({
 				</div>
 			</div>
 			<div aria-busy={isSearching} className="min-h-0 flex-1 overflow-y-auto">
+				{requestError ? (
+					<div className="p-3">
+						<Alert>
+							<AlertTitle>Requests unavailable</AlertTitle>
+							<AlertDescription className="flex flex-col items-start gap-2">
+								<span>Your connections are still available.</span>
+								<Button onClick={onRetryRequests} size="sm" variant="outline">
+									Try again
+								</Button>
+							</AlertDescription>
+						</Alert>
+					</div>
+				) : null}
 				{showRequests ? (
 					<section aria-label="Connection requests">
 						<GroupLabel>

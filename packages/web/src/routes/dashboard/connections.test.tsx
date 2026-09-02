@@ -206,7 +206,8 @@ describe("person detail", () => {
 
 		expect(screen.getByText("Direct · Via Acme")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "More actions" }));
-		expect(await screen.findByRole("menuitem", { name: "Remove connection" })).toBeInTheDocument();
+		await user.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+		expect(screen.getByText(/remain connected through your shared organization/)).toBeInTheDocument();
 	});
 });
 
@@ -222,9 +223,12 @@ describe("people list", () => {
 				isPending={false}
 				onAddContact={() => undefined}
 				onLoadMore={() => undefined}
+				onRetryRequests={() => undefined}
 				onSearchChange={() => undefined}
 				onSelect={onSelect}
+				onViewRequestHistory={() => undefined}
 				organizationName="Acme"
+				requestError={null}
 				requests={[request()]}
 				search=""
 				selected={null}
@@ -252,9 +256,12 @@ describe("people list", () => {
 				isPending={false}
 				onAddContact={() => undefined}
 				onLoadMore={() => undefined}
+				onRetryRequests={() => undefined}
 				onSearchChange={() => undefined}
 				onSelect={() => undefined}
+				onViewRequestHistory={() => undefined}
 				organizationName={null}
+				requestError={null}
 				requests={[request()]}
 				search="zed"
 				selected={null}
@@ -263,5 +270,37 @@ describe("people list", () => {
 
 		expect(screen.queryByRole("region", { name: "Connection requests" })).not.toBeInTheDocument();
 		expect(screen.getByText("No matching connections")).toBeInTheDocument();
+	});
+
+	test("keeps loaded connections available when requests fail", async () => {
+		const user = userEvent.setup();
+		const retry = vi.fn();
+		const viewHistory = vi.fn();
+		render(
+			<PeopleList
+				connections={[connection()]}
+				hasNextPage={false}
+				isFetchingNextPage={false}
+				isPending={false}
+				onAddContact={() => undefined}
+				onLoadMore={() => undefined}
+				onRetryRequests={retry}
+				onSearchChange={() => undefined}
+				onSelect={() => undefined}
+				onViewRequestHistory={viewHistory}
+				organizationName={null}
+				requestError={new Error("Unavailable")}
+				requests={[]}
+				search=""
+				selected={null}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: /Bob/ })).toBeInTheDocument();
+		expect(screen.getByText("Requests unavailable")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(retry).toHaveBeenCalledOnce();
+		await user.click(screen.getByRole("button", { name: "Request history" }));
+		expect(viewHistory).toHaveBeenCalledOnce();
 	});
 });

@@ -3,6 +3,10 @@ import { LoaderIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
+import {
+	ConnectionRequestsDialog,
+	type ConnectionRequestsTab,
+} from "@/components/connections/connection-requests-dialog";
 import { type ConnectionsSelection, PeopleList, requestPeer } from "@/components/connections/people-list";
 import { PersonDetail } from "@/components/connections/person-detail";
 import { RequestDetail } from "@/components/connections/request-detail";
@@ -22,10 +26,18 @@ type ConnectionsSearch = {
 	request?: string;
 };
 
-type PolicyDialogState = { requestId: string; action: ConnectionPolicyAction } | null;
+type PolicyDialogState = {
+	requestId: string;
+	action: ConnectionPolicyAction;
+	layout: "mobile" | "desktop";
+} | null;
 
-function policyDialogState(requestId: string, action: ConnectionPolicyAction | null): PolicyDialogState {
-	return action ? { requestId, action } : null;
+function policyDialogState(
+	requestId: string,
+	action: ConnectionPolicyAction | null,
+	isMobile: boolean,
+): PolicyDialogState {
+	return action ? { requestId, action, layout: isMobile ? "mobile" : "desktop" } : null;
 }
 
 function policyActionForRequest(dialog: PolicyDialogState, requestId: string) {
@@ -45,6 +57,10 @@ function useDebouncedValue(value: string) {
 	const [debounced, setDebounced] = useState(value);
 
 	useEffect(() => {
+		if (!value) {
+			setDebounced("");
+			return;
+		}
 		const timeout = window.setTimeout(() => setDebounced(value.trim()), 300);
 		return () => window.clearTimeout(timeout);
 	}, [value]);
@@ -61,15 +77,18 @@ function ConnectionsPage() {
 	const isMobile = useIsMobile();
 	const [search, setSearch] = useState("");
 	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
+	const [requestHistoryOpen, setRequestHistoryOpen] = useState(false);
+	const [requestHistoryTab, setRequestHistoryTab] = useState<ConnectionRequestsTab>("incoming");
+	const [viewportReady, setViewportReady] = useState(false);
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
 
-	const connectionsQuery = useConnections({ viewerId, query });
+	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const isSearching =
 		normalizedSearch !== query || (connectionsQuery.isFetching && !connectionsQuery.isFetchingNextPage);
-	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined);
-	const outgoingQuery = useConnectionRequests("outgoing", viewerId ?? undefined);
+	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined, "active");
+	const outgoingQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "active");
 	const requests = [
 		...(incomingQuery.data ?? []).filter((request) => request.status === "pending"),
 		...(outgoingQuery.data ?? []).filter(
@@ -88,6 +107,28 @@ function ConnectionsPage() {
 			? { kind: "request", id: selectedRequest.id }
 			: null;
 
+	useEffect(() => {
+		setViewportReady(true);
+	}, []);
+
+	useEffect(() => {
+		if (
+			!requestedPersonId ||
+			selectedConnection ||
+			!connectionsQuery.hasNextPage ||
+			connectionsQuery.isFetchingNextPage
+		) {
+			return;
+		}
+		void connectionsQuery.fetchNextPage();
+	}, [
+		connectionsQuery.fetchNextPage,
+		connectionsQuery.hasNextPage,
+		connectionsQuery.isFetchingNextPage,
+		requestedPersonId,
+		selectedConnection,
+	]);
+
 	const select = (selection: ConnectionsSelection | null, replace = false) => {
 		setPolicyDialog(null);
 		return navigate({
@@ -104,9 +145,20 @@ function ConnectionsPage() {
 	// Land on something useful on desktop: the first incoming request if one is waiting,
 	// otherwise the first person. On mobile the list is the landing view.
 	const hasAutoSelectedRef = useRef(false);
-	const loading = connectionsQuery.isPending || incomingQuery.isPending || outgoingQuery.isPending;
+	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
+	const loading = connectionsQuery.isPending || (connections.length === 0 && requestsPending);
 	useEffect(() => {
-		if (hasAutoSelectedRef.current || loading || isMobile || requestedPersonId || requestedRequestId) return;
+		if (
+			hasAutoSelectedRef.current ||
+			!viewportReady ||
+			connectionsQuery.isPending ||
+			requestsPending ||
+			isMobile ||
+			requestedPersonId ||
+			requestedRequestId
+		) {
+			return;
+		}
 		hasAutoSelectedRef.current = true;
 		const incoming = requests.find((request) => request.direction === "incoming");
 		if (incoming) void select({ kind: "request", id: incoming.id }, true);
@@ -120,6 +172,17 @@ function ConnectionsPage() {
 	const addDialog = (
 		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
 	);
+	const dialogs = (
+		<>
+			{addDialog}
+			<ConnectionRequestsDialog
+				onOpenChange={setRequestHistoryOpen}
+				onTabChange={setRequestHistoryTab}
+				open={requestHistoryOpen}
+				tab={requestHistoryTab}
+			/>
+		</>
+	);
 
 	if (loading) {
 		return (
@@ -129,9 +192,16 @@ function ConnectionsPage() {
 		);
 	}
 
-	const error = connectionsQuery.error ?? incomingQuery.error ?? outgoingQuery.error;
+	const connectionError = connectionsQuery.error;
+	const requestError = incomingQuery.error ?? outgoingQuery.error;
 	const refreshingRelationships = connectionsQuery.isFetching || incomingQuery.isFetching || outgoingQuery.isFetching;
-	const nothingYet = !query && !error && !refreshingRelationships && connections.length === 0 && requests.length === 0;
+	const nothingYet =
+		!query &&
+		!connectionError &&
+		!requestError &&
+		!refreshingRelationships &&
+		connections.length === 0 &&
+		requests.length === 0;
 
 	if (nothingYet) {
 		return (
@@ -148,17 +218,22 @@ function ConnectionsPage() {
 					icon={UsersRoundIcon}
 					title="Connect with someone you know"
 				>
-					<Button onClick={openAdd}>
-						<UserPlusIcon data-icon="inline-start" />
-						Add contact
-					</Button>
+					<div className="flex flex-wrap justify-center gap-2">
+						<Button onClick={openAdd}>
+							<UserPlusIcon data-icon="inline-start" />
+							Add contact
+						</Button>
+						<Button onClick={() => setRequestHistoryOpen(true)} variant="outline">
+							Request history
+						</Button>
+					</div>
 				</PageEmpty>
-				{addDialog}
+				{dialogs}
 			</div>
 		);
 	}
 
-	if (error) {
+	if (connectionError) {
 		return (
 			<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
 				<div className="flex items-start justify-between gap-4">
@@ -174,19 +249,13 @@ function ConnectionsPage() {
 				<Alert variant="destructive">
 					<AlertTitle>Connections could not be loaded</AlertTitle>
 					<AlertDescription>
-						<span>{error instanceof Error ? error.message : "Please try again."}</span>
-						<Button
-							onClick={() =>
-								void Promise.all([connectionsQuery.refetch(), incomingQuery.refetch(), outgoingQuery.refetch()])
-							}
-							size="sm"
-							variant="outline"
-						>
+						<span>{connectionError instanceof Error ? connectionError.message : "Please try again."}</span>
+						<Button onClick={() => void connectionsQuery.refetch()} size="sm" variant="outline">
 							Try again
 						</Button>
 					</AlertDescription>
 				</Alert>
-				{addDialog}
+				{dialogs}
 			</div>
 		);
 	}
@@ -200,14 +269,21 @@ function ConnectionsPage() {
 			isSearching={isSearching}
 			onAddContact={openAdd}
 			onLoadMore={() => void connectionsQuery.fetchNextPage()}
+			onRetryRequests={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
 			onSearchChange={setSearch}
 			onSelect={(selection) => void select(selection)}
+			onViewRequestHistory={() => setRequestHistoryOpen(true)}
 			organizationName={organizationName}
+			requestError={requestError}
 			requests={requests}
 			search={search}
 			selected={selected}
 		/>
 	);
+	const resolvingRequestedPerson =
+		!!requestedPersonId &&
+		!selectedConnection &&
+		(connectionsQuery.hasNextPage || connectionsQuery.isFetchingNextPage);
 
 	const detail = selectedConnection ? (
 		<PersonDetail
@@ -221,13 +297,20 @@ function ConnectionsPage() {
 	) : selectedRequest ? (
 		<RequestDetail
 			key={selectedRequest.id}
-			onAccepted={() => select({ kind: "person", id: requestPeer(selectedRequest).id }, true)}
+			onAccepted={() => {
+				setSearch("");
+				return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
+			}}
 			onBack={() => void select(null, true)}
-			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action))}
+			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
 			policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
 			request={selectedRequest}
 			viewerId={viewerId}
 		/>
+	) : resolvingRequestedPerson ? (
+		<div className="flex h-full items-center justify-center">
+			<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
+		</div>
 	) : (
 		<Empty className="h-full border-none">
 			<EmptyHeader>
@@ -241,14 +324,15 @@ function ConnectionsPage() {
 			</EmptyHeader>
 		</Empty>
 	);
+	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
 
 	return (
 		// h-svh, not flex-1: the sidebar shell only sets min-h-svh, so a percentage height chain
 		// has no definite ancestor and the page would grow to content height instead of scrolling.
 		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">
 			<div className="min-h-0 flex-1">
-				{isMobile ? (
-					<div className="h-full min-h-0">{selected ? detail : list}</div>
+				{mobileLayout ? (
+					<div className="h-full min-h-0">{selected || resolvingRequestedPerson ? detail : list}</div>
 				) : (
 					<ResizablePanelGroup orientation="horizontal">
 						{/* Each pane scrolls internally, so the pane itself must never become a scroll box. */}
@@ -260,7 +344,7 @@ function ConnectionsPage() {
 					</ResizablePanelGroup>
 				)}
 			</div>
-			{addDialog}
+			{dialogs}
 		</div>
 	);
 }

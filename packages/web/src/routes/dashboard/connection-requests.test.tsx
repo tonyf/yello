@@ -243,4 +243,21 @@ describe("connection request hierarchy", () => {
 		expect(screen.getByText("research")).toBeInTheDocument();
 		expect(screen.queryByText("Agents hidden until connected")).not.toBeInTheDocument();
 	});
+
+	test("distinguishes a failed profile lookup from hidden agents", async () => {
+		const user = userEvent.setup();
+		const retry = vi.fn();
+		render(
+			<ConnectionRequestCard
+				onRetryProfile={retry}
+				profileError
+				request={connectionRequest({ direction: "outgoing" })}
+			/>,
+		);
+
+		expect(screen.getByText("Agents could not be loaded")).toBeInTheDocument();
+		expect(screen.queryByText("Agents hidden until connected")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(retry).toHaveBeenCalledOnce();
+	});
 });

@@ -34,7 +34,9 @@ export function RequestDetail({
 			<ConnectionRequestCard
 				onAccepted={onAccepted}
 				onPolicyActionChange={onPolicyActionChange}
+				onRetryProfile={() => void profile.refetch()}
 				policyAction={policyAction}
+				profileError={profile.isError}
 				profilePending={profile.isFetching}
 				request={request}
 				visibleAgents={profile.data?.agents}

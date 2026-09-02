@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
+import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 
 const mocks = vi.hoisted(() => ({
 	createChat: vi.fn().mockResolvedValue({ id: "chat-1" }),
@@ -45,7 +46,7 @@ vi.mock("@/lib/queries", () => ({
 	},
 }));
 
-const { ConnectionCard, OwnerAgentsCard, connectionsModalNavigation } = await import("./connections");
+const { ConnectionCard, OwnerAgentsCard } = await import("./connections");
 
 describe("connections modal navigation", () => {
 	test("replaces the current entry for both modal open states", () => {

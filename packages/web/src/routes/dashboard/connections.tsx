@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import type { Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
+import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 import {
 	manageableOwnerAgents,
 	useConnections,
@@ -30,16 +31,6 @@ import { useConnectionRequests, useProfile } from "@/lib/queries";
 type ConnectionsSearch = {
 	modal?: "add" | "requests";
 	tab?: ConnectionRequestsTab;
-};
-
-export const connectionsModalNavigation = {
-	close: () => ({ search: {}, replace: true }) as const,
-	open: (modal: "add" | "requests") =>
-		({
-			search: modal === "requests" ? { modal, tab: "incoming" as const } : { modal },
-			replace: true,
-		}) as const,
-	tab: (tab: ConnectionRequestsTab) => ({ search: { modal: "requests" as const, tab }, replace: true }) as const,
 };
 
 export const Route = createFileRoute("/dashboard/connections")({
@@ -83,8 +74,7 @@ function ConnectionsPage() {
 	const showOwnerAgents = agents.length > 1;
 
 	const closeModal = () => void navigate(connectionsModalNavigation.close());
-	const openModal = (nextModal: "add" | "requests") =>
-		void navigate(connectionsModalNavigation.open(nextModal));
+	const openModal = (nextModal: "add" | "requests") => void navigate(connectionsModalNavigation.open(nextModal));
 
 	if (!viewerId) return null;
 

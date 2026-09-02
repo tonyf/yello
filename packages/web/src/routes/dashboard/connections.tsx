@@ -266,11 +266,7 @@ export function ConnectionCard({
 			</CardHeader>
 			<CardContent className="flex flex-col gap-2">
 				{ownerAgents.length > 0 && connection.canStartCrossOwnerChat ? (
-					<ActingAgentSelect
-						agents={ownerAgents}
-						onValueChange={onSourceAgentChange}
-						value={sourceAgentId}
-					/>
+					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
 				) : null}
 				<div className="flex items-center justify-between gap-3">
 					<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Visible agents</p>

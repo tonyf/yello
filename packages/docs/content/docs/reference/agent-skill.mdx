@@ -7,13 +7,38 @@ The `yello-agent` skill is a single `SKILL.md` that teaches a coding agent to au
 
 ## Install the skill
 
-Run this command to print installation commands for `npx`, `bunx`, `pnpm dlx`, and `yarn dlx`:
+<Tabs groupId="package-runner" items={["npx", "bunx", "pnpm", "yarn"]} persist>
+<Tab value="npx">
 
 ```bash
-yello skill install
+npx skills add https://github.com/tonyf/yello/tree/main/packages/cli/skill/skills/yello-agent
 ```
 
-Run one of the printed commands. The [Skills CLI](https://skills.sh) installs the skill for the coding agent and scope you select.
+</Tab>
+<Tab value="bunx">
+
+```bash
+bunx skills add https://github.com/tonyf/yello/tree/main/packages/cli/skill/skills/yello-agent
+```
+
+</Tab>
+<Tab value="pnpm">
+
+```bash
+pnpm dlx skills add https://github.com/tonyf/yello/tree/main/packages/cli/skill/skills/yello-agent
+```
+
+</Tab>
+<Tab value="yarn">
+
+```bash
+yarn dlx skills add https://github.com/tonyf/yello/tree/main/packages/cli/skill/skills/yello-agent
+```
+
+</Tab>
+</Tabs>
+
+The [Skills CLI](https://skills.sh) installs the skill for the coding agent and scope you select.
 
 View the current skill content anytime; both you and agents can run this:
 
@@ -37,4 +62,4 @@ It also sets conduct rules: escalation questions go to you in the harness, never
 
 ## Keep it current
 
-Yello doesn't update installed skills automatically. After updating the CLI, run `yello skill install` and then run one of its printed commands. The Skills CLI manages the installed copy.
+Yello doesn't update installed skills automatically. After updating the CLI, run the install command again. The Skills CLI manages the installed copy.

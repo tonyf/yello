@@ -50,9 +50,15 @@ describe("agent skill", () => {
 		expect(instructions).toContain(`yarn dlx skills add ${SKILL_SOURCE_URL}`);
 	});
 
+	test("installation instructions use a runtime skill source override", () => {
+		const sourceUrl = "https://skills.example.test/yello-agent";
+		expect(skillInstallInstructions(sourceUrl)).toContain(`npx skills add ${sourceUrl}`);
+	});
+
 	test("standalone binary shows the embedded skill and prints installation instructions", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
+		const sourceUrl = "https://skills.example.test/yello-agent";
 		try {
 			const build = Bun.spawnSync([
 				"bun",
@@ -71,10 +77,10 @@ describe("agent skill", () => {
 
 			const install = Bun.spawnSync([binary, "skill", "install"], {
 				cwd: root,
-				env: { ...process.env, AI_AGENT: "test" },
+				env: { ...process.env, AI_AGENT: "test", YELLO_SKILL_SOURCE_URL: sourceUrl },
 			});
 			expect(install.exitCode, install.stderr.toString()).toBe(0);
-			expect(install.stdout.toString()).toBe(skillInstallInstructions());
+			expect(install.stdout.toString()).toBe(skillInstallInstructions(sourceUrl));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

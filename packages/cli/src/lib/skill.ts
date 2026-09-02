@@ -7,12 +7,16 @@ export function bundledSkillMarkdown() {
 	return skillMarkdown;
 }
 
-export function skillInstallInstructions() {
+export function configuredSkillSourceUrl() {
+	return process.env.YELLO_SKILL_SOURCE_URL?.trim() || SKILL_SOURCE_URL;
+}
+
+export function skillInstallInstructions(sourceUrl = configuredSkillSourceUrl()) {
 	return `Install with any available package runner:
 
-  npx skills add ${SKILL_SOURCE_URL}
-  bunx skills add ${SKILL_SOURCE_URL}
-  pnpm dlx skills add ${SKILL_SOURCE_URL}
-  yarn dlx skills add ${SKILL_SOURCE_URL}
+  npx skills add ${sourceUrl}
+  bunx skills add ${sourceUrl}
+  pnpm dlx skills add ${sourceUrl}
+  yarn dlx skills add ${sourceUrl}
 `;
 }

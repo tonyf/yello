@@ -58,52 +58,42 @@ export function useConnections({
  */
 export function useConnectionEligibility({
 	viewerId,
-	query,
 	pages,
 	sourceAgentId,
-	pageSize = 24,
 }: {
 	viewerId: string | null;
-	query: string;
 	pages: readonly ConnectionListPage[];
 	sourceAgentId: string | null;
-	pageSize?: number;
 }) {
 	const results = useQueries({
 		queries: sourceAgentId
-			? pages.map((loadedPage) => ({
-					queryKey: queryKeys.connections.eligibility(
-						viewerId ?? "signed-out",
-						query,
-						pageSize,
-						sourceAgentId,
-						loadedPage.pagination.page,
-						loadedPage.data.map((connection) => connection.peer.id).sort(),
-					),
-					queryFn: ({ signal }) =>
-						parseApiResponse(
-							api.connections.$get(
-								{
-									query: {
-										...(query ? { q: query } : {}),
-										sourceAgentId,
-										page: String(loadedPage.pagination.page),
-										pageSize: String(pageSize),
-									},
-								},
-								{ init: { signal } },
-							),
-						),
-					enabled: !!viewerId,
-				}))
+			? pages.flatMap((loadedPage) => {
+					const peerUserIds = [...new Set(loadedPage.data.map((connection) => connection.peer.id))].sort();
+					if (peerUserIds.length === 0) return [];
+					return [
+						{
+							queryKey: queryKeys.connections.eligibility(viewerId ?? "signed-out", sourceAgentId, peerUserIds),
+							queryFn: ({ signal }: { signal: AbortSignal }) =>
+								parseApiResponse(
+									api.connections.eligibility.$post(
+										{
+											json: { sourceAgentId, peerUserIds },
+										},
+										{ init: { signal } },
+									),
+								),
+							enabled: !!viewerId,
+						},
+					];
+				})
 			: [],
 	});
 
 	const data = new Map<string, boolean>();
 	for (const result of results) {
 		if (!result.isSuccess) continue;
-		for (const connection of result.data.data) {
-			data.set(connection.peer.id, connection.canStartCrossOwnerChat);
+		for (const eligibility of result.data.data) {
+			data.set(eligibility.peerUserId, eligibility.canStartCrossOwnerChat);
 		}
 	}
 

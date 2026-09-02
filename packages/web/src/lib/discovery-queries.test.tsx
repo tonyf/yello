@@ -51,14 +51,14 @@ describe("relationship query cache scopes", () => {
 	});
 
 	it("isolates eligibility by selected source agent without changing the list key", () => {
-		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a"])).not.toEqual(
-			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-b", 1, ["peer-a"]),
+		expect(queryKeys.connections.eligibility("viewer-a", "agent-a", ["peer-a"])).not.toEqual(
+			queryKeys.connections.eligibility("viewer-a", "agent-b", ["peer-a"]),
 		);
 	});
 
 	it("refreshes eligibility when the peers on a loaded page change", () => {
-		expect(queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a"])).not.toEqual(
-			queryKeys.connections.eligibility("viewer-a", "", 24, "agent-a", 1, ["peer-a", "peer-b"]),
+		expect(queryKeys.connections.eligibility("viewer-a", "agent-a", ["peer-a"])).not.toEqual(
+			queryKeys.connections.eligibility("viewer-a", "agent-a", ["peer-a", "peer-b"]),
 		);
 	});
 
@@ -80,6 +80,20 @@ describe("relationship query cache scopes", () => {
 			"/api/connections?page=1&pageSize=24",
 			expect.objectContaining({ method: "GET" }),
 		);
+	});
+
+	it("does not issue an invalid eligibility request for an empty loaded page", () => {
+		const page: ConnectionListPage = {
+			data: [],
+			pagination: { page: 1, pageSize: 24, hasMore: false },
+		};
+		const hook = renderHook(
+			() => useConnectionEligibility({ viewerId: "viewer-a", pages: [page], sourceAgentId: "agent-a" }),
+			{ wrapper: Wrapper },
+		);
+		expect(hook.result.current.data.size).toBe(0);
+		expect(hook.result.current.isError).toBe(false);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("keeps loaded pages while new sender eligibility is pending and does not expose stale eligibility", async () => {
@@ -104,18 +118,23 @@ describe("relationship query cache scopes", () => {
 				pagination: { page, pageSize: 24, hasMore: page === 1 },
 			}),
 		);
-		fetchMock.mockImplementation((input) => {
+		fetchMock.mockImplementation((input, init) => {
 			const url = String(input);
+			if (url.endsWith("/eligibility")) {
+				const body = JSON.parse(String(init?.body)) as { sourceAgentId: string; peerUserIds: string[] };
+				if (body.sourceAgentId === "agent-b") return new Promise<Response>(() => undefined);
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							data: body.peerUserIds.map((peerUserId) => ({ peerUserId, canStartCrossOwnerChat: true })),
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					),
+				);
+			}
 			const page = url.includes("page=2") ? pages[1] : pages[0];
-			if (url.includes("sourceAgentId=agent-b")) return new Promise<Response>(() => undefined);
 			return Promise.resolve(
-				new Response(
-					JSON.stringify({
-						...page,
-						data: page.data.map((connection) => ({ ...connection, canStartCrossOwnerChat: true })),
-					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
-				),
+				new Response(JSON.stringify(page), { status: 200, headers: { "Content-Type": "application/json" } }),
 			);
 		});
 
@@ -125,7 +144,6 @@ describe("relationship query cache scopes", () => {
 				const loadedPages = connections.data?.pages ?? [];
 				const eligibility = useConnectionEligibility({
 					viewerId: "viewer-a",
-					query: "",
 					pages: loadedPages,
 					sourceAgentId,
 				});
@@ -139,6 +157,13 @@ describe("relationship query cache scopes", () => {
 		});
 		await waitFor(() => expect(hook.result.current.connections.data?.pages).toHaveLength(2));
 		await waitFor(() => expect(hook.result.current.eligibility.data.size).toBe(2));
+		const eligibilityBodies = fetchMock.mock.calls
+			.filter(([input]) => String(input).endsWith("/eligibility"))
+			.map(([, init]) => JSON.parse(String(init?.body)) as { peerUserIds: string[] });
+		expect(eligibilityBodies.map((body) => body.peerUserIds)).toEqual([
+			[pages[0].data[0].peer.id],
+			[pages[1].data[0].peer.id],
+		]);
 
 		hook.rerender({ sourceAgentId: "agent-b" });
 		expect(hook.result.current.connections.data?.pages).toHaveLength(2);
@@ -169,8 +194,7 @@ describe("relationship query cache scopes", () => {
 		fetchMock.mockResolvedValueOnce(new Response("Eligibility failed", { status: 500 })).mockResolvedValueOnce(
 			new Response(
 				JSON.stringify({
-					...page,
-					data: page.data.map((connection) => ({ ...connection, canStartCrossOwnerChat: true })),
+					data: [{ peerUserId: page.data[0].peer.id, canStartCrossOwnerChat: true }],
 				}),
 				{ status: 200, headers: { "Content-Type": "application/json" } },
 			),
@@ -180,7 +204,6 @@ describe("relationship query cache scopes", () => {
 			() =>
 				useConnectionEligibility({
 					viewerId: "viewer-a",
-					query: "",
 					pages: [page],
 					sourceAgentId: "agent-a",
 				}),

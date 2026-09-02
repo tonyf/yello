@@ -90,14 +90,8 @@ export const queryKeys = {
 		list: (viewerId: string, query: string, pageSize = 24) =>
 			["connections", "list", { viewerId, query, pageSize }] as const,
 		eligibilities: () => ["connections", "eligibility"] as const,
-		eligibility: (
-			viewerId: string,
-			query: string,
-			pageSize: number,
-			sourceAgentId: string,
-			page: number,
-			peerUserIds: readonly string[],
-		) => ["connections", "eligibility", { viewerId, query, pageSize, sourceAgentId, page, peerUserIds }] as const,
+		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
+			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,
 	},
 	connectionRequests: {
 		list: (direction: string, viewerId?: string, status?: string) =>

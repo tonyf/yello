@@ -65,6 +65,26 @@ export const ConnectionListResponse = z.object({
 	pagination: PageInfo,
 });
 
+const MAX_ELIGIBILITY_PEERS = 100;
+
+export const ConnectionEligibilityBody = z.strictObject({
+	sourceAgentId: z.uuid(),
+	peerUserIds: z
+		.array(z.uuid())
+		.min(1)
+		.max(MAX_ELIGIBILITY_PEERS)
+		.transform((ids) => [...new Set(ids)]),
+});
+
+export const ConnectionEligibilityResponse = z.object({
+	data: z.array(
+		z.object({
+			peerUserId: z.uuid(),
+			canStartCrossOwnerChat: z.boolean(),
+		}),
+	),
+});
+
 export const ConnectionPeerParams = z.object({
 	peerUserId: z.uuid("peerUserId must be a valid UUID"),
 });

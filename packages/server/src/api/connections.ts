@@ -1,10 +1,12 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import { canViewAgent } from "@server/features/agents/visibility";
+import { loadVisibilityContext } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
 import {
+	ConnectionEligibilityBody,
+	ConnectionEligibilityResponse,
 	ConnectionListQuery,
 	ConnectionListResponse,
 	ConnectionPeerParams,
@@ -12,7 +14,7 @@ import {
 	ConnectionPreferenceResponse,
 	ConnectionRemoveResponse,
 } from "@server/schemas/connections";
-import { and, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { alias, union } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
@@ -191,6 +193,88 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					pageSize,
 					hasMore,
 				},
+			});
+		},
+	)
+
+	.post(
+		"/eligibility",
+		requireHuman,
+		describeRoute({
+			description: "Evaluate chat eligibility for an exact set of currently connected people.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(ConnectionEligibilityResponse) } },
+				},
+			},
+		}),
+		validator("json", ConnectionEligibilityBody),
+		async (c) => {
+			const user = c.get("user");
+			const activeOrganizationId = c.get("activeOrganizationId");
+			const { sourceAgentId, peerUserIds } = c.req.valid("json");
+			const sourceAgent = await db.query.agentProfile.findFirst({
+				where: { id: { eq: sourceAgentId }, userId: { eq: user.id } },
+				columns: { id: true, userId: true, organizationId: true, visibility: true },
+			});
+			if (!sourceAgent) return c.json({ error: "Source agent not found" }, 404);
+
+			const direct = alias(schema.connection, "eligibility_direct_connection");
+			const viewerMember = alias(schema.member, "eligibility_viewer_member");
+			const peerMember = alias(schema.member, "eligibility_peer_member");
+			const connectedPeerIds = await db
+				.select({ id: schema.user.id })
+				.from(schema.user)
+				.where(
+					and(
+						inArray(schema.user.id, peerUserIds),
+						or(
+							exists(
+								db
+									.select({ id: direct.id })
+									.from(direct)
+									.where(
+										or(
+											and(eq(direct.userAId, user.id), eq(direct.userBId, schema.user.id)),
+											and(eq(direct.userBId, user.id), eq(direct.userAId, schema.user.id)),
+										),
+									),
+							),
+							activeOrganizationId
+								? exists(
+										db
+											.select({ userId: peerMember.userId })
+											.from(viewerMember)
+											.innerJoin(
+												peerMember,
+												and(
+													eq(peerMember.organizationId, viewerMember.organizationId),
+													eq(peerMember.userId, schema.user.id),
+												),
+											)
+											.where(
+												and(
+													eq(viewerMember.userId, user.id),
+													eq(viewerMember.organizationId, activeOrganizationId),
+												),
+											),
+									)
+								: undefined,
+						),
+					),
+				);
+			if (connectedPeerIds.length !== peerUserIds.length) {
+				return c.json({ error: "One or more peers are not connected" }, 403);
+			}
+
+			const visibilityContext = await loadVisibilityContext([sourceAgent.userId, ...peerUserIds]);
+			return c.json({
+				data: peerUserIds.map((peerUserId) => ({
+					peerUserId,
+					canStartCrossOwnerChat: canViewAgent(visibilityContext, peerUserId, sourceAgent),
+				})),
 			});
 		},
 	)

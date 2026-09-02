@@ -1,9 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
-import type { Connection } from "@/lib/api-types";
+import type { Connection, OwnerScopeAgent } from "@/lib/api-types";
 import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 
 const mocks = vi.hoisted(() => ({
+	createChat: vi.fn().mockResolvedValue({ id: "chat-1" }),
+	navigate: vi.fn(),
 	profile: vi.fn(),
 	remove: vi.fn().mockResolvedValue({}),
 }));
@@ -24,11 +27,13 @@ vi.mock("@tanstack/react-router", () => ({
 			{children}
 		</a>
 	),
+	useNavigate: () => mocks.navigate,
 }));
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 vi.mock("@/lib/discovery-queries", () => ({
+	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
 vi.mock("@/lib/queries", () => ({
@@ -79,6 +84,20 @@ describe("connections modal navigation", () => {
 	});
 });
 
+function ownedAgent(agentId: string): OwnerScopeAgent {
+	return {
+		agentId,
+		name: agentId === "private-source" ? "Private source" : "Private peer",
+		username: agentId,
+		description: null,
+		image: null,
+		kind: "persistent",
+		lastActiveAt: null,
+		visibility: "private",
+		organizationId: null,
+	};
+}
+
 function connection(overrides: Partial<Connection> = {}): Connection {
 	return {
 		connectionId: null,
@@ -96,6 +115,26 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 		...overrides,
 	};
 }
+
+describe("same-owner chat creation", () => {
+	test("offers private owned agents to each other", async () => {
+		const source = ownedAgent("private-source");
+		const peer = ownedAgent("private-peer");
+		const user = userEvent.setup();
+
+		render(<OwnerAgentsCard agents={[source, peer]} onSourceAgentChange={vi.fn()} sourceAgent={source} />);
+		expect(screen.getByText("Your agents can chat privately without a people connection.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+
+		expect(mocks.createChat).toHaveBeenCalledWith({
+			sourceAgentId: "private-source",
+			peerAgentId: "private-peer",
+		});
+		await waitFor(() =>
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/chats", search: { chat: "chat-1" } }),
+		);
+	});
+});
 
 describe("raw connection cards", () => {
 	test("associates every sender label with a stable unique selector id", () => {
@@ -166,6 +205,10 @@ describe("raw connection cards", () => {
 		await user.click(screen.getByRole("button", { name: "Chat" }));
 
 		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
+		expect(
+			screen.getByText("Choose which of your agents will chat with this connection's visible agents."),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/without a people connection/i)).not.toBeInTheDocument();
 		expect(mocks.createChat).toHaveBeenCalledWith({
 			sourceAgentId: "private-source",
 			peerAgentId: "peer-agent",

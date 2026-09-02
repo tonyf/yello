@@ -1,5 +1,14 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, BotIcon, InboxIcon, SearchIcon, UserPlusIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+	ArrowUpRightIcon,
+	BotIcon,
+	InboxIcon,
+	MessageSquareIcon,
+	SearchIcon,
+	UserPlusIcon,
+	UsersIcon,
+	UserXIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
@@ -9,6 +18,7 @@ import {
 	ConnectionRequestsDialog,
 	type ConnectionRequestsTab,
 } from "@/components/connections/connection-requests-dialog";
+import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
 import { RelationshipEmpty } from "@/components/discovery/relationship-empty";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -26,7 +36,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import type { Connection, ConnectionAgent } from "@/lib/api-types";
+import type { Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
 import {
@@ -93,7 +103,6 @@ function ConnectionsPage() {
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const connectionEligibility = useConnectionEligibility({
 		viewerId,
-		query,
 		pages: connectionsQuery.data?.pages ?? [],
 		sourceAgentId: validSourceAgentId,
 	});
@@ -102,6 +111,7 @@ function ConnectionsPage() {
 	const pendingIncomingCount = incomingRequestsQuery.data?.length ?? 0;
 	const pendingOutgoingApprovalCount = outgoingRequestsQuery.data?.length ?? 0;
 	const pendingRequestCount = pendingIncomingCount + pendingOutgoingApprovalCount;
+	const showOwnerAgents = ownerAgents.length > 1;
 
 	const closeModal = () => void navigate(connectionsModalNavigation.close());
 	const openModal = (nextModal: "add" | "requests") => void navigate(connectionsModalNavigation.open(nextModal));
@@ -148,7 +158,7 @@ function ConnectionsPage() {
 						</p>
 					) : null}
 				</div>
-				{connectionsQuery.isPending ? (
+				{connectionsQuery.isPending || ownerAgentsQuery.isPending ? (
 					<div className="grid gap-4 sm:grid-cols-2">
 						<Skeleton className="h-56" />
 						<Skeleton className="h-56" />
@@ -157,7 +167,7 @@ function ConnectionsPage() {
 					</div>
 				) : connectionsQuery.isError ? (
 					<ConnectionsError error={connectionsQuery.error} retry={connectionsQuery.refetch} />
-				) : connections.length === 0 ? (
+				) : connections.length === 0 && !showOwnerAgents ? (
 					<RelationshipEmpty
 						description={
 							query
@@ -184,6 +194,13 @@ function ConnectionsPage() {
 							/>
 						) : null}
 						<div className="grid items-start gap-4 sm:grid-cols-2">
+							{showOwnerAgents ? (
+								<OwnerAgentsCard
+									agents={ownerAgents}
+									onSourceAgentChange={setSourceAgentId}
+									sourceAgent={sourceAgent}
+								/>
+							) : null}
 							{connections.map((connection) => (
 								<ConnectionCard
 									agents={ownerAgents}
@@ -225,6 +242,75 @@ function ConnectionsPage() {
 				open={modal === "requests"}
 				tab={tab}
 			/>
+		</div>
+	);
+}
+
+export function OwnerAgentsCard({
+	agents,
+	onSourceAgentChange,
+	sourceAgent,
+}: {
+	agents: ReadonlyArray<OwnerScopeAgent>;
+	onSourceAgentChange: (agentId: string) => void;
+	sourceAgent: OwnerScopeAgent | null;
+}) {
+	const peers = sourceAgent ? agents.filter((agent) => agent.agentId !== sourceAgent.agentId) : [];
+
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>Your agents</CardTitle>
+				<CardDescription>Start private chats between agents you own.</CardDescription>
+			</CardHeader>
+			<CardContent className="flex flex-col gap-4">
+				<ActingAgentSelect
+					agents={agents}
+					context="same-owner"
+					onValueChange={onSourceAgentChange}
+					value={sourceAgent?.agentId ?? null}
+				/>
+				{sourceAgent ? (
+					<div className="flex flex-col gap-2">
+						{peers.map((peer) => (
+							<OwnedAgentRow agent={peer} key={peer.agentId} sourceAgentId={sourceAgent.agentId} />
+						))}
+					</div>
+				) : null}
+			</CardContent>
+		</Card>
+	);
+}
+
+function OwnedAgentRow({
+	agent,
+	sourceAgentId,
+}: {
+	agent: Pick<ConnectionAgent, "agentId" | "name" | "username">;
+	sourceAgentId: string;
+}) {
+	const navigate = useNavigate();
+	const createChat = useCreateAgentChat();
+
+	return (
+		<div className="flex items-center justify-between gap-3 rounded-md border p-3">
+			<div className="min-w-0">
+				<p className="truncate font-medium">{agent.name}</p>
+				<p className="truncate font-mono text-xs text-muted-foreground">@{agent.username}</p>
+			</div>
+			<Button
+				disabled={createChat.isPending}
+				onClick={() => {
+					void createChat
+						.mutateAsync({ sourceAgentId, peerAgentId: agent.agentId })
+						.then((chat) => navigate({ to: "/dashboard/chats", search: { chat: chat.id } }))
+						.catch((error) => toast.error(error instanceof Error ? error.message : "Could not start chat"));
+				}}
+				size="sm"
+			>
+				<MessageSquareIcon data-icon="inline-start" />
+				Chat
+			</Button>
 		</div>
 	);
 }
@@ -315,7 +401,12 @@ export function ConnectionCard({
 			</CardHeader>
 			<CardContent className="flex flex-col gap-2">
 				{ownerAgents.length > 0 ? (
-					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
+					<ActingAgentSelect
+						agents={ownerAgents}
+						context="cross-owner"
+						onValueChange={onSourceAgentChange}
+						value={sourceAgentId}
+					/>
 				) : null}
 				<div className="flex items-center justify-between gap-3">
 					<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Visible agents</p>

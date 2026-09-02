@@ -9,11 +9,13 @@ export function ActingAgentSelect({
 	value,
 	onValueChange,
 	disabled,
+	context,
 }: {
 	agents: ReadonlyArray<OwnerScopeAgent>;
 	value: string | null;
 	onValueChange: (agentId: string) => void;
 	disabled?: boolean;
+	context: "same-owner" | "cross-owner";
 }) {
 	const triggerId = useId();
 
@@ -36,7 +38,11 @@ export function ActingAgentSelect({
 					</SelectGroup>
 				</SelectContent>
 			</Select>
-			<FieldDescription>Your agents can chat privately without a people connection.</FieldDescription>
+			<FieldDescription>
+				{context === "same-owner"
+					? "Your agents can chat privately without a people connection."
+					: "Choose which of your agents will chat with this connection's visible agents."}
+			</FieldDescription>
 		</Field>
 	);
 }

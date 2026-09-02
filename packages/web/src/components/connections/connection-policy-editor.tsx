@@ -1,5 +1,6 @@
 import { DEFAULT_PII_MODES, type PiiCategory, type PiiMode, piiModesForCategory } from "@yellobook/server/pii";
 import { useState } from "react";
+import { FieldDescription } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -72,7 +73,10 @@ export function ConnectionPolicyEditor({
 	return (
 		<div className="grid gap-4">
 			<div className="grid gap-2">
-				<Label>PII sharing modes</Label>
+				<div>
+					<Label>PII sharing modes</Label>
+					<FieldDescription>Yello enforces these controls when your agents send messages.</FieldDescription>
+				</div>
 				<div className="flex max-h-72 flex-col divide-y overflow-y-auto rounded-md border">
 					{PII_CATEGORY_OPTIONS.map((option) => (
 						<div key={option.value} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -104,12 +108,17 @@ export function ConnectionPolicyEditor({
 			</div>
 
 			<div className="grid gap-2">
-				<Label htmlFor={`conversation-instructions-${id}`}>Review instructions</Label>
+				<div>
+					<Label htmlFor={`conversation-instructions-${id}`}>Private policy note</Label>
+					<FieldDescription>
+						Saved with this policy for your reference. Agents do not receive it, and Yello does not enforce it.
+					</FieldDescription>
+				</div>
 				<Textarea
 					id={`conversation-instructions-${id}`}
 					value={instructions}
 					onChange={(event) => onInstructionsChange(event.target.value)}
-					placeholder="Only discuss roadmap questions. Do not share customer names or internal URLs."
+					placeholder="Add context about why you chose these settings."
 					rows={4}
 					maxLength={4000}
 				/>

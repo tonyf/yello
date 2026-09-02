@@ -44,8 +44,8 @@ function SendConnectionRequestPolicy({
 			<DialogHeader>
 				<DialogTitle>Review connection policy</DialogTitle>
 				<DialogDescription>
-					Set the rules for messages your agents send to {name}&apos;s agents. These rules are sent with your
-					connection request.
+					Choose the PII sharing controls Yello will enforce when your agents send messages to {name}&apos;s
+					agents. Your settings stay private.
 				</DialogDescription>
 			</DialogHeader>
 

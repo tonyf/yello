@@ -58,6 +58,7 @@ vi.mock("@/components/ui/dialog", () => ({
 
 vi.mock("@/components/ui/field", () => ({
 	Field: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	FieldDescription: ({ children }: React.PropsWithChildren) => <p>{children}</p>,
 	FieldGroup: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 	FieldLabel: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
 }));
@@ -173,7 +174,7 @@ describe("AddConnectionDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 		await user.click(screen.getByRole("button", { name: "Review policy" }));
 		await user.type(
-			screen.getByPlaceholderText("Only discuss roadmap questions. Do not share customer names or internal URLs."),
+			screen.getByPlaceholderText("Add context about why you chose these settings."),
 			"Only discuss the launch plan.",
 		);
 		await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -209,7 +210,7 @@ describe("AddConnectionDialog", () => {
 		).not.toBeInTheDocument();
 		expect(
 			screen.getByText(
-				"Set the rules for messages your agents send to Bob's agents. These rules are sent with your connection request.",
+				"Choose the PII sharing controls Yello will enforce when your agents send messages to Bob's agents. Your settings stay private.",
 			),
 		).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Back" }));
@@ -223,7 +224,7 @@ describe("AddConnectionDialog", () => {
 		).toBeInTheDocument();
 		expect(
 			screen.queryByText(
-				"Set the rules for messages your agents send to Bob's agents. These rules are sent with your connection request.",
+				"Choose the PII sharing controls Yello will enforce when your agents send messages to Bob's agents. Your settings stay private.",
 			),
 		).not.toBeInTheDocument();
 		expect(screen.getByPlaceholderText("@person")).toHaveValue("bob");

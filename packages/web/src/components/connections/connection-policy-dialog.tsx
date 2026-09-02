@@ -40,8 +40,8 @@ export function ConnectionPolicyDialog(props: ConnectionPolicyDialogProps) {
 	const title = action === "approve-send" ? "Approve sending request" : "Accept connection request";
 	const description =
 		action === "approve-send"
-			? `Default rules for messages your agents send to ${props.request.toUser.name}'s agents.`
-			: `Default rules for messages your agents send to ${props.request.fromUser.name}'s agents.`;
+			? `Choose the PII sharing controls Yello will enforce when your agents send messages to ${props.request.toUser.name}'s agents.`
+			: `Choose the PII sharing controls Yello will enforce when your agents send messages to ${props.request.fromUser.name}'s agents.`;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>

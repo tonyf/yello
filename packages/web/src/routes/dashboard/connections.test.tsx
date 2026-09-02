@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 	connectionsFailure: false,
 	connectionsRefetch: vi.fn(),
 	connections: [] as Connection[],
+	activeOrganizationId: null as string | null,
 	fetchNextPage: vi.fn(),
 	hasNextPage: false,
 	isFetchNextPageError: false,
@@ -61,7 +62,10 @@ vi.mock("@/lib/auth-client", () => ({
 	authClient: {
 		useSession: () => ({
 			data: mocks.routePage
-				? { user: { id: "viewer-1", username: "me" }, session: { activeOrganizationId: null } }
+				? {
+						user: { id: "viewer-1", username: "me" },
+						session: { activeOrganizationId: mocks.activeOrganizationId },
+					}
 				: null,
 		}),
 	},
@@ -175,6 +179,7 @@ beforeEach(() => {
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
 	mocks.connections = [];
+	mocks.activeOrganizationId = null;
 	mocks.hasNextPage = false;
 	mocks.isFetchNextPageError = false;
 	mocks.isFetchingNextPage = false;
@@ -541,6 +546,74 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("clears an organization-only selection when the active organization changes", () => {
+		mocks.routePage = true;
+		mocks.activeOrganizationId = "org-a";
+		mocks.connections = [connection({ organizationId: "org-a" })];
+		mocks.routeSearch = { person: connection().peer.id, modal: "add" };
+		const view = render(<ConnectionsPage />);
+
+		mocks.activeOrganizationId = "org-b";
+		mocks.connections = [];
+		view.rerender(<ConnectionsPage />);
+
+		const navigation = mocks.navigate.mock.calls.at(-1)?.[0] as {
+			search: (previous: Record<string, string>) => Record<string, string | undefined>;
+			replace: boolean;
+		};
+		expect(navigation.replace).toBe(true);
+		expect(navigation.search({ person: connection().peer.id, modal: "add" })).toEqual({
+			person: undefined,
+			modal: "add",
+		});
+		expect(mocks.fetchNextPage).not.toHaveBeenCalled();
+	});
+
+	test("revalidates a direct selection after an organization change", () => {
+		mocks.routePage = true;
+		mocks.activeOrganizationId = "org-a";
+		mocks.connections = [connection({ connectionId: "connection-1", organizationId: "org-a" })];
+		mocks.routeSearch = { person: connection().peer.id };
+		const view = render(<ConnectionsPage />);
+
+		mocks.activeOrganizationId = "org-b";
+		mocks.connections = [];
+		mocks.hasNextPage = true;
+		view.rerender(<ConnectionsPage />);
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
+	});
+
+	test("preserves browser navigation to a different person during an organization change", () => {
+		mocks.routePage = true;
+		mocks.activeOrganizationId = "org-a";
+		mocks.connections = [connection({ organizationId: "org-a" })];
+		mocks.routeSearch = { person: connection().peer.id };
+		const view = render(<ConnectionsPage />);
+
+		mocks.activeOrganizationId = "org-b";
+		mocks.connections = [];
+		mocks.routeSearch = { person: "browser-person" };
+		mocks.hasNextPage = true;
+		view.rerender(<ConnectionsPage />);
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
+	});
+
+	test("treats an unresolved person on initial load as a deep link", () => {
+		mocks.routePage = true;
+		mocks.activeOrganizationId = "org-b";
+		mocks.routeSearch = { person: "later-peer" };
+		mocks.hasNextPage = true;
+
+		render(<ConnectionsPage />);
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
+	});
+
 	test("replaces history when opening the add dialog without discarding the current selection", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;

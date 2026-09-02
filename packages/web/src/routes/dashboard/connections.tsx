@@ -128,17 +128,50 @@ function ConnectionsPage() {
 				: null;
 	const lastRouteSelectionKeyRef = useRef(routeSelectionKey);
 	const intendedSelectionKeyRef = useRef(routeSelectionKey);
+	const previousOrganizationIdRef = useRef(activeOrganizationId);
+	const scopedPersonSelectionRef = useRef<{
+		organizationId: string | null;
+		personId: string;
+		isDirect: boolean;
+	} | null>(null);
 	if (lastRouteSelectionKeyRef.current !== routeSelectionKey) {
 		lastRouteSelectionKeyRef.current = routeSelectionKey;
 		intendedSelectionKeyRef.current = routeSelectionKey;
 	}
+	if (previousOrganizationIdRef.current === activeOrganizationId && selectedConnection && requestedPersonId) {
+		scopedPersonSelectionRef.current = {
+			organizationId: activeOrganizationId,
+			personId: requestedPersonId,
+			isDirect: !!selectedConnection.connectionId,
+		};
+	}
+	const organizationChanged = previousOrganizationIdRef.current !== activeOrganizationId;
+	const shouldResetScopedPerson =
+		organizationChanged &&
+		!!requestedPersonId &&
+		scopedPersonSelectionRef.current?.organizationId === previousOrganizationIdRef.current &&
+		scopedPersonSelectionRef.current.personId === requestedPersonId &&
+		!scopedPersonSelectionRef.current.isDirect;
 
 	useEffect(() => {
 		setViewportReady(true);
 	}, []);
 
 	useEffect(() => {
+		if (shouldResetScopedPerson) {
+			intendedSelectionKeyRef.current = null;
+			setPolicyDialog(null);
+			void navigate({
+				search: (previous) => ({ ...previous, person: undefined }),
+				replace: true,
+			});
+		}
+		previousOrganizationIdRef.current = activeOrganizationId;
+	}, [activeOrganizationId, navigate, shouldResetScopedPerson]);
+
+	useEffect(() => {
 		if (
+			shouldResetScopedPerson ||
 			!shouldFetchNextConnectionPage({
 				requestedPersonId,
 				hasSelectedConnection: !!selectedConnection,
@@ -158,6 +191,7 @@ function ConnectionsPage() {
 		normalizedSearch,
 		requestedPersonId,
 		selectedConnection,
+		shouldResetScopedPerson,
 	]);
 
 	const select = (selection: ConnectionsSelection | null, replace = false) => {

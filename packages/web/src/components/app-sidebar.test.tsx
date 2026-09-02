@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { AppSidebar } from "@/components/app-sidebar";
 
@@ -54,6 +54,13 @@ beforeEach(() => {
 });
 
 describe("AppSidebar", () => {
+	test("keeps connection discovery and requests reachable", () => {
+		render(<AppSidebar />);
+
+		expect(screen.getByRole("link", { name: "Discover" })).toHaveAttribute("href", "/dashboard/discover");
+		expect(screen.getByRole("link", { name: "Requests" })).toHaveAttribute("href", "/dashboard/connection-requests");
+	});
+
 	test("closes the mobile sidebar after any route change", () => {
 		const { rerender } = render(<AppSidebar />);
 		mocks.setOpenMobile.mockClear();

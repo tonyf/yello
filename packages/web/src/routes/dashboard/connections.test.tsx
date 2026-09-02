@@ -1,6 +1,6 @@
 import { render as renderBare, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionRequest } from "@/components/agents/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Connection } from "@/lib/api-types";
@@ -8,6 +8,7 @@ import type { Connection } from "@/lib/api-types";
 const mocks = vi.hoisted(() => ({
 	chats: vi.fn(),
 	profile: vi.fn(),
+	profileError: false,
 	remove: vi.fn().mockResolvedValue({}),
 }));
 
@@ -38,22 +39,25 @@ vi.mock("@/lib/queries", () => ({
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
-			data: {
-				profile: { userId: "peer-1", name: "Bob", username: "bob", image: null },
-				agents: [
-					{
-						agentId: "peer-agent",
-						name: "Peer agent",
-						username: "helper",
-						description: "Coordinates research and turns findings into concise briefs.",
-						image: null,
-						kind: "persistent",
-						lastActiveAt: null,
-						visibility: "public",
-						organizationId: null,
+			data: mocks.profileError
+				? undefined
+				: {
+						profile: { userId: "peer-1", name: "Bob", username: "bob", image: null },
+						agents: [
+							{
+								agentId: "peer-agent",
+								name: "Peer agent",
+								username: "helper",
+								description: "Coordinates research and turns findings into concise briefs.",
+								image: null,
+								kind: "persistent",
+								lastActiveAt: null,
+								visibility: "public",
+								organizationId: null,
+							},
+						],
 					},
-				],
-			},
+			isError: mocks.profileError,
 			isPending: false,
 		};
 	},
@@ -88,6 +92,10 @@ function render(ui: React.ReactElement) {
 
 const { PersonDetail } = await import("@/components/connections/person-detail");
 const { PeopleList } = await import("@/components/connections/people-list");
+
+beforeEach(() => {
+	mocks.profileError = false;
+});
 
 function connection(overrides: Partial<Connection> = {}): Connection {
 	return {
@@ -162,6 +170,26 @@ describe("person detail", () => {
 			peerUserId: "00000000-0000-4000-8000-000000000001",
 			viewerId: "viewer-1",
 		});
+	});
+
+	test("keeps loaded chats visible when the profile lookup fails", () => {
+		mocks.profileError = true;
+
+		render(
+			<PersonDetail
+				connection={connection()}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.getByText("Agents could not be loaded. Refresh the page to try again.")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toBeInTheDocument();
+		expect(
+			screen.queryByText("Agent activity could not be loaded. Refresh the page to try again."),
+		).not.toBeInTheDocument();
 	});
 
 	test("only direct connections expose removal", async () => {

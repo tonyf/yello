@@ -58,7 +58,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 										isActive={!!matchRoute({ to: item.to })}
 										tooltip={item.title}
 									>
-										<Link to={item.to}>
+										<Link onClick={() => setOpenMobile(false)} to={item.to}>
 											<item.icon />
 											<span>{item.title}</span>
 										</Link>

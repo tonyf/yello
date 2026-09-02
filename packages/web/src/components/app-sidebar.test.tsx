@@ -70,4 +70,13 @@ describe("AppSidebar", () => {
 
 		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
 	});
+
+	test("closes the mobile sidebar when the current route is selected", () => {
+		render(<AppSidebar />);
+		mocks.setOpenMobile.mockClear();
+
+		screen.getByRole("link", { name: "Agents" }).click();
+
+		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
+	});
 });

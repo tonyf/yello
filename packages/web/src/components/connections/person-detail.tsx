@@ -222,7 +222,13 @@ function ProfileIdentity({
 	organizationName: string | null;
 }) {
 	let bioContent: React.ReactNode;
-	if (isPending) {
+	if (!handle) {
+		bioContent = (
+			<p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+				Bio unavailable until {name} chooses a Yello handle.
+			</p>
+		);
+	} else if (isPending) {
 		bioContent = <Skeleton aria-label="Loading bio" className="mt-3 h-5 w-full max-w-md" />;
 	} else if (isError) {
 		bioContent = <p className="mt-3 text-sm leading-6 text-muted-foreground">Bio could not be loaded.</p>;

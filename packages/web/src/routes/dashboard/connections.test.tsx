@@ -168,9 +168,10 @@ vi.mock("@/lib/queries", () => ({
 	},
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
+		const [handle] = args;
 		return {
 			data:
-				mocks.profileError || mocks.profilePending
+				mocks.profileError || mocks.profilePending || !handle
 					? undefined
 					: {
 							profile: {
@@ -509,6 +510,28 @@ describe("person detail", () => {
 
 		expect(screen.getByLabelText("Loading bio")).toBeInTheDocument();
 		expect(screen.queryByText("Bob hasn't added a bio yet.")).not.toBeInTheDocument();
+	});
+
+	test("does not declare an unavailable bio empty when the person has no handle", () => {
+		render(
+			<PersonDetail
+				connection={connection({
+					peer: {
+						...connection().peer,
+						username: null,
+						displayUsername: null,
+					},
+				})}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.getByText("Bio unavailable until Bob chooses a Yello handle.")).toBeInTheDocument();
+		expect(screen.queryByText("Bob hasn't added a bio yet.")).not.toBeInTheDocument();
+		expect(mocks.profile).toHaveBeenCalledWith(undefined, { enabled: false, viewerId: "viewer-1" });
 	});
 
 	test("only direct connections expose removal", async () => {

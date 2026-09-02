@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionListPage } from "./api-types";
-import { useConnectionEligibility, useConnections, validOwnerSourceAgentId } from "./discovery-queries";
+import { useConnectionEligibility, useConnections } from "./discovery-queries";
 import { queryKeys } from "./queries";
 
 const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
@@ -17,27 +17,6 @@ function Wrapper({ children }: { children: ReactNode }) {
 afterEach(() => fetchMock.mockReset());
 
 describe("relationship query cache scopes", () => {
-	it("rejects a selected source that is no longer in the owned-agent scope", () => {
-		expect(
-			validOwnerSourceAgentId(
-				[
-					{
-						agentId: "current-agent",
-						name: "Current agent",
-						username: "current",
-						description: null,
-						image: null,
-						kind: "persistent",
-						lastActiveAt: null,
-						visibility: "private",
-						organizationId: null,
-					},
-				],
-				"stale-agent",
-			),
-		).toBeNull();
-	});
-
 	it("isolates connection results by viewer", () => {
 		expect(queryKeys.connections.list("viewer-a", "hello")).not.toEqual(
 			queryKeys.connections.list("viewer-b", "hello"),
@@ -63,12 +42,12 @@ describe("relationship query cache scopes", () => {
 	});
 
 	it("isolates connections by active organization", () => {
-		expect(queryKeys.connections.list("viewer-a", "", 24, undefined, "org-a")).not.toEqual(
-			queryKeys.connections.list("viewer-a", "", 24, undefined, "org-b"),
+		expect(queryKeys.connections.list("viewer-a", "", 24, "org-a")).not.toEqual(
+			queryKeys.connections.list("viewer-a", "", 24, "org-b"),
 		);
 	});
 
-	it("loads the paginated connection collection without sender-dependent policy", async () => {
+	it("loads the paginated collection without sender-dependent policy", async () => {
 		fetchMock.mockImplementation(() =>
 			Promise.resolve(
 				new Response(JSON.stringify({ data: [], pagination: { page: 1, pageSize: 24, hasMore: false } }), {
@@ -102,13 +81,14 @@ describe("relationship query cache scopes", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps loaded pages while new sender eligibility is pending and does not expose stale eligibility", async () => {
+	it("keeps loaded pages while new sender eligibility is pending and exposes no stale result", async () => {
 		const pages = [1, 2].map(
 			(page): ConnectionListPage => ({
 				data: [
 					{
 						connectionId: null,
 						organizationId: null,
+						hasSharedOrganization: false,
 						createdAt: "2026-08-21T00:00:00.000Z",
 						canStartCrossOwnerChat: false,
 						peer: {
@@ -147,10 +127,9 @@ describe("relationship query cache scopes", () => {
 		const hook = renderHook(
 			({ sourceAgentId }) => {
 				const connections = useConnections({ viewerId: "viewer-a", query: "" });
-				const loadedPages = connections.data?.pages ?? [];
 				const eligibility = useConnectionEligibility({
 					viewerId: "viewer-a",
-					pages: loadedPages,
+					pages: connections.data?.pages ?? [],
 					sourceAgentId,
 				});
 				return { connections, eligibility };
@@ -183,6 +162,7 @@ describe("relationship query cache scopes", () => {
 				{
 					connectionId: null,
 					organizationId: null,
+					hasSharedOrganization: false,
 					createdAt: "2026-08-21T00:00:00.000Z",
 					canStartCrossOwnerChat: false,
 					peer: {

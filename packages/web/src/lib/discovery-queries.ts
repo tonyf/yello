@@ -1,5 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
+import type { ConnectionListPage, CreateConnectionRequest } from "@/lib/api-types";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
 export function useConnections({
@@ -7,31 +8,22 @@ export function useConnections({
 	query,
 	activeOrganizationId,
 	pageSize = 24,
-	sourceAgentId,
 }: {
 	viewerId: string | null;
 	query: string;
 	activeOrganizationId?: string | null;
 	pageSize?: number;
-	sourceAgentId?: string | null;
 }) {
 	const normalizedQuery = query.trim().toLowerCase();
 
 	return useInfiniteQuery({
-		queryKey: queryKeys.connections.list(
-			viewerId ?? "signed-out",
-			normalizedQuery,
-			pageSize,
-			sourceAgentId ?? undefined,
-			activeOrganizationId,
-		),
+		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", normalizedQuery, pageSize, activeOrganizationId),
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.connections.$get(
 					{
 						query: {
 							...(normalizedQuery ? { q: normalizedQuery } : {}),
-							...(sourceAgentId ? { sourceAgentId } : {}),
 							page: String(pageParam),
 							pageSize: String(pageSize),
 						},
@@ -43,11 +35,10 @@ export function useConnections({
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		placeholderData: (previousData, previousQuery) => {
 			const previousScope = previousQuery?.queryKey[2] as
-				| { activeOrganizationId?: string | null; sourceAgentId?: string | null; viewerId?: string }
+				| { activeOrganizationId?: string | null; viewerId?: string }
 				| undefined;
 			return previousScope?.viewerId === (viewerId ?? "signed-out") &&
-				previousScope.activeOrganizationId === activeOrganizationId &&
-				previousScope.sourceAgentId === (sourceAgentId ?? undefined)
+				previousScope.activeOrganizationId === activeOrganizationId
 				? previousData
 				: undefined;
 		},
@@ -55,10 +46,68 @@ export function useConnections({
 	});
 }
 
+/**
+ * Loads sender-specific chat eligibility independently from the stable,
+ * paginated connection list. Missing entries are still loading or failed and
+ * must not enable chat actions.
+ */
+export function useConnectionEligibility({
+	viewerId,
+	pages,
+	sourceAgentId,
+}: {
+	viewerId: string | null;
+	pages: readonly ConnectionListPage[];
+	sourceAgentId: string | null;
+}) {
+	const results = useQueries({
+		queries: sourceAgentId
+			? pages.flatMap((loadedPage) => {
+					const peerUserIds = [...new Set(loadedPage.data.map((connection) => connection.peer.id))].sort();
+					if (peerUserIds.length === 0) return [];
+					return [
+						{
+							queryKey: queryKeys.connections.eligibility(
+								viewerId ?? "signed-out",
+								sourceAgentId,
+								peerUserIds,
+							),
+							queryFn: ({ signal }: { signal: AbortSignal }) =>
+								parseApiResponse(
+									api.connections.eligibility.$post(
+										{ json: { sourceAgentId, peerUserIds } },
+										{ init: { signal } },
+									),
+								),
+							enabled: !!viewerId,
+						},
+					];
+				})
+			: [],
+	});
+
+	const data = new Map<string, boolean>();
+	for (const result of results) {
+		if (!result.isSuccess) continue;
+		for (const eligibility of result.data.data) {
+			data.set(eligibility.peerUserId, eligibility.canStartCrossOwnerChat);
+		}
+	}
+
+	return {
+		data,
+		isPending: results.some((result) => result.isPending),
+		isFetching: results.some((result) => result.isFetching),
+		isError: results.some((result) => result.isError),
+		error: results.find((result) => result.isError)?.error ?? null,
+		refetch: () => Promise.all(results.filter((result) => result.isError).map((result) => result.refetch())),
+	};
+}
+
 export function useCreateDiscoveryConnectionRequest() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (target: { username: string }) => parseApiResponse(api.connections.requests.$post({ json: target })),
+		mutationFn: (body: CreateConnectionRequest) => parseApiResponse(api.connections.requests.$post({ json: body })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
 	});
 }

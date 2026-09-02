@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
 	connectionsFailure: false,
 	connectionsRefetch: vi.fn(),
 	connections: [] as Connection[],
+	connectionEligibility: new Map<string, boolean>(),
+	connectionEligibilityArgs: vi.fn(),
+	connectionsArgs: vi.fn(),
+	ownerAgents: [] as OwnerScopeAgent[],
 	activeOrganizationId: null as string | null,
 	fetchNextPage: vi.fn(),
 	hasNextPage: false,
@@ -75,17 +79,24 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 vi.mock("@/lib/discovery-queries", () => ({
 	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
-	useConnections: () => ({
-		data: { pages: [{ data: mocks.connections }] },
-		error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
-		fetchNextPage: mocks.fetchNextPage,
-		hasNextPage: mocks.hasNextPage,
-		isFetchNextPageError: mocks.isFetchNextPageError,
-		isFetching: mocks.isConnectionsPending || mocks.isFetchingNextPage,
-		isFetchingNextPage: mocks.isFetchingNextPage,
-		isPending: mocks.isConnectionsPending,
-		refetch: mocks.connectionsRefetch,
-	}),
+	useConnectionEligibility: (args: unknown) => {
+		mocks.connectionEligibilityArgs(args);
+		return mocks.connectionEligibility;
+	},
+	useConnections: (args: unknown) => {
+		mocks.connectionsArgs(args);
+		return {
+			data: { pages: [{ data: mocks.connections }] },
+			error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
+			fetchNextPage: mocks.fetchNextPage,
+			hasNextPage: mocks.hasNextPage,
+			isFetchNextPageError: mocks.isFetchNextPageError,
+			isFetching: mocks.isConnectionsPending || mocks.isFetchingNextPage,
+			isFetchingNextPage: mocks.isFetchingNextPage,
+			isPending: mocks.isConnectionsPending,
+			refetch: mocks.connectionsRefetch,
+		};
+	},
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
 vi.mock("@/components/connections/add-connection-dialog", () => ({
@@ -115,7 +126,7 @@ vi.mock("@/lib/queries", () => ({
 		refetch: vi.fn(),
 	}),
 	useOrganizations: () => ({ data: [] }),
-	useOwnedAgents: () => ({ data: [], error: null, isPending: false, refetch: vi.fn() }),
+	useOwnedAgents: () => ({ data: mocks.ownerAgents, error: null, isPending: false, refetch: vi.fn() }),
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
@@ -190,6 +201,8 @@ beforeEach(() => {
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
 	mocks.connections = [];
+	mocks.connectionEligibility = new Map();
+	mocks.ownerAgents = [];
 	mocks.activeOrganizationId = null;
 	mocks.hasNextPage = false;
 	mocks.isFetchNextPageError = false;
@@ -817,6 +830,58 @@ describe("connections route", () => {
 		expect(screen.getByText("Connection could not be loaded")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 		expect(screen.queryByRole("searchbox", { name: "Search connections" })).not.toBeInTheDocument();
+	});
+
+	test.each([false, true])("shows exhausted deep links as not found on desktop and mobile", async (isMobile) => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = { person: "missing-peer" };
+		mocks.isMobile = isMobile;
+		const user = userEvent.setup();
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByText("Connection not found")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+		if (isMobile) {
+			expect(screen.queryByRole("searchbox", { name: "Search connections" })).not.toBeInTheDocument();
+		}
+		await user.click(screen.getByRole("button", { name: "Back to connections" }));
+		expect(mocks.navigate).toHaveBeenLastCalledWith({ search: {}, replace: true });
+	});
+
+	test("keeps the selected person mounted while sender eligibility refreshes", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.connectionEligibility = new Map([[connection().peer.id, true]]);
+		mocks.ownerAgents = [ownedAgent("agent-a"), { ...ownedAgent("agent-b"), name: "Other agent" }];
+		mocks.routeSearch = { person: connection().peer.id };
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		await user.click(screen.getByLabelText("Acting agent"));
+		expect(await screen.findByRole("option", { name: /^My agent/ })).toBeInTheDocument();
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Chat" })).toBeInTheDocument());
+
+		mocks.connectionEligibility = new Map();
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{ArrowDown}{Enter}");
+
+		expect(mocks.connectionsArgs).toHaveBeenLastCalledWith({
+			activeOrganizationId: null,
+			viewerId: "viewer-1",
+			query: "",
+		});
+		expect(mocks.connectionEligibilityArgs).toHaveBeenLastCalledWith(
+			expect.objectContaining({ sourceAgentId: "agent-b" }),
+		);
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Loading connection")).not.toBeInTheDocument();
 	});
 
 	test("does not let delayed acceptance replace a newer selection", () => {

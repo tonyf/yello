@@ -18,7 +18,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
 import { shouldFetchNextConnectionPage } from "@/lib/connection-deep-link";
-import { useConnections } from "@/lib/discovery-queries";
+import { useConnectionEligibility, useConnections } from "@/lib/discovery-queries";
 import { useConnectionRequests, useOrganizations, useOwnedAgents } from "@/lib/queries";
 
 type ConnectionsSearch = {
@@ -98,8 +98,15 @@ function ConnectionsPage() {
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
 
-	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query, sourceAgentId });
+	const connectionsQuery = useConnections({ activeOrganizationId, viewerId, query });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
+	const connectionEligibility = useConnectionEligibility({
+		activeOrganizationId,
+		viewerId,
+		query,
+		pages: connectionsQuery.data?.pages ?? [],
+		sourceAgentId,
+	});
 	const isSearching =
 		normalizedSearch !== query || (connectionsQuery.isFetching && !connectionsQuery.isFetchingNextPage);
 	const incomingQuery = useConnectionRequests("incoming", viewerId ?? undefined, "active");
@@ -114,10 +121,16 @@ function ConnectionsPage() {
 	const organizationName =
 		organizationsQuery.data?.find((organization) => organization.id === activeOrganizationId)?.name ?? null;
 
-	const selectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
+	const queriedSelectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
+	const selectedConnection = queriedSelectedConnection
+		? {
+				...queriedSelectedConnection,
+				canStartCrossOwnerChat: connectionEligibility.get(queriedSelectedConnection.peer.id) ?? false,
+			}
+		: null;
 	const selectedRequest = requests.find((request) => request.id === requestedRequestId) ?? null;
-	const selected: ConnectionsSelection | null = selectedConnection
-		? { kind: "person", id: selectedConnection.peer.id }
+	const selected: ConnectionsSelection | null = queriedSelectedConnection
+		? { kind: "person", id: queriedSelectedConnection.peer.id }
 		: selectedRequest
 			? { kind: "request", id: selectedRequest.id }
 			: view === "agents"
@@ -142,11 +155,11 @@ function ConnectionsPage() {
 		lastRouteSelectionKeyRef.current = routeSelectionKey;
 		intendedSelectionKeyRef.current = routeSelectionKey;
 	}
-	if (previousOrganizationIdRef.current === activeOrganizationId && selectedConnection && requestedPersonId) {
+	if (previousOrganizationIdRef.current === activeOrganizationId && queriedSelectedConnection && requestedPersonId) {
 		scopedPersonSelectionRef.current = {
 			organizationId: activeOrganizationId,
 			personId: requestedPersonId,
-			isDirect: !!selectedConnection.connectionId,
+			isDirect: !!queriedSelectedConnection.connectionId,
 		};
 	}
 	const organizationChanged = previousOrganizationIdRef.current !== activeOrganizationId;
@@ -179,7 +192,7 @@ function ConnectionsPage() {
 			shouldResetScopedPerson ||
 			!shouldFetchNextConnectionPage({
 				requestedPersonId,
-				hasSelectedConnection: !!selectedConnection,
+				hasSelectedConnection: !!queriedSelectedConnection,
 				search: normalizedSearch,
 				hasNextPage: connectionsQuery.hasNextPage,
 				isFetchingNextPage: connectionsQuery.isFetchingNextPage,
@@ -195,7 +208,7 @@ function ConnectionsPage() {
 		connectionsQuery.isFetchingNextPage,
 		normalizedSearch,
 		requestedPersonId,
-		selectedConnection,
+		queriedSelectedConnection,
 		shouldResetScopedPerson,
 	]);
 
@@ -356,11 +369,24 @@ function ConnectionsPage() {
 	);
 	const resolvingRequestedPerson =
 		!!requestedPersonId &&
-		!selectedConnection &&
+		!queriedSelectedConnection &&
+		!connectionError &&
 		!connectionsQuery.isFetchNextPageError &&
-		(connectionsQuery.hasNextPage || connectionsQuery.isFetchingNextPage);
+		(connectionsQuery.isPending ||
+			connectionsQuery.isFetching ||
+			connectionsQuery.hasNextPage ||
+			connectionsQuery.isFetchingNextPage);
 	const requestedPersonLoadFailed =
-		!!requestedPersonId && !selectedConnection && connectionsQuery.isFetchNextPageError;
+		!!requestedPersonId && !queriedSelectedConnection && (!!connectionError || connectionsQuery.isFetchNextPageError);
+	const requestedPersonNotFound =
+		!!requestedPersonId &&
+		!queriedSelectedConnection &&
+		!connectionError &&
+		!connectionsQuery.isPending &&
+		!connectionsQuery.isFetching &&
+		!connectionsQuery.hasNextPage &&
+		!connectionsQuery.isFetchingNextPage &&
+		!connectionsQuery.isFetchNextPageError;
 
 	const detail =
 		selected?.kind === "agents" ? (
@@ -409,7 +435,15 @@ function ConnectionsPage() {
 						Try loading this connection again, or return to the connections list.
 					</EmptyDescription>
 					<div className="flex flex-wrap justify-center gap-2 pt-2">
-						<Button onClick={() => void connectionsQuery.fetchNextPage()}>Try again</Button>
+						<Button
+							onClick={() =>
+								void (connectionsQuery.isFetchNextPageError
+									? connectionsQuery.fetchNextPage()
+									: connectionsQuery.refetch())
+							}
+						>
+							Try again
+						</Button>
 						<Button onClick={() => void select(null, true)} variant="outline">
 							Back to connections
 						</Button>
@@ -420,6 +454,23 @@ function ConnectionsPage() {
 			<div className="flex h-full items-center justify-center">
 				<LoaderIcon aria-label="Loading connection" className="size-6 animate-spin text-muted-foreground" />
 			</div>
+		) : requestedPersonNotFound ? (
+			<Empty className="h-full border-none">
+				<EmptyHeader>
+					<EmptyMedia variant="icon">
+						<UsersRoundIcon />
+					</EmptyMedia>
+					<EmptyTitle>Connection not found</EmptyTitle>
+					<EmptyDescription>
+						This person is not in your connections. Return to the list to choose someone else.
+					</EmptyDescription>
+					<div className="pt-2">
+						<Button onClick={() => void select(null, true)} variant="outline">
+							Back to connections
+						</Button>
+					</div>
+				</EmptyHeader>
+			</Empty>
 		) : (
 			<Empty className="h-full border-none">
 				<EmptyHeader>
@@ -434,7 +485,8 @@ function ConnectionsPage() {
 			</Empty>
 		);
 	const mobileLayout = policyDialog ? policyDialog.layout === "mobile" : isMobile;
-	const showMobileDetail = !!selected || resolvingRequestedPerson || requestedPersonLoadFailed;
+	const showMobileDetail =
+		!!selected || resolvingRequestedPerson || requestedPersonLoadFailed || requestedPersonNotFound;
 
 	return renderPage(
 		<div className="flex h-[calc(100svh-3rem)] flex-col md:h-svh">

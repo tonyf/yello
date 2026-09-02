@@ -53,6 +53,7 @@ export const ConnectionResponse = z.object({
 	 * Both IDs may be populated simultaneously.
 	 */
 	organizationId: z.uuid().nullable(),
+	organizationRole: z.string().nullable(),
 
 	/*
 	 * True when the caller and peer belong to at least one of the same

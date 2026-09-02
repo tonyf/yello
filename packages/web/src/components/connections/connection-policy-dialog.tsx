@@ -19,37 +19,60 @@ import type { ConnectionPolicy } from "@/lib/api-types";
 
 export type ConnectionPolicyAction = "accept" | "approve-send";
 
-type ConnectionPolicyDialogProps = {
+type ConnectionPolicyDialogBaseProps = {
 	open: boolean;
 	isPending: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSubmit: (policy: ConnectionPolicy) => void;
-	action: ConnectionPolicyAction;
-	request: ConnectionRequest;
 };
 
-function initialPolicy(action: ConnectionPolicyAction, request: ConnectionRequest) {
-	if (action === "approve-send" && request.direction === "outgoing") {
-		return request.policy ?? DEFAULT_CONNECTION_POLICY;
+type ConnectionPolicyDialogProps = ConnectionPolicyDialogBaseProps &
+	(
+		| {
+				action: ConnectionPolicyAction;
+				request: ConnectionRequest;
+		  }
+		| {
+				action: "settings";
+				dialogId: string;
+				initialPolicy: ConnectionPolicy | null;
+				peerName: string;
+		  }
+	);
+
+function policyForDialog(props: ConnectionPolicyDialogProps) {
+	if (props.action === "settings") {
+		return props.initialPolicy ?? DEFAULT_CONNECTION_POLICY;
+	}
+	if (props.action === "approve-send" && props.request.direction === "outgoing") {
+		return props.request.policy ?? DEFAULT_CONNECTION_POLICY;
 	}
 	return DEFAULT_CONNECTION_POLICY;
 }
 
 export function ConnectionPolicyDialog(props: ConnectionPolicyDialogProps) {
 	const { open, action, isPending, onOpenChange, onSubmit } = props;
-	const requestPolicy = initialPolicy(action, props.request);
-	const dialogId = props.request.id;
-	const editor = useConnectionPolicyEditor(requestPolicy);
-	const peer = action === "approve-send" ? props.request.toUser : props.request.fromUser;
-	const submitLabel = action === "approve-send" ? "Approve and send" : "Accept connection";
+	const initialPolicy = policyForDialog(props);
+	const dialogId = action === "settings" ? props.dialogId : props.request.id;
+	const editor = useConnectionPolicyEditor(initialPolicy);
+	const peerName =
+		action === "settings"
+			? props.peerName
+			: action === "approve-send"
+				? props.request.toUser.name
+				: props.request.fromUser.name;
+	const submitLabel =
+		action === "settings" ? "Save changes" : action === "approve-send" ? "Approve and send" : "Accept connection";
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="max-h-[calc(100svh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-xl">
 				<DialogHeader>
-					<DialogTitle>Review connection rules</DialogTitle>
+					<DialogTitle>
+						{action === "settings" ? `Privacy with ${peerName}` : "Review connection rules"}
+					</DialogTitle>
 					<DialogDescription>
-						Choose the PII sharing controls Yello will enforce when your agents send messages to {peer.name}
+						Choose the PII sharing controls Yello will enforce when your agents send messages to {peerName}
 						&apos;s agents. Your settings stay private.
 					</DialogDescription>
 				</DialogHeader>

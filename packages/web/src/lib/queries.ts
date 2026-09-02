@@ -93,6 +93,8 @@ export const queryKeys = {
 		eligibilities: () => ["connections", "eligibility"] as const,
 		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
 			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,
+		preference: (viewerId: string, peerUserId: string) =>
+			["connections", "preference", { viewerId, peerUserId }] as const,
 	},
 	connectionRequests: {
 		list: (direction: string, viewerId?: string, scope: "active" | "all" = "all") =>

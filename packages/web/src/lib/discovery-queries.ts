@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
-import type { ConnectionListPage, CreateConnectionRequest } from "@/lib/api-types";
+import type { ConnectionListPage, ConnectionPolicy, CreateConnectionRequest } from "@/lib/api-types";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
 export function useConnections({
@@ -138,6 +138,27 @@ export function useRemoveDiscoveryConnection() {
 		mutationFn: (peerUserId: string) =>
 			parseApiResponse(api.connections[":peerUserId"].$delete({ param: { peerUserId } })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
+	});
+}
+
+export function useConnectionPreference({ peerUserId, viewerId }: { peerUserId: string; viewerId: string }) {
+	return useQuery({
+		queryKey: queryKeys.connections.preference(viewerId, peerUserId),
+		queryFn: ({ signal }) =>
+			parseApiResponse(
+				api.connections[":peerUserId"].preferences.$get({ param: { peerUserId } }, { init: { signal } }),
+			),
+	});
+}
+
+export function useUpdateConnectionPreference({ peerUserId, viewerId }: { peerUserId: string; viewerId: string }) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (policy: ConnectionPolicy) =>
+			parseApiResponse(api.connections[":peerUserId"].$patch({ param: { peerUserId }, json: { policy } })),
+		onSuccess: (preference) => {
+			queryClient.setQueryData(queryKeys.connections.preference(viewerId, peerUserId), preference);
+		},
 	});
 }
 

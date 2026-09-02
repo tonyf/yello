@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	agentAuthFindFirst: vi.fn(),
 	grantFindMany: vi.fn(),
 	profileFindFirst: vi.fn(),
+	select: vi.fn(),
 	insert: vi.fn(),
 	transaction: vi.fn(),
 	update: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("@server/db", () => ({
 			agentProfile: { findFirst: mocks.profileFindFirst },
 		},
 		insert: mocks.insert,
+		select: mocks.select,
 		transaction: mocks.transaction,
 		update: mocks.update,
 	},
@@ -106,6 +108,33 @@ describe("agent lifecycle routes", () => {
 			expect.objectContaining({ organizationId, visibility: "organization", userId: mocks.userId }),
 		);
 		expect(await response.json()).toMatchObject({ organizationId, visibility: "organization" });
+	});
+
+	it("lists live agents only for the authenticated human owner", async () => {
+		const ownedAgent = {
+			agentId: profileId,
+			name: profile.name,
+			username: profile.username,
+			description: null,
+			image: null,
+			kind: "persistent" as const,
+			lastActiveAt: new Date("2026-01-02T00:00:00.000Z"),
+			visibility: "private" as const,
+			organizationId: null,
+		};
+		const orderBy = vi.fn().mockResolvedValue([ownedAgent]);
+		const where = vi.fn(() => ({ orderBy }));
+		const leftJoin = vi.fn(() => ({ where }));
+		const from = vi.fn(() => ({ leftJoin }));
+		mocks.select.mockReturnValue({ from });
+
+		const response = await app.request("/");
+
+		expect(response.status).toBe(200);
+		expect(where).toHaveBeenCalledOnce();
+		expect(await response.json()).toEqual({
+			agents: [{ ...ownedAgent, lastActiveAt: "2026-01-02T00:00:00.000Z" }],
+		});
 	});
 
 	it("rejects organization visibility outside an active organization", async () => {

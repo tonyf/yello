@@ -54,7 +54,7 @@ describe("current API queries", () => {
 	test("disabled owned-agent and chat queries make no request", async () => {
 		renderHook(
 			() => {
-				useOwnedAgents("alice", { enabled: false });
+				useOwnedAgents("viewer-1", { enabled: false });
 				useChats(undefined, { enabled: false });
 			},
 			{ wrapper },
@@ -82,12 +82,39 @@ describe("current API queries", () => {
 			}),
 		);
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const { result } = renderHook(() => useOwnedAgents("alice", { viewerId: "viewer-1" }), {
+		const { result } = renderHook(() => useOwnedAgents("viewer-1"), {
 			wrapper: wrapperFor(queryClient),
 		});
 
 		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-1"));
-		expect(queryClient.getQueryState(["agents", "list", "alice", "viewer", "viewer-1"])).toBeDefined();
+		expect(queryClient.getQueryState(["agents", "list", "viewer", "viewer-1"])).toBeDefined();
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/agents",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("does not reuse an owned-agent inventory after the viewer changes", async () => {
+		fetchMock
+			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-a" }] }))
+			.mockResolvedValueOnce(jsonResponse({ agents: [{ agentId: "agent-b" }] }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(({ viewerId }) => useOwnedAgents(viewerId), {
+			initialProps: { viewerId: "viewer-a" },
+			wrapper: wrapperFor(queryClient),
+		});
+
+		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-a"));
+		rerender({ viewerId: "viewer-b" });
+
+		await waitFor(() => expect(result.current.data?.[0]?.agentId).toBe("agent-b"));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(queryClient.getQueryData(["agents", "list", "viewer", "viewer-a"])).toEqual([
+			expect.objectContaining({ agentId: "agent-a" }),
+		]);
+		expect(queryClient.getQueryData(["agents", "list", "viewer", "viewer-b"])).toEqual([
+			expect.objectContaining({ agentId: "agent-b" }),
+		]);
 	});
 
 	test("collects every chat page through RPC", async () => {

@@ -12,11 +12,11 @@ import type {
 } from "@/components/agents/types";
 import { ApiError, api, parseApiResponse } from "@/lib/api-client";
 import type {
-	PublicAgentProfile as AgentProfile,
 	AgentProfileResponse,
 	ConnectionPolicy,
 	ConnectionRequest,
 	CreateConnectionRequest,
+	OwnerScopeAgent,
 	UserProfileResponse,
 } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
@@ -107,15 +107,11 @@ export const queryKeys = {
 // Query Hooks
 // ---------------------------------------------------------------------------
 
-export function useOwnedAgents(
-	handle: string | undefined,
-	{ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string } = {},
-) {
-	return useQuery<AgentProfile[]>({
-		queryKey: [...queryKeys.agents.list(), handle ?? "missing-handle", "viewer", viewerId ?? "anonymous"],
-		queryFn: async () =>
-			(await parseApiResponse(api.profiles[":handle"].$get({ param: { handle: handle ?? "" } }))).agents,
-		enabled: enabled && !!handle,
+export function useOwnedAgents(viewerId: string | undefined, { enabled = true }: { enabled?: boolean } = {}) {
+	return useQuery<OwnerScopeAgent[]>({
+		queryKey: [...queryKeys.agents.list(), "viewer", viewerId ?? "signed-out"],
+		queryFn: async () => (await parseApiResponse(api.agents.$get())).agents,
+		enabled: enabled && !!viewerId,
 	});
 }
 

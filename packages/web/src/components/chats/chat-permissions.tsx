@@ -20,7 +20,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { authClient } from "@/lib/auth-client";
 import {
 	useApprovePermissionRequest,
 	useChatGrants,
@@ -90,11 +89,7 @@ export function useChatPermissionsController({
 	onSenderAgentIdChange?: (senderAgentId: string) => void;
 	requiredSenderAgentId?: string | null;
 }) {
-	const { data: session } = authClient.useSession();
-	const { data: agents = [] } = useOwnedAgents(session?.user.username ?? undefined, {
-		enabled: !!currentUserId,
-		viewerId: currentUserId ?? undefined,
-	});
+	const { data: agents = [] } = useOwnedAgents(currentUserId ?? undefined);
 	const [open, setOpen] = useState(false);
 	const [uncontrolledSenderAgentId, setUncontrolledSenderAgentId] = useState<string | null>(null);
 

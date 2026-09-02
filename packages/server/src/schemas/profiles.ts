@@ -23,6 +23,10 @@ export const PublicAgentProfile = z.object({
 	organizationId: z.uuid().nullable(),
 });
 
+export const OwnedAgentsResponse = z.object({
+	agents: z.array(PublicAgentProfile),
+});
+
 export const ProfileHandleParams = z.strictObject({
 	handle: Handle,
 });

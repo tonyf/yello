@@ -89,7 +89,7 @@ function ConnectionsPage() {
 	const isMobile = useIsMobile();
 	const [search, setSearch] = useState("");
 	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
-	const ownerAgentsQuery = useOwnedAgents(session?.user.username ?? undefined, { viewerId: viewerId ?? undefined });
+	const ownerAgentsQuery = useOwnedAgents(viewerId ?? undefined);
 	const ownerAgents = ownerAgentsQuery.data ?? [];
 	const [selectedSourceAgentId, setSelectedSourceAgentId] = useState<string | null>(null);
 	const sourceAgentId = ownerAgents.some((agent) => agent.agentId === selectedSourceAgentId)
@@ -124,11 +124,13 @@ function ConnectionsPage() {
 
 	const queriedSelectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
 	const resolvedPersonSelectionRef = useRef<{
+		viewerId: string | null;
 		organizationId: string | null;
 		connection: Connection;
 	} | null>(null);
 	if (queriedSelectedConnection) {
 		resolvedPersonSelectionRef.current = {
+			viewerId,
 			organizationId: activeOrganizationId,
 			connection: queriedSelectedConnection,
 		};
@@ -136,11 +138,13 @@ function ConnectionsPage() {
 	const resolvedSelectedConnection =
 		queriedSelectedConnection ??
 		(normalizedSearch &&
+		resolvedPersonSelectionRef.current?.viewerId === viewerId &&
 		resolvedPersonSelectionRef.current?.organizationId === activeOrganizationId &&
 		resolvedPersonSelectionRef.current.connection.peer.id === requestedPersonId
 			? resolvedPersonSelectionRef.current.connection
 			: null);
 	const resolvedEligibilityRef = useRef<{
+		viewerId: string | null;
 		organizationId: string | null;
 		peerId: string;
 		sourceAgentId: string;
@@ -152,6 +156,7 @@ function ConnectionsPage() {
 		connectionEligibility.data.has(resolvedSelectedConnection.peer.id)
 	) {
 		resolvedEligibilityRef.current = {
+			viewerId,
 			organizationId: activeOrganizationId,
 			peerId: resolvedSelectedConnection.peer.id,
 			sourceAgentId,
@@ -163,6 +168,7 @@ function ConnectionsPage() {
 		normalizedSearch &&
 		resolvedSelectedConnection &&
 		sourceAgentId &&
+		resolvedEligibilityRef.current?.viewerId === viewerId &&
 		resolvedEligibilityRef.current?.organizationId === activeOrganizationId &&
 		resolvedEligibilityRef.current.peerId === resolvedSelectedConnection.peer.id &&
 		resolvedEligibilityRef.current.sourceAgentId === sourceAgentId
@@ -206,7 +212,9 @@ function ConnectionsPage() {
 	const lastRouteSelectionKeyRef = useRef(routeSelectionKey);
 	const intendedSelectionKeyRef = useRef(routeSelectionKey);
 	const previousOrganizationIdRef = useRef(activeOrganizationId);
+	const previousViewerIdRef = useRef(viewerId);
 	const scopedPersonSelectionRef = useRef<{
+		viewerId: string;
 		organizationId: string | null;
 		personId: string;
 		isDirect: boolean;
@@ -215,17 +223,26 @@ function ConnectionsPage() {
 		lastRouteSelectionKeyRef.current = routeSelectionKey;
 		intendedSelectionKeyRef.current = routeSelectionKey;
 	}
-	if (previousOrganizationIdRef.current === activeOrganizationId && queriedSelectedConnection && requestedPersonId) {
+	if (
+		previousViewerIdRef.current === viewerId &&
+		previousOrganizationIdRef.current === activeOrganizationId &&
+		queriedSelectedConnection &&
+		requestedPersonId &&
+		viewerId
+	) {
 		scopedPersonSelectionRef.current = {
+			viewerId,
 			organizationId: activeOrganizationId,
 			personId: requestedPersonId,
 			isDirect: !!queriedSelectedConnection.connectionId,
 		};
 	}
 	const organizationChanged = previousOrganizationIdRef.current !== activeOrganizationId;
+	const viewerChanged = previousViewerIdRef.current !== viewerId;
 	const shouldResetScopedPerson =
-		organizationChanged &&
+		(organizationChanged || viewerChanged) &&
 		!!requestedPersonId &&
+		scopedPersonSelectionRef.current?.viewerId === previousViewerIdRef.current &&
 		scopedPersonSelectionRef.current?.organizationId === previousOrganizationIdRef.current &&
 		scopedPersonSelectionRef.current.personId === requestedPersonId &&
 		!scopedPersonSelectionRef.current.isDirect;
@@ -245,7 +262,8 @@ function ConnectionsPage() {
 			return;
 		}
 		previousOrganizationIdRef.current = activeOrganizationId;
-	}, [activeOrganizationId, navigate, shouldResetScopedPerson]);
+		previousViewerIdRef.current = viewerId;
+	}, [activeOrganizationId, navigate, shouldResetScopedPerson, viewerId]);
 
 	useEffect(() => {
 		if (

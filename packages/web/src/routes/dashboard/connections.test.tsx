@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 	connectionsArgs: vi.fn(),
 	filterConnectionsOnSearch: false,
 	ownerAgents: [] as OwnerScopeAgent[],
+	ownedAgentsArgs: vi.fn(),
+	viewerId: "viewer-1" as string | null,
+	viewerUsername: "me" as string | null,
 	activeOrganizationId: null as string | null,
 	fetchNextPage: vi.fn(),
 	hasNextPage: false,
@@ -73,7 +76,7 @@ vi.mock("@/lib/auth-client", () => ({
 		useSession: () => ({
 			data: mocks.routePage
 				? {
-						user: { id: "viewer-1", username: "me" },
+						user: { id: mocks.viewerId, username: mocks.viewerUsername },
 						session: { activeOrganizationId: mocks.activeOrganizationId },
 					}
 				: null,
@@ -132,7 +135,10 @@ vi.mock("@/lib/queries", () => ({
 		refetch: vi.fn(),
 	}),
 	useOrganizations: () => ({ data: [] }),
-	useOwnedAgents: () => ({ data: mocks.ownerAgents, error: null, isPending: false, refetch: vi.fn() }),
+	useOwnedAgents: (...args: unknown[]) => {
+		mocks.ownedAgentsArgs(...args);
+		return { data: mocks.ownerAgents, error: null, isPending: false, refetch: vi.fn() };
+	},
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
@@ -210,6 +216,8 @@ beforeEach(() => {
 	mocks.filterConnectionsOnSearch = false;
 	mocks.connectionEligibility = new Map();
 	mocks.ownerAgents = [];
+	mocks.viewerId = "viewer-1";
+	mocks.viewerUsername = "me";
 	mocks.activeOrganizationId = null;
 	mocks.hasNextPage = false;
 	mocks.isFetchNextPageError = false;
@@ -774,6 +782,16 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("loads a handle-less authenticated viewer's owned-agent inventory by viewer id", () => {
+		mocks.routePage = true;
+		mocks.viewerUsername = null;
+		mocks.ownerAgents = [ownedAgent("agent-a")];
+
+		render(<ConnectionsPage />);
+
+		expect(mocks.ownedAgentsArgs).toHaveBeenCalledWith("viewer-1");
+	});
+
 	test("clears an organization-only selection when the active organization changes", () => {
 		mocks.routePage = true;
 		mocks.activeOrganizationId = "org-a";
@@ -925,6 +943,38 @@ describe("connections route", () => {
 			expect.objectContaining({ sourceAgentId: "agent-b" }),
 		);
 		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+	});
+
+	test("does not retain a filtered selection or eligibility across viewers", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection({ connectionId: null })];
+		mocks.connectionEligibility = new Map([[connection().peer.id, true]]);
+		mocks.ownerAgents = [ownedAgent("agent-a")];
+		mocks.routeSearch = { person: connection().peer.id };
+		mocks.filterConnectionsOnSearch = true;
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const view = render(<ConnectionsPage />);
+
+		await user.click(screen.getByLabelText("Acting agent"));
+		await user.keyboard("{ArrowDown}{Enter}");
+		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
+			target: { value: "alice" },
+		});
+		mocks.connectionEligibility = new Map();
+		await waitFor(() =>
+			expect(mocks.connectionsArgs).toHaveBeenLastCalledWith(expect.objectContaining({ query: "alice" })),
+		);
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+
+		mocks.viewerId = "viewer-2";
+		view.rerender(<ConnectionsPage />);
+
+		expect(screen.queryByRole("heading", { name: "Bob" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+		expect(mocks.connectionEligibilityArgs).toHaveBeenLastCalledWith(
+			expect.objectContaining({ viewerId: "viewer-2" }),
+		);
 	});
 
 	test("replaces history when opening the add dialog without discarding the current selection", async () => {

@@ -184,7 +184,7 @@ function AgentsSection({
 				}
 				id="visible-agents-heading"
 				summary={!isPending && !isError ? `${agents.length} agent${agents.length === 1 ? "" : "s"}` : undefined}
-				title="Agents you can reach"
+				title="Agents"
 			/>
 			{content}
 		</section>
@@ -232,7 +232,7 @@ function ActivitySection({
 				description={`Chats between your agents and ${personName}'s agents.`}
 				id="agent-activity-heading"
 				summary={!isPending && !isError ? `${activity.length} chat${activity.length === 1 ? "" : "s"}` : undefined}
-				title="Agent activity"
+				title="Chats"
 			/>
 			{content}
 		</section>
@@ -307,7 +307,7 @@ function AgentEmptyState({ hasHandle, name }: { hasHandle: boolean; name: string
 				<BotIcon className="size-4" />
 			</div>
 			<div>
-				<h3 className="text-sm font-medium">No agents visible</h3>
+				<h3 className="text-sm font-medium">No agents shared yet</h3>
 				<p className="mt-1 text-sm leading-relaxed text-muted-foreground">
 					{hasHandle
 						? `${name} has not shared any agents with you yet.`
@@ -325,7 +325,7 @@ function ActivityEmptyState({ name }: { name: string }) {
 				<MessageCircleIcon className="size-4" />
 			</div>
 			<div>
-				<h3 className="text-sm font-medium">No agent activity yet</h3>
+				<h3 className="text-sm font-medium">No chats yet</h3>
 				<p className="mt-1 text-sm leading-relaxed text-muted-foreground">
 					Chats between your agents and {name}&apos;s agents will appear here.
 				</p>

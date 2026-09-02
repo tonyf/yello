@@ -133,13 +133,13 @@ describe("person detail", () => {
 
 		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "View Bob's profile" })).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "Agents you can reach" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
 		expect(screen.getByText("Coordinates research and turns findings into concise briefs.")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open details for Peer agent" })).toHaveAttribute(
 			"href",
 			"/u/bob/helper",
 		);
-		expect(screen.getByRole("heading", { name: "Agent activity" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toHaveAttribute(
 			"href",
 			"/dashboard/chats",

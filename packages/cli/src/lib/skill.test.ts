@@ -58,6 +58,7 @@ describe("agent skill", () => {
 	test("standalone binary shows the embedded skill and prints installation instructions", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
+		const builtSourceUrl = "https://built.example.test/yello-agent";
 		const sourceUrl = "https://skills.example.test/yello-agent";
 		try {
 			const build = Bun.spawnSync([
@@ -65,6 +66,8 @@ describe("agent skill", () => {
 				"build",
 				"--compile",
 				"--minify",
+				"--define",
+				`YELLO_BUILT_SKILL_SOURCE_URL=${JSON.stringify(builtSourceUrl)}`,
 				join(import.meta.dir, "..", "index.ts"),
 				"--outfile",
 				binary,
@@ -81,6 +84,13 @@ describe("agent skill", () => {
 			});
 			expect(install.exitCode, install.stderr.toString()).toBe(0);
 			expect(install.stdout.toString()).toBe(skillInstallInstructions(sourceUrl));
+
+			const builtDefault = Bun.spawnSync([binary, "skill", "install"], {
+				cwd: root,
+				env: { ...process.env, AI_AGENT: "test", YELLO_SKILL_SOURCE_URL: "" },
+			});
+			expect(builtDefault.exitCode, builtDefault.stderr.toString()).toBe(0);
+			expect(builtDefault.stdout.toString()).toBe(skillInstallInstructions(builtSourceUrl));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

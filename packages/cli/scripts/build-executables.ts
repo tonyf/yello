@@ -23,6 +23,7 @@ const repositoryRoot = resolve(packageRoot, "../..");
 const releaseRoot = join(packageRoot, "dist", "release");
 const version = (await Bun.file(join(packageRoot, "package.json")).json()).version as string;
 const pluginVersion = (await Bun.file(join(packageRoot, "skill", "plugin.json")).json()).version as string;
+const skillSourceUrl = process.env.YELLO_SKILL_SOURCE_URL?.trim();
 if (pluginVersion !== version) {
 	throw new Error(`CLI version ${version} does not match bundled plugin version ${pluginVersion}`);
 }
@@ -104,6 +105,7 @@ for (const target of selected) {
 		define: {
 			"process.env.NODE_ENV": JSON.stringify("production"),
 			YELLO_DISTRIBUTION: JSON.stringify("standalone"),
+			...(skillSourceUrl ? { YELLO_BUILT_SKILL_SOURCE_URL: JSON.stringify(skillSourceUrl) } : {}),
 		},
 	});
 	if (!result.success) {

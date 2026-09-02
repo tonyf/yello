@@ -14,6 +14,8 @@ description: Environment variables and on-disk state the CLI reads and writes.
 
 `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID` are recognized automatically for agent session mapping; an explicit `--session` flag or `YELLO_AGENT_SESSION` takes precedence, and a shell with none of them maps to a single default session.
 
+Set `YELLO_SKILL_SOURCE_URL` while building the CLI to make it the artifact's default source. Set it at runtime to override both the built source and the first-party default.
+
 ## Files
 
 | Path | Holds |

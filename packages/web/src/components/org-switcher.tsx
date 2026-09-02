@@ -31,14 +31,21 @@ export function OrgSwitcher() {
 	const user = session?.user as { name?: string | null; username?: string | null } | undefined;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
 	const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId) ?? null;
+	const closeMobileSidebar = () => {
+		if (isMobile) setOpenMobile(false);
+	};
 
 	async function switchScope(organizationId: string | null) {
-		if (switching || organizationId === activeOrganizationId) return;
+		if (switching) return;
+		if (organizationId === activeOrganizationId) {
+			closeMobileSidebar();
+			return;
+		}
 		setSwitching(true);
 		try {
 			const { error } = await authClient.organization.setActive({ organizationId });
 			if (error) throw new Error(error.message ?? "Failed to switch organization");
-			if (isMobile) setOpenMobile(false);
+			closeMobileSidebar();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Failed to switch organization");
 		} finally {

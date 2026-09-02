@@ -63,7 +63,17 @@ beforeEach(() => {
 });
 
 describe("OrgSwitcher", () => {
-	test("closes the mobile sidebar after changing scope", async () => {
+	test("closes the mobile sidebar when the active scope is selected", async () => {
+		const user = userEvent.setup();
+		render(<OrgSwitcher />);
+
+		await user.click(screen.getByRole("button", { name: "A Acme" }));
+
+		expect(mocks.setActive).not.toHaveBeenCalled();
+		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
+	});
+
+	test("closes the mobile sidebar after a successful scope change", async () => {
 		const user = userEvent.setup();
 		render(<OrgSwitcher />);
 
@@ -73,7 +83,7 @@ describe("OrgSwitcher", () => {
 		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
 	});
 
-	test("keeps the mobile sidebar open when changing scope fails", async () => {
+	test("keeps the mobile sidebar open after a failed scope change", async () => {
 		mocks.setActive.mockResolvedValue({ data: null, error: { message: "Could not switch" } });
 		const user = userEvent.setup();
 		render(<OrgSwitcher />);

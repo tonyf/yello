@@ -1,4 +1,5 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
@@ -250,7 +251,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					toUserId: toUser.id,
 					proposedByAgentId: agent?.id ?? null,
 					reason: reason ?? null,
-					policy: agent ? null : (policy ?? null),
+					policy: agent || policy === undefined ? null : toJsonb(policy),
 					sendApprovedAt: agent ? null : new Date(),
 				})
 				.onConflictDoNothing()
@@ -325,7 +326,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					.update(schema.connectionRequest)
 					.set({
 						sendApprovedAt: now,
-						...(policy !== undefined ? { policy } : {}),
+						...(policy !== undefined ? { policy: toJsonb(policy) } : {}),
 					})
 					.where(eq(schema.connectionRequest.id, id))
 					.returning({
@@ -449,12 +450,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							.values({
 								userId: request.fromUserId,
 								peerUserId: request.toUserId,
-								policy: request.policy,
+								policy: toJsonb(request.policy),
 							})
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 								set: {
-									policy: request.policy,
+									policy: toJsonb(request.policy),
 								},
 							});
 					}
@@ -468,12 +469,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 							.values({
 								userId: request.toUserId,
 								peerUserId: request.fromUserId,
-								policy,
+								policy: toJsonb(policy),
 							})
 							.onConflictDoUpdate({
 								target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 								set: {
-									policy,
+									policy: toJsonb(policy),
 								},
 							});
 					}

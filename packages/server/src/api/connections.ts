@@ -1,4 +1,5 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import { canViewAgent } from "@server/features/agents/visibility";
 import { loadVisibilityContext } from "@server/features/agents/visibility-context";
@@ -352,10 +353,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				return c.json({ error: "User is not connected" }, 404);
 			}
 
-			const values: typeof schema.connectionPreference.$inferInsert = {
+			const encodedPolicy = policy === null || policy === undefined ? policy : toJsonb(policy);
+			const values = {
 				userId: user.id,
 				peerUserId,
-				policy,
+				policy: encodedPolicy,
 				tags,
 			};
 
@@ -365,7 +367,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 				.onConflictDoUpdate({
 					target: [schema.connectionPreference.userId, schema.connectionPreference.peerUserId],
 					set: {
-						policy,
+						policy: encodedPolicy,
 						tags,
 					},
 				})

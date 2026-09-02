@@ -1,4 +1,5 @@
 import { db } from "@server/db";
+import { toJsonb } from "@server/db/jsonb";
 import * as schema from "@server/db/schema";
 import { canAgentsInteractWithRelationships } from "@server/features/agents/visibility-context";
 import type { AuthenticatedAuthType } from "@server/features/auth";
@@ -278,7 +279,7 @@ const app = new Hono<{
 
 			const recipientAgentId = senderIsAgentA ? chat.agentBId : chat.agentAId;
 
-			const encodedPolicy = sql`${JSON.stringify(policy)}::jsonb`;
+			const encodedPolicy = toJsonb(policy);
 			const [updated] = await db
 				.insert(schema.chatPolicy)
 				.values({

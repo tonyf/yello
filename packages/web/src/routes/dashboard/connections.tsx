@@ -3,7 +3,7 @@ import { LoaderIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AddConnectionDialog } from "@/components/connections/add-connection-dialog";
 import type { ConnectionPolicyAction } from "@/components/connections/connection-policy-dialog";
-import { type ConnectionsSelection, PeopleList } from "@/components/connections/people-list";
+import { type ConnectionsSelection, PeopleList, requestPeer } from "@/components/connections/people-list";
 import { PersonDetail } from "@/components/connections/person-detail";
 import { RequestDetail } from "@/components/connections/request-detail";
 import { PageEmpty } from "@/components/page-empty";
@@ -90,7 +90,7 @@ function ConnectionsPage() {
 
 	const select = (selection: ConnectionsSelection | null, replace = false) => {
 		setPolicyDialog(null);
-		return void navigate({
+		return navigate({
 			search:
 				selection === null
 					? {}
@@ -109,8 +109,8 @@ function ConnectionsPage() {
 		if (hasAutoSelectedRef.current || loading || isMobile || requestedPersonId || requestedRequestId) return;
 		hasAutoSelectedRef.current = true;
 		const incoming = requests.find((request) => request.direction === "incoming");
-		if (incoming) select({ kind: "request", id: incoming.id }, true);
-		else if (connections[0]) select({ kind: "person", id: connections[0].peer.id }, true);
+		if (incoming) void select({ kind: "request", id: incoming.id }, true);
+		else if (connections[0]) void select({ kind: "person", id: connections[0].peer.id }, true);
 	});
 
 	if (!viewerId) return null;
@@ -130,7 +130,8 @@ function ConnectionsPage() {
 	}
 
 	const error = connectionsQuery.error ?? incomingQuery.error ?? outgoingQuery.error;
-	const nothingYet = !query && !error && connections.length === 0 && requests.length === 0;
+	const refreshingRelationships = connectionsQuery.isFetching || incomingQuery.isFetching || outgoingQuery.isFetching;
+	const nothingYet = !query && !error && !refreshingRelationships && connections.length === 0 && requests.length === 0;
 
 	if (nothingYet) {
 		return (
@@ -200,7 +201,7 @@ function ConnectionsPage() {
 			onAddContact={openAdd}
 			onLoadMore={() => void connectionsQuery.fetchNextPage()}
 			onSearchChange={setSearch}
-			onSelect={(selection) => select(selection)}
+			onSelect={(selection) => void select(selection)}
 			organizationName={organizationName}
 			requests={requests}
 			search={search}
@@ -212,15 +213,16 @@ function ConnectionsPage() {
 		<PersonDetail
 			connection={selectedConnection}
 			key={selectedConnection.peer.id}
-			onBack={() => select(null, true)}
-			onRemoved={() => select(null, true)}
+			onBack={() => void select(null, true)}
+			onRemoved={() => void select(null, true)}
 			organizationName={organizationName}
 			viewerId={viewerId}
 		/>
 	) : selectedRequest ? (
 		<RequestDetail
 			key={selectedRequest.id}
-			onBack={() => select(null, true)}
+			onAccepted={() => select({ kind: "person", id: requestPeer(selectedRequest).id }, true)}
+			onBack={() => void select(null, true)}
 			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action))}
 			policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
 			request={selectedRequest}

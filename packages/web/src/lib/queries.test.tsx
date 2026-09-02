@@ -279,13 +279,29 @@ describe("relationship cache invalidation", () => {
 			.mockResolvedValueOnce(jsonResponse({ id: "request-1", status: "accepted" }))
 			.mockResolvedValueOnce(jsonResponse({ id: "request-2", status: "rejected" }));
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const acceptOrder: string[] = [];
 		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		invalidateQueries.mockImplementation(async (filters) => {
+			acceptOrder.push(filters?.queryKey?.join("/") ?? "");
+		});
 		const { result } = renderHook(
-			() => ({ accept: useAcceptConnectionRequest(), reject: useRejectConnectionRequest() }),
+			() => ({
+				accept: useAcceptConnectionRequest({
+					onConnectionsRefreshed: () => {
+						acceptOrder.push("select-accepted-person");
+					},
+				}),
+				reject: useRejectConnectionRequest(),
+			}),
 			{ wrapper: wrapperFor(queryClient) },
 		);
 
 		await result.current.accept.mutateAsync({ requestId: "request-1" });
+		expect(acceptOrder.slice(0, 3)).toEqual([
+			"connections/list",
+			"select-accepted-person",
+			"connectionRequests/list",
+		]);
 		await result.current.reject.mutateAsync("request-2");
 
 		expect(fetchMock).toHaveBeenNthCalledWith(

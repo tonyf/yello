@@ -521,7 +521,11 @@ export function useCreateConnectionRequest() {
 	});
 }
 
-export function useAcceptConnectionRequest() {
+export function useAcceptConnectionRequest({
+	onConnectionsRefreshed,
+}: {
+	onConnectionsRefreshed?: () => void | Promise<void>;
+} = {}) {
 	const qc = useQueryClient();
 	return useMutation({
 		mutationFn: ({ requestId, policy }: { requestId: string; policy?: ConnectionPolicy }) =>
@@ -531,7 +535,16 @@ export function useAcceptConnectionRequest() {
 					json: { action: "accept", policy },
 				}),
 			),
-		onSuccess: () => invalidateRelationshipQueries(qc),
+		onSuccess: async () => {
+			// Keep the accepted request visible until its replacement connection is
+			// available, then let the page select that person before removing the request.
+			await qc.invalidateQueries({ queryKey: ["connections", "list"] });
+			await onConnectionsRefreshed?.();
+			void qc.invalidateQueries({ queryKey: ["connectionRequests", "list"] });
+			void qc.invalidateQueries({ queryKey: ["profiles"] });
+			void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
+			void qc.invalidateQueries({ queryKey: ["chats", "detail"] });
+		},
 	});
 }
 

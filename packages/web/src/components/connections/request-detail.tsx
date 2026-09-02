@@ -8,12 +8,14 @@ import { useProfile } from "@/lib/queries";
 export function RequestDetail({
 	request,
 	onBack,
+	onAccepted,
 	onPolicyActionChange,
 	policyAction,
 	viewerId,
 }: {
 	request: ConnectionRequest;
 	onBack: () => void;
+	onAccepted: () => void | Promise<void>;
 	onPolicyActionChange: (action: ConnectionPolicyAction | null) => void;
 	policyAction: ConnectionPolicyAction | null;
 	viewerId: string;
@@ -30,6 +32,7 @@ export function RequestDetail({
 				<span className="text-sm font-medium">Connection request</span>
 			</header>
 			<ConnectionRequestCard
+				onAccepted={onAccepted}
 				onPolicyActionChange={onPolicyActionChange}
 				policyAction={policyAction}
 				profilePending={profile.isFetching}

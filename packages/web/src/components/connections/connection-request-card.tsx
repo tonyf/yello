@@ -319,14 +319,16 @@ export function ConnectionRequestCard({
 	profilePending = false,
 	policyAction: controlledPolicyAction,
 	onPolicyActionChange,
+	onAccepted,
 }: {
 	request: ConnectionRequest;
 	visibleAgents?: OwnerProfile["agents"];
 	profilePending?: boolean;
 	policyAction?: ConnectionPolicyAction | null;
 	onPolicyActionChange?: (action: ConnectionPolicyAction | null) => void;
+	onAccepted?: () => void | Promise<void>;
 }) {
-	const acceptMutation = useAcceptConnectionRequest();
+	const acceptMutation = useAcceptConnectionRequest({ onConnectionsRefreshed: onAccepted });
 	const rejectMutation = useRejectConnectionRequest();
 	const approveSendMutation = useApproveConnectionRequestSend();
 	const denySendMutation = useDenyConnectionRequestSend();

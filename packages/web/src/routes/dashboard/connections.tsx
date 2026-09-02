@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, BotIcon, InboxIcon, SearchIcon, UserPlusIcon, UsersIcon, UserXIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
 import { AgentVisibilityBadge } from "@/components/agents/agent-visibility-badge";
@@ -29,7 +29,14 @@ import { Spinner } from "@/components/ui/spinner";
 import type { Connection, ConnectionAgent } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 import { connectionsModalNavigation } from "@/lib/connections-modal-navigation";
-import { useConnections, useRemoveDiscoveryConnection } from "@/lib/discovery-queries";
+import {
+	manageableOwnerAgents,
+	useConnections,
+	useCreateAgentChat,
+	useOwnerScopeAgents,
+	useRemoveDiscoveryConnection,
+	validOwnerSourceAgentId,
+} from "@/lib/discovery-queries";
 import { useConnectionRequests, useProfile } from "@/lib/queries";
 
 type ConnectionsSearch = {
@@ -63,7 +70,12 @@ function ConnectionsPage() {
 	const navigate = Route.useNavigate();
 	const [search, setSearch] = useState("");
 	const query = useDebouncedValue(search);
-	const connectionsQuery = useConnections({ viewerId, query });
+	const ownerAgentsQuery = useOwnerScopeAgents(viewerId, session?.user.username ?? undefined);
+	const ownerAgents = useMemo(() => manageableOwnerAgents(ownerAgentsQuery.data ?? []), [ownerAgentsQuery.data]);
+	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
+	const validSourceAgentId = validOwnerSourceAgentId(ownerAgents, sourceAgentId);
+	const sourceAgent = ownerAgents.find((agent) => agent.agentId === validSourceAgentId) ?? null;
+	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: validSourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined, "pending");
 	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "pending_send_approval");
@@ -265,7 +277,7 @@ export function ConnectionCard({
 				) : null}
 			</CardHeader>
 			<CardContent className="flex flex-col gap-2">
-				{ownerAgents.length > 0 && connection.canStartCrossOwnerChat ? (
+				{ownerAgents.length > 0 ? (
 					<ActingAgentSelect agents={ownerAgents} onValueChange={onSourceAgentChange} value={sourceAgentId} />
 				) : null}
 				<div className="flex items-center justify-between gap-3">

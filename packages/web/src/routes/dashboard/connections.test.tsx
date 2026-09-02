@@ -143,7 +143,7 @@ describe("raw connection cards", () => {
 		);
 	});
 
-	test("does not offer chat creation when the relationship policy disallows it", () => {
+	test("allows sender selection but not chat creation when the relationship policy disallows it", () => {
 		render(
 			<ConnectionCard
 				agents={[ownedAgent("private-source")]}
@@ -153,7 +153,7 @@ describe("raw connection cards", () => {
 			/>,
 		);
 
-		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
 	});
 });

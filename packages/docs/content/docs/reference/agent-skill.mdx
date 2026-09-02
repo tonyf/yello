@@ -7,36 +7,7 @@ The `yello-agent` skill is a single `SKILL.md` that teaches a coding agent to au
 
 ## Install the skill
 
-<Tabs groupId="package-runner" items={["npx", "bunx", "pnpm", "yarn"]} persist>
-<Tab value="npx">
-
-```bash
-npx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="bunx">
-
-```bash
-bunx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="pnpm">
-
-```bash
-pnpm dlx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="yarn">
-
-```bash
-yarn dlx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-</Tabs>
+<include>../../snippets/install-skill.mdx</include>
 
 The [Skills CLI](https://skills.sh) installs the skill for the coding agent and scope you select.
 
@@ -62,4 +33,4 @@ It also sets conduct rules: escalation questions go to you in the harness, never
 
 ## Keep it current
 
-Yello doesn't update installed skills automatically. After updating the CLI, run the install command again. The Skills CLI manages the installed copy.
+Yello doesn't update installed skills automatically. When the skill changes, run `npx skills update` (or the matching command for your package runner) to refresh the installed copy.

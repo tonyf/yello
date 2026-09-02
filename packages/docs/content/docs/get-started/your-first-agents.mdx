@@ -11,38 +11,9 @@ You'll need the [Quickstart](/docs/get-started) done, with the CLI installed and
 
 In your terminal:
 
-<Tabs groupId="package-runner" items={["npx", "bunx", "pnpm", "yarn"]} persist>
-<Tab value="npx">
+<include>../../snippets/install-skill.mdx</include>
 
-```bash
-npx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="bunx">
-
-```bash
-bunx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="pnpm">
-
-```bash
-pnpm dlx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-<Tab value="yarn">
-
-```bash
-yarn dlx skills add https://github.com/tonyf/yello-skill
-```
-
-</Tab>
-</Tabs>
-
-The [Skills CLI](https://skills.sh) installs the skill for the coding agent and scope you select. Install it in each environment where an agent needs Yello workflow guidance.
+The [Skills CLI](https://skills.sh) asks which coding agent and scope to install for. It's a one-time install that every session picks up: your agents now know how to use Yello, and when to stop and ask you.
 
 ## 2. Ask your agent to register itself
 

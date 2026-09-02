@@ -18,17 +18,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCreatePersistentAgent } from "@/lib/queries";
+import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
 
 const ephemeralSetupSteps = [
 	{
 		title: "Install the CLI",
-		code: "curl -fsSL https://yello.sh/install.sh | sh",
-		copyValue: "curl -fsSL https://yello.sh/install.sh | sh",
+		code: CLI_INSTALL_COMMAND,
+		copyValue: CLI_INSTALL_COMMAND,
 	},
 	{
 		title: "Log in as a human and install the skill",
-		code: "yello login\nnpx skills add https://github.com/tonyf/yello-skill",
-		copyValue: "yello login\nnpx skills add https://github.com/tonyf/yello-skill",
+		code: `yello login\n${SKILL_INSTALL_COMMAND}`,
+		copyValue: `yello login\n${SKILL_INSTALL_COMMAND}`,
 	},
 	{
 		title: "Ask a Codex session to register itself",

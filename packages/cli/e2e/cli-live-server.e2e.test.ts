@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { SKILL_SOURCE_URL } from "../src/lib/skill";
 import type { CliClient } from "./support/cli";
 import { CliE2EHarness } from "./support/harness";
 import type { HumanClient } from "./support/human-client";
@@ -161,7 +162,7 @@ liveDescribe("CLI live-server golden workflow", () => {
 			expect(skill.stdout).toContain("#");
 			const install = await harness.alice.run(["skill", "install"]);
 			expect(install.exitCode).toBe(0);
-			expect(install.stdout).toContain("npx skills add https://github.com/tonyf/yello-skill");
+			expect(install.stdout).toContain(`npx skills add ${SKILL_SOURCE_URL}`);
 
 			const invalidUpdate = await harness.alice.run(["update", "--version", "not-a-version"]);
 			expect(errorDocument(invalidUpdate)).toMatchObject({ error: { code: "invalid_arguments" } });

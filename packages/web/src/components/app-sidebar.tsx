@@ -14,6 +14,7 @@ import {
 	SidebarMenuButton,
 	SidebarMenuItem,
 	SidebarRail,
+	useSidebar,
 } from "@/components/ui/sidebar";
 import { authClient } from "@/lib/auth-client";
 
@@ -26,6 +27,7 @@ const navItems = [
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	const { data: session } = authClient.useSession();
 	const matchRoute = useMatchRoute();
+	const { setOpenMobile } = useSidebar();
 
 	const user = session?.user;
 
@@ -48,7 +50,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 										isActive={!!matchRoute({ to: item.to })}
 										tooltip={item.title}
 									>
-										<Link to={item.to}>
+										<Link onClick={() => setOpenMobile(false)} to={item.to}>
 											<item.icon />
 											<span>{item.title}</span>
 										</Link>

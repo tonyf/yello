@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useIsMobile } from "@/hooks/use-mobile";
+import type { Connection } from "@/lib/api-types";
 import { authClient } from "@/lib/auth-client";
 import { shouldFetchNextConnectionPage } from "@/lib/connection-deep-link";
 import { useConnectionEligibility, useConnections } from "@/lib/discovery-queries";
@@ -122,15 +123,32 @@ function ConnectionsPage() {
 		organizationsQuery.data?.find((organization) => organization.id === activeOrganizationId)?.name ?? null;
 
 	const queriedSelectedConnection = connections.find((connection) => connection.peer.id === requestedPersonId) ?? null;
-	const selectedConnection = queriedSelectedConnection
+	const resolvedPersonSelectionRef = useRef<{
+		organizationId: string | null;
+		connection: Connection;
+	} | null>(null);
+	if (queriedSelectedConnection) {
+		resolvedPersonSelectionRef.current = {
+			organizationId: activeOrganizationId,
+			connection: queriedSelectedConnection,
+		};
+	}
+	const resolvedSelectedConnection =
+		queriedSelectedConnection ??
+		(normalizedSearch &&
+		resolvedPersonSelectionRef.current?.organizationId === activeOrganizationId &&
+		resolvedPersonSelectionRef.current.connection.peer.id === requestedPersonId
+			? resolvedPersonSelectionRef.current.connection
+			: null);
+	const selectedConnection = resolvedSelectedConnection
 		? {
-				...queriedSelectedConnection,
-				canStartCrossOwnerChat: connectionEligibility.get(queriedSelectedConnection.peer.id) ?? false,
+				...resolvedSelectedConnection,
+				canStartCrossOwnerChat: connectionEligibility.get(resolvedSelectedConnection.peer.id) ?? false,
 			}
 		: null;
 	const selectedRequest = requests.find((request) => request.id === requestedRequestId) ?? null;
-	const selected: ConnectionsSelection | null = queriedSelectedConnection
-		? { kind: "person", id: queriedSelectedConnection.peer.id }
+	const selected: ConnectionsSelection | null = resolvedSelectedConnection
+		? { kind: "person", id: resolvedSelectedConnection.peer.id }
 		: selectedRequest
 			? { kind: "request", id: selectedRequest.id }
 			: view === "agents"
@@ -231,6 +249,44 @@ function ConnectionsPage() {
 			replace,
 		});
 	};
+
+	// Active requests have no detail lookup or pagination fallback. Once both snapshots
+	// conclusively omit the selected request, remove only that stale route field so desktop
+	// auto-selection can resume and unrelated modal state survives. Both guards protect a
+	// browser or user selection that changes after this render.
+	useEffect(() => {
+		if (
+			!requestedRequestId ||
+			selectedRequest ||
+			incomingQuery.isPending ||
+			incomingQuery.isFetching ||
+			incomingQuery.error ||
+			outgoingQuery.isPending ||
+			outgoingQuery.isFetching ||
+			outgoingQuery.error
+		) {
+			return;
+		}
+		const staleSelectionKey = `request:${requestedRequestId}`;
+		if (intendedSelectionKeyRef.current !== staleSelectionKey) return;
+		intendedSelectionKeyRef.current = null;
+		setPolicyDialog(null);
+		void navigate({
+			search: (previous) =>
+				previous.request === requestedRequestId ? { ...previous, request: undefined } : previous,
+			replace: true,
+		});
+	}, [
+		incomingQuery.error,
+		incomingQuery.isFetching,
+		incomingQuery.isPending,
+		navigate,
+		outgoingQuery.error,
+		outgoingQuery.isFetching,
+		outgoingQuery.isPending,
+		requestedRequestId,
+		selectedRequest,
+	]);
 
 	// Land on something useful on desktop: the first incoming request if one is waiting,
 	// otherwise the first person. On mobile the list is the landing view.
@@ -369,7 +425,7 @@ function ConnectionsPage() {
 	);
 	const resolvingRequestedPerson =
 		!!requestedPersonId &&
-		!queriedSelectedConnection &&
+		!resolvedSelectedConnection &&
 		!connectionError &&
 		!connectionsQuery.isFetchNextPageError &&
 		(connectionsQuery.isPending ||
@@ -377,10 +433,12 @@ function ConnectionsPage() {
 			connectionsQuery.hasNextPage ||
 			connectionsQuery.isFetchingNextPage);
 	const requestedPersonLoadFailed =
-		!!requestedPersonId && !queriedSelectedConnection && (!!connectionError || connectionsQuery.isFetchNextPageError);
+		!!requestedPersonId &&
+		!resolvedSelectedConnection &&
+		(!!connectionError || connectionsQuery.isFetchNextPageError);
 	const requestedPersonNotFound =
 		!!requestedPersonId &&
-		!queriedSelectedConnection &&
+		!resolvedSelectedConnection &&
 		!connectionError &&
 		!connectionsQuery.isPending &&
 		!connectionsQuery.isFetching &&

@@ -1,4 +1,4 @@
-import { render as renderBare, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionRequest } from "@/components/agents/types";
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	connectionEligibility: new Map<string, boolean>(),
 	connectionEligibilityArgs: vi.fn(),
 	connectionsArgs: vi.fn(),
+	filterConnectionsOnSearch: false,
 	ownerAgents: [] as OwnerScopeAgent[],
 	activeOrganizationId: null as string | null,
 	fetchNextPage: vi.fn(),
@@ -25,6 +26,8 @@ const mocks = vi.hoisted(() => ({
 	chatsPending: false,
 	hasChats: true,
 	hasRequest: true,
+	requestDirection: "incoming" as "incoming" | "outgoing",
+	requestFailureDirection: undefined as "incoming" | "outgoing" | undefined,
 	pendingRequestDirection: undefined as string | undefined,
 	navigate: vi.fn(),
 	profile: vi.fn(),
@@ -83,10 +86,10 @@ vi.mock("@/lib/discovery-queries", () => ({
 		mocks.connectionEligibilityArgs(args);
 		return mocks.connectionEligibility;
 	},
-	useConnections: (args: unknown) => {
+	useConnections: (args: { query: string }) => {
 		mocks.connectionsArgs(args);
 		return {
-			data: { pages: [{ data: mocks.connections }] },
+			data: { pages: [{ data: mocks.filterConnectionsOnSearch && args.query ? [] : mocks.connections }] },
 			error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
 			fetchNextPage: mocks.fetchNextPage,
 			hasNextPage: mocks.hasNextPage,
@@ -119,8 +122,11 @@ vi.mock("@/components/connections/request-detail", () => ({
 }));
 vi.mock("@/lib/queries", () => ({
 	useConnectionRequests: (direction: string) => ({
-		data: mocks.routePage && mocks.hasRequest && direction === "incoming" ? [request()] : [],
-		error: null,
+		data:
+			mocks.routePage && mocks.hasRequest && direction === mocks.requestDirection
+				? [request({ direction: mocks.requestDirection })]
+				: [],
+		error: mocks.requestFailureDirection === direction ? new Error("Requests service unavailable") : null,
 		isFetching: mocks.pendingRequestDirection === direction,
 		isPending: mocks.pendingRequestDirection === direction,
 		refetch: vi.fn(),
@@ -201,6 +207,7 @@ beforeEach(() => {
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
 	mocks.connections = [];
+	mocks.filterConnectionsOnSearch = false;
 	mocks.connectionEligibility = new Map();
 	mocks.ownerAgents = [];
 	mocks.activeOrganizationId = null;
@@ -212,6 +219,8 @@ beforeEach(() => {
 	mocks.chatsPending = false;
 	mocks.hasChats = true;
 	mocks.hasRequest = true;
+	mocks.requestDirection = "incoming";
+	mocks.requestFailureDirection = undefined;
 	mocks.pendingRequestDirection = undefined;
 	mocks.routePage = false;
 	mocks.routeSearch = { request: "request-1" };
@@ -835,6 +844,31 @@ describe("connections route", () => {
 		expect(mocks.fetchNextPage).toHaveBeenCalledOnce();
 	});
 
+	test("keeps the selected person visible when search filters them out of the list", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.connections = [connection()];
+		mocks.routeSearch = { person: connection().peer.id };
+		mocks.filterConnectionsOnSearch = true;
+
+		render(<ConnectionsPage />);
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+
+		fireEvent.change(screen.getByRole("textbox", { name: "Search connections" }), {
+			target: { value: "alice" },
+		});
+		await waitFor(() =>
+			expect(mocks.connectionsArgs).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					query: "alice",
+				}),
+			),
+		);
+
+		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
+		expect(screen.queryByText("Connection not found")).not.toBeInTheDocument();
+	});
+
 	test("replaces history when opening the add dialog without discarding the current selection", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;
@@ -876,6 +910,45 @@ describe("connections route", () => {
 
 		expect(screen.getByRole("region", { name: "Connection requests" })).toHaveTextContent("Alice");
 		expect(screen.getByRole("region", { name: "Selected connection request" })).toHaveTextContent("Alice");
+	});
+
+	test("clears a selected request after both active request snapshots omit it", async () => {
+		mocks.routePage = true;
+		mocks.routeSearch = { request: "request-1", modal: "add" };
+		const view = render(<ConnectionsPage />);
+		expect(screen.getByRole("region", { name: "Selected connection request" })).toBeInTheDocument();
+
+		mocks.hasRequest = false;
+		view.rerender(<ConnectionsPage />);
+
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+		const navigation = mocks.navigate.mock.calls.at(-1)?.[0] as {
+			search: (previous: Record<string, string>) => Record<string, string | undefined>;
+			replace: boolean;
+		};
+		expect(navigation.replace).toBe(true);
+		expect(navigation.search({ request: "request-1", modal: "add" })).toEqual({
+			request: undefined,
+			modal: "add",
+		});
+	});
+
+	test("waits for successful active request snapshots before clearing a selected request", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.pendingRequestDirection = "incoming";
+		mocks.requestFailureDirection = "outgoing";
+		const view = render(<ConnectionsPage />);
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
+
+		mocks.pendingRequestDirection = undefined;
+		view.rerender(<ConnectionsPage />);
+		expect(mocks.navigate).not.toHaveBeenCalled();
+
+		mocks.requestFailureDirection = undefined;
+		view.rerender(<ConnectionsPage />);
+		await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
 	});
 
 	test("offers retry and back recovery when deep-link pagination fails", async () => {

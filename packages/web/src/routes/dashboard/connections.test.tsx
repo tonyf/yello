@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
 	toastError: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
+	profilePending: false,
 	requestDialog: vi.fn(),
 	requestDetail: vi.fn(),
 	routeSearch: { request: "request-1" } as Record<string, string>,
@@ -168,32 +169,33 @@ vi.mock("@/lib/queries", () => ({
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
-			data: mocks.profileError
-				? undefined
-				: {
-						profile: {
-							userId: "peer-1",
-							name: "Bob",
-							username: "bob",
-							image: null,
-							bio: "I design tools that help people and agents work together with less coordination overhead.",
-						},
-						agents: [
-							{
-								agentId: "peer-agent",
-								name: "Peer agent",
-								username: "helper",
-								description: "Coordinates research and turns findings into concise briefs.",
+			data:
+				mocks.profileError || mocks.profilePending
+					? undefined
+					: {
+							profile: {
+								userId: "peer-1",
+								name: "Bob",
+								username: "bob",
 								image: null,
-								kind: "persistent",
-								lastActiveAt: null,
-								visibility: "public",
-								organizationId: null,
+								bio: "I design tools that help people and agents work together with less coordination overhead.",
 							},
-						],
-					},
+							agents: [
+								{
+									agentId: "peer-agent",
+									name: "Peer agent",
+									username: "helper",
+									description: "Coordinates research and turns findings into concise briefs.",
+									image: null,
+									kind: "persistent",
+									lastActiveAt: null,
+									visibility: "public",
+									organizationId: null,
+								},
+							],
+						},
 			isError: mocks.profileError,
-			isPending: false,
+			isPending: mocks.profilePending,
 		};
 	},
 	useChats: (...args: unknown[]) => {
@@ -243,6 +245,7 @@ const { PeopleList } = await import("@/components/connections/people-list");
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.profileError = false;
+	mocks.profilePending = false;
 	mocks.connectionsFailure = false;
 	mocks.connections = [];
 	mocks.filterConnectionsOnSearch = false;
@@ -483,10 +486,29 @@ describe("person detail", () => {
 		);
 
 		expect(screen.getByText("Agents could not be loaded. Refresh the page to try again.")).toBeInTheDocument();
+		expect(screen.getByText("Bio could not be loaded.")).toBeInTheDocument();
+		expect(screen.queryByText("Bob hasn't added a bio yet.")).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toBeInTheDocument();
 		expect(
 			screen.queryByText("Agent activity could not be loaded. Refresh the page to try again."),
 		).not.toBeInTheDocument();
+	});
+
+	test("does not declare the bio empty while the profile is loading", () => {
+		mocks.profilePending = true;
+
+		render(
+			<PersonDetail
+				connection={connection()}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.getByLabelText("Loading bio")).toBeInTheDocument();
+		expect(screen.queryByText("Bob hasn't added a bio yet.")).not.toBeInTheDocument();
 	});
 
 	test("only direct connections expose removal", async () => {

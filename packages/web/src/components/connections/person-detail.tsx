@@ -119,6 +119,8 @@ export function PersonDetail({
 							bio={bio}
 							connection={connection}
 							handle={handle}
+							isError={profile.isError}
+							isPending={!!handle && profile.isPending}
 							name={person.name}
 							organizationName={organizationName}
 						/>
@@ -206,15 +208,34 @@ function ProfileIdentity({
 	bio,
 	connection,
 	handle,
+	isError,
+	isPending,
 	name,
 	organizationName,
 }: {
 	bio?: string;
 	connection: Connection;
 	handle: string | null;
+	isError: boolean;
+	isPending: boolean;
 	name: string;
 	organizationName: string | null;
 }) {
+	let bioContent: React.ReactNode;
+	if (isPending) {
+		bioContent = <Skeleton aria-label="Loading bio" className="mt-3 h-5 w-full max-w-md" />;
+	} else if (isError) {
+		bioContent = <p className="mt-3 text-sm leading-6 text-muted-foreground">Bio could not be loaded.</p>;
+	} else if (bio) {
+		bioContent = (
+			<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-6 text-foreground/80">{bio}</p>
+		);
+	} else {
+		bioContent = (
+			<p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">{name} hasn&apos;t added a bio yet.</p>
+		);
+	}
+
 	return (
 		<div className="min-w-0 flex-1">
 			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -224,13 +245,7 @@ function ProfileIdentity({
 				<ConnectionBadges connection={connection} organizationName={organizationName} />
 			</div>
 			{handle ? <p className="mt-1.5 truncate font-mono text-sm text-muted-foreground">@{handle}</p> : null}
-			{bio ? (
-				<p className="mt-3 max-w-2xl whitespace-pre-line text-sm leading-6 text-foreground/80">{bio}</p>
-			) : (
-				<p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
-					{name} hasn&apos;t added a bio yet.
-				</p>
-			)}
+			{bioContent}
 		</div>
 	);
 }

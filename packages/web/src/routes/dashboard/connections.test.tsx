@@ -149,7 +149,7 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 function render(ui: React.ReactElement) {
-	return renderBare(<TooltipProvider>{ui}</TooltipProvider>);
+	return renderBare(ui, { wrapper: TooltipProvider });
 }
 
 await import("./connections");
@@ -524,6 +524,23 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("replaces history when opening the add dialog without discarding the current selection", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = {};
+		const user = userEvent.setup();
+
+		render(<ConnectionsPage />);
+		await user.click(screen.getByRole("button", { name: "Add contact" }));
+
+		const navigation = mocks.navigate.mock.calls.at(-1)?.[0] as {
+			search: (previous: Record<string, string>) => Record<string, string>;
+			replace: boolean;
+		};
+		expect(navigation.replace).toBe(true);
+		expect(navigation.search({ person: "peer-1" })).toEqual({ person: "peer-1", modal: "add" });
+	});
+
 	test("preserves add-dialog state when relationships change the page body", async () => {
 		mocks.routePage = true;
 		mocks.hasRequest = false;

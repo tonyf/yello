@@ -194,7 +194,7 @@ function ConnectionsPage() {
 
 	if (!viewerId) return null;
 
-	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }) });
+	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }), replace: true });
 	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
 	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
 		void navigate({ search: (previous) => ({ ...previous, modal: "requests", tab }), replace: true });

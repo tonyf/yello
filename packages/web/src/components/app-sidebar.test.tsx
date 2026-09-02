@@ -57,11 +57,12 @@ beforeEach(() => {
 });
 
 describe("AppSidebar", () => {
-	test("keeps connection discovery and requests reachable", () => {
+	test("consolidates connection workflows under Connections", () => {
 		render(<AppSidebar />);
 
-		expect(screen.getByRole("link", { name: "Discover" })).toHaveAttribute("href", "/dashboard/discover");
-		expect(screen.getByRole("link", { name: "Requests" })).toHaveAttribute("href", "/dashboard/connection-requests");
+		expect(screen.getByRole("link", { name: "Connections" })).toHaveAttribute("href", "/dashboard/connections");
+		expect(screen.queryByRole("link", { name: "Discover" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Requests" })).not.toBeInTheDocument();
 	});
 
 	test("closes the mobile sidebar after any route change", () => {

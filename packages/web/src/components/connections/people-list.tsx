@@ -45,10 +45,12 @@ export function PeopleList({
 	onAddContact,
 	onLoadMore,
 	onRetryRequests,
+	onRetryConnections,
 	onSearchChange,
 	onSelect,
 	onViewRequestHistory,
 	requestError,
+	connectionError,
 }: {
 	connections: Connection[];
 	requests: ConnectionRequest[];
@@ -62,10 +64,12 @@ export function PeopleList({
 	onAddContact: () => void;
 	onLoadMore: () => void;
 	onRetryRequests: () => void;
+	onRetryConnections: () => void;
 	onSearchChange: (value: string) => void;
 	onSelect: (selection: ConnectionsSelection) => void;
 	onViewRequestHistory: () => void;
 	requestError: Error | null;
+	connectionError: Error | null;
 }) {
 	const query = search.trim();
 	const incomingCount = requests.filter((request) => request.direction === "incoming").length;
@@ -147,10 +151,12 @@ export function PeopleList({
 				<GroupLabel>{query ? "Results" : "People"}</GroupLabel>
 				<PeopleResults
 					connections={connections}
+					connectionError={connectionError}
 					hasNextPage={hasNextPage}
 					isFetchingNextPage={isFetchingNextPage}
 					isPending={isPending}
 					onLoadMore={onLoadMore}
+					onRetry={onRetryConnections}
 					onSelect={onSelect}
 					organizationName={organizationName}
 					query={query}
@@ -163,25 +169,45 @@ export function PeopleList({
 
 function PeopleResults({
 	connections,
+	connectionError,
 	hasNextPage,
 	isFetchingNextPage,
 	isPending,
 	onLoadMore,
+	onRetry,
 	onSelect,
 	organizationName,
 	query,
 	selected,
 }: {
 	connections: Connection[];
+	connectionError: Error | null;
 	hasNextPage: boolean;
 	isFetchingNextPage: boolean;
 	isPending: boolean;
 	onLoadMore: () => void;
+	onRetry: () => void;
 	onSelect: (selection: ConnectionsSelection) => void;
 	organizationName: string | null;
 	query: string;
 	selected: ConnectionsSelection | null;
 }) {
+	if (connectionError) {
+		return (
+			<div className="p-3">
+				<Alert variant="destructive">
+					<AlertTitle>Connections could not be loaded</AlertTitle>
+					<AlertDescription className="flex flex-col items-start gap-2">
+						<span>{connectionError.message || "Please try again."}</span>
+						<Button onClick={onRetry} size="sm" variant="outline">
+							Try again
+						</Button>
+					</AlertDescription>
+				</Alert>
+			</div>
+		);
+	}
+
 	if (isPending) {
 		return (
 			<div className="flex flex-col gap-2 p-3">

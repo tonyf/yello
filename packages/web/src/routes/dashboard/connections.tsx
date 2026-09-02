@@ -11,12 +11,12 @@ import { type ConnectionsSelection, PeopleList, requestPeer } from "@/components
 import { PersonDetail } from "@/components/connections/person-detail";
 import { RequestDetail } from "@/components/connections/request-detail";
 import { PageEmpty } from "@/components/page-empty";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
+import { shouldFetchNextConnectionPage } from "@/lib/connection-deep-link";
 import { useConnections } from "@/lib/discovery-queries";
 import { useConnectionRequests, useOrganizations } from "@/lib/queries";
 
@@ -68,7 +68,7 @@ function useDebouncedValue(value: string) {
 	return debounced;
 }
 
-function ConnectionsPage() {
+export function ConnectionsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
@@ -113,20 +113,23 @@ function ConnectionsPage() {
 
 	useEffect(() => {
 		if (
-			!requestedPersonId ||
-			selectedConnection ||
-			!connectionsQuery.hasNextPage ||
-			connectionsQuery.isFetchingNextPage ||
-			connectionsQuery.isFetchNextPageError
-		) {
+			!shouldFetchNextConnectionPage({
+				requestedPersonId,
+				hasSelectedConnection: !!selectedConnection,
+				search: normalizedSearch,
+				hasNextPage: connectionsQuery.hasNextPage,
+				isFetchingNextPage: connectionsQuery.isFetchingNextPage,
+				isFetchNextPageError: connectionsQuery.isFetchNextPageError,
+			})
+		)
 			return;
-		}
 		void connectionsQuery.fetchNextPage();
 	}, [
 		connectionsQuery.fetchNextPage,
 		connectionsQuery.hasNextPage,
 		connectionsQuery.isFetchNextPageError,
 		connectionsQuery.isFetchingNextPage,
+		normalizedSearch,
 		requestedPersonId,
 		selectedConnection,
 	]);
@@ -235,35 +238,9 @@ function ConnectionsPage() {
 		);
 	}
 
-	if (connectionError) {
-		return (
-			<div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
-				<div className="flex items-start justify-between gap-4">
-					<div>
-						<h1 className="display text-2xl">Connections</h1>
-						<p className="text-sm text-muted-foreground">People you know directly or through an organization.</p>
-					</div>
-					<Button onClick={openAdd}>
-						<UserPlusIcon data-icon="inline-start" />
-						Add contact
-					</Button>
-				</div>
-				<Alert variant="destructive">
-					<AlertTitle>Connections could not be loaded</AlertTitle>
-					<AlertDescription>
-						<span>{connectionError instanceof Error ? connectionError.message : "Please try again."}</span>
-						<Button onClick={() => void connectionsQuery.refetch()} size="sm" variant="outline">
-							Try again
-						</Button>
-					</AlertDescription>
-				</Alert>
-				{dialogs}
-			</div>
-		);
-	}
-
 	const list = (
 		<PeopleList
+			connectionError={connectionError}
 			connections={connections}
 			hasNextPage={!isSearching && connectionsQuery.hasNextPage}
 			isFetchingNextPage={connectionsQuery.isFetchingNextPage}
@@ -271,6 +248,7 @@ function ConnectionsPage() {
 			isSearching={isSearching}
 			onAddContact={openAdd}
 			onLoadMore={() => void connectionsQuery.fetchNextPage()}
+			onRetryConnections={() => void connectionsQuery.refetch()}
 			onRetryRequests={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
 			onSearchChange={setSearch}
 			onSelect={(selection) => void select(selection)}

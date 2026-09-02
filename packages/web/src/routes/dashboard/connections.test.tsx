@@ -7,13 +7,21 @@ import type { Connection } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
 	chats: vi.fn(),
+	connectionsFailure: false,
+	connectionsRefetch: vi.fn(),
+	navigate: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
 	remove: vi.fn().mockResolvedValue({}),
+	routePage: false,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: Record<string, unknown>) => options,
+	createFileRoute: () => (options: Record<string, unknown>) => ({
+		...options,
+		useNavigate: () => mocks.navigate,
+		useSearch: () => ({ request: "request-1" }),
+	}),
 	Link: ({
 		children,
 		to,
@@ -31,11 +39,47 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("@/lib/auth-client", () => ({ authClient: { useSession: () => ({ data: null }) } }));
+vi.mock("@/lib/auth-client", () => ({
+	authClient: {
+		useSession: () => ({
+			data: mocks.routePage ? { user: { id: "viewer-1" }, session: { activeOrganizationId: null } } : null,
+		}),
+	},
+}));
 vi.mock("@/lib/discovery-queries", () => ({
+	useConnections: () => ({
+		data: { pages: [{ data: [] }] },
+		error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
+		fetchNextPage: vi.fn(),
+		hasNextPage: false,
+		isFetchNextPageError: false,
+		isFetching: false,
+		isFetchingNextPage: false,
+		isPending: false,
+		refetch: mocks.connectionsRefetch,
+	}),
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
+vi.mock("@/components/connections/add-connection-dialog", () => ({
+	AddConnectionDialog: () => null,
+}));
+vi.mock("@/components/connections/connection-requests-dialog", () => ({
+	ConnectionRequestsDialog: () => null,
+}));
+vi.mock("@/components/connections/request-detail", () => ({
+	RequestDetail: ({ request }: { request: ConnectionRequest }) => (
+		<section aria-label="Selected connection request">Request details for {request.fromUser.name}</section>
+	),
+}));
 vi.mock("@/lib/queries", () => ({
+	useConnectionRequests: (direction: string) => ({
+		data: mocks.routePage && direction === "incoming" ? [request()] : [],
+		error: null,
+		isFetching: false,
+		isPending: false,
+		refetch: vi.fn(),
+	}),
+	useOrganizations: () => ({ data: [] }),
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
@@ -90,11 +134,14 @@ function render(ui: React.ReactElement) {
 	return renderBare(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
+const { ConnectionsPage } = await import("./connections");
 const { PersonDetail } = await import("@/components/connections/person-detail");
 const { PeopleList } = await import("@/components/connections/people-list");
 
 beforeEach(() => {
 	mocks.profileError = false;
+	mocks.connectionsFailure = false;
+	mocks.routePage = false;
 });
 
 function connection(overrides: Partial<Connection> = {}): Connection {
@@ -163,6 +210,8 @@ describe("person detail", () => {
 			"/dashboard/chats",
 		);
 		expect(screen.getByText("Via Acme")).toBeInTheDocument();
+		expect(screen.queryByText(/Connected/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/8\/21\/2026/)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });
 		expect(mocks.chats).toHaveBeenCalledWith(undefined, {
@@ -240,12 +289,14 @@ describe("people list", () => {
 		const onSelect = vi.fn();
 		render(
 			<PeopleList
+				connectionError={null}
 				connections={[connection()]}
 				hasNextPage={false}
 				isFetchingNextPage={false}
 				isPending={false}
 				onAddContact={() => undefined}
 				onLoadMore={() => undefined}
+				onRetryConnections={() => undefined}
 				onRetryRequests={() => undefined}
 				onSearchChange={() => undefined}
 				onSelect={onSelect}
@@ -273,12 +324,14 @@ describe("people list", () => {
 	test("hides the requests group while searching", () => {
 		render(
 			<PeopleList
+				connectionError={null}
 				connections={[]}
 				hasNextPage={false}
 				isFetchingNextPage={false}
 				isPending={false}
 				onAddContact={() => undefined}
 				onLoadMore={() => undefined}
+				onRetryConnections={() => undefined}
 				onRetryRequests={() => undefined}
 				onSearchChange={() => undefined}
 				onSelect={() => undefined}
@@ -301,12 +354,14 @@ describe("people list", () => {
 		const viewHistory = vi.fn();
 		render(
 			<PeopleList
+				connectionError={null}
 				connections={[connection()]}
 				hasNextPage={false}
 				isFetchingNextPage={false}
 				isPending={false}
 				onAddContact={() => undefined}
 				onLoadMore={() => undefined}
+				onRetryConnections={() => undefined}
 				onRetryRequests={retry}
 				onSearchChange={() => undefined}
 				onSelect={() => undefined}
@@ -325,5 +380,21 @@ describe("people list", () => {
 		expect(retry).toHaveBeenCalledOnce();
 		await user.click(screen.getByRole("button", { name: "Request history" }));
 		expect(viewHistory).toHaveBeenCalledOnce();
+	});
+});
+
+describe("connections route", () => {
+	test("keeps successful pending requests usable when connections fail", async () => {
+		mocks.routePage = true;
+		mocks.connectionsFailure = true;
+		const user = userEvent.setup();
+
+		render(<ConnectionsPage />);
+
+		expect(screen.getByRole("region", { name: "Connection requests" })).toHaveTextContent("Alice");
+		expect(screen.getByRole("region", { name: "Selected connection request" })).toHaveTextContent("Alice");
+		expect(screen.getByText("Connections could not be loaded")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.connectionsRefetch).toHaveBeenCalledOnce();
 	});
 });

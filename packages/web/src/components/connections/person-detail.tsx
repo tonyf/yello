@@ -10,7 +10,6 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
-import { DATE_FORMAT } from "@/components/agents/types";
 import { initials } from "@/components/connections/people-list";
 import {
 	AlertDialog,
@@ -81,15 +80,8 @@ export function PersonDetail({
 							{handle ? (
 								<p className="mt-1 truncate font-mono text-sm text-muted-foreground">@{handle}</p>
 							) : null}
-							<p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-								<span>{connectionRelationship(connection, organizationName)}</span>
-								<span aria-hidden="true">·</span>
-								<span>
-									Connected{" "}
-									<time dateTime={connection.createdAt}>
-										{new Date(connection.createdAt).toLocaleDateString(undefined, DATE_FORMAT)}
-									</time>
-								</span>
+							<p className="mt-3 text-sm text-muted-foreground">
+								{connectionRelationship(connection, organizationName)}
 							</p>
 						</div>
 						{hasDirectConnection ? (

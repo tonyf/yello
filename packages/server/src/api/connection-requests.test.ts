@@ -164,4 +164,32 @@ describe("connection request targets", () => {
 			}),
 		);
 	});
+
+	it("preserves exact filtering for the legacy status query", async () => {
+		const response = await app.request("/?direction=incoming&status=rejected");
+
+		expect(response.status).toBe(200);
+		expect(mocks.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					toUserId: { eq: mocks.userId },
+					status: { eq: "rejected" },
+				},
+			}),
+		);
+	});
+
+	it("gives an explicit legacy status precedence over the UI scope", async () => {
+		const response = await app.request("/?direction=outgoing&scope=active&status=accepted");
+
+		expect(response.status).toBe(200);
+		expect(mocks.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: {
+					fromUserId: { eq: mocks.userId },
+					status: { eq: "accepted" },
+				},
+			}),
+		);
+	});
 });

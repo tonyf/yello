@@ -44,9 +44,10 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", ConnectionRequestListQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { direction, page, pageSize, scope } = c.req.valid("query");
+			const { direction, page, pageSize, scope, status } = c.req.valid("query");
 			const activeStatuses: ("pending" | "pending_send_approval")[] =
 				direction === "incoming" ? ["pending"] : ["pending_send_approval", "pending"];
+			const statusFilter = status ? { eq: status } : scope === "active" ? { in: activeStatuses } : undefined;
 
 			const rows = await db.query.connectionRequest.findMany({
 				with: {
@@ -78,11 +79,11 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 					direction === "incoming"
 						? {
 								toUserId: { eq: user.id },
-								...(scope === "active" ? { status: { in: activeStatuses } } : {}),
+								...(statusFilter ? { status: statusFilter } : {}),
 							}
 						: {
 								fromUserId: { eq: user.id },
-								...(scope === "active" ? { status: { in: activeStatuses } } : {}),
+								...(statusFilter ? { status: statusFilter } : {}),
 							},
 				orderBy: {
 					createdAt: "desc",

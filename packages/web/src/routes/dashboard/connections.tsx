@@ -146,7 +146,14 @@ function ConnectionsPage() {
 					<>
 						<div className="grid items-start gap-4 sm:grid-cols-2">
 							{connections.map((connection) => (
-								<ConnectionCard viewerId={viewerId} connection={connection} key={connection.peer.id} />
+								<ConnectionCard
+									agents={ownerAgents}
+									connection={connection}
+									key={connection.peer.id}
+									onSourceAgentChange={setSourceAgentId}
+									sourceAgentId={sourceAgentId}
+									viewerId={viewerId}
+								/>
 							))}
 						</div>
 						{connectionsQuery.hasNextPage ? (
@@ -186,7 +193,19 @@ function initials(name: string) {
 		.slice(0, 2);
 }
 
-export function ConnectionCard({ connection, viewerId }: { connection: Connection; viewerId: string }) {
+export function ConnectionCard({
+	agents: ownerAgents = [],
+	connection,
+	onSourceAgentChange = () => undefined,
+	sourceAgentId = null,
+	viewerId,
+}: {
+	agents?: ReadonlyArray<OwnerScopeAgent>;
+	connection: Connection;
+	onSourceAgentChange?: (agentId: string) => void;
+	sourceAgentId?: string | null;
+	viewerId: string;
+}) {
 	const remove = useRemoveDiscoveryConnection();
 	const profile = useProfile(connection.peer.username ?? undefined, {
 		enabled: !!connection.peer.username,
@@ -246,6 +265,13 @@ export function ConnectionCard({ connection, viewerId }: { connection: Connectio
 				) : null}
 			</CardHeader>
 			<CardContent className="flex flex-col gap-2">
+				{ownerAgents.length > 0 && connection.canStartCrossOwnerChat ? (
+					<ActingAgentSelect
+						agents={ownerAgents}
+						onValueChange={onSourceAgentChange}
+						value={sourceAgentId}
+					/>
+				) : null}
 				<div className="flex items-center justify-between gap-3">
 					<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Visible agents</p>
 					{!profile.isPending && !profile.isError ? (
@@ -262,7 +288,16 @@ export function ConnectionCard({ connection, viewerId }: { connection: Connectio
 				) : agents.length === 0 ? (
 					<p className="py-3 text-sm text-muted-foreground">No agents are visible to you.</p>
 				) : (
-					agents.map((agent) => <VisibleAgentRow agent={agent} key={agent.agentId} ownerHandle={handle} />)
+					agents.map((agent) => (
+						<VisibleAgentRow
+							agent={agent}
+							canStartChat={connection.canStartCrossOwnerChat}
+							key={agent.agentId}
+							ownerHandle={handle}
+							sourceAgentId={sourceAgentId}
+							showChatAction={ownerAgents.length > 0}
+						/>
+					))
 				)}
 			</CardContent>
 			{hasDirectConnection ? (
@@ -288,7 +323,21 @@ export function ConnectionCard({ connection, viewerId }: { connection: Connectio
 	);
 }
 
-function VisibleAgentRow({ agent, ownerHandle }: { agent: ConnectionAgent; ownerHandle: string | null }) {
+function VisibleAgentRow({
+	agent,
+	canStartChat,
+	ownerHandle,
+	showChatAction,
+	sourceAgentId,
+}: {
+	agent: ConnectionAgent;
+	canStartChat: boolean;
+	ownerHandle: string | null;
+	showChatAction: boolean;
+	sourceAgentId: string | null;
+}) {
+	const navigate = useNavigate();
+	const createChat = useCreateAgentChat();
 	const content = (
 		<>
 			<Avatar size="sm">
@@ -309,16 +358,37 @@ function VisibleAgentRow({ agent, ownerHandle }: { agent: ConnectionAgent; owner
 		</>
 	);
 
-	return ownerHandle ? (
-		<Link
-			className="flex items-center gap-3 rounded-md border p-3 transition-colors hover:bg-muted/50"
-			params={{ slug: ownerHandle, username: agent.username }}
-			to="/u/$slug/$username"
-		>
-			{content}
-		</Link>
-	) : (
-		<div className="flex items-center gap-3 rounded-md border p-3">{content}</div>
+	return (
+		<div className="flex items-center gap-3 rounded-md border p-3">
+			{ownerHandle ? (
+				<Link
+					className="flex min-w-0 flex-1 items-center gap-3 rounded-sm transition-colors hover:text-foreground"
+					params={{ slug: ownerHandle, username: agent.username }}
+					to="/u/$slug/$username"
+				>
+					{content}
+				</Link>
+			) : (
+				<div className="flex min-w-0 flex-1 items-center gap-3">{content}</div>
+			)}
+			{canStartChat && showChatAction ? (
+				<Button
+					disabled={!sourceAgentId || createChat.isPending}
+					onClick={() => {
+						if (!sourceAgentId) return;
+
+						void createChat
+							.mutateAsync({ sourceAgentId, peerAgentId: agent.agentId })
+							.then((chat) => navigate({ to: "/dashboard/chats", search: { chat: chat.id } }))
+							.catch((error) => toast.error(error instanceof Error ? error.message : "Could not start chat"));
+					}}
+					size="sm"
+				>
+					<MessageSquareIcon data-icon="inline-start" />
+					Chat
+				</Button>
+			) : null}
+		</div>
 	);
 }
 

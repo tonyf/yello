@@ -119,4 +119,41 @@ describe("raw connection cards", () => {
 
 		expect(screen.getByRole("button", { name: "Remove connection" })).toBeInTheDocument();
 	});
+
+	test("creates the first cross-owner chat with the selected eligible owned agent", async () => {
+		const user = userEvent.setup();
+
+		render(
+			<ConnectionCard
+				agents={[ownedAgent("private-source")]}
+				connection={connection()}
+				sourceAgentId="private-source"
+				viewerId="viewer-1"
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Chat" }));
+
+		expect(screen.getByLabelText("Acting agent")).toBeInTheDocument();
+		expect(mocks.createChat).toHaveBeenCalledWith({
+			sourceAgentId: "private-source",
+			peerAgentId: "peer-agent",
+		});
+		await waitFor(() =>
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/chats", search: { chat: "chat-1" } }),
+		);
+	});
+
+	test("does not offer chat creation when the relationship policy disallows it", () => {
+		render(
+			<ConnectionCard
+				agents={[ownedAgent("private-source")]}
+				connection={connection({ canStartCrossOwnerChat: false })}
+				sourceAgentId="private-source"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(screen.queryByLabelText("Acting agent")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Chat" })).not.toBeInTheDocument();
+	});
 });

@@ -1,9 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
-import type { ConnectionRequest } from "@/lib/api-types";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import type { ConnectionRequest } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
 	accept: vi.fn(),
@@ -40,9 +40,8 @@ vi.mock("@/lib/queries", () => ({
 const { ConnectionRequestCard } = await import("./connection-requests");
 
 function connectionRequest(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest {
-	return {
+	const base = {
 		id: "request-1",
-		direction: "incoming",
 		fromUserId: "00000000-0000-4000-8000-000000000001",
 		toUserId: "00000000-0000-4000-8000-000000000002",
 		proposedByAgentId: null,
@@ -60,39 +59,41 @@ function connectionRequest(overrides: Partial<ConnectionRequest> = {}): Connecti
 		},
 		proposedByAgent: null,
 		reason: null,
-		policy: null,
 		status: "pending",
 		createdAt: "2026-08-21T00:00:00.000Z",
 		sendApprovedAt: "2026-08-21T00:00:00.000Z",
 		sendDeniedAt: null,
 		acceptedAt: null,
 		rejectedAt: null,
-		...overrides,
 	};
+
+	if (overrides.direction === "outgoing") {
+		return {
+			...base,
+			direction: "outgoing",
+			policy: null,
+			...overrides,
+		} as ConnectionRequest;
+	}
+
+	return {
+		...base,
+		direction: "incoming",
+		...overrides,
+	} as ConnectionRequest;
 }
 
 describe("connection request policy privacy", () => {
 	beforeEach(() => vi.clearAllMocks());
 
-	test("incoming acceptance starts from the recipient default and never submits source instructions", async () => {
-		const privateSourceInstructions = "source-only-instructions-7d4f6d";
-		const request = connectionRequest({
-			policy: {
-				version: 1,
-				rules: {
-					communication: {
-						instructions: { mode: "review", text: privateSourceInstructions },
-					},
-				},
-			},
-		});
+	test("incoming acceptance starts from the recipient default", async () => {
+		const request = connectionRequest();
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
 		render(<ConnectionRequestCard request={request} />);
 		await user.click(screen.getByRole("button", { name: "Accept" }));
 
 		expect(screen.getByLabelText("Review instructions")).toHaveValue("");
-		expect(screen.queryByText(privateSourceInstructions)).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Save rules" }));
 
 		const payload = mocks.accept.mock.calls[0]?.[0] as {
@@ -103,7 +104,6 @@ describe("connection request policy privacy", () => {
 		expect(payload.policy.version).toBe(1);
 		expect(payload.policy.rules.communication?.pii?.modes).toEqual(DEFAULT_PII_MODES);
 		expect(payload.policy.rules.communication?.instructions).toBeUndefined();
-		expect(JSON.stringify(payload)).not.toContain(privateSourceInstructions);
 	});
 
 	test("outgoing send approval keeps the source owner's own policy", async () => {

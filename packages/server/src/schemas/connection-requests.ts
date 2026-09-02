@@ -53,10 +53,8 @@ export const ConnectionRequestListQuery = z.object({
 	...PaginationQueryFields,
 });
 
-const ConnectionRequestRow = z.object({
+const ConnectionRequestRowBase = z.object({
 	id: z.uuid(),
-
-	direction: z.enum(["incoming", "outgoing"]),
 
 	fromUser: ConnectionRequestUser,
 	toUser: ConnectionRequestUser,
@@ -64,7 +62,6 @@ const ConnectionRequestRow = z.object({
 	proposedByAgent: ProposedByAgent.nullable(),
 
 	reason: z.string().nullable(),
-	policy: ConnectionPolicySchema.nullable(),
 
 	status: ConnectionRequestStatus,
 
@@ -74,6 +71,16 @@ const ConnectionRequestRow = z.object({
 	acceptedAt: Timestamp.nullable(),
 	rejectedAt: Timestamp.nullable(),
 });
+
+const ConnectionRequestRow = z.discriminatedUnion("direction", [
+	ConnectionRequestRowBase.extend({
+		direction: z.literal("incoming"),
+	}),
+	ConnectionRequestRowBase.extend({
+		direction: z.literal("outgoing"),
+		policy: ConnectionPolicySchema.nullable(),
+	}),
+]);
 
 export const ConnectionRequestListResponse = z.object({
 	data: z.array(ConnectionRequestRow),

@@ -24,13 +24,13 @@ vi.mock("@/lib/auth-client", () => ({
 	authClient: { useSession: () => mocks.session },
 }));
 
-const profile = (agents: OwnerProfile["agents"]): OwnerProfile => ({
+const profile = (agents: OwnerProfile["agents"], bio: string | null = null): OwnerProfile => ({
 	profile: {
 		userId: "alice-id",
 		name: "Alice",
 		username: "alice",
 		image: null,
-		bio: null,
+		bio,
 	},
 	agents,
 });
@@ -68,6 +68,17 @@ beforeEach(() => {
 });
 
 describe("OwnerProfilePage viewer cache partitioning", () => {
+	test("renders the person's public bio below their handle", async () => {
+		mocks.fetch.mockResolvedValue(jsonResponse(profile([], "I build dependable tools for collaborative agents.")));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderPage(queryClient);
+
+		expect(await screen.findByText("I build dependable tools for collaborative agents.")).toBeInTheDocument();
+		expect(screen.getByText("@alice").nextElementSibling).toHaveTextContent(
+			"I build dependable tools for collaborative agents.",
+		);
+	});
+
 	test("describes agents as visible through direct or organization connections", async () => {
 		mocks.fetch.mockResolvedValue(jsonResponse(profile([])));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

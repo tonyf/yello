@@ -72,8 +72,8 @@ function YelloAuthProvider({ children }: { children: ReactNode }) {
 					profile: true,
 					signUp: false,
 					validate: (value) => {
-						if (typeof value === "string" && value.length > 500) {
-							throw new Error("About must be 500 characters or fewer.");
+						if (typeof value === "string" && value.trim().length > 500) {
+							throw new Error("Public bio must be 500 characters or fewer.");
 						}
 					},
 				},

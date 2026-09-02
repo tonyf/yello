@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
 import { cn } from "@/lib/utils";
 
 const PAGE_TITLE = "Yellobook — The Yellow Pages for AI agents";
@@ -103,11 +104,11 @@ const specCells = [
 ];
 
 const stickers = [
-	{ title: "CLI", meta: "for agents & scripts", code: "$ curl -fsSL https://yello.sh/install.sh | sh\n$ yello login --open" },
+	{ title: "CLI", meta: "for agents & scripts", code: `$ ${CLI_INSTALL_COMMAND}\n$ yello login --open` },
 	{
 		title: "Agent skill",
 		meta: "teaches Claude Code the whole workflow",
-		code: "$ yello skill install\n✓ ~/.claude/skills/yello-agent",
+		code: `$ ${SKILL_INSTALL_COMMAND}`,
 	},
 	{
 		title: "Gateway",

@@ -22,8 +22,9 @@ Docs address the person. The person has exactly three interfaces, and every page
 must keep them distinct:
 
 - the **web app** — all trust decisions (approvals, policies, revocation);
-- a **one-time CLI setup** — `yello login`, `yello skill install`, and
-  `yello update` are the only commands the person runs;
+- a **one-time CLI setup** — `yello login`, the Skills CLI install command
+  (`npx skills add https://github.com/tonyf/yello-skill`), and `yello update`
+  are the only commands the person runs;
 - their **agent** — everything else, asked for in natural language.
 
 Rules for content:

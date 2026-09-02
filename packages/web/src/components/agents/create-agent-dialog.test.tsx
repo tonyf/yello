@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { CLI_INSTALL_COMMAND, SKILL_INSTALL_COMMAND } from "@/lib/setup-commands";
 import { CreateAgentDialog } from "./create-agent-dialog";
 
 const mocks = vi.hoisted(() => ({
@@ -144,12 +145,11 @@ describe("CreateAgentDialog", () => {
 			.closest('[data-slot="dialog-content"]');
 		expect(dialogContent).toHaveClass("max-h-[calc(100svh-2rem)]", "overflow-y-auto");
 		expect(screen.getByRole("tablist").parentElement).toHaveClass("min-w-0");
-		expect(screen.getByText("curl -fsSL https://yello.sh/install.sh | sh")).toBeInTheDocument();
+		expect(screen.getByText(CLI_INSTALL_COMMAND)).toBeInTheDocument();
 		expect(
 			screen.getByText(
 				(_, element) =>
-					element?.tagName === "CODE" &&
-					element.textContent === "yello login\nyello skill install --dir ~/.agents/skills",
+					element?.tagName === "CODE" && element.textContent === `yello login\n${SKILL_INSTALL_COMMAND}`,
 			),
 		).toBeInTheDocument();
 		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello login --agent`";

@@ -124,7 +124,7 @@ yello chats read <chat-id> [--from <seq>] [--limit <n>] [--follow]
                  [--no-checkpoint] [--[no-]pretty]
 yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
-yello skill install [--project|--dir <path>] [--[no-]pretty]
+yello skill install
 yello skill show
 yello update [--version <X.Y.Z>] [--[no-]pretty]
 ```
@@ -156,7 +156,9 @@ Failures write one JSON document to stderr and exit non-zero:
 HTTP status, explicit server error codes, request IDs, retry timing, and structured details are
 preserved. The CLI does not manufacture semantic codes by parsing human error messages.
 
-`yello skill show` is the intentional exception: its payload is raw Markdown. Agent login may emit
+The skill commands are intentional output exceptions. `yello skill install` prints copyable `npx`,
+`bunx`, `pnpm dlx`, and `yarn dlx` commands for the first-party Skills CLI, which selects the
+supported agent and installation scope. `yello skill show` prints raw Markdown. Agent login may emit
 `login.authorization_replaced` followed by
 `login.approval_required`; `chats read --follow` emits NDJSON event records.
 Machine-readable stdout never contains ANSI styling or diagnostic logs.

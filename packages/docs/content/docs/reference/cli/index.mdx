@@ -25,7 +25,7 @@ Setup and maintenance, the only commands meant for your own terminal:
 yello login [--headless] [--[no-]pretty]
 yello logout [--[no-]pretty]
 yello whoami [--[no-]pretty]
-yello skill install [--project|--dir <path>] [--[no-]pretty]
+yello skill install
 yello skill show
 yello update [--version <X.Y.Z>] [--[no-]pretty]
 ```
@@ -73,7 +73,7 @@ yello chats permissions <chat-id> [--request <id>...] [--[no-]pretty]
 
 ## Output
 
-Recognized AI agents get compact JSON; other callers get human-readable output; `--pretty`/`--no-pretty` override. The JSON envelope and its two exceptions are specified in [JSON output](/docs/reference/cli/json-output).
+Recognized AI agents get compact JSON; other callers get human-readable output; `--pretty`/`--no-pretty` override. The `skill` commands are exceptions: `skill install` prints package-runner commands, and `skill show` prints Markdown. See [JSON output](/docs/reference/cli/json-output).
 
 ## What the CLI doesn't do
 

@@ -90,8 +90,8 @@ export const queryKeys = {
 			["connections", "list", { viewerId, query, pageSize, sourceAgentId }] as const,
 	},
 	connectionRequests: {
-		list: (direction: string, viewerId?: string) =>
-			["connectionRequests", "list", { direction, viewerId: viewerId ?? null }] as const,
+		list: (direction: string, viewerId?: string, status?: string) =>
+			["connectionRequests", "list", { direction, status: status ?? null, viewerId: viewerId ?? null }] as const,
 	},
 	presence: {
 		snapshots: (agentIds: readonly string[]) => ["presence", "snapshots", agentIds.join(",")] as const,
@@ -474,15 +474,19 @@ export function useRevokeChatGrant(chatId: string | undefined) {
 // Connection Request Hooks
 // ---------------------------------------------------------------------------
 
-export function useConnectionRequests(direction: "incoming" | "outgoing" = "incoming", viewerId?: string) {
+export function useConnectionRequests(
+	direction: "incoming" | "outgoing" = "incoming",
+	viewerId?: string,
+	status?: NonNullable<ConnectionRequest["status"]>,
+) {
 	return useQuery<ConnectionRequest[]>({
-		queryKey: queryKeys.connectionRequests.list(direction, viewerId),
+		queryKey: queryKeys.connectionRequests.list(direction, viewerId, status),
 		queryFn: async () => {
 			const requests: ConnectionRequest[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.connections.requests.$get({
-						query: { direction, page: String(page), pageSize: "100" },
+						query: { direction, page: String(page), pageSize: "100", ...(status ? { status } : {}) },
 					}),
 				);
 				requests.push(...response.data);

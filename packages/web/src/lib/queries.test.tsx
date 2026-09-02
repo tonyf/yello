@@ -202,6 +202,22 @@ describe("current API queries", () => {
 			expect.objectContaining({ method: "GET", credentials: "include" }),
 		);
 	});
+
+	test("filters connection requests by status", async () => {
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({
+				data: [{ id: "request-1", status: "pending" }],
+				pagination: { page: 1, pageSize: 100, hasMore: false },
+			}),
+		);
+		const { result } = renderHook(() => useConnectionRequests("incoming", "viewer-1", "pending"), { wrapper });
+
+		await waitFor(() => expect(result.current.data).toHaveLength(1));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/connections/requests?direction=incoming&page=1&pageSize=100&status=pending",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
 });
 
 describe("relationship cache invalidation", () => {

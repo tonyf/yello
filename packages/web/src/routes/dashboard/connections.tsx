@@ -65,13 +65,12 @@ function ConnectionsPage() {
 	const query = useDebouncedValue(search);
 	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: effectiveSourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
-	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined);
-	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined);
-	const pendingIncomingCount =
-		incomingRequestsQuery.data?.filter((request) => request.status === "pending").length ?? 0;
-	const pendingOutgoingApprovalCount =
-		outgoingRequestsQuery.data?.filter((request) => request.status === "pending_send_approval").length ?? 0;
+	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined, "pending");
+	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined, "pending_send_approval");
+	const pendingIncomingCount = incomingRequestsQuery.data?.length ?? 0;
+	const pendingOutgoingApprovalCount = outgoingRequestsQuery.data?.length ?? 0;
 	const pendingRequestCount = pendingIncomingCount + pendingOutgoingApprovalCount;
+	const showOwnerAgents = agents.length > 1;
 
 	const closeModal = () => void navigate({ search: {}, replace: true });
 	const openModal = (nextModal: "add" | "requests") =>
@@ -119,14 +118,14 @@ function ConnectionsPage() {
 				</div>
 			</header>
 			<main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 lg:p-8">
-				{connectionsQuery.isPending ? (
+				{connectionsQuery.isPending || agentsQuery.isPending ? (
 					<div className="grid gap-4 md:grid-cols-2">
 						<Skeleton className="h-52" />
 						<Skeleton className="h-52" />
 					</div>
 				) : connectionsQuery.isError ? (
 					<ConnectionsError error={connectionsQuery.error} retry={connectionsQuery.refetch} />
-				) : connections.length === 0 ? (
+				) : connections.length === 0 && !showOwnerAgents ? (
 					<RelationshipEmpty
 						description={
 							query
@@ -146,7 +145,7 @@ function ConnectionsPage() {
 				) : (
 					<>
 						<div className="grid gap-4 md:grid-cols-2">
-							{agents.length > 1 ? <OwnerAgentsCard agents={agents} sourceAgent={sourceAgent} /> : null}
+							{showOwnerAgents ? <OwnerAgentsCard agents={agents} sourceAgent={sourceAgent} /> : null}
 							{connections.map((connection) => (
 								<ConnectionCard
 									viewerId={viewerId}

@@ -1,8 +1,8 @@
 import { db } from "@server/db";
 import * as schema from "@server/db/schema";
-import { normalizeUsername } from "@server/protocol/username";
 import type { AuthenticatedAuthType } from "@server/features/auth";
 import { requireAgentCapability, requireAuth, requireHuman } from "@server/features/auth";
+import { normalizeUsername } from "@server/protocol/username";
 import {
 	ConnectionRequestActionBody,
 	ConnectionRequestActionResponse,
@@ -40,7 +40,7 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 		validator("query", ConnectionRequestListQuery),
 		async (c) => {
 			const user = c.get("user");
-			const { direction, page, pageSize } = c.req.valid("query");
+			const { direction, page, pageSize, status } = c.req.valid("query");
 
 			const rows = await db.query.connectionRequest.findMany({
 				with: {
@@ -74,11 +74,13 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 								toUserId: {
 									eq: user.id,
 								},
+								...(status ? { status: { eq: status } } : {}),
 							}
 						: {
 								fromUserId: {
 									eq: user.id,
 								},
+								...(status ? { status: { eq: status } } : {}),
 							},
 				orderBy: {
 					createdAt: "desc",

@@ -1,5 +1,6 @@
-import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Link, useMatchRoute, useRouterState } from "@tanstack/react-router";
 import { BotIcon, MessageSquareIcon, UsersRoundIcon } from "lucide-react";
+import { useEffect } from "react";
 import { NavUser } from "@/components/nav-user";
 import { OrgSwitcher } from "@/components/org-switcher";
 import {
@@ -28,6 +29,11 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	const { data: session } = authClient.useSession();
 	const matchRoute = useMatchRoute();
 	const { setOpenMobile } = useSidebar();
+	const locationHref = useRouterState({ select: (state) => state.location.href });
+
+	useEffect(() => {
+		if (locationHref) setOpenMobile(false);
+	}, [locationHref, setOpenMobile]);
 
 	const user = session?.user;
 
@@ -50,7 +56,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 										isActive={!!matchRoute({ to: item.to })}
 										tooltip={item.title}
 									>
-										<Link onClick={() => setOpenMobile(false)} to={item.to}>
+										<Link to={item.to}>
 											<item.icon />
 											<span>{item.title}</span>
 										</Link>

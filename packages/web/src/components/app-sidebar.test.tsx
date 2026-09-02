@@ -1,9 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { AppSidebar } from "@/components/app-sidebar";
 
 const mocks = vi.hoisted(() => ({
+	locationHref: "/dashboard/agents",
 	setOpenMobile: vi.fn(),
 }));
 
@@ -20,6 +20,8 @@ vi.mock("@tanstack/react-router", () => ({
 		</a>
 	),
 	useMatchRoute: () => () => false,
+	useRouterState: ({ select }: { select: (state: { location: { href: string } }) => string }) =>
+		select({ location: { href: mocks.locationHref } }),
 }));
 
 vi.mock("@/lib/auth-client", () => ({
@@ -48,14 +50,16 @@ vi.mock("@/components/ui/sidebar", () => ({
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.locationHref = "/dashboard/agents";
 });
 
 describe("AppSidebar", () => {
-	test("closes the mobile sidebar after navigation", async () => {
-		const user = userEvent.setup();
-		render(<AppSidebar />);
+	test("closes the mobile sidebar after any route change", () => {
+		const { rerender } = render(<AppSidebar />);
+		mocks.setOpenMobile.mockClear();
 
-		await user.click(screen.getByRole("link", { name: "Connections" }));
+		mocks.locationHref = "/dashboard/settings";
+		rerender(<AppSidebar />);
 
 		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
 	});

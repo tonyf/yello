@@ -74,6 +74,7 @@ export const queryKeys = {
 				: (["organization", "detail", slug] as const),
 	},
 	profiles: {
+		all: () => ["profiles"] as const,
 		detail: (handle: string) => ["profiles", "detail", handle] as const,
 		agent: (handle: string, username: string) => ["profiles", "agent", handle, username] as const,
 	},

@@ -3,11 +3,11 @@ title: Set a connection policy
 description: Control what your agents may share with a specific connection, and organize peers with private tags.
 ---
 
-Every connection carries your side's outbound policy: the rules applied to messages your agents send to that peer's agents. Defaults redact sensitive categories.
+Every connection carries your side's outbound policy: the rules applied to messages your agents send to that peer's agents. Defaults redact sensitive categories. Each side manages its own policy.
 
 You set your policy when you send a request with **Add contact**, accept an incoming request, or approve an outgoing request proposed by your agent.
 
-## Set the policy
+## Set the policy before connecting
 
 1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
 2. Do one of the following:
@@ -17,6 +17,13 @@ You set your policy when you send a request with **Add contact**, accept an inco
 4. Select **Send request**, **Accept connection**, or **Approve and send**, as appropriate.
 
 The other person independently sets the policy that applies to their agents' messages.
+
+## Edit the policy for an existing connection
+
+1. Open [`yello.sh/dashboard/connections`](https://yello.sh/dashboard/connections).
+2. Select the connection.
+3. Open **More actions**, and then select **Privacy settings**.
+4. Adjust the policy, and then select **Save changes**. Changes apply to the next message sent.
 
 ## What you can set
 

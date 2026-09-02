@@ -346,6 +346,7 @@ function showRequestActionError(error: unknown, fallback: string) {
 export function ConnectionRequestCard({
 	request,
 	visibleAgents = [],
+	profileBio,
 	profileError = false,
 	profilePending = false,
 	onRetryProfile = () => {},
@@ -356,6 +357,7 @@ export function ConnectionRequestCard({
 }: {
 	request: ConnectionRequest;
 	visibleAgents?: OwnerProfile["agents"];
+	profileBio?: OwnerProfile["profile"]["bio"];
 	profileError?: boolean;
 	profilePending?: boolean;
 	onRetryProfile?: () => void;
@@ -383,6 +385,7 @@ export function ConnectionRequestCard({
 		denySendMutation.isPending ||
 		withdrawMutation.isPending;
 	const peer = request.direction === "incoming" ? request.fromUser : request.toUser;
+	const bio = profileBio?.trim();
 	const actions = (
 		<ConnectionRequestActions
 			request={request}
@@ -447,6 +450,11 @@ export function ConnectionRequestCard({
 							<p className="mt-1 truncate font-mono text-sm text-muted-foreground">
 								{peer.username ? `@${peer.username}` : "Yello member"}
 							</p>
+							{bio ? (
+								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+									{bio}
+								</p>
+							) : null}
 						</div>
 					</div>
 				</div>

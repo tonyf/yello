@@ -243,6 +243,26 @@ describe("connection request hierarchy", () => {
 		expect(screen.getByText("Agents hidden until connected")).toBeInTheDocument();
 	});
 
+	test("shows a trimmed multiline public bio in the profile identity hierarchy", () => {
+		render(
+			<ConnectionRequestCard
+				profileBio={"  Builds dependable tools.\nWith extraordinarilylongidentifiers.  "}
+				request={connectionRequest()}
+			/>,
+		);
+
+		const bio = screen.getByText(/Builds dependable tools/);
+		expect(bio).toHaveTextContent("Builds dependable tools. With extraordinarilylongidentifiers.");
+		expect(bio).toHaveClass("whitespace-pre-wrap", "break-words");
+		expect(screen.getByText("@alice").nextElementSibling).toBe(bio);
+	});
+
+	test("does not render a blank public bio", () => {
+		render(<ConnectionRequestCard profileBio={" \n\t "} request={connectionRequest()} />);
+
+		expect(screen.getByText("@alice").nextElementSibling).toBeNull();
+	});
+
 	test("does not describe accepted request history as disconnected", () => {
 		render(
 			<ConnectionRequestCard

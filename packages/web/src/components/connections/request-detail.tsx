@@ -41,6 +41,7 @@ export function RequestDetail({
 				policyAction={policyAction}
 				profileError={profile.isError}
 				profilePending={profile.isFetching}
+				profileBio={profile.data?.profile.bio}
 				request={request}
 				visibleAgents={profile.data?.agents}
 			/>

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	agent: null as { id: string; userId: string } | null,
 	grants: ["swarms:read", "swarms:manage"] as string[],
 	transaction: vi.fn(),
+	insert: vi.fn(),
 	swarmFindMany: vi.fn(),
 	memberFindMany: vi.fn(),
 	profileFindFirst: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/db", () => ({
 	db: {
 		transaction: mocks.transaction,
+		insert: mocks.insert,
 		query: {
 			swarm: { findMany: mocks.swarmFindMany },
 			swarmMember: { findMany: mocks.memberFindMany },
@@ -151,14 +153,16 @@ describe("swarm routes", () => {
 
 	it("generates a name for a human caller and skips enrollment", async () => {
 		actAs(null);
-		const tx = transactionHandle(swarm, [swarm]);
-		mocks.transaction.mockImplementation(async (operation) => operation(tx.handle));
+		const returning = vi.fn().mockResolvedValue([swarm]);
+		const values = vi.fn().mockReturnValue({ returning });
+		mocks.insert.mockReturnValue({ values });
 
 		const response = await post("/");
 
 		expect(response.status).toBe(201);
-		expect(tx.values).toHaveBeenCalledOnce();
-		expect(tx.values.mock.calls[0]?.[0]).toMatchObject({ name: expect.stringMatching(/^swarm-[a-z2-9]{4}$/) });
+		expect(mocks.transaction).not.toHaveBeenCalled();
+		expect(values).toHaveBeenCalledOnce();
+		expect(values.mock.calls[0]?.[0]).toMatchObject({ name: expect.stringMatching(/^swarm-[a-z2-9]{4}$/) });
 		expect(await response.json()).toMatchObject({ membership: null });
 	});
 

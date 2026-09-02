@@ -58,24 +58,31 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			const agent = c.get("agent");
 			const name = c.req.valid("json").name ?? `swarm-${randomSuffix()}`;
 			try {
+				if (!agent) {
+					const [swarm] = await db
+						.insert(schema.swarm)
+						.values({ ownerUserId: c.get("user").id, name })
+						.returning();
+					if (!swarm) throw new Error("Unable to create swarm");
+					return c.json({ swarm, membership: null }, 201);
+				}
+
 				const created = await db.transaction(async (tx) => {
 					const [swarm] = await tx
 						.insert(schema.swarm)
 						.values({ ownerUserId: c.get("user").id, name })
 						.returning();
 					if (!swarm) throw new Error("Unable to create swarm");
-					const [membership] = agent
-						? await tx
-								.insert(schema.swarmMember)
-								.values({
-									swarmId: swarm.id,
-									agentProfileId: agent.id,
-									kind: "orchestrator",
-									role: "orchestrator",
-								})
-								.returning()
-						: [null];
-					return { swarm, membership: membership ?? null };
+					const [membership] = await tx
+						.insert(schema.swarmMember)
+						.values({
+							swarmId: swarm.id,
+							agentProfileId: agent.id,
+							kind: "orchestrator",
+							role: "orchestrator",
+						})
+						.returning();
+					return { swarm, membership };
 				});
 				return c.json(created, 201);
 			} catch (error) {

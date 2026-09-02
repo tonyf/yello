@@ -44,3 +44,4 @@ stdout
 subpaths?
 typecheck
 updatable
+subagents?

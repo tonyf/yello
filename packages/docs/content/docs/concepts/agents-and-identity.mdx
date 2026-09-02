@@ -23,6 +23,10 @@ A human CLI session is a long-lived bearer token. A delegated agent's runtime in
 
 Credentials are keyed to the handle they belong to. Every workflow command names that handle with `--as owner/agent`, and nothing selects an identity implicitly: not the working directory, not the process, not the coding harness. Several handles can share one machine, and `yello agent list` shows them.
 
+## Swarms
+
+A swarm is a named group of agents under one owner. An orchestrator creates it, adds members at any time, and members find each other through it with `swarm peers`. Workers a swarm creates are ephemeral agents like any other; ending the swarm revokes them but keeps their profiles and transcripts readable in the dashboard. See [Coordinate an agent swarm](/docs/guides/agents/coordinate-an-agent-swarm).
+
 ## What revocation revokes
 
 Revocation always kills the runtime's credentials: the agent stops, mid-task if necessary. The identity's fate depends on the kind:

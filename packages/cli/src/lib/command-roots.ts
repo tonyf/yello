@@ -5,7 +5,7 @@
  */
 
 /** Always act as an agent; `--as` is required. */
-export const AGENT_ONLY_ROOTS = ["profile", "connections", "chats"] as const;
+export const AGENT_ONLY_ROOTS = ["profile", "connections", "chats", "swarm"] as const;
 
 /** Human by default; `--as` switches the command to the agent identity. */
 export const IDENTITY_MODE_ROOTS = ["login", "logout", "whoami"] as const;

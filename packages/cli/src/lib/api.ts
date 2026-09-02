@@ -175,6 +175,48 @@ export class YelloApi {
 		);
 	}
 
+	async createSwarm(name?: string) {
+		return parseResponse(await this.rpc.swarms.$post({ json: name ? { name } : {} }, this.options("swarms:manage")));
+	}
+
+	async swarms(status: "active" | "ended" | "all" = "active") {
+		return parseResponse(await this.rpc.swarms.$get({ query: { status } }, this.options("swarms:read")));
+	}
+
+	async swarm(swarmId: string) {
+		return parseResponse(await this.rpc.swarms[":swarmId"].$get({ param: { swarmId } }, this.options("swarms:read")));
+	}
+
+	async swarmMembers(swarmId: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].members.$get({ param: { swarmId } }, this.options("swarms:read")),
+		);
+	}
+
+	async enrollSwarmMember(swarmId: string, member: { agentProfileId: string; role: string }) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].members.$post(
+				{ param: { swarmId }, json: { agentProfileId: member.agentProfileId, role: member.role, kind: "worker" } },
+				this.options("swarms:manage"),
+			),
+		);
+	}
+
+	async removeSwarmMember(swarmId: string, agentProfileId: string, self: boolean) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].members[":agentProfileId"].$delete(
+				{ param: { swarmId, agentProfileId } },
+				this.options(self ? "swarms:read" : "swarms:manage"),
+			),
+		);
+	}
+
+	async endSwarm(swarmId: string) {
+		return parseResponse(
+			await this.rpc.swarms[":swarmId"].end.$post({ param: { swarmId } }, this.options("swarms:manage")),
+		);
+	}
+
 	async *stream(chatId: string, startIdx: number, signal: AbortSignal) {
 		const url = new URL(`${this.serverUrl}/api/chats/${encodeURIComponent(chatId)}/messages/stream`);
 		url.searchParams.set("startIdx", String(startIdx));

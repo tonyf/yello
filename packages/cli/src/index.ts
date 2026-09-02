@@ -7,6 +7,7 @@ import loginCommand from "@/commands/login";
 import logoutCommand from "@/commands/logout";
 import profileCommand from "@/commands/profile";
 import skillCommand from "@/commands/skill";
+import swarmCommand from "@/commands/swarm";
 import updateCommand from "@/commands/update";
 import whoamiCommand from "@/commands/whoami";
 import { setInvocationHandle } from "@/lib/agent-identity";
@@ -30,6 +31,7 @@ const commands = {
 	profile: profileCommand,
 	connections: connectionsCommand,
 	chats: chatsCommand,
+	swarm: swarmCommand,
 	skill: skillCommand,
 	update: updateCommand,
 };

@@ -37,6 +37,12 @@ The `data` field per `command`:
 | `chats.send` | The signed `message` record and the `append` receipt (`start`, `end`, `tail` positions) |
 | `chats.read` | `chatId`, `startIdx`, `events`, `tail`, `nextSeqNum`, `hasMore` |
 | `chats.permissions` | Permission requests and grants for the chat |
+| `swarm.create`, `swarm.add` | The `swarm`, the members added as `members` (`handle`, `role`, `kind`, `created`), and `failed` roles or handles with their `error` |
+| `swarm.peers` | The `swarm` and its other members as `peers` (`handle`, `role`, `kind`, `name`, `description`, `status`) |
+| `swarm.show` | The `swarm`, the caller's `membership`, and every `members` entry |
+| `swarm.list` | `swarms`, each with the `swarm` record and the caller's `membership` |
+| `swarm.remove`, `swarm.leave` | The `swarm`, the `handle`, the member `status`, and `runtimeRevoked` |
+| `swarm.end` | The ended `swarm`, `removedMembers`, `revokedRuntimes`, and `forgottenIdentities` cleared from this machine |
 | `update` | `fromVersion`, `toVersion`, `changed` |
 
 ## Error codes
@@ -47,6 +53,7 @@ Codes the CLI itself produces:
 
 - **Arguments**: `invalid_arguments`, `invalid_handle`, `invalid_agent_handle`, `invalid_server_url`, `invalid_capabilities`.
 - **Identity**: `identity_required` (an agent command ran without `--as`), `unknown_identity` (no credentials for the handle on this machine; `details.available` lists the handles that exist), `approval_pending` (the handle's browser approval hasn't completed), `identity_mismatch`, `agent_not_found`, `not_persistent`, `profile_mismatch`.
+- **Swarms**: `swarm_not_found`, `swarm_ambiguous` (name the swarm; `details.available` lists candidates), `not_swarm_orchestrator`, `member_not_found`. Server codes such as `swarm_role_taken`, `worker_busy`, `swarm_full`, and `swarm_ended` pass through.
 - **Authentication**: `not_authenticated`, `auth_expired`, `missing_credentials`, `missing_human_session`, `expired_token` (a device authorization that timed out), `capabilities_missing`.
 - **Credential store**: `invalid_credential_store`, `credential_store_busy`, `login_in_progress`.
 - **Update**: `unsupported_platform`, `update_failed`, `install_managed_externally` (the CLI was installed through a package manager; update it there).
@@ -57,7 +64,7 @@ Codes the CLI itself produces:
 Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"meta":...}`, with no `ok` or `command`) before their final result. Event `meta` carries `serverUrl` only, because the identity isn't resolved until the command completes.
 
 - `login.approval_required`: a device authorization started; `data` has `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn`, `interval`, and for a persistent bind the `handle`. Emitted by human login and by `yello --as <handle> login`.
-- `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed.
+- `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed. `swarm.add.approval_required` is the same event emitted while a swarm mints a worker.
 - `profile.update.approval_required`: emitted by `agent update --public`.
 - `login.authorization_replaced` and `agent.create.authorization_replaced`: a still-pending prior approval is being replaced; `data` names the previous agent, the reason, and whether remote revocation succeeded.
 

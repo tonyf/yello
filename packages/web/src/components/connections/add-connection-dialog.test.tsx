@@ -1,0 +1,113 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+	createRequest: vi.fn(),
+	profile: vi.fn(),
+	toastSuccess: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+	toast: { error: vi.fn(), success: mocks.toastSuccess },
+}));
+
+vi.mock("@/lib/auth-client", () => ({
+	authClient: { useSession: () => ({ data: { user: { id: "viewer-1" } } }) },
+}));
+
+vi.mock("@/lib/discovery-queries", () => ({
+	useCreateDiscoveryConnectionRequest: () => ({ isPending: false, mutateAsync: mocks.createRequest }),
+}));
+
+vi.mock("@/lib/queries", () => ({
+	useProfile: (handle?: string) => {
+		mocks.profile(handle);
+		return handle
+			? {
+					data: { profile: { name: "Bob", username: "bob" } },
+					isError: false,
+					isPending: false,
+				}
+			: { data: undefined, isError: false, isPending: true };
+	},
+}));
+
+vi.mock("@/components/ui/button", () => ({
+	Button: ({ children, ...props }: React.ComponentProps<"button">) => <button {...props}>{children}</button>,
+}));
+
+vi.mock("@/components/ui/card", () => ({
+	Card: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	CardContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	CardFooter: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	CardHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	CardTitle: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+}));
+
+vi.mock("@/components/ui/dialog", () => ({
+	Dialog: ({ children, open }: React.PropsWithChildren<{ open: boolean }>) => (open ? <div>{children}</div> : null),
+	DialogContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	DialogDescription: ({ children }: React.PropsWithChildren) => <p>{children}</p>,
+	DialogFooter: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	DialogHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	DialogTitle: ({ children }: React.PropsWithChildren) => <h2>{children}</h2>,
+}));
+
+vi.mock("@/components/ui/field", () => ({
+	Field: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	FieldGroup: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+	FieldLabel: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
+}));
+
+vi.mock("@/components/ui/input", () => ({
+	Input: (props: React.ComponentProps<"input">) => <input {...props} />,
+}));
+
+vi.mock("@/components/ui/spinner", () => ({ Spinner: () => <span>Loading</span> }));
+
+const { AddConnectionDialog } = await import("./add-connection-dialog");
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((nextResolve) => {
+		resolve = nextResolve;
+	});
+	return { promise, resolve };
+}
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	mocks.createRequest.mockResolvedValue({});
+});
+
+describe("AddConnectionDialog", () => {
+	test("allows the initial handle lookup while its disabled query is pending", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "@bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+
+		await waitFor(() => expect(mocks.profile).toHaveBeenLastCalledWith("bob"));
+		expect(screen.getByText("Bob")).toBeInTheDocument();
+	});
+
+	test("does not restore a completed request after the dialog closes", async () => {
+		const pendingRequest = deferred<object>();
+		mocks.createRequest.mockReturnValue(pendingRequest.promise);
+		const user = userEvent.setup();
+		const { rerender } = render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
+		pendingRequest.resolve({});
+		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await waitFor(() => expect(screen.getByPlaceholderText("@person")).toBeInTheDocument());
+		expect(screen.queryByText("Request sent")).not.toBeInTheDocument();
+		expect(mocks.toastSuccess).not.toHaveBeenCalled();
+	});
+});

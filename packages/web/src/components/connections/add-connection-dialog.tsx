@@ -1,5 +1,5 @@
 import { SearchIcon, UserPlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,8 +27,15 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 	const [input, setInput] = useState("");
 	const [handle, setHandle] = useState<string>();
 	const [sentTo, setSentTo] = useState<string>();
+	const dialogEpoch = useRef(0);
+	const previousOpen = useRef(open);
 	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
 	const request = useCreateDiscoveryConnectionRequest();
+
+	if (previousOpen.current !== open) {
+		previousOpen.current = open;
+		dialogEpoch.current += 1;
+	}
 
 	useEffect(() => {
 		if (open) return;
@@ -38,6 +45,7 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 	}, [open]);
 
 	const normalizedInput = normalizeHandle(input);
+	const isLookingUp = !!handle && profile.isPending;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -85,12 +93,8 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 									/>
 								</Field>
 							</FieldGroup>
-							<Button disabled={!normalizedInput || profile.isPending} type="submit">
-								{profile.isPending ? (
-									<Spinner data-icon="inline-start" />
-								) : (
-									<SearchIcon data-icon="inline-start" />
-								)}
+							<Button disabled={!normalizedInput || isLookingUp} type="submit">
+								{isLookingUp ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
 								Look up
 							</Button>
 						</form>
@@ -119,9 +123,11 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 										onClick={() => {
 											const username = profile.data?.profile.username;
 											if (!username) return;
+											const requestEpoch = dialogEpoch.current;
 											void request
 												.mutateAsync({ username })
 												.then(() => {
+													if (!open || requestEpoch !== dialogEpoch.current) return;
 													setSentTo(username);
 													toast.success("Connection request sent");
 												})

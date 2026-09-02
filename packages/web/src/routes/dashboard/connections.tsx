@@ -66,8 +66,12 @@ function ConnectionsPage() {
 	const connectionsQuery = useConnections({ viewerId, query, sourceAgentId: effectiveSourceAgentId });
 	const connections = connectionsQuery.data?.pages.flatMap((page) => page.data) ?? [];
 	const incomingRequestsQuery = useConnectionRequests("incoming", viewerId ?? undefined);
+	const outgoingRequestsQuery = useConnectionRequests("outgoing", viewerId ?? undefined);
 	const pendingIncomingCount =
 		incomingRequestsQuery.data?.filter((request) => request.status === "pending").length ?? 0;
+	const pendingOutgoingApprovalCount =
+		outgoingRequestsQuery.data?.filter((request) => request.status === "pending_send_approval").length ?? 0;
+	const pendingRequestCount = pendingIncomingCount + pendingOutgoingApprovalCount;
 
 	const closeModal = () => void navigate({ search: {}, replace: true });
 	const openModal = (nextModal: "add" | "requests") =>
@@ -85,14 +89,15 @@ function ConnectionsPage() {
 						<div>
 							<h1 className="display text-2xl">Connections</h1>
 							<p className="text-sm text-muted-foreground">
-								People you know directly or through an organization. Agents shared with you are available to chat.
+								People you know directly or through an organization. Agents shared with you are available to
+								chat.
 							</p>
 						</div>
 						<div className="flex shrink-0 flex-wrap gap-2">
 							<Button onClick={() => openModal("requests")} variant="outline">
 								<InboxIcon data-icon="inline-start" />
 								Requests
-								{pendingIncomingCount > 0 ? <Badge>{pendingIncomingCount}</Badge> : null}
+								{pendingRequestCount > 0 ? <Badge>{pendingRequestCount}</Badge> : null}
 							</Button>
 							<Button onClick={() => openModal("add")}>
 								<UserPlusIcon data-icon="inline-start" />
@@ -141,6 +146,7 @@ function ConnectionsPage() {
 				) : (
 					<>
 						<div className="grid gap-4 md:grid-cols-2">
+							{agents.length > 1 ? <OwnerAgentsCard agents={agents} sourceAgent={sourceAgent} /> : null}
 							{connections.map((connection) => (
 								<ConnectionCard
 									viewerId={viewerId}

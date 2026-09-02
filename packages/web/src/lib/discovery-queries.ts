@@ -158,6 +158,9 @@ export function useUpdateConnectionPreference({ peerUserId, viewerId }: { peerUs
 			parseApiResponse(api.connections[":peerUserId"].$patch({ param: { peerUserId }, json: { policy } })),
 		onSuccess: (preference) => {
 			queryClient.setQueryData(queryKeys.connections.preference(viewerId, peerUserId), preference);
+			// Inactive queries retain old data after invalidation and can seed a remounted
+			// policy form before their refetch completes. Evict those stale snapshots.
+			queryClient.removeQueries({ queryKey: queryKeys.chats.policies(), type: "inactive" });
 			void queryClient.invalidateQueries({ queryKey: queryKeys.chats.policies() });
 		},
 	});

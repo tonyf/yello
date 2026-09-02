@@ -374,7 +374,7 @@ describe("current API queries", () => {
 });
 
 describe("relationship cache invalidation", () => {
-	test("preference updates replace the preference cache and invalidate every derived chat policy", async () => {
+	test("preference updates replace preferences and evict inactive derived chat policies", async () => {
 		const viewerId = "viewer-1";
 		const peerUserId = "00000000-0000-4000-8000-000000000002";
 		const policy = { version: 1 as const, rules: { communication: { pii: { modes: { email: "allow" as const } } } } };
@@ -396,8 +396,8 @@ describe("relationship cache invalidation", () => {
 
 		expect(queryClient.getQueryData(preferenceKey)).toEqual(preference);
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.chats.policies() });
-		expect(queryClient.getQueryState(firstPolicyKey)?.isInvalidated).toBe(true);
-		expect(queryClient.getQueryState(secondPolicyKey)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(firstPolicyKey)).toBeUndefined();
+		expect(queryClient.getQueryState(secondPolicyKey)).toBeUndefined();
 	});
 
 	test("request decisions invalidate connection lists, sender eligibility, and chat detail caches", async () => {

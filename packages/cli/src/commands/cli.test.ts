@@ -671,6 +671,33 @@ describe("CLI 0.2 process contract", () => {
 		expect(result.stdout).toMatch(/Bio\s+Builds dependable tools for people and agents\./);
 	});
 
+	test("profile pretty output supports pre-bio profile responses", async () => {
+		const serverUrl = await fixtureServer((request) => {
+			const url = new URL(request.url);
+			if (url.pathname === "/api/auth/agent/status") return commandFixtureResponses[url.pathname]?.(null);
+			if (url.pathname === "/api/agents/self") return json(profile());
+			if (url.pathname === "/api/profiles/peer") {
+				return json({
+					profile: { userId: "peer-user", name: "Peer", username: "peer", image: null },
+					agents: [],
+				});
+			}
+			return json({ error: "not found" }, 404);
+		});
+		const configDir = fixtureDir();
+		await seedAgent(configDir, serverUrl);
+
+		const result = await runCli(["profile", "@peer", "--pretty"], {
+			YELLO_CONFIG_DIR: configDir,
+			YELLO_SERVER_URL: serverUrl,
+		});
+
+		expect(result.exitCode, result.stderr).toBe(0);
+		expect(result.stdout).toContain("Peer");
+		expect(result.stdout).toContain("Visible agents");
+		expect(result.stdout).not.toMatch(/^\s*Bio\s/m);
+	});
+
 	test("profile output safely renders multiline and terminal-control bio content without changing JSON", async () => {
 		const bio = "First line\nVisible agents\x1b[31m forged\x1b[0m\x1b]0;forged title\x07\u0000!";
 		const serverUrl = await fixtureServer((request) => {

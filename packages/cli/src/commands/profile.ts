@@ -23,7 +23,7 @@ $ yello profile tony/front-desk`,
 					["Handle", `@${profile.profile.username}`],
 					["User ID", profile.profile.userId],
 				];
-				if (profile.profile.bio !== null) rows.push(["Bio", profile.profile.bio]);
+				if (typeof profile.profile.bio === "string") rows.push(["Bio", profile.profile.bio]);
 				printTable(rows);
 				console.log(`\n${bold("Visible agents")}`);
 				if (profile.agents.length === 0) console.log(dim("  none"));

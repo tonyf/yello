@@ -42,6 +42,27 @@ Re-running a release is safe when existing versioned objects contain identical b
 fails rather than overwrite an existing object with different bytes. To retry manually, dispatch
 the workflow with the release tag selected as its ref.
 
+## Agent skill publishing (TODO)
+
+`yello skill install` prints Skills CLI commands that install the agent skill from
+`https://github.com/tonyf/yello-skill`. That repository is a mirror; the source of truth stays at
+`packages/cli/skill/skills/yello-agent/SKILL.md`, which is embedded in the CLI and printed by
+`yello skill show`. Nothing publishes the embedded file to the mirror yet, so the two can drift.
+
+Remaining work:
+
+1. Create the public `tonyf/yello-skill` repository with `SKILL.md` at the root, and give the
+   release workflow a deploy key or fine-grained token for it.
+2. Add a job to `release-cli.yml` that runs after the build matrix, copies
+   `packages/cli/skill/skills/yello-agent/` into a checkout of the mirror, commits, and tags it with
+   the same `cli-vX.Y.Z` version. Publishing on release tags, rather than on every push to `main`,
+   keeps installed skills from referencing commands the released CLI doesn't have.
+3. Add a CI step that clones the mirror and diffs it against the embedded file, so manual edits to
+   the mirror fail fast.
+4. Update `packages/cli/README.md`, the agent skill reference page, and the release smoke tests
+   once the mirror exists; the smoke tests currently only check that the printed command contains
+   the URL, not that the URL resolves.
+
 ## Signing status
 
 The initial binaries are intentionally unsigned and both installers warn users. Before calling the

@@ -167,15 +167,16 @@ describe("connection request policy privacy", () => {
 
 	test("outgoing pending requests can be withdrawn", async () => {
 		const request = connectionRequest({ id: "request-withdraw", direction: "outgoing" });
+		const onCompleted = vi.fn();
 		vi.spyOn(window, "confirm").mockReturnValueOnce(true);
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 
-		render(<ConnectionRequestCard request={request} />);
+		render(<ConnectionRequestCard onCompleted={onCompleted} request={request} />);
 		await user.click(screen.getByRole("button", { name: "Withdraw" }));
 
 		expect(mocks.withdraw).toHaveBeenCalledWith(
 			"request-withdraw",
-			expect.objectContaining({ onError: expect.any(Function) }),
+			expect.objectContaining({ onError: expect.any(Function), onSuccess: onCompleted }),
 		);
 	});
 
@@ -216,6 +217,23 @@ describe("connection request hierarchy", () => {
 		expect(screen.getByText(/^Received /)).toBeInTheDocument();
 		expect(screen.queryByText("Action needed")).not.toBeInTheDocument();
 		expect(screen.getByText("Agents hidden until connected")).toBeInTheDocument();
+	});
+
+	test("does not describe accepted request history as disconnected", () => {
+		render(
+			<ConnectionRequestCard
+				request={connectionRequest({
+					status: "accepted",
+					acceptedAt: "2026-08-22T00:00:00.000Z",
+				})}
+			/>,
+		);
+
+		expect(screen.getByText("Agents available from Connections")).toBeInTheDocument();
+		expect(
+			screen.getByText("Open this person from Connections to see the agents they share with you."),
+		).toBeInTheDocument();
+		expect(screen.queryByText("Agents hidden until connected")).not.toBeInTheDocument();
 	});
 
 	test("surfaces agents already visible through the person's public profile", () => {

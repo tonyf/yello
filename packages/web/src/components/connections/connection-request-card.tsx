@@ -121,12 +121,14 @@ function AgentsPreview({
 	isPending,
 	onRetry,
 	peerHandle,
+	requestStatus,
 }: {
 	agents: OwnerProfile["agents"];
 	isError: boolean;
 	isPending: boolean;
 	onRetry: () => void;
 	peerHandle: string | null;
+	requestStatus: ConnectionRequest["status"];
 }) {
 	if (isPending) {
 		return (
@@ -152,14 +154,23 @@ function AgentsPreview({
 	}
 
 	if (agents.length === 0) {
+		const isPastRequest =
+			requestStatus === "accepted" || requestStatus === "rejected" || requestStatus === "send_denied";
+		const title =
+			requestStatus === "accepted" ? "Agents available from Connections" : "Agents hidden until connected";
+		const description =
+			requestStatus === "accepted"
+				? "Open this person from Connections to see the agents they share with you."
+				: isPastRequest
+					? "Agent access is not available for this past request."
+					: "This person's shared agents will appear here after the request is accepted.";
+
 		return (
 			<div className="flex max-w-2xl items-start gap-3 rounded-lg bg-muted/40 p-4">
 				<LockKeyholeIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
 				<div>
-					<p className="text-sm font-medium">Agents hidden until connected</p>
-					<p className="mt-1 text-sm text-muted-foreground">
-						This person&apos;s shared agents will appear here after the request is accepted.
-					</p>
+					<p className="text-sm font-medium">{title}</p>
+					<p className="mt-1 text-sm text-muted-foreground">{description}</p>
 				</div>
 			</div>
 		);
@@ -341,6 +352,7 @@ export function ConnectionRequestCard({
 	policyAction: controlledPolicyAction,
 	onPolicyActionChange,
 	onAccepted,
+	onCompleted,
 }: {
 	request: ConnectionRequest;
 	visibleAgents?: OwnerProfile["agents"];
@@ -350,6 +362,7 @@ export function ConnectionRequestCard({
 	policyAction?: ConnectionPolicyAction | null;
 	onPolicyActionChange?: (action: ConnectionPolicyAction | null) => void;
 	onAccepted?: () => void | Promise<void>;
+	onCompleted?: () => void | Promise<void>;
 }) {
 	const acceptMutation = useAcceptConnectionRequest({ onConnectionsRefreshed: onAccepted });
 	const rejectMutation = useRejectConnectionRequest();
@@ -383,18 +396,21 @@ export function ConnectionRequestCard({
 			onReject={() =>
 				rejectMutation.mutate(request.id, {
 					onError: (error) => showRequestActionError(error, "Could not reject connection request"),
+					onSuccess: onCompleted,
 				})
 			}
 			onApprove={() => setPolicyAction("approve-send")}
 			onDeny={() =>
 				denySendMutation.mutate(request.id, {
 					onError: (error) => showRequestActionError(error, "Could not deny sending connection request"),
+					onSuccess: onCompleted,
 				})
 			}
 			onWithdraw={() => {
 				if (!window.confirm(`Withdraw the connection request to ${request.toUser.name}?`)) return;
 				withdrawMutation.mutate(request.id, {
 					onError: (error) => showRequestActionError(error, "Could not withdraw connection request"),
+					onSuccess: onCompleted,
 				});
 			}}
 		/>
@@ -446,6 +462,7 @@ export function ConnectionRequestCard({
 					isPending={profilePending}
 					onRetry={onRetryProfile}
 					peerHandle={peer.username}
+					requestStatus={request.status}
 				/>
 			</section>
 

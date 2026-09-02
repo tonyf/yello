@@ -9,6 +9,7 @@ export function RequestDetail({
 	request,
 	onBack,
 	onAccepted,
+	onCompleted,
 	onPolicyActionChange,
 	policyAction,
 	viewerId,
@@ -16,6 +17,7 @@ export function RequestDetail({
 	request: ConnectionRequest;
 	onBack: () => void;
 	onAccepted: () => void | Promise<void>;
+	onCompleted: () => void | Promise<void>;
 	onPolicyActionChange: (action: ConnectionPolicyAction | null) => void;
 	policyAction: ConnectionPolicyAction | null;
 	viewerId: string;
@@ -33,6 +35,7 @@ export function RequestDetail({
 			</header>
 			<ConnectionRequestCard
 				onAccepted={onAccepted}
+				onCompleted={onCompleted}
 				onPolicyActionChange={onPolicyActionChange}
 				onRetryProfile={() => void profile.refetch()}
 				policyAction={policyAction}

@@ -166,10 +166,33 @@ describe("person detail", () => {
 		expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });
 		expect(mocks.chats).toHaveBeenCalledWith(undefined, {
-			enabled: true,
 			peerUserId: "00000000-0000-4000-8000-000000000001",
 			viewerId: "viewer-1",
 		});
+	});
+
+	test("loads chat activity for a connected person without a handle", () => {
+		render(
+			<PersonDetail
+				connection={connection({
+					peer: {
+						...connection().peer,
+						username: null,
+						displayUsername: null,
+					},
+				})}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
+		expect(mocks.chats).toHaveBeenCalledWith(undefined, {
+			peerUserId: "00000000-0000-4000-8000-000000000001",
+			viewerId: "viewer-1",
+		});
+		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toBeInTheDocument();
 	});
 
 	test("keeps loaded chats visible when the profile lookup fails", () => {

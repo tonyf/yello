@@ -302,6 +302,7 @@ function ConnectionsPage() {
 				return select({ kind: "person", id: requestPeer(selectedRequest).id }, true);
 			}}
 			onBack={() => void select(null, true)}
+			onCompleted={() => select(null, true)}
 			onPolicyActionChange={(action) => setPolicyDialog(policyDialogState(selectedRequest.id, action, isMobile))}
 			policyAction={policyActionForRequest(policyDialog, selectedRequest.id)}
 			request={selectedRequest}

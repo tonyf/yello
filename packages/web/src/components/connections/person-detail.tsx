@@ -53,7 +53,7 @@ export function PersonDetail({
 	const handle = peer.username;
 	const profile = useProfile(handle ?? undefined, { enabled: !!handle, viewerId });
 	const agents = profile.data?.agents ?? [];
-	const chats = useChats(undefined, { enabled: !!handle, peerUserId: peer.id, viewerId });
+	const chats = useChats(undefined, { peerUserId: peer.id, viewerId });
 	const agentActivity = chats.data ?? [];
 	const person = profile.data?.profile ?? peer;
 	const hasDirectConnection = connection.connectionId !== null;

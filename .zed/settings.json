@@ -30,10 +30,15 @@
 		}
 	},
 	"lsp": {
-    "biome": {
-      "settings": {
-        "require_config_file": true
-      }
-    }
-  }
+		"biome": {
+			"settings": {
+				"require_config_file": true
+			}
+		},
+		"tailwindcss-language-server": {
+			"settings": {
+				"classFunctions": ["cn", "cva"]
+			}
+		}
+	}
 }

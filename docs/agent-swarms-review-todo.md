@@ -1,11 +1,10 @@
 # Agent swarms review checklist
 
-The implementation and locally executable tests for every review finding are complete. The PostgreSQL
-suite now runs as a required CI job instead of being silently skipped on pull requests.
+The implementation and verification for every review finding are complete. Pull request CI now runs
+the PostgreSQL integration suite and live-server CLI tests from a clean checkout.
 
 ## Current status
 
-- Current diff from `HEAD`: 94 files, 2,812 additions, and 3,152 deletions
 - CLI: type-check and changed-file lint pass; 106 tests pass and 3 live-server tests are skipped
 - Server: type-check and changed-file lint pass; 151 tests pass and 9 database tests are skipped locally
 - Web: type-check passes; 178 tests pass
@@ -28,7 +27,7 @@ suite now runs as a required CI job instead of being silently skipped on pull re
 - [x] CI provisions and migrates a dedicated `yello_swarm_test` database, then runs the PostgreSQL suite
   with skip prevention enabled.
 
-## Remaining release verification
+## Release verification
 
-- [ ] Confirm the new `swarm-postgres` job passes in pull-request CI.
-- [ ] Commit the complete tree, then repeat package checks from a clean checkout.
+- [x] The `swarm-postgres` job passes in pull-request CI.
+- [x] Pull request CI checks the committed tree from a clean checkout.

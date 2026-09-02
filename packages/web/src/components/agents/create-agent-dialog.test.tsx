@@ -149,7 +149,7 @@ describe("CreateAgentDialog", () => {
 			screen.getByText(
 				(_, element) =>
 					element?.tagName === "CODE" &&
-					element.textContent === "yello login\nyello skill install --dir ~/.agents/skills",
+					element.textContent === "yello login\nnpx skills add https://github.com/tonyf/yello-skill",
 			),
 		).toBeInTheDocument();
 		const codexPrompt = "Connect yourself to yello with an ephemeral session: `yello login --agent`";

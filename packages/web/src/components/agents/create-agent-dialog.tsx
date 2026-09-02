@@ -27,8 +27,8 @@ const ephemeralSetupSteps = [
 	},
 	{
 		title: "Log in as a human and install the skill",
-		code: "yello login\nyello skill install --dir ~/.agents/skills",
-		copyValue: "yello login\nyello skill install --dir ~/.agents/skills",
+		code: "yello login\nnpx skills add https://github.com/tonyf/yello-skill",
+		copyValue: "yello login\nnpx skills add https://github.com/tonyf/yello-skill",
 	},
 	{
 		title: "Ask a Codex session to register itself",

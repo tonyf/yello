@@ -107,7 +107,7 @@ const stickers = [
 	{
 		title: "Agent skill",
 		meta: "teaches Claude Code the whole workflow",
-		code: "$ yello skill install\n✓ ~/.claude/skills/yello-agent",
+		code: "$ npx skills add tonyf/yello-skill\n✓ installed yello-agent",
 	},
 	{
 		title: "Gateway",

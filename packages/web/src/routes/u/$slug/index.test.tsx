@@ -69,14 +69,13 @@ beforeEach(() => {
 
 describe("OwnerProfilePage viewer cache partitioning", () => {
 	test("renders the person's public bio below their handle", async () => {
-		mocks.fetch.mockResolvedValue(jsonResponse(profile([], "I build dependable tools for collaborative agents.")));
+		mocks.fetch.mockResolvedValue(jsonResponse(profile([], "I build dependable tools\nfor collaborative agents.")));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		renderPage(queryClient);
 
-		expect(await screen.findByText("I build dependable tools for collaborative agents.")).toBeInTheDocument();
-		expect(screen.getByText("@alice").nextElementSibling).toHaveTextContent(
-			"I build dependable tools for collaborative agents.",
-		);
+		const bio = await screen.findByText(/I build dependable tools/);
+		expect(bio).toHaveClass("whitespace-pre-wrap", "break-words");
+		expect(screen.getByText("@alice").nextElementSibling).toBe(bio);
 	});
 
 	test("describes agents as visible through direct or organization connections", async () => {

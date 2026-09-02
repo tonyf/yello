@@ -68,7 +68,9 @@ export function OwnerProfilePage() {
 							<h1 className="truncate text-3xl font-semibold tracking-tight">{profile.name}</h1>
 							<p className="mt-1 font-mono text-sm text-muted-foreground">@{handle}</p>
 							{bio ? (
-								<p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">{bio}</p>
+								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+									{bio}
+								</p>
 							) : null}
 						</div>
 					</div>

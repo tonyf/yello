@@ -69,17 +69,22 @@ export class CliStreamingProcess {
 
 export class CliClient {
 	readonly configDirectory: string;
+	/** Handle prepended as `--as` to every spawned command once the client has an identity. */
+	identity: string | null = null;
 
 	constructor(
 		private readonly executable: string,
 		private readonly serverUrl: string,
 		configDirectory: string,
-		private readonly sessionName: string,
 		private readonly registerProcess: (process: CliStreamingProcess) => void,
 		private readonly unregisterProcess: (process: CliStreamingProcess) => void,
 	) {
 		this.configDirectory = configDirectory;
 		mkdirSync(this.configDirectory, { recursive: true });
+	}
+
+	actAs(handle: string | null): void {
+		this.identity = handle;
 	}
 
 	async run(args: string[], options: RunOptions = {}): Promise<CliResult> {
@@ -93,16 +98,14 @@ export class CliClient {
 	}
 
 	spawn(args: string[], options: SpawnOptions = {}): CliStreamingProcess {
+		const identity = this.identity && !options.human ? ["--as", this.identity] : [];
 		const managed = new ManagedProcess({
-			name: `yello ${args.join(" ") || "<root>"}`,
-			command: [this.executable, ...args],
+			name: `yello ${[...identity, ...args].join(" ") || "<root>"}`,
+			command: [this.executable, ...identity, ...args],
 			env: {
 				...basicProcessEnvironment(),
 				YELLO_SERVER_URL: this.serverUrl,
 				YELLO_CONFIG_DIR: this.configDirectory,
-				YELLO_AGENT_SESSION: this.sessionName,
-				CODEX_THREAD_ID: "",
-				CLAUDE_CODE_SESSION_ID: "",
 				...options.env,
 			},
 			capture: "complete",

@@ -1,4 +1,5 @@
 import { type ArgSchema, parseArgs } from "gunshi";
+import { identityRequirement } from "@/lib/command-roots";
 import { CliError } from "@/lib/json-output";
 
 type CliCommandShape = {
@@ -8,6 +9,66 @@ type CliCommandShape = {
 };
 
 type ParsedToken = ReturnType<typeof parseArgs>[number];
+
+export type GlobalIdentity = {
+	argv: string[];
+	as?: string;
+};
+
+function identityFlagAt(argv: string[], index: number): { consumed: number; value: string } | null {
+	const arg = argv[index] ?? "";
+	const inline = arg.startsWith("--as=") ? arg.slice("--as=".length) : undefined;
+	if (arg !== "--as" && inline === undefined) return null;
+	const value = inline ?? argv[index + 1];
+	if (!value?.trim() || (inline === undefined && value.startsWith("-"))) {
+		throw new CliError("--as requires an agent handle in the form owner/agent.", "invalid_arguments");
+	}
+	return { consumed: inline === undefined ? 2 : 1, value: value.trim() };
+}
+
+/**
+ * Extract `--as <handle>` before gunshi resolves the command. gunshi derives
+ * the command name from positional tokens before it knows any option schema,
+ * so a global option ahead of the command name has to be lifted out here.
+ */
+export function extractGlobalIdentity(argv: string[]): GlobalIdentity {
+	const remaining: string[] = [];
+	let as: string | undefined;
+	let terminated = false;
+	for (let index = 0; index < argv.length; index += 1) {
+		const arg = argv[index] ?? "";
+		if (terminated) {
+			remaining.push(arg);
+			continue;
+		}
+		if (arg === "--") {
+			terminated = true;
+			remaining.push(arg);
+			continue;
+		}
+		const parsed = identityFlagAt(argv, index);
+		if (!parsed) {
+			remaining.push(arg);
+			continue;
+		}
+		if (as !== undefined) throw new CliError("Provide --as at most once.", "invalid_arguments");
+		as = parsed.value;
+		index += parsed.consumed - 1;
+	}
+	return { argv: remaining, ...(as ? { as } : {}) };
+}
+
+const HELP_OR_VERSION = new Set(["--help", "-h", "--version", "-v"]);
+
+/** Reject `--as` on commands that never act as an agent. Missing identities are reported by the command itself. */
+export function assertIdentityCommand(argv: string[], as: string | undefined): void {
+	if (!as) return;
+	const path = argv.filter((arg) => !arg.startsWith("-")).slice(0, 2);
+	if (argv.length === 0 || HELP_OR_VERSION.has(argv[0] ?? "")) return;
+	if (identityRequirement(path) === "forbidden") {
+		throw new CliError(`--as is not available for \`yello ${path.join(" ")}\`.`, "invalid_arguments");
+	}
+}
 
 export function hasFlagBeforeTerminator(argv: string[], flag: string): boolean {
 	const end = argv.indexOf("--");

@@ -25,12 +25,15 @@ export function prefersPrettyOutput(argv: string[]): boolean {
 	return pretty;
 }
 
+/** The acting identity for agent commands; human commands carry only the server. */
+export type OutputMeta = { serverUrl?: string; agent?: { id: string; handle: string } };
+
 type SuccessDocument<T> = {
 	formatVersion: typeof FORMAT_VERSION;
 	command: string;
 	ok: true;
 	data: T;
-	meta: { serverUrl?: string; agentId?: string };
+	meta: OutputMeta;
 };
 
 type ErrorDocument = {
@@ -50,7 +53,7 @@ type EventDocument<T> = {
 	formatVersion: typeof FORMAT_VERSION;
 	type: string;
 	data: T;
-	meta: { serverUrl?: string; agentId?: string };
+	meta: OutputMeta;
 };
 
 export function success<T>(command: string, data: T, meta: SuccessDocument<T>["meta"] = {}): SuccessDocument<T> {

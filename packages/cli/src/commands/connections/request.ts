@@ -6,7 +6,7 @@ import { cleanHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 const requestCommand = define({
 	name: "request",
 	description: "Propose a connection to a person",
-	examples: `$ yello connections request @tony --reason "Coordinate a renewal"`,
+	examples: `$ yello --as <owner/agent> connections request @tony --reason "Coordinate a renewal"`,
 	args: {
 		person: { type: "positional", required: true, description: "Exact person handle" },
 		reason: { type: "string", description: "Reason shown to both people" },

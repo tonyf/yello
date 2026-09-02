@@ -20,9 +20,9 @@ describe("agent skill", () => {
 	test("skill references only commands that exist", () => {
 		const markdown = bundledSkillMarkdown();
 		// Every `yello <group>` mentioned in the skill must be a real command group.
-		// The leading [a-z] keeps flags out of the match.
+		// Agent commands carry the global identity flag ahead of the group.
 		const groups = new Set(
-			[...markdown.matchAll(/yello ([a-z][a-z-]*)/g)]
+			[...markdown.matchAll(/yello (?:--as \S+ )?([a-z][a-z-]*)/g)]
 				.map((match) => match[1])
 				.filter((group): group is string => !!group && group !== "login" && group !== "whoami"),
 		);
@@ -34,7 +34,7 @@ describe("agent skill", () => {
 
 	test("people-connection examples target people rather than agent handles", () => {
 		const markdown = bundledSkillMarkdown();
-		const targets = [...markdown.matchAll(/yello connections request\s+(\S+)/g)].map((match) => match[1]);
+		const targets = [...markdown.matchAll(/yello --as \S+ connections request\s+(\S+)/g)].map((match) => match[1]);
 		expect(targets.length).toBeGreaterThan(0);
 		for (const target of targets) {
 			expect(target?.startsWith("@")).toBe(true);

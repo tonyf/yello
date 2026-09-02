@@ -36,11 +36,11 @@ function humanHeaders(storage: FileHumanCredentialStorage, serverUrl: string): H
 	};
 }
 
-export async function prepareAgentHost(options: PrepareAgentHostOptions): Promise<boolean> {
+/** Whether a valid human CLI session exists for this server. Clears an expired one. */
+export async function hasHumanSession(serverUrl: string): Promise<boolean> {
 	const storage = new FileHumanCredentialStorage();
-	if (!storage.get(options.serverUrl)) return false;
-
-	const auth = createHumanAuthClient(storage, options.serverUrl);
+	if (!storage.get(serverUrl)) return false;
+	const auth = createHumanAuthClient(storage, serverUrl);
 	let session: Awaited<ReturnType<typeof auth.getSession>>;
 	try {
 		session = await auth.getSession();
@@ -49,10 +49,15 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 	}
 	if (session.error) throw humanAuthError(session.error, "Unable to validate the saved human session.");
 	if (!session.data) {
-		storage.delete(options.serverUrl);
+		storage.delete(serverUrl);
 		return false;
 	}
+	return true;
+}
 
+export async function prepareAgentHost(options: PrepareAgentHostOptions): Promise<boolean> {
+	if (!(await hasHumanSession(options.serverUrl))) return false;
+	const storage = new FileHumanCredentialStorage();
 	const response = await fetch(`${options.serverUrl}/api/auth/host/create`, {
 		method: "POST",
 		headers: humanHeaders(storage, options.serverUrl),
@@ -66,12 +71,53 @@ export async function prepareAgentHost(options: PrepareAgentHostOptions): Promis
 	return true;
 }
 
-export async function bootstrapPrivateAgent(serverUrl: string, agentId: string): Promise<void> {
+export type BootstrapOptions = {
+	/** Display name; the server derives the generated username from it. */
+	name?: string;
+	swarm?: { id: string; role: string };
+};
+
+export async function bootstrapPrivateAgent(
+	serverUrl: string,
+	agentId: string,
+	options: BootstrapOptions = {},
+): Promise<void> {
 	const storage = new FileHumanCredentialStorage();
 	const response = await fetch(`${serverUrl}/api/agents/ephemeral/bootstrap`, {
 		method: "POST",
 		headers: humanHeaders(storage, serverUrl),
-		body: JSON.stringify({ agentId }),
+		body: JSON.stringify({
+			agentId,
+			...(options.name ? { name: options.name } : {}),
+			...(options.swarm ? { swarm: options.swarm } : {}),
+		}),
 	});
 	if (!response.ok) await throwResponse(response, "Unable to create the private agent profile.");
+}
+
+export type HumanAgentLookup =
+	| { available: false }
+	| { available: true; found: false }
+	| { available: true; found: true; kind: "ephemeral" | "persistent"; agentId: string };
+
+/**
+ * Look a handle up with the human session so a bind can fail before the browser
+ * opens. Returns `available: false` when there is no human session to ask with.
+ */
+export async function lookupAgentWithHumanSession(
+	serverUrl: string,
+	owner: string,
+	username: string,
+): Promise<HumanAgentLookup> {
+	if (!(await hasHumanSession(serverUrl))) return { available: false };
+	const storage = new FileHumanCredentialStorage();
+	const response = await fetch(
+		`${serverUrl}/api/profiles/${encodeURIComponent(owner)}/${encodeURIComponent(username)}`,
+		{ headers: humanHeaders(storage, serverUrl) },
+	);
+	if (response.status === 404) return { available: true, found: false };
+	if (!response.ok) await throwResponse(response, "Unable to look up the agent handle.");
+	const body = (await response.json()) as { agent?: { kind?: string; agentId?: string } };
+	const kind = body.agent?.kind === "persistent" ? "persistent" : "ephemeral";
+	return { available: true, found: true, kind, agentId: String(body.agent?.agentId ?? "") };
 }

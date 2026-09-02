@@ -21,37 +21,56 @@ import {
 } from "@auth/agent";
 import { CliError } from "@/lib/json-output";
 
-type SessionBinding = {
+export type IdentitySwarm = {
+	id: string;
+	name: string;
+	role: string;
+	kind: "orchestrator" | "worker";
+};
+
+/** Local credentials for one handle at one server. */
+export type IdentityRecord = {
 	agentId: string;
 	serverUrl: string;
-	approvalExpiresAt?: string;
+	handle: string;
+	profileId?: string;
+	name?: string;
+	kind?: "ephemeral" | "persistent";
+	swarms?: IdentitySwarm[];
+	/** Set while a browser approval for this handle is outstanding. */
+	pending?: { approvalExpiresAt?: string };
+	createdAt: string;
 	updatedAt: string;
 };
 
-type SessionOptions = {
+export type IdentityDetails = Pick<IdentityRecord, "profileId" | "name" | "kind" | "swarms">;
+
+/** A registration whose handle is not known until the browser approves it. */
+export type PendingCreation = {
+	agentId: string;
+	serverUrl: string;
 	approvalExpiresAt?: string;
+	createdAt: string;
 };
 
-type PendingRegistrationBinding = SessionBinding;
-
 type AgentState = {
-	version: 2;
+	version: 3;
 	host: HostIdentity | null;
 	connections: Record<string, AgentConnection>;
 	providers: Record<string, ProviderConfig>;
-	sessions: Record<string, SessionBinding>;
-	registrations: Record<string, PendingRegistrationBinding>;
+	identities: Record<string, IdentityRecord>;
+	pendingCreations: Record<string, PendingCreation>;
 	updatedAt: string;
 };
 
 function emptyState(): AgentState {
 	return {
-		version: 2,
+		version: 3,
 		host: null,
 		connections: {},
 		providers: {},
-		sessions: {},
-		registrations: {},
+		identities: {},
+		pendingCreations: {},
 		updatedAt: new Date(0).toISOString(),
 	};
 }
@@ -60,35 +79,22 @@ function configDir(): string {
 	return process.env.YELLO_CONFIG_DIR ?? join(homedir(), ".config", "yello");
 }
 
+const STORE_DIRECTORY = "agent-auth";
+
 function agentStateFile(): string {
-	return join(configDir(), "agent-auth-v2", "state.json");
+	return join(configDir(), STORE_DIRECTORY, "state.json");
 }
 
-export function hasLegacyCredentials(): boolean {
-	return existsSync(join(configDir(), "agent-auth")) || existsSync(join(configDir(), "session.json"));
+/** Stable index for one handle at one server origin. */
+export function identityKey(handle: string, serverUrl: string): string {
+	return `identity:${JSON.stringify([serverUrl, handle])}`;
 }
 
-export function resolveSessionKey(explicit?: string): { key: string; source: string } {
-	const override = explicit?.trim() || process.env.YELLO_AGENT_SESSION?.trim();
-	if (override) return { key: `explicit:${override}`, source: explicit ? "flag" : "environment" };
-	if (process.env.CODEX_THREAD_ID?.trim())
-		return { key: `codex:${process.env.CODEX_THREAD_ID.trim()}`, source: "codex" };
-	if (process.env.CLAUDE_CODE_SESSION_ID?.trim()) {
-		return { key: `claude:${process.env.CLAUDE_CODE_SESSION_ID.trim()}`, source: "claude" };
-	}
-	return { key: "default", source: "default" };
-}
-
-/** Stable, collision-safe index for one harness identity at one server origin. */
-export function sessionBindingKey(sessionKey: string, serverUrl: string): string {
-	return `server-session:${JSON.stringify([serverUrl, sessionKey])}`;
-}
-
-/** Hold one registration/approval workflow per server and harness session. */
-export function acquireLoginLease(sessionKey: string, serverUrl: string): () => void {
-	const root = join(configDir(), "agent-auth-v2");
+/** Hold one registration or approval workflow per server and handle. */
+export function acquireLoginLease(scope: string, serverUrl: string): () => void {
+	const root = join(configDir(), STORE_DIRECTORY);
 	mkdirSync(root, { recursive: true, mode: 0o700 });
-	const digest = createHash("sha256").update(`${serverUrl}\n${sessionKey}`).digest("hex");
+	const digest = createHash("sha256").update(`${serverUrl}\n${scope}`).digest("hex");
 	const lease = join(root, `login-${digest}.lock`);
 	try {
 		mkdirSync(lease, { mode: 0o700 });
@@ -183,6 +189,13 @@ function writeStateFile(file: string, state: AgentState): void {
 	}
 }
 
+function referencesAgent(state: AgentState, agentId: string): boolean {
+	return (
+		Object.values(state.identities).some((identity) => identity.agentId === agentId) ||
+		Object.values(state.pendingCreations).some((pending) => pending.agentId === agentId)
+	);
+}
+
 export class FileAgentStorage implements Storage {
 	readonly file: string;
 	/** Exact connection most recently written through this adapter instance. */
@@ -229,14 +242,18 @@ export class FileAgentStorage implements Storage {
 		}));
 	}
 
+	/** Remove a connection and every identity or pending creation that pointed at it. */
 	async deleteAgentConnection(agentId: string): Promise<void> {
 		this.update((state) => {
 			const connections = { ...state.connections };
 			delete connections[agentId];
-			const sessions = Object.fromEntries(
-				Object.entries(state.sessions).filter(([, binding]) => binding.agentId !== agentId),
+			const identities = Object.fromEntries(
+				Object.entries(state.identities).filter(([, identity]) => identity.agentId !== agentId),
 			);
-			return { ...state, connections, sessions };
+			const pendingCreations = Object.fromEntries(
+				Object.entries(state.pendingCreations).filter(([, pending]) => pending.agentId !== agentId),
+			);
+			return { ...state, connections, identities, pendingCreations };
 		});
 	}
 
@@ -259,103 +276,113 @@ export class FileAgentStorage implements Storage {
 		return Object.values(this.read().providers);
 	}
 
-	getSession(sessionKey: string, serverUrl: string): SessionBinding | null {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		const sessions = this.read().sessions;
-		const binding = sessions[storageKey];
-		if (binding?.serverUrl === serverUrl) return binding;
-
-		// Early v2 stores keyed only by the harness session. Migrate a matching
-		// entry under the update lock without overwriting a concurrent winner.
-		if (sessions[sessionKey]?.serverUrl !== serverUrl) return null;
-		let migrated: SessionBinding | null = null;
-		this.update((state) => {
-			const current = state.sessions[storageKey];
-			if (current?.serverUrl === serverUrl) {
-				migrated = current;
-				return state;
-			}
-			const legacy = state.sessions[sessionKey];
-			if (legacy?.serverUrl !== serverUrl) return state;
-			const next = { ...state.sessions, [storageKey]: legacy };
-			delete next[sessionKey];
-			migrated = legacy;
-			return { ...state, sessions: next };
-		});
-		return migrated;
+	getIdentity(handle: string, serverUrl: string): IdentityRecord | null {
+		const identity = this.read().identities[identityKey(handle, serverUrl)];
+		return identity?.serverUrl === serverUrl ? identity : null;
 	}
 
-	setSession(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	listIdentities(serverUrl: string): IdentityRecord[] {
+		return Object.values(this.read().identities)
+			.filter((identity) => identity.serverUrl === serverUrl)
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+	}
+
+	/** Bind a handle to active credentials, clearing any pending approval for it. */
+	setIdentity(handle: string, serverUrl: string, agentId: string, details: IdentityDetails = {}): IdentityRecord {
+		const key = identityKey(handle, serverUrl);
+		const now = new Date().toISOString();
+		let written: IdentityRecord | undefined;
 		this.update((state) => {
-			const sessions = { ...state.sessions };
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			sessions[storageKey] = {
+			const previous = state.identities[key];
+			written = {
+				...previous,
+				...details,
 				agentId,
 				serverUrl,
-				...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
-				updatedAt: new Date().toISOString(),
+				handle,
+				createdAt: previous?.createdAt ?? now,
+				updatedAt: now,
 			};
-			return { ...state, sessions };
+			delete written.pending;
+			return { ...state, identities: { ...state.identities, [key]: written } };
+		});
+		if (!written) throw new Error("Unable to write identity");
+		return written;
+	}
+
+	/** Record a registration awaiting browser approval for a known handle. */
+	stagePendingIdentity(handle: string, serverUrl: string, agentId: string, approvalExpiresAt?: string): void {
+		const key = identityKey(handle, serverUrl);
+		const now = new Date().toISOString();
+		this.update((state) => {
+			const previous = state.identities[key];
+			const identity: IdentityRecord = {
+				...previous,
+				agentId,
+				serverUrl,
+				handle,
+				pending: approvalExpiresAt ? { approvalExpiresAt } : {},
+				createdAt: previous?.createdAt ?? now,
+				updatedAt: now,
+			};
+			return { ...state, identities: { ...state.identities, [key]: identity } };
 		});
 	}
 
-	getRegistration(sessionKey: string, serverUrl: string): PendingRegistrationBinding | null {
-		return this.read().registrations[sessionBindingKey(sessionKey, serverUrl)] ?? null;
+	deleteIdentity(handle: string, serverUrl: string): void {
+		const key = identityKey(handle, serverUrl);
+		this.update((state) => {
+			const identities = { ...state.identities };
+			delete identities[key];
+			return { ...state, identities };
+		});
 	}
 
-	stageRegistration(sessionKey: string, agentId: string, serverUrl: string, options: SessionOptions = {}): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	/** Forget a pending identity and, when nothing else references the runtime, its connection. */
+	abortPendingIdentity(handle: string, serverUrl: string, agentId: string): void {
+		const key = identityKey(handle, serverUrl);
+		this.update((state) => {
+			const identities = { ...state.identities };
+			if (identities[key]?.agentId === agentId && identities[key]?.pending) delete identities[key];
+			const next = { ...state, identities };
+			if (referencesAgent(next, agentId)) return next;
+			const connections = { ...state.connections };
+			delete connections[agentId];
+			return { ...next, connections };
+		});
+	}
+
+	listPendingCreations(serverUrl: string): PendingCreation[] {
+		return Object.values(this.read().pendingCreations).filter((pending) => pending.serverUrl === serverUrl);
+	}
+
+	/** Track a registration whose handle the browser will assign. */
+	stagePendingCreation(agentId: string, serverUrl: string, approvalExpiresAt?: string): void {
 		this.update((state) => ({
 			...state,
-			registrations: {
-				...state.registrations,
-				[storageKey]: {
+			pendingCreations: {
+				...state.pendingCreations,
+				[agentId]: {
+					...state.pendingCreations[agentId],
 					agentId,
 					serverUrl,
-					...(options.approvalExpiresAt ? { approvalExpiresAt: options.approvalExpiresAt } : {}),
-					updatedAt: new Date().toISOString(),
+					...(approvalExpiresAt ? { approvalExpiresAt } : {}),
+					createdAt: state.pendingCreations[agentId]?.createdAt ?? new Date().toISOString(),
 				},
 			},
 		}));
 	}
 
-	commitRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
+	/** Drop a pending creation, and its connection when nothing else references the runtime. */
+	clearPendingCreation(agentId: string, dropConnection: boolean): void {
 		this.update((state) => {
-			const registrations = { ...state.registrations };
-			delete registrations[storageKey];
-			const sessions = {
-				...state.sessions,
-				[storageKey]: { agentId, serverUrl, updatedAt: new Date().toISOString() },
-			};
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, registrations, sessions };
-		});
-	}
-
-	abortRegistration(sessionKey: string, agentId: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		this.update((state) => {
-			const registrations = { ...state.registrations };
-			if (registrations[storageKey]?.agentId === agentId) delete registrations[storageKey];
-			const referenced =
-				Object.values(state.sessions).some((binding) => binding.agentId === agentId) ||
-				Object.values(registrations).some((binding) => binding.agentId === agentId);
-			if (referenced) return { ...state, registrations };
+			const pendingCreations = { ...state.pendingCreations };
+			delete pendingCreations[agentId];
+			const next = { ...state, pendingCreations };
+			if (!dropConnection || referencesAgent(next, agentId)) return next;
 			const connections = { ...state.connections };
 			delete connections[agentId];
-			return { ...state, registrations, connections };
-		});
-	}
-
-	deleteSession(sessionKey: string, serverUrl: string): void {
-		const storageKey = sessionBindingKey(sessionKey, serverUrl);
-		this.update((state) => {
-			const sessions = { ...state.sessions };
-			delete sessions[storageKey];
-			if (sessions[sessionKey]?.serverUrl === serverUrl) delete sessions[sessionKey];
-			return { ...state, sessions };
+			return { ...next, connections };
 		});
 	}
 
@@ -369,14 +396,18 @@ export class FileAgentStorage implements Storage {
 			}
 			chmodSync(this.file, 0o600);
 			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<AgentState>;
-			if (parsed.version !== 2) throw new Error("unsupported version");
+			if (parsed.version !== 3) {
+				throw new Error(
+					`unsupported version ${String(parsed.version)}; delete ${dirname(this.file)} and log in again`,
+				);
+			}
 			return {
-				version: 2,
+				version: 3,
 				host: parsed.host ?? null,
 				connections: parsed.connections ?? {},
 				providers: parsed.providers ?? {},
-				sessions: parsed.sessions ?? {},
-				registrations: parsed.registrations ?? {},
+				identities: parsed.identities ?? {},
+				pendingCreations: parsed.pendingCreations ?? {},
 				updatedAt: parsed.updatedAt ?? new Date(0).toISOString(),
 			};
 		} catch (error) {

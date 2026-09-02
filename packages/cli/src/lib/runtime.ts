@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
 import { AgentAuthClient, type AgentStatus, type ApprovalInfo, detectHostName, detectTool } from "@auth/agent";
-import { FileAgentStorage, hasLegacyCredentials, resolveSessionKey } from "@/lib/agent-storage";
+import { type AgentHandle, loginHint, requireInvocationHandle } from "@/lib/agent-identity";
+import { FileAgentStorage, type IdentityRecord } from "@/lib/agent-storage";
 import { type AgentSelf, YelloApi } from "@/lib/api";
 import { type Capability, DEFAULT_AGENT_CAPABILITIES } from "@/lib/capabilities";
 import { CliError } from "@/lib/json-output";
@@ -38,6 +39,7 @@ export type AgentRuntime = {
 	api: YelloApi;
 	authAgentId: string;
 	agent: AgentSelf;
+	identity: AgentHandle;
 };
 
 export type AgentAuthCallbacks = {
@@ -64,32 +66,58 @@ export function defaultRuntimeName(): string {
 	return detectTool()?.name ?? "Yello agent";
 }
 
+/** Error for a handle with no usable local credentials, listing the handles that do exist here. */
+export function unknownIdentityError(storage: FileAgentStorage, handle: string, serverUrl: string): CliError {
+	const available = storage
+		.listIdentities(serverUrl)
+		.filter((identity) => !identity.pending)
+		.map((identity) => identity.handle);
+	return new CliError(
+		`No credentials for ${handle} at this server. Run \`${loginHint(handle)}\` for a persistent agent, or \`yello agent create\` for a new ephemeral one.`,
+		"unknown_identity",
+		undefined,
+		{ handle, available },
+	);
+}
+
+/** Resolve the invocation handle to a bound, non-pending identity or fail with an actionable error. */
+export function requireBoundIdentity(
+	storage: FileAgentStorage,
+	serverUrl: string,
+): {
+	identity: IdentityRecord;
+	handle: AgentHandle;
+} {
+	const handle = requireInvocationHandle();
+	const identity = storage.getIdentity(handle.handle, serverUrl);
+	if (!identity) throw unknownIdentityError(storage, handle.handle, serverUrl);
+	if (identity.pending) {
+		throw new CliError(
+			`Browser approval for ${handle.handle} has not completed. Run \`${loginHint(handle.handle)}\` to resume or replace it.`,
+			"approval_pending",
+			undefined,
+			{ handle: handle.handle },
+		);
+	}
+	return { identity, handle };
+}
+
 export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): Promise<AgentRuntime> {
 	const serverUrl = getServerUrl();
 	const storage = new FileAgentStorage();
-	const { key: sessionKey } = resolveSessionKey();
-	const binding = storage.getSession(sessionKey, serverUrl);
-	if (!binding) {
-		if (hasLegacyCredentials()) {
-			throw new CliError(
-				"Legacy Yello credentials are not used by CLI 0.2. Run `yello login --agent` to authorize this agent session.",
-				"legacy_credentials",
-			);
-		}
-		throw new CliError("Not authorized as an agent. Run `yello login --agent`.", "not_authenticated");
-	}
+	const { identity, handle } = requireBoundIdentity(storage, serverUrl);
 
-	const connection = await storage.getAgentConnection(binding.agentId);
+	const connection = await storage.getAgentConnection(identity.agentId);
 	if (!connection) {
-		storage.deleteSession(sessionKey, serverUrl);
+		storage.deleteIdentity(handle.handle, serverUrl);
 		throw new CliError(
-			"Saved agent credentials are unavailable. Run `yello login --agent` again.",
+			`Saved credentials for ${handle.handle} are unavailable. Run \`${loginHint(handle.handle)}\` again.`,
 			"missing_credentials",
 		);
 	}
 
 	const auth = createAgentAuthClient(storage, callbacks, serverUrl);
-	const api = new YelloApi(serverUrl, auth, binding.agentId);
+	const api = new YelloApi(serverUrl, auth, identity.agentId);
 	let agent: AgentSelf;
 	try {
 		agent = await api.self();
@@ -97,21 +125,24 @@ export async function requireAgentRuntime(callbacks: AgentAuthCallbacks = {}): P
 		auth.destroy();
 		if (error instanceof CliError && (error.status === 401 || error.status === 403)) {
 			throw new CliError(
-				"Agent authorization expired or was revoked. Run `yello login --agent` again.",
+				`Authorization for ${handle.handle} expired or was revoked. Run \`${loginHint(handle.handle)}\` again.`,
 				"auth_expired",
 				error.status,
 			);
 		}
 		throw error;
 	}
+	if (agent.handle !== handle.handle) {
+		auth.destroy();
+		throw new CliError(
+			`Saved credentials for ${handle.handle} now resolve to ${agent.handle}. Run \`yello --as ${handle.handle} logout\` and authorize again.`,
+			"identity_mismatch",
+			undefined,
+			{ requested: handle.handle, actual: agent.handle },
+		);
+	}
 
-	return {
-		serverUrl,
-		auth,
-		api,
-		authAgentId: binding.agentId,
-		agent,
-	};
+	return { serverUrl, auth, api, authAgentId: identity.agentId, agent, identity: handle };
 }
 
 /** Run one authenticated operation and always release the Agent Auth client. */
@@ -128,7 +159,7 @@ export async function withAgentRuntime<T>(
 }
 
 export function runtimeMeta(runtime: Pick<AgentRuntime, "agent" | "serverUrl">) {
-	return { serverUrl: runtime.serverUrl, agentId: runtime.agent.id };
+	return { serverUrl: runtime.serverUrl, agent: { id: runtime.agent.id, handle: runtime.agent.handle } };
 }
 
 export function cleanHandle(value: string): string {

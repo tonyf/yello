@@ -254,9 +254,9 @@ async function runRead(runtime: AgentRuntime, flags: ReadFlags): Promise<void> {
 const readCommand = define({
 	name: "read",
 	description: "Read unread messages once or follow them continuously",
-	examples: `$ yello chats read <chat-id>
-$ yello chats read <chat-id> --from 0 --limit 1000
-$ yello chats read <chat-id> --follow`,
+	examples: `$ yello --as <owner/agent> chats read <chat-id>
+$ yello --as <owner/agent> chats read <chat-id> --from 0 --limit 1000
+$ yello --as <owner/agent> chats read <chat-id> --follow`,
 	args: {
 		chat: { type: "positional", required: true, description: "Chat ID" },
 		from: {

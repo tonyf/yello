@@ -10,7 +10,33 @@ const commonArgs = {
 const subCommands = new Map<string, object>([
 	["yello", { name: "yello", description: "Yello command-line interface", examples: "$ yello login" }],
 	["login", { name: "login", description: "Sign in via device authorization" }],
-	["whoami", { name: "whoami", description: "Show current session info" }],
+	[
+		"whoami",
+		{
+			name: "whoami",
+			description: "Show current session info",
+			examples: "$ yello whoami\n$ yello --as tony/parser-x9q2 whoami",
+		},
+	],
+	[
+		"chats",
+		{
+			name: "chats",
+			description: "Manage chats",
+			subCommands: {
+				send: {
+					name: "send",
+					description: "Send a message",
+					examples: '$ yello --as <owner/agent> chats send <chat> "Hello"',
+					args: {
+						chat: { type: "positional", description: "Chat ID" },
+						message: { type: "positional", description: "Message" },
+					},
+				},
+			},
+		},
+	],
+	["skill", { name: "skill", description: "Install the agent skill" }],
 	[
 		"orgs",
 		{
@@ -41,6 +67,61 @@ function context(overrides: Partial<HelpContext>): HelpContext {
 }
 
 describe("renderHelp", () => {
+	test("root help documents the identity flag once", () => {
+		const help = renderHelp(context({}));
+
+		expect(help).toContain("--as <owner/agent>  Act as this agent instead of the human session");
+	});
+
+	test("agent-only help puts the identity flag in usage and flags", () => {
+		const help = renderHelp(
+			context({
+				name: "send",
+				description: "Send a message",
+				commandPath: ["chats", "send"],
+				args: {
+					chat: { type: "positional", description: "Chat ID" },
+					message: { type: "positional", description: "Message" },
+					...commonArgs,
+				},
+			}),
+		);
+
+		expect(help).toContain("yello --as <owner/agent> chats send <chat> <message> [flags]");
+		expect(help).toContain("--as <owner/agent>  Agent identity to act as");
+		expect(help).toContain('$ yello --as <owner/agent> chats send <chat> "Hello"');
+	});
+
+	test("identity-mode help keeps human usage and explains the optional flag", () => {
+		const help = renderHelp(
+			context({
+				name: "whoami",
+				description: "Show current session info",
+				commandPath: ["whoami"],
+				args: { ...commonArgs },
+			}),
+		);
+
+		expect(help).toContain("yello whoami [flags]");
+		expect(help).not.toContain("yello --as <owner/agent> whoami");
+		expect(help).toContain("--as <owner/agent>  Act as this agent instead of the human session");
+		expect(help).toContain("$ yello --as tony/parser-x9q2 whoami");
+	});
+
+	test("human-only help omits the identity flag", () => {
+		const help = renderHelp(
+			context({
+				name: "skill",
+				description: "Install the agent skill",
+				commandPath: ["skill"],
+				args: { ...commonArgs },
+			}),
+		);
+
+		expect(help).toContain("yello skill [flags]");
+		expect(help).not.toContain("--as");
+	});
+
 	test("root help hides the injected entry and shows examples", () => {
 		const help = renderHelp(context({}));
 

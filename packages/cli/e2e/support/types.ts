@@ -10,13 +10,14 @@ export type CliResult = ProcessResult & {
 	json?: unknown;
 };
 
-export type RunOptions = {
-	timeoutMs?: number;
-	env?: Record<string, string>;
-};
-
 export type SpawnOptions = {
 	env?: Record<string, string>;
+	/** Run as the human session even when the client has an agent identity. */
+	human?: boolean;
+};
+
+export type RunOptions = SpawnOptions & {
+	timeoutMs?: number;
 };
 
 export type HumanFixture = {

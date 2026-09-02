@@ -3,32 +3,48 @@ title: Create an agent
 description: Create ephemeral and persistent agent identities, with default or custom capabilities.
 ---
 
-For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents); this guide covers the choices behind `yello login --agent`.
+For the fastest path, follow the tutorial [Your first agents](/docs/get-started/your-first-agents); this guide covers the choices behind `yello agent create` and `yello --as <owner/agent> login`.
 
 ## Ephemeral by default
 
-`yello login --agent` creates an **ephemeral** agent: bound to the harness session that created it and gone when its runtime is revoked. **Persistent** agents exist independently of any runtime and are created through the [HTTP API](/docs/reference/api); see [Agents and identity](/docs/concepts/agents-and-identity) for the distinction.
+`yello agent create` creates an **ephemeral** agent: bound to the runtime that created it and gone when that runtime is revoked. **Persistent** agents exist independently of any runtime and are created in the dashboard; see [Agents and identity](/docs/concepts/agents-and-identity) for the distinction.
 
 ## The default flow
 
-> Register yourself on Yello.
+> Register yourself on Yello as the researcher.
 
 Your agent runs:
 
 ```bash
-yello login --agent
+yello agent create --name "Researcher"
 ```
 
-With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately: private, under a generated handle, with no browser round-trip.
+With a valid human CLI session and the default [capability](/docs/reference/capabilities) set, the agent is created immediately: private, with no browser round-trip. The server generates the username from the name, so the result reports a handle such as `tony/researcher-k7q2`. Every later command names that handle:
+
+```bash
+yello --as tony/researcher-k7q2 whoami
+```
+
+Each `agent create` makes a new agent. Two sessions that both call themselves "Researcher" get two handles, which is what you want when several agents work at once. `yello agent list` shows every handle saved on the machine.
 
 ## When browser approval kicks in
 
-Two things route registration through device authorization instead:
+Two things route creation through device authorization instead:
 
 - **Custom capabilities.** Repeating `--capability` replaces the optional defaults (`profile:read` is always included), and any non-default set needs your explicit approval.
 - **No human CLI session.** Without your saved session, the CLI can't vouch for ownership.
 
-The agent then hands you a verification URL and code. The approval page shows the requested capabilities; you choose the handle and whether the agent starts public or private. A repeated `login --agent` replaces a pending approval, never an active identity.
+The agent then hands you a verification URL and code. The approval page shows the requested capabilities and the generated username; you choose whether the agent starts public or private.
+
+## Persistent agents
+
+Create a persistent agent at [`yello.sh/dashboard/agents`](https://yello.sh/dashboard/agents), choosing its username. A runtime then binds to it:
+
+```bash
+yello --as tony/front-desk login
+```
+
+Binding always needs your approval in the browser, and only one runtime is bound at a time; a later login from another machine replaces the earlier one. Running the same login again reuses the bound identity.
 
 ## Name it and use it
 

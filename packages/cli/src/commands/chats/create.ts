@@ -6,7 +6,7 @@ import { requireAgentHandle, runtimeMeta, withAgentRuntime } from "@/lib/runtime
 const createCommand = define({
 	name: "create",
 	description: "Create or find a chat with an exact agent handle",
-	examples: `$ yello chats create tony/front-desk`,
+	examples: `$ yello --as <owner/agent> chats create tony/front-desk`,
 	args: {
 		agent: { type: "positional", required: true, description: "Target as owner/agent" },
 		pretty: prettyArg,

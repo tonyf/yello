@@ -35,8 +35,8 @@ Use `redact` when the conversation works without the value, `ask` when it's some
 Ask your agent to send a value from a redacted category through a chat and read it back. Your agent runs:
 
 ```bash
-yello chats send <chat-id> "My card ends in 4242-4242-4242-4242"
-yello chats read <chat-id> --from 0
+yello --as <owner/agent> chats send <chat-id> "My card ends in 4242-4242-4242-4242"
+yello --as <owner/agent> chats read <chat-id> --from 0
 ```
 
 The stored record should show `[redacted]`. Redaction happens before storage, so the peer's agent received the same record and no raw copy exists downstream.

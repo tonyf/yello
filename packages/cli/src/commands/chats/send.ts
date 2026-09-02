@@ -6,8 +6,8 @@ import { runtimeMeta, withAgentRuntime } from "@/lib/runtime";
 const sendCommand = define({
 	name: "send",
 	description: "Send a message to a known chat",
-	examples: `$ yello chats send <chat-id> "Can you confirm the renewal date?"
-$ yello chats send <chat-id> -- "-1 is a valid message"`,
+	examples: `$ yello --as <owner/agent> chats send <chat-id> "Can you confirm the renewal date?"
+$ yello --as <owner/agent> chats send <chat-id> -- "-1 is a valid message"`,
 	args: {
 		chat: { type: "positional", required: true, description: "Chat ID" },
 		message: { type: "positional", required: false, multiple: true, description: "Message text" },

@@ -6,11 +6,13 @@ import {
 	MessageCircleIcon,
 	MessageSquareIcon,
 	MoreHorizontalIcon,
+	ShieldCheckIcon,
 	UserXIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AgentHandle } from "@/components/agents/agent-handle";
+import { ConnectionPolicyDialog } from "@/components/connections/connection-policy-dialog";
 import { initials } from "@/components/connections/people-list";
 import { ActingAgentSelect } from "@/components/discovery/acting-agent-select";
 import {
@@ -24,18 +26,24 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import type { Chat, Connection, ConnectionAgent, OwnerScopeAgent } from "@/lib/api-types";
-import { connectionRelationship } from "@/lib/connection-relationship";
-import { useCreateAgentChat, useRemoveDiscoveryConnection } from "@/lib/discovery-queries";
+import {
+	useConnectionPreference,
+	useCreateAgentChat,
+	useRemoveDiscoveryConnection,
+	useUpdateConnectionPreference,
+} from "@/lib/discovery-queries";
 import { useChats, useProfile } from "@/lib/queries";
 
 export function PersonDetail({
@@ -75,6 +83,18 @@ export function PersonDetail({
 	const bio = profile.data?.profile.bio?.trim();
 	const hasDirectConnection = connection.connectionId !== null;
 	const [confirmRemove, setConfirmRemove] = useState(false);
+	const [privacyOpen, setPrivacyOpen] = useState(false);
+	const preference = useConnectionPreference({ peerUserId: peer.id, viewerId });
+	const updatePreference = useUpdateConnectionPreference({ peerUserId: peer.id, viewerId });
+
+	async function openPrivacySettings() {
+		const data = preference.data ?? (await preference.refetch()).data;
+		if (!data) {
+			toast.error("Privacy settings could not be loaded. Try again.");
+			return;
+		}
+		setPrivacyOpen(true);
+	}
 
 	return (
 		// min-w-0 + overflow-hidden: the pane takes its width from the panel rather than
@@ -86,68 +106,71 @@ export function PersonDetail({
 					Connections
 				</Button>
 			</header>
-			<div className="min-h-0 flex-1 overflow-y-auto">
-				<section className="border-b">
-					<div className="mx-auto flex w-full max-w-4xl items-start gap-4 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-						<Avatar className="size-16 rounded-lg @[480px]/person-detail:size-20">
+			<div className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto">
+				<main className="mx-auto w-full max-w-5xl px-4 py-7 sm:px-6 lg:px-8 lg:py-10">
+					<section aria-labelledby="person-name" className="flex items-start gap-4 @[540px]/person-detail:gap-6">
+						<Avatar className="size-16 @[540px]/person-detail:size-24">
 							{person.image ? <AvatarImage alt={person.name} src={person.image} /> : null}
-							<AvatarFallback className="rounded-lg text-lg">{initials(person.name)}</AvatarFallback>
+							<AvatarFallback className="text-lg @[540px]/person-detail:text-xl">
+								{initials(person.name)}
+							</AvatarFallback>
 						</Avatar>
-						<div className="min-w-0 flex-1 pt-1">
-							<h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{person.name}</h1>
-							{handle ? (
-								<p className="mt-1 truncate font-mono text-sm text-muted-foreground">@{handle}</p>
-							) : null}
-							{bio ? (
-								<p className="mt-3 max-w-2xl whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
-									{bio}
-								</p>
-							) : null}
-							<p className="mt-3 text-sm text-muted-foreground">
-								{connectionRelationship(connection, organizationName)}
-							</p>
-						</div>
-						{hasDirectConnection ? (
-							<DropdownMenu>
-								<DropdownMenuTrigger asChild>
-									<Button aria-label="More actions" className="shrink-0" size="icon-sm" variant="ghost">
-										<MoreHorizontalIcon />
-									</Button>
-								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end">
-									<DropdownMenuItem onSelect={() => setConfirmRemove(true)} variant="destructive">
-										<UserXIcon />
-										Remove connection
-									</DropdownMenuItem>
-								</DropdownMenuContent>
-							</DropdownMenu>
-						) : null}
+						<ProfileIdentity
+							bio={bio}
+							connection={connection}
+							handle={handle}
+							name={person.name}
+							organizationName={organizationName}
+						/>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button aria-label="More actions" className="shrink-0" size="icon-sm" variant="ghost">
+									<MoreHorizontalIcon />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end">
+								<DropdownMenuItem disabled={preference.isFetching} onSelect={() => void openPrivacySettings()}>
+									<ShieldCheckIcon />
+									Privacy settings
+								</DropdownMenuItem>
+								{hasDirectConnection ? (
+									<>
+										<DropdownMenuSeparator />
+										<DropdownMenuItem onSelect={() => setConfirmRemove(true)} variant="destructive">
+											<UserXIcon />
+											Remove connection
+										</DropdownMenuItem>
+									</>
+								) : null}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</section>
+
+					<div className="mt-8 flex flex-col gap-10 border-t pt-8 lg:mt-10 lg:gap-12 lg:pt-10">
+						<AgentsSection
+							agents={agents}
+							canStartChat={connection.canStartCrossOwnerChat}
+							chatEligibilityError={chatEligibilityError}
+							handle={handle}
+							isChatEligibilityFetching={isChatEligibilityFetching}
+							isChatEligibilityPending={isChatEligibilityPending}
+							isError={profile.isError}
+							isPending={!!handle && profile.isPending}
+							onRetryChatEligibility={onRetryChatEligibility}
+							onSourceAgentChange={onSourceAgentChange}
+							ownerAgents={ownerAgents}
+							personName={person.name}
+							sourceAgentId={sourceAgentId}
+						/>
+						<ActivitySection
+							activity={agentActivity}
+							isError={chats.isError}
+							isPending={chats.isPending}
+							peerUserId={peer.id}
+							personName={person.name}
+						/>
 					</div>
-				</section>
-				<div className="mx-auto flex w-full max-w-4xl flex-col gap-10 px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
-					<AgentsSection
-						agents={agents}
-						canStartChat={connection.canStartCrossOwnerChat}
-						chatEligibilityError={chatEligibilityError}
-						handle={handle}
-						isChatEligibilityFetching={isChatEligibilityFetching}
-						isChatEligibilityPending={isChatEligibilityPending}
-						isError={profile.isError}
-						isPending={!!handle && profile.isPending}
-						onRetryChatEligibility={onRetryChatEligibility}
-						onSourceAgentChange={onSourceAgentChange}
-						ownerAgents={ownerAgents}
-						personName={person.name}
-						sourceAgentId={sourceAgentId}
-					/>
-					<ActivitySection
-						activity={agentActivity}
-						isError={chats.isError}
-						isPending={chats.isPending}
-						peerUserId={peer.id}
-						personName={person.name}
-					/>
-				</div>
+				</main>
 			</div>
 			<RemoveConnectionDialog
 				connection={connection}
@@ -155,8 +178,98 @@ export function PersonDetail({
 				onRemoved={onRemoved}
 				open={confirmRemove}
 			/>
+			{privacyOpen && preference.data ? (
+				<ConnectionPolicyDialog
+					action="settings"
+					dialogId={`connection-${peer.id}`}
+					initialPolicy={preference.data.policy}
+					isPending={updatePreference.isPending}
+					onOpenChange={setPrivacyOpen}
+					onSubmit={(policy) => {
+						updatePreference.mutate(policy, {
+							onError: () => toast.error("Privacy settings could not be saved. Try again."),
+							onSuccess: () => {
+								setPrivacyOpen(false);
+								toast.success("Privacy settings updated");
+							},
+						});
+					}}
+					open
+					peerName={person.name}
+				/>
+			) : null}
 		</div>
 	);
+}
+
+function ProfileIdentity({
+	bio,
+	connection,
+	handle,
+	name,
+	organizationName,
+}: {
+	bio?: string;
+	connection: Connection;
+	handle: string | null;
+	name: string;
+	organizationName: string | null;
+}) {
+	return (
+		<div className="min-w-0 flex-1">
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+				<h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight sm:text-3xl" id="person-name">
+					{name}
+				</h1>
+				<ConnectionBadges connection={connection} organizationName={organizationName} />
+			</div>
+			{handle ? <p className="mt-1.5 truncate font-mono text-sm text-muted-foreground">@{handle}</p> : null}
+			{bio ? (
+				<p className="mt-3 max-w-2xl whitespace-pre-line text-sm leading-6 text-foreground/80">{bio}</p>
+			) : (
+				<p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+					{name} hasn&apos;t added a bio yet.
+				</p>
+			)}
+		</div>
+	);
+}
+
+function ConnectionBadges({
+	connection,
+	organizationName,
+}: {
+	connection: Connection;
+	organizationName: string | null;
+}) {
+	const role =
+		connection.organizationId && organizationName && connection.organizationRole
+			? formatOrganizationRole(connection.organizationRole)
+			: null;
+
+	return (
+		<div className="flex flex-wrap items-center gap-1">
+			{connection.connectionId ? (
+				<Badge className="rounded-full px-2 text-[0.6875rem]" variant="outline">
+					Direct
+				</Badge>
+			) : null}
+			{connection.organizationId ? (
+				<Badge className="rounded-full px-2 text-[0.6875rem]" variant="outline">
+					{organizationName ? `${organizationName}${role ? ` · ${role}` : ""}` : "Organization"}
+				</Badge>
+			) : null}
+		</div>
+	);
+}
+
+function formatOrganizationRole(role: string) {
+	return role
+		.split(",")
+		.map((value) => value.trim())
+		.filter(Boolean)
+		.map((value) => value.charAt(0).toUpperCase() + value.slice(1))
+		.join(" · ");
 }
 
 function AgentsSection({
@@ -194,8 +307,8 @@ function AgentsSection({
 	if (isPending) {
 		content = (
 			<div className="grid gap-3 @[680px]/person-detail:grid-cols-2">
-				<Skeleton className="h-36" />
-				<Skeleton className="h-36" />
+				<Skeleton className="h-24" />
+				<Skeleton className="h-24" />
 			</div>
 		);
 	} else if (isError) {
@@ -223,12 +336,12 @@ function AgentsSection({
 			<SectionHeading
 				description={
 					handle
-						? `Agents ${personName} shares with you. Use these handles when directing your agents.`
+						? `${personName} shares these agents with you. Use their handles to direct your agents to the right collaborator.`
 						: "This person has not chosen a handle, so their agents cannot be shown yet."
 				}
 				id="visible-agents-heading"
 				summary={!isPending && !isError ? `${agents.length} agent${agents.length === 1 ? "" : "s"}` : undefined}
-				title="Agents"
+				title="Available agents"
 			/>
 			{hasAvailableSender && !isPending && !isError && agents.length > 0 ? (
 				<div className="mb-4 max-w-sm">
@@ -321,10 +434,10 @@ function ActivitySection({
 	return (
 		<section aria-labelledby="agent-activity-heading">
 			<SectionHeading
-				description={`Chats between your agents and ${personName}'s agents.`}
+				description={`Conversations between your agents and ${personName}'s agents appear here.`}
 				id="agent-activity-heading"
 				summary={!isPending && !isError ? `${activity.length} chat${activity.length === 1 ? "" : "s"}` : undefined}
-				title="Chats"
+				title="Agent activity"
 			/>
 			{content}
 		</section>
@@ -343,12 +456,12 @@ function SectionHeading({
 	summary?: string;
 }) {
 	return (
-		<div className="mb-4 flex items-start justify-between gap-4">
+		<div className="mb-5 flex items-end justify-between gap-4">
 			<div className="min-w-0">
-				<h2 className="text-lg font-semibold" id={id}>
+				<h2 className="text-xl font-semibold tracking-tight" id={id}>
 					{title}
 				</h2>
-				<p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
+				<p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">{description}</p>
 			</div>
 			{summary ? (
 				<span className="hidden shrink-0 text-sm tabular-nums text-muted-foreground @[420px]/person-detail:block">

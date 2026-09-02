@@ -88,6 +88,7 @@ describe("relationship query cache scopes", () => {
 					{
 						connectionId: null,
 						organizationId: null,
+						organizationRole: null,
 						hasSharedOrganization: false,
 						createdAt: "2026-08-21T00:00:00.000Z",
 						canStartCrossOwnerChat: false,
@@ -162,6 +163,7 @@ describe("relationship query cache scopes", () => {
 				{
 					connectionId: null,
 					organizationId: null,
+					organizationRole: null,
 					hasSharedOrganization: false,
 					createdAt: "2026-08-21T00:00:00.000Z",
 					canStartCrossOwnerChat: false,

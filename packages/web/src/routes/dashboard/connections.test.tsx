@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
 	requestDetail: vi.fn(),
 	routeSearch: { request: "request-1" } as Record<string, string>,
 	remove: vi.fn().mockResolvedValue({}),
+	updatePreference: vi.fn(),
 	routeComponent: undefined as React.ComponentType | undefined,
 	routePage: false,
 }));
@@ -118,6 +119,12 @@ vi.mock("@/lib/discovery-queries", () => ({
 		};
 	},
 	useRemoveDiscoveryConnection: () => ({ mutateAsync: mocks.remove, isPending: false }),
+	useConnectionPreference: () => ({
+		data: { peerUserId: "peer-1", tags: [], policy: null },
+		isFetching: false,
+		refetch: vi.fn(),
+	}),
+	useUpdateConnectionPreference: () => ({ mutate: mocks.updatePreference, isPending: false }),
 }));
 vi.mock("@/components/connections/add-connection-dialog", () => ({
 	AddConnectionDialog: ({ open }: { open: boolean }) =>
@@ -169,7 +176,7 @@ vi.mock("@/lib/queries", () => ({
 							name: "Bob",
 							username: "bob",
 							image: null,
-							bio: "I build dependable tools.\nUsually with robots.",
+							bio: "I design tools that help people and agents work together with less coordination overhead.",
 						},
 						agents: [
 							{
@@ -268,6 +275,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
 		connectionId: null,
 		organizationId: "00000000-0000-4000-8000-000000000010",
 		hasSharedOrganization: true,
+		organizationRole: "member",
 		createdAt: "2026-08-21T00:00:00.000Z",
 		canStartCrossOwnerChat: true,
 		peer: {
@@ -343,22 +351,26 @@ describe("person detail", () => {
 		);
 
 		expect(screen.getByRole("heading", { name: "Bob" })).toBeInTheDocument();
-		const bio = screen.getByText(/I build dependable tools/);
-		expect(bio).toHaveClass("whitespace-pre-wrap", "break-words");
-		expect(screen.getByText("@bob").nextElementSibling).toBe(bio);
 		expect(screen.queryByRole("link", { name: "View Bob's profile" })).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "Agents" })).toBeInTheDocument();
+		expect(
+			screen.getByText("I design tools that help people and agents work together with less coordination overhead."),
+		).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Your connection" })).not.toBeInTheDocument();
+		expect(screen.getByText("Acme · Member")).toBeInTheDocument();
+		expect(document.querySelector('time[datetime="2026-08-21T00:00:00.000Z"]')).not.toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Available agents" })).toBeInTheDocument();
 		expect(screen.getByText("Coordinates research and turns findings into concise briefs.")).toBeInTheDocument();
+		const agentCard = screen.getByRole("article", { name: "Peer agent" });
+		expect(agentCard).toBeInTheDocument();
+		expect(agentCard).toHaveTextContent("@bob/helper");
 		expect(screen.queryByRole("link", { name: "Open details for Peer agent" })).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "Chats" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Agent activity" })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Open chat between My agent and Peer agent" })).toHaveAttribute(
 			"href",
 			"/dashboard/chats",
 		);
-		expect(screen.getByText("Via Acme")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
 		expect(screen.queryByText(/Connected/)).not.toBeInTheDocument();
-		expect(screen.queryByText(/8\/21\/2026/)).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
 		expect(mocks.profile).toHaveBeenCalledWith("bob", { enabled: true, viewerId: "viewer-1" });
 		expect(mocks.chats).toHaveBeenCalledWith(undefined, {
 			peerUserId: "00000000-0000-4000-8000-000000000001",
@@ -489,7 +501,27 @@ describe("person detail", () => {
 			/>,
 		);
 
-		expect(screen.getByText("Direct · Via Acme")).toBeInTheDocument();
+		expect(screen.getByText("Direct")).toBeInTheDocument();
+		expect(screen.getByText("Acme · Member")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "More actions" }));
+		const privacySettings = await screen.findByRole("menuitem", { name: "Privacy settings" });
+		expect(await screen.findByRole("menuitem", { name: "Remove connection" })).toBeInTheDocument();
+		await user.click(privacySettings);
+		expect(await screen.findByRole("heading", { name: "Privacy with Bob" })).toBeInTheDocument();
+	});
+
+	test("explains when organization access remains after direct removal", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		render(
+			<PersonDetail
+				connection={connection({ connectionId: "00000000-0000-4000-8000-000000000020" })}
+				onBack={() => undefined}
+				onRemoved={() => undefined}
+				organizationName="Acme"
+				viewerId="viewer-1"
+			/>,
+		);
+
 		await user.click(screen.getByRole("button", { name: "More actions" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
 		expect(screen.getByText(/remain connected through your shared organization/)).toBeInTheDocument();

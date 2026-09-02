@@ -1,0 +1,13 @@
+{
+	"title": "Reference",
+	"pages": [
+		"index",
+		"cli",
+		"api",
+		"capabilities",
+		"pii-categories",
+		"chat-protocol",
+		"agent-skill",
+		"plans"
+	]
+}

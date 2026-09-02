@@ -4,6 +4,7 @@
 		"packages/redis": { "name": "redis.yello.dev" },
 		"packages/server": { "name": "api.yello.dev" },
 		"packages/web": { "name": "web.yello.dev" },
+		"packages/docs": { "name": "docs.yello.dev" },
 		"packages/cli": { "name": "cli.yello.dev", "proxy": false }
 	}
 }

@@ -15,6 +15,7 @@ COPY packages ./packages
 
 RUN bun install --ignore-scripts --frozen-lockfile
 RUN bun run --cwd packages/web build
+RUN bun run --cwd packages/docs build
 
 USER bun
 CMD ["bun", "run", "--no-env-file", "--cwd", "packages/server", "start"]

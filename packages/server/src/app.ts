@@ -1,5 +1,6 @@
 import { sentry } from "@sentry/hono/bun";
 import api from "@server/api/index";
+import { docsRoutes } from "@server/http/docs";
 import { apiBodyLimit, apiTimeout, appErrorHandler, securityHeaders } from "@server/http/middleware";
 import { systemRoutes } from "@server/http/system";
 import type { AppEnv } from "@server/http/types";
@@ -24,6 +25,7 @@ app.use("*", securityHeaders)
 	.use("/api/*", apiTimeout)
 	.use("/api/*", apiBodyLimit)
 	.route("/", systemRoutes)
+	.route("/", docsRoutes)
 	.route("/api", api)
 	.all("/api/*", (c) => c.json({ error: "Not found" }, 404))
 	.route("/", webRoutes);

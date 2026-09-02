@@ -427,6 +427,7 @@ function ConnectionsPage() {
 		!view &&
 		!connectionError &&
 		!requestError &&
+		!ownerAgentsQuery.error &&
 		!refreshingRelationships &&
 		connections.length === 0 &&
 		requests.length === 0 &&

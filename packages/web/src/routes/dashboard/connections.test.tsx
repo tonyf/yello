@@ -1,4 +1,4 @@
-import { fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionRequest } from "@/components/agents/types";
@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
 	connectionsArgs: vi.fn(),
 	filterConnectionsOnSearch: false,
 	ownerAgents: [] as OwnerScopeAgent[],
+	ownerAgentsError: null as Error | null,
+	ownerAgentsRefetch: vi.fn(),
 	ownedAgentsArgs: vi.fn(),
 	viewerId: "viewer-1" as string | null,
 	viewerUsername: "me" as string | null,
@@ -33,6 +35,7 @@ const mocks = vi.hoisted(() => ({
 	requestFailureDirection: undefined as "incoming" | "outgoing" | undefined,
 	pendingRequestDirection: undefined as string | undefined,
 	navigate: vi.fn(),
+	toastError: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
 	requestDialog: vi.fn(),
@@ -69,7 +72,7 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }));
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
@@ -137,7 +140,12 @@ vi.mock("@/lib/queries", () => ({
 	useOrganizations: () => ({ data: [] }),
 	useOwnedAgents: (...args: unknown[]) => {
 		mocks.ownedAgentsArgs(...args);
-		return { data: mocks.ownerAgents, error: null, isPending: false, refetch: vi.fn() };
+		return {
+			data: mocks.ownerAgents,
+			error: mocks.ownerAgentsError,
+			isPending: false,
+			refetch: mocks.ownerAgentsRefetch,
+		};
 	},
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
@@ -216,6 +224,7 @@ beforeEach(() => {
 	mocks.filterConnectionsOnSearch = false;
 	mocks.connectionEligibility = new Map();
 	mocks.ownerAgents = [];
+	mocks.ownerAgentsError = null;
 	mocks.viewerId = "viewer-1";
 	mocks.viewerUsername = "me";
 	mocks.activeOrganizationId = null;
@@ -507,6 +516,48 @@ describe("person detail", () => {
 });
 
 describe("owned agent chats", () => {
+	test.each([
+		["resolves", (settle: { resolve: (value: { id: string }) => void }) => settle.resolve({ id: "stale-chat" })],
+		["rejects", (settle: { reject: (reason: Error) => void }) => settle.reject(new Error("Chat failed"))],
+	])("ignores a deferred mutation that %s after navigating away and back", async (_outcome, settleMutation) => {
+		let resolve!: (value: { id: string }) => void;
+		let reject!: (reason: Error) => void;
+		mocks.createChat.mockReturnValueOnce(
+			new Promise((res, rej) => {
+				resolve = res;
+				reject = rej;
+			}),
+		);
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const agents = [
+			{ ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" },
+			{ ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" },
+		];
+		const detail = (
+			<OwnerAgentsDetail
+				agents={agents}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>
+		);
+		const view = render(detail);
+
+		await user.click(screen.getByRole("combobox", { name: "From agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent A/ }));
+		await user.click(screen.getByRole("combobox", { name: "To agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent B/ }));
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+
+		view.unmount();
+		render(detail);
+		await act(async () => settleMutation({ resolve, reject }));
+
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(mocks.toastError).not.toHaveBeenCalled();
+	});
+
 	test("starts a new private chat between two owned private agents", async () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		const agents = [
@@ -782,6 +833,24 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("keeps owned-agent error recovery reachable when there are no relationships", async () => {
+		mocks.routePage = true;
+		mocks.hasRequest = false;
+		mocks.routeSearch = {};
+		mocks.ownerAgentsError = new Error("Agent service unavailable");
+		const user = userEvent.setup();
+		const view = render(<ConnectionsPage />);
+
+		expect(screen.queryByText("Connect with someone you know")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: /Your agents/ }));
+
+		mocks.routeSearch = { view: "agents" };
+		view.rerender(<ConnectionsPage />);
+		expect(screen.getByText("Your agents could not be loaded")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(mocks.ownerAgentsRefetch).toHaveBeenCalledOnce();
+	});
+
 	test("loads a handle-less authenticated viewer's owned-agent inventory by viewer id", () => {
 		mocks.routePage = true;
 		mocks.viewerUsername = null;

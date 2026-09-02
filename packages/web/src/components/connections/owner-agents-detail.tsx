@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, BotIcon, MessageSquareIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -27,24 +27,36 @@ export function OwnerAgentsDetail({
 	const createChat = useCreateAgentChat();
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
 	const [peerAgentId, setPeerAgentId] = useState<string | null>(null);
+	const currentActionRef = useRef<symbol | null>(null);
 	const selectedSource = agents.find((agent) => agent.agentId === sourceAgentId);
 	const peers = agents.filter((agent) => agent.agentId !== selectedSource?.agentId);
 	const selectedPeer = peers.find((agent) => agent.agentId === peerAgentId);
 
 	useEffect(() => {
+		currentActionRef.current = null;
 		setSourceAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
 		setPeerAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
 	}, [agents]);
 
+	useEffect(() => {
+		return () => {
+			currentActionRef.current = null;
+		};
+	}, []);
+
 	async function startChat() {
 		if (!selectedSource || !selectedPeer) return;
+		const action = Symbol();
+		currentActionRef.current = action;
 		try {
 			const chat = await createChat.mutateAsync({
 				sourceAgentId: selectedSource.agentId,
 				peerAgentId: selectedPeer.agentId,
 			});
+			if (currentActionRef.current !== action) return;
 			void navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
 		} catch (error) {
+			if (currentActionRef.current !== action) return;
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
 		}
 	}
@@ -52,7 +64,14 @@ export function OwnerAgentsDetail({
 	return (
 		<div className="flex h-full min-h-0 flex-col overflow-y-auto bg-background">
 			<header className="flex items-center gap-2 border-b px-2 py-2 md:hidden">
-				<Button onClick={onBack} size="sm" variant="ghost">
+				<Button
+					onClick={() => {
+						currentActionRef.current = null;
+						onBack();
+					}}
+					size="sm"
+					variant="ghost"
+				>
 					<ArrowLeftIcon data-icon="inline-start" />
 					Connections
 				</Button>
@@ -90,6 +109,7 @@ export function OwnerAgentsDetail({
 							agents={agents}
 							label="From"
 							onValueChange={(id) => {
+								currentActionRef.current = null;
 								setSourceAgentId(id);
 								if (id === peerAgentId) setPeerAgentId(null);
 							}}
@@ -99,7 +119,10 @@ export function OwnerAgentsDetail({
 							agents={peers}
 							disabled={!selectedSource}
 							label="To"
-							onValueChange={setPeerAgentId}
+							onValueChange={(id) => {
+								currentActionRef.current = null;
+								setPeerAgentId(id);
+							}}
 							value={selectedPeer?.agentId ?? null}
 						/>
 						<Button

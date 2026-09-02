@@ -10,7 +10,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-	Link: ({ children }: React.PropsWithChildren) => <a href="/">{children}</a>,
+	Link: ({ children, onClick }: React.PropsWithChildren<{ onClick?: () => void }>) => (
+		<a href="/" onClick={onClick}>
+			{children}
+		</a>
+	),
 }));
 
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
@@ -41,7 +45,10 @@ vi.mock("@/components/ui/sidebar", () => ({
 	SidebarMenu: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 	SidebarMenuButton: ({ children }: React.PropsWithChildren) => <button type="button">{children}</button>,
 	SidebarMenuItem: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-	useSidebar: () => ({ isMobile: true, setOpenMobile: mocks.setOpenMobile }),
+	useSidebar: () => ({
+		closeMobileSidebar: () => mocks.setOpenMobile(false),
+		isMobile: true,
+	}),
 }));
 
 vi.mock("@/components/ui/dropdown-menu", () => ({
@@ -63,6 +70,15 @@ beforeEach(() => {
 });
 
 describe("OrgSwitcher", () => {
+	test("closes the mobile sidebar when the same-route organization link is selected", async () => {
+		const user = userEvent.setup();
+		render(<OrgSwitcher />);
+
+		await user.click(screen.getByRole("link", { name: "Manage organizations" }));
+
+		expect(mocks.setOpenMobile).toHaveBeenCalledWith(false);
+	});
+
 	test("closes the mobile sidebar when the active scope is selected", async () => {
 		const user = userEvent.setup();
 		render(<OrgSwitcher />);

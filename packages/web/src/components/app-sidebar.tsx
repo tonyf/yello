@@ -30,12 +30,12 @@ const navItems = [
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 	const { data: session } = authClient.useSession();
 	const matchRoute = useMatchRoute();
-	const { setOpenMobile } = useSidebar();
+	const { closeMobileSidebar } = useSidebar();
 	const locationHref = useRouterState({ select: (state) => state.location.href });
 
 	useEffect(() => {
-		if (locationHref) setOpenMobile(false);
-	}, [locationHref, setOpenMobile]);
+		if (locationHref) closeMobileSidebar();
+	}, [closeMobileSidebar, locationHref]);
 
 	const user = session?.user;
 
@@ -58,7 +58,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
 										isActive={!!matchRoute({ to: item.to })}
 										tooltip={item.title}
 									>
-										<Link onClick={() => setOpenMobile(false)} to={item.to}>
+										<Link onClick={closeMobileSidebar} to={item.to}>
 											<item.icon />
 											<span>{item.title}</span>
 										</Link>

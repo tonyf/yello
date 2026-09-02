@@ -24,16 +24,13 @@ import { useOrganizations } from "@/lib/queries";
 export function OrgSwitcher() {
 	const { data: session } = authClient.useSession();
 	const { data: organizations = [] } = useOrganizations(!!session?.user);
-	const { isMobile, setOpenMobile } = useSidebar();
+	const { closeMobileSidebar, isMobile } = useSidebar();
 	const [switching, setSwitching] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
 
 	const user = session?.user as { name?: string | null; username?: string | null } | undefined;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
 	const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId) ?? null;
-	const closeMobileSidebar = () => {
-		if (isMobile) setOpenMobile(false);
-	};
 
 	async function switchScope(organizationId: string | null) {
 		if (switching) return;
@@ -115,7 +112,7 @@ export function OrgSwitcher() {
 						)}
 						<DropdownMenuSeparator />
 						<DropdownMenuItem asChild className="gap-2 p-2">
-							<Link to="/dashboard/organizations">
+							<Link onClick={closeMobileSidebar} to="/dashboard/organizations">
 								<div className="flex size-6 items-center justify-center rounded-md border">
 									<Building2Icon className="size-4" />
 								</div>

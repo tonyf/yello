@@ -45,7 +45,10 @@ vi.mock("@/components/ui/sidebar", () => ({
 	SidebarMenuButton: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 	SidebarMenuItem: ({ children }: React.PropsWithChildren) => <li>{children}</li>,
 	SidebarRail: () => null,
-	useSidebar: () => ({ setOpenMobile: mocks.setOpenMobile }),
+	useSidebar: () => ({
+		closeMobileSidebar: () => mocks.setOpenMobile(false),
+		setOpenMobile: mocks.setOpenMobile,
+	}),
 }));
 
 beforeEach(() => {

@@ -297,6 +297,27 @@ describe("current API queries", () => {
 		expect(result.current.data).toBeUndefined();
 	});
 
+	test("does not show connections cached for another viewer", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ peer: { id: "viewer-a-peer" } }],
+					pagination: { page: 1, pageSize: 24, hasMore: false },
+				}),
+			)
+			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+		const { result, rerender } = renderHook(
+			({ viewerId }) => useConnections({ activeOrganizationId: null, viewerId, query: "" }),
+			{ initialProps: { viewerId: "viewer-a" }, wrapper },
+		);
+
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("viewer-a-peer"));
+		rerender({ viewerId: "viewer-b" });
+
+		await waitFor(() => expect(result.current.isPending).toBe(true));
+		expect(result.current.data).toBeUndefined();
+	});
+
 	test("looks up prospective connection targets through the purpose-specific endpoint", async () => {
 		fetchMock.mockResolvedValue(
 			jsonResponse({

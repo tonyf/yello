@@ -116,7 +116,8 @@ function ConnectionsPage() {
 			!requestedPersonId ||
 			selectedConnection ||
 			!connectionsQuery.hasNextPage ||
-			connectionsQuery.isFetchingNextPage
+			connectionsQuery.isFetchingNextPage ||
+			connectionsQuery.isFetchNextPageError
 		) {
 			return;
 		}
@@ -124,6 +125,7 @@ function ConnectionsPage() {
 	}, [
 		connectionsQuery.fetchNextPage,
 		connectionsQuery.hasNextPage,
+		connectionsQuery.isFetchNextPageError,
 		connectionsQuery.isFetchingNextPage,
 		requestedPersonId,
 		selectedConnection,

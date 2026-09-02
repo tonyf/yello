@@ -39,9 +39,13 @@ export function useConnections({
 		initialPageParam: 1,
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
 		placeholderData: (previousData, previousQuery) => {
-			const previousScope = (previousQuery?.queryKey[2] as { activeOrganizationId?: string | null } | undefined)
-				?.activeOrganizationId;
-			return previousScope === activeOrganizationId ? previousData : undefined;
+			const previousScope = previousQuery?.queryKey[2] as
+				| { activeOrganizationId?: string | null; viewerId?: string }
+				| undefined;
+			return previousScope?.viewerId === (viewerId ?? "signed-out") &&
+				previousScope.activeOrganizationId === activeOrganizationId
+				? previousData
+				: undefined;
 		},
 		enabled: !!viewerId,
 	});

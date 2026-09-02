@@ -194,14 +194,14 @@ describe("AddConnectionDialog", () => {
 		);
 	});
 
-	test("does not create a request when policy review is cancelled", async () => {
+	test("does not create a request when the user goes back from policy review", async () => {
 		const user = userEvent.setup();
 		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
 
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
 		await user.click(screen.getByRole("button", { name: "Review policy" }));
-		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await user.click(screen.getByRole("button", { name: "Back" }));
 
 		expect(mocks.createRequest).not.toHaveBeenCalled();
 		expect(screen.getByRole("button", { name: "Review policy" })).toBeInTheDocument();

@@ -59,7 +59,7 @@ function SendConnectionRequestPolicy({
 
 			<DialogFooter>
 				<Button type="button" variant="outline" disabled={request.isPending} onClick={onCancel}>
-					Cancel
+					Back
 				</Button>
 				<Button
 					type="button"

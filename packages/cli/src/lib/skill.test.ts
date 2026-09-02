@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundledSkillMarkdown, installSkill, SKILL_NAME } from "@/lib/skill";
+import { bundledSkillMarkdown, SKILL_NAME, SKILL_SOURCE_URL, skillInstallInstructions } from "@/lib/skill";
 
 const PLUGIN_DIR = join(import.meta.dir, "..", "..", "skill");
 
@@ -42,22 +42,17 @@ describe("agent skill", () => {
 		}
 	});
 
-	test("installs into a custom directory", () => {
-		const dir = mkdtempSync(join(tmpdir(), "yello-skill-"));
-		try {
-			const installed = installSkill({ kind: "dir", dir });
-			expect(installed).toBe(join(dir, SKILL_NAME));
-			expect(existsSync(join(installed, "SKILL.md"))).toBe(true);
-			expect(readFileSync(join(installed, "SKILL.md"), "utf-8")).toBe(bundledSkillMarkdown());
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+	test("installation instructions support common package runners", () => {
+		const instructions = skillInstallInstructions();
+		expect(instructions).toContain(`npx skills add ${SKILL_SOURCE_URL}`);
+		expect(instructions).toContain(`bunx skills add ${SKILL_SOURCE_URL}`);
+		expect(instructions).toContain(`pnpm dlx skills add ${SKILL_SOURCE_URL}`);
+		expect(instructions).toContain(`yarn dlx skills add ${SKILL_SOURCE_URL}`);
 	});
 
-	test("standalone binary shows and installs the embedded skill without package assets", () => {
+	test("standalone binary shows the embedded skill and prints installation instructions", () => {
 		const root = mkdtempSync(join(tmpdir(), "yello-skill-standalone-"));
 		const binary = join(root, process.platform === "win32" ? "yello.exe" : "yello");
-		const installRoot = join(root, "installed-skills");
 		try {
 			const build = Bun.spawnSync([
 				"bun",
@@ -74,17 +69,12 @@ describe("agent skill", () => {
 			expect(show.exitCode, show.stderr.toString()).toBe(0);
 			expect(show.stdout.toString()).toBe(bundledSkillMarkdown());
 
-			const install = Bun.spawnSync([binary, "skill", "install", "--dir", installRoot], {
+			const install = Bun.spawnSync([binary, "skill", "install"], {
 				cwd: root,
 				env: { ...process.env, AI_AGENT: "test" },
 			});
 			expect(install.exitCode, install.stderr.toString()).toBe(0);
-			expect(JSON.parse(install.stdout.toString())).toMatchObject({
-				formatVersion: 2,
-				command: "skill.install",
-				ok: true,
-			});
-			expect(readFileSync(join(installRoot, SKILL_NAME, "SKILL.md"), "utf-8")).toBe(bundledSkillMarkdown());
+			expect(install.stdout.toString()).toBe(skillInstallInstructions());
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

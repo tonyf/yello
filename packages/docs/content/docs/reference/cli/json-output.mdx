@@ -15,7 +15,7 @@ Failures write one JSON document to stderr and exit non-zero:
 {"formatVersion":2,"ok":false,"error":{"code":"http_403","message":"Requires capability chats:list","status":403,"requestId":"..."}}
 ```
 
-`meta` carries `serverUrl` and, for commands that act as an agent, the acting `agent` with its profile `id` and `handle`. Agent logout carries only `serverUrl` because the identity is gone by the time it reports. Machine-readable stdout never contains ANSI styling or diagnostic logs.
+`meta` carries `serverUrl` and, for commands that act as an agent, the acting `agent` with its profile `id` and `handle`. Agent logout carries only `serverUrl`. Machine-readable stdout never contains ANSI styling or diagnostic logs.
 
 ## Command payloads
 
@@ -61,7 +61,7 @@ Codes the CLI itself produces:
 
 ## Events
 
-Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"meta":...}`, with no `ok` or `command`) before their final result. Event `meta` carries `serverUrl` only, because the identity isn't resolved until the command completes.
+Some commands emit event documents (`{"formatVersion":2,"type":...,"data":...,"meta":...}`, with no `ok` or `command`) before their final result. Event `meta` carries `serverUrl` only.
 
 - `login.approval_required`: a device authorization started; `data` has `userCode`, `verificationUri`, `verificationUriComplete`, `expiresIn`, `interval`, and for a persistent bind the `handle`. Emitted by human login and by `yello --as <handle> login`.
 - `agent.create.approval_required`: the same shape with the requested `name`, emitted by `agent create` when browser approval is needed. `swarm.add.approval_required` is the same event emitted while a swarm mints a worker.

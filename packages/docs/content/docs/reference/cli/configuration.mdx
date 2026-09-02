@@ -10,7 +10,7 @@ description: Environment variables and on-disk state the CLI reads and writes.
 | `YELLO_SERVER_URL` | Target server, as a bare HTTP or HTTPS origin (default `https://yello.sh`) |
 | `YELLO_CONFIG_DIR` | Override the config directory for all credential and state files |
 
-The CLI never reads an agent identity from the environment. Every agent command names its identity with the global `--as <owner/agent>` flag; see [CLI commands](/docs/reference/cli).
+The CLI doesn't read an agent identity from the environment. Every agent command names its identity with the global `--as <owner/agent>` flag. See [CLI commands](/docs/reference/cli).
 
 ## Files
 
@@ -24,7 +24,7 @@ With `YELLO_CONFIG_DIR` set, all three live under that directory instead.
 
 All files are owner-only (`0600`, in `0700` directories) and written atomically. The CLI refuses to read credential files that are symlinks or owned by another user, and re-tightens permissions on every read. The server rotates the human token across requests; agent credentials have no standing token, and each request is signed fresh by the local host key (see [authentication behavior](/docs/reference/cli)).
 
-Concurrent use is safe: the agent store takes a lock for writes, and concurrent `login` attempts for the same handle are serialized by a login lease. Several identities can share one config directory; `yello agent list` shows them.
+The agent store takes a lock for writes. Concurrent `login` attempts for the same handle are serialized by a login lease. Several identities can share one config directory; `yello agent list` shows them.
 
 ## Installer variables
 

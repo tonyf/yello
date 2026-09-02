@@ -369,8 +369,9 @@ describe("relationship cache invalidation", () => {
 		);
 
 		await result.current.accept.mutateAsync({ requestId: "request-1" });
-		expect(acceptOrder.slice(0, 3)).toEqual([
+		expect(acceptOrder.slice(0, 4)).toEqual([
 			"connections/list",
+			"connections/eligibility",
 			"select-accepted-person",
 			"connectionRequests/list",
 		]);

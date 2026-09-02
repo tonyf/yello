@@ -546,8 +546,10 @@ export function useAcceptConnectionRequest({
 			),
 		onSuccess: async () => {
 			// Keep the accepted request visible until its replacement connection is
-			// available, then let the page select that person before removing the request.
-			await qc.invalidateQueries({ queryKey: ["connections", "list"] });
+			// available and its sender eligibility is refreshed, then let the page
+			// select that person before removing the request.
+			await qc.invalidateQueries({ queryKey: queryKeys.connections.lists() });
+			await qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() });
 			await onConnectionsRefreshed?.();
 			void qc.invalidateQueries({ queryKey: ["connectionRequests", "list"] });
 			void qc.invalidateQueries({ queryKey: ["profiles"] });

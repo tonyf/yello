@@ -87,15 +87,20 @@ export const queryKeys = {
 	},
 	connections: {
 		lists: () => ["connections", "list"] as const,
-		list: (viewerId: string, query: string, pageSize = 24) =>
-			["connections", "list", { viewerId, query, pageSize }] as const,
+		list: (
+			viewerId: string,
+			query: string,
+			pageSize = 24,
+			sourceAgentId?: string | null,
+			activeOrganizationId?: string | null,
+		) => ["connections", "list", { viewerId, query, pageSize, sourceAgentId, activeOrganizationId }] as const,
 		eligibilities: () => ["connections", "eligibility"] as const,
 		eligibility: (viewerId: string, sourceAgentId: string, peerUserIds: readonly string[]) =>
 			["connections", "eligibility", { viewerId, sourceAgentId, peerUserIds }] as const,
 	},
 	connectionRequests: {
-		list: (direction: string, viewerId?: string, status?: string) =>
-			["connectionRequests", "list", { direction, status: status ?? null, viewerId: viewerId ?? null }] as const,
+		list: (direction: string, viewerId?: string, scope: "active" | "all" = "all") =>
+			["connectionRequests", "list", { direction, viewerId: viewerId ?? null, scope }] as const,
 		lookup: (viewerId: string, username: string) => ["connectionRequests", "lookup", { viewerId, username }] as const,
 	},
 	presence: {
@@ -491,16 +496,16 @@ export function useRevokeChatGrant(chatId: string | undefined) {
 export function useConnectionRequests(
 	direction: "incoming" | "outgoing" = "incoming",
 	viewerId?: string,
-	status?: NonNullable<ConnectionRequest["status"]>,
+	scope: "active" | "all" = "all",
 ) {
 	return useQuery<ConnectionRequest[]>({
-		queryKey: queryKeys.connectionRequests.list(direction, viewerId, status),
+		queryKey: queryKeys.connectionRequests.list(direction, viewerId, scope),
 		queryFn: async () => {
 			const requests: ConnectionRequest[] = [];
 			for (let page = 1; ; page += 1) {
 				const response = await parseApiResponse(
 					api.connections.requests.$get({
-						query: { direction, page: String(page), pageSize: "100", ...(status ? { status } : {}) },
+						query: { direction, scope, page: String(page), pageSize: "100" },
 					}),
 				);
 				requests.push(...response.data);

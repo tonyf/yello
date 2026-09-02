@@ -213,7 +213,23 @@ describe("current API queries", () => {
 		);
 		expect(fetchMock).toHaveBeenNthCalledWith(
 			2,
-			"/api/connections/requests?direction=incoming&page=2&pageSize=100",
+			"/api/connections/requests?direction=incoming&scope=all&page=2&pageSize=100",
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
+	test("requests only active connection requests when scoped to the hub", async () => {
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({
+				data: [],
+				pagination: { page: 1, pageSize: 100, hasMore: false },
+			}),
+		);
+		const { result } = renderHook(() => useConnectionRequests("outgoing", "viewer-1", "active"), { wrapper });
+
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/connections/requests?direction=outgoing&scope=active&page=1&pageSize=100",
 			expect.objectContaining({ method: "GET", credentials: "include" }),
 		);
 	});
@@ -258,6 +274,27 @@ describe("current API queries", () => {
 			}),
 		);
 		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("bob"));
+	});
+
+	test("does not show connections cached for another organization", async () => {
+		fetchMock
+			.mockResolvedValueOnce(
+				jsonResponse({
+					data: [{ peer: { id: "org-a-peer" } }],
+					pagination: { page: 1, pageSize: 24, hasMore: false },
+				}),
+			)
+			.mockReturnValueOnce(new Promise<Response>(() => undefined));
+		const { result, rerender } = renderHook(
+			({ activeOrganizationId }) => useConnections({ activeOrganizationId, viewerId: "viewer-1", query: "" }),
+			{ initialProps: { activeOrganizationId: "org-a" }, wrapper },
+		);
+
+		await waitFor(() => expect(result.current.data?.pages[0]?.data[0]?.peer.id).toBe("org-a-peer"));
+		rerender({ activeOrganizationId: "org-b" });
+
+		await waitFor(() => expect(result.current.isPending).toBe(true));
+		expect(result.current.data).toBeUndefined();
 	});
 
 	test("looks up prospective connection targets through the purpose-specific endpoint", async () => {

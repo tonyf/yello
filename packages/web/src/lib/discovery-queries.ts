@@ -1,20 +1,28 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
 export function useConnections({
 	viewerId,
 	query,
+	activeOrganizationId,
 	pageSize = 24,
 }: {
 	viewerId: string | null;
 	query: string;
+	activeOrganizationId?: string | null;
 	pageSize?: number;
 }) {
 	const normalizedQuery = query.trim().toLowerCase();
 
 	return useInfiniteQuery({
-		queryKey: queryKeys.connections.list(viewerId ?? "signed-out", normalizedQuery, pageSize),
+		queryKey: queryKeys.connections.list(
+			viewerId ?? "signed-out",
+			normalizedQuery,
+			pageSize,
+			undefined,
+			activeOrganizationId,
+		),
 		queryFn: ({ pageParam, signal }) =>
 			parseApiResponse(
 				api.connections.$get(
@@ -30,7 +38,11 @@ export function useConnections({
 			),
 		initialPageParam: 1,
 		getNextPageParam: (page) => (page.pagination.hasMore ? page.pagination.page + 1 : undefined),
-		placeholderData: keepPreviousData,
+		placeholderData: (previousData, previousQuery) => {
+			const previousScope = (previousQuery?.queryKey[2] as { activeOrganizationId?: string | null } | undefined)
+				?.activeOrganizationId;
+			return previousScope === activeOrganizationId ? previousData : undefined;
+		},
 		enabled: !!viewerId,
 	});
 }

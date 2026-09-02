@@ -49,7 +49,7 @@ const ProposedByAgent = z.object({
 
 export const ConnectionRequestListQuery = z.object({
 	direction: z.enum(["incoming", "outgoing"]).default("incoming"),
-	status: ConnectionRequestStatus.optional(),
+	scope: z.enum(["active", "all"]).default("all"),
 	...PaginationQueryFields,
 });
 

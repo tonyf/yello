@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const recipientId = "00000000-0000-4000-8000-000000000002";
 const senderId = "00000000-0000-4000-8000-000000000001";
 const mocks = vi.hoisted(() => ({
-	connectionRequestFindMany: vi.fn(),
+	findMany: vi.fn(),
 	insert: vi.fn(),
 	select: vi.fn(),
 	selectRows: [] as unknown[],
@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@server/db", () => ({
 	db: {
 		query: {
-			connectionRequest: { findMany: mocks.connectionRequestFindMany },
+			connectionRequest: { findMany: mocks.findMany },
 			connection: { findFirst: vi.fn() },
 		},
 		insert: mocks.insert,
@@ -68,7 +68,7 @@ describe("connection request list policy privacy", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.userId = recipientId;
-		mocks.connectionRequestFindMany.mockResolvedValue([request]);
+		mocks.findMany.mockResolvedValue([request]);
 	});
 
 	it("does not serialize the sender policy in an incoming response", async () => {
@@ -95,6 +95,7 @@ describe("connection request list policy privacy", () => {
 describe("connection request targets", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		mocks.findMany.mockResolvedValue([]);
 		mocks.selectRows = [];
 		mocks.select.mockImplementation(() => ({
 			from: () => ({
@@ -148,5 +149,19 @@ describe("connection request targets", () => {
 		expect(response.status).toBe(400);
 		expect(await response.json()).toEqual({ error: "You cannot connect with yourself" });
 		expect(mocks.insert).not.toHaveBeenCalled();
+	});
+
+	it("filters the hub request query to active statuses", async () => {
+		const response = await app.request("/?direction=outgoing&scope=active");
+
+		expect(response.status).toBe(200);
+		expect(mocks.findMany).toHaveBeenCalledWith(
+			expect.objectContaining({
+				where: expect.objectContaining({
+					fromUserId: { eq: mocks.userId },
+					status: { in: ["pending_send_approval", "pending"] },
+				}),
+			}),
+		);
 	});
 });

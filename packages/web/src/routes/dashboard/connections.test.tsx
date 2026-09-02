@@ -538,6 +538,85 @@ describe("owned agent chats", () => {
 		);
 	});
 
+	test("clears a removed source without discarding an available peer", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const agentA = { ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" };
+		const agentB = { ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" };
+		const agentC = { ...ownedAgent("agent-c"), name: "Agent C", username: "agent-c" };
+		const view = render(
+			<OwnerAgentsDetail
+				agents={[agentA, agentB, agentC]}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		await user.click(screen.getByRole("combobox", { name: "From agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent A/ }));
+		await user.click(screen.getByRole("combobox", { name: "To agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent B/ }));
+
+		view.rerender(
+			<OwnerAgentsDetail
+				agents={[agentB, agentC]}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeDisabled();
+		expect(screen.getByRole("combobox", { name: "From agent" })).toHaveTextContent("Choose one of your agents");
+		expect(screen.getByRole("combobox", { name: "To agent" })).toHaveTextContent("Agent B");
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+		expect(mocks.createChat).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("combobox", { name: "From agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent C/ }));
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+		expect(mocks.createChat).toHaveBeenCalledWith({ sourceAgentId: "agent-c", peerAgentId: "agent-b" });
+	});
+
+	test("clears a removed peer and prevents a stale chat mutation", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const agentA = { ...ownedAgent("agent-a"), name: "Agent A", username: "agent-a" };
+		const agentB = { ...ownedAgent("agent-b"), name: "Agent B", username: "agent-b" };
+		const agentC = { ...ownedAgent("agent-c"), name: "Agent C", username: "agent-c" };
+		const view = render(
+			<OwnerAgentsDetail
+				agents={[agentA, agentB, agentC]}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		await user.click(screen.getByRole("combobox", { name: "From agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent A/ }));
+		await user.click(screen.getByRole("combobox", { name: "To agent" }));
+		await user.click(screen.getByRole("option", { name: /Agent B/ }));
+
+		view.rerender(
+			<OwnerAgentsDetail
+				agents={[agentA, agentC]}
+				error={null}
+				isPending={false}
+				onBack={() => undefined}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		expect(screen.getByRole("combobox", { name: "From agent" })).toHaveTextContent("Agent A");
+		expect(screen.getByRole("combobox", { name: "To agent" })).toHaveTextContent("Choose one of your agents");
+		expect(screen.getByRole("button", { name: "Start chat" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+		expect(mocks.createChat).not.toHaveBeenCalled();
+	});
+
 	test("offers recovery when owned agents cannot be loaded", async () => {
 		const onRetry = vi.fn();
 		const user = userEvent.setup();

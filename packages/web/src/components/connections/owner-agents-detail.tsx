@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, BotIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -27,12 +27,22 @@ export function OwnerAgentsDetail({
 	const createChat = useCreateAgentChat();
 	const [sourceAgentId, setSourceAgentId] = useState<string | null>(null);
 	const [peerAgentId, setPeerAgentId] = useState<string | null>(null);
-	const peers = agents.filter((agent) => agent.agentId !== sourceAgentId);
+	const selectedSource = agents.find((agent) => agent.agentId === sourceAgentId);
+	const peers = agents.filter((agent) => agent.agentId !== selectedSource?.agentId);
+	const selectedPeer = peers.find((agent) => agent.agentId === peerAgentId);
+
+	useEffect(() => {
+		setSourceAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
+		setPeerAgentId((id) => (id && agents.some((agent) => agent.agentId === id) ? id : null));
+	}, [agents]);
 
 	async function startChat() {
-		if (!sourceAgentId || !peerAgentId) return;
+		if (!selectedSource || !selectedPeer) return;
 		try {
-			const chat = await createChat.mutateAsync({ sourceAgentId, peerAgentId });
+			const chat = await createChat.mutateAsync({
+				sourceAgentId: selectedSource.agentId,
+				peerAgentId: selectedPeer.agentId,
+			});
 			void navigate({ to: "/dashboard/chats", search: { chat: chat.id } });
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Could not start chat");
@@ -83,18 +93,18 @@ export function OwnerAgentsDetail({
 								setSourceAgentId(id);
 								if (id === peerAgentId) setPeerAgentId(null);
 							}}
-							value={sourceAgentId}
+							value={selectedSource?.agentId ?? null}
 						/>
 						<AgentSelect
 							agents={peers}
-							disabled={!sourceAgentId}
+							disabled={!selectedSource}
 							label="To"
 							onValueChange={setPeerAgentId}
-							value={peerAgentId}
+							value={selectedPeer?.agentId ?? null}
 						/>
 						<Button
 							className="self-start"
-							disabled={!sourceAgentId || !peerAgentId || createChat.isPending}
+							disabled={!selectedSource || !selectedPeer || createChat.isPending}
 							onClick={() => void startChat()}
 						>
 							<MessageSquareIcon data-icon="inline-start" />

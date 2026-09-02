@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, parseApiResponse } from "@/lib/api-client";
+import type { CreateConnectionRequest } from "@/lib/api-types";
 import { invalidateRelationshipQueries, queryKeys } from "@/lib/queries";
 
 export function useConnections({
@@ -32,7 +33,7 @@ export function useConnections({
 export function useCreateDiscoveryConnectionRequest() {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: (target: { username: string }) => parseApiResponse(api.connections.requests.$post({ json: target })),
+		mutationFn: (body: CreateConnectionRequest) => parseApiResponse(api.connections.requests.$post({ json: body })),
 		onSuccess: () => invalidateRelationshipQueries(queryClient),
 	});
 }

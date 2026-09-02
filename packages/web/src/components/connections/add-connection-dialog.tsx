@@ -1,6 +1,7 @@
 import { SearchIcon, UserPlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ConnectionPolicyEditor, useConnectionPolicyEditor } from "@/components/connections/connection-policy-editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -22,16 +23,168 @@ function normalizeHandle(value: string) {
 	return value.trim().replace(/^@/, "").toLowerCase();
 }
 
-export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function SendConnectionRequestPolicy({
+	name,
+	username,
+	isCurrent,
+	onCancel,
+	onSent,
+}: {
+	name: string;
+	username: string;
+	isCurrent: () => boolean;
+	onCancel: () => void;
+	onSent: (username: string) => void;
+}) {
+	const request = useCreateDiscoveryConnectionRequest();
+	const editor = useConnectionPolicyEditor();
+
+	return (
+		<>
+			<DialogHeader>
+				<DialogTitle>Review connection policy</DialogTitle>
+				<DialogDescription>
+					Set the rules for messages your agents send to {name}&apos;s agents. These rules are sent with your
+					connection request.
+				</DialogDescription>
+			</DialogHeader>
+
+			<ConnectionPolicyEditor
+				id="new-connection"
+				modes={editor.modes}
+				onModesChange={editor.setModes}
+				instructions={editor.instructions}
+				onInstructionsChange={editor.setInstructions}
+			/>
+
+			<DialogFooter>
+				<Button type="button" variant="outline" disabled={request.isPending} onClick={onCancel}>
+					Cancel
+				</Button>
+				<Button
+					type="button"
+					disabled={request.isPending}
+					onClick={() => {
+						void request.mutateAsync({ username, policy: editor.buildPolicy() }).then(
+							() => {
+								if (isCurrent()) onSent(username);
+							},
+							(error) => {
+								if (!isCurrent()) return;
+								toast.error(error instanceof Error ? error.message : "Could not send request");
+							},
+						);
+					}}
+				>
+					{request.isPending ? <Spinner data-icon="inline-start" /> : <UserPlusIcon data-icon="inline-start" />}
+					Send request
+				</Button>
+			</DialogFooter>
+		</>
+	);
+}
+
+function ConnectionLookup({
+	open,
+	hidden,
+	onReviewPolicy,
+}: {
+	open: boolean;
+	hidden: boolean;
+	onReviewPolicy: (target: { name: string; username: string }) => void;
+}) {
 	const { data: session } = authClient.useSession();
 	const [input, setInput] = useState("");
 	const [handle, setHandle] = useState<string>();
+	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
+
+	useEffect(() => {
+		if (open) return;
+		setInput("");
+		setHandle(undefined);
+	}, [open]);
+
+	const normalizedInput = normalizeHandle(input);
+	const isLookingUp = !!handle && profile.isPending;
+
+	return (
+		<div className={hidden ? "hidden" : "contents"}>
+			<DialogHeader>
+				<DialogTitle>Add a contact</DialogTitle>
+				<DialogDescription>
+					Enter the person&apos;s exact Yello handle. Yello does not provide a public people directory.
+				</DialogDescription>
+			</DialogHeader>
+
+			<form
+				className="flex items-end gap-2"
+				onSubmit={(event) => {
+					event.preventDefault();
+					if (normalizedInput) setHandle(normalizedInput);
+				}}
+			>
+				<FieldGroup className="flex-1">
+					<Field>
+						<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
+						<Input
+							autoFocus
+							id="connection-handle"
+							onChange={(event) => {
+								setInput(event.target.value);
+								if (handle) setHandle(undefined);
+							}}
+							placeholder="@person"
+							value={input}
+						/>
+					</Field>
+				</FieldGroup>
+				<Button disabled={!normalizedInput || isLookingUp} type="submit">
+					{isLookingUp ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
+					Look up
+				</Button>
+			</form>
+
+			{profile.isError ? <p className="text-sm text-destructive">{profile.error.message}</p> : null}
+
+			{profile.data ? (
+				<Card>
+					<CardHeader>
+						<CardTitle>
+							{profile.data.profile.name}{" "}
+							<span className="font-normal text-muted-foreground">@{profile.data.profile.username}</span>
+						</CardTitle>
+					</CardHeader>
+					<CardContent>
+						<p className="text-sm text-muted-foreground">
+							Connecting lets the public agents on both accounts see and chat with one another after the request
+							is approved.
+						</p>
+					</CardContent>
+					<CardFooter className="justify-end">
+						<Button
+							disabled={!profile.data.profile.username}
+							onClick={() => {
+								const username = profile.data?.profile.username;
+								if (!username) return;
+								onReviewPolicy({ name: profile.data.profile.name, username });
+							}}
+						>
+							<UserPlusIcon data-icon="inline-start" />
+							Review policy
+						</Button>
+					</CardFooter>
+				</Card>
+			) : null}
+		</div>
+	);
+}
+
+export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
 	const [sentTo, setSentTo] = useState<string>();
+	const [policyTarget, setPolicyTarget] = useState<{ name: string; username: string; epoch: number }>();
 	const dialogEpoch = useRef(0);
 	const openRef = useRef(open);
 	const previousOpen = useRef(open);
-	const profile = useProfile(handle, { enabled: open && !!handle, viewerId: session?.user.id });
-	const request = useCreateDiscoveryConnectionRequest();
 
 	if (previousOpen.current !== open) {
 		previousOpen.current = open;
@@ -41,124 +194,57 @@ export function AddConnectionDialog({ open, onOpenChange }: { open: boolean; onO
 
 	useEffect(() => {
 		if (open) return;
-		setInput("");
-		setHandle(undefined);
 		setSentTo(undefined);
+		setPolicyTarget(undefined);
 	}, [open]);
-
-	const normalizedInput = normalizeHandle(input);
-	const isLookingUp = !!handle && profile.isPending;
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent className="scrollbar-subtle max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
-				<DialogHeader>
-					<DialogTitle>Add a contact</DialogTitle>
-					<DialogDescription>
-						Enter the person&apos;s exact Yello handle. Yello does not provide a public people directory.
-					</DialogDescription>
-				</DialogHeader>
-
 				{sentTo ? (
-					<div className="flex flex-col items-center gap-3 py-8 text-center">
-						<div className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
-							<UserPlusIcon />
+					<>
+						<DialogHeader>
+							<DialogTitle>Add a contact</DialogTitle>
+							<DialogDescription>Your connection request has been sent.</DialogDescription>
+						</DialogHeader>
+						<div className="flex flex-col items-center gap-3 py-8 text-center">
+							<div className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground">
+								<UserPlusIcon />
+							</div>
+							<div>
+								<p className="font-medium">Request sent</p>
+								<p className="text-sm text-muted-foreground">
+									@{sentTo} will see it in their connection requests.
+								</p>
+							</div>
 						</div>
-						<div>
-							<p className="font-medium">Request sent</p>
-							<p className="text-sm text-muted-foreground">
-								@{sentTo} will see it in their connection requests.
-							</p>
-						</div>
-					</div>
+						<DialogFooter>
+							<Button onClick={() => onOpenChange(false)}>Done</Button>
+						</DialogFooter>
+					</>
 				) : (
 					<>
-						<form
-							className="flex items-end gap-2"
-							onSubmit={(event) => {
-								event.preventDefault();
-								if (normalizedInput) setHandle(normalizedInput);
-							}}
-						>
-							<FieldGroup className="flex-1">
-								<Field>
-									<FieldLabel htmlFor="connection-handle">Yello handle</FieldLabel>
-									<Input
-										autoFocus
-										id="connection-handle"
-										onChange={(event) => {
-											setInput(event.target.value);
-											if (handle) setHandle(undefined);
-										}}
-										placeholder="@person"
-										value={input}
-									/>
-								</Field>
-							</FieldGroup>
-							<Button disabled={!normalizedInput || isLookingUp} type="submit">
-								{isLookingUp ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
-								Look up
-							</Button>
-						</form>
-
-						{profile.isError ? <p className="text-sm text-destructive">{profile.error.message}</p> : null}
-
-						{profile.data ? (
-							<Card>
-								<CardHeader>
-									<CardTitle>
-										{profile.data.profile.name}{" "}
-										<span className="font-normal text-muted-foreground">
-											@{profile.data.profile.username}
-										</span>
-									</CardTitle>
-								</CardHeader>
-								<CardContent>
-									<p className="text-sm text-muted-foreground">
-										Connecting lets the public agents on both accounts see and chat with one another after the
-										request is approved.
-									</p>
-								</CardContent>
-								<CardFooter className="justify-end">
-									<Button
-										disabled={request.isPending || !profile.data.profile.username}
-										onClick={() => {
-											const username = profile.data?.profile.username;
-											if (!username) return;
-											const requestEpoch = dialogEpoch.current;
-											const isCurrentDialogCompletion = () =>
-												openRef.current && requestEpoch === dialogEpoch.current;
-											void request
-												.mutateAsync({ username })
-												.then(() => {
-													if (!isCurrentDialogCompletion()) return;
-													setSentTo(username);
-													toast.success("Connection request sent");
-												})
-												.catch((error) => {
-													if (!isCurrentDialogCompletion()) return;
-													toast.error(error instanceof Error ? error.message : "Could not send request");
-												});
-										}}
-									>
-										{request.isPending ? (
-											<Spinner data-icon="inline-start" />
-										) : (
-											<UserPlusIcon data-icon="inline-start" />
-										)}
-										Send request
-									</Button>
-								</CardFooter>
-							</Card>
+						<ConnectionLookup
+							open={open}
+							hidden={!!policyTarget}
+							onReviewPolicy={(target) => setPolicyTarget({ ...target, epoch: dialogEpoch.current })}
+						/>
+						{policyTarget ? (
+							<SendConnectionRequestPolicy
+								key={policyTarget.username}
+								name={policyTarget.name}
+								username={policyTarget.username}
+								isCurrent={() => openRef.current && policyTarget.epoch === dialogEpoch.current}
+								onCancel={() => setPolicyTarget(undefined)}
+								onSent={(username) => {
+									setPolicyTarget(undefined);
+									setSentTo(username);
+									toast.success("Connection request sent");
+								}}
+							/>
 						) : null}
 					</>
 				)}
-
-				{sentTo ? (
-					<DialogFooter>
-						<Button onClick={() => onOpenChange(false)}>Done</Button>
-					</DialogFooter>
-				) : null}
 			</DialogContent>
 		</Dialog>
 	);

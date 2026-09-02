@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { DEFAULT_PII_MODES } from "@yellobook/server/pii";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -104,6 +105,7 @@ describe("AddConnectionDialog", () => {
 
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
 		await user.click(screen.getByRole("button", { name: "Send request" }));
 		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
 		pendingRequest.resolve({});
@@ -122,6 +124,7 @@ describe("AddConnectionDialog", () => {
 
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
 		await user.click(screen.getByRole("button", { name: "Send request" }));
 		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
 		await act(async () => pendingRequest.reject(new Error("Request failed")));
@@ -137,6 +140,7 @@ describe("AddConnectionDialog", () => {
 
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
 		await user.click(screen.getByRole("button", { name: "Send request" }));
 		await act(async () => pendingRequest.reject(new Error("Request failed")));
 
@@ -151,6 +155,7 @@ describe("AddConnectionDialog", () => {
 
 		await user.type(screen.getByPlaceholderText("@person"), "bob");
 		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
 		await user.click(screen.getByRole("button", { name: "Send request" }));
 		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open={false} />);
 		rerender(<AddConnectionDialog onOpenChange={vi.fn()} open />);
@@ -158,5 +163,47 @@ describe("AddConnectionDialog", () => {
 
 		expect(screen.getByPlaceholderText("@person")).toBeInTheDocument();
 		expect(mocks.toastError).not.toHaveBeenCalled();
+	});
+
+	test("sends the reviewed policy in the create request", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		await user.type(
+			screen.getByPlaceholderText("Only discuss roadmap questions. Do not share customer names or internal URLs."),
+			"Only discuss the launch plan.",
+		);
+		await user.click(screen.getByRole("button", { name: "Send request" }));
+
+		await waitFor(() =>
+			expect(mocks.createRequest).toHaveBeenCalledWith({
+				username: "bob",
+				policy: {
+					version: 1,
+					rules: {
+						communication: {
+							instructions: { mode: "review", text: "Only discuss the launch plan." },
+							pii: { modes: DEFAULT_PII_MODES },
+						},
+					},
+				},
+			}),
+		);
+	});
+
+	test("does not create a request when policy review is cancelled", async () => {
+		const user = userEvent.setup();
+		render(<AddConnectionDialog onOpenChange={vi.fn()} open />);
+
+		await user.type(screen.getByPlaceholderText("@person"), "bob");
+		await user.click(screen.getByRole("button", { name: "Look up" }));
+		await user.click(screen.getByRole("button", { name: "Review policy" }));
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+		expect(mocks.createRequest).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Review policy" })).toBeInTheDocument();
 	});
 });

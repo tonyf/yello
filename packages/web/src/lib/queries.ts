@@ -86,8 +86,10 @@ export const queryKeys = {
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},
 	connections: {
+		lists: () => ["connections", "list"] as const,
 		list: (viewerId: string, query: string, pageSize = 24) =>
 			["connections", "list", { viewerId, query, pageSize }] as const,
+		eligibilities: () => ["connections", "eligibility"] as const,
 		eligibility: (viewerId: string, query: string, pageSize: number, sourceAgentId: string, page: number) =>
 			["connections", "eligibility", { viewerId, query, pageSize, sourceAgentId, page }] as const,
 	},
@@ -501,7 +503,10 @@ export function useConnectionRequests(
 
 export function invalidateRelationshipQueries(qc: ReturnType<typeof useQueryClient>) {
 	void qc.invalidateQueries({ queryKey: ["connectionRequests", "list"] });
-	void qc.invalidateQueries({ queryKey: ["connections", "list"] });
+	// Eligibility is a sender-specific projection of each loaded list page. Whenever
+	// relationship membership changes, both caches must be refreshed as one unit.
+	void qc.invalidateQueries({ queryKey: queryKeys.connections.lists() });
+	void qc.invalidateQueries({ queryKey: queryKeys.connections.eligibilities() });
 	void qc.invalidateQueries({ queryKey: ["profiles"] });
 	void qc.invalidateQueries({ queryKey: queryKeys.chats.list() });
 	void qc.invalidateQueries({ queryKey: ["chats", "detail"] });

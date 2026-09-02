@@ -221,7 +221,7 @@ describe("current API queries", () => {
 });
 
 describe("relationship cache invalidation", () => {
-	test("request decisions invalidate connection and chat detail caches", async () => {
+	test("request decisions invalidate connection lists, sender eligibility, and chat detail caches", async () => {
 		fetchMock
 			.mockResolvedValueOnce(jsonResponse({ id: "request-1", status: "accepted" }))
 			.mockResolvedValueOnce(jsonResponse({ id: "request-2", status: "rejected" }));
@@ -252,6 +252,7 @@ describe("relationship cache invalidation", () => {
 			}),
 		);
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "list"] });
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["connections", "eligibility"] });
 		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ["chats", "detail"] });
 	});
 });

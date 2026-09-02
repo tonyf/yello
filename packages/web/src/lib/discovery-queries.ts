@@ -158,6 +158,7 @@ export function useUpdateConnectionPreference({ peerUserId, viewerId }: { peerUs
 			parseApiResponse(api.connections[":peerUserId"].$patch({ param: { peerUserId }, json: { policy } })),
 		onSuccess: (preference) => {
 			queryClient.setQueryData(queryKeys.connections.preference(viewerId, peerUserId), preference);
+			void queryClient.invalidateQueries({ queryKey: queryKeys.chats.policies() });
 		},
 	});
 }

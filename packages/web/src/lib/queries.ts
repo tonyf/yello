@@ -82,7 +82,9 @@ export const queryKeys = {
 		list: () => ["chats", "list"] as const,
 		detail: (chatId: string, viewerId?: string) =>
 			["chats", "detail", chatId, ...(viewerId ? (["viewer", viewerId] as const) : [])] as const,
-		policy: (chatId: string, senderAgentId: string) => ["chats", "policy", chatId, senderAgentId] as const,
+		policies: () => ["chats", "policy"] as const,
+		policy: (chatId: string, senderAgentId: string) =>
+			[...queryKeys.chats.policies(), chatId, senderAgentId] as const,
 		permissionRequests: (chatId: string) => ["chats", "permissionRequests", chatId] as const,
 		grants: (chatId: string) => ["chats", "grants", chatId] as const,
 	},

@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { useConnectionRequestTarget, useConnections } from "@/lib/discovery-queries";
+import { useConnectionRequestTarget, useConnections, useUpdateConnectionPreference } from "@/lib/discovery-queries";
 import {
+	queryKeys,
 	useAcceptConnectionRequest,
 	useActivateAgentAuthRequest,
 	useChats,
@@ -373,6 +374,32 @@ describe("current API queries", () => {
 });
 
 describe("relationship cache invalidation", () => {
+	test("preference updates replace the preference cache and invalidate every derived chat policy", async () => {
+		const viewerId = "viewer-1";
+		const peerUserId = "00000000-0000-4000-8000-000000000002";
+		const policy = { version: 1 as const, rules: { communication: { pii: { modes: { email: "allow" as const } } } } };
+		const preference = { peerUserId, tags: [], policy };
+		fetchMock.mockResolvedValueOnce(jsonResponse(preference));
+		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+		const preferenceKey = queryKeys.connections.preference(viewerId, peerUserId);
+		const firstPolicyKey = queryKeys.chats.policy("chat-1", "agent-1");
+		const secondPolicyKey = queryKeys.chats.policy("chat-2", "agent-2");
+		queryClient.setQueryData(preferenceKey, { pii: {}, topics: [] });
+		queryClient.setQueryData(firstPolicyKey, { pii: {}, topics: [] });
+		queryClient.setQueryData(secondPolicyKey, { pii: {}, topics: [] });
+		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+		const { result } = renderHook(() => useUpdateConnectionPreference({ peerUserId, viewerId }), {
+			wrapper: wrapperFor(queryClient),
+		});
+
+		await act(() => result.current.mutateAsync(policy));
+
+		expect(queryClient.getQueryData(preferenceKey)).toEqual(preference);
+		expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.chats.policies() });
+		expect(queryClient.getQueryState(firstPolicyKey)?.isInvalidated).toBe(true);
+		expect(queryClient.getQueryState(secondPolicyKey)?.isInvalidated).toBe(true);
+	});
+
 	test("request decisions invalidate connection lists, sender eligibility, and chat detail caches", async () => {
 		fetchMock
 			.mockResolvedValueOnce(jsonResponse({ id: "request-1", status: "accepted" }))

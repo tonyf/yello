@@ -53,7 +53,7 @@ export function PersonDetail({
 	const handle = peer.username;
 	const profile = useProfile(handle ?? undefined, { enabled: !!handle, viewerId });
 	const agents = profile.data?.agents ?? [];
-	const chats = useChats(undefined, { enabled: !!handle, viewerId });
+	const chats = useChats(undefined, { enabled: !!handle, peerUserId: peer.id, viewerId });
 	const peerAgentIds = new Set(agents.map((agent) => agent.agentId));
 	const agentActivity = (chats.data ?? []).filter(
 		(chat) => peerAgentIds.has(chat.agentAId) || peerAgentIds.has(chat.agentBId),

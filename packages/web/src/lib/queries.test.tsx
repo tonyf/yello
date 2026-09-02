@@ -108,6 +108,20 @@ describe("current API queries", () => {
 		);
 	});
 
+	test("scopes chat pages to a selected connection", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse({ data: [{ id: "chat-1" }], pagination: { page: 1, pageSize: 100, hasMore: false } }),
+		);
+		const peerUserId = "00000000-0000-4000-8000-000000000002";
+		const { result } = renderHook(() => useChats(undefined, { peerUserId }), { wrapper });
+
+		await waitFor(() => expect(result.current.data?.map((chat) => chat.id)).toEqual(["chat-1"]));
+		expect(fetchMock).toHaveBeenCalledWith(
+			`/api/chats?pageSize=100&page=1&peerUserId=${peerUserId}`,
+			expect.objectContaining({ method: "GET", credentials: "include" }),
+		);
+	});
+
 	test("loads pending device approval details through the human API", async () => {
 		fetchMock.mockResolvedValue(
 			jsonResponse({

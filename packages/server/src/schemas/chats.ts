@@ -45,6 +45,7 @@ export const ChatIdParam = z.object({
 
 export const ChatListQuery = z.object({
 	query: z.string().optional(),
+	peerUserId: z.uuid().optional(),
 	...PaginationQueryFields,
 });
 

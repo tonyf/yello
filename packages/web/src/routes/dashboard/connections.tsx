@@ -7,6 +7,7 @@ import {
 	ConnectionRequestsDialog,
 	type ConnectionRequestsTab,
 } from "@/components/connections/connection-requests-dialog";
+import { OwnerAgentsDetail } from "@/components/connections/owner-agents-detail";
 import { type ConnectionsSelection, PeopleList, requestPeer } from "@/components/connections/people-list";
 import { PersonDetail } from "@/components/connections/person-detail";
 import { RequestDetail } from "@/components/connections/request-detail";
@@ -18,12 +19,13 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { authClient } from "@/lib/auth-client";
 import { shouldFetchNextConnectionPage } from "@/lib/connection-deep-link";
 import { useConnections } from "@/lib/discovery-queries";
-import { useConnectionRequests, useOrganizations } from "@/lib/queries";
+import { useConnectionRequests, useOrganizations, useOwnedAgents } from "@/lib/queries";
 
 type ConnectionsSearch = {
 	modal?: "add";
 	person?: string;
 	request?: string;
+	requests?: ConnectionRequestsTab;
 };
 
 type PolicyDialogState = {
@@ -49,6 +51,7 @@ export const Route = createFileRoute("/dashboard/connections")({
 		modal: search.modal === "add" ? "add" : undefined,
 		person: typeof search.person === "string" ? search.person : undefined,
 		request: typeof search.request === "string" ? search.request : undefined,
+		requests: search.requests === "outgoing" ? "outgoing" : search.requests === "incoming" ? "incoming" : undefined,
 	}),
 	component: ConnectionsPage,
 });
@@ -72,13 +75,18 @@ function ConnectionsPage() {
 	const { data: session } = authClient.useSession();
 	const viewerId = session?.user.id ?? null;
 	const activeOrganizationId = session?.session.activeOrganizationId ?? null;
-	const { modal, person: requestedPersonId, request: requestedRequestId } = Route.useSearch();
+	const {
+		modal,
+		person: requestedPersonId,
+		request: requestedRequestId,
+		requests: requestHistoryTab,
+	} = Route.useSearch();
 	const navigate = Route.useNavigate();
 	const isMobile = useIsMobile();
 	const [search, setSearch] = useState("");
 	const [policyDialog, setPolicyDialog] = useState<PolicyDialogState>(null);
-	const [requestHistoryOpen, setRequestHistoryOpen] = useState(false);
-	const [requestHistoryTab, setRequestHistoryTab] = useState<ConnectionRequestsTab>("incoming");
+	const ownerAgentsQuery = useOwnedAgents(session?.user.username ?? undefined, { viewerId: viewerId ?? undefined });
+	const ownerAgents = ownerAgentsQuery.data ?? [];
 	const [viewportReady, setViewportReady] = useState(false);
 	const normalizedSearch = search.trim().toLowerCase();
 	const query = useDebouncedValue(normalizedSearch);
@@ -105,7 +113,9 @@ function ConnectionsPage() {
 		? { kind: "person", id: selectedConnection.peer.id }
 		: selectedRequest
 			? { kind: "request", id: selectedRequest.id }
-			: null;
+			: requestedPersonId === "agents"
+				? { kind: "agents" }
+				: null;
 
 	useEffect(() => {
 		setViewportReady(true);
@@ -114,7 +124,7 @@ function ConnectionsPage() {
 	useEffect(() => {
 		if (
 			!shouldFetchNextConnectionPage({
-				requestedPersonId,
+				requestedPersonId: requestedPersonId === "agents" ? undefined : requestedPersonId,
 				hasSelectedConnection: !!selectedConnection,
 				search: normalizedSearch,
 				hasNextPage: connectionsQuery.hasNextPage,
@@ -140,9 +150,11 @@ function ConnectionsPage() {
 			search:
 				selection === null
 					? {}
-					: selection.kind === "person"
-						? { person: selection.id }
-						: { request: selection.id },
+					: selection.kind === "agents"
+						? { person: "agents" }
+						: selection.kind === "person"
+							? { person: selection.id }
+							: { request: selection.id },
 			replace,
 		});
 	};
@@ -151,16 +163,21 @@ function ConnectionsPage() {
 	// otherwise the first person. On mobile the list is the landing view.
 	const hasAutoSelectedRef = useRef(false);
 	const requestsPending = incomingQuery.isPending || outgoingQuery.isPending;
-	const loading = connectionsQuery.isPending || (connections.length === 0 && requestsPending);
+	const loading =
+		connectionsQuery.isPending ||
+		(connections.length === 0 && requestsPending) ||
+		(connections.length === 0 && requests.length === 0 && ownerAgentsQuery.isPending);
 	useEffect(() => {
 		if (
 			hasAutoSelectedRef.current ||
 			!viewportReady ||
 			connectionsQuery.isPending ||
 			requestsPending ||
+			ownerAgentsQuery.isPending ||
 			isMobile ||
 			requestedPersonId ||
-			requestedRequestId
+			requestedRequestId ||
+			requestHistoryTab
 		) {
 			return;
 		}
@@ -168,12 +185,17 @@ function ConnectionsPage() {
 		const incoming = requests.find((request) => request.direction === "incoming");
 		if (incoming) void select({ kind: "request", id: incoming.id }, true);
 		else if (connections[0]) void select({ kind: "person", id: connections[0].peer.id }, true);
+		else if (ownerAgents.length >= 2) void select({ kind: "agents" }, true);
 	});
 
 	if (!viewerId) return null;
 
 	const openAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: "add" }) });
 	const closeAdd = () => void navigate({ search: (previous) => ({ ...previous, modal: undefined }), replace: true });
+	const openRequestHistory = (tab: ConnectionRequestsTab = "incoming") =>
+		void navigate({ search: (previous) => ({ ...previous, requests: tab }) });
+	const closeRequestHistory = () =>
+		void navigate({ search: (previous) => ({ ...previous, requests: undefined }), replace: true });
 	const addDialog = (
 		<AddConnectionDialog onOpenChange={(open) => (open ? openAdd() : closeAdd())} open={modal === "add"} />
 	);
@@ -181,10 +203,10 @@ function ConnectionsPage() {
 		<>
 			{addDialog}
 			<ConnectionRequestsDialog
-				onOpenChange={setRequestHistoryOpen}
-				onTabChange={setRequestHistoryTab}
-				open={requestHistoryOpen}
-				tab={requestHistoryTab}
+				onOpenChange={(open) => (open ? openRequestHistory(requestHistoryTab) : closeRequestHistory())}
+				onTabChange={openRequestHistory}
+				open={!!requestHistoryTab}
+				tab={requestHistoryTab ?? "incoming"}
 			/>
 		</>
 	);
@@ -206,7 +228,8 @@ function ConnectionsPage() {
 		!requestError &&
 		!refreshingRelationships &&
 		connections.length === 0 &&
-		requests.length === 0;
+		requests.length === 0 &&
+		ownerAgents.length < 2;
 
 	if (nothingYet) {
 		return (
@@ -228,7 +251,7 @@ function ConnectionsPage() {
 							<UserPlusIcon data-icon="inline-start" />
 							Add contact
 						</Button>
-						<Button onClick={() => setRequestHistoryOpen(true)} variant="outline">
+						<Button onClick={() => openRequestHistory()} variant="outline">
 							Request history
 						</Button>
 					</div>
@@ -252,7 +275,7 @@ function ConnectionsPage() {
 			onRetryRequests={() => void Promise.all([incomingQuery.refetch(), outgoingQuery.refetch()])}
 			onSearchChange={setSearch}
 			onSelect={(selection) => void select(selection)}
-			onViewRequestHistory={() => setRequestHistoryOpen(true)}
+			onViewRequestHistory={() => openRequestHistory()}
 			organizationName={organizationName}
 			requestError={requestError}
 			requests={requests}
@@ -265,7 +288,9 @@ function ConnectionsPage() {
 		!selectedConnection &&
 		(connectionsQuery.hasNextPage || connectionsQuery.isFetchingNextPage);
 
-	const detail = selectedConnection ? (
+	const detail = selected?.kind === "agents" ? (
+		<OwnerAgentsDetail agents={ownerAgents} onBack={() => void select(null, true)} />
+	) : selectedConnection ? (
 		<PersonDetail
 			connection={selectedConnection}
 			key={selectedConnection.peer.id}

@@ -1,4 +1,4 @@
-import { HistoryIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
+import { BotIcon, HistoryIcon, UserPlusIcon, UsersRoundIcon } from "lucide-react";
 import type { ConnectionRequest } from "@/components/agents/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -11,7 +11,10 @@ import type { Connection } from "@/lib/api-types";
 import { connectionRelationship } from "@/lib/connection-relationship";
 import { cn } from "@/lib/utils";
 
-export type ConnectionsSelection = { kind: "person"; id: string } | { kind: "request"; id: string };
+export type ConnectionsSelection =
+	| { kind: "agents" }
+	| { kind: "person"; id: string }
+	| { kind: "request"; id: string };
 
 export function initials(name: string) {
 	return name
@@ -127,6 +130,24 @@ export function PeopleList({
 							</AlertDescription>
 						</Alert>
 					</div>
+				) : null}
+				{!query ? (
+					<section aria-label="Your agents">
+						<GroupLabel>Private chats</GroupLabel>
+						<button
+							className={rowClassName(selected?.kind === "agents")}
+							onClick={() => onSelect({ kind: "agents" })}
+							type="button"
+						>
+							<span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+								<BotIcon className="size-4" />
+							</span>
+							<span className="min-w-0">
+								<span className="block font-medium">Your agents</span>
+								<span className="mt-1 block text-xs text-muted-foreground">Start a private chat</span>
+							</span>
+						</button>
+					</section>
 				) : null}
 				{showRequests ? (
 					<section aria-label="Connection requests">

@@ -14,16 +14,23 @@ const mocks = vi.hoisted(() => ({
 	reject: vi.fn(),
 	toastError: vi.fn(),
 	withdraw: vi.fn(),
+	redirect: vi.fn((options: unknown) => options),
+	routeOptions: undefined as
+		| {
+				beforeLoad: (context: { search: { tab?: "incoming" | "outgoing" } }) => never;
+				validateSearch: (search: Record<string, unknown>) => { tab?: "incoming" | "outgoing" };
+		  }
+		| undefined,
 }));
 
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
 
 vi.mock("@tanstack/react-router", () => ({
-	createFileRoute: () => (options: Record<string, unknown>) => ({
-		...options,
-		useSearch: () => ({}),
-		useNavigate: () => vi.fn(),
-	}),
+	createFileRoute: () => (options: Record<string, unknown>) => {
+		mocks.routeOptions = options as typeof mocks.routeOptions;
+		return { ...options, useSearch: () => ({}), useNavigate: () => vi.fn() };
+	},
+	redirect: mocks.redirect,
 }));
 
 vi.mock("@/lib/auth-client", () => ({
@@ -40,6 +47,23 @@ vi.mock("@/lib/queries", () => ({
 }));
 
 const { ConnectionRequestCard } = await import("./connection-requests");
+const legacyRoute = mocks.routeOptions;
+if (!legacyRoute) throw new Error("Legacy connection requests route was not registered");
+
+describe("legacy connection request links", () => {
+	test.each([
+		[{}, "incoming"],
+		[{ tab: "incoming" }, "incoming"],
+		[{ tab: "outgoing" }, "outgoing"],
+	])("opens request history on the supported tab for %o", (rawSearch, requests) => {
+		const search = legacyRoute.validateSearch(rawSearch);
+		expect(() => legacyRoute.beforeLoad({ search })).toThrow();
+		expect(mocks.redirect).toHaveBeenLastCalledWith({
+			to: "/dashboard/connections",
+			search: { requests },
+		});
+	});
+});
 
 function connectionRequest(overrides: Partial<ConnectionRequest> = {}): ConnectionRequest {
 	return {

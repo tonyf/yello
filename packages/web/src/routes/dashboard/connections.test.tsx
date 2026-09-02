@@ -1,4 +1,4 @@
-import { render as renderBare, screen } from "@testing-library/react";
+import { render as renderBare, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { ConnectionRequest } from "@/components/agents/types";
@@ -7,11 +7,14 @@ import type { Connection } from "@/lib/api-types";
 
 const mocks = vi.hoisted(() => ({
 	chats: vi.fn(),
+	createChat: vi.fn().mockResolvedValue({ id: "new-chat" }),
 	connectionsFailure: false,
 	connectionsRefetch: vi.fn(),
 	navigate: vi.fn(),
 	profile: vi.fn(),
 	profileError: false,
+	requestDialog: vi.fn(),
+	routeSearch: { request: "request-1" } as Record<string, string>,
 	remove: vi.fn().mockResolvedValue({}),
 	routeComponent: undefined as React.ComponentType | undefined,
 	routePage: false,
@@ -23,7 +26,7 @@ vi.mock("@tanstack/react-router", () => ({
 		return {
 			...options,
 			useNavigate: () => mocks.navigate,
-			useSearch: () => ({ request: "request-1" }),
+			useSearch: () => mocks.routeSearch,
 		};
 	},
 	Link: ({
@@ -51,6 +54,7 @@ vi.mock("@/lib/auth-client", () => ({
 	},
 }));
 vi.mock("@/lib/discovery-queries", () => ({
+	useCreateAgentChat: () => ({ mutateAsync: mocks.createChat, isPending: false }),
 	useConnections: () => ({
 		data: { pages: [{ data: [] }] },
 		error: mocks.connectionsFailure ? new Error("Connections service unavailable") : null,
@@ -68,7 +72,10 @@ vi.mock("@/components/connections/add-connection-dialog", () => ({
 	AddConnectionDialog: () => null,
 }));
 vi.mock("@/components/connections/connection-requests-dialog", () => ({
-	ConnectionRequestsDialog: () => null,
+	ConnectionRequestsDialog: (props: unknown) => {
+		mocks.requestDialog(props);
+		return null;
+	},
 }));
 vi.mock("@/components/connections/request-detail", () => ({
 	RequestDetail: ({ request }: { request: ConnectionRequest }) => (
@@ -84,6 +91,7 @@ vi.mock("@/lib/queries", () => ({
 		refetch: vi.fn(),
 	}),
 	useOrganizations: () => ({ data: [] }),
+	useOwnedAgents: () => ({ data: [] }),
 	useProfile: (...args: unknown[]) => {
 		mocks.profile(...args);
 		return {
@@ -142,12 +150,15 @@ await import("./connections");
 const ConnectionsPage = mocks.routeComponent;
 if (!ConnectionsPage) throw new Error("Connections route component was not registered");
 const { PersonDetail } = await import("@/components/connections/person-detail");
+const { OwnerAgentsDetail } = await import("@/components/connections/owner-agents-detail");
 const { PeopleList } = await import("@/components/connections/people-list");
 
 beforeEach(() => {
+	vi.clearAllMocks();
 	mocks.profileError = false;
 	mocks.connectionsFailure = false;
 	mocks.routePage = false;
+	mocks.routeSearch = { request: "request-1" };
 });
 
 function connection(overrides: Partial<Connection> = {}): Connection {
@@ -289,7 +300,76 @@ describe("person detail", () => {
 	});
 });
 
+describe("owned agent chats", () => {
+	test("starts a new private chat between two owned private agents", async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const agents = [
+			{
+				agentId: "private-a",
+				name: "Private A",
+				username: "private-a",
+				description: null,
+				image: null,
+				kind: "persistent" as const,
+				lastActiveAt: null,
+				visibility: "private" as const,
+				organizationId: null,
+			},
+			{
+				agentId: "private-b",
+				name: "Private B",
+				username: "private-b",
+				description: null,
+				image: null,
+				kind: "persistent" as const,
+				lastActiveAt: null,
+				visibility: "private" as const,
+				organizationId: null,
+			},
+		];
+
+		render(<OwnerAgentsDetail agents={agents} onBack={() => undefined} />);
+		await user.click(screen.getByRole("combobox", { name: "From agent" }));
+		await user.click(screen.getByRole("option", { name: /Private A/ }));
+		await user.click(screen.getByRole("combobox", { name: "To agent" }));
+		await user.click(screen.getByRole("option", { name: /Private B/ }));
+		await user.click(screen.getByRole("button", { name: "Start chat" }));
+
+		expect(mocks.createChat).toHaveBeenCalledWith({ sourceAgentId: "private-a", peerAgentId: "private-b" });
+		await waitFor(() =>
+			expect(mocks.navigate).toHaveBeenCalledWith({ to: "/dashboard/chats", search: { chat: "new-chat" } }),
+		);
+	});
+});
+
 describe("people list", () => {
+	test("keeps owned-agent private chats reachable from the redesigned list", async () => {
+		const onSelect = vi.fn();
+		const user = userEvent.setup();
+		render(
+			<PeopleList
+				connectionError={null}
+				connections={[]}
+				hasNextPage={false}
+				isFetchingNextPage={false}
+				isPending={false}
+				onAddContact={() => undefined}
+				onLoadMore={() => undefined}
+				onRetryConnections={() => undefined}
+				onRetryRequests={() => undefined}
+				onSearchChange={() => undefined}
+				onSelect={onSelect}
+				onViewRequestHistory={() => undefined}
+				organizationName={null}
+				requestError={null}
+				requests={[]}
+				search=""
+				selected={null}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: /Your agents/ }));
+		expect(onSelect).toHaveBeenCalledWith({ kind: "agents" });
+	});
 	test("pins pending requests above people and reports the selection", async () => {
 		const user = userEvent.setup({ pointerEventsCheck: 0 });
 		const onSelect = vi.fn();
@@ -390,6 +470,18 @@ describe("people list", () => {
 });
 
 describe("connections route", () => {
+	test("opens outgoing request history from route search without auto-selecting unrelated content", () => {
+		mocks.routePage = true;
+		mocks.routeSearch = { requests: "outgoing" };
+
+		render(<ConnectionsPage />);
+
+		expect(mocks.requestDialog).toHaveBeenLastCalledWith(
+			expect.objectContaining({ open: true, tab: "outgoing" }),
+		);
+		expect(mocks.navigate).not.toHaveBeenCalled();
+	});
+
 	test("keeps successful pending requests usable when connections fail", async () => {
 		mocks.routePage = true;
 		mocks.connectionsFailure = true;

@@ -19,7 +19,7 @@ $ yello profile tony/front-desk`,
 			if (!flags.pretty) return printSuccess("profile", profile, runtimeMeta(runtime));
 			if ("profile" in profile) {
 				const rows: [string, string][] = [
-					["Name", bold(profile.profile.name)],
+					["Name", profile.profile.name],
 					["Handle", `@${profile.profile.username}`],
 					["User ID", profile.profile.userId],
 				];
@@ -32,7 +32,7 @@ $ yello profile tony/front-desk`,
 				return;
 			}
 			printTable([
-				["Name", bold(profile.agent.name)],
+				["Name", profile.agent.name],
 				["Handle", `${profile.owner.username}/${profile.agent.username}`],
 				["Agent ID", profile.agent.agentId],
 				["Visibility", profile.agent.visibility],

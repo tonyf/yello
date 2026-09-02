@@ -28,22 +28,8 @@ import {
 	SwarmSummary,
 } from "@server/schemas/swarms";
 import { and, eq } from "drizzle-orm";
-import type { Context } from "hono";
 import { Hono } from "hono";
 import { describeRoute, resolver, validator } from "hono-openapi";
-import type { z } from "zod";
-
-function doc(description: string, schema: z.ZodType, status = 200) {
-	return describeRoute({
-		description,
-		security: [{ bearerAuth: [] }],
-		responses: { [status]: { description, content: { "application/json": { schema: resolver(schema) } } } },
-	});
-}
-
-function caller(c: Context<{ Variables: AuthenticatedAuthType }>) {
-	return { userId: c.get("user").id, agent: c.get("agent") };
-}
 
 /**
  * Swarms group agents under one owner so members can find and message each
@@ -57,7 +43,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
-		doc("Create a swarm. An agent caller is enrolled as its orchestrator.", SwarmSummary, 201),
+		describeRoute({
+			description: "Create a swarm. An agent caller is enrolled as its orchestrator.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				201: {
+					description: "Created",
+					content: { "application/json": { schema: resolver(SwarmSummary) } },
+				},
+			},
+		}),
 		validator("json", SwarmCreateBody),
 		async (c) => {
 			const agent = c.get("agent");
@@ -93,7 +88,16 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get(
 		"/",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
-		doc("List swarms the caller owns or belongs to.", SwarmListResponse),
+		describeRoute({
+			description: "List swarms the caller owns or belongs to.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(SwarmListResponse) } },
+				},
+			},
+		}),
 		validator("query", SwarmListQuery),
 		async (c) => {
 			const { status } = c.req.valid("query");
@@ -124,10 +128,22 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.get(
 		"/:swarmId",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
-		doc("Show a swarm with its members and their handles.", SwarmDetailResponse),
+		describeRoute({
+			description: "Show a swarm with its members and their handles.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(SwarmDetailResponse) } },
+				},
+			},
+		}),
 		validator("param", SwarmIdParams),
 		async (c) => {
-			const { swarm, membership, members } = await loadSwarmForCaller(db, c.req.valid("param").swarmId, caller(c));
+			const { swarm, membership, members } = await loadSwarmForCaller(db, c.req.valid("param").swarmId, {
+				userId: c.get("user").id,
+				agent: c.get("agent"),
+			});
 			return c.json({ swarm, membership, members: members.map(memberView) }, 200);
 		},
 	)
@@ -135,17 +151,27 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/:swarmId/members",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
-		doc(
-			"Enroll an agent the swarm owner controls. Orchestrators and the owner may enroll.",
-			SwarmMemberEnrollResponse,
-			201,
-		),
+		describeRoute({
+			description: "Enroll an agent the swarm owner controls. Orchestrators and the owner may enroll.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				201: {
+					description: "Created",
+					content: { "application/json": { schema: resolver(SwarmMemberEnrollResponse) } },
+				},
+			},
+		}),
 		validator("param", SwarmIdParams),
 		validator("json", SwarmMemberEnrollBody),
 		async (c) => {
 			const body = c.req.valid("json");
 			const { member, created, agent } = await db.transaction(async (tx) => {
-				const loaded = await loadSwarmForCaller(tx, c.req.valid("param").swarmId, caller(c), true);
+				const loaded = await loadSwarmForCaller(
+					tx,
+					c.req.valid("param").swarmId,
+					{ userId: c.get("user").id, agent: c.get("agent") },
+					true,
+				);
 				if (!loaded.canManage) reject(403, "not_swarm_orchestrator", "Only an orchestrator can enroll members");
 				// A retired worker keeps its profile for swarm history; only a live profile can join.
 				const agent = await tx.query.agentProfile.findFirst({
@@ -172,10 +198,17 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.delete(
 		"/:swarmId/members/:agentProfileId",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsRead),
-		doc(
-			"Remove a member. A member may leave; an orchestrator or the owner may remove anyone. A swarm-created worker's runtime is revoked with it.",
-			SwarmMemberRemoveResponse,
-		),
+		describeRoute({
+			description:
+				"Remove a member. A member may leave; an orchestrator or the owner may remove anyone. A swarm-created worker's runtime is revoked with it.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(SwarmMemberRemoveResponse) } },
+				},
+			},
+		}),
 		validator("param", SwarmMemberParams),
 		async (c) => {
 			const { swarmId, agentProfileId } = c.req.valid("param");
@@ -186,7 +219,12 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 			}
 			const status = isSelf ? ("left" as const) : ("removed" as const);
 			const runtimeRevoked = await db.transaction(async (tx) => {
-				const loaded = await loadSwarmForCaller(tx, swarmId, caller(c), true);
+				const loaded = await loadSwarmForCaller(
+					tx,
+					swarmId,
+					{ userId: c.get("user").id, agent: c.get("agent") },
+					true,
+				);
 				if (!isSelf && !loaded.canManage) {
 					reject(403, "not_swarm_orchestrator", "Only an orchestrator can remove members");
 				}
@@ -208,11 +246,25 @@ const app = new Hono<{ Variables: AuthenticatedAuthType }>()
 	.post(
 		"/:swarmId/end",
 		requireAgentCapability(AGENT_CAPABILITY.swarmsManage),
-		doc("End a swarm: remove every member and revoke the worker runtimes the swarm created.", SwarmEndResponse),
+		describeRoute({
+			description: "End a swarm: remove every member and revoke the worker runtimes the swarm created.",
+			security: [{ bearerAuth: [] }],
+			responses: {
+				200: {
+					description: "Success",
+					content: { "application/json": { schema: resolver(SwarmEndResponse) } },
+				},
+			},
+		}),
 		validator("param", SwarmIdParams),
 		async (c) => {
 			const result = await db.transaction(async (tx) => {
-				const loaded = await loadSwarmForCaller(tx, c.req.valid("param").swarmId, caller(c), true);
+				const loaded = await loadSwarmForCaller(
+					tx,
+					c.req.valid("param").swarmId,
+					{ userId: c.get("user").id, agent: c.get("agent") },
+					true,
+				);
 				if (!loaded.canManage) reject(403, "not_swarm_orchestrator", "Only an orchestrator can end a swarm");
 				if (loaded.swarm.status !== "active") reject(409, "swarm_ended", "Swarm has already ended");
 				const active = loaded.members.filter((member) => member.status === "active");
